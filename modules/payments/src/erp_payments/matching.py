@@ -1,13 +1,17 @@
 """Bank statement matching and auto-suggestions (issue #61).
 
 The scoring rule is deliberately small and documented: a candidate must
-move in the same direction and still have enough unmatched amount. Exact
-amounts score 60, a partial remaining amount 45, a shared non-empty
-reference 25, and the payment date scores up to 15 (15 same day, down by
-2 per day, zero outside seven days). Sorted by score then date, then id.
-Matching locks the statement line and the payment row, so concurrent
-matches on one payment cannot overshoot it; un-matching clears the link
-and the line's locked status. Everything is tenant-scoped.
+move in the same direction, still have enough unmatched amount, and be
+dated within :data:`DATE_WINDOW_DAYS`. Exact amounts score
+:data:`SCORE_EXACT_AMOUNT`, a partial remaining amount
+:data:`SCORE_PARTIAL_AMOUNT`, a shared non-empty reference
+:data:`SCORE_REFERENCE`, and the payment date scores up to
+:data:`SCORE_DATE_BASE` (down by :data:`SCORE_DATE_STEP` per day).
+Sorted by score then date, then id. Matching locks the payment row first
+and then the statement line, the same order cancellation uses, so
+concurrent matches on one payment cannot overshoot it and a
+match-versus-cancel race serializes. Un-matching clears the link and the
+line's locked status. Everything is tenant-scoped.
 """
 
 from __future__ import annotations
@@ -25,6 +29,11 @@ from erp_payments.money import to_decimal
 
 __all__ = [
     "DATE_WINDOW_DAYS",
+    "SCORE_DATE_BASE",
+    "SCORE_DATE_STEP",
+    "SCORE_EXACT_AMOUNT",
+    "SCORE_PARTIAL_AMOUNT",
+    "SCORE_REFERENCE",
     "match_score",
     "match_statement_line",
     "reconciliation_context",
@@ -33,6 +42,16 @@ __all__ = [
 
 #: How far from a statement line a candidate payment may be dated.
 DATE_WINDOW_DAYS: Final = 7
+#: Exact remaining amount match.
+SCORE_EXACT_AMOUNT: Final = 60
+#: Candidate has more remaining amount than the line (partial settlement).
+SCORE_PARTIAL_AMOUNT: Final = 45
+#: Shared non-empty reference.
+SCORE_REFERENCE: Final = 25
+#: Same-day date score.
+SCORE_DATE_BASE: Final = 15
+#: Drop in date score per day away from the line.
+SCORE_DATE_STEP: Final = 2
 
 
 def _normalise_reference(value: object) -> str:
@@ -61,16 +80,18 @@ def match_score(
         return None
     if line_amount < 0 and str(payment["payment_type"]) != PAY:
         return None
-    score = 60 if remaining == amount else 45
+    score = SCORE_EXACT_AMOUNT if remaining == amount else SCORE_PARTIAL_AMOUNT
     line_ref = _normalise_reference(line_reference)
     payment_ref = _normalise_reference(payment.get("reference"))
     if line_ref and payment_ref and (line_ref in payment_ref or payment_ref in line_ref):
-        score += 25
+        score += SCORE_REFERENCE
     payment_date = payment["posting_date"]
     if not isinstance(payment_date, date):
         payment_date = date.fromisoformat(str(payment_date))
     days = abs((payment_date - line_date).days)
-    score += max(0, 15 - 2 * days)
+    if days > DATE_WINDOW_DAYS:
+        return None
+    score += max(0, SCORE_DATE_BASE - SCORE_DATE_STEP * days)
     return score
 
 
@@ -165,6 +186,20 @@ async def reconciliation_context(
             tenant_id,
             statement["id"],
         )
+        matched_ids = [
+            UUID(str(row["payment_entry"])) for row in rows if row["payment_entry"] is not None
+        ]
+        name_rows = (
+            await connection.fetch(
+                "SELECT id, name FROM payments.payment_entry"
+                " WHERE tenant_id = $1 AND id = ANY($2::uuid[])",
+                tenant_id,
+                matched_ids,
+            )
+            if matched_ids
+            else []
+        )
+        payment_names = {UUID(str(row["id"])): str(row["name"]) for row in name_rows}
         for row in rows:
             line = dict(row)
             line_date = line["line_date"]
@@ -194,7 +229,8 @@ async def reconciliation_context(
 
                 def _sort_key(item: dict[str, Any]) -> tuple[int, str, str]:
                     payment = item["payment_entry"]
-                    assert isinstance(payment, dict)
+                    if not isinstance(payment, dict):  # pragma: no cover - built above
+                        raise errors.IntegrationError("suggestion lacks its payment")
                     return (
                         -int(item["score"]),
                         str(payment["posting_date"]),
@@ -202,6 +238,8 @@ async def reconciliation_context(
                     )
 
                 suggestions.sort(key=_sort_key)
+            if line["payment_entry"] is not None:
+                line["payment_name"] = payment_names.get(UUID(str(line["payment_entry"])))
             lines.append({**line, "suggestions": suggestions})
     unmatched = sum(
         (abs(to_decimal(line["amount"])) for line in lines if line["payment_entry"] is None),
@@ -225,6 +263,14 @@ async def match_statement_line(
     payment_entry_id: UUID,
 ) -> dict[str, Any]:
     """Match one line to a submitted payment, locking both rows first."""
+    payment = await connection.fetchrow(
+        "SELECT * FROM payments.payment_entry"
+        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL FOR UPDATE",
+        payment_entry_id,
+        tenant_id,
+    )
+    if payment is None:
+        raise errors.NotFound(f"Unknown payment {payment_entry_id} in this tenant")
     line = await connection.fetchrow(
         "SELECT * FROM payments.bank_statement_line"
         " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL FOR UPDATE",
@@ -238,14 +284,6 @@ async def match_statement_line(
             "Invalid match: the statement line is already matched",
             field_errors=[{"field": "payment_entry", "message": "un-match the line first"}],
         )
-    payment = await connection.fetchrow(
-        "SELECT * FROM payments.payment_entry"
-        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL FOR UPDATE",
-        payment_entry_id,
-        tenant_id,
-    )
-    if payment is None:
-        raise errors.NotFound(f"Unknown payment {payment_entry_id} in this tenant")
     if int(payment["docstatus"]) != 1 or str(payment["status"]) != "Submitted":
         raise errors.ValidationError(
             "Invalid match: the payment is not submitted",
@@ -305,7 +343,8 @@ async def match_statement_line(
         line_id,
         tenant_id,
     )
-    assert row is not None
+    if row is None:  # pragma: no cover - the row was locked above
+        raise errors.IntegrationError(f"statement line {line_id} vanished during match")
     return dict(row)
 
 
@@ -331,5 +370,6 @@ async def unmatch_statement_line(
         line_id,
         tenant_id,
     )
-    assert row is not None
+    if row is None:  # pragma: no cover - the row was locked above
+        raise errors.IntegrationError(f"statement line {line_id} vanished during match")
     return dict(row)

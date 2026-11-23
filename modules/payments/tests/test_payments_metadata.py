@@ -66,7 +66,10 @@ def test_payments_entity_shapes() -> None:
     assert child_fields["allocated_amount"]["type"] == "currency"
     settings = _definition("payments.PaymentSettings")
     assert settings.get("singleton", False) is True
-    assert {item["name"] for item in settings["fields"]} == {"advance_account"}
+    assert {item["name"] for item in settings["fields"]} == {
+        "advance_account",
+        "exchange_gain_loss_account",
+    }
     line = _definition("payments.BankStatementLine")
     line_fields = {item["name"]: item for item in line["fields"]}
     assert line_fields["status"]["read_only"] is True

@@ -3,7 +3,7 @@
     "schemas": {
       "CreatePaymentFromLineRequest": {
         "additionalProperties": false,
-        "description": "Create a payment from one statement line (draft by default).",
+        "description": "Create, submit and match a payment from one statement line.",
         "properties": {
           "party": {
             "anyOf": [
@@ -16,12 +16,6 @@
             ],
             "description": "Customer or supplier name",
             "title": "Party"
-          },
-          "submit": {
-            "default": false,
-            "description": "Submit the created payment immediately",
-            "title": "Submit",
-            "type": "boolean"
           }
         },
         "title": "CreatePaymentFromLineRequest",
@@ -207,6 +201,13 @@
             "title": "Date Format",
             "type": "string"
           },
+          "decimal_separator": {
+            "default": ".",
+            "maxLength": 1,
+            "minLength": 1,
+            "title": "Decimal Separator",
+            "type": "string"
+          },
           "delimiter": {
             "default": ",",
             "maxLength": 1,
@@ -229,10 +230,12 @@
               },
               {
                 "type": "string"
+              },
+              {
+                "type": "null"
               }
             ],
-            "default": "0",
-            "description": "Opening balance",
+            "description": "Optional opening balance",
             "title": "Opening Balance"
           },
           "period_end": {
@@ -277,6 +280,13 @@
             "description": "Statement date",
             "format": "date",
             "title": "Statement Date",
+            "type": "string"
+          },
+          "thousands_separator": {
+            "default": ",",
+            "maxLength": 1,
+            "minLength": 1,
+            "title": "Thousands Separator",
             "type": "string"
           }
         },
@@ -426,7 +436,7 @@
     },
     "/api/v1/payments/reconciliation": {
       "get": {
-        "description": "Two-pane reconciliation data plus the balance difference.",
+        "description": "Two-pane reconciliation data plus the as-of balance difference.",
         "operationId": "payments_reconciliation",
         "parameters": [
           {
@@ -504,7 +514,7 @@
     },
     "/api/v1/payments/statement-lines/{line_id}/create-payment": {
       "post": {
-        "description": "Create a draft payment matching the line's direction and amount.",
+        "description": "Create, submit and match a payment for the statement line.",
         "operationId": "payments_create_payment_from_line",
         "parameters": [
           {

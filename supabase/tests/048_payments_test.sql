@@ -6,7 +6,7 @@
 -- invoices and locks matched statement lines. Real tables are used and
 -- the file ends with a rollback, so nothing persists.
 begin;
-select plan(37);
+select plan(39);
 
 select has_schema('payments', 'payments schema exists');
 select has_table('payments', 'payment_entry', 'payment entry table exists');
@@ -63,24 +63,65 @@ select has_trigger('payments', 'bank_statement_line', 'lock_matched_statement_li
   'statement lines carry the matched-line lock');
 select has_trigger('payments', 'payment_entry', 'audit_change',
   'payment entries are audited');
+select has_column('payments', 'payment_settings', 'exchange_gain_loss_account',
+  'payment settings hold the realized FX account');
+select has_column('payments', 'payment_allocation', 'invoice_base_amount',
+  'allocations record the base amount settled at the invoice rate');
 
--- A submitted receivable invoice and a draft payment to allocate against.
+-- A large open invoice, a small open invoice, a cancelled invoice, an
+-- EUR invoice, a real other-tenant invoice and one draft payment.
 insert into invoicing.sales_invoice
   (id, tenant_id, name, customer, posting_date, docstatus, currency_code,
    grand_total, outstanding_amount, owner_id, created_by, modified_by)
   values ('e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e001',
-    '11111111-1111-1111-1111-111111111111', 'SINV-48-OPEN', 'ACME',
-    '2026-02-10', 1, 'USD', 100, 100,
+    '11111111-1111-1111-1111-111111111111', 'SINV-48-BIG', 'ACME',
+    '2026-02-10', 1, 'USD', 1000, 1000,
     '11111111-1111-1111-1111-111111111111',
     '11111111-1111-1111-1111-111111111111',
     '11111111-1111-1111-1111-111111111111');
+insert into invoicing.sales_invoice
+  (id, tenant_id, name, customer, posting_date, docstatus, currency_code,
+   grand_total, outstanding_amount, owner_id, created_by, modified_by)
+  values ('e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e004',
+    '11111111-1111-1111-1111-111111111111', 'SINV-48-SMALL', 'ACME',
+    '2026-02-10', 1, 'USD', 30, 30,
+    '11111111-1111-1111-1111-111111111111',
+    '11111111-1111-1111-1111-111111111111',
+    '11111111-1111-1111-1111-111111111111');
+insert into invoicing.sales_invoice
+  (id, tenant_id, name, customer, posting_date, docstatus, currency_code,
+   grand_total, outstanding_amount, owner_id, created_by, modified_by)
+  values ('e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e002',
+    '11111111-1111-1111-1111-111111111111', 'SINV-48-CANCELLED', 'ACME',
+    '2026-02-10', 2, 'USD', 100, 0,
+    '11111111-1111-1111-1111-111111111111',
+    '11111111-1111-1111-1111-111111111111',
+    '11111111-1111-1111-1111-111111111111');
+insert into invoicing.sales_invoice
+  (id, tenant_id, name, customer, posting_date, docstatus, currency_code,
+   grand_total, outstanding_amount, owner_id, created_by, modified_by)
+  values ('e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e003',
+    '11111111-1111-1111-1111-111111111111', 'SINV-48-EUR', 'ACME',
+    '2026-02-10', 1, 'EUR', 100, 100,
+    '11111111-1111-1111-1111-111111111111',
+    '11111111-1111-1111-1111-111111111111',
+    '11111111-1111-1111-1111-111111111111');
+insert into invoicing.sales_invoice
+  (id, tenant_id, name, customer, posting_date, docstatus, currency_code,
+   grand_total, outstanding_amount, owner_id, created_by, modified_by)
+  values ('e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e005',
+    '22222222-2222-2222-2222-222222222222', 'SINV-48-OTHER', 'OTHER',
+    '2026-02-10', 1, 'USD', 100, 100,
+    '22222222-2222-2222-2222-222222222222',
+    '22222222-2222-2222-2222-222222222222',
+    '22222222-2222-2222-2222-222222222222');
 
 insert into payments.payment_entry
   (id, tenant_id, name, payment_type, party, posting_date, payment_account,
    amount, currency_code, owner_id, created_by, modified_by)
   values ('e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e101',
     '11111111-1111-1111-1111-111111111111', 'PAY-48-OPEN', 'Receive', 'ACME',
-    '2026-02-15', 'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e201', 100, 'USD',
+    '2026-02-15', 'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e202', 100, 'USD',
     '11111111-1111-1111-1111-111111111111',
     '11111111-1111-1111-1111-111111111111',
     '11111111-1111-1111-1111-111111111111');
@@ -91,12 +132,14 @@ select lives_ok(
       invoice_name, allocated_amount, owner_id, created_by, modified_by)
      values ('11111111-1111-1111-1111-111111111111', null,
        'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e101', 'allocations', 0, 'Sales Invoice',
-       'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e001', 'SINV-48-OPEN', 40,
+       'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e001', 'SINV-48-BIG', 40,
        '11111111-1111-1111-1111-111111111111',
        '11111111-1111-1111-1111-111111111111',
        '11111111-1111-1111-1111-111111111111')$$,
   'a valid allocation is accepted');
 
+-- Payment cap only: the invoice has 1000 open, the payment has 100, and
+-- 40 is already allocated, so 70 exceeds the payment by 10.
 select throws_ok(
   $$insert into payments.payment_allocation
      (tenant_id, parent_id, parent_field, idx, invoice_type, invoice,
@@ -105,35 +148,34 @@ select throws_ok(
        'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e101', 'allocations', 1, 'Sales Invoice',
        'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e001', 70,
        '11111111-1111-1111-1111-111111111111')$$,
-  '23514'::char(5), null::text, 'allocations above the payment amount are refused');
+  'P0001'::char(5), 'Payment allocation exceeds the payment amount',
+  'allocations above the payment amount are refused');
+
+-- Invoice cap only: 71 total is still under the payment's 100, but the
+-- small invoice has only 30 open, so 31 exceeds its outstanding amount.
 select throws_ok(
   $$insert into payments.payment_allocation
      (tenant_id, parent_id, parent_field, idx, invoice_type, invoice,
       allocated_amount, owner_id)
      values ('11111111-1111-1111-1111-111111111111',
        'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e101', 'allocations', 2, 'Sales Invoice',
-       'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e001', 61,
+       'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e004', 31,
        '11111111-1111-1111-1111-111111111111')$$,
-  '23514'::char(5), null::text, 'allocations above the invoice outstanding are refused');
+  'P0001'::char(5), 'Payment allocation exceeds the invoice outstanding amount',
+  'allocations above the invoice outstanding are refused');
+
+-- A real invoice owned by another tenant must read as unknown, not leak.
 select throws_ok(
   $$insert into payments.payment_allocation
      (tenant_id, parent_id, parent_field, idx, invoice_type, invoice,
       allocated_amount, owner_id)
      values ('11111111-1111-1111-1111-111111111111',
        'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e101', 'allocations', 3, 'Sales Invoice',
-       'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e999', 1,
+       'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e005', 1,
        '11111111-1111-1111-1111-111111111111')$$,
-  '23503'::char(5), null::text, 'an unknown/foreign invoice is refused');
+  'P0001'::char(5), 'Payment allocation names an unknown invoice',
+  'another tenant invoice is refused');
 
-insert into invoicing.sales_invoice
-  (id, tenant_id, name, customer, posting_date, docstatus, currency_code,
-   grand_total, outstanding_amount, owner_id, created_by, modified_by)
-  values ('e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e002',
-    '11111111-1111-1111-1111-111111111111', 'SINV-48-CANCELLED', 'ACME',
-    '2026-02-10', 2, 'USD', 100, 100,
-    '11111111-1111-1111-1111-111111111111',
-    '11111111-1111-1111-1111-111111111111',
-    '11111111-1111-1111-1111-111111111111');
 select throws_ok(
   $$insert into payments.payment_allocation
      (tenant_id, parent_id, parent_field, idx, invoice_type, invoice,
@@ -142,17 +184,9 @@ select throws_ok(
        'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e101', 'allocations', 4, 'Sales Invoice',
        'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e002', 1,
        '11111111-1111-1111-1111-111111111111')$$,
-  '23514'::char(5), null::text, 'a cancelled invoice cannot receive an allocation');
+  'P0001'::char(5), 'Payment allocation names an invoice that is not submitted',
+  'a cancelled invoice cannot receive an allocation');
 
-insert into invoicing.sales_invoice
-  (id, tenant_id, name, customer, posting_date, docstatus, currency_code,
-   grand_total, outstanding_amount, owner_id, created_by, modified_by)
-  values ('e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e003',
-    '11111111-1111-1111-1111-111111111111', 'SINV-48-EUR', 'ACME',
-    '2026-02-10', 1, 'EUR', 100, 100,
-    '11111111-1111-1111-1111-111111111111',
-    '11111111-1111-1111-1111-111111111111',
-    '11111111-1111-1111-1111-111111111111');
 select throws_ok(
   $$insert into payments.payment_allocation
      (tenant_id, parent_id, parent_field, idx, invoice_type, invoice,
@@ -161,7 +195,8 @@ select throws_ok(
        'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e101', 'allocations', 5, 'Sales Invoice',
        'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e003', 1,
        '11111111-1111-1111-1111-111111111111')$$,
-  '23514'::char(5), null::text, 'an invoice in another currency is refused');
+  'P0001'::char(5), 'Payment allocation names an invoice in another currency',
+  'an invoice in another currency is refused');
 
 update payments.payment_entry set docstatus = 1
  where id = 'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e101';
@@ -194,11 +229,13 @@ insert into payments.bank_statement_line
 select throws_ok(
   $$update payments.bank_statement_line set description = 'Edited'
      where id = 'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e301'$$,
-  '23514'::char(5), null::text, 'a matched statement line is locked');
+  'P0001'::char(5), 'Matched bank statement lines are locked',
+  'a matched statement line is locked');
 select throws_ok(
   $$delete from payments.bank_statement_line
      where id = 'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e301'$$,
-  '23514'::char(5), null::text, 'a matched statement line cannot be deleted');
+  'P0001'::char(5), 'Matched bank statement lines are locked',
+  'a matched statement line cannot be deleted');
 select lives_ok(
   $$update payments.bank_statement_line
      set payment_entry = null, status = 'Unmatched', matched_amount = 0
@@ -217,7 +254,7 @@ select throws_ok(
   $$insert into payments.payment_entry
      (tenant_id, name, payment_type, party, posting_date, payment_account, amount)
      values ('11111111-1111-1111-1111-111111111111', 'PAY-48-CLIENT', 'Receive',
-       'ACME', '2026-02-15', 'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e201', 10)$$,
+       'ACME', '2026-02-15', 'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e202', 10)$$,
   '42501'::char(5), null::text, 'authenticated cannot write payment tables');
 
 select * from finish();

@@ -24,13 +24,18 @@ transaction:
 | Pay       | Each invoice's payable (allocation)  | Bank/cash account (payment total)      |
 | Pay       | Advance/clearing account (remainder) |                                        |
 
-The party legs carry the transaction currency, amount and rate when the
-payment currency differs from the base; counter-legs are base amounts.
-The base total is distributed across allocations in whole cents by
-largest remainder, so the voucher always balances. The receivable or
-payable account is read from the invoice's original ledger party entry,
-not re-resolved from current settings, so a later settings change cannot
-misdirect a settlement.
+The party legs carry the transaction currency, amount and the invoice's
+own rate when the payment currency differs from the base; counter-legs
+are base amounts. The settled base amount is tracked per allocation
+(`invoice_base_amount`), so a later payment at another rate posts only
+the difference to the exchange gain/loss account and the party control
+account reaches zero when the invoice is fully paid. The base total is
+distributed across allocations in whole cents by largest remainder, so
+the voucher always balances. The receivable or payable account is read
+from the invoice's original ledger party entry, not re-resolved from
+current settings, so a later settings change cannot misdirect a
+settlement. Payment accounts are restricted to `bank`/`cash`; advances
+are Asset/Liability clearing leaves.
 
 Cancelling appends reversals through `erp_core.ledger.reverse_entries`
 and restores each invoice's outstanding amount in the same transaction.
@@ -62,26 +67,38 @@ is refused, and a held invoice lock makes the other submit wait.
 
 ## Bank statements and matching
 
-A statement is a batch with one stable `source_hash` per bank account;
-re-importing the same file returns it instead of duplicating rows. Lines
-carry a fingerprint over their canonical fields plus a per-file
-occurrence counter, so identical transactions stay distinct while a
-retry reproduces the same hashes. `erp_payments.imports.parse_statement_csv`
-is the parser seam: a future MT940/CAMT.053/OFX parser returns the same
-`ParsedStatement` shape.
+A statement is a batch with one stable `source_hash` per bank account,
+normalized for line endings; re-importing the same file returns it
+instead of duplicating rows. Lines carry a fingerprint over bank account,
+date, description, amount, reference and a per-file occurrence counter
+(never the statement id), so overlapping re-exports skip what was already
+imported while identical transactions stay distinct. Imports are capped
+at 1,000 rows and 2 MB. `erp_payments.imports.parse_statement_csv` is the
+parser seam: a future MT940/CAMT.053/OFX parser returns the same
+`ParsedStatement` shape, with explicit decimal/thousands separators and
+currency-place validation.
 
 The suggestion score is deliberately small and documented in
-`erp_payments.matching.match_score`: direction and remaining amount are
-hard requirements, exact amount 60 / partial 45, shared non-empty
-reference 25, and date proximity up to 15 (minus two per day, zero after
-seven days). Matching locks the line and the payment row, caps the sum
-of matched lines at the payment amount, and locks the line once matched
-(a database trigger allows only the un-match update). Reconciliation
-compares the accounting balance service's bank-account balance with the
-statement closing balance.
+`erp_payments.matching.match_score`: direction, remaining amount and a
+seven-day date window are hard requirements; exact amount scores 60 /
+partial 45, a shared non-empty reference 25, and date proximity up to 15
+(minus two per day). The constants are named in code. Matching locks the
+payment row first and then the line (the same order cancellation uses),
+caps the sum of matched lines at the payment amount, and locks the line
+once matched (a database trigger allows only the un-match update). A
+matched payment cannot be cancelled until its line is un-matched.
+Reconciliation reports the accounting balance as of the statement
+closing date, converted to the bank currency with its places, and says
+when the ledger or rate is unavailable. `create-payment` now submits and
+matches the new payment, storing the party supplied by the caller or the
+line description.
 
 ## Permissions and tests
 
+The invoicing seam documents each method's contract: `lock_invoices`
+locks rows in id order, `party_ledger` returns the original party account
+and base amount, `base_currency`/`currency_info`/`quote_rate` expose the
+currency rules, and `apply_allocations` maintains outstanding/status.
 `modules/payments/metadata/permissions.yaml` defines Payments Manager,
 Payments User and Bank Reconciliation; Tenant Admin holds everything.
 Payment staff also need the accounting/invoicing read roles for account

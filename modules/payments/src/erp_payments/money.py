@@ -4,8 +4,11 @@ Pure functions over :class:`~decimal.Decimal`, mirroring the invoicing
 module's rules without importing it (``ARCHITECTURE.md`` §9.11): the
 transaction currency's own decimal places and rounding rule when master
 data is available, two places half-up otherwise, and the ledger's fixed
-two-decimal base scale. The payment voucher distributes its base total
-across allocation legs in whole cents so it always balances exactly.
+two-decimal base scale. The currency lookups themselves go through the
+``invoicing.invoices`` service; only these pure arithmetic helpers stay
+local because a registry service adds no value to ``round``/``allocate``.
+The payment voucher distributes its base total across allocation legs in
+whole cents so it always balances exactly.
 """
 
 from __future__ import annotations

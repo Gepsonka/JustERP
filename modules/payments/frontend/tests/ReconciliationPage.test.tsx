@@ -1,5 +1,5 @@
 import type { ReactElement, ReactNode } from "react";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -44,6 +44,7 @@ const LINE = {
   reference: "TRX-1",
   status: "Unmatched",
   payment_entry: null,
+  payment_name: null as string | null,
   matched_amount: "0",
   version: 1,
   suggestions: [{ payment_entry: PAYMENT, score: 95, remaining_amount: "50.00" }],
@@ -79,6 +80,11 @@ function reconciliation(status: "Unmatched" | "Matched", paymentEntry: string | 
       statement_closing_balance: "50.00",
       difference: "0.00",
       unmatched_amount: paymentEntry === null ? "50.00" : "0",
+      currency_code: "USD",
+      places: 2,
+      as_of: "2026-02-28",
+      gl_available: true,
+      unavailable_reason: null,
     },
   };
 }
@@ -134,5 +140,245 @@ describe("ReconciliationPage", () => {
       expect(calls).toContain("POST /api/v1/payments/statement-lines/line-1/match"),
     );
     await waitFor(() => expect(screen.getByText("Matched")).toBeInTheDocument());
+  });
+
+  it("rolls back the optimistic match when the server refuses it", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+        if (url.includes("payments.BankAccount")) {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: () => Promise.resolve({ items: [ACCOUNT] }),
+          });
+        }
+        if (url.includes("/reconciliation")) {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: () => Promise.resolve(reconciliation("Unmatched", null)),
+          });
+        }
+        if (url.includes("/match") && init?.method === "POST") {
+          return Promise.resolve({
+            ok: false,
+            status: 400,
+            json: () => Promise.resolve({ title: "payment is used up" }),
+          });
+        }
+        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({}) });
+      }),
+    );
+    render(wrap(<ReconciliationPage />));
+    expect(await screen.findByText("ACME transfer")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Match" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("payment is used up");
+    expect(screen.getByRole("option", { name: /ACME transfer/ })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.getByText("Unmatched")).toBeInTheDocument();
+  });
+
+  it("un-matches a line and shows the payment name, not its UUID", async () => {
+    const user = userEvent.setup();
+    let didUnmatch = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+        if (url.includes("payments.BankAccount")) {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: () => Promise.resolve({ items: [ACCOUNT] }),
+          });
+        }
+        if (url.includes("/reconciliation")) {
+          const body = didUnmatch
+            ? reconciliation("Unmatched", null)
+            : reconciliation("Matched", "pay-1");
+          if (body.lines[0] !== undefined) body.lines[0].payment_name = "PAY-2026-00001";
+          return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) });
+        }
+        if (url.includes("/unmatch") && init?.method === "POST") {
+          didUnmatch = true;
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: () => Promise.resolve({ line: { ...LINE, status: "Unmatched" } }),
+          });
+        }
+        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({}) });
+      }),
+    );
+    render(wrap(<ReconciliationPage />));
+    expect(await screen.findByText(/PAY-2026-00001/)).toBeInTheDocument();
+    expect(screen.queryByText("pay-1")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Un-match" }));
+    await waitFor(() => expect(screen.getByText("Unmatched")).toBeInTheDocument());
+  });
+
+  it("creates and matches a payment from the selected line", async () => {
+    const user = userEvent.setup();
+    let didCreate = false;
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+        calls.push(`${init?.method ?? "GET"} ${url}`);
+        if (url.includes("payments.BankAccount")) {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: () => Promise.resolve({ items: [ACCOUNT] }),
+          });
+        }
+        if (url.includes("/reconciliation")) {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: () =>
+              Promise.resolve(
+                didCreate ? reconciliation("Matched", "pay-1") : reconciliation("Unmatched", null),
+              ),
+          });
+        }
+        if (url.includes("/create-payment") && init?.method === "POST") {
+          didCreate = true;
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: () => Promise.resolve({ payment: PAYMENT, line: LINE }),
+          });
+        }
+        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({}) });
+      }),
+    );
+    render(wrap(<ReconciliationPage />));
+    expect(await screen.findByText("ACME transfer")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Create payment" }));
+    await waitFor(() =>
+      expect(calls).toContain("POST /api/v1/payments/statement-lines/line-1/create-payment"),
+    );
+    await waitFor(() => expect(screen.getByText("Matched")).toBeInTheDocument());
+  });
+
+  it("supports roving focus with Arrow keys and Enter/Space selection", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string) => {
+        if (url.includes("payments.BankAccount")) {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: () => Promise.resolve({ items: [ACCOUNT] }),
+          });
+        }
+        if (url.includes("/reconciliation")) {
+          const body = reconciliation("Unmatched", null);
+          body.lines.push({
+            ...LINE,
+            id: "line-2",
+            name: "BSL-00002",
+            description: "Second transfer",
+            reference: "TRX-2",
+            status: "Unmatched" as const,
+            payment_entry: null,
+            payment_name: null as string | null,
+            matched_amount: "0",
+            version: 1,
+            suggestions: [],
+          });
+          return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) });
+        }
+        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({}) });
+      }),
+    );
+    render(wrap(<ReconciliationPage />));
+    const first = await screen.findByRole("option", { name: /ACME transfer/ });
+    const second = screen.getByRole("option", { name: /Second transfer/ });
+    first.focus();
+    await user.keyboard("{ArrowDown}");
+    expect(second).toHaveAttribute("aria-selected", "true");
+    expect(document.activeElement).toBe(second);
+    await user.keyboard(" ");
+    expect(second).toHaveAttribute("aria-selected", "true");
+    await user.keyboard("{ArrowUp}");
+    expect(first).toHaveAttribute("aria-selected", "true");
+    await user.keyboard("{Enter}");
+    expect(first).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("submits the import dialog separators and opening balance", async () => {
+    const user = userEvent.setup();
+    const bodies: unknown[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+        if (url.includes("payments.BankAccount")) {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: () => Promise.resolve({ items: [ACCOUNT] }),
+          });
+        }
+        if (url.includes("/reconciliation")) {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: () => Promise.resolve(reconciliation("Unmatched", null)),
+          });
+        }
+        if (url.includes("/statements/import") && init?.method === "POST") {
+          bodies.push(JSON.parse(String(init.body)));
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: () => Promise.resolve({ statement: {}, created: true, line_count: 1 }),
+          });
+        }
+        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({}) });
+      }),
+    );
+    render(wrap(<ReconciliationPage />));
+    await screen.findByText("ACME transfer");
+    await user.click(screen.getByRole("button", { name: "Import CSV" }));
+    const file = new File(
+      ["Date,Description,Amount,Reference\n2026-02-15,One,1.234,56,REF\n"],
+      "statement.csv",
+      {
+        type: "text/csv",
+      },
+    );
+    await user.upload(screen.getByLabelText("CSV file"), file);
+    fireEvent.change(screen.getByLabelText("Statement date"), {
+      target: { value: "2026-02-28" },
+    });
+    fireEvent.change(screen.getByLabelText("Opening balance (optional)"), {
+      target: { value: "10" },
+    });
+    fireEvent.change(screen.getByLabelText("Decimal separator"), {
+      target: { value: "," },
+    });
+    fireEvent.change(screen.getByLabelText("Thousands separator"), {
+      target: { value: "." },
+    });
+    await user.click(screen.getByRole("button", { name: "Import" }));
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({
+      opening_balance: "10",
+      decimal_separator: ",",
+      thousands_separator: ".",
+      mapping: {
+        date: "Date",
+        description: "Description",
+        amount: "Amount",
+        reference: "Reference",
+      },
+    });
+    expect(await screen.findByText(/Imported 1 statement line/)).toBeInTheDocument();
   });
 });

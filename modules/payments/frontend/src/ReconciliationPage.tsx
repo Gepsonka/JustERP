@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, JSX, KeyboardEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { FileSpreadsheet, GitCompareArrows, HandCoins, Link2Off, RefreshCw } from "lucide-react";
+import { FileSpreadsheet, GitCompareArrows, Link2, Link2Off, Plus } from "lucide-react";
 import { useI18n } from "@justerp/engine";
 import {
   Button,
@@ -19,12 +19,6 @@ import {
   SelectTrigger,
   SelectValue,
   StatusBadge,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
 } from "@justerp/ui";
 import {
   createPaymentFromLine,
@@ -54,6 +48,7 @@ export function ReconciliationPage(): JSX.Element {
   const [selectedLine, setSelectedLine] = useState<string | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const lineRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
   const accounts = useQuery({
     queryKey: ["payments", "bank-accounts"],
@@ -123,7 +118,7 @@ export function ReconciliationPage(): JSX.Element {
         caught instanceof Error ? caught.message : t("payments.reconciliation.match_failed"),
       );
     },
-    onSettled: () => {
+    onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: [...KEY, bankAccount] });
     },
   });
@@ -157,7 +152,7 @@ export function ReconciliationPage(): JSX.Element {
         caught instanceof Error ? caught.message : t("payments.reconciliation.unmatch_failed"),
       );
     },
-    onSettled: () => {
+    onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: [...KEY, bankAccount] });
     },
   });
@@ -174,12 +169,25 @@ export function ReconciliationPage(): JSX.Element {
     },
   });
 
-  function moveSelection(event: KeyboardEvent<HTMLTableRowElement>, index: number): void {
+  function selectLine(lineId: string): void {
+    setSelectedLine(lineId);
+    lineRefs.current[lineId]?.focus();
+  }
+
+  function onLinesKeyDown(event: KeyboardEvent<HTMLDivElement>): void {
+    const current = lines.findIndex((line) => line.id === selectedLine);
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      const line = lines[current];
+      if (line !== undefined) selectLine(line.id);
+      return;
+    }
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     event.preventDefault();
     const delta = event.key === "ArrowDown" ? 1 : -1;
-    const next = lines[Math.min(Math.max(index + delta, 0), lines.length - 1)];
-    if (next !== undefined) setSelectedLine(next.id);
+    const next =
+      lines[Math.min(Math.max((current < 0 ? 0 : current) + delta, 0), lines.length - 1)];
+    if (next !== undefined) selectLine(next.id);
   }
 
   if (accounts.isPending) return <p role="status">{t("payments.reconciliation.loading")}</p>;
@@ -231,7 +239,9 @@ export function ReconciliationPage(): JSX.Element {
           <div className="grid gap-3 md:grid-cols-4">
             <Summary
               label={t("payments.reconciliation.gl_balance")}
-              value={reconciliation.data.summary.gl_balance}
+              value={
+                reconciliation.data.summary.gl_balance ?? t("payments.reconciliation.unavailable")
+              }
             />
             <Summary
               label={t("payments.reconciliation.statement_balance")}
@@ -239,7 +249,9 @@ export function ReconciliationPage(): JSX.Element {
             />
             <Summary
               label={t("payments.reconciliation.difference")}
-              value={reconciliation.data.summary.difference}
+              value={
+                reconciliation.data.summary.difference ?? t("payments.reconciliation.unavailable")
+              }
             />
             <Summary
               label={t("payments.reconciliation.unmatched")}
@@ -256,42 +268,41 @@ export function ReconciliationPage(): JSX.Element {
                   {t("payments.reconciliation.no_lines")}
                 </p>
               ) : (
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>{t("payments.reconciliation.line_date")}</TableHead>
-                      <TableHead>{t("payments.reconciliation.description")}</TableHead>
-                      <TableHead className="text-end">
-                        {t("payments.reconciliation.amount")}
-                      </TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {lines.map((line, index) => (
-                      <TableRow
-                        key={line.id}
-                        tabIndex={0}
-                        aria-selected={selected?.id === line.id}
-                        className={
-                          selected?.id === line.id ? "cursor-pointer bg-muted" : "cursor-pointer"
-                        }
-                        onClick={() => setSelectedLine(line.id)}
-                        onKeyDown={(event) => moveSelection(event, index)}
-                      >
-                        <TableCell className="pe-3">{line.line_date}</TableCell>
-                        <TableCell className="pe-3">
-                          <span className="block">{line.description}</span>
-                          <StatusBadge tone={line.payment_entry === null ? "warning" : "success"}>
-                            {line.payment_entry === null
-                              ? t("payments.reconciliation.unmatched_status")
-                              : t("payments.reconciliation.matched")}
-                          </StatusBadge>
-                        </TableCell>
-                        <TableCell className="text-end tabular-nums">{line.amount}</TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
+                <div
+                  role="listbox"
+                  aria-label={t("payments.reconciliation.statement_lines")}
+                  className="flex flex-col"
+                  onKeyDown={onLinesKeyDown}
+                >
+                  {lines.map((line) => (
+                    <div
+                      key={line.id}
+                      ref={(element) => {
+                        lineRefs.current[line.id] = element;
+                      }}
+                      role="option"
+                      aria-selected={selected?.id === line.id}
+                      tabIndex={selected?.id === line.id ? 0 : -1}
+                      className={
+                        selected?.id === line.id
+                          ? "grid cursor-pointer grid-cols-[7rem_1fr_7rem] gap-2 border-b border-border bg-muted px-3 py-2 text-sm last:border-b-0"
+                          : "grid cursor-pointer grid-cols-[7rem_1fr_7rem] gap-2 border-b border-border px-3 py-2 text-sm last:border-b-0"
+                      }
+                      onClick={() => selectLine(line.id)}
+                    >
+                      <span>{line.line_date}</span>
+                      <span>
+                        <span className="block">{line.description}</span>
+                        <StatusBadge tone={line.payment_entry === null ? "warning" : "success"}>
+                          {line.payment_entry === null
+                            ? t("payments.reconciliation.unmatched_status")
+                            : t("payments.reconciliation.matched")}
+                        </StatusBadge>
+                      </span>
+                      <span className="text-end tabular-nums">{line.amount}</span>
+                    </div>
+                  ))}
+                </div>
               )}
             </div>
             <div className="rounded-lg border border-border">
@@ -305,7 +316,8 @@ export function ReconciliationPage(): JSX.Element {
               ) : selected.payment_entry !== null ? (
                 <div className="flex flex-col gap-3 p-3">
                   <p className="text-sm">
-                    {t("payments.reconciliation.matched")}: {selected.payment_entry}
+                    {t("payments.reconciliation.matched")}:{" "}
+                    {selected.payment_name ?? selected.payment_entry}
                   </p>
                   <Button
                     type="button"
@@ -351,7 +363,7 @@ export function ReconciliationPage(): JSX.Element {
                             })
                           }
                         >
-                          <HandCoins aria-hidden className="size-4" />
+                          <Link2 aria-hidden className="size-4" />
                           {t("payments.reconciliation.match")}
                         </Button>
                       </div>
@@ -363,7 +375,7 @@ export function ReconciliationPage(): JSX.Element {
                     disabled={createPayment.isPending}
                     onClick={() => createPayment.mutate(selected.id)}
                   >
-                    <RefreshCw aria-hidden className="size-4" />
+                    <Plus aria-hidden className="size-4" />
                     {t("payments.reconciliation.create_payment")}
                   </Button>
                 </div>
@@ -407,15 +419,14 @@ function ImportDialog({
   const [fileName, setFileName] = useState("");
   const [csv, setCsv] = useState("");
   const [statementDate, setStatementDate] = useState("");
+  const [opening, setOpening] = useState("");
   const [closing, setClosing] = useState("0");
-  const [dateColumn, setDateColumn] = useState(t("payments.reconciliation.column_date"));
-  const [descriptionColumn, setDescriptionColumn] = useState(
-    t("payments.reconciliation.column_description"),
-  );
-  const [amountColumn, setAmountColumn] = useState(t("payments.reconciliation.column_amount"));
-  const [referenceColumn, setReferenceColumn] = useState(
-    t("payments.reconciliation.column_reference"),
-  );
+  const [decimalSeparator, setDecimalSeparator] = useState(".");
+  const [thousandsSeparator, setThousandsSeparator] = useState(",");
+  const [dateColumn, setDateColumn] = useState("Date");
+  const [descriptionColumn, setDescriptionColumn] = useState("Description");
+  const [amountColumn, setAmountColumn] = useState("Amount");
+  const [referenceColumn, setReferenceColumn] = useState("Reference");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
@@ -424,7 +435,14 @@ function ImportDialog({
     const file = event.target.files?.[0];
     if (file === undefined) return;
     setFileName(file.name);
-    setCsv(await file.text());
+    setCsv(
+      await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result ?? ""));
+        reader.onerror = () => reject(reader.error ?? new Error("Could not read the file"));
+        reader.readAsText(file);
+      }),
+    );
   }
 
   async function onImport() {
@@ -438,9 +456,11 @@ function ImportDialog({
       const result = await importStatement({
         bank_account: bankAccountId,
         statement_date: statementDate,
-        opening_balance: "0",
+        ...(opening === "" ? {} : { opening_balance: opening }),
         closing_balance: closing,
         csv_text: csv,
+        decimal_separator: decimalSeparator,
+        thousands_separator: thousandsSeparator,
         source_file_name: fileName === "" ? undefined : fileName,
         mapping: {
           date: dateColumn,
@@ -470,7 +490,7 @@ function ImportDialog({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{t("payments.reconciliation.import_title")}</DialogTitle>
-          <DialogDescription>{t("payments.reconciliation.import")}</DialogDescription>
+          <DialogDescription>{t("payments.reconciliation.import_description")}</DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-3">
           <div className="flex flex-col gap-1.5">
@@ -495,14 +515,46 @@ function ImportDialog({
               onChange={(event) => setStatementDate(event.target.value)}
             />
           </div>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="payments-closing">{t("payments.reconciliation.import_closing")}</Label>
-            <Input
-              id="payments-closing"
-              inputMode="decimal"
-              value={closing}
+          <div className="grid gap-2 sm:grid-cols-2">
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="payments-opening">
+                {t("payments.reconciliation.import_opening")}
+              </Label>
+              <Input
+                id="payments-opening"
+                inputMode="decimal"
+                value={opening}
+                disabled={busy}
+                onChange={(event) => setOpening(event.target.value)}
+              />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="payments-closing">
+                {t("payments.reconciliation.import_closing")}
+              </Label>
+              <Input
+                id="payments-closing"
+                inputMode="decimal"
+                value={closing}
+                disabled={busy}
+                onChange={(event) => setClosing(event.target.value)}
+              />
+            </div>
+          </div>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <ColumnInput
+              id="payments-decimal-separator"
+              label={t("payments.reconciliation.import_decimal_separator")}
+              value={decimalSeparator}
+              onChange={setDecimalSeparator}
               disabled={busy}
-              onChange={(event) => setClosing(event.target.value)}
+            />
+            <ColumnInput
+              id="payments-thousands-separator"
+              label={t("payments.reconciliation.import_thousands_separator")}
+              value={thousandsSeparator}
+              onChange={setThousandsSeparator}
+              disabled={busy}
             />
           </div>
           <div className="grid gap-2 sm:grid-cols-2">
@@ -548,7 +600,7 @@ function ImportDialog({
         </div>
         <DialogFooter>
           <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>
-            {t("payments.invoice.cancel")}
+            {t("payments.reconciliation.import_cancel")}
           </Button>
           <Button type="button" disabled={busy} onClick={() => void onImport()}>
             {t("payments.reconciliation.import_submit")}

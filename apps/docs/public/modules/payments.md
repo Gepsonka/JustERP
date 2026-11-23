@@ -18,7 +18,13 @@ A payment has a direction, a party, a posting date, the bank or cash
 chart account that holds the money, an amount, a currency and an
 exchange rate (resolved from Currency Rate when left empty). A
 **Receive** payment is money from a customer; a **Pay** payment is money
-to a supplier.
+to a supplier. The amount and every allocation must fit the payment
+currency's own decimal places (JPY 0, USD 2, KWD 3); the server refuses
+extra places with a field error instead of rounding silently.
+
+When a foreign invoice is paid at a different rate, the base difference
+posts to the **Exchange gain/loss account** in Payment Settings; the
+invoice's control account returns to zero when it is fully paid.
 
 The **Allocations** child table names the invoices the payment settles:
 each row carries the invoice type, the invoice, and the amount to apply.
@@ -60,11 +66,18 @@ for the CSV column that holds each canonical field:
 | `amount`      | yes      | signed: deposit positive, withdrawal negative |
 | `reference`   | no       | cheque/transfer reference                     |
 
-Re-importing the same file is idempotent: the file hash returns the
-existing statement and fingerprints keep identical rows distinct. The
-parser is a module-local seam, so MT940/CAMT.053/OFX can be added later
-without changing the matching tables. Manual statement lines can also be
-created through the generic API.
+Re-importing the same file is idempotent even with different line
+endings: the hash is normalized. Line fingerprints are per bank account,
+not per statement, so a re-export with overlapping dates skips the
+transactions already imported instead of duplicating them. Each import
+is limited to 1,000 rows and 2 MB; larger files are refused with a clear
+error. The parser is a module-local seam, so MT940/CAMT.053/OFX can be
+added later without changing the matching tables. Manual statement lines
+can also be created through the generic API.
+
+The import dialog takes explicit decimal and thousands separators
+(`.`/`,` by default, `,`/`.` or `,`/space for European files), an optional
+opening balance and the bank's closing balance.
 
 ## Reconciliation
 
@@ -79,12 +92,17 @@ payments for the selected line, with an automatic suggestion score:
 - the payment date scores up to 15, dropping by two per day and zero
   outside seven days.
 
-Match a line to a payment, or create a draft payment from the line
-(direction, amount, bank account and reference prefilled). Many statement
-lines may settle one payment until its amount is used up. A matched line
-is locked: un-match it before editing or deleting it. The summary shows
-the GL bank balance, the statement closing balance, their difference and
-the unmatched amount, so outstanding items are visible at a glance.
+Match a line to a payment, or create, submit and match a payment from
+the line (direction, amount, bank account, party and reference
+prefilled). Many statement lines may settle one payment until its amount
+is used up. A matched line is locked: un-match it before editing or
+deleting it, and a payment matched to a line cannot be cancelled until
+that line is un-matched. The summary shows the GL bank balance as of the
+statement closing date, converted to the bank account's currency and
+rounded with its places, the statement closing balance, their difference
+and the unmatched amount. If the ledger service or a required exchange
+rate is unavailable, the GL side reports **Unavailable** instead of a
+false zero.
 
 Matching is atomic: the line and the payment are row-locked, so two
 people cannot over-match the same payment.

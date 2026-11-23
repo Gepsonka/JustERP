@@ -7,13 +7,15 @@ and moves each allocated invoice's outstanding amount through the
 ``invoicing.invoices`` service. Cancelling appends reversals and restores
 the outstanding amounts in the same transaction.
 
-Receive: debit the bank/cash account, credit each invoice's receivable
-(party leg), and credit the configured advance account for any remainder.
-Pay: debit each payable (party leg) and the advance account for any
-remainder, then credit the bank/cash account. Party legs carry the
-transaction currency, amount and rate; counter-legs are base amounts.
-The base total is distributed across allocation legs in smallest units,
-so the voucher always balances to the cent.
+A Receive payment debits the bank/cash account and credits each invoice's
+receivable at the invoice's own base amount, crediting the advance
+account for any remainder. A Pay payment debits each payable and the
+advance account, then credits the bank/cash account. When the payment
+rate differs from the invoice rate the base difference goes to the
+configured exchange gain/loss account, so the party control account
+returns to zero when an invoice is fully paid. The base total is
+distributed across allocation legs in smallest units, so the voucher
+always balances to the cent.
 
 All functions take the request transaction's connection and never
 commit: a refusal rolls the whole submit/cancel back.
@@ -21,6 +23,7 @@ commit: a refusal rolls the whole submit/cancel back.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -31,15 +34,12 @@ import asyncpg
 from erp_core import errors
 from erp_core.ledger import reverse_entries
 
-from erp_payments.currency import (
-    DEFAULT_CURRENCY,
-    quote_rate,
-    stored_rate,
-    valid_currency_code,
-)
+from erp_payments.currency import DEFAULT_CURRENCY, stored_rate, valid_currency_code
 from erp_payments.documents import (
     ADVANCE_ACCOUNT,
+    EXCHANGE_GAIN_LOSS_ACCOUNT,
     INVOICE_ENTITIES,
+    INVOICE_SERVICE,
     PAY,
     PAYMENT_ENTRY,
     RECEIVE,
@@ -50,7 +50,15 @@ from erp_payments.documents import (
     to_date,
     validate_account,
 )
-from erp_payments.money import BASE_PLACES, MAX_AMOUNT, allocate_cents, to_decimal
+from erp_payments.money import (
+    BASE_PLACES,
+    DEFAULT_PLACES,
+    DEFAULT_ROUNDING,
+    MAX_AMOUNT,
+    allocate_cents,
+    round_money,
+    to_decimal,
+)
 
 __all__ = [
     "INVOICE_SERVICE",
@@ -65,7 +73,14 @@ __all__ = [
 
 #: Services the accounting and invoicing modules provide (§10.7).
 POSTING_SERVICE: Final = "accounting.posting"
-INVOICE_SERVICE: Final = "invoicing.invoices"
+
+#: Seeded chart account used when Payment Settings names no exchange account.
+EXCHANGE_FALLBACK_CODE: Final = "5400"
+
+#: Payment accounts are real money accounts; advances are clearing accounts.
+PAYMENT_ACCOUNT_TYPES: Final = ("bank", "cash")
+ADVANCE_ROOT_TYPES: Final = ("Asset", "Liability")
+ADVANCE_ACCOUNT_TYPES: Final = ("none", "bank", "cash")
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,6 +107,11 @@ class AllocationPlan:
     invoice_name: str
     amount: Decimal
     account: UUID
+    invoice_base_amount: Decimal
+    invoice_leg_cents: int
+    adjustment_cents: int
+    fx_cents: int
+    invoice_rate: Decimal
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,33 +132,71 @@ class PaymentPlan:
     legs: tuple[PostingLeg, ...]
 
 
+def _payment_name(header: dict[str, Any], payment_id: UUID) -> str:
+    """The payment's display name (falls back to its id for malformed rows)."""
+    value = header.get("name")
+    return str(value) if value is not None else str(payment_id)
+
+
 def _cents(amount: Decimal, *, rate: Decimal) -> int:
     """Convert a transaction amount to base-currency smallest units."""
-    base = (amount * rate).quantize(Decimal(1).scaleb(-BASE_PLACES), rounding="ROUND_HALF_UP")
+    base = round_money(amount * rate, places=BASE_PLACES, rounding="half_up")
     return int(base * (10**BASE_PLACES))
 
 
-async def prepare_payment(
+def _base_cents(amount: Decimal) -> int:
+    """Convert an already-base amount to smallest units (half-up)."""
+    return int(round_money(amount, places=BASE_PLACES, rounding="half_up") * (10**BASE_PLACES))
+
+
+def _check_places(value: Decimal, *, places: int, field: str) -> None:
+    """Refuse an amount with more decimals than its currency carries."""
+    exponent = value.as_tuple().exponent
+    if not isinstance(exponent, int) or -exponent > places:
+        raise errors.ValidationError(
+            f"Invalid payment: {field} carries more than {places} decimal places",
+            field_errors=[{"field": field, "message": f"at most {places} decimal places"}],
+        )
+
+
+def _sided_leg(
+    account: UUID,
+    cents: int,
+    *,
+    side: int,
+    remarks: str | None = None,
+    party_type: str | None = None,
+    party: str | None = None,
+    transaction_currency: str | None = None,
+    transaction_amount: Decimal | None = None,
+    exchange_rate: Decimal | None = None,
+) -> PostingLeg | None:
+    """Build one leg; ``side`` is +1 for debit, -1 for credit, 0 drops it."""
+    if cents == 0:
+        return None
+    base = Decimal(abs(cents)) / (10**BASE_PLACES)
+    debit = base if side > 0 else Decimal(0)
+    credit = base if side < 0 else Decimal(0)
+    return PostingLeg(
+        account=account,
+        debit=debit,
+        credit=credit,
+        transaction_currency=transaction_currency,
+        transaction_amount=transaction_amount,
+        exchange_rate=exchange_rate,
+        party_type=party_type,
+        party=party,
+        remarks=remarks,
+    )
+
+
+async def _validate_header(
     connection: asyncpg.Connection,
     *,
     tenant_id: UUID,
     payment_id: UUID,
-    features: Any,
-    services: Any,
-) -> PaymentPlan:
-    """Validate a draft payment and build its posting plan (submit path).
-
-    Locks every allocated invoice through the invoicing service before
-    checking the outstanding amounts, so two concurrent payments against
-    the same invoice cannot both succeed. A refusal happens before
-    anything posts.
-    """
-    invoice_service = services.optional(INVOICE_SERVICE) if services is not None else None
-    if invoice_service is None:
-        raise errors.ValidationError(
-            "Payment cannot be submitted: the invoicing service is unavailable",
-            field_errors=[{"field": "docstatus", "message": "enable the Invoicing module first"}],
-        )
+) -> tuple[dict[str, Any], str, str, Decimal, str, date]:
+    """Load and validate the draft header; return the normalized fields."""
     header = await load_payment(connection, tenant_id=tenant_id, payment_id=payment_id)
     if int(header["docstatus"]) != 0:
         raise errors.ValidationError(
@@ -169,74 +227,154 @@ async def prepare_payment(
             f"Invalid {PAYMENT_ENTRY} document: the currency code is not ISO 4217",
             field_errors=[{"field": "currency_code", "message": "must be three uppercase letters"}],
         )
-    base = valid_currency_code(await invoice_service.base_currency(connection, tenant_id=tenant_id))
-    if base is None:
-        base = DEFAULT_CURRENCY
     posting_date = to_date(header["posting_date"])
+    return header, payment_type, party, amount, currency, posting_date
+
+
+async def _currency_places(
+    connection: asyncpg.Connection,
+    *,
+    tenant_id: UUID,
+    service: Any,
+    features: Any,
+    currency: str,
+    amount: Decimal,
+) -> int:
+    """Resolve and validate the payment currency's decimal places."""
+    info = await service.currency_info(
+        connection, tenant_id=tenant_id, features=features, code=currency
+    )
+    if info is None:
+        if features is not None and await features.available("masterdata.currency"):
+            raise errors.ValidationError(
+                f"Invalid {PAYMENT_ENTRY} document: unknown currency {currency}",
+                field_errors=[{"field": "currency_code", "message": "no active currency"}],
+            )
+        places, _rounding = DEFAULT_PLACES, DEFAULT_ROUNDING
+    else:
+        places, _rounding = info
+    _check_places(amount, places=places, field="amount")
+    return places
+
+
+async def _resolve_rate(
+    connection: asyncpg.Connection,
+    *,
+    tenant_id: UUID,
+    service: Any,
+    features: Any,
+    header: dict[str, Any],
+    currency: str,
+    base: str,
+    posting_date: date,
+) -> Decimal:
+    """Resolve the payment-to-base rate, using the service's quote seam."""
     rate = stored_rate(header.get("exchange_rate"))
     if currency == base:
-        rate = Decimal(1)
-    elif rate is None:
-        rate = await quote_rate(
-            connection,
-            tenant_id=tenant_id,
-            features=features,
-            from_code=currency,
-            to_code=base,
-            on_date=posting_date,
-        )
-        if rate is None:
-            raise errors.ValidationError(
-                f"Invalid {PAYMENT_ENTRY} document: no exchange rate for {currency} to {base}",
-                field_errors=[
-                    {
-                        "field": "exchange_rate",
-                        "message": "provide the rate or add a Currency Rate for the posting date",
-                    }
-                ],
-            )
-    payment_account = UUID(str(header["payment_account"]))
-    await validate_account(
+        return Decimal(1)
+    if rate is not None:
+        return rate
+    quote = await service.quote_rate(
         connection,
         tenant_id=tenant_id,
-        account_id=payment_account,
-        field="payment_account",
-        currency=currency,
+        features=features,
+        from_code=currency,
+        to_code=base,
+        on_date=posting_date,
     )
-    bank_account = header.get("bank_account")
-    if bank_account is not None:
-        bank = await connection.fetchrow(
-            "SELECT account, upper(currency_code) AS currency_code, active"
-            " FROM payments.bank_account"
-            " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
-            UUID(str(bank_account)),
-            tenant_id,
+    if quote is None:
+        raise errors.ValidationError(
+            f"Invalid {PAYMENT_ENTRY} document: no exchange rate for {currency} to {base}",
+            field_errors=[
+                {
+                    "field": "exchange_rate",
+                    "message": "provide the rate or add a Currency Rate for the posting date",
+                }
+            ],
         )
-        if bank is None:
-            raise errors.ValidationError(
-                "Invalid payment: the bank account is unknown in this tenant",
-                field_errors=[{"field": "bank_account", "message": "unknown bank account"}],
-            )
-        if not bool(bank["active"]):
-            raise errors.ValidationError(
-                "Invalid payment: the bank account is inactive",
-                field_errors=[{"field": "bank_account", "message": "enable the bank account"}],
-            )
-        if UUID(str(bank["account"])) != payment_account:
-            raise errors.ValidationError(
-                "Invalid payment: the bank account uses another ledger account",
-                field_errors=[
-                    {
-                        "field": "bank_account",
-                        "message": "must link the selected payment account",
-                    }
-                ],
-            )
-        if str(bank["currency_code"]) != currency:
-            raise errors.ValidationError(
-                "Invalid payment: the bank account currency differs",
-                field_errors=[{"field": "bank_account", "message": f"must be kept in {currency}"}],
-            )
+    return Decimal(str(quote))
+
+
+async def _validate_bank_account(
+    connection: asyncpg.Connection,
+    *,
+    tenant_id: UUID,
+    header: dict[str, Any],
+    payment_account: UUID,
+    currency: str,
+) -> None:
+    """Validate the optional bank master against the payment account."""
+    bank_account = header.get("bank_account")
+    if bank_account is None:
+        return
+    bank = await connection.fetchrow(
+        "SELECT account, upper(currency_code) AS currency_code, active"
+        " FROM payments.bank_account"
+        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
+        UUID(str(bank_account)),
+        tenant_id,
+    )
+    if bank is None:
+        raise errors.ValidationError(
+            "Invalid payment: the bank account is unknown in this tenant",
+            field_errors=[{"field": "bank_account", "message": "unknown bank account"}],
+        )
+    if not bool(bank["active"]):
+        raise errors.ValidationError(
+            "Invalid payment: the bank account is inactive",
+            field_errors=[{"field": "bank_account", "message": "enable the bank account"}],
+        )
+    if UUID(str(bank["account"])) != payment_account:
+        raise errors.ValidationError(
+            "Invalid payment: the bank account uses another ledger account",
+            field_errors=[
+                {
+                    "field": "bank_account",
+                    "message": "must link the selected payment account",
+                }
+            ],
+        )
+    if str(bank["currency_code"]) != currency:
+        raise errors.ValidationError(
+            "Invalid payment: the bank account currency differs",
+            field_errors=[{"field": "bank_account", "message": f"must be kept in {currency}"}],
+        )
+
+
+async def _settled_base(
+    connection: asyncpg.Connection, *, tenant_id: UUID, invoice_ids: Sequence[UUID]
+) -> dict[UUID, int]:
+    """Base cents already settled on each invoice by submitted payments."""
+    if not invoice_ids:
+        return {}
+    rows = await connection.fetch(
+        "SELECT pa.invoice, COALESCE(SUM(pa.invoice_base_amount), 0) AS settled"
+        " FROM payments.payment_allocation pa"
+        " JOIN payments.payment_entry pe"
+        "   ON pe.id = pa.parent_id AND pe.tenant_id = pa.tenant_id"
+        " WHERE pa.tenant_id = $1 AND pa.invoice = ANY($2::uuid[])"
+        " AND pe.docstatus = 1 AND pe.deleted_at IS NULL AND pa.deleted_at IS NULL"
+        " GROUP BY pa.invoice",
+        tenant_id,
+        list(invoice_ids),
+    )
+    return {UUID(str(row["invoice"])): _base_cents(to_decimal(row["settled"])) for row in rows}
+
+
+async def _plan_allocations(
+    connection: asyncpg.Connection,
+    *,
+    tenant_id: UUID,
+    service: Any,
+    payment_id: UUID,
+    payment_type: str,
+    party: str,
+    amount: Decimal,
+    currency: str,
+    rate: Decimal,
+    places: int,
+) -> tuple[tuple[AllocationPlan, ...], Decimal]:
+    """Lock invoices, validate allocations and return the settled plans."""
     rows = allocation_rows(
         await load_allocations(connection, tenant_id=tenant_id, payment_id=payment_id)
     )
@@ -247,7 +385,8 @@ async def prepare_payment(
             "Invalid payment: an invoice is allocated twice",
             field_errors=[{"field": "allocations", "message": "each invoice may appear once"}],
         )
-    if sum((item.amount for item in rows), Decimal(0)) > amount:
+    total_allocated = sum((item.amount for item in rows), Decimal(0))
+    if total_allocated > amount:
         raise errors.ValidationError(
             "Invalid payment: allocations exceed the payment amount",
             field_errors=[
@@ -260,14 +399,25 @@ async def prepare_payment(
             f"Invalid payment: a {payment_type} payment allocates {expected_label}s",
             field_errors=[{"field": "allocations", "message": f"choose {expected_label} rows"}],
         )
-    locked = await invoice_service.lock_invoices(
+    for index, item in enumerate(rows):
+        _check_places(
+            item.amount,
+            places=places,
+            field=f"allocations[{index}].allocated_amount",
+        )
+    if not rows:
+        return (), amount
+    locked = await service.lock_invoices(
         connection,
         tenant_id=tenant_id,
         invoices=[(INVOICE_ENTITIES[item.invoice_type], item.invoice_id) for item in rows],
     )
+    settled = await _settled_base(connection, tenant_id=tenant_id, invoice_ids=ids)
+    plans: list[AllocationPlan] = []
     payment_party = party.casefold()
-    allocations: list[AllocationPlan] = []
-    for index, item in enumerate(rows):
+    allocated_cents = _cents(total_allocated, rate=rate)
+    shares = allocate_cents([item.amount for item in rows], allocated_cents)
+    for index, (item, share) in enumerate(zip(rows, shares, strict=True)):
         entity = INVOICE_ENTITIES[item.invoice_type]
         invoice = locked[(entity, item.invoice_id)]
         if int(invoice["docstatus"]) != 1:
@@ -311,21 +461,66 @@ async def prepare_payment(
                     }
                 ],
             )
-        account = await invoice_service.party_account(
+        ledger = await service.party_ledger(
             connection, tenant_id=tenant_id, entity=entity, invoice_id=item.invoice_id
         )
-        allocations.append(
+        invoice_rate = stored_rate(invoice.get("exchange_rate")) or Decimal(1)
+        invoice_total_cents = _base_cents(to_decimal(ledger["base_amount"]))
+        settled_cents = settled.get(item.invoice_id, 0)
+        invoice_leg_cents = _cents(item.amount, rate=invoice_rate)
+        closes_invoice = item.amount == outstanding
+        adjustment_cents = 0
+        if closes_invoice:
+            remaining = max(invoice_total_cents - settled_cents, 0)
+            adjustment_cents = remaining - invoice_leg_cents
+        invoice_base_cents = invoice_leg_cents + adjustment_cents
+        fx_cents = share - invoice_base_cents
+        plans.append(
             AllocationPlan(
                 invoice_entity=entity,
                 invoice_id=item.invoice_id,
                 invoice_name=str(invoice["name"]),
                 amount=item.amount,
-                account=account,
+                account=UUID(str(ledger["account"])),
+                invoice_base_amount=Decimal(invoice_base_cents) / (10**BASE_PLACES),
+                invoice_leg_cents=invoice_leg_cents,
+                adjustment_cents=adjustment_cents,
+                fx_cents=fx_cents,
+                invoice_rate=invoice_rate,
             )
         )
-    advance = (await load_settings(connection, tenant_id=tenant_id))[ADVANCE_ACCOUNT]
-    unallocated = sum((item.amount for item in allocations), Decimal(0))
-    unallocated = amount - unallocated
+    return tuple(plans), amount - total_allocated
+
+
+async def _resolve_accounts(
+    connection: asyncpg.Connection,
+    *,
+    tenant_id: UUID,
+    header: dict[str, Any],
+    currency: str,
+    unallocated: Decimal,
+    need_exchange: bool,
+) -> tuple[UUID, UUID | None, UUID | None]:
+    """Resolve and validate the payment, advance and FX accounts."""
+    payment_account = UUID(str(header["payment_account"]))
+    await validate_account(
+        connection,
+        tenant_id=tenant_id,
+        account_id=payment_account,
+        field="payment_account",
+        currency=currency,
+        account_types=PAYMENT_ACCOUNT_TYPES,
+    )
+    await _validate_bank_account(
+        connection,
+        tenant_id=tenant_id,
+        header=header,
+        payment_account=payment_account,
+        currency=currency,
+    )
+    settings = await load_settings(connection, tenant_id=tenant_id)
+    advance = settings[ADVANCE_ACCOUNT]
+    exchange = settings[EXCHANGE_GAIN_LOSS_ACCOUNT]
     if unallocated > 0:
         if advance is None:
             raise errors.ValidationError(
@@ -342,76 +537,187 @@ async def prepare_payment(
             tenant_id=tenant_id,
             account_id=advance,
             field=ADVANCE_ACCOUNT,
+            root_types=ADVANCE_ROOT_TYPES,
+            account_types=ADVANCE_ACCOUNT_TYPES,
         )
-    total_cents = _cents(amount, rate=rate)
-    allocated_total = sum((item.amount for item in allocations), Decimal(0))
-    allocated_cents = _cents(allocated_total, rate=rate) if allocations else 0
-    remainder_cents = total_cents - allocated_cents
-    receivable = payment_type == RECEIVE
-    party_type = "Customer" if receivable else "Supplier"
-    shares = (
-        allocate_cents([item.amount for item in allocations], allocated_cents)
-        if allocations
-        else []
-    )
+    if exchange is None and need_exchange:
+        exchange = await connection.fetchval(
+            "SELECT id FROM accounting.account"
+            " WHERE tenant_id = $1 AND deleted_at IS NULL AND not is_group AND not disabled"
+            " AND account_code = $2 LIMIT 1",
+            tenant_id,
+            EXCHANGE_FALLBACK_CODE,
+        )
+        exchange = UUID(str(exchange)) if exchange is not None else None
+    if exchange is not None and need_exchange:
+        await validate_account(
+            connection,
+            tenant_id=tenant_id,
+            account_id=exchange,
+            field=EXCHANGE_GAIN_LOSS_ACCOUNT,
+        )
+    return payment_account, advance, exchange
+
+
+def _build_legs(
+    *,
+    plan: PaymentPlan,
+    payment_account: UUID,
+    advance_account: UUID | None,
+    exchange_account: UUID | None,
+    total_base_cents: int,
+    allocated_cents: int,
+    payment_name: str,
+) -> tuple[PostingLeg, ...]:
+    """Build balanced legs from a signed direction and the allocation cents."""
+    receive = plan.payment_type == RECEIVE
+    bank_side = 1 if receive else -1
+    party_side = -bank_side
+    party_type = "Customer" if receive else "Supplier"
     legs: list[PostingLeg] = []
-    for alloc, cents in zip(allocations, shares, strict=True):
-        if cents <= 0:
-            continue
-        base_amount = Decimal(cents) / (10**BASE_PLACES)
-        legs.append(
-            PostingLeg(
-                account=alloc.account,
-                debit=Decimal(0) if receivable else base_amount,
-                credit=base_amount if receivable else Decimal(0),
-                transaction_currency=None if currency == base else currency,
-                transaction_amount=None if currency == base else alloc.amount,
-                exchange_rate=None if currency == base else rate,
-                party_type=party_type,
-                party=party,
-                remarks=alloc.invoice_name,
-            )
+    for item in plan.allocations:
+        invoice_leg = item.invoice_leg_cents
+        adjustment = item.adjustment_cents
+        fx = item.fx_cents
+        exchange_rate = None if plan.currency == plan.base_currency else item.invoice_rate
+        txn_currency = None if plan.currency == plan.base_currency else plan.currency
+        leg = _sided_leg(
+            item.account,
+            invoice_leg,
+            side=party_side,
+            remarks=item.invoice_name,
+            party_type=party_type,
+            party=plan.party,
+            transaction_currency=txn_currency,
+            transaction_amount=None if txn_currency is None else item.amount,
+            exchange_rate=exchange_rate,
         )
-    if remainder_cents > 0:
-        base_amount = Decimal(remainder_cents) / (10**BASE_PLACES)
-        if advance is None:  # pragma: no cover - guarded above
+        if leg is not None:
+            legs.append(leg)
+        adjustment_leg = _sided_leg(
+            item.account,
+            adjustment,
+            side=party_side if adjustment > 0 else bank_side,
+            remarks=item.invoice_name,
+            party_type=party_type,
+            party=plan.party,
+        )
+        if adjustment_leg is not None:
+            legs.append(adjustment_leg)
+        if fx != 0:
+            if exchange_account is None:
+                raise errors.ValidationError(
+                    f"Invalid {PAYMENT_ENTRY} document: it has an exchange difference",
+                    field_errors=[
+                        {
+                            "field": EXCHANGE_GAIN_LOSS_ACCOUNT,
+                            "message": "choose an exchange gain/loss account in Payment Settings",
+                        }
+                    ],
+                )
+            fx_leg = _sided_leg(
+                exchange_account,
+                abs(fx),
+                side=party_side if fx > 0 else bank_side,
+                remarks=f"{payment_name} {item.invoice_name}",
+            )
+            if fx_leg is not None:
+                legs.append(fx_leg)
+    remainder = total_base_cents - allocated_cents
+    if remainder > 0:
+        if advance_account is None:  # pragma: no cover - guarded in validation
             raise errors.IntegrationError("advance account vanished after validation")
-        legs.append(
-            PostingLeg(
-                account=advance,
-                debit=base_amount if not receivable else Decimal(0),
-                credit=base_amount if receivable else Decimal(0),
-                remarks=payment_name(header, payment_id),
-            )
+        advance_leg = _sided_leg(
+            advance_account,
+            remainder,
+            side=party_side,
+            remarks=payment_name,
         )
-    total_base = Decimal(total_cents) / (10**BASE_PLACES)
-    if receivable:
-        legs.append(
-            PostingLeg(
-                account=payment_account,
-                debit=total_base,
-                credit=Decimal(0),
-                remarks=payment_name(header, payment_id),
-            )
-        )
-    else:
-        legs.append(
-            PostingLeg(
-                account=payment_account,
-                debit=Decimal(0),
-                credit=total_base,
-                remarks=payment_name(header, payment_id),
-            )
-        )
+        if advance_leg is not None:
+            legs.append(advance_leg)
+    bank_leg = _sided_leg(payment_account, total_base_cents, side=bank_side, remarks=payment_name)
+    if bank_leg is not None:
+        legs.append(bank_leg)
     debit = sum((leg.debit for leg in legs), Decimal(0))
     credit = sum((leg.credit for leg in legs), Decimal(0))
     if debit != credit:
         raise errors.IntegrationError(
-            f"payment {payment_id} built an unbalanced voucher ({debit} vs {credit})"
+            f"payment {plan.payment_id} built an unbalanced voucher ({debit} vs {credit})"
         )
-    return PaymentPlan(
+    return tuple(legs)
+
+
+async def prepare_payment(
+    connection: asyncpg.Connection,
+    *,
+    tenant_id: UUID,
+    payment_id: UUID,
+    features: Any,
+    services: Any,
+) -> PaymentPlan:
+    """Validate a draft payment and build its posting plan (submit path).
+
+    Locks every allocated invoice through the invoicing service before
+    checking the outstanding amounts, so two concurrent payments against
+    the same invoice cannot both succeed. A refusal happens before
+    anything posts.
+    """
+    service = services.optional(INVOICE_SERVICE) if services is not None else None
+    if service is None:
+        raise errors.ValidationError(
+            "Payment cannot be submitted: the invoicing service is unavailable",
+            field_errors=[{"field": "docstatus", "message": "enable the Invoicing module first"}],
+        )
+    header, payment_type, party, amount, currency, posting_date = await _validate_header(
+        connection, tenant_id=tenant_id, payment_id=payment_id
+    )
+    places = await _currency_places(
+        connection,
+        tenant_id=tenant_id,
+        service=service,
+        features=features,
+        currency=currency,
+        amount=amount,
+    )
+    base = valid_currency_code(await service.base_currency(connection, tenant_id=tenant_id))
+    if base is None:
+        base = DEFAULT_CURRENCY
+    rate = await _resolve_rate(
+        connection,
+        tenant_id=tenant_id,
+        service=service,
+        features=features,
+        header=header,
+        currency=currency,
+        base=base,
+        posting_date=posting_date,
+    )
+    allocations, unallocated = await _plan_allocations(
+        connection,
+        tenant_id=tenant_id,
+        service=service,
         payment_id=payment_id,
-        payment_name=payment_name(header, payment_id),
+        payment_type=payment_type,
+        party=party,
+        amount=amount,
+        currency=currency,
+        rate=rate,
+        places=places,
+    )
+    payment_account, advance, exchange = await _resolve_accounts(
+        connection,
+        tenant_id=tenant_id,
+        header=header,
+        currency=currency,
+        unallocated=unallocated,
+        need_exchange=any(item.fx_cents != 0 for item in allocations),
+    )
+    total_base_cents = _cents(amount, rate=rate)
+    allocated_cents = _cents(amount - unallocated, rate=rate)
+    payment_name = _payment_name(header, payment_id)
+    partial = PaymentPlan(
+        payment_id=payment_id,
+        payment_name=payment_name,
         payment_type=payment_type,
         posting_date=posting_date,
         party=party,
@@ -420,15 +726,32 @@ async def prepare_payment(
         exchange_rate=rate,
         amount=amount,
         unallocated_amount=unallocated,
-        allocations=tuple(allocations),
-        legs=tuple(legs),
+        allocations=allocations,
+        legs=(),
     )
-
-
-def payment_name(header: dict[str, Any], payment_id: UUID) -> str:
-    """The payment's display name (falls back to its id for malformed rows)."""
-    value = header.get("name")
-    return str(value) if value is not None else str(payment_id)
+    legs = _build_legs(
+        plan=partial,
+        payment_account=payment_account,
+        advance_account=advance,
+        exchange_account=exchange,
+        total_base_cents=total_base_cents,
+        allocated_cents=allocated_cents,
+        payment_name=payment_name,
+    )
+    return PaymentPlan(
+        payment_id=partial.payment_id,
+        payment_name=partial.payment_name,
+        payment_type=partial.payment_type,
+        posting_date=partial.posting_date,
+        party=partial.party,
+        currency=partial.currency,
+        base_currency=partial.base_currency,
+        exchange_rate=partial.exchange_rate,
+        amount=partial.amount,
+        unallocated_amount=partial.unallocated_amount,
+        allocations=partial.allocations,
+        legs=legs,
+    )
 
 
 async def post_payment(

@@ -2,19 +2,31 @@
 
 The optional ``payments`` module allocates money against invoices but
 never imports ``erp_invoicing`` and never writes the invoice tables
-directly. ``invoicing.invoices`` is the seam: it loads and locks invoice
-rows, reports the tenant's base currency, and maintains the
-server-managed ``outstanding_amount`` and status when a payment is
-submitted or cancelled. Everything runs on the request transaction and
-never commits, so a refused payment leaves no trace.
+directly. ``invoicing.invoices`` is the seam:
 
-All amounts are :class:`~decimal.Decimal`; every query is tenant-scoped
-so a foreign invoice reads as unknown, never as forbidden.
+- :meth:`InvoiceService.lock_invoices` loads and locks invoice rows in a
+  deterministic order, so concurrent payments against one invoice
+  serialize instead of both consuming the same outstanding amount;
+- :meth:`InvoiceService.party_ledger` returns the account and base amount
+  of the invoice's original party posting, so a payment settles exactly
+  the receivable/payable the invoice created (even after a settings
+  change);
+- :meth:`InvoiceService.base_currency`, :meth:`currency_info` and
+  :meth:`quote_rate` expose the ledger base and the optional master-data
+  rounding/rate rules, so payments do not need a second currency copy;
+- :meth:`InvoiceService.apply_allocations` maintains the server-managed
+  ``outstanding_amount`` and status, and restores them on cancellation.
+
+Everything runs on the request transaction and never commits, so a
+refused payment leaves no trace. All amounts are
+:class:`~decimal.Decimal`; every query is tenant-scoped so a foreign
+invoice reads as unknown, never as forbidden.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from datetime import date
 from decimal import Decimal
 from typing import Any, Final
 from uuid import UUID
@@ -22,25 +34,21 @@ from uuid import UUID
 import asyncpg
 from erp_core import errors
 
-from erp_invoicing.documents import (
-    PURCHASE_INVOICE,
-    SALES_INVOICE,
-)
+from erp_invoicing.currency import base_currency, currency_info, quote_rate
+from erp_invoicing.documents import PURCHASE_INVOICE, SALES_INVOICE
 from erp_invoicing.money import to_decimal
 
 __all__ = [
-    "ALLOCATION_SERVICE",
     "INVOICE_SERVICE",
     "PAID",
     "PARTIALLY_PAID",
     "UNPAID",
     "InvoiceService",
+    "invoice_status",
 ]
 
 #: Service name payments ask the registry for (``ARCHITECTURE.md`` §10.7).
 INVOICE_SERVICE: Final = "invoicing.invoices"
-#: Alias used by the posting guide and by callers that name the operation.
-ALLOCATION_SERVICE: Final = INVOICE_SERVICE
 
 PAID: Final = "Paid"
 PARTIALLY_PAID: Final = "Partially Paid"
@@ -64,6 +72,17 @@ def _party_id(entity: str, row: Mapping[str, Any]) -> str | None:
     return str(value) if value is not None else None
 
 
+def _decorate(entity: str, row: Mapping[str, Any]) -> dict[str, Any]:
+    """Add the derived payment-facing fields to one invoice row."""
+    data = dict(row)
+    return {
+        **data,
+        "entity": entity,
+        "party": _party(entity, data),
+        "party_id": _party_id(entity, data),
+    }
+
+
 def invoice_status(grand_total: Decimal, outstanding: Decimal) -> str:
     """Status for a submitted invoice after its outstanding amount moved.
 
@@ -79,21 +98,44 @@ def invoice_status(grand_total: Decimal, outstanding: Decimal) -> str:
 
 
 class InvoiceService:
-    """The ``invoicing.invoices`` facade payments consume.
-
-    Every method takes the caller's connection and ``tenant_id``; none
-    opens its own transaction or commits. ``lock_invoices`` serializes
-    concurrent payments against the same invoice by holding ``FOR
-    UPDATE`` locks for the rest of the request transaction.
-    """
+    """The ``invoicing.invoices`` facade payments consume."""
 
     async def base_currency(self, connection: asyncpg.Connection, *, tenant_id: UUID) -> str:
         """The ledger base currency from Invoice Settings (default USD)."""
-        from erp_invoicing.currency import base_currency
-
         return await base_currency(connection, tenant_id=tenant_id)
 
-    async def load_invoice(
+    async def currency_info(
+        self,
+        connection: asyncpg.Connection,
+        *,
+        tenant_id: UUID,
+        features: Any,
+        code: str,
+    ) -> tuple[int, str] | None:
+        """One currency's ``(decimal_places, rounding)`` when master data resolves it."""
+        return await currency_info(connection, tenant_id=tenant_id, features=features, code=code)
+
+    async def quote_rate(
+        self,
+        connection: asyncpg.Connection,
+        *,
+        tenant_id: UUID,
+        features: Any,
+        from_code: str,
+        to_code: str,
+        on_date: date,
+    ) -> Decimal | None:
+        """Latest stored quote converting ``from_code`` to ``to_code``."""
+        return await quote_rate(
+            connection,
+            tenant_id=tenant_id,
+            features=features,
+            from_code=from_code,
+            to_code=to_code,
+            on_date=on_date,
+        )
+
+    async def party_ledger(
         self,
         connection: asyncpg.Connection,
         *,
@@ -101,47 +143,15 @@ class InvoiceService:
         entity: str,
         invoice_id: UUID,
     ) -> dict[str, Any]:
-        """Load one invoice tenant-scoped, without locking it."""
-        table = INVOICE_TABLES.get(entity)
-        if table is None:
-            raise errors.ValidationError(
-                f"Unknown invoice entity {entity!r}",
-                field_errors=[
-                    {"field": "invoice", "message": "must be a sales or purchase invoice"}
-                ],
-            )
-        row = await connection.fetchrow(
-            f"SELECT * FROM {table} WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
-            invoice_id,
-            tenant_id,
-        )
-        if row is None:
-            raise errors.NotFound(f"Unknown {entity} document {invoice_id}")
-        data = dict(row)
-        return {
-            **data,
-            "entity": entity,
-            "party": _party(entity, data),
-            "party_id": _party_id(entity, data),
-        }
+        """The invoice's original party posting: account and base amount.
 
-    async def party_account(
-        self,
-        connection: asyncpg.Connection,
-        *,
-        tenant_id: UUID,
-        entity: str,
-        invoice_id: UUID,
-    ) -> UUID:
-        """The account the invoice posted its party leg to.
-
-        Read from the invoice's original ledger row, so a payment credits
-        exactly the receivable/payable the invoice debited even when the
-        tenant changed its settings afterwards. A submitted invoice always
-        has that row; a missing one is a wiring error.
+        Read from the invoice's first non-reversal ledger row with a party,
+        so a payment credits exactly the receivable/payable the invoice
+        created even when the tenant changed its settings afterwards. The
+        base amount is the absolute debit/credit of that leg.
         """
-        account = await connection.fetchval(
-            "SELECT account FROM accounting.gl_entry"
+        row = await connection.fetchrow(
+            "SELECT account, debit, credit FROM accounting.gl_entry"
             " WHERE tenant_id = $1 AND source_entity = $2 AND source_id = $3"
             " AND is_reversal = false AND party_type IS NOT NULL"
             " ORDER BY created_at, id LIMIT 1",
@@ -149,11 +159,12 @@ class InvoiceService:
             entity,
             invoice_id,
         )
-        if account is None:
+        if row is None:
             raise errors.IntegrationError(
                 f"{entity} {invoice_id} has no party ledger entry to settle"
             )
-        return UUID(str(account))
+        base_amount = abs(to_decimal(row["debit"]) - to_decimal(row["credit"]))
+        return {"account": UUID(str(row["account"])), "base_amount": base_amount}
 
     async def lock_invoices(
         self,
@@ -191,13 +202,8 @@ class InvoiceService:
                 ids,
             )
             for row in rows:
-                data = dict(row)
-                loaded[(entity, UUID(str(data["id"])))] = {
-                    **data,
-                    "entity": entity,
-                    "party": _party(entity, data),
-                    "party_id": _party_id(entity, data),
-                }
+                data = _decorate(entity, row)
+                loaded[(entity, UUID(str(data["id"])))] = data
         missing = [
             f"{entity} {invoice_id}"
             for entity, invoice_id in invoices

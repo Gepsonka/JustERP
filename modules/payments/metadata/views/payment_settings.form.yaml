@@ -3,6 +3,7 @@ view: PaymentSettings.form
 entity: payments.PaymentSettings
 type: form
 layout:
-  - section: { id: sec_advance, columns: 2 }
+  - section: { id: sec_accounts, columns: 2 }
     children:
       - field: { id: f_advance_account, field: advance_account }
+      - field: { id: f_exchange_gain_loss_account, field: exchange_gain_loss_account }

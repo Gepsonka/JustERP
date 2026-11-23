@@ -8,6 +8,13 @@ MT940, CAMT.053 and OFX: a future parser returns the same
 :class:`ParsedStatement` and the import orchestration does not change.
 Manual line entry through the generic API always works, so a build with
 no import module still reconciles.
+
+Money is parsed with explicit decimal and thousands separators; any
+ambiguous, malformed or over-precise cell is refused with its row number
+instead of being silently reinterpreted. The file hash normalizes line
+endings, and line fingerprints exclude the statement so a re-export with
+overlapping dates skips the transactions already imported for that bank
+account.
 """
 
 from __future__ import annotations
@@ -24,16 +31,17 @@ from uuid import UUID
 from erp_api.resource.read import read_document
 from erp_api.resource.write import create_document
 from erp_core import errors
-from erp_core.naming import allocate_name
 
 from erp_payments.documents import (
     BANK_ACCOUNT,
     BANK_STATEMENT,
     statement_fingerprint,
 )
-from erp_payments.money import MAX_AMOUNT
+from erp_payments.money import DEFAULT_PLACES, MAX_AMOUNT
 
 __all__ = [
+    "MAX_IMPORT_BYTES",
+    "MAX_IMPORT_ROWS",
     "ImportResult",
     "ParsedLine",
     "ParsedStatement",
@@ -44,6 +52,10 @@ __all__ = [
 #: Mapping keys a CSV import must name.
 REQUIRED_COLUMNS: Final = ("date", "description", "amount")
 OPTIONAL_COLUMNS: Final = ("reference",)
+
+#: Import limits (documented in the user/admin guide).
+MAX_IMPORT_ROWS: Final = 1000
+MAX_IMPORT_BYTES: Final = 2_000_000
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,39 +85,80 @@ class ImportResult:
     line_count: int
 
 
-def _parse_amount(raw: str, *, row: int) -> Decimal:
-    """Parse a signed money cell (parentheses mean negative)."""
+def normalize_csv_text(csv_text: str) -> str:
+    """Normalize line endings and a BOM so the same content hashes alike."""
+    return csv_text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _parse_amount(
+    raw: str,
+    *,
+    row: int,
+    decimal_separator: str,
+    thousands_separator: str,
+    max_places: int,
+) -> Decimal:
+    """Parse a signed money cell with explicit separators."""
     text = raw.strip()
     negative = text.startswith("(") and text.endswith(")")
     if negative:
-        text = text[1:-1]
-    cleaned = []
-    for char in text:
-        if char.isdigit() or char in ".-+":
-            cleaned.append(char)
-        elif char in " ,\u00a0":
-            continue
-        else:
-            # Currency symbols and letters are decoration around the number.
-            continue
-    candidate = "".join(cleaned)
-    if candidate.count(",") == 1 and "." not in candidate:
-        candidate = candidate.replace(",", ".")
-    else:
-        candidate = candidate.replace(",", "")
-    try:
-        amount = Decimal(candidate)
-    except (InvalidOperation, ValueError) as exc:
+        text = text[1:-1].strip()
+    if text in ("", "+", "-"):
+        raise _row_error(row, "amount", f"amount {raw!r} is empty")
+    for separator in (decimal_separator, thousands_separator):
+        if len(separator) != 1 or separator.isdigit() or separator in "-+()":
+            raise errors.ValidationError(
+                "Invalid statement import: bad separator",
+                field_errors=[{"field": "separators", "message": "use one non-digit character"}],
+            )
+    if decimal_separator == thousands_separator:
         raise errors.ValidationError(
-            f"Invalid statement row {row}: amount {raw!r} is not numeric",
-            field_errors=[{"field": f"rows[{row}].amount", "message": "must be numeric"}],
-        ) from exc
-    if not amount.is_finite() or amount == 0 or abs(amount) >= MAX_AMOUNT:
-        raise errors.ValidationError(
-            f"Invalid statement row {row}: amount must be finite and non-zero",
-            field_errors=[{"field": f"rows[{row}].amount", "message": "must be non-zero"}],
+            "Invalid statement import: decimal and thousands separators match",
+            field_errors=[{"field": "separators", "message": "choose two different characters"}],
         )
-    return -abs(amount) if negative and amount > 0 else amount
+    allowed = set("0123456789+-()")
+    allowed.update({decimal_separator, thousands_separator})
+    if thousands_separator == " ":
+        allowed.add(" ")
+    if any(character not in allowed for character in text):
+        raise _row_error(row, "amount", f"amount {raw!r} contains non-numeric characters")
+    if text.count(decimal_separator) > 1:
+        raise _row_error(row, "amount", f"amount {raw!r} has more than one decimal separator")
+    integer_part = text.split(decimal_separator, 1)[0]
+    if thousands_separator in integer_part:
+        groups = integer_part.split(thousands_separator)
+        first = groups[0].lstrip("+-")
+        if (
+            not first.isdigit()
+            or not 1 <= len(first) <= 3
+            or any(len(group) != 3 or not group.isdigit() for group in groups[1:])
+        ):
+            raise _row_error(row, "amount", f"amount {raw!r} has malformed thousands groups")
+    text = text.replace(thousands_separator, "")
+    text = text.replace(" ", "")
+    text = text.replace(decimal_separator, ".")
+    if text.startswith("+"):
+        text = text[1:]
+    try:
+        amount = Decimal(text)
+    except (InvalidOperation, ValueError) as exc:
+        raise _row_error(row, "amount", f"amount {raw!r} is not numeric") from exc
+    if not amount.is_finite() or amount == 0 or abs(amount) >= MAX_AMOUNT:
+        raise _row_error(row, "amount", "amount must be finite and non-zero")
+    exponent = amount.as_tuple().exponent
+    if not isinstance(exponent, int) or -exponent > max_places:
+        raise _row_error(row, "amount", f"amount has more than {max_places} decimal places")
+    if negative:
+        amount = -abs(amount)
+    return amount
+
+
+def _row_error(row: int, field: str, message: str) -> errors.ValidationError:
+    """A row-numbered statement import error."""
+    return errors.ValidationError(
+        f"Invalid statement row {row}: {message}",
+        field_errors=[{"field": f"rows[{row}].{field}", "message": message}],
+    )
 
 
 def _parse_date(raw: str, *, row: int, fmt: str) -> date:
@@ -114,10 +167,7 @@ def _parse_date(raw: str, *, row: int, fmt: str) -> date:
     try:
         return datetime.strptime(text, fmt).date()
     except ValueError as exc:
-        raise errors.ValidationError(
-            f"Invalid statement row {row}: date {raw!r} does not match {fmt}",
-            field_errors=[{"field": f"rows[{row}].date", "message": f"must match {fmt}"}],
-        ) from exc
+        raise _row_error(row, "date", f"date {raw!r} does not match {fmt}") from exc
 
 
 def parse_statement_csv(
@@ -126,23 +176,32 @@ def parse_statement_csv(
     mapping: dict[str, str],
     delimiter: str = ",",
     date_format: str = "%Y-%m-%d",
+    decimal_separator: str = ".",
+    thousands_separator: str = ",",
+    max_places: int = DEFAULT_PLACES,
 ) -> ParsedStatement:
     """Parse a mapped CSV into signed statement lines.
 
     ``mapping`` maps canonical names (``date``, ``description``,
-    ``amount``, optional ``reference``) to the file's column headers. The
-    source hash covers the file bytes, so importing the same file twice
-    is idempotent. Lines are returned in file order; identical rows stay
-    distinct through the per-file occurrence counter used when they are
-    stored.
+    ``amount``, optional ``reference``) to the file's column headers.
+    The source hash covers the normalized file text, so importing the same
+    file twice is idempotent. Lines are returned in file order; identical
+    rows stay distinct through the per-file occurrence counter used when
+    they are stored.
     """
+    if len(csv_text.encode("utf-8")) > MAX_IMPORT_BYTES:
+        raise errors.ValidationError(
+            f"Invalid statement import: the file is larger than {MAX_IMPORT_BYTES} bytes",
+            field_errors=[{"field": "csv", "message": "file is too large"}],
+        )
     missing = [name for name in REQUIRED_COLUMNS if not mapping.get(name)]
     if missing:
         raise errors.ValidationError(
             "Invalid statement import: missing column mapping",
             field_errors=[{"field": "mapping", "message": f"map {', '.join(missing)}"}],
         )
-    reader = csv.DictReader(io.StringIO(csv_text.lstrip("\ufeff")), delimiter=delimiter)
+    normalized = normalize_csv_text(csv_text)
+    reader = csv.DictReader(io.StringIO(normalized), delimiter=delimiter)
     if reader.fieldnames is None:
         raise errors.ValidationError(
             "Invalid statement import: the file has no header row",
@@ -161,16 +220,16 @@ def parse_statement_csv(
     for row_number, row in enumerate(reader, start=2):
         if not any((value or "").strip() for value in row.values()):
             continue
+        if len(lines) >= MAX_IMPORT_ROWS:
+            raise errors.ValidationError(
+                f"Invalid statement import: at most {MAX_IMPORT_ROWS} rows",
+                field_errors=[{"field": "csv", "message": f"limit {MAX_IMPORT_ROWS} rows"}],
+            )
         raw_date = row.get(mapping["date"]) or ""
         raw_description = row.get(mapping["description"]) or ""
         raw_amount = row.get(mapping["amount"]) or ""
         if not raw_description.strip():
-            raise errors.ValidationError(
-                f"Invalid statement row {row_number}: description is empty",
-                field_errors=[
-                    {"field": f"rows[{row_number}].description", "message": "is required"}
-                ],
-            )
+            raise _row_error(row_number, "description", "description is empty")
         reference = None
         column = mapping.get("reference")
         if column is not None:
@@ -180,7 +239,13 @@ def parse_statement_csv(
             ParsedLine(
                 line_date=_parse_date(raw_date, row=row_number, fmt=date_format),
                 description=" ".join(raw_description.split()),
-                amount=_parse_amount(raw_amount, row=row_number),
+                amount=_parse_amount(
+                    raw_amount,
+                    row=row_number,
+                    decimal_separator=decimal_separator,
+                    thousands_separator=thousands_separator,
+                    max_places=max_places,
+                ),
                 reference=reference,
             )
         )
@@ -191,7 +256,7 @@ def parse_statement_csv(
         )
     return ParsedStatement(
         lines=tuple(lines),
-        source_hash=hashlib.sha256(csv_text.encode("utf-8")).hexdigest(),
+        source_hash=hashlib.sha256(normalized.encode("utf-8")).hexdigest(),
     )
 
 
@@ -200,12 +265,15 @@ async def import_statement(
     *,
     bank_account_id: UUID,
     statement_date: date,
-    opening_balance: Decimal,
+    opening_balance: Decimal | None,
     closing_balance: Decimal,
     csv_text: str,
     mapping: dict[str, str],
     delimiter: str = ",",
     date_format: str = "%Y-%m-%d",
+    decimal_separator: str = ".",
+    thousands_separator: str = ",",
+    max_places: int = DEFAULT_PLACES,
     source_file_name: str | None = None,
     period_start: date | None = None,
     period_end: date | None = None,
@@ -214,8 +282,10 @@ async def import_statement(
 
     The statement row is created through the generic write path (grants,
     validation, naming, audit), its lines directly in the same
-    transaction (they are an import detail), and the same bank account +
-    file hash returns the existing statement instead of a duplicate.
+    transaction, and the same bank account + normalized file hash returns
+    the existing statement instead of a duplicate. Lines already imported
+    for the bank account are skipped even when they arrive in another
+    overlapping statement.
     """
     bank = await read_document(engine, BANK_ACCOUNT, bank_account_id)
     if not bool(bank.get("active")):
@@ -228,6 +298,9 @@ async def import_statement(
         mapping=mapping,
         delimiter=delimiter,
         date_format=date_format,
+        decimal_separator=decimal_separator,
+        thousands_separator=thousands_separator,
+        max_places=max_places,
     )
     tenant_id = engine.tenant_id
     connection = engine.tx.connection
@@ -253,11 +326,12 @@ async def import_statement(
     statement_values: dict[str, Any] = {
         "bank_account": str(bank_account_id),
         "statement_date": statement_date.isoformat(),
-        "opening_balance": format(opening_balance, "f"),
         "closing_balance": format(closing_balance, "f"),
         "currency_code": currency,
         "source_hash": parsed.source_hash,
     }
+    if opening_balance is not None:
+        statement_values["opening_balance"] = format(opening_balance, "f")
     if period_start is not None:
         statement_values["period_start"] = period_start.isoformat()
     if period_end is not None:
@@ -266,38 +340,42 @@ async def import_statement(
         statement_values["source_file_name"] = source_file_name
     statement = await create_document(engine, BANK_STATEMENT, statement_values)
     statement_id = UUID(str(statement["id"]))
+    statement_name = str(statement["name"])
+    existing_rows = await connection.fetch(
+        "SELECT fingerprint FROM payments.bank_statement_line"
+        " WHERE tenant_id = $1 AND bank_account = $2 AND deleted_at IS NULL",
+        tenant_id,
+        bank_account_id,
+    )
+    taken = {str(row["fingerprint"]) for row in existing_rows}
     occurrences: dict[tuple[Any, ...], int] = {}
     created = 0
-    for line in parsed.lines:
-        key = (
-            line.line_date,
-            line.description,
-            line.amount,
-            line.reference,
-        )
+    for index, line in enumerate(parsed.lines, start=1):
+        key = (line.line_date, line.description, line.amount, line.reference)
         occurrence = occurrences.get(key, 0)
         occurrences[key] = occurrence + 1
         fingerprint = statement_fingerprint(
             bank_account=bank_account_id,
-            statement=statement_id,
             line_date=line.line_date,
             description=line.description,
             amount=line.amount,
             reference=line.reference,
             occurrence=occurrence,
         )
-        name = await allocate_name(connection, tenant_id=tenant_id, series="BSL-.YYYY.-.#####")
+        if fingerprint in taken:
+            continue
+        taken.add(fingerprint)
         row = await connection.fetchrow(
             "INSERT INTO payments.bank_statement_line"
             " (tenant_id, name, bank_account, statement, line_date, description,"
             "  amount, currency_code, reference, status, fingerprint,"
             "  owner_id, created_by, modified_by)"
             " VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'Unmatched', $10, $11, $11, $11)"
-            " ON CONFLICT (tenant_id, statement, fingerprint)"
+            " ON CONFLICT (tenant_id, bank_account, fingerprint)"
             " WHERE deleted_at IS NULL DO NOTHING"
             " RETURNING id",
             tenant_id,
-            name,
+            f"{statement_name}-L{index:05d}",
             bank_account_id,
             statement_id,
             line.line_date,

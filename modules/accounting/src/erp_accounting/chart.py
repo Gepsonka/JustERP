@@ -35,4 +35,5 @@ DEFAULT_CHART: Final = (
     ("5100", "Cost of Goods Sold", "Expense", "none", False, "5000"),
     ("5200", "Office Expenses", "Expense", "none", False, "5000"),
     ("5300", "Depreciation", "Expense", "depreciation", False, "5000"),
+    ("5400", "Exchange Gain/Loss", "Expense", "none", False, "5000"),
 )

@@ -50,6 +50,7 @@ CHART = (
     ("6400", "Office Expenses", "Expense", "none", None),
     ("6500", "Tax Paid", "Asset", "tax", None),
     ("6700", "Main Bank", "Asset", "bank", None),
+    ("6701", "Second Bank", "Asset", "bank", None),
     ("6800", "Payment Clearing", "Asset", "none", None),
 )
 
@@ -254,14 +255,26 @@ async def create_bank_account(
 
 async def configure_advance(app: FastAPI, account: UUID | str) -> None:
     """Set the tenant's advance/clearing account through the settings API."""
+    await configure_payment_settings(app, advance=account)
+
+
+async def configure_payment_settings(
+    app: FastAPI,
+    *,
+    advance: UUID | str | None = None,
+    exchange: UUID | str | None = None,
+) -> None:
+    """Set payment accounts through the settings API."""
     read = await api_request(app, "GET", "/api/v1/settings/payments.PaymentSettings")
     assert read.status_code == 200, read.text
     settings = read.json()
+    values: dict[str, Any] = {"version": settings["version"]}
+    if advance is not None:
+        values["advance_account"] = str(advance)
+    if exchange is not None:
+        values["exchange_gain_loss_account"] = str(exchange)
     patched = await api_request(
-        app,
-        "PATCH",
-        "/api/v1/settings/payments.PaymentSettings",
-        json={"version": settings["version"], "advance_account": str(account)},
+        app, "PATCH", "/api/v1/settings/payments.PaymentSettings", json=values
     )
     assert patched.status_code == 200, patched.text
 

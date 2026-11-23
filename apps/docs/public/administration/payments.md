@@ -14,7 +14,14 @@ Open **Accounting → Payment Settings** and choose the account that holds
 the unallocated part of a payment — a customer advance, supplier advance
 or clearing account. Payments without a remainder never need it; a
 payment with a remainder refuses to submit with the field named when the
-setting is empty. The account must be a live, enabled leaf.
+setting is empty. The account must be a live, enabled Asset or Liability
+clearing leaf. The **Exchange gain/loss account** holds the base
+difference when a foreign invoice is paid at another rate; without it the
+payments module falls back to the seeded `5400 Exchange Gain/Loss` chart
+account and refuses clearly when neither exists.
+
+Payment accounts must be chart accounts of type `bank` or `cash`; a
+receivable, income or expense account is refused with the field named.
 
 ## Bank accounts
 
@@ -28,15 +35,22 @@ reconciliation GL balance use that link.
 The importer accepts CSV with a header row and an explicit mapping from
 canonical names (`date`, `description`, `amount`, optional `reference`)
 to the file's columns. Amounts are signed (deposit positive, withdrawal
-negative); parentheses are accepted for negatives, as are thousands
-separators. The default date format is `YYYY-MM-DD`; another `strptime`
-format can be supplied.
+negative); parentheses are accepted for negatives. Decimal and thousands
+separators are explicit (`.`/`,` default, or `,`/`.`/space for European
+files), grouping is validated and any malformed or over-precise cell is
+refused with its row number. The default date format is `YYYY-MM-DD`;
+another `strptime` format can be supplied. Imports are capped at 1,000
+rows and 2 MB.
 
-Imports are idempotent per bank account and file hash. Re-importing the
-same file returns the existing statement and never duplicates lines;
+Imports are idempotent per bank account and normalized file hash, and
+line fingerprints are per bank account rather than per statement: a
+re-export with overlapping dates skips what was already imported, while
 identical transactions inside one file stay distinct through their
 occurrence fingerprint. Correct a statement by un-matching its lines
-first, then editing or deleting the unmatched rows.
+first, then editing or deleting the unmatched rows. **Create payment**
+from a line submits the payment and matches the line in one step; the
+party can be supplied in the request and defaults to the line
+description.
 
 ## Closed periods and accounts
 

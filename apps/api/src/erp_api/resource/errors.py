@@ -117,19 +117,33 @@ def unique_conflict_error(
     return conflict
 
 
-def data_violation_error(entity_key: str, *, column: str | None) -> errors.ValidationError:
-    """Build the 400 for a database data-rule violation (pure: unit-testable)."""
-    if column is not None:
-        message = f"Invalid {entity_key} value for {column!r}: rejected by the database"
-        problems = [{"field": column, "code": "invalid", "message": "rejected by the database"}]
-    else:
-        message = f"Invalid {entity_key} values: rejected by the database"
-        problems = [{"field": "body", "code": "invalid", "message": "rejected by the database"}]
+def data_violation_error(
+    entity_key: str, *, column: str | None, server_message: str | None = None
+) -> errors.ValidationError:
+    """Build the 400 for a database data-rule violation (pure: unit-testable).
+
+    Trigger-authored ``RAISE EXCEPTION`` messages are intentional user
+    guidance (for example a locked statement line); ordinary constraint
+    violations keep the safe generic text so internal SQL never leaks.
+    """
+    detail = server_message or "rejected by the database"
+    field = column if column is not None else "body"
+    message = (
+        f"Invalid {entity_key} value for {column!r}: {detail}"
+        if column is not None
+        else f"Invalid {entity_key} values: {detail}"
+    )
+    problem = {"field": field, "message": detail}
+    if server_message:
+        # Trigger-authored guidance must reach the user; do not attach the
+        # generic "invalid" code, which the i18n layer would translate back
+        # to "This value is not valid."
+        return errors.ValidationError(
+            message, field_errors=[problem], params={"entity": entity_key}
+        )
+    problem["code"] = "invalid"
     return errors.ValidationError(
-        message,
-        field_errors=problems,
-        code="invalid",
-        params={"entity": entity_key},
+        message, field_errors=[problem], code="invalid", params={"entity": entity_key}
     )
 
 
@@ -169,8 +183,13 @@ def reraise_db_error(
     ):
         logger.warning("Data violation on %s (%s): %s", entity_key, constraint, exc)
         column = getattr(exc, "column_name", None)
+        server_message = (
+            str(exc).split("\n")[0].strip() if isinstance(exc, asyncpg.RaiseError) else None
+        )
         raise data_violation_error(
-            entity_key, column=str(column) if column is not None else None
+            entity_key,
+            column=str(column) if column is not None else None,
+            server_message=server_message or None,
         ) from exc
     raise exc
 

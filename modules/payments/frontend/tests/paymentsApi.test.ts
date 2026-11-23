@@ -50,7 +50,7 @@ describe("payments API client", () => {
     expect(calls[1]).toBe("POST /api/v1/payments/statement-lines/line-1/match");
     await unmatchLine("line-1");
     expect(calls[2]).toBe("POST /api/v1/payments/statement-lines/line-1/unmatch");
-    await createPaymentFromLine("line-1", { submit: true });
+    await createPaymentFromLine("line-1", { party: "ACME" });
     expect(calls[3]).toBe("POST /api/v1/payments/statement-lines/line-1/create-payment");
   });
 

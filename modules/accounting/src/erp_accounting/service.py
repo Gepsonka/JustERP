@@ -42,6 +42,7 @@ __all__ = [
     "closing_lines_for_year",
     "generate_periods",
     "get_balance",
+    "get_balance_as_of",
     "post_gl_voucher",
     "reopen_fiscal_year",
     "reopen_period",
@@ -315,6 +316,27 @@ async def get_balance(
     if row is None:
         return Decimal(0)
     return Decimal(str(row["debit"])) - Decimal(str(row["credit"]))
+
+
+async def get_balance_as_of(
+    connection: asyncpg.Connection, *, tenant_id: UUID, account_id: UUID, as_of: date
+) -> Decimal:
+    """Net balance (debit minus credit) of one account through ``as_of``.
+
+    Reads posted entries rather than the current cache, so a statement
+    dated in the past reports the books as they stood on that date. The
+    query is tenant-scoped and ignores deleted rows exactly like the
+    ledger.
+    """
+    total = await connection.fetchval(
+        "SELECT COALESCE(SUM(debit - credit), 0) FROM accounting.gl_entry"
+        " WHERE tenant_id = $1 AND account = $2 AND deleted_at IS NULL"
+        " AND posting_date <= $3",
+        tenant_id,
+        account_id,
+        as_of,
+    )
+    return Decimal(str(total))
 
 
 async def account_subtree_balance(
@@ -823,6 +845,19 @@ class PostingService:
     ) -> Decimal:
         """Net balance (debit minus credit) of one account."""
         return await get_balance(connection, tenant_id=tenant_id, account_id=account)
+
+    async def get_balance_as_of(
+        self,
+        connection: asyncpg.Connection,
+        *,
+        tenant_id: UUID,
+        account: UUID,
+        as_of: date,
+    ) -> Decimal:
+        """Net balance of one account through ``as_of`` (posted entries)."""
+        return await get_balance_as_of(
+            connection, tenant_id=tenant_id, account_id=account, as_of=as_of
+        )
 
     async def get_subtree_balance(
         self, connection: asyncpg.Connection, *, tenant_id: UUID, account: UUID

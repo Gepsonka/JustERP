@@ -108,7 +108,7 @@ async def test_on_install_seeds_chart_idempotently(
                 " WHERE tenant_id = $1 AND deleted_at IS NULL",
                 tenant_id,
             )
-            assert len(rows) == 20
+            assert len(rows) == 21
             by_code = {row["account_code"]: row["account_name"] for row in rows}
             assert by_code["1100"] == "Cash in Hand"
             assert by_code["3200"] == "Retained Earnings"
@@ -140,7 +140,7 @@ async def test_on_install_seeds_chart_idempotently(
                     tenant_id,
                 )
             }
-            assert len(names) == 20
+            assert len(names) == 21
             assert names["1100"] == "Mine"
     finally:
         await admin.close()

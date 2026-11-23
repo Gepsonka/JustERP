@@ -102,14 +102,19 @@ data, not links: the optional modules may be absent from the build.
 ## Outstanding amounts and payments
 
 The optional `payments` module settles invoices through the
-`invoicing.invoices` service. Submitting a payment reduces
-`outstanding_amount` and moves `Unpaid` -> `Partially Paid` -> `Paid`;
-cancelling restores it. The field is server-managed and
-`allow_on_submit`, and an invoice with allocations cannot be cancelled.
-The invariant is `grand_total = outstanding_amount + sum(submitted
-allocations)`, enforced by the service under invoice row locks and
-checked by the invoice table. See [Payments: what they
-post](./payments.md) for the voucher and matching contracts.
+`invoicing.invoices` service. Its contract is intentionally small:
+`lock_invoices` loads rows under `FOR UPDATE` in id order,
+`party_ledger` returns the original party account and base amount,
+`base_currency`/`currency_info`/`quote_rate` expose the currency rules,
+and `apply_allocations` maintains `outstanding_amount` and moves
+`Unpaid` -> `Partially Paid` -> `Paid` (restoring on cancellation). The
+field is server-managed and `allow_on_submit`, and an invoice with
+allocations cannot be cancelled. The invariant is `grand_total =
+outstanding_amount + sum(submitted allocations)`, enforced by the
+service under invoice row locks and checked by the invoice table. A
+cancelled invoice stores zero outstanding; amending it starts a fresh
+draft and re-submitting restores the full amount. See [Payments: what
+they post](./payments.md) for the voucher, FX and matching contracts.
 
 ## Cancelling
 

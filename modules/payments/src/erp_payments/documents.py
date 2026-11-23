@@ -13,6 +13,7 @@ are read and locked through the ``invoicing.invoices`` service.
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -22,20 +23,23 @@ from uuid import UUID
 import asyncpg
 from erp_core import errors
 
-from erp_payments.money import to_decimal
-
 __all__ = [
     "ADVANCE_ACCOUNT",
     "BANK_ACCOUNT",
     "BANK_STATEMENT",
     "BANK_STATEMENT_LINE",
+    "EXCHANGE_GAIN_LOSS_ACCOUNT",
     "INVOICE_ENTITIES",
     "INVOICE_LABELS",
+    "INVOICE_SERVICE",
     "PAY",
     "PAYMENT_ALLOCATION",
     "PAYMENT_ENTRY",
     "PAYMENT_SETTINGS",
+    "PURCHASE_INVOICE",
     "RECEIVE",
+    "SALES_INVOICE",
+    "AllocationRow",
     "load_allocations",
     "load_payment",
     "load_settings",
@@ -49,6 +53,9 @@ __all__ = [
 PAYMENT_ENTRY: Final = "payments.PaymentEntry"
 PAYMENT_ALLOCATION: Final = "payments.PaymentAllocation"
 PAYMENT_SETTINGS: Final = "payments.PaymentSettings"
+SALES_INVOICE: Final = "invoicing.SalesInvoice"
+PURCHASE_INVOICE: Final = "invoicing.PurchaseInvoice"
+INVOICE_SERVICE: Final = "invoicing.invoices"
 BANK_ACCOUNT: Final = "payments.BankAccount"
 BANK_STATEMENT: Final = "payments.BankStatement"
 BANK_STATEMENT_LINE: Final = "payments.BankStatementLine"
@@ -59,13 +66,15 @@ PAY: Final = "Pay"
 
 #: Allocation label -> invoice entity, and back.
 INVOICE_ENTITIES: Final = {
-    "Sales Invoice": "invoicing.SalesInvoice",
-    "Purchase Invoice": "invoicing.PurchaseInvoice",
+    "Sales Invoice": SALES_INVOICE,
+    "Purchase Invoice": PURCHASE_INVOICE,
 }
 INVOICE_LABELS: Final = {entity: label for label, entity in INVOICE_ENTITIES.items()}
 
-#: The result of a payment's unallocated remainder.
+#: Settings field holding the account for a payment's unallocated remainder.
 ADVANCE_ACCOUNT: Final = "advance_account"
+#: Settings field holding the realized exchange gain/loss account.
+EXCHANGE_GAIN_LOSS_ACCOUNT: Final = "exchange_gain_loss_account"
 
 
 async def load_payment(
@@ -102,16 +111,15 @@ async def load_settings(
 ) -> dict[str, UUID | None]:
     """The tenant's payment settings; every account is optional."""
     row = await connection.fetchrow(
-        "SELECT advance_account FROM payments.payment_settings"
+        "SELECT advance_account, exchange_gain_loss_account FROM payments.payment_settings"
         " WHERE tenant_id = $1 AND deleted_at IS NULL",
         tenant_id,
     )
     if row is None:
-        return {ADVANCE_ACCOUNT: None}
+        return {ADVANCE_ACCOUNT: None, EXCHANGE_GAIN_LOSS_ACCOUNT: None}
     return {
-        ADVANCE_ACCOUNT: (
-            UUID(str(row[ADVANCE_ACCOUNT])) if row[ADVANCE_ACCOUNT] is not None else None
-        )
+        name: (UUID(str(row[name])) if row[name] is not None else None)
+        for name in (ADVANCE_ACCOUNT, EXCHANGE_GAIN_LOSS_ACCOUNT)
     }
 
 
@@ -122,6 +130,8 @@ async def validate_account(
     account_id: UUID,
     field: str,
     currency: str | None = None,
+    account_types: tuple[str, ...] | None = None,
+    root_types: tuple[str, ...] | None = None,
 ) -> str | None:
     """Validate one live, enabled, leaf account; return its currency.
 
@@ -131,8 +141,8 @@ async def validate_account(
     error naming the payment setting.
     """
     row = await connection.fetchrow(
-        "SELECT is_group, disabled, currency FROM accounting.account"
-        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
+        "SELECT is_group, disabled, currency, account_type, root_type"
+        " FROM accounting.account WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
         account_id,
         tenant_id,
     )
@@ -150,6 +160,26 @@ async def validate_account(
         raise errors.ValidationError(
             f"Invalid payment: {field} is disabled",
             field_errors=[{"field": field, "message": "enable the account first"}],
+        )
+    if account_types is not None and str(row["account_type"]) not in account_types:
+        raise errors.ValidationError(
+            f"Invalid payment: {field} is not a {'/'.join(account_types)} account",
+            field_errors=[
+                {
+                    "field": field,
+                    "message": f"choose a {' or '.join(account_types)} account",
+                }
+            ],
+        )
+    if root_types is not None and str(row["root_type"]) not in root_types:
+        raise errors.ValidationError(
+            f"Invalid payment: {field} has the wrong root type",
+            field_errors=[
+                {
+                    "field": field,
+                    "message": f"choose an account under {' or '.join(root_types)}",
+                }
+            ],
         )
     account_currency = str(row["currency"]).strip().upper() if row["currency"] else None
     if currency is not None and account_currency is not None and account_currency != currency:
@@ -209,34 +239,42 @@ def allocation_rows(rows: list[dict[str, Any]]) -> list[AllocationRow]:
         label = str(row.get("invoice_type") or "")
         if label not in INVOICE_ENTITIES:
             raise errors.ValidationError(
-                f"Invalid allocation lines[{index}]: unknown invoice type",
+                f"Invalid allocation allocations[{index}]: unknown invoice type",
                 field_errors=[
-                    {"field": f"lines[{index}].invoice_type", "message": "choose an invoice type"}
+                    {
+                        "field": f"allocations[{index}].invoice_type",
+                        "message": "choose an invoice type",
+                    }
                 ],
             )
         try:
             invoice_id = UUID(str(row.get("invoice")))
         except (ValueError, TypeError, AttributeError) as exc:
             raise errors.ValidationError(
-                f"Invalid allocation lines[{index}]: invoice is not a valid id",
-                field_errors=[{"field": f"lines[{index}].invoice", "message": "not a valid id"}],
-            ) from exc
-        try:
-            amount = to_decimal(row.get("allocated_amount"))
-        except (InvalidOperation, ValueError, TypeError) as exc:
-            raise errors.ValidationError(
-                f"Invalid allocation lines[{index}]: amount is not numeric",
+                f"Invalid allocation allocations[{index}]: invoice is not a valid id",
                 field_errors=[
-                    {"field": f"lines[{index}].allocated_amount", "message": "must be numeric"}
+                    {"field": f"allocations[{index}].invoice", "message": "not a valid id"}
                 ],
             ) from exc
-        if amount <= 0:
+        try:
+            amount = Decimal(str(row.get("allocated_amount")))
+        except (InvalidOperation, ValueError, TypeError) as exc:
             raise errors.ValidationError(
-                f"Invalid allocation lines[{index}]: amount must be greater than zero",
+                f"Invalid allocation allocations[{index}]: amount is not numeric",
                 field_errors=[
                     {
-                        "field": f"lines[{index}].allocated_amount",
-                        "message": "must be greater than zero",
+                        "field": f"allocations[{index}].allocated_amount",
+                        "message": "must be numeric",
+                    }
+                ],
+            ) from exc
+        if not amount.is_finite() or amount <= 0:
+            raise errors.ValidationError(
+                f"Invalid allocation allocations[{index}]: amount must be greater than zero",
+                field_errors=[
+                    {
+                        "field": f"allocations[{index}].allocated_amount",
+                        "message": "must be a finite amount greater than zero",
                     }
                 ],
             )
@@ -254,7 +292,6 @@ def allocation_rows(rows: list[dict[str, Any]]) -> list[AllocationRow]:
 def statement_fingerprint(
     *,
     bank_account: UUID,
-    statement: UUID,
     line_date: date,
     description: str,
     amount: Decimal,
@@ -268,12 +305,9 @@ def statement_fingerprint(
     transactions distinct while a re-import of the same file reproduces
     the same hashes.
     """
-    import hashlib
-
     payload = "|".join(
         (
             str(bank_account),
-            str(statement),
             line_date.isoformat(),
             " ".join(description.split()),
             format(amount, "f"),

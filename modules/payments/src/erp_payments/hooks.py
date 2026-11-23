@@ -6,11 +6,13 @@ advance account or a locked statement line leaves no trace.
 
 Payment Entry submits post one voucher and move invoice outstanding
 amounts through the ``invoicing.invoices`` service; cancelling appends
-reversals and restores those amounts. The plan is built once in
-``before_submit`` and reused by ``on_submit`` (same request transaction).
+reversals and restores those amounts. A payment that is matched to a bank
+statement line cannot be cancelled until those lines are un-matched: the
+lines and the payment are locked in the same order the matching route
+uses, so match-versus-cancel races serialize instead of deadlocking.
 Bank statement lines are server-managed after import: a matched line
-refuses edits/deletes, and a manual line gets a stable fingerprint before
-it is stored.
+refuses edits/deletes, and a manual line gets a stable, statement-
+independent fingerprint before it is stored.
 """
 
 from __future__ import annotations
@@ -25,9 +27,11 @@ from erp_core.hooks import HookEvent
 from erp_payments import posting
 from erp_payments.currency import valid_currency_code
 from erp_payments.documents import (
+    ADVANCE_ACCOUNT,
     BANK_ACCOUNT,
     BANK_STATEMENT,
     BANK_STATEMENT_LINE,
+    EXCHANGE_GAIN_LOSS_ACCOUNT,
     INVOICE_ENTITIES,
     PAYMENT_ENTRY,
     PAYMENT_SETTINGS,
@@ -40,7 +44,6 @@ from erp_payments.documents import (
 from erp_payments.money import to_decimal
 
 __all__ = [
-    "HOOK_EVENTS",
     "PLAN_ATTR",
     "bank_account_hooks",
     "bank_statement_hooks",
@@ -51,17 +54,6 @@ __all__ = [
 
 #: Attribute the submit hooks use to hand the plan from before_submit to on_submit.
 PLAN_ATTR: Final = "_payments_posting_plan"
-
-HOOK_EVENTS: tuple[HookEvent, ...] = (
-    "before_insert",
-    "validate",
-    "before_update",
-    "before_delete",
-    "before_submit",
-    "on_submit",
-    "before_cancel",
-    "on_cancel",
-)
 
 Hook = Callable[[Any, Any], Awaitable[None]]
 
@@ -81,25 +73,7 @@ def _request_state(ctx: Any, entity: str) -> tuple[Any, UUID, UUID | None]:
     return engine, tenant_id, document_id
 
 
-async def _document_id(ctx: Any, doc: Any, tenant_id: UUID, connection: Any) -> UUID:
-    """The hook's document id (after_insert runs before the context carries it)."""
-    raw = getattr(ctx, "document_id", None)
-    if raw is not None:
-        return UUID(str(raw))
-    name = doc.get("name") if isinstance(doc, dict) else None
-    if not name:
-        raise errors.IntegrationError(f"{PAYMENT_ENTRY} hook document has no name")
-    found = await connection.fetchval(
-        "SELECT id FROM payments.payment_entry WHERE tenant_id = $1 AND name = $2",
-        tenant_id,
-        str(name),
-    )
-    if found is None:
-        raise errors.IntegrationError(f"{PAYMENT_ENTRY} hook document {name!r} is not stored")
-    return UUID(str(found))
-
-
-def _build_payment_hooks() -> dict[HookEvent, Hook]:
+def payment_entry_hooks() -> dict[HookEvent, Hook]:
     """Every lifecycle hook for Payment Entry."""
 
     async def reset_status(doc: Any, ctx: Any) -> None:
@@ -179,6 +153,16 @@ def _build_payment_hooks() -> dict[HookEvent, Hook]:
         invoice_service = ctx.services.optional(posting.INVOICE_SERVICE)
         if invoice_service is None:  # pragma: no cover - prepare already refused
             raise errors.IntegrationError("invoicing service disappeared during submit")
+        for item in plan.allocations:
+            await connection.execute(
+                "UPDATE payments.payment_allocation SET invoice_base_amount = $1"
+                " WHERE tenant_id = $2 AND parent_id = $3 AND invoice = $4"
+                " AND deleted_at IS NULL",
+                item.invoice_base_amount,
+                tenant_id,
+                document_id,
+                item.invoice_id,
+            )
         await invoice_service.apply_allocations(
             connection,
             tenant_id=tenant_id,
@@ -209,6 +193,23 @@ def _build_payment_hooks() -> dict[HookEvent, Hook]:
         if document_id is None:
             raise errors.IntegrationError(f"{PAYMENT_ENTRY} cancel hook has no document id")
         connection = engine.tx.connection
+        matched = await connection.fetch(
+            "SELECT id FROM payments.bank_statement_line"
+            " WHERE tenant_id = $1 AND payment_entry = $2 AND deleted_at IS NULL"
+            " ORDER BY id FOR UPDATE",
+            tenant_id,
+            document_id,
+        )
+        if matched:
+            raise errors.ValidationError(
+                f"Cannot cancel {PAYMENT_ENTRY} {document_id}: it is matched to a statement line",
+                field_errors=[
+                    {
+                        "field": "docstatus",
+                        "message": "un-match the statement line(s) first",
+                    }
+                ],
+            )
         allocations = allocation_rows(
             await load_allocations(connection, tenant_id=tenant_id, payment_id=document_id)
         )
@@ -259,22 +260,27 @@ def _build_payment_hooks() -> dict[HookEvent, Hook]:
     }
 
 
-def payment_entry_hooks() -> dict[HookEvent, Hook]:
-    """The lifecycle hooks for Payment Entry."""
-    return _build_payment_hooks()
-
-
 async def validate_payment_settings(doc: Any, ctx: Any) -> None:
-    """Validate the configured advance account early (when present)."""
-    if not isinstance(doc, dict) or doc.get("advance_account") is None:
+    """Validate the configured advance and exchange accounts early."""
+    if not isinstance(doc, dict):
         return
     engine, tenant_id, _ = _request_state(ctx, PAYMENT_SETTINGS)
-    await validate_account(
-        engine.tx.connection,
-        tenant_id=tenant_id,
-        account_id=UUID(str(doc["advance_account"])),
-        field="advance_account",
-    )
+    if doc.get(ADVANCE_ACCOUNT) is not None:
+        await validate_account(
+            engine.tx.connection,
+            tenant_id=tenant_id,
+            account_id=UUID(str(doc[ADVANCE_ACCOUNT])),
+            field=ADVANCE_ACCOUNT,
+            root_types=("Asset", "Liability"),
+            account_types=("none", "bank", "cash"),
+        )
+    if doc.get(EXCHANGE_GAIN_LOSS_ACCOUNT) is not None:
+        await validate_account(
+            engine.tx.connection,
+            tenant_id=tenant_id,
+            account_id=UUID(str(doc[EXCHANGE_GAIN_LOSS_ACCOUNT])),
+            field=EXCHANGE_GAIN_LOSS_ACCOUNT,
+        )
 
 
 def bank_account_hooks() -> dict[HookEvent, Hook]:
@@ -361,30 +367,28 @@ def bank_statement_line_hooks() -> dict[HookEvent, Hook]:
         doc["payment_entry"] = None
         doc["matched_amount"] = 0
         account = UUID(str(doc["bank_account"]))
-        statement = UUID(str(doc["statement"]))
         line_date = to_date(doc.get("line_date"), field="line_date")
         description = str(doc.get("description") or "")
         amount = to_decimal(doc.get("amount"))
         reference = str(doc["reference"]) if doc.get("reference") else None
+        rows = await engine.tx.connection.fetch(
+            "SELECT fingerprint FROM payments.bank_statement_line"
+            " WHERE tenant_id = $1 AND bank_account = $2 AND deleted_at IS NULL",
+            tenant_id,
+            account,
+        )
+        taken = {str(row["fingerprint"]) for row in rows}
         occurrence = 0
         while True:
             candidate = statement_fingerprint(
                 bank_account=account,
-                statement=statement,
                 line_date=line_date,
                 description=description,
                 amount=amount,
                 reference=reference,
                 occurrence=occurrence,
             )
-            taken = await engine.tx.connection.fetchval(
-                "SELECT 1 FROM payments.bank_statement_line"
-                " WHERE tenant_id = $1 AND statement = $2 AND fingerprint = $3",
-                tenant_id,
-                statement,
-                candidate,
-            )
-            if taken is None:
+            if candidate not in taken:
                 doc["fingerprint"] = candidate
                 return
             occurrence += 1

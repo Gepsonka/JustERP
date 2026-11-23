@@ -70,6 +70,6 @@ async def test_payments_install_and_resync_are_idempotent() -> None:
                 "SELECT filename FROM meta.module_migrations WHERE module = 'payments'"
             )
         ]
-        assert files == ["0001_init.sql", "0002_allocation_guard.sql"]
+        assert files == ["0001_init.sql"]
     finally:
         await admin.close()

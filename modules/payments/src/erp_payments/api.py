@@ -43,9 +43,11 @@ from erp_payments.documents import (
     PAY,
     PAYMENT_ENTRY,
     RECEIVE,
+    SALES_INVOICE,
 )
 from erp_payments.imports import import_statement
-from erp_payments.money import to_decimal
+from erp_payments.money import DEFAULT_PLACES, round_money, to_decimal
+from erp_payments.posting import INVOICE_SERVICE, POSTING_SERVICE
 
 __all__ = ["router"]
 
@@ -110,12 +112,11 @@ class MatchRequest(BaseModel):
 
 
 class CreatePaymentFromLineRequest(BaseModel):
-    """Create a payment from one statement line (draft by default)."""
+    """Create, submit and match a payment from one statement line."""
 
     model_config = ConfigDict(extra="forbid")
 
     party: str | None = Field(default=None, description="Customer or supplier name")
-    submit: bool = Field(default=False, description="Submit the created payment immediately")
 
 
 class StatementImportRequest(BaseModel):
@@ -125,7 +126,7 @@ class StatementImportRequest(BaseModel):
 
     bank_account: UUID = Field(description="Bank account master")
     statement_date: date = Field(description="Statement date")
-    opening_balance: Decimal = Field(default=Decimal(0), description="Opening balance")
+    opening_balance: Decimal | None = Field(default=None, description="Optional opening balance")
     closing_balance: Decimal = Field(default=Decimal(0), description="Bank closing balance")
     currency_code: str | None = Field(default=None, description="Must match the bank account")
     csv_text: str = Field(description="CSV file content")
@@ -134,6 +135,8 @@ class StatementImportRequest(BaseModel):
     )
     delimiter: str = Field(default=",", min_length=1, max_length=1)
     date_format: str = Field(default="%Y-%m-%d", description="strptime format for the date column")
+    decimal_separator: str = Field(default=".", min_length=1, max_length=1)
+    thousands_separator: str = Field(default=",", min_length=1, max_length=1)
     source_file_name: str | None = Field(default=None, description="Original file name")
     period_start: date | None = Field(default=None, description="Statement period start")
     period_end: date | None = Field(default=None, description="Statement period end")
@@ -188,7 +191,7 @@ async def register_payment(
         )
     amount = to_decimal(body.amount)
     allocated = min(amount, outstanding)
-    payment_type = RECEIVE if invoice_entity == "invoicing.SalesInvoice" else PAY
+    payment_type = RECEIVE if invoice_entity == SALES_INVOICE else PAY
     party_field = "customer" if payment_type == RECEIVE else "supplier"
     values: dict[str, Any] = {
         "payment_type": payment_type,
@@ -197,8 +200,9 @@ async def register_payment(
         "payment_account": str(body.payment_account),
         "amount": format(amount, "f"),
         "currency_code": str(invoice["currency_code"]),
-        "reference": body.reference,
     }
+    if body.reference is not None and body.reference.strip() != "":
+        values["reference"] = body.reference.strip()
     if body.bank_account is not None:
         values["bank_account"] = str(body.bank_account)
     if body.exchange_rate is not None:
@@ -239,7 +243,6 @@ async def import_statement_route(
     registries: RegistriesContext,
 ) -> ImportResponse:
     """Import a CSV batch; re-importing the same file returns the same statement."""
-    del line_create
     engine = _engine(ctx, tx, registries)
     bank = await read_document(engine, BANK_ACCOUNT, body.bank_account)
     if (
@@ -250,6 +253,18 @@ async def import_statement_route(
             "Invalid statement import: the currency differs from the bank account",
             field_errors=[{"field": "currency_code", "message": "must match the bank account"}],
         )
+    service = registries.services.optional(INVOICE_SERVICE)
+    info = (
+        await service.currency_info(
+            tx.connection,
+            tenant_id=engine.tenant_id,
+            features=engine.features,
+            code=str(bank["currency_code"]),
+        )
+        if service is not None
+        else None
+    )
+    max_places = info[0] if info is not None else DEFAULT_PLACES
     result = await import_statement(
         engine,
         bank_account_id=body.bank_account,
@@ -260,6 +275,9 @@ async def import_statement_route(
         mapping=body.mapping,
         delimiter=body.delimiter,
         date_format=body.date_format,
+        decimal_separator=body.decimal_separator,
+        thousands_separator=body.thousands_separator,
+        max_places=max_places,
         source_file_name=body.source_file_name,
         period_start=body.period_start,
         period_end=body.period_end,
@@ -286,8 +304,7 @@ async def reconciliation(
     bank_account: Annotated[UUID, Query(description="Bank account master id")],
     statement: Annotated[UUID | None, Query(description="Statement id (default: latest)")] = None,
 ) -> dict[str, Any]:
-    """Two-pane reconciliation data plus the balance difference."""
-    del payment_read
+    """Two-pane reconciliation data plus the as-of balance difference."""
     engine = _engine(ctx, tx, registries)
     context = await matching.reconciliation_context(
         tx.connection,
@@ -295,29 +312,84 @@ async def reconciliation(
         bank_account_id=bank_account,
         statement_id=statement,
     )
-    posting_service = registries.services.optional("accounting.posting")
-    gl_balance = Decimal(0)
-    if posting_service is not None:
-        gl_balance = await posting_service.get_balance(
-            tx.connection,
-            tenant_id=engine.tenant_id,
-            account=UUID(str(context["bank_account"]["account"])),
-        )
+    account = UUID(str(context["bank_account"]["account"]))
+    bank_currency = str(context["bank_account"]["currency_code"])
     closing = (
         to_decimal(context["statement"]["closing_balance"])
         if context["statement"] is not None
         else Decimal(0)
     )
+    as_of = None
+    if context["statement"] is not None:
+        as_of = context["statement"].get("period_end") or context["statement"]["statement_date"]
+        if not isinstance(as_of, date):
+            as_of = date.fromisoformat(str(as_of))
+    service = registries.services.optional(INVOICE_SERVICE)
+    info = (
+        await service.currency_info(
+            tx.connection,
+            tenant_id=engine.tenant_id,
+            features=engine.features,
+            code=bank_currency,
+        )
+        if service is not None
+        else None
+    )
+    places = info[0] if info is not None else DEFAULT_PLACES
 
     def _money(value: Decimal) -> str:
-        return format(value.quantize(Decimal("0.01"), rounding="ROUND_HALF_UP"), "f")
+        return format(round_money(value, places=places), "f")
 
-    context["summary"] = {
-        "gl_balance": _money(gl_balance),
+    posting_service = registries.services.optional(POSTING_SERVICE)
+    summary: dict[str, Any] = {
         "statement_closing_balance": _money(closing),
-        "difference": _money(gl_balance - closing),
         "unmatched_amount": context["unmatched_amount"],
+        "currency_code": bank_currency,
+        "places": places,
+        "as_of": as_of.isoformat() if as_of is not None else None,
+        "gl_available": posting_service is not None,
+        "gl_balance": None,
+        "difference": None,
+        "unavailable_reason": None,
     }
+    if posting_service is None:
+        summary["unavailable_reason"] = "accounting.posting is unavailable"
+    else:
+        gl_base = (
+            await posting_service.get_balance_as_of(
+                tx.connection,
+                tenant_id=engine.tenant_id,
+                account=account,
+                as_of=as_of,
+            )
+            if as_of is not None
+            else await posting_service.get_balance(
+                tx.connection, tenant_id=engine.tenant_id, account=account
+            )
+        )
+        if service is None:
+            summary["unavailable_reason"] = "invoicing.invoices is unavailable"
+            context["summary"] = summary
+            return context
+        base = await service.base_currency(tx.connection, tenant_id=engine.tenant_id)
+        gl_bank = gl_base
+        if bank_currency != base:
+            quote: Decimal | None = await service.quote_rate(
+                tx.connection,
+                tenant_id=engine.tenant_id,
+                features=engine.features,
+                from_code=bank_currency,
+                to_code=base,
+                on_date=as_of or date.today(),
+            )
+            if quote is None:
+                summary["unavailable_reason"] = "no exchange rate for the statement date"
+                context["summary"] = summary
+                return context
+            gl_bank = gl_base / Decimal(str(quote))
+        summary["gl_balance"] = _money(gl_bank)
+        summary["difference"] = _money(gl_bank - closing)
+    context["summary"] = summary
     return context
 
 
@@ -339,7 +411,6 @@ async def match_statement_line(
     registries: RegistriesContext,
 ) -> dict[str, Any]:
     """Lock the line and payment, then store the match atomically."""
-    del payment_read
     engine = _engine(ctx, tx, registries)
     line = await matching.match_statement_line(
         tx.connection,
@@ -388,8 +459,7 @@ async def create_payment_from_line(
     tx: TransactionContext,
     registries: RegistriesContext,
 ) -> dict[str, Any]:
-    """Create a draft payment matching the line's direction and amount."""
-    del line_read
+    """Create, submit and match a payment for the statement line."""
     engine = _engine(ctx, tx, registries)
     line = await tx.connection.fetchrow(
         "SELECT * FROM payments.bank_statement_line"
@@ -426,8 +496,13 @@ async def create_payment_from_line(
         "reference": line["reference"] or str(line["description"]),
     }
     created = await create_document(engine, PAYMENT_ENTRY, values)
-    if body.submit:
-        created = await submit_document(
-            engine, PAYMENT_ENTRY, UUID(str(created["id"])), {"version": created["version"]}
-        )
-    return {"payment": created}
+    submitted = await submit_document(
+        engine, PAYMENT_ENTRY, UUID(str(created["id"])), {"version": created["version"]}
+    )
+    matched = await matching.match_statement_line(
+        tx.connection,
+        tenant_id=engine.tenant_id,
+        line_id=line_id,
+        payment_entry_id=UUID(str(submitted["id"])),
+    )
+    return {"payment": submitted, "line": matched}

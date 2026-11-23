@@ -173,7 +173,6 @@ function PaymentDialog({
             />
           </div>
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="payments-account">{t("payments.invoice.payment_account")}</Label>
             <LinkWidget
               def={{
                 name: "payment_account",

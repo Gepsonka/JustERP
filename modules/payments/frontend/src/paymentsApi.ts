@@ -38,6 +38,7 @@ export interface StatementLine {
   reference: string | null;
   status: "Unmatched" | "Matched";
   payment_entry: string | null;
+  payment_name?: string | null;
   matched_amount: string;
   suggestions: MatchSuggestion[];
 }
@@ -69,7 +70,7 @@ export interface StatementDocument {
   name: string;
   bank_account: string;
   statement_date: string;
-  opening_balance: string;
+  opening_balance?: string;
   closing_balance: string;
   currency_code: string;
   source_file_name: string | null;
@@ -84,10 +85,15 @@ export interface ReconciliationResponse {
   matched_totals: Record<string, string>;
   unmatched_amount: string;
   summary: {
-    gl_balance: string;
+    gl_balance: string | null;
     statement_closing_balance: string;
-    difference: string;
+    difference: string | null;
     unmatched_amount: string;
+    currency_code: string;
+    places: number;
+    as_of: string | null;
+    gl_available: boolean;
+    unavailable_reason: string | null;
   };
 }
 
@@ -102,13 +108,15 @@ export interface StatementImportResult {
 export interface StatementImportInput {
   bank_account: string;
   statement_date: string;
-  opening_balance: string;
+  opening_balance?: string;
   closing_balance: string;
   currency_code?: string;
   csv_text: string;
   mapping: Record<string, string>;
   delimiter?: string;
   date_format?: string;
+  decimal_separator?: string;
+  thousands_separator?: string;
   source_file_name?: string;
 }
 
@@ -128,9 +136,10 @@ export interface RegisterPaymentResult {
   invoice: Record<string, unknown>;
 }
 
-/** The payment created from a statement line. */
+/** The payment created from a statement line and its matched line. */
 export interface CreatedPayment {
   payment: { id: string; name: string; version: number };
+  line: StatementLine;
 }
 
 function resourcePath(entity: string, query = ""): string {
@@ -173,36 +182,6 @@ export async function loadAccountLabel(id: string): Promise<string | null> {
   }
 }
 
-/** Bank account search for the LinkWidget. */
-export async function searchBankAccounts(
-  query: string,
-  signal: AbortSignal,
-): Promise<LinkOption[]> {
-  const params = new URLSearchParams({ q: query, limit: "20" });
-  const result = await callModuleRoute<{ items: BankAccountDocument[] }>(
-    resourcePath("payments.BankAccount", `?${params.toString()}`),
-    { method: "GET", signal },
-  );
-  return result.items.map((item) => ({
-    id: item.id,
-    label: item.bank_name,
-    name: item.account_number ?? item.iban ?? "",
-  }));
-}
-
-/** Display title of one bank account id. */
-export async function loadBankAccountLabel(id: string): Promise<string | null> {
-  try {
-    const doc = await callModuleRoute<BankAccountDocument>(
-      resourcePath(`payments.BankAccount/${encodeURIComponent(id)}`),
-      { method: "GET" },
-    );
-    return doc.bank_name;
-  } catch {
-    return null;
-  }
-}
-
 /** Reconciliation data for a bank account (latest statement by default). */
 export async function fetchReconciliation(
   bankAccount: string,
@@ -237,7 +216,7 @@ export async function unmatchLine(lineId: string): Promise<{ line: StatementLine
 /** Create a payment from one statement line. */
 export async function createPaymentFromLine(
   lineId: string,
-  input: { party?: string; submit?: boolean } = {},
+  input: { party?: string } = {},
 ): Promise<CreatedPayment> {
   return callModuleRoute<CreatedPayment>(
     `${BASE}/statement-lines/${encodeURIComponent(lineId)}/create-payment`,

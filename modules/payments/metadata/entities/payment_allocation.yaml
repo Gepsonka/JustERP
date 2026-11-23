@@ -38,3 +38,9 @@ fields:
     label: Allocated amount
     required: true
     in_list_view: true
+
+  - name: invoice_base_amount
+    type: currency
+    label: Invoice base amount
+    description: Base-currency amount settled at the invoice's own rate (server-managed)
+    read_only: true

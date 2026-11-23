@@ -40,7 +40,8 @@ grant execute on function payments.is_finite_amount(numeric) to erp_engine;
 select core.create_entity_table('payments', 'payment_settings', false);
 
 alter table payments.payment_settings
-  add column advance_account uuid;
+  add column advance_account uuid,
+  add column exchange_gain_loss_account uuid;
 
 select core.make_singleton('payments', 'payment_settings');
 
@@ -106,7 +107,12 @@ alter table payments.payment_allocation
     constraint ck_payment_allocation_amount check (
       payments.is_finite_amount(allocated_amount)
       and allocated_amount > 0
-      and allocated_amount < 10000000000000000);
+      and allocated_amount < 10000000000000000),
+  add column invoice_base_amount numeric not null default 0
+    constraint ck_payment_allocation_invoice_base check (
+      payments.is_finite_amount(invoice_base_amount)
+      and invoice_base_amount >= 0
+      and invoice_base_amount < 10000000000000000);
 
 create unique index if not exists uq_payment_allocation_invoice
   on payments.payment_allocation (tenant_id, parent_id, parent_field, invoice)
@@ -194,7 +200,7 @@ alter table payments.bank_statement_line
   add column fingerprint text not null;
 
 create unique index if not exists uq_bank_statement_line_fingerprint
-  on payments.bank_statement_line (tenant_id, statement, fingerprint)
+  on payments.bank_statement_line (tenant_id, bank_account, fingerprint)
   where deleted_at is null;
 create index if not exists ix_bank_statement_line_status
   on payments.bank_statement_line (tenant_id, statement, status);
@@ -220,9 +226,9 @@ begin
     into v_payment_amount, v_payment_currency
     from payments.payment_entry
    where id = new.parent_id and tenant_id = new.tenant_id and deleted_at is null;
-  if not found then
+  if v_payment_amount is null then
     raise exception 'Payment allocation names an unknown payment'
-      using errcode = '23503';
+      using errcode = 'P0001';
   end if;
   select coalesce(sum(allocated_amount), 0) into v_allocated
     from payments.payment_allocation
@@ -231,7 +237,7 @@ begin
      and id <> new.id;
   if v_allocated + new.allocated_amount > v_payment_amount then
     raise exception 'Payment allocation exceeds the payment amount'
-      using errcode = '23514';
+      using errcode = 'P0001';
   end if;
 
   v_table := case new.invoice_type
@@ -241,21 +247,17 @@ begin
     'select id, name, docstatus, outstanding_amount, upper(currency_code) as currency_code'
     ' from %s where id = $1 and tenant_id = $2 and deleted_at is null', v_table)
     into v_invoice using new.invoice, new.tenant_id;
-  if not found then
+  if v_invoice.id is null then
     raise exception 'Payment allocation names an unknown invoice'
-      using errcode = '23503';
+      using errcode = 'P0001';
   end if;
   if v_invoice.docstatus <> 1 then
     raise exception 'Payment allocation names an invoice that is not submitted'
-      using errcode = '23514';
+      using errcode = 'P0001';
   end if;
   if v_invoice.currency_code <> v_payment_currency then
     raise exception 'Payment allocation names an invoice in another currency'
-      using errcode = '23514';
-  end if;
-  if new.allocated_amount > v_invoice.outstanding_amount then
-    raise exception 'Payment allocation exceeds the invoice outstanding amount'
-      using errcode = '23514';
+      using errcode = 'P0001';
   end if;
   select coalesce(sum(allocated_amount), 0) into v_allocated
     from payments.payment_allocation
@@ -264,13 +266,11 @@ begin
      and deleted_at is null and id <> new.id;
   if v_allocated + new.allocated_amount > v_invoice.outstanding_amount then
     raise exception 'Payment allocation exceeds the invoice outstanding amount'
-      using errcode = '23514';
+      using errcode = 'P0001';
   end if;
   return new;
 end $$;
 
-revoke all on function payments.check_payment_allocation()
-  from public, anon, authenticated;
 
 create trigger check_payment_allocation
   before insert or update on payments.payment_allocation
@@ -287,11 +287,11 @@ begin
   end if;
   if tg_op = 'DELETE' then
     raise exception 'Matched bank statement lines are locked'
-      using errcode = '23514', hint = 'Un-match the line first';
+      using errcode = 'P0001', hint = 'Un-match the line first';
   end if;
   if new.payment_entry is not null then
     raise exception 'Matched bank statement lines are locked'
-      using errcode = '23514', hint = 'Un-match the line first';
+      using errcode = 'P0001', hint = 'Un-match the line first';
   end if;
   if (to_jsonb(new) - 'payment_entry' - 'status' - 'matched_amount'
        - 'modified_at' - 'modified_by' - 'version')
@@ -299,7 +299,7 @@ begin
      (to_jsonb(old) - 'payment_entry' - 'status' - 'matched_amount'
        - 'modified_at' - 'modified_by' - 'version') then
     raise exception 'Only the payment link can change while un-matching'
-      using errcode = '23514';
+      using errcode = 'P0001';
   end if;
   return new;
 end $$;
