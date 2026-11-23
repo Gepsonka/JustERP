@@ -24,6 +24,7 @@ from erp_invoicing import api as invoicing_api
 from erp_invoicing import hooks as invoicing_hooks
 from erp_invoicing.documents import INVOICE_SETTINGS, PURCHASE_INVOICE, SALES_INVOICE
 from erp_invoicing.hooks import entity_hooks
+from erp_invoicing.service import INVOICE_SERVICE, InvoiceService
 
 __all__ = ["InvoicingModule", "module"]
 
@@ -36,6 +37,7 @@ class InvoicingModule(Module):
     def register(self, ctx: RegistrationContext) -> None:
         """Wire the availability flag, lifecycle hooks and conversion routes."""
         ctx.features.provide("invoicing.invoices")
+        ctx.services.provide(INVOICE_SERVICE, InvoiceService())
         for entity in (SALES_INVOICE, PURCHASE_INVOICE):
             for event, hook in entity_hooks(entity).items():
                 ctx.hooks.register(entity, event, hook)

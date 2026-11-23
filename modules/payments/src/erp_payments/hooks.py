@@ -1,0 +1,448 @@
+"""Payments lifecycle hooks: validation, posting and reconciliation locks.
+
+All hooks run inside the document's transaction (``ARCHITECTURE.md``
+§10.3): raising rolls the write back, so a refused allocation, a missing
+advance account or a locked statement line leaves no trace.
+
+Payment Entry submits post one voucher and move invoice outstanding
+amounts through the ``invoicing.invoices`` service; cancelling appends
+reversals and restores those amounts. The plan is built once in
+``before_submit`` and reused by ``on_submit`` (same request transaction).
+Bank statement lines are server-managed after import: a matched line
+refuses edits/deletes, and a manual line gets a stable fingerprint before
+it is stored.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from typing import Any, Final
+from uuid import UUID
+
+from erp_core import errors
+from erp_core.hooks import HookEvent
+
+from erp_payments import posting
+from erp_payments.currency import valid_currency_code
+from erp_payments.documents import (
+    BANK_ACCOUNT,
+    BANK_STATEMENT,
+    BANK_STATEMENT_LINE,
+    INVOICE_ENTITIES,
+    PAYMENT_ENTRY,
+    PAYMENT_SETTINGS,
+    allocation_rows,
+    load_allocations,
+    statement_fingerprint,
+    to_date,
+    validate_account,
+)
+from erp_payments.money import to_decimal
+
+__all__ = [
+    "HOOK_EVENTS",
+    "PLAN_ATTR",
+    "bank_account_hooks",
+    "bank_statement_hooks",
+    "bank_statement_line_hooks",
+    "payment_entry_hooks",
+    "validate_payment_settings",
+]
+
+#: Attribute the submit hooks use to hand the plan from before_submit to on_submit.
+PLAN_ATTR: Final = "_payments_posting_plan"
+
+HOOK_EVENTS: tuple[HookEvent, ...] = (
+    "before_insert",
+    "validate",
+    "before_update",
+    "before_delete",
+    "before_submit",
+    "on_submit",
+    "before_cancel",
+    "on_cancel",
+)
+
+Hook = Callable[[Any, Any], Awaitable[None]]
+
+
+def _request_state(ctx: Any, entity: str) -> tuple[Any, UUID, UUID | None]:
+    """Connection, tenant and document id from a request hook context."""
+    engine = getattr(ctx, "engine", None)
+    connection = getattr(getattr(engine, "tx", None), "connection", None)
+    if engine is None or connection is None:
+        raise errors.IntegrationError(f"{entity} hooks need the request transaction connection")
+    try:
+        tenant_id = UUID(str(ctx.tenant_id))
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise errors.IntegrationError(f"{entity} hooks need a tenant-scoped context") from exc
+    raw = getattr(ctx, "document_id", None)
+    document_id = UUID(str(raw)) if raw is not None else None
+    return engine, tenant_id, document_id
+
+
+async def _document_id(ctx: Any, doc: Any, tenant_id: UUID, connection: Any) -> UUID:
+    """The hook's document id (after_insert runs before the context carries it)."""
+    raw = getattr(ctx, "document_id", None)
+    if raw is not None:
+        return UUID(str(raw))
+    name = doc.get("name") if isinstance(doc, dict) else None
+    if not name:
+        raise errors.IntegrationError(f"{PAYMENT_ENTRY} hook document has no name")
+    found = await connection.fetchval(
+        "SELECT id FROM payments.payment_entry WHERE tenant_id = $1 AND name = $2",
+        tenant_id,
+        str(name),
+    )
+    if found is None:
+        raise errors.IntegrationError(f"{PAYMENT_ENTRY} hook document {name!r} is not stored")
+    return UUID(str(found))
+
+
+def _build_payment_hooks() -> dict[HookEvent, Hook]:
+    """Every lifecycle hook for Payment Entry."""
+
+    async def reset_status(doc: Any, ctx: Any) -> None:
+        del ctx
+        if isinstance(doc, dict):
+            doc["status"] = "Draft"
+            doc["unallocated_amount"] = 0
+
+    async def guard_status(doc: Any, ctx: Any) -> None:
+        """Refuse foreign draft edits and client-driven status changes."""
+        if not isinstance(doc, dict):
+            return
+        engine, tenant_id, document_id = _request_state(ctx, PAYMENT_ENTRY)
+        stored = await engine.tx.connection.fetchrow(
+            "SELECT status, owner_id, docstatus FROM payments.payment_entry"
+            " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
+            document_id,
+            tenant_id,
+        )
+        if stored is None:
+            return
+        roles = tuple(getattr(engine, "roles", None) or ())
+        if int(stored["docstatus"]) == 0 and not (
+            {"Tenant Admin", "Payments Manager"} & set(roles)
+        ):
+            owner = stored["owner_id"]
+            owner_id = UUID(str(owner)) if owner is not None else None
+            caller = getattr(ctx, "user_id", None)
+            caller_id = UUID(str(caller)) if caller is not None else None
+            if caller_id is None or caller_id != owner_id:
+                raise errors.PermissionDenied(
+                    "Only its owner or a Payments Manager may edit this payment draft"
+                )
+        if doc.get("status") != stored["status"]:
+            raise errors.ValidationError(
+                f"Invalid {PAYMENT_ENTRY} document: status is server-managed",
+                field_errors=[
+                    {
+                        "field": "status",
+                        "message": "status moves only through submit and cancel",
+                    }
+                ],
+            )
+
+    async def before_submit(doc: Any, ctx: Any) -> None:
+        del doc
+        engine, tenant_id, document_id = _request_state(ctx, PAYMENT_ENTRY)
+        if document_id is None:
+            raise errors.IntegrationError(f"{PAYMENT_ENTRY} submit hook has no document id")
+        plan = await posting.prepare_payment(
+            engine.tx.connection,
+            tenant_id=tenant_id,
+            payment_id=document_id,
+            features=ctx.features,
+            services=ctx.services,
+        )
+        setattr(ctx, PLAN_ATTR, plan)
+
+    async def on_submit(doc: Any, ctx: Any) -> None:
+        del doc
+        engine, tenant_id, document_id = _request_state(ctx, PAYMENT_ENTRY)
+        if document_id is None:
+            raise errors.IntegrationError(f"{PAYMENT_ENTRY} submit hook has no document id")
+        connection = engine.tx.connection
+        plan = getattr(ctx, PLAN_ATTR, None)
+        if plan is None or plan.payment_id != document_id:
+            plan = await posting.prepare_payment(
+                connection,
+                tenant_id=tenant_id,
+                payment_id=document_id,
+                features=ctx.features,
+                services=ctx.services,
+            )
+        await posting.post_payment(
+            connection, tenant_id=tenant_id, plan=plan, services=ctx.services
+        )
+        invoice_service = ctx.services.optional(posting.INVOICE_SERVICE)
+        if invoice_service is None:  # pragma: no cover - prepare already refused
+            raise errors.IntegrationError("invoicing service disappeared during submit")
+        await invoice_service.apply_allocations(
+            connection,
+            tenant_id=tenant_id,
+            allocations=[
+                {
+                    "invoice_entity": item.invoice_entity,
+                    "invoice": item.invoice_id,
+                    "amount": item.amount,
+                }
+                for item in plan.allocations
+            ],
+        )
+        await connection.execute(
+            "UPDATE payments.payment_entry"
+            " SET status = 'Submitted', base_currency = $1, exchange_rate = $2,"
+            " unallocated_amount = $3, modified_at = now()"
+            " WHERE id = $4 AND tenant_id = $5",
+            plan.base_currency,
+            plan.exchange_rate,
+            plan.unallocated_amount,
+            document_id,
+            tenant_id,
+        )
+
+    async def before_cancel(doc: Any, ctx: Any) -> None:
+        del doc
+        engine, tenant_id, document_id = _request_state(ctx, PAYMENT_ENTRY)
+        if document_id is None:
+            raise errors.IntegrationError(f"{PAYMENT_ENTRY} cancel hook has no document id")
+        connection = engine.tx.connection
+        allocations = allocation_rows(
+            await load_allocations(connection, tenant_id=tenant_id, payment_id=document_id)
+        )
+        invoice_service = ctx.services.optional(posting.INVOICE_SERVICE)
+        if invoice_service is None:
+            raise errors.ValidationError(
+                "Payment cannot be cancelled: the invoicing service is unavailable",
+                field_errors=[
+                    {"field": "docstatus", "message": "enable the Invoicing module first"}
+                ],
+            )
+        await invoice_service.apply_allocations(
+            connection,
+            tenant_id=tenant_id,
+            allocations=[
+                {
+                    "invoice_entity": INVOICE_ENTITIES[item.invoice_type],
+                    "invoice": item.invoice_id,
+                    "amount": item.amount,
+                }
+                for item in allocations
+            ],
+            reverse=True,
+        )
+        await posting.reverse_payment(connection, tenant_id=tenant_id, payment_id=document_id)
+
+    async def on_cancel(doc: Any, ctx: Any) -> None:
+        del doc
+        engine, tenant_id, document_id = _request_state(ctx, PAYMENT_ENTRY)
+        if document_id is None:
+            raise errors.IntegrationError(f"{PAYMENT_ENTRY} cancel hook has no document id")
+        await engine.tx.connection.execute(
+            "UPDATE payments.payment_entry SET status = 'Cancelled', modified_at = now()"
+            " WHERE id = $1 AND tenant_id = $2",
+            document_id,
+            tenant_id,
+        )
+
+    for hook in (reset_status, guard_status, before_submit, on_submit, before_cancel, on_cancel):
+        hook.__name__ = f"{hook.__name__}_payment_entry"
+    return {
+        "before_insert": reset_status,
+        "before_update": guard_status,
+        "before_submit": before_submit,
+        "on_submit": on_submit,
+        "before_cancel": before_cancel,
+        "on_cancel": on_cancel,
+    }
+
+
+def payment_entry_hooks() -> dict[HookEvent, Hook]:
+    """The lifecycle hooks for Payment Entry."""
+    return _build_payment_hooks()
+
+
+async def validate_payment_settings(doc: Any, ctx: Any) -> None:
+    """Validate the configured advance account early (when present)."""
+    if not isinstance(doc, dict) or doc.get("advance_account") is None:
+        return
+    engine, tenant_id, _ = _request_state(ctx, PAYMENT_SETTINGS)
+    await validate_account(
+        engine.tx.connection,
+        tenant_id=tenant_id,
+        account_id=UUID(str(doc["advance_account"])),
+        field="advance_account",
+    )
+
+
+def bank_account_hooks() -> dict[HookEvent, Hook]:
+    """Normalize and validate a bank account's currency and ledger account."""
+
+    async def validate_bank_account(doc: Any, ctx: Any) -> None:
+        if not isinstance(doc, dict):
+            return
+        code = valid_currency_code(doc.get("currency_code"))
+        if code is None:
+            raise errors.ValidationError(
+                f"Invalid {BANK_ACCOUNT} document: currency is not ISO 4217",
+                field_errors=[
+                    {
+                        "field": "currency_code",
+                        "message": "must be three uppercase letters (for example USD)",
+                    }
+                ],
+            )
+        doc["currency_code"] = code
+        engine, tenant_id, _ = _request_state(ctx, BANK_ACCOUNT)
+        await validate_account(
+            engine.tx.connection,
+            tenant_id=tenant_id,
+            account_id=UUID(str(doc["account"])),
+            field="account",
+            currency=code,
+        )
+
+    validate_bank_account.__name__ = "validate_bank_account_bank_account"
+    return {"validate": validate_bank_account}
+
+
+def bank_statement_hooks() -> dict[HookEvent, Hook]:
+    """Validate statement dates and normalize its currency."""
+
+    async def validate_statement(doc: Any, ctx: Any) -> None:
+        del ctx
+        if not isinstance(doc, dict):
+            return
+        code = valid_currency_code(doc.get("currency_code"))
+        if code is None:
+            raise errors.ValidationError(
+                f"Invalid {BANK_STATEMENT} document: currency is not ISO 4217",
+                field_errors=[
+                    {
+                        "field": "currency_code",
+                        "message": "must be three uppercase letters (for example USD)",
+                    }
+                ],
+            )
+        doc["currency_code"] = code
+        start = doc.get("period_start")
+        end = doc.get("period_end")
+        if (
+            start is not None
+            and end is not None
+            and to_date(end, field="period_end") < to_date(start, field="period_start")
+        ):
+            raise errors.ValidationError(
+                f"Invalid {BANK_STATEMENT} document: the period ends before it starts",
+                field_errors=[
+                    {"field": "period_end", "message": "must be on or after the period start"}
+                ],
+            )
+
+    validate_statement.__name__ = "validate_statement_bank_statement"
+    return {"validate": validate_statement}
+
+
+def bank_statement_line_hooks() -> dict[HookEvent, Hook]:
+    """Server-manage line status and lock matched lines against edits."""
+
+    async def fingerprint_line(doc: Any, ctx: Any) -> None:
+        if not isinstance(doc, dict):
+            return
+        engine, tenant_id, _ = _request_state(ctx, BANK_STATEMENT_LINE)
+        if doc.get("status") not in (None, "Unmatched"):
+            raise errors.ValidationError(
+                f"Invalid {BANK_STATEMENT_LINE} document: status is server-managed",
+                field_errors=[{"field": "status", "message": "import or match the line"}],
+            )
+        doc["status"] = "Unmatched"
+        doc["payment_entry"] = None
+        doc["matched_amount"] = 0
+        account = UUID(str(doc["bank_account"]))
+        statement = UUID(str(doc["statement"]))
+        line_date = to_date(doc.get("line_date"), field="line_date")
+        description = str(doc.get("description") or "")
+        amount = to_decimal(doc.get("amount"))
+        reference = str(doc["reference"]) if doc.get("reference") else None
+        occurrence = 0
+        while True:
+            candidate = statement_fingerprint(
+                bank_account=account,
+                statement=statement,
+                line_date=line_date,
+                description=description,
+                amount=amount,
+                reference=reference,
+                occurrence=occurrence,
+            )
+            taken = await engine.tx.connection.fetchval(
+                "SELECT 1 FROM payments.bank_statement_line"
+                " WHERE tenant_id = $1 AND statement = $2 AND fingerprint = $3",
+                tenant_id,
+                statement,
+                candidate,
+            )
+            if taken is None:
+                doc["fingerprint"] = candidate
+                return
+            occurrence += 1
+
+    async def guard_matched_line(doc: Any, ctx: Any) -> None:
+        if not isinstance(doc, dict):
+            return
+        engine, tenant_id, document_id = _request_state(ctx, BANK_STATEMENT_LINE)
+        stored = await engine.tx.connection.fetchrow(
+            "SELECT payment_entry, status FROM payments.bank_statement_line"
+            " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
+            document_id,
+            tenant_id,
+        )
+        if stored is None:
+            return
+        if stored["payment_entry"] is not None:
+            raise errors.ValidationError(
+                f"Invalid {BANK_STATEMENT_LINE} document: a matched line is locked",
+                field_errors=[
+                    {
+                        "field": "payment_entry",
+                        "message": "un-match the line before changing it",
+                    }
+                ],
+            )
+        if doc.get("status") not in (None, stored["status"]):
+            raise errors.ValidationError(
+                f"Invalid {BANK_STATEMENT_LINE} document: status is server-managed",
+                field_errors=[{"field": "status", "message": "use the matching action"}],
+            )
+        if stored["status"] == "Matched":
+            raise errors.ValidationError(
+                f"Invalid {BANK_STATEMENT_LINE} document: a matched line is locked",
+                field_errors=[{"field": "status", "message": "un-match the line first"}],
+            )
+
+    async def block_matched_delete(doc: Any, ctx: Any) -> None:
+        del doc
+        engine, tenant_id, document_id = _request_state(ctx, BANK_STATEMENT_LINE)
+        matched = await engine.tx.connection.fetchval(
+            "SELECT 1 FROM payments.bank_statement_line"
+            " WHERE id = $1 AND tenant_id = $2 AND payment_entry IS NOT NULL"
+            " AND deleted_at IS NULL",
+            document_id,
+            tenant_id,
+        )
+        if matched is not None:
+            raise errors.ValidationError(
+                f"Invalid {BANK_STATEMENT_LINE} document: a matched line is locked",
+                field_errors=[{"field": "payment_entry", "message": "un-match the line first"}],
+            )
+
+    fingerprint_line.__name__ = "fingerprint_line_bank_statement_line"
+    guard_matched_line.__name__ = "guard_matched_line_bank_statement_line"
+    block_matched_delete.__name__ = "block_matched_delete_bank_statement_line"
+    return {
+        "before_insert": fingerprint_line,
+        "validate": guard_matched_line,
+        "before_delete": block_matched_delete,
+    }

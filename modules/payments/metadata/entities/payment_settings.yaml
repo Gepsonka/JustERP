@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Payment Settings: the per-tenant singleton (issue #61) holding the
+# account the unallocated part of a payment posts to. It is optional:
+# payments with no remainder never need it, and a payment with a
+# remainder refuses at submit with the field named when it is empty.
+entity: PaymentSettings
+module: payments
+table: payments.payment_settings
+label: Payment Settings
+singleton: true
+fields:
+  - name: advance_account
+    type: link
+    target: accounting.Account
+    label: Advance / clearing account
+    description: Receives the unallocated remainder (customer advance or supplier advance)

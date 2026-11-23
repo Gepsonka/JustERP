@@ -143,6 +143,12 @@ describe("generated modules index", () => {
         depends: [],
       },
       {
+        moduleName: "payments",
+        version: "0.1.0",
+        packageName: "@justerp/module-payments",
+        depends: ["accounting", "invoicing"],
+      },
+      {
         moduleName: "printing",
         version: "0.1.0",
         packageName: "@justerp/module-printing",

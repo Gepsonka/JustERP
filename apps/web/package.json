@@ -25,6 +25,7 @@
     "@justerp/module-import-export": "workspace:*",
     "@justerp/module-invoicing": "workspace:*",
     "@justerp/module-notifications": "workspace:*",
+    "@justerp/module-payments": "workspace:*",
     "@justerp/module-printing": "workspace:*",
     "@justerp/module-purchasing": "workspace:*",
     "@justerp/module-reporting": "workspace:*",

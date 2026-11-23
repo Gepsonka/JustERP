@@ -1,0 +1,23 @@
+[project]
+name = "justerp-module-payments"
+version = "0.1.0"
+description = "JustERP payments module: payment entries, invoice allocation and bank reconciliation"
+requires-python = ">=3.12"
+# No third-party runtime dependencies: every import here is the standard
+# library or comes from the platform (erp-core and friends are always
+# installed). A library only this module imports must be declared in
+# `dependencies` below so `erp build` pins it (ARCHITECTURE.md §9.11).
+dependencies = []
+
+[project.entry-points."erp.modules"]
+payments = "erp_payments:module"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/erp_payments"]
+
+[tool.hatch.build.targets.sdist]
+packages = ["src/erp_payments"]

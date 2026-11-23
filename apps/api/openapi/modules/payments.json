@@ -1,0 +1,753 @@
+{
+  "components": {
+    "schemas": {
+      "CreatePaymentFromLineRequest": {
+        "additionalProperties": false,
+        "description": "Create a payment from one statement line (draft by default).",
+        "properties": {
+          "party": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Customer or supplier name",
+            "title": "Party"
+          },
+          "submit": {
+            "default": false,
+            "description": "Submit the created payment immediately",
+            "title": "Submit",
+            "type": "boolean"
+          }
+        },
+        "title": "CreatePaymentFromLineRequest",
+        "type": "object"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "ImportResponse": {
+        "description": "Result of a statement import.",
+        "properties": {
+          "created": {
+            "title": "Created",
+            "type": "boolean"
+          },
+          "line_count": {
+            "title": "Line Count",
+            "type": "integer"
+          },
+          "statement": {
+            "additionalProperties": true,
+            "title": "Statement",
+            "type": "object"
+          }
+        },
+        "required": [
+          "statement",
+          "created",
+          "line_count"
+        ],
+        "title": "ImportResponse",
+        "type": "object"
+      },
+      "MatchRequest": {
+        "additionalProperties": false,
+        "description": "Match one statement line to a submitted payment.",
+        "properties": {
+          "payment_entry": {
+            "description": "Submitted Payment Entry id",
+            "format": "uuid",
+            "title": "Payment Entry",
+            "type": "string"
+          }
+        },
+        "required": [
+          "payment_entry"
+        ],
+        "title": "MatchRequest",
+        "type": "object"
+      },
+      "RegisterPaymentRequest": {
+        "additionalProperties": false,
+        "description": "Record one payment against a submitted invoice.\n\nThe allocation is the smaller of ``amount`` and the invoice's\noutstanding amount; any excess becomes an advance on the payment.",
+        "properties": {
+          "amount": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "Payment amount in the invoice currency",
+            "title": "Amount"
+          },
+          "bank_account": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional bank master for later statement matching",
+            "title": "Bank Account"
+          },
+          "exchange_rate": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Invoice-currency to base rate (optional override)",
+            "title": "Exchange Rate"
+          },
+          "payment_account": {
+            "description": "Bank or cash chart account",
+            "format": "uuid",
+            "title": "Payment Account",
+            "type": "string"
+          },
+          "posting_date": {
+            "description": "Payment posting date",
+            "format": "date",
+            "title": "Posting Date",
+            "type": "string"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Cheque/transfer reference",
+            "title": "Reference"
+          }
+        },
+        "required": [
+          "amount",
+          "posting_date",
+          "payment_account"
+        ],
+        "title": "RegisterPaymentRequest",
+        "type": "object"
+      },
+      "StatementImportRequest": {
+        "additionalProperties": false,
+        "description": "Import a mapped CSV statement batch.",
+        "properties": {
+          "bank_account": {
+            "description": "Bank account master",
+            "format": "uuid",
+            "title": "Bank Account",
+            "type": "string"
+          },
+          "closing_balance": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "default": "0",
+            "description": "Bank closing balance",
+            "title": "Closing Balance"
+          },
+          "csv_text": {
+            "description": "CSV file content",
+            "title": "Csv Text",
+            "type": "string"
+          },
+          "currency_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Must match the bank account",
+            "title": "Currency Code"
+          },
+          "date_format": {
+            "default": "%Y-%m-%d",
+            "description": "strptime format for the date column",
+            "title": "Date Format",
+            "type": "string"
+          },
+          "delimiter": {
+            "default": ",",
+            "maxLength": 1,
+            "minLength": 1,
+            "title": "Delimiter",
+            "type": "string"
+          },
+          "mapping": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Canonical date/description/amount/reference -> CSV header names",
+            "title": "Mapping",
+            "type": "object"
+          },
+          "opening_balance": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "default": "0",
+            "description": "Opening balance",
+            "title": "Opening Balance"
+          },
+          "period_end": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Statement period end",
+            "title": "Period End"
+          },
+          "period_start": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Statement period start",
+            "title": "Period Start"
+          },
+          "source_file_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Original file name",
+            "title": "Source File Name"
+          },
+          "statement_date": {
+            "description": "Statement date",
+            "format": "date",
+            "title": "Statement Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "bank_account",
+          "statement_date",
+          "csv_text",
+          "mapping"
+        ],
+        "title": "StatementImportRequest",
+        "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "HTTPBearer": {
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "title": "JustERP payments API",
+    "version": "0.1.0",
+    "x-module": "payments",
+    "x-module-version": "0.1.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/v1/payments/invoices/{invoice_entity}/{invoice_id}/register-payment": {
+      "post": {
+        "description": "Create and submit a payment for the open part of one invoice.",
+        "operationId": "payments_register_invoice_payment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "invoice_entity",
+            "required": true,
+            "schema": {
+              "title": "Invoice Entity",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "invoice_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Invoice Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterPaymentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Payments Register Invoice Payment",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Invoice not submitted, over-allocation, missing account or currency"
+          },
+          "403": {
+            "description": "No payment create/submit grant or no invoice read grant"
+          },
+          "404": {
+            "description": "Unknown invoice in this tenant"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Record and submit a payment against an invoice",
+        "tags": [
+          "payments"
+        ]
+      }
+    },
+    "/api/v1/payments/reconciliation": {
+      "get": {
+        "description": "Two-pane reconciliation data plus the balance difference.",
+        "operationId": "payments_reconciliation",
+        "parameters": [
+          {
+            "description": "Bank account master id",
+            "in": "query",
+            "name": "bank_account",
+            "required": true,
+            "schema": {
+              "description": "Bank account master id",
+              "format": "uuid",
+              "title": "Bank Account",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Statement id (default: latest)",
+            "in": "query",
+            "name": "statement",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Statement id (default: latest)",
+              "title": "Statement"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Payments Reconciliation",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "No statement-line read grant"
+          },
+          "404": {
+            "description": "Unknown bank account or statement in this tenant"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Bank statement lines, candidates and the GL/statement difference",
+        "tags": [
+          "payments"
+        ]
+      }
+    },
+    "/api/v1/payments/statement-lines/{line_id}/create-payment": {
+      "post": {
+        "description": "Create a draft payment matching the line's direction and amount.",
+        "operationId": "payments_create_payment_from_line",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "line_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Line Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePaymentFromLineRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Payments Create Payment From Line",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Line already matched or invalid payment values"
+          },
+          "403": {
+            "description": "No payment create grant"
+          },
+          "404": {
+            "description": "Unknown line in this tenant"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create a payment from a statement line",
+        "tags": [
+          "payments"
+        ]
+      }
+    },
+    "/api/v1/payments/statement-lines/{line_id}/match": {
+      "post": {
+        "description": "Lock the line and payment, then store the match atomically.",
+        "operationId": "payments_match_statement_line",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "line_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Line Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Payments Match Statement Line",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Direction, currency, bank account, amount or lifecycle refusal"
+          },
+          "404": {
+            "description": "Unknown line or payment in this tenant"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Match a statement line to a submitted payment",
+        "tags": [
+          "payments"
+        ]
+      }
+    },
+    "/api/v1/payments/statement-lines/{line_id}/unmatch": {
+      "post": {
+        "description": "Clear the line's payment link; the line becomes unmatched again.",
+        "operationId": "payments_unmatch_statement_line",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "line_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Line Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Payments Unmatch Statement Line",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Unknown line in this tenant"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Un-match a statement line",
+        "tags": [
+          "payments"
+        ]
+      }
+    },
+    "/api/v1/payments/statements/import": {
+      "post": {
+        "description": "Import a CSV batch; re-importing the same file returns the same statement.",
+        "operationId": "payments_import_statement",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StatementImportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Bad mapping, bad row, inactive bank account or currency mismatch"
+          },
+          "403": {
+            "description": "No statement/line create grant or no bank account read grant"
+          },
+          "404": {
+            "description": "Unknown bank account in this tenant"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Import a mapped CSV bank statement (idempotent)",
+        "tags": [
+          "payments"
+        ]
+      }
+    }
+  }
+}

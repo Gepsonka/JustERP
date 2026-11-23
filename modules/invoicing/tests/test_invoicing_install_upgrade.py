@@ -82,6 +82,6 @@ async def test_invoicing_install_and_resync_are_idempotent() -> None:
                 "SELECT filename FROM meta.module_migrations WHERE module = 'invoicing'"
             )
         ]
-        assert files == ["0001_init.sql"]
+        assert files == ["0001_init.sql", "0002_payment_tracking.sql"]
     finally:
         await admin.close()

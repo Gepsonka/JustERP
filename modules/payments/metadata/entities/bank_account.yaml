@@ -1,0 +1,48 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Bank Account: the tenant's real-world bank or cash account (issue #61).
+# `account` is the chart account postings and the reconciliation balance
+# use; the statement identity fields help a human recognise the feed.
+entity: BankAccount
+module: payments
+table: payments.bank_account
+label: Bank Account
+naming:
+  series: "BANK-.#####"
+title_field: bank_name
+search_fields: [name, bank_name, iban, account_number]
+fields:
+  - name: bank_name
+    type: data
+    label: Bank name
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: account_number
+    type: data
+    label: Account number
+    in_list_view: true
+
+  - name: iban
+    type: data
+    label: IBAN
+
+  - name: account
+    type: link
+    target: accounting.Account
+    label: Ledger account
+    description: Chart account the bank balance posts to
+    required: true
+    in_list_view: true
+
+  - name: currency_code
+    type: data
+    label: Currency
+    default: USD
+    in_list_view: true
+
+  - name: active
+    type: check
+    label: Active
+    default: true
+    in_list_view: true

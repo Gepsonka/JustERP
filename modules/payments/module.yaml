@@ -1,0 +1,57 @@
+# yaml-language-server: $schema=../../schemas/module.schema.json
+name: payments
+title: Payments
+version: 0.1.0
+python_package: erp_payments
+frontend_package: "@justerp/module-payments"
+application: true
+category: Accounting
+summary: Payment entries allocated against invoices, bank statements and reconciliation
+icon: Banknote
+# A payment settles invoices through their outstanding amount and posts
+# to the general ledger: both modules are hard dependencies (the build
+# adds them, ARCHITECTURE.md §9.11/§9.12). Master data and the import
+# module stay optional: currency rounding/rates degrade to two places
+# and a document rate, and CSV statement import is module-local so the
+# manual line entry always works.
+depends:
+  - accounting >=0.1
+  - invoicing >=0.1
+provides:
+  entities:
+    - PaymentEntry
+    - PaymentAllocation
+    - PaymentSettings
+    - BankAccount
+    - BankStatement
+    - BankStatementLine
+  features: [payments.entries, payments.reconciliation]
+uses:
+  - feature: masterdata.currency
+    fallback: skip
+    reason: Round payment money with the currency's own decimal places and resolve the exchange rate from Currency Rate when master data is enabled (2-decimal half-up rounding and a required document rate otherwise)
+# Stable top-level prefix for payment actions, statement import and
+# reconciliation (ARCHITECTURE.md §9.11): the module router mounts here in
+# addition to /api/v1/m/payments.
+api_prefix: /api/v1/payments
+navigation:
+  - label: Payment Entries
+    icon: Banknote
+    entity: payments.PaymentEntry
+    section: Accounting
+  - label: Bank Accounts
+    icon: Landmark
+    entity: payments.BankAccount
+    section: Accounting
+  - label: Bank Statements
+    icon: FileSpreadsheet
+    entity: payments.BankStatement
+    section: Accounting
+  - label: Bank Reconciliation
+    icon: GitCompareArrows
+    path: /app/payments/reconciliation
+    section: Accounting
+  - label: Payment Settings
+    icon: Settings2
+    entity: payments.PaymentSettings
+    section: Accounting

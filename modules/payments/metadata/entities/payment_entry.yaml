@@ -1,0 +1,114 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Payment Entry: money received from a customer or paid to a supplier
+# (issue #61, ARCHITECTURE.md §20). Submittable: submitting posts one
+# balanced voucher through the accounting posting service and moves the
+# allocated invoices' outstanding amounts through the invoicing service;
+# cancelling appends the reversals and restores those amounts.
+#
+# The unallocated remainder is an advance: it posts to the advance /
+# clearing account in Payment Settings. Allocations name invoices by id
+# (not a static link) because one payment can settle either invoice kind;
+# the child guard checks the invoice amount, lifecycle and currency in
+# the database too. `status` and `unallocated_amount` are server-managed.
+entity: PaymentEntry
+module: payments
+table: payments.payment_entry
+label: Payment Entry
+submittable: true
+naming:
+  series: "PAY-.YYYY.-.#####"
+title_field: name
+search_fields: [name, party, reference]
+fields:
+  - name: payment_type
+    type: select
+    label: Payment type
+    options: { choices: [Receive, Pay] }
+    default: Receive
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: party
+    type: data
+    label: Party
+    description: Customer (Receive) or supplier (Pay) display name
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: posting_date
+    type: date
+    label: Posting date
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: payment_account
+    type: link
+    target: accounting.Account
+    label: Payment account
+    description: Bank or cash account debited (Receive) or credited (Pay)
+    required: true
+
+  - name: bank_account
+    type: link
+    target: payments.BankAccount
+    label: Bank account
+    description: Optional bank master used to match imported statement lines
+
+  - name: amount
+    type: currency
+    label: Amount
+    required: true
+    in_list_view: true
+
+  - name: currency_code
+    type: data
+    label: Currency
+    default: USD
+    in_list_view: true
+
+  - name: exchange_rate
+    type: decimal
+    label: Exchange rate
+    description: Payment currency to base currency; resolved from Currency Rate when left empty
+
+  - name: base_currency
+    type: data
+    label: Base currency
+    read_only: true
+    in_list_view: true
+
+  - name: reference
+    type: data
+    label: Reference
+    description: Cheque, transfer or bank reference
+    in_list_view: true
+    in_filter: true
+
+  - name: status
+    type: select
+    label: Status
+    options: { choices: [Draft, Submitted, Cancelled] }
+    default: Draft
+    allow_on_submit: true
+    read_only: true
+    in_list_view: true
+    in_filter: true
+
+  - name: unallocated_amount
+    type: currency
+    label: Unallocated amount
+    description: Part posted to the advance/clearing account (read-only)
+    read_only: true
+    in_list_view: true
+
+  - name: allocations
+    type: table
+    target: payments.PaymentAllocation
+    label: Allocations
+
+  - name: remarks
+    type: text
+    label: Remarks

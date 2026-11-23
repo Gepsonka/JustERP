@@ -99,6 +99,18 @@ invoice. The conversion routes pre-check the same rule for a clear
 409/400, but the submit hook is authoritative. Source links are plain
 data, not links: the optional modules may be absent from the build.
 
+## Outstanding amounts and payments
+
+The optional `payments` module settles invoices through the
+`invoicing.invoices` service. Submitting a payment reduces
+`outstanding_amount` and moves `Unpaid` -> `Partially Paid` -> `Paid`;
+cancelling restores it. The field is server-managed and
+`allow_on_submit`, and an invoice with allocations cannot be cancelled.
+The invariant is `grand_total = outstanding_amount + sum(submitted
+allocations)`, enforced by the service under invoice row locks and
+checked by the invoice table. See [Payments: what they
+post](./payments.md) for the voucher and matching contracts.
+
 ## Cancelling
 
 Cancelling appends reversals through

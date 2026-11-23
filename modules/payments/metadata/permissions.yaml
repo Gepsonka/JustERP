@@ -1,0 +1,165 @@
+# yaml-language-server: $schema=../../../schemas/permissions.schema.json
+# Role permissions for the payments module (ARCHITECTURE.md §15.2,
+# issue #61). Tenant Admin holds everything. Payments Manager is the full
+# money role (entries, settings, bank masters). Payments User records and
+# submits payments but edits only owned drafts and cannot cancel or
+# delete. Bank Reconciliation is the focused bank role: read payments,
+# manage statements, lines and matching; it never writes the ledger.
+permissions:
+  - entity: payments.PaymentEntry
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    submit: true
+    cancel: true
+    export: true
+    print: true
+  - entity: payments.PaymentEntry
+    role: Payments Manager
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    submit: true
+    cancel: true
+    export: true
+    print: true
+  - entity: payments.PaymentEntry
+    role: Payments User
+    permlevel: 0
+    read: true
+    create: true
+    submit: true
+  - entity: payments.PaymentEntry
+    role: Payments User
+    permlevel: 0
+    write: true
+    if_owner: true
+  - entity: payments.PaymentEntry
+    role: Bank Reconciliation
+    permlevel: 0
+    read: true
+  - entity: payments.PaymentAllocation
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+  - entity: payments.PaymentAllocation
+    role: Payments Manager
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+  - entity: payments.PaymentAllocation
+    role: Payments User
+    permlevel: 0
+    read: true
+    create: true
+  - entity: payments.PaymentAllocation
+    role: Payments User
+    permlevel: 0
+    write: true
+    if_owner: true
+  - entity: payments.PaymentAllocation
+    role: Bank Reconciliation
+    permlevel: 0
+    read: true
+  - entity: payments.PaymentSettings
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+  - entity: payments.PaymentSettings
+    role: Payments Manager
+    permlevel: 0
+    read: true
+    write: true
+  - entity: payments.PaymentSettings
+    role: Payments User
+    permlevel: 0
+    read: true
+  - entity: payments.PaymentSettings
+    role: Bank Reconciliation
+    permlevel: 0
+    read: true
+  - entity: payments.BankAccount
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+  - entity: payments.BankAccount
+    role: Payments Manager
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+  - entity: payments.BankAccount
+    role: Payments User
+    permlevel: 0
+    read: true
+  - entity: payments.BankAccount
+    role: Bank Reconciliation
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+  - entity: payments.BankStatement
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+  - entity: payments.BankStatement
+    role: Payments Manager
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+  - entity: payments.BankStatement
+    role: Payments User
+    permlevel: 0
+    read: true
+  - entity: payments.BankStatement
+    role: Bank Reconciliation
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+  - entity: payments.BankStatementLine
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+  - entity: payments.BankStatementLine
+    role: Payments Manager
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+  - entity: payments.BankStatementLine
+    role: Payments User
+    permlevel: 0
+    read: true
+  - entity: payments.BankStatementLine
+    role: Bank Reconciliation
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true

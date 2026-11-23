@@ -68,7 +68,7 @@ fields:
   - name: status
     type: select
     label: Status
-    options: { choices: [Draft, Unpaid, Paid, Cancelled] }
+    options: { choices: [Draft, Unpaid, Partially Paid, Paid, Cancelled] }
     default: Draft
     allow_on_submit: true
     read_only: true
@@ -120,6 +120,15 @@ fields:
     label: Grand total
     read_only: true
     in_list_view: true
+
+  - name: outstanding_amount
+    type: currency
+    label: Outstanding amount
+    description: Open amount maintained by submitted payments (read-only)
+    read_only: true
+    allow_on_submit: true
+    in_list_view: true
+    in_filter: true
 
   - name: remarks
     type: text

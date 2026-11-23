@@ -517,14 +517,17 @@ async def delete_document(
         for _, child_key in bundle.spec.child_targets.items():
             child_bundle = await _child_request(engine, child_key)
             await _delete_child_rows(engine, bundle=child_bundle, parent_id=document_id)
-        deleted = await engine.tx.connection.fetchrow(
-            f"DELETE FROM {_qualified(bundle)}"
-            " WHERE id = $1 AND tenant_id = $2 AND version = $3 AND deleted_at IS NULL"
-            " RETURNING id",
-            document_id,
-            engine.tenant_id,
-            expected,
-        )
+        try:
+            deleted = await engine.tx.connection.fetchrow(
+                f"DELETE FROM {_qualified(bundle)}"
+                " WHERE id = $1 AND tenant_id = $2 AND version = $3 AND deleted_at IS NULL"
+                " RETURNING id",
+                document_id,
+                engine.tenant_id,
+                expected,
+            )
+        except asyncpg.PostgresError as exc:
+            reraise_db_error(entity_key, exc, unique_columns={}, field_names=set())
         if deleted is None:
             reread = await engine.tx.connection.fetchrow(
                 f"SELECT version FROM {_qualified(bundle)}"
@@ -555,17 +558,20 @@ async def delete_document(
             changed={"name": current["name"]},
         )
         return None
-    stamped = await engine.tx.connection.fetchrow(
-        f"UPDATE {_qualified(bundle)}"
-        " SET deleted_at = now(), modified_by = $1, modified_at = now(),"
-        ' "version" = "version" + 1'
-        " WHERE id = $2 AND tenant_id = $3 AND version = $4 AND deleted_at IS NULL"
-        " RETURNING deleted_at, version",
-        engine.user_id,
-        document_id,
-        engine.tenant_id,
-        expected,
-    )
+    try:
+        stamped = await engine.tx.connection.fetchrow(
+            f"UPDATE {_qualified(bundle)}"
+            " SET deleted_at = now(), modified_by = $1, modified_at = now(),"
+            ' "version" = "version" + 1'
+            " WHERE id = $2 AND tenant_id = $3 AND version = $4 AND deleted_at IS NULL"
+            " RETURNING deleted_at, version",
+            engine.user_id,
+            document_id,
+            engine.tenant_id,
+            expected,
+        )
+    except asyncpg.PostgresError as exc:
+        reraise_db_error(entity_key, exc, unique_columns={}, field_names=set())
     if stamped is None:
         reread = await engine.tx.connection.fetchrow(
             f"SELECT version FROM {_qualified(bundle)}"
