@@ -1,0 +1,56 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Sales Invoice Line: one billed item (issue #60). A child table:
+# rows are written only through the parent invoice's `lines` field and
+# freeze once the invoice submits. `item` and the source line ids are
+# plain data (the optional Sales and Inventory modules are feature
+# dependencies, not hard ones); `income_account` overrides the Invoice
+# Settings income account for this line.
+entity: SalesInvoiceLine
+module: invoicing
+table: invoicing.sales_invoice_line
+label: Sales Invoice Line
+is_child: true
+fields:
+  - name: item
+    type: data
+    label: Item
+    required: true
+
+  - name: item_id
+    type: data
+    label: Item id
+    description: Optional id of the source item record (filled by a conversion)
+
+  - name: qty
+    type: quantity
+    label: Quantity
+    required: true
+
+  - name: rate
+    type: currency
+    label: Rate
+
+  - name: amount
+    type: currency
+    label: Amount
+    read_only: true
+
+  - name: income_account
+    type: link
+    target: accounting.Account
+    label: Income account
+
+  - name: tax_rate
+    type: percent
+    label: Tax rate %
+    default: 0
+
+  - name: sales_order_line
+    type: data
+    label: Sales order line
+    description: UUID of the source sales order line this row bills
+
+  - name: delivery_note_line
+    type: data
+    label: Delivery note line
+    description: UUID of the source delivery note line this row bills

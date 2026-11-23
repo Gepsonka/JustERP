@@ -5,6 +5,7 @@ import accountingModule from "@justerp/module-accounting";
 import complianceModule from "@justerp/module-compliance";
 import crmModule from "@justerp/module-crm";
 import importExportModule from "@justerp/module-import-export";
+import invoicingModule from "@justerp/module-invoicing";
 import notificationsModule from "@justerp/module-notifications";
 import printingModule from "@justerp/module-printing";
 import purchasingModule from "@justerp/module-purchasing";
@@ -18,6 +19,7 @@ export const frontendModules: FrontendModule[] = [
   complianceModule,
   crmModule,
   importExportModule,
+  invoicingModule,
   notificationsModule,
   printingModule,
   purchasingModule,
@@ -32,6 +34,7 @@ export const frontendModuleVersions: Record<string, string> = {
   "compliance": "0.1.0",
   "crm": "0.3.0",
   "import_export": "0.1.0",
+  "invoicing": "0.1.0",
   "notifications": "0.1.0",
   "printing": "0.1.0",
   "purchasing": "0.2.0",

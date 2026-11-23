@@ -297,7 +297,15 @@ async def ensure_settings_document(
     )
     if row is not None:
         return UUID(str(row["id"]))
-    validated = validate_write_values(entity_key, spec, settings_defaults(compiled))
+    # An explicit null is not a valid plain-column value
+    # (`test_patch_null_for_plain_column_is_400` pins that), so only fields
+    # with a real compiled default join the seed body; the others stay
+    # NULL. Without this, a singleton with an optional field (an account
+    # link, a note) could never be created on first read.
+    defaults = {
+        name: value for name, value in settings_defaults(compiled).items() if value is not None
+    }
+    validated = validate_write_values(entity_key, spec, defaults)
     columns, custom = spec.split_storage(validated)
     naming_rule = compiled.naming.get("series") if isinstance(compiled.naming, dict) else None
     # The compiler guarantees a fixed literal series here (or no naming at

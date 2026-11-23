@@ -9,6 +9,15 @@ under that module's section, or the `openapi-contract` CI scope fails.
 The kernel contract (`kernel.v1.json`, `../CHANGELOG.md`) never moves
 for a module change.
 
+## invoicing (`0.1.0`)
+
+Stable prefix `/api/v1/invoicing` (plus the `/api/v1/m/invoicing` mount).
+
+- Baseline (issue #60): 4 conversion paths — make a Sales Invoice from
+  a submitted Sales Order or Delivery Note and a Purchase Invoice from
+  a submitted Purchase Order or Purchase Receipt, with optional partial
+  line selections and an exchange-rate override.
+
 ## purchasing (`0.2.0`)
 
 Stable prefix `/api/v1/purchasing` (plus the `/api/v1/m/purchasing`

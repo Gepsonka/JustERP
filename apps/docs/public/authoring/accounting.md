@@ -8,8 +8,9 @@ sidebar_position: 7
 Other modules never write the ledger tables directly. They validate
 their voucher, then post it through the `accounting.posting` service —
 the same service the module's own routes use, so the API and every
-consumer can never disagree about a balance. (Invoices and payments
-will arrive on this contract next.)
+consumer can never disagree about a balance. Sales and purchase
+invoices already arrive through it (see [Invoicing: what it
+posts](./invoicing.md)); payments follow.
 
 ## The contract
 

@@ -97,6 +97,17 @@ CONFIG_RE = re.compile(
     r"|/api/v1/config\b|config\.schema\.json"
 )
 
+#: The invoicing module (issue #60): a minimal boot has no sales or
+#: purchase invoice, no invoice settings and no conversion route. The
+#: pattern names the module, its entities and its stable prefix (not bare
+#: "invoice": the kernel's attachment key example and user-facing error
+#: prose legitimately mention invoices).
+INVOICING_RE = re.compile(
+    r"(?i)erp_invoicing|module-invoicing|invoicing\.SalesInvoice"
+    r"|invoicing\.PurchaseInvoice|invoicing\.InvoiceSettings|sales_invoice"
+    r"|purchase_invoice|/api/v1/invoicing"
+)
+
 #: The accounting module (issue #59): a minimal boot has no chart of
 #: accounts, ledger table, trial-balance route, journal entry, fiscal
 #: year, or accounting UI. The pattern names the module, its tables and
@@ -453,6 +464,13 @@ def check_build(
                     "the optional accounting module must leave no trace"
                     " in a minimal build"
                 )
+            invoicing = INVOICING_RE.search(text)
+            if invoicing:
+                failures.append(
+                    f"{label} mentions invoicing ({invoicing.group(0)!r}): "
+                    "the optional invoicing module must leave no trace"
+                    " in a minimal build"
+                )
         else:
             for forbidden in forbidden_mods:
                 if re.search(rf"(?i)\b{re.escape(forbidden)}\b", text):
@@ -524,6 +542,9 @@ def check_build(
             failures.append(
                 f"backend requirements mention notifications ({notification.group(0)!r})"
             )
+        invoicing = INVOICING_RE.search(req_text)
+        if invoicing:
+            failures.append(f"backend requirements mention invoicing ({invoicing.group(0)!r})")
         if re.search(r"(?i)openpyxl", req_text):
             failures.append(
                 "backend requirements mention openpyxl: the XLSX dependency is"

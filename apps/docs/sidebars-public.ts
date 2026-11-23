@@ -26,6 +26,7 @@ const sidebars: SidebarsConfig = {
         "administration/notifications",
         "administration/reporting",
         "administration/accounting",
+        "administration/invoicing",
       ],
     },
     {
@@ -39,6 +40,7 @@ const sidebars: SidebarsConfig = {
         "modules/masterdata",
         "modules/inventory",
         "modules/accounting",
+        "modules/invoicing",
         "modules/printing",
         "modules/reporting",
         "modules/import-export",
@@ -62,6 +64,7 @@ const sidebars: SidebarsConfig = {
         "authoring/query-reports",
         "authoring/translations",
         "authoring/accounting",
+        "authoring/invoicing",
       ],
     },
     {

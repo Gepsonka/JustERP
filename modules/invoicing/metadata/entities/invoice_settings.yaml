@@ -1,0 +1,54 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Invoice Settings: the per-tenant singleton (issue #60, issue #37) with
+# the base currency and the default posting accounts. Every account is
+# optional: submitting an invoice falls back to the seeded chart's
+# account types (receivable, payable, tax, income, expense) and refuses
+# with a clear error only when neither a configured nor a fallback
+# account exists.
+entity: InvoiceSettings
+module: invoicing
+table: invoicing.invoice_settings
+label: Invoice Settings
+singleton: true
+fields:
+  - name: base_currency
+    type: data
+    label: Base currency
+    default: USD
+    required: true
+
+  - name: receivable_account
+    type: link
+    target: accounting.Account
+    label: Receivable account
+    description: Debited by sales invoices; falls back to the first receivable leaf
+
+  - name: income_account
+    type: link
+    target: accounting.Account
+    label: Income account
+    description: Credited by sales invoice lines; falls back to the first income leaf
+
+  - name: tax_payable_account
+    type: link
+    target: accounting.Account
+    label: Tax payable account
+    description: Credited by sales invoice taxes; falls back to the first liability tax leaf
+
+  - name: payable_account
+    type: link
+    target: accounting.Account
+    label: Payable account
+    description: Credited by purchase invoices; falls back to the first payable leaf
+
+  - name: expense_account
+    type: link
+    target: accounting.Account
+    label: Expense account
+    description: Debited by purchase invoice lines; falls back to the first expense leaf
+
+  - name: tax_receivable_account
+    type: link
+    target: accounting.Account
+    label: Tax receivable account
+    description: Debited by purchase invoice taxes; falls back to the first asset tax leaf

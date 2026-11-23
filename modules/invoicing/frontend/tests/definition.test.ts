@@ -1,0 +1,18 @@
+import { describe, expect, it } from "vitest";
+import definition from "../src/index.js";
+
+describe("invoicing frontend module", () => {
+  it("registers the conversion action on the four source forms", () => {
+    expect(definition.name).toBe("invoicing");
+    expect(definition.widgets ?? {}).toEqual({});
+    expect(definition.slots ?? {}).toEqual({
+      "sales.SalesOrder.form.actions": expect.any(Function),
+      "sales.DeliveryNote.form.actions": expect.any(Function),
+      "purchasing.PurchaseOrder.form.actions": expect.any(Function),
+      "purchasing.PurchaseReceipt.form.actions": expect.any(Function),
+    });
+    expect(definition.routes ?? []).toEqual([]);
+    expect(definition.actions ?? []).toEqual([]);
+    expect(definition.navigation ?? []).toEqual([]);
+  });
+});

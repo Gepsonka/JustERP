@@ -1,0 +1,14 @@
+# Purchase Invoice list view (ARCHITECTURE.md §7.4).
+view: PurchaseInvoice.list
+entity: invoicing.PurchaseInvoice
+type: list
+layout:
+  - table:
+      id: tbl_purchase_invoices
+      default_sort_field: modified_at
+      default_sort_direction: desc
+    children:
+      - column: { id: c_supplier, field: supplier }
+      - column: { id: c_posting_date, field: posting_date }
+      - column: { id: c_status, field: status }
+      - column: { id: c_grand_total, field: grand_total }

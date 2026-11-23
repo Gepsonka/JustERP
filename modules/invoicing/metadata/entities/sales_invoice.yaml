@@ -1,0 +1,126 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Sales Invoice: the customer-facing receivable document (issue #60,
+# ARCHITECTURE.md §20). Submittable: submitting posts one balanced
+# general-ledger voucher through the accounting posting service (debit
+# receivable, credit income and tax payable) and freezes the document;
+# cancelling appends reversing entries, never edits history. Totals are
+# server-side: the module recomputes every line amount, tax amount and
+# the header totals on each draft write, so client values never survive.
+#
+# The party, the source Sales Order / Delivery Note and the currency
+# code are plain data, not links: CRM, Sales, Inventory and Master data
+# are optional feature dependencies (§9.12), so the module works in a
+# build without them. `status` is server-managed (Draft -> Unpaid on
+# submit, Cancelled on cancel); `Paid` is reserved for payments (#61)
+# and nobody edits a submitted invoice.
+entity: SalesInvoice
+module: invoicing
+table: invoicing.sales_invoice
+label: Sales Invoice
+submittable: true
+naming:
+  series: "SINV-.YYYY.-.#####"
+title_field: name
+search_fields: [name, customer, source_reference]
+fields:
+  - name: customer
+    type: data
+    label: Customer
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: customer_id
+    type: data
+    label: Customer id
+    description: Optional id of the source customer record (filled by a conversion)
+
+  - name: posting_date
+    type: date
+    label: Posting date
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: due_date
+    type: date
+    label: Due date
+    in_list_view: true
+    in_filter: true
+
+  - name: currency_code
+    type: data
+    label: Currency
+    default: USD
+    in_list_view: true
+
+  - name: exchange_rate
+    type: decimal
+    label: Exchange rate
+    description: Invoice currency to base currency; resolved from Currency Rate when left empty
+
+  - name: base_currency
+    type: data
+    label: Base currency
+    read_only: true
+    in_list_view: true
+
+  - name: status
+    type: select
+    label: Status
+    options: { choices: [Draft, Unpaid, Paid, Cancelled] }
+    default: Draft
+    allow_on_submit: true
+    read_only: true
+    in_list_view: true
+    in_filter: true
+
+  - name: sales_order
+    type: data
+    label: Sales order
+    description: UUID of the source Sales Order, when invoiced from one
+    in_filter: true
+
+  - name: delivery_note
+    type: data
+    label: Delivery note
+    description: UUID of the source Delivery Note, when invoiced from one
+    in_filter: true
+
+  - name: source_reference
+    type: data
+    label: Source reference
+    description: Display name of the source document (for example SAL-ORD-00001)
+    in_list_view: true
+
+  - name: tax_account
+    type: link
+    target: accounting.Account
+    label: Tax account
+    description: Credited by the invoice tax; falls back to the settings tax payable account
+
+  - name: lines
+    type: table
+    target: invoicing.SalesInvoiceLine
+    label: Lines
+
+  - name: subtotal
+    type: currency
+    label: Subtotal
+    read_only: true
+    in_list_view: true
+
+  - name: tax_total
+    type: currency
+    label: Tax total
+    read_only: true
+
+  - name: grand_total
+    type: currency
+    label: Grand total
+    read_only: true
+    in_list_view: true
+
+  - name: remarks
+    type: text
+    label: Remarks

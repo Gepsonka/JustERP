@@ -1,0 +1,413 @@
+"""Invoicing module API routes: order/delivery conversions (issue #60).
+
+``router`` holds the module's custom endpoints; the API mounts it under
+``/api/v1/m/invoicing`` plus the stable ``api_prefix``
+(``/api/v1/invoicing``) with the router-level auth, tenant, rate-limit
+and enablement guard, so the routes below only declare their own grants
+(``ARCHITECTURE.md`` §9.11, §10.6).
+
+Endpoints:
+
+- ``POST /sales-orders/{id}/make-invoice``: draft a Sales Invoice for
+  the unbilled quantities of a submitted Sales Order (partial billing
+  allowed; a fully billed order is a 409).
+- ``POST /delivery-notes/{id}/make-invoice``: bill a submitted Delivery
+  Note, capped by both the delivery line and its order line.
+- ``POST /purchase-orders/{id}/make-invoice`` and
+  ``POST /purchase-receipts/{id}/make-invoice``: the purchasing mirrors.
+
+The four routes share one handler driven by :class:`SourceSpec`
+(``sources.py``). Sales and Purchasing stay optional (§9.12): each
+route refuses with a clear 400 when its source module is not enabled,
+and every invoice is created through the single write path
+(``create_document``) so grants, validation, audit and the outbox
+behave exactly like the generic API. The route requires the source
+``read`` grant and judges the caller's ``write`` grant against the
+loaded source, like the CRM/sales conversions; the invoice ``create``
+grant applies in the write path. The quantities only count as billed
+once the invoice line exists (a draft allocates, a cancelled invoice
+frees); the submit hook re-checks the remainder under a row lock, so
+nothing is ever invoiced twice.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from datetime import date
+from decimal import Decimal
+from typing import Annotated, Any
+from uuid import UUID
+
+from erp_api.registries import EngineRegistries, get_engine_registries
+from erp_api.resource.compiled import EngineHandle
+from erp_api.resource.read import read_document
+from erp_api.resource.write import create_document
+from erp_core import errors
+from erp_core.deps import RequestContext, TransactionContext
+from erp_core.permissions import PermissionStore, can, forbidden, require_permission
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, ConfigDict, Field
+
+from erp_invoicing.currency import DEFAULT_CURRENCY
+from erp_invoicing.sources import (
+    PURCHASE_ORDER,
+    PURCHASE_RECEIPT,
+    SALES_DELIVERY_NOTE,
+    SALES_ORDER,
+    SourceSpec,
+    item_names,
+    open_lines,
+    party_name,
+    select_open_lines,
+    source_for,
+)
+
+__all__ = ["router"]
+
+RegistriesContext = Annotated[EngineRegistries, Depends(get_engine_registries)]
+
+#: Module router with paths relative to the mount point (``ARCHITECTURE.md`` §10.6).
+router = APIRouter()
+
+
+def _engine(
+    ctx: RequestContext, tx: TransactionContext, registries: EngineRegistries
+) -> EngineHandle:
+    """Engine handle for module routes (same shape as the generic routes)."""
+    return EngineHandle(
+        tx=tx,
+        registries=registries,
+        tenant_id=UUID(ctx.tenant_id),
+        user_id=UUID(ctx.user_id),
+        roles=tuple(ctx.roles),
+    )
+
+
+async def _require_feature(engine: EngineHandle, *, spec: SourceSpec) -> None:
+    """Refuse a conversion when its source module is not enabled (§9.12)."""
+    if not await engine.features.available(spec.feature):
+        raise errors.ValidationError(
+            f"{spec.module_label} is not enabled for this tenant",
+            field_errors=[
+                {
+                    "field": "docstatus",
+                    "message": f"enable the {spec.module_label} module to invoice with it",
+                }
+            ],
+        )
+
+
+async def _require_source_write(
+    ctx: RequestContext,
+    tx: TransactionContext,
+    engine: EngineHandle,
+    entity_key: str,
+    document: dict[str, Any],
+) -> None:
+    """Judge the caller's ``write`` grant against the loaded source document."""
+    bundle = await PermissionStore().for_entity(
+        tx.connection, tenant_id=engine.tenant_id, entity_key=entity_key
+    )
+    if not can(
+        bundle,
+        roles=ctx.roles,
+        user_id=ctx.user_id,
+        entity_key=entity_key,
+        right="write",
+        doc=document,
+    ):
+        raise forbidden(entity_key, "write")
+
+
+class InvoiceLineSelection(BaseModel):
+    """One source line and the quantity to invoice."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    line: UUID = Field(description="Source line id (order, delivery or receipt line)")
+    qty: Decimal = Field(gt=0, description="Quantity to invoice (over-billing is refused)")
+
+
+class MakeInvoiceRequest(BaseModel):
+    """Options shared by the four conversion routes.
+
+    Omit ``lines`` to invoice everything still open; pass explicit lines
+    for a partial invoice. ``exchange_rate`` overrides the Currency Rate
+    quote for a foreign-currency invoice (validated to six decimals).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    posting_date: date | None = Field(
+        default=None, description="Invoice date (default: source date)"
+    )
+    due_date: date | None = Field(default=None, description="Payment due date")
+    exchange_rate: Decimal | None = Field(
+        default=None, gt=0, description="Invoice-to-base exchange rate (optional override)"
+    )
+    lines: list[InvoiceLineSelection] | None = Field(
+        default=None, description="Partial invoice lines (default: all open quantities)"
+    )
+
+
+class MadeRef(BaseModel):
+    """Pointer to one document read or created by the action."""
+
+    id: UUID = Field(description="Document id")
+    name: str = Field(description="Document name (naming-series value)")
+    version: int = Field(description="Document version for the next write")
+
+
+class MadeInvoiceResponse(BaseModel):
+    """The drafted invoice plus the source document it bills."""
+
+    invoice: MadeRef = Field(description="The created draft invoice")
+    source: MadeRef = Field(description="The source document being invoiced")
+
+
+def _source_date(document: Mapping[str, Any], field: str) -> date:
+    """A source document's date column (already a date or its ISO text)."""
+    value = document.get(field)
+    return value if isinstance(value, date) else date.fromisoformat(str(value))
+
+
+def _line_payload(
+    spec: SourceSpec, row: Mapping[str, Any], names: Mapping[str, str]
+) -> dict[str, Any]:
+    """Turn one open source line into an invoice line payload.
+
+    An order conversion links the order line itself; a delivery/receipt
+    conversion links the document line and the order line it fulfils, so
+    the stored invoice is explicit about both levels.
+    """
+    item_id = str(row["item"])
+    payload: dict[str, Any] = {
+        "item": names.get(item_id, item_id),
+        "item_id": item_id,
+        "qty": str(row["qty"]),
+        "rate": str(row.get("rate") or 0),
+        "tax_rate": str(row.get("tax_rate") or 0),
+    }
+    document = spec.document
+    if document is not None:
+        payload[document.line_field] = str(row["id"])
+        if row.get("linked_order") is not None:
+            payload[spec.order_line_field] = str(row["linked_order"])
+    else:
+        payload[spec.order_line_field] = str(row["id"])
+    return payload
+
+
+async def _order_currency(
+    connection: Any, *, tenant_id: UUID, spec: SourceSpec, order_id: UUID
+) -> str | None:
+    """The source order's currency (receipts do not carry one themselves)."""
+    value = await connection.fetchval(
+        f"SELECT currency_code FROM {spec.order_table}"
+        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
+        order_id,
+        tenant_id,
+    )
+    return str(value) if value is not None else None
+
+
+async def _make_invoice(
+    *,
+    ctx: RequestContext,
+    tx: TransactionContext,
+    engine: EngineHandle,
+    source_name: str,
+    source_id: UUID,
+    body: MakeInvoiceRequest,
+) -> MadeInvoiceResponse:
+    """Create one invoice draft for the selected lines of one source document."""
+    spec = source_for(source_name)
+    await _require_feature(engine, spec=spec)
+    source = await read_document(engine, spec.source_key, source_id)
+    await _require_source_write(ctx, tx, engine, spec.source_key, source)
+    if int(source.get("docstatus", 0)) != 1:
+        raise errors.ValidationError(
+            f"{spec.source_key} {source['name']} is not submitted",
+            field_errors=[{"field": "docstatus", "message": "submit the source before invoicing"}],
+        )
+    remaining = await open_lines(
+        tx.connection, tenant_id=engine.tenant_id, spec=spec, source_id=source_id
+    )
+    if not remaining:
+        conflict = errors.ConflictError(
+            f"{spec.source_key} {source_id} has nothing left to invoice"
+        )
+        conflict.details["source"] = {"id": str(source_id)}
+        raise conflict
+    chosen = select_open_lines(
+        remaining,
+        None
+        if body.lines is None
+        else [{"line": str(line.line), "qty": line.qty} for line in body.lines],
+    )
+    document = spec.document
+    if document is not None:
+        order_id = UUID(str(source[document.order_column]))
+        currency = source.get("currency_code") or await _order_currency(
+            tx.connection, tenant_id=engine.tenant_id, spec=spec, order_id=order_id
+        )
+    else:
+        order_id = UUID(str(source["id"]))
+        currency = source.get("currency_code")
+    party_id = source.get(spec.party_field)
+    name = await party_name(
+        tx.connection,
+        tenant_id=engine.tenant_id,
+        entity=spec.party_entity,
+        party_id=party_id,
+    )
+    names = await item_names(
+        tx.connection,
+        tenant_id=engine.tenant_id,
+        item_ids=[row["item"] for row in chosen],
+    )
+    values: dict[str, Any] = {
+        spec.party_field: name or (str(party_id) if party_id is not None else ""),
+        "posting_date": body.posting_date or _source_date(source, spec.date_field),
+        "currency_code": currency or DEFAULT_CURRENCY,
+        "source_reference": source["name"],
+        spec.order_header_field: str(order_id),
+        "lines": [_line_payload(spec, row, names) for row in chosen],
+    }
+    if document is not None:
+        values[document.header_field] = str(source_id)
+    if party_id is not None:
+        values[spec.party_id_field] = str(party_id)
+    if body.due_date is not None:
+        values["due_date"] = body.due_date
+    if body.exchange_rate is not None:
+        values["exchange_rate"] = body.exchange_rate
+    invoice = await create_document(engine, spec.invoice_kind.entity, values)
+    return MadeInvoiceResponse(
+        invoice=MadeRef(id=invoice["id"], name=invoice["name"], version=invoice["version"]),
+        source=MadeRef(id=source_id, name=str(source["name"]), version=source["version"]),
+    )
+
+
+@router.post(
+    "/sales-orders/{order_id}/make-invoice",
+    response_model=MadeInvoiceResponse,
+    status_code=201,
+    summary="Draft a sales invoice for a submitted sales order",
+    operation_id="invoicing_sales_order_make_invoice",
+    responses={
+        400: {"description": "Order not submitted, over-billing, bad options or Sales disabled"},
+        403: {"description": "No read grant on orders, or no write grant on this order"},
+        404: {"description": "Unknown order in this tenant"},
+        409: {"description": "Order already fully invoiced"},
+    },
+)
+async def make_invoice_from_sales_order(
+    order_id: UUID,
+    body: MakeInvoiceRequest,
+    ctx: Annotated[RequestContext, Depends(require_permission(SALES_ORDER, "read"))],
+    tx: TransactionContext,
+    registries: RegistriesContext,
+) -> MadeInvoiceResponse:
+    """Draft one sales invoice for the unbilled quantities of a sales order."""
+    return await _make_invoice(
+        ctx=ctx,
+        tx=tx,
+        engine=_engine(ctx, tx, registries),
+        source_name="sales-order",
+        source_id=order_id,
+        body=body,
+    )
+
+
+@router.post(
+    "/delivery-notes/{note_id}/make-invoice",
+    response_model=MadeInvoiceResponse,
+    status_code=201,
+    summary="Draft a sales invoice for a submitted delivery note",
+    operation_id="invoicing_delivery_note_make_invoice",
+    responses={
+        400: {"description": "Note not submitted, over-billing, bad options or Sales disabled"},
+        403: {"description": "No read grant on delivery notes, or no write grant on this note"},
+        404: {"description": "Unknown delivery note in this tenant"},
+        409: {"description": "Delivery note already fully invoiced"},
+    },
+)
+async def make_invoice_from_delivery_note(
+    note_id: UUID,
+    body: MakeInvoiceRequest,
+    ctx: Annotated[RequestContext, Depends(require_permission(SALES_DELIVERY_NOTE, "read"))],
+    tx: TransactionContext,
+    registries: RegistriesContext,
+) -> MadeInvoiceResponse:
+    """Draft one sales invoice for the unbilled quantities of a delivery note."""
+    return await _make_invoice(
+        ctx=ctx,
+        tx=tx,
+        engine=_engine(ctx, tx, registries),
+        source_name="delivery-note",
+        source_id=note_id,
+        body=body,
+    )
+
+
+@router.post(
+    "/purchase-orders/{order_id}/make-invoice",
+    response_model=MadeInvoiceResponse,
+    status_code=201,
+    summary="Draft a purchase invoice for a submitted purchase order",
+    operation_id="invoicing_purchase_order_make_invoice",
+    responses={
+        400: {"description": "Order not submitted, over-billing or Purchasing disabled"},
+        403: {"description": "No read grant on orders, or no write grant on this order"},
+        404: {"description": "Unknown order in this tenant"},
+        409: {"description": "Order already fully invoiced"},
+    },
+)
+async def make_invoice_from_purchase_order(
+    order_id: UUID,
+    body: MakeInvoiceRequest,
+    ctx: Annotated[RequestContext, Depends(require_permission(PURCHASE_ORDER, "read"))],
+    tx: TransactionContext,
+    registries: RegistriesContext,
+) -> MadeInvoiceResponse:
+    """Draft one purchase invoice for the unbilled quantities of a purchase order."""
+    return await _make_invoice(
+        ctx=ctx,
+        tx=tx,
+        engine=_engine(ctx, tx, registries),
+        source_name="purchase-order",
+        source_id=order_id,
+        body=body,
+    )
+
+
+@router.post(
+    "/purchase-receipts/{receipt_id}/make-invoice",
+    response_model=MadeInvoiceResponse,
+    status_code=201,
+    summary="Draft a purchase invoice for a submitted purchase receipt",
+    operation_id="invoicing_purchase_receipt_make_invoice",
+    responses={
+        400: {"description": "Receipt not submitted, over-billing or Purchasing disabled"},
+        403: {"description": "No read grant on receipts, or no write grant on this receipt"},
+        404: {"description": "Unknown receipt in this tenant"},
+        409: {"description": "Receipt already fully invoiced"},
+    },
+)
+async def make_invoice_from_purchase_receipt(
+    receipt_id: UUID,
+    body: MakeInvoiceRequest,
+    ctx: Annotated[RequestContext, Depends(require_permission(PURCHASE_RECEIPT, "read"))],
+    tx: TransactionContext,
+    registries: RegistriesContext,
+) -> MadeInvoiceResponse:
+    """Draft one purchase invoice for the unbilled quantities of a receipt."""
+    return await _make_invoice(
+        ctx=ctx,
+        tx=tx,
+        engine=_engine(ctx, tx, registries),
+        source_name="purchase-receipt",
+        source_id=receipt_id,
+        body=body,
+    )

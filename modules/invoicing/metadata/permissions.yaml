@@ -1,0 +1,137 @@
+# yaml-language-server: $schema=../../../schemas/permissions.schema.json
+# Role permissions for the invoicing module (ARCHITECTURE.md §15.2,
+# issue #60). Tenant Admin holds everything. Invoicing Manager is the
+# full billing role (settings, drafts, submit, cancel). Invoicing User
+# reads everything and creates/submits invoices but edits only owned
+# drafts; the settings singleton stays manager-only to write. Nobody
+# edits a submitted invoice or a child row (the lifecycle guard freezes
+# them), and no invoicing role gets a write on the accounting ledger.
+permissions:
+  - entity: invoicing.SalesInvoice
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    submit: true
+    cancel: true
+    export: true
+    print: true
+  - entity: invoicing.SalesInvoice
+    role: Invoicing Manager
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    submit: true
+    cancel: true
+    export: true
+    print: true
+  - entity: invoicing.SalesInvoice
+    role: Invoicing User
+    permlevel: 0
+    read: true
+    create: true
+    submit: true
+  - entity: invoicing.SalesInvoice
+    role: Invoicing User
+    permlevel: 0
+    write: true
+    if_owner: true
+  - entity: invoicing.SalesInvoiceLine
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+  - entity: invoicing.SalesInvoiceLine
+    role: Invoicing Manager
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+  - entity: invoicing.SalesInvoiceLine
+    role: Invoicing User
+    permlevel: 0
+    read: true
+    create: true
+  - entity: invoicing.SalesInvoiceLine
+    role: Invoicing User
+    permlevel: 0
+    write: true
+    if_owner: true
+  - entity: invoicing.PurchaseInvoice
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    submit: true
+    cancel: true
+    export: true
+    print: true
+  - entity: invoicing.PurchaseInvoice
+    role: Invoicing Manager
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    submit: true
+    cancel: true
+    export: true
+    print: true
+  - entity: invoicing.PurchaseInvoice
+    role: Invoicing User
+    permlevel: 0
+    read: true
+    create: true
+    submit: true
+  - entity: invoicing.PurchaseInvoice
+    role: Invoicing User
+    permlevel: 0
+    write: true
+    if_owner: true
+  - entity: invoicing.PurchaseInvoiceLine
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+  - entity: invoicing.PurchaseInvoiceLine
+    role: Invoicing Manager
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+  - entity: invoicing.PurchaseInvoiceLine
+    role: Invoicing User
+    permlevel: 0
+    read: true
+    create: true
+  - entity: invoicing.PurchaseInvoiceLine
+    role: Invoicing User
+    permlevel: 0
+    write: true
+    if_owner: true
+  - entity: invoicing.InvoiceSettings
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+  - entity: invoicing.InvoiceSettings
+    role: Invoicing Manager
+    permlevel: 0
+    read: true
+    write: true
+  - entity: invoicing.InvoiceSettings
+    role: Invoicing User
+    permlevel: 0
+    read: true

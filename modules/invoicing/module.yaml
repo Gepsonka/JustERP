@@ -1,0 +1,53 @@
+# yaml-language-server: $schema=../../schemas/module.schema.json
+name: invoicing
+title: Invoicing
+version: 0.1.0
+python_package: erp_invoicing
+frontend_package: "@justerp/module-invoicing"
+application: true
+category: Accounting
+summary: Sales and purchase invoices with server-side totals, tax lines and balanced general-ledger postings
+icon: ReceiptText
+# An invoice is a voucher: without the general ledger there is nothing
+# to post to, so Accounting is a hard dependency (the module-build
+# mechanism adds it, ARCHITECTURE.md §9.11/§9.12). Sales, Purchasing,
+# CRM, Inventory and Master data stay optional: the module works without
+# them and only their conversions, currency rounding and exchange-rate
+# lookup degrade.
+depends:
+  - accounting >=0.1
+provides:
+  entities:
+    - SalesInvoice
+    - SalesInvoiceLine
+    - PurchaseInvoice
+    - PurchaseInvoiceLine
+    - InvoiceSettings
+  features: [invoicing.invoices]
+uses:
+  - feature: masterdata.currency
+    fallback: skip
+    reason: Round invoice money with the currency's own decimal places and resolve the exchange rate from Currency Rate when master data is enabled (2-decimal half-up rounding and a required document rate otherwise)
+  - feature: sales.pricing
+    fallback: skip
+    reason: Create Sales Invoices from Sales Orders and Delivery Notes only when the Sales module is enabled
+  - feature: purchasing.orders
+    fallback: skip
+    reason: Create Purchase Invoices from Purchase Orders and Purchase Receipts only when the Purchasing module is enabled
+# Stable top-level prefix for the conversion actions (ARCHITECTURE.md
+# §9.11): the module router mounts here in addition to
+# /api/v1/m/invoicing so the paths the web client uses never change.
+api_prefix: /api/v1/invoicing
+navigation:
+  - label: Sales Invoices
+    icon: ReceiptText
+    entity: invoicing.SalesInvoice
+    section: Accounting
+  - label: Purchase Invoices
+    icon: Receipt
+    entity: invoicing.PurchaseInvoice
+    section: Accounting
+  - label: Invoice Settings
+    icon: Settings2
+    entity: invoicing.InvoiceSettings
+    section: Accounting

@@ -49,6 +49,9 @@ def write_module(root: Path) -> None:
         "    type: int\n"
         "    label: Max open\n"
         "    default: 5\n"
+        "  - name: note\n"
+        "    type: text\n"
+        "    label: Note\n"
     )
     (entities_dir / "ticket.yaml").write_text(
         "entity: Ticket\n"
@@ -96,7 +99,8 @@ async def create_tables(admin: asyncpg.Connection) -> None:
     await admin.execute("SELECT core.create_entity_table('t37', 'settings', false)")
     await admin.execute(
         "ALTER TABLE t37.settings ADD COLUMN IF NOT EXISTS mode text,"
-        " ADD COLUMN IF NOT EXISTS max_open integer"
+        " ADD COLUMN IF NOT EXISTS max_open integer,"
+        " ADD COLUMN IF NOT EXISTS note text"
     )
     await admin.execute("SELECT core.make_singleton('t37', 'settings')")
     await admin.execute("SELECT core.create_entity_table('t37', 'ticket', false)")

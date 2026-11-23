@@ -1,0 +1,29 @@
+# Purchase Invoice form view (ARCHITECTURE.md §7.4).
+view: PurchaseInvoice.form
+entity: invoicing.PurchaseInvoice
+type: form
+layout:
+  - tab: { id: tab_details, label: Details }
+    children:
+      - section: { id: sec_main, columns: 2 }
+        children:
+          - field: { id: f_supplier, field: supplier }
+          - field: { id: f_source_reference, field: source_reference }
+          - field: { id: f_posting_date, field: posting_date }
+          - field: { id: f_due_date, field: due_date }
+          - field: { id: f_currency_code, field: currency_code }
+          - field: { id: f_exchange_rate, field: exchange_rate }
+          - field: { id: f_base_currency, field: base_currency }
+          - field: { id: f_tax_account, field: tax_account }
+          - field: { id: f_status, field: status }
+      - section: { id: sec_lines, label: Lines }
+        children:
+          - field: { id: f_lines, field: lines }
+      - section: { id: sec_totals, label: Totals }
+        children:
+          - field: { id: f_subtotal, field: subtotal }
+          - field: { id: f_tax_total, field: tax_total }
+          - field: { id: f_grand_total, field: grand_total }
+      - section: { id: sec_notes, label: Notes }
+        children:
+          - field: { id: f_remarks, field: remarks }
