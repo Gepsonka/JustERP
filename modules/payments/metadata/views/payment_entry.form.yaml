@@ -1,0 +1,29 @@
+# Payment Entry form view (ARCHITECTURE.md §7.4).
+view: PaymentEntry.form
+entity: payments.PaymentEntry
+type: form
+layout:
+  - tab: { id: tab_details, label: Details }
+    children:
+      - section: { id: sec_main, columns: 2 }
+        children:
+          - field: { id: f_payment_type, field: payment_type }
+          - field: { id: f_party, field: party }
+          - field: { id: f_posting_date, field: posting_date }
+          - field: { id: f_reference, field: reference }
+          - field: { id: f_payment_account, field: payment_account }
+          - field: { id: f_bank_account, field: bank_account }
+          - field: { id: f_currency_code, field: currency_code }
+          - field: { id: f_exchange_rate, field: exchange_rate }
+          - field: { id: f_base_currency, field: base_currency }
+          - field: { id: f_status, field: status }
+      - section: { id: sec_amount, label: Amount }
+        children:
+          - field: { id: f_amount, field: amount }
+          - field: { id: f_unallocated_amount, field: unallocated_amount }
+      - section: { id: sec_allocations, label: Allocations }
+        children:
+          - field: { id: f_allocations, field: allocations }
+      - section: { id: sec_notes, label: Notes }
+        children:
+          - field: { id: f_remarks, field: remarks }

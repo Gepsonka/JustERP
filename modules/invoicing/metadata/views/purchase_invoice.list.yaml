@@ -12,3 +12,4 @@ layout:
       - column: { id: c_posting_date, field: posting_date }
       - column: { id: c_status, field: status }
       - column: { id: c_grand_total, field: grand_total }
+      - column: { id: c_outstanding_amount, field: outstanding_amount }

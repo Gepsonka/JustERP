@@ -1,0 +1,14 @@
+# Bank Account list view (ARCHITECTURE.md §7.4).
+view: BankAccount.list
+entity: payments.BankAccount
+type: list
+layout:
+  - table:
+      id: tbl_bank_accounts
+      default_sort_field: bank_name
+      default_sort_direction: asc
+    children:
+      - column: { id: c_bank_name, field: bank_name }
+      - column: { id: c_account_number, field: account_number }
+      - column: { id: c_currency_code, field: currency_code }
+      - column: { id: c_active, field: active }

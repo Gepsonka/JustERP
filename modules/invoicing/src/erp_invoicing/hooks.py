@@ -32,6 +32,7 @@ from erp_core.hooks import HookEvent
 from erp_invoicing import posting
 from erp_invoicing.currency import valid_currency_code
 from erp_invoicing.documents import InvoiceKind, kind_for, recalculate, to_date
+from erp_invoicing.money import to_decimal
 
 __all__ = ["HOOK_EVENTS", "PLAN_ATTR", "entity_hooks", "validate_settings"]
 
@@ -239,7 +240,8 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
             connection, tenant_id=tenant_id, plan=plan, services=ctx.services
         )
         await connection.execute(
-            f"UPDATE {kind.parent_table} SET status = 'Unpaid', modified_at = now()"
+            f"UPDATE {kind.parent_table} SET status = 'Unpaid',"
+            " outstanding_amount = grand_total, modified_at = now()"
             " WHERE id = $1 AND tenant_id = $2",
             document_id,
             tenant_id,
@@ -250,6 +252,24 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
         engine, tenant_id, document_id = _request_state(ctx, entity)
         if document_id is None:
             raise errors.IntegrationError(f"{entity} cancel hook has no document id")
+        row = await engine.tx.connection.fetchrow(
+            f"SELECT grand_total, outstanding_amount FROM {kind.parent_table}"
+            " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
+            document_id,
+            tenant_id,
+        )
+        if row is not None and to_decimal(row["outstanding_amount"]) != to_decimal(
+            row["grand_total"]
+        ):
+            raise errors.ValidationError(
+                f"Cannot cancel {entity} {document_id}: it has payments",
+                field_errors=[
+                    {
+                        "field": "docstatus",
+                        "message": "cancel the payments against this invoice first",
+                    }
+                ],
+            )
         await posting.reverse_invoice(
             engine.tx.connection, tenant_id=tenant_id, entity=entity, invoice_id=document_id
         )
@@ -260,8 +280,8 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
         if document_id is None:
             raise errors.IntegrationError(f"{entity} cancel hook has no document id")
         await engine.tx.connection.execute(
-            f"UPDATE {kind.parent_table} SET status = 'Cancelled', modified_at = now()"
-            " WHERE id = $1 AND tenant_id = $2",
+            f"UPDATE {kind.parent_table} SET status = 'Cancelled', outstanding_amount = 0,"
+            " modified_at = now() WHERE id = $1 AND tenant_id = $2",
             document_id,
             tenant_id,
         )

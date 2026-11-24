@@ -1,0 +1,86 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Bank Statement Line: one signed transaction of an imported statement
+# (issue #61). Deposit positive, withdrawal negative. A matched line is
+# locked (database trigger): only the matching route can clear its
+# payment link, and no field may change while it is matched.
+entity: BankStatementLine
+module: payments
+table: payments.bank_statement_line
+label: Bank Statement Line
+naming:
+  series: "BSL-.YYYY.-.#####"
+title_field: description
+search_fields: [name, description, reference]
+fields:
+  - name: bank_account
+    type: link
+    target: payments.BankAccount
+    label: Bank account
+    required: true
+    in_filter: true
+
+  - name: statement
+    type: link
+    target: payments.BankStatement
+    label: Statement
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: line_date
+    type: date
+    label: Date
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: description
+    type: data
+    label: Description
+    required: true
+    in_list_view: true
+
+  - name: amount
+    type: currency
+    label: Amount
+    description: Deposit positive, withdrawal negative
+    required: true
+    in_list_view: true
+
+  - name: currency_code
+    type: data
+    label: Currency
+    default: USD
+    in_list_view: true
+
+  - name: reference
+    type: data
+    label: Reference
+    in_list_view: true
+    in_filter: true
+
+  - name: status
+    type: select
+    label: Status
+    options: { choices: [Unmatched, Matched] }
+    default: Unmatched
+    read_only: true
+    in_list_view: true
+    in_filter: true
+
+  - name: payment_entry
+    type: link
+    target: payments.PaymentEntry
+    label: Payment entry
+    read_only: true
+    in_list_view: true
+
+  - name: matched_amount
+    type: currency
+    label: Matched amount
+    read_only: true
+
+  - name: fingerprint
+    type: data
+    label: Fingerprint
+    description: Stable hash of the statement row (import idempotency)

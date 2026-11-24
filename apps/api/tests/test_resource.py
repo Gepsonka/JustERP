@@ -738,6 +738,30 @@ def test_data_violation_error_with_and_without_column() -> None:
     ]
 
 
+def test_reraise_db_error_keeps_trigger_messages() -> None:
+    with pytest.raises(ValidationError) as raised:
+        reraise_db_error(
+            "payments.BankStatementLine",
+            asyncpg.RaiseError("[user-facing] Matched bank statement lines are locked"),
+            unique_columns={},
+            field_names=set(),
+        )
+    assert "Matched bank statement lines are locked" in str(raised.value)
+    assert raised.value.field_errors[0]["message"] == "Matched bank statement lines are locked"
+
+
+def test_unmarked_trigger_messages_are_not_exposed() -> None:
+    with pytest.raises(ValidationError) as raised:
+        reraise_db_error(
+            "t99.Widget",
+            asyncpg.RaiseError("role 123 belongs to tenant 456, cannot be changed"),
+            unique_columns={},
+            field_names=set(),
+        )
+    assert "tenant 456" not in str(raised.value)
+    assert raised.value.field_errors[0]["message"] == "rejected by the database"
+
+
 def test_reraise_db_error_maps_and_passes_through() -> None:
     with pytest.raises(ConflictError):
         reraise_db_error(

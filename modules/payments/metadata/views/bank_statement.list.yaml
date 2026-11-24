@@ -1,0 +1,14 @@
+# Bank Statement list view (ARCHITECTURE.md §7.4).
+view: BankStatement.list
+entity: payments.BankStatement
+type: list
+layout:
+  - table:
+      id: tbl_bank_statements
+      default_sort_field: statement_date
+      default_sort_direction: desc
+    children:
+      - column: { id: c_bank_account, field: bank_account }
+      - column: { id: c_statement_date, field: statement_date }
+      - column: { id: c_closing_balance, field: closing_balance }
+      - column: { id: c_source_file_name, field: source_file_name }

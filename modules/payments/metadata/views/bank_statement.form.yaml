@@ -1,0 +1,16 @@
+# Bank Statement form view (ARCHITECTURE.md §7.4).
+view: BankStatement.form
+entity: payments.BankStatement
+type: form
+layout:
+  - section: { id: sec_main, columns: 2 }
+    children:
+      - field: { id: f_bank_account, field: bank_account }
+      - field: { id: f_statement_date, field: statement_date }
+      - field: { id: f_period_start, field: period_start }
+      - field: { id: f_period_end, field: period_end }
+      - field: { id: f_opening_balance, field: opening_balance }
+      - field: { id: f_closing_balance, field: closing_balance }
+      - field: { id: f_currency_code, field: currency_code }
+      - field: { id: f_source_file_name, field: source_file_name }
+      - field: { id: f_imported_at, field: imported_at }

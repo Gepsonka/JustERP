@@ -1,0 +1,17 @@
+# Bank Statement Line form view (ARCHITECTURE.md §7.4).
+view: BankStatementLine.form
+entity: payments.BankStatementLine
+type: form
+layout:
+  - section: { id: sec_main, columns: 2 }
+    children:
+      - field: { id: f_statement, field: statement }
+      - field: { id: f_bank_account, field: bank_account }
+      - field: { id: f_line_date, field: line_date }
+      - field: { id: f_description, field: description }
+      - field: { id: f_amount, field: amount }
+      - field: { id: f_currency_code, field: currency_code }
+      - field: { id: f_reference, field: reference }
+      - field: { id: f_status, field: status }
+      - field: { id: f_payment_entry, field: payment_entry }
+      - field: { id: f_matched_amount, field: matched_amount }

@@ -79,6 +79,17 @@ must convert to it within one base unit (converted half-up at base
 scale), and must match the account's currency when the account names
 one.
 
+## Invoices and payments
+
+The optional [Invoicing](./invoicing.md) and [Payments](./payments.md)
+modules post their documents to this same ledger through the posting
+service. Submitting an invoice debits or credits the party account;
+submitting a payment settles it, and the invoice's outstanding amount
+moves through `Partially Paid` to `Paid`. Both appear in the General
+Ledger and the Trial Balance exactly like manual entries, and their
+cancellations append reversals subject to the same closed-period rules.
+The `accounting` distribution includes both modules.
+
 ## Closing
 
 Periods close in calendar order across the whole tenant — every earlier period

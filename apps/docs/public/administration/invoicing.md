@@ -41,7 +41,10 @@ and payable per foreign currency you invoice in, and point Invoice
 Settings at the base-currency ones.
 
 The base currency is an ISO-4217 code (three letters, stored uppercase)
-and, with Master data enabled, must be an active currency. The general
+and, with Master data enabled, must be an active currency. The Payments
+module reads it as the ledger base for payment postings; its advance
+account is configured separately in [Payment
+Settings](./payments.md). The general
 ledger's base legs are always kept with two decimals; the transaction
 currency's own places drive the invoice amounts. Change the base
 currency only before the first posting in a new deployment: the ledger

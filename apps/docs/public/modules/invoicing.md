@@ -60,9 +60,10 @@ Drafts are editable and deletable by their owner (or an Invoicing
 Manager). **Submit** posts one balanced general-ledger voucher and
 freezes the invoice; **Cancel** appends reversing entries and never
 edits history. The status moves with the lifecycle: `Draft` on create,
-`Unpaid` on submit, `Cancelled` on cancel. (`Paid` is reserved for the
-payments feature; until it arrives, record the settlement as a manual
-Journal Entry against the receivable or payable account.)
+`Unpaid` on submit, then `Partially Paid` and `Paid` as the
+[Payments](../modules/payments.md) module settles the outstanding
+amount, and `Cancelled` on cancel. An invoice with allocated payments
+cannot be cancelled until those payments are cancelled.
 
 Submitting refuses with a clear error when the books are not ready:
 a missing posting account, an unknown currency, a foreign invoice with
@@ -103,5 +104,8 @@ Invoice Settings holds the base currency and the default accounts for
 receivables, income, tax payable, payables, expenses and tax
 receivable. Every account is optional: an empty field falls back to the
 seeded chart's account types and the submit refuses only when neither
-exists. See [Invoicing administration](../administration/invoicing.md)
-for the fallback table, the roles and the checks the ledger applies.
+exists. The **Register payment** action on a submitted invoice opens the
+[Payments](../modules/payments.md) dialog and settles it without leaving
+the invoice. See [Invoicing
+administration](../administration/invoicing.md) for the fallback table,
+the roles and the checks the ledger applies.

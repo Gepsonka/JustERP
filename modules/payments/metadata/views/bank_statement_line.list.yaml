@@ -1,0 +1,16 @@
+# Bank Statement Line list view (ARCHITECTURE.md §7.4).
+view: BankStatementLine.list
+entity: payments.BankStatementLine
+type: list
+layout:
+  - table:
+      id: tbl_bank_statement_lines
+      default_sort_field: line_date
+      default_sort_direction: desc
+    children:
+      - column: { id: c_line_date, field: line_date }
+      - column: { id: c_description, field: description }
+      - column: { id: c_reference, field: reference }
+      - column: { id: c_amount, field: amount }
+      - column: { id: c_status, field: status }
+      - column: { id: c_payment_entry, field: payment_entry }

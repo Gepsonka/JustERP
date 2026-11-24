@@ -95,8 +95,8 @@ class AccountingModule(Module):
             row = await connection.fetchrow(
                 "INSERT INTO accounting.account"
                 " (tenant_id, name, account_code, account_name, root_type,"
-                "  account_type, parent_account, is_group, owner_id)"
-                " VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id",
+                "  account_type, parent_account, is_group, is_system, owner_id)"
+                " VALUES ($1, $2, $3, $4, $5, $6, $7, $8, true, $9) RETURNING id",
                 tenant_id,
                 docname,
                 code,

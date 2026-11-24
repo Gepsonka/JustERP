@@ -64,9 +64,12 @@ def test_invoicing_entity_shapes() -> None:
     assert fields["status"]["options"]["choices"] == [
         "Draft",
         "Unpaid",
+        "Partially Paid",
         "Paid",
         "Cancelled",
     ]
+    assert fields["outstanding_amount"]["read_only"] is True
+    assert fields["outstanding_amount"]["allow_on_submit"] is True
     line = _definition("invoicing.SalesInvoiceLine")
     line_fields = {item["name"]: item for item in line["fields"]}
     assert line_fields["income_account"]["target"] == "accounting.Account"

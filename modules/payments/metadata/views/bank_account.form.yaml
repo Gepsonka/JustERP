@@ -1,0 +1,13 @@
+# Bank Account form view (ARCHITECTURE.md §7.4).
+view: BankAccount.form
+entity: payments.BankAccount
+type: form
+layout:
+  - section: { id: sec_main, columns: 2 }
+    children:
+      - field: { id: f_bank_name, field: bank_name }
+      - field: { id: f_account_number, field: account_number }
+      - field: { id: f_iban, field: iban }
+      - field: { id: f_account, field: account }
+      - field: { id: f_currency_code, field: currency_code }
+      - field: { id: f_active, field: active }

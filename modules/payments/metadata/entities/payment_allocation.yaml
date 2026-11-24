@@ -1,0 +1,46 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Payment Allocation: one invoice settled by a Payment Entry (issue #61).
+# A child table: rows are written only through the parent payment's
+# `allocations` field and freeze once the payment submits. `invoice_type`
+# picks Sales Invoice or Purchase Invoice; the UUID stays plain data so
+# this module does not own the invoice tables (the database guard checks
+# the invoice exists, is submitted, has the currency and enough
+# outstanding amount).
+entity: PaymentAllocation
+module: payments
+table: payments.payment_allocation
+label: Payment Allocation
+is_child: true
+fields:
+  - name: invoice_type
+    type: select
+    label: Invoice type
+    options: { choices: [Sales Invoice, Purchase Invoice] }
+    default: Sales Invoice
+    required: true
+    in_list_view: true
+
+  - name: invoice
+    type: data
+    label: Invoice
+    description: UUID of the allocated invoice
+    required: true
+    in_list_view: true
+
+  - name: invoice_name
+    type: data
+    label: Invoice name
+    description: Display name of the allocated invoice (for example SINV-2026-00001)
+    in_list_view: true
+
+  - name: allocated_amount
+    type: currency
+    label: Allocated amount
+    required: true
+    in_list_view: true
+
+  - name: invoice_base_amount
+    type: currency
+    label: Invoice base amount
+    description: Base-currency amount settled at the invoice's own rate (server-managed)
+    read_only: true

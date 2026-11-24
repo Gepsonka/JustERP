@@ -3,8 +3,8 @@
 # transaction amounts validate against when enabled; `accounting` is the
 # chart of accounts, general ledger, journal entries and fiscal years
 # (issue #59). Invoicing (issue #60) extends it with sales and purchase
-# invoices posting to that ledger; payments and statements arrive later
-# and extend this file too, they never rewrite it.
+# invoices posting to that ledger; payments (issue #61) settles those
+# invoices and adds bank reconciliation.
 #
 # yaml-language-server: $schema=../schemas/distribution.schema.json
 apiVersion: justerp/v1
@@ -17,4 +17,6 @@ modules:
   - name: accounting
     source: builtin
   - name: invoicing
+    source: builtin
+  - name: payments
     source: builtin

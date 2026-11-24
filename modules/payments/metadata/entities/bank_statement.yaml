@@ -1,0 +1,65 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Bank Statement: one imported statement batch for a bank account (issue
+# #61). `source_hash` makes a re-import of the same file idempotent;
+# `closing_balance` is the bank's closing figure the reconciliation
+# report compares with the general ledger.
+entity: BankStatement
+module: payments
+table: payments.bank_statement
+label: Bank Statement
+naming:
+  series: "BST-.YYYY.-.#####"
+title_field: name
+search_fields: [name, source_file_name]
+fields:
+  - name: bank_account
+    type: link
+    target: payments.BankAccount
+    label: Bank account
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: statement_date
+    type: date
+    label: Statement date
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: period_start
+    type: date
+    label: Period start
+
+  - name: period_end
+    type: date
+    label: Period end
+
+  - name: opening_balance
+    type: currency
+    label: Opening balance
+
+  - name: closing_balance
+    type: currency
+    label: Closing balance
+    in_list_view: true
+
+  - name: currency_code
+    type: data
+    label: Currency
+    default: USD
+
+  - name: source_file_name
+    type: data
+    label: Source file
+    in_list_view: true
+
+  - name: source_hash
+    type: data
+    label: Source hash
+    description: Stable hash of the imported file (idempotent re-import)
+
+  - name: imported_at
+    type: datetime
+    label: Imported at
+    read_only: true
