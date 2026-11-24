@@ -28,6 +28,505 @@
         "title": "BalanceResponse",
         "type": "object"
       },
+      "BalanceSheetRow": {
+        "description": "One balance-sheet account, group or the computed earnings line.",
+        "properties": {
+          "account": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Account id (None when synthetic)",
+            "title": "Account"
+          },
+          "account_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Account code",
+            "title": "Account Code"
+          },
+          "account_name": {
+            "description": "Account name",
+            "title": "Account Name",
+            "type": "string"
+          },
+          "account_type": {
+            "description": "Operational account type",
+            "title": "Account Type",
+            "type": "string"
+          },
+          "amounts": {
+            "description": "Normal-side amount per as-of column",
+            "items": {
+              "type": "string"
+            },
+            "title": "Amounts",
+            "type": "array"
+          },
+          "changes": {
+            "description": "Change versus the previous column (first is None)",
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/StatementChangeResponse"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Changes",
+            "type": "array"
+          },
+          "depth": {
+            "description": "Tree depth in the statement",
+            "title": "Depth",
+            "type": "integer"
+          },
+          "is_group": {
+            "description": "Whether the account is a group",
+            "title": "Is Group",
+            "type": "boolean"
+          },
+          "parent_account": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Parent group account id",
+            "title": "Parent Account"
+          },
+          "root_type": {
+            "description": "Asset, Liability or Equity",
+            "title": "Root Type",
+            "type": "string"
+          },
+          "synthetic": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Synthetic line kind (current_earnings) when not an account",
+            "title": "Synthetic"
+          }
+        },
+        "required": [
+          "account_name",
+          "root_type",
+          "account_type",
+          "is_group",
+          "depth",
+          "amounts",
+          "changes"
+        ],
+        "title": "BalanceSheetRow",
+        "type": "object"
+      },
+      "BalanceSheetStatementResponse": {
+        "description": "Assets, liabilities and equity per as-of column with the equation check.",
+        "properties": {
+          "balanced": {
+            "description": "Whether every column satisfies the accounting equation",
+            "title": "Balanced",
+            "type": "boolean"
+          },
+          "columns": {
+            "description": "As-of columns in order",
+            "items": {
+              "$ref": "#/components/schemas/StatementPeriodResponse"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ledger base currency when known",
+            "title": "Currency"
+          },
+          "current_earnings": {
+            "description": "Unclosed P&L per column",
+            "items": {
+              "type": "string"
+            },
+            "title": "Current Earnings",
+            "type": "array"
+          },
+          "difference": {
+            "description": "Assets minus liabilities and equity per column",
+            "items": {
+              "type": "string"
+            },
+            "title": "Difference",
+            "type": "array"
+          },
+          "kind": {
+            "default": "balance_sheet",
+            "description": "Statement kind",
+            "title": "Kind",
+            "type": "string"
+          },
+          "rows": {
+            "description": "Account rows in tree order",
+            "items": {
+              "$ref": "#/components/schemas/BalanceSheetRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "total_assets": {
+            "description": "Asset totals per column",
+            "items": {
+              "type": "string"
+            },
+            "title": "Total Assets",
+            "type": "array"
+          },
+          "total_equity": {
+            "description": "Equity totals including current earnings",
+            "items": {
+              "type": "string"
+            },
+            "title": "Total Equity",
+            "type": "array"
+          },
+          "total_liabilities": {
+            "description": "Liability totals per column",
+            "items": {
+              "type": "string"
+            },
+            "title": "Total Liabilities",
+            "type": "array"
+          }
+        },
+        "required": [
+          "columns",
+          "rows",
+          "total_assets",
+          "total_liabilities",
+          "total_equity",
+          "current_earnings",
+          "difference",
+          "balanced"
+        ],
+        "title": "BalanceSheetStatementResponse",
+        "type": "object"
+      },
+      "DrillDownEntry": {
+        "description": "One general-ledger row behind a statement line.",
+        "properties": {
+          "account": {
+            "description": "Account id",
+            "title": "Account",
+            "type": "string"
+          },
+          "account_code": {
+            "description": "Account code",
+            "title": "Account Code",
+            "type": "string"
+          },
+          "account_name": {
+            "description": "Account name",
+            "title": "Account Name",
+            "type": "string"
+          },
+          "credit": {
+            "description": "Credit (decimal as string)",
+            "title": "Credit",
+            "type": "string"
+          },
+          "debit": {
+            "description": "Debit (decimal as string)",
+            "title": "Debit",
+            "type": "string"
+          },
+          "exchange_rate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Exchange rate",
+            "title": "Exchange Rate"
+          },
+          "id": {
+            "description": "GL entry id",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_reversal": {
+            "description": "Whether the row is a reversal",
+            "title": "Is Reversal",
+            "type": "boolean"
+          },
+          "party": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Party",
+            "title": "Party"
+          },
+          "party_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Party type",
+            "title": "Party Type"
+          },
+          "posting_date": {
+            "description": "Posting date",
+            "title": "Posting Date",
+            "type": "string"
+          },
+          "remarks": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Remarks",
+            "title": "Remarks"
+          },
+          "root_type": {
+            "description": "Account root type",
+            "title": "Root Type",
+            "type": "string"
+          },
+          "transaction_amount": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Transaction amount",
+            "title": "Transaction Amount"
+          },
+          "transaction_currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Transaction currency",
+            "title": "Transaction Currency"
+          },
+          "voucher": {
+            "$ref": "#/components/schemas/DrillDownVoucher",
+            "description": "Source voucher link"
+          }
+        },
+        "required": [
+          "id",
+          "posting_date",
+          "account",
+          "account_code",
+          "account_name",
+          "root_type",
+          "debit",
+          "credit",
+          "is_reversal",
+          "voucher"
+        ],
+        "title": "DrillDownEntry",
+        "type": "object"
+      },
+      "DrillDownResponse": {
+        "description": "A page of ledger entries behind a statement line, with whole-set totals.",
+        "properties": {
+          "account": {
+            "description": "Account id",
+            "title": "Account",
+            "type": "string"
+          },
+          "account_code": {
+            "description": "Account code",
+            "title": "Account Code",
+            "type": "string"
+          },
+          "account_name": {
+            "description": "Account name",
+            "title": "Account Name",
+            "type": "string"
+          },
+          "from_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Range start filter",
+            "title": "From Date"
+          },
+          "is_group": {
+            "description": "Whether the account is a group (subtree included)",
+            "title": "Is Group",
+            "type": "boolean"
+          },
+          "items": {
+            "description": "This page of ledger entries",
+            "items": {
+              "$ref": "#/components/schemas/DrillDownEntry"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "description": "Page size",
+            "title": "Limit",
+            "type": "integer"
+          },
+          "net": {
+            "description": "Debit minus credit of the whole filtered set",
+            "title": "Net",
+            "type": "string"
+          },
+          "offset": {
+            "description": "Page offset",
+            "title": "Offset",
+            "type": "integer"
+          },
+          "root_type": {
+            "description": "Account root type",
+            "title": "Root Type",
+            "type": "string"
+          },
+          "to_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Range end filter",
+            "title": "To Date"
+          },
+          "total": {
+            "description": "Rows in the whole filtered set",
+            "title": "Total",
+            "type": "integer"
+          },
+          "total_credit": {
+            "description": "Credit total of the whole filtered set",
+            "title": "Total Credit",
+            "type": "string"
+          },
+          "total_debit": {
+            "description": "Debit total of the whole filtered set",
+            "title": "Total Debit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account",
+          "account_code",
+          "account_name",
+          "root_type",
+          "is_group",
+          "total",
+          "offset",
+          "limit",
+          "total_debit",
+          "total_credit",
+          "net",
+          "items"
+        ],
+        "title": "DrillDownResponse",
+        "type": "object"
+      },
+      "DrillDownVoucher": {
+        "description": "The source voucher of one ledger row, for the link back.",
+        "properties": {
+          "entity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Source entity key",
+            "title": "Entity"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Source document id",
+            "title": "Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Source document name when known",
+            "title": "Name"
+          }
+        },
+        "title": "DrillDownVoucher",
+        "type": "object"
+      },
       "FiscalPeriodStatus": {
         "description": "One period with its closing state (read-only fields included).",
         "properties": {
@@ -173,6 +672,242 @@
         "title": "PeriodResponse",
         "type": "object"
       },
+      "ProfitAndLossRow": {
+        "description": "One profit-and-loss account or group with one amount per column.",
+        "properties": {
+          "account": {
+            "description": "Account id",
+            "title": "Account",
+            "type": "string"
+          },
+          "account_code": {
+            "description": "Account code",
+            "title": "Account Code",
+            "type": "string"
+          },
+          "account_name": {
+            "description": "Account name",
+            "title": "Account Name",
+            "type": "string"
+          },
+          "account_type": {
+            "description": "Operational account type",
+            "title": "Account Type",
+            "type": "string"
+          },
+          "amounts": {
+            "description": "Normal-side amount per column",
+            "items": {
+              "type": "string"
+            },
+            "title": "Amounts",
+            "type": "array"
+          },
+          "changes": {
+            "description": "Change versus the previous column (first is None)",
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/StatementChangeResponse"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Changes",
+            "type": "array"
+          },
+          "depth": {
+            "description": "Tree depth in the statement",
+            "title": "Depth",
+            "type": "integer"
+          },
+          "is_group": {
+            "description": "Whether the account is a group",
+            "title": "Is Group",
+            "type": "boolean"
+          },
+          "parent_account": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Parent group account id",
+            "title": "Parent Account"
+          },
+          "root_type": {
+            "description": "Income or Expense",
+            "title": "Root Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account",
+          "account_code",
+          "account_name",
+          "root_type",
+          "account_type",
+          "is_group",
+          "depth",
+          "amounts",
+          "changes"
+        ],
+        "title": "ProfitAndLossRow",
+        "type": "object"
+      },
+      "ProfitAndLossStatementResponse": {
+        "description": "Profit and loss with income, expense and net totals per column.",
+        "properties": {
+          "columns": {
+            "description": "Statement columns in order",
+            "items": {
+              "$ref": "#/components/schemas/StatementPeriodResponse"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ledger base currency when known",
+            "title": "Currency"
+          },
+          "expense_total": {
+            "description": "Expense totals per column",
+            "items": {
+              "type": "string"
+            },
+            "title": "Expense Total",
+            "type": "array"
+          },
+          "income_total": {
+            "description": "Income totals per column",
+            "items": {
+              "type": "string"
+            },
+            "title": "Income Total",
+            "type": "array"
+          },
+          "kind": {
+            "default": "profit_loss",
+            "description": "Statement kind",
+            "title": "Kind",
+            "type": "string"
+          },
+          "net_profit": {
+            "description": "Income minus expense per column",
+            "items": {
+              "type": "string"
+            },
+            "title": "Net Profit",
+            "type": "array"
+          },
+          "net_profit_changes": {
+            "description": "Net profit change versus the previous column (first is None)",
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/StatementChangeResponse"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Net Profit Changes",
+            "type": "array"
+          },
+          "rows": {
+            "description": "Account rows in tree order",
+            "items": {
+              "$ref": "#/components/schemas/ProfitAndLossRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "columns",
+          "rows",
+          "income_total",
+          "expense_total",
+          "net_profit",
+          "net_profit_changes"
+        ],
+        "title": "ProfitAndLossStatementResponse",
+        "type": "object"
+      },
+      "StatementChangeResponse": {
+        "description": "Change of a line from the previous column (absolute and percent).",
+        "properties": {
+          "absolute": {
+            "description": "Current minus previous (decimal as string)",
+            "title": "Absolute",
+            "type": "string"
+          },
+          "percent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Percent change, None when the previous amount is zero",
+            "title": "Percent"
+          }
+        },
+        "required": [
+          "absolute"
+        ],
+        "title": "StatementChangeResponse",
+        "type": "object"
+      },
+      "StatementPeriodResponse": {
+        "description": "One statement column: a period range or a balance-sheet as-of date.",
+        "properties": {
+          "end_date": {
+            "description": "Range end or as-of date",
+            "title": "End Date",
+            "type": "string"
+          },
+          "label": {
+            "description": "Column label",
+            "title": "Label",
+            "type": "string"
+          },
+          "start_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Range start (None for as-of)",
+            "title": "Start Date"
+          }
+        },
+        "required": [
+          "label",
+          "end_date"
+        ],
+        "title": "StatementPeriodResponse",
+        "type": "object"
+      },
       "TrialBalanceResponse": {
         "description": "Trial balance: every account with postings in scope, plus totals.",
         "properties": {
@@ -252,6 +987,247 @@
           "credit"
         ],
         "title": "TrialBalanceRow",
+        "type": "object"
+      },
+      "TrialBalanceStatementResponse": {
+        "description": "Trial balance with opening, movement and closing totals per column.",
+        "properties": {
+          "columns": {
+            "description": "Statement columns in order",
+            "items": {
+              "$ref": "#/components/schemas/StatementPeriodResponse"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ledger base currency when known",
+            "title": "Currency"
+          },
+          "kind": {
+            "default": "trial_balance",
+            "description": "Statement kind",
+            "title": "Kind",
+            "type": "string"
+          },
+          "rows": {
+            "description": "Account rows in tree order",
+            "items": {
+              "$ref": "#/components/schemas/TrialBalanceStatementRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "total_closing_credit": {
+            "description": "Closing credit totals per column",
+            "items": {
+              "type": "string"
+            },
+            "title": "Total Closing Credit",
+            "type": "array"
+          },
+          "total_closing_debit": {
+            "description": "Closing debit totals per column",
+            "items": {
+              "type": "string"
+            },
+            "title": "Total Closing Debit",
+            "type": "array"
+          },
+          "total_opening_credit": {
+            "description": "Opening credit totals per column",
+            "items": {
+              "type": "string"
+            },
+            "title": "Total Opening Credit",
+            "type": "array"
+          },
+          "total_opening_debit": {
+            "description": "Opening debit totals per column",
+            "items": {
+              "type": "string"
+            },
+            "title": "Total Opening Debit",
+            "type": "array"
+          },
+          "total_period_credit": {
+            "description": "Movement credit totals per column",
+            "items": {
+              "type": "string"
+            },
+            "title": "Total Period Credit",
+            "type": "array"
+          },
+          "total_period_debit": {
+            "description": "Movement debit totals per column",
+            "items": {
+              "type": "string"
+            },
+            "title": "Total Period Debit",
+            "type": "array"
+          }
+        },
+        "required": [
+          "columns",
+          "rows",
+          "total_opening_debit",
+          "total_opening_credit",
+          "total_period_debit",
+          "total_period_credit",
+          "total_closing_debit",
+          "total_closing_credit"
+        ],
+        "title": "TrialBalanceStatementResponse",
+        "type": "object"
+      },
+      "TrialBalanceStatementRow": {
+        "description": "One trial-balance account with opening, movement and closing columns.",
+        "properties": {
+          "account": {
+            "description": "Account id",
+            "title": "Account",
+            "type": "string"
+          },
+          "account_code": {
+            "description": "Account code",
+            "title": "Account Code",
+            "type": "string"
+          },
+          "account_name": {
+            "description": "Account name",
+            "title": "Account Name",
+            "type": "string"
+          },
+          "account_type": {
+            "description": "Operational account type",
+            "title": "Account Type",
+            "type": "string"
+          },
+          "changes": {
+            "description": "Change in closing net versus the previous column (first is None)",
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/StatementChangeResponse"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Changes",
+            "type": "array"
+          },
+          "closing_credit": {
+            "description": "Closing credit per column",
+            "items": {
+              "type": "string"
+            },
+            "title": "Closing Credit",
+            "type": "array"
+          },
+          "closing_debit": {
+            "description": "Closing debit per column",
+            "items": {
+              "type": "string"
+            },
+            "title": "Closing Debit",
+            "type": "array"
+          },
+          "closing_net": {
+            "description": "Closing debit minus credit per column",
+            "items": {
+              "type": "string"
+            },
+            "title": "Closing Net",
+            "type": "array"
+          },
+          "depth": {
+            "description": "Tree depth in the statement",
+            "title": "Depth",
+            "type": "integer"
+          },
+          "is_group": {
+            "description": "Whether the account is a group",
+            "title": "Is Group",
+            "type": "boolean"
+          },
+          "opening_credit": {
+            "description": "Opening credit per column",
+            "items": {
+              "type": "string"
+            },
+            "title": "Opening Credit",
+            "type": "array"
+          },
+          "opening_debit": {
+            "description": "Opening debit per column",
+            "items": {
+              "type": "string"
+            },
+            "title": "Opening Debit",
+            "type": "array"
+          },
+          "parent_account": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Parent group account id",
+            "title": "Parent Account"
+          },
+          "period_credit": {
+            "description": "Period movement credit per column",
+            "items": {
+              "type": "string"
+            },
+            "title": "Period Credit",
+            "type": "array"
+          },
+          "period_debit": {
+            "description": "Period movement debit per column",
+            "items": {
+              "type": "string"
+            },
+            "title": "Period Debit",
+            "type": "array"
+          },
+          "root_type": {
+            "description": "Asset, Liability, Equity, Income or Expense",
+            "title": "Root Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account",
+          "account_code",
+          "account_name",
+          "root_type",
+          "account_type",
+          "is_group",
+          "depth",
+          "opening_debit",
+          "opening_credit",
+          "period_debit",
+          "period_credit",
+          "closing_debit",
+          "closing_credit",
+          "closing_net",
+          "changes"
+        ],
+        "title": "TrialBalanceStatementRow",
         "type": "object"
       },
       "ValidationError": {
@@ -572,6 +1548,1172 @@
           }
         ],
         "summary": "Reopen one closed fiscal period",
+        "tags": [
+          "accounting"
+        ]
+      }
+    },
+    "/api/v1/accounting/statements/balance_sheet": {
+      "get": {
+        "description": "Assets, liabilities and equity as of the requested dates.\n\nThe unclosed income/expense balance appears as the computed current\nyear earnings line, so the sheet balances before a year close and\nreports the same totals after it.",
+        "operationId": "accounting_statement_balance_sheet",
+        "parameters": [
+          {
+            "description": "Scope to one fiscal year",
+            "in": "query",
+            "name": "fiscal_year",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Scope to one fiscal year",
+              "title": "Fiscal Year"
+            }
+          },
+          {
+            "description": "Scope to one fiscal period",
+            "in": "query",
+            "name": "fiscal_period",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Scope to one fiscal period",
+              "title": "Fiscal Period"
+            }
+          },
+          {
+            "description": "Range start (inclusive)",
+            "in": "query",
+            "name": "from_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Range start (inclusive)",
+              "title": "From Date"
+            }
+          },
+          {
+            "description": "Range end (inclusive)",
+            "in": "query",
+            "name": "to_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Range end (inclusive)",
+              "title": "To Date"
+            }
+          },
+          {
+            "description": "Statement position at this day",
+            "in": "query",
+            "name": "as_of",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Statement position at this day",
+              "title": "As Of"
+            }
+          },
+          {
+            "description": "Add a comparison column: previous_period or previous_year",
+            "in": "query",
+            "name": "compare",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Add a comparison column: previous_period or previous_year",
+              "title": "Compare"
+            }
+          },
+          {
+            "description": "Custom columns: from:to ranges for the trial balance and P&L, YYYY-MM-DD as-of dates for the balance sheet",
+            "in": "query",
+            "name": "periods",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Custom columns: from:to ranges for the trial balance and P&L, YYYY-MM-DD as-of dates for the balance sheet",
+              "title": "Periods"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BalanceSheetStatementResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "No read grant on general-ledger entries"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Balance sheet as of one or more dates",
+        "tags": [
+          "accounting"
+        ]
+      }
+    },
+    "/api/v1/accounting/statements/balance_sheet/export": {
+      "get": {
+        "description": "CSV of the balance sheet, its current-earnings line and the check.",
+        "operationId": "accounting_statement_balance_sheet_export",
+        "parameters": [
+          {
+            "description": "Scope to one fiscal year",
+            "in": "query",
+            "name": "fiscal_year",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Scope to one fiscal year",
+              "title": "Fiscal Year"
+            }
+          },
+          {
+            "description": "Scope to one fiscal period",
+            "in": "query",
+            "name": "fiscal_period",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Scope to one fiscal period",
+              "title": "Fiscal Period"
+            }
+          },
+          {
+            "description": "Range start (inclusive)",
+            "in": "query",
+            "name": "from_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Range start (inclusive)",
+              "title": "From Date"
+            }
+          },
+          {
+            "description": "Range end (inclusive)",
+            "in": "query",
+            "name": "to_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Range end (inclusive)",
+              "title": "To Date"
+            }
+          },
+          {
+            "description": "Statement position at this day",
+            "in": "query",
+            "name": "as_of",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Statement position at this day",
+              "title": "As Of"
+            }
+          },
+          {
+            "description": "Add a comparison column: previous_period or previous_year",
+            "in": "query",
+            "name": "compare",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Add a comparison column: previous_period or previous_year",
+              "title": "Compare"
+            }
+          },
+          {
+            "description": "Custom columns: from:to ranges for the trial balance and P&L, YYYY-MM-DD as-of dates for the balance sheet",
+            "in": "query",
+            "name": "periods",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Custom columns: from:to ranges for the trial balance and P&L, YYYY-MM-DD as-of dates for the balance sheet",
+              "title": "Periods"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/csv": {}
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "No read grant on general-ledger entries"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Download the balance sheet as CSV",
+        "tags": [
+          "accounting"
+        ]
+      }
+    },
+    "/api/v1/accounting/statements/drilldown": {
+      "get": {
+        "description": "Paged ledger rows behind one account (the whole subtree for a group).\n\nThe returned debit/credit totals cover the whole filtered set, not\njust the page, so the caller can check the statement line exactly.",
+        "operationId": "accounting_statement_drilldown",
+        "parameters": [
+          {
+            "description": "Account (its subtree) to drill into",
+            "in": "query",
+            "name": "account",
+            "required": true,
+            "schema": {
+              "description": "Account (its subtree) to drill into",
+              "format": "uuid",
+              "title": "Account",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Range start (inclusive)",
+            "in": "query",
+            "name": "from_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Range start (inclusive)",
+              "title": "From Date"
+            }
+          },
+          {
+            "description": "Range end (inclusive)",
+            "in": "query",
+            "name": "to_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Range end (inclusive)",
+              "title": "To Date"
+            }
+          },
+          {
+            "description": "Page size",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Page size",
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Page offset",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "Page offset",
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DrillDownResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "No read grant on general-ledger entries"
+          },
+          "404": {
+            "description": "Unknown account in this tenant"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Ledger entries behind a statement line",
+        "tags": [
+          "accounting"
+        ]
+      }
+    },
+    "/api/v1/accounting/statements/profit_loss": {
+      "get": {
+        "description": "Income and expense over the requested periods, grouped by the chart.\n\nIncome is credit minus debit, expense debit minus credit; the net\nresult is income minus expense (negative is a loss). Group rows\nsubtotal their children and every column carries the same accounts.",
+        "operationId": "accounting_statement_profit_loss",
+        "parameters": [
+          {
+            "description": "Scope to one fiscal year",
+            "in": "query",
+            "name": "fiscal_year",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Scope to one fiscal year",
+              "title": "Fiscal Year"
+            }
+          },
+          {
+            "description": "Scope to one fiscal period",
+            "in": "query",
+            "name": "fiscal_period",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Scope to one fiscal period",
+              "title": "Fiscal Period"
+            }
+          },
+          {
+            "description": "Range start (inclusive)",
+            "in": "query",
+            "name": "from_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Range start (inclusive)",
+              "title": "From Date"
+            }
+          },
+          {
+            "description": "Range end (inclusive)",
+            "in": "query",
+            "name": "to_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Range end (inclusive)",
+              "title": "To Date"
+            }
+          },
+          {
+            "description": "Statement position at this day",
+            "in": "query",
+            "name": "as_of",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Statement position at this day",
+              "title": "As Of"
+            }
+          },
+          {
+            "description": "Add a comparison column: previous_period or previous_year",
+            "in": "query",
+            "name": "compare",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Add a comparison column: previous_period or previous_year",
+              "title": "Compare"
+            }
+          },
+          {
+            "description": "Custom columns: from:to ranges for the trial balance and P&L, YYYY-MM-DD as-of dates for the balance sheet",
+            "in": "query",
+            "name": "periods",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Custom columns: from:to ranges for the trial balance and P&L, YYYY-MM-DD as-of dates for the balance sheet",
+              "title": "Periods"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfitAndLossStatementResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "No read grant on general-ledger entries"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Profit and loss over one or more periods",
+        "tags": [
+          "accounting"
+        ]
+      }
+    },
+    "/api/v1/accounting/statements/profit_loss/export": {
+      "get": {
+        "description": "CSV of the profit and loss statement with its totals.",
+        "operationId": "accounting_statement_profit_loss_export",
+        "parameters": [
+          {
+            "description": "Scope to one fiscal year",
+            "in": "query",
+            "name": "fiscal_year",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Scope to one fiscal year",
+              "title": "Fiscal Year"
+            }
+          },
+          {
+            "description": "Scope to one fiscal period",
+            "in": "query",
+            "name": "fiscal_period",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Scope to one fiscal period",
+              "title": "Fiscal Period"
+            }
+          },
+          {
+            "description": "Range start (inclusive)",
+            "in": "query",
+            "name": "from_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Range start (inclusive)",
+              "title": "From Date"
+            }
+          },
+          {
+            "description": "Range end (inclusive)",
+            "in": "query",
+            "name": "to_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Range end (inclusive)",
+              "title": "To Date"
+            }
+          },
+          {
+            "description": "Statement position at this day",
+            "in": "query",
+            "name": "as_of",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Statement position at this day",
+              "title": "As Of"
+            }
+          },
+          {
+            "description": "Add a comparison column: previous_period or previous_year",
+            "in": "query",
+            "name": "compare",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Add a comparison column: previous_period or previous_year",
+              "title": "Compare"
+            }
+          },
+          {
+            "description": "Custom columns: from:to ranges for the trial balance and P&L, YYYY-MM-DD as-of dates for the balance sheet",
+            "in": "query",
+            "name": "periods",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Custom columns: from:to ranges for the trial balance and P&L, YYYY-MM-DD as-of dates for the balance sheet",
+              "title": "Periods"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/csv": {}
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "No read grant on general-ledger entries"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Download the profit and loss statement as CSV",
+        "tags": [
+          "accounting"
+        ]
+      }
+    },
+    "/api/v1/accounting/statements/trial_balance": {
+      "get": {
+        "description": "Trial balance over posted entries, one column per period.\n\nEach row carries opening, period movement and closing debit/credit\nper column; group accounts subtotal their subtree. The column totals\nalways agree, because unbalanced vouchers cannot commit.",
+        "operationId": "accounting_statement_trial_balance",
+        "parameters": [
+          {
+            "description": "Scope to one fiscal year",
+            "in": "query",
+            "name": "fiscal_year",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Scope to one fiscal year",
+              "title": "Fiscal Year"
+            }
+          },
+          {
+            "description": "Scope to one fiscal period",
+            "in": "query",
+            "name": "fiscal_period",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Scope to one fiscal period",
+              "title": "Fiscal Period"
+            }
+          },
+          {
+            "description": "Range start (inclusive)",
+            "in": "query",
+            "name": "from_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Range start (inclusive)",
+              "title": "From Date"
+            }
+          },
+          {
+            "description": "Range end (inclusive)",
+            "in": "query",
+            "name": "to_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Range end (inclusive)",
+              "title": "To Date"
+            }
+          },
+          {
+            "description": "Statement position at this day",
+            "in": "query",
+            "name": "as_of",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Statement position at this day",
+              "title": "As Of"
+            }
+          },
+          {
+            "description": "Add a comparison column: previous_period or previous_year",
+            "in": "query",
+            "name": "compare",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Add a comparison column: previous_period or previous_year",
+              "title": "Compare"
+            }
+          },
+          {
+            "description": "Custom columns: from:to ranges for the trial balance and P&L, YYYY-MM-DD as-of dates for the balance sheet",
+            "in": "query",
+            "name": "periods",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Custom columns: from:to ranges for the trial balance and P&L, YYYY-MM-DD as-of dates for the balance sheet",
+              "title": "Periods"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrialBalanceStatementResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "No read grant on general-ledger entries"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Trial balance with opening, movement and closing columns",
+        "tags": [
+          "accounting"
+        ]
+      }
+    },
+    "/api/v1/accounting/statements/trial_balance/export": {
+      "get": {
+        "description": "CSV of the trial balance, one row per account plus column totals.",
+        "operationId": "accounting_statement_trial_balance_export",
+        "parameters": [
+          {
+            "description": "Scope to one fiscal year",
+            "in": "query",
+            "name": "fiscal_year",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Scope to one fiscal year",
+              "title": "Fiscal Year"
+            }
+          },
+          {
+            "description": "Scope to one fiscal period",
+            "in": "query",
+            "name": "fiscal_period",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Scope to one fiscal period",
+              "title": "Fiscal Period"
+            }
+          },
+          {
+            "description": "Range start (inclusive)",
+            "in": "query",
+            "name": "from_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Range start (inclusive)",
+              "title": "From Date"
+            }
+          },
+          {
+            "description": "Range end (inclusive)",
+            "in": "query",
+            "name": "to_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Range end (inclusive)",
+              "title": "To Date"
+            }
+          },
+          {
+            "description": "Statement position at this day",
+            "in": "query",
+            "name": "as_of",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Statement position at this day",
+              "title": "As Of"
+            }
+          },
+          {
+            "description": "Add a comparison column: previous_period or previous_year",
+            "in": "query",
+            "name": "compare",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Add a comparison column: previous_period or previous_year",
+              "title": "Compare"
+            }
+          },
+          {
+            "description": "Custom columns: from:to ranges for the trial balance and P&L, YYYY-MM-DD as-of dates for the balance sheet",
+            "in": "query",
+            "name": "periods",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Custom columns: from:to ranges for the trial balance and P&L, YYYY-MM-DD as-of dates for the balance sheet",
+              "title": "Periods"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/csv": {}
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "No read grant on general-ledger entries"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Download the trial balance as CSV",
         "tags": [
           "accounting"
         ]

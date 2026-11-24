@@ -135,9 +135,9 @@
   "accounting.statements.drilldown_error": "Could not load the entries.",
   "accounting.statements.drilldown_empty": "No entries in this range.",
   "accounting.statements.drilldown_total": "{count} entries",
-  "accounting.statements.drilldown_entries_net": "Entries net: {amount}",
   "accounting.statements.drilldown_line_amount": "Statement line: {amount}",
   "accounting.statements.drilldown_page": "Showing {from}-{to} of {total}",
   "accounting.statements.previous": "Previous",
-  "accounting.statements.next": "Next"
+  "accounting.statements.next": "Next",
+  "accounting.statements.drilldown_entries_total": "Entries total: {amount}"
 }

@@ -33,11 +33,11 @@ from __future__ import annotations
 
 import calendar
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Final, Literal
+from typing import Any, Final, Literal
 from uuid import UUID
 
 import asyncpg
@@ -55,10 +55,12 @@ __all__ = [
     "ProfitAndLossReport",
     "StatementKind",
     "StatementPeriod",
+    "StatementPeriodLike",
     "TrialBalanceLine",
     "TrialBalanceReport",
     "balance_sheet",
     "drill_down",
+    "normalize_periods",
     "profit_and_loss",
     "resolve_periods",
     "trial_balance",
@@ -106,6 +108,84 @@ class StatementPeriod:
     label: str
     start_date: date | None
     end_date: date
+
+
+#: A statement column as callers outside the module may pass it: the
+#: dataclass above or a plain mapping with ``label``, ``start_date`` and
+#: ``end_date`` (dates or ISO strings), so the service contract stays
+#: import-free for modules without ``erp_accounting`` (``ARCHITECTURE.md``
+#: §9.12).
+StatementPeriodLike = StatementPeriod | Mapping[str, Any]
+
+
+def _coerce_date(value: Any, *, field: str) -> date:
+    """Accept a date or its ISO string; anything else is a 400."""
+    if isinstance(value, date) and not isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        try:
+            return date.fromisoformat(value)
+        except ValueError as exc:
+            raise errors.ValidationError(
+                f"Invalid statement period: {field} must be YYYY-MM-DD",
+                field_errors=[{"field": field, "message": "must be YYYY-MM-DD"}],
+            ) from exc
+    raise errors.ValidationError(
+        f"Invalid statement period: {field} must be a date or YYYY-MM-DD",
+        field_errors=[{"field": field, "message": "must be a date or YYYY-MM-DD"}],
+    )
+
+
+def normalize_periods(raw: Sequence[StatementPeriodLike]) -> tuple[StatementPeriod, ...]:
+    """Normalize caller periods to :class:`StatementPeriod` (import-free).
+
+    The service accepts plain mappings so a module without accounting can
+    call it through ``ctx.services``; dataclass instances pass through.
+    ``start_date=None`` is the balance sheet's as-of column.
+    """
+    if len(raw) > MAX_STATEMENT_PERIODS:
+        raise errors.ValidationError(
+            f"A statement shows at most {MAX_STATEMENT_PERIODS} periods",
+            field_errors=[
+                {"field": "periods", "message": f"at most {MAX_STATEMENT_PERIODS} periods"}
+            ],
+        )
+    periods: list[StatementPeriod] = []
+    for index, item in enumerate(raw):
+        if isinstance(item, StatementPeriod):
+            periods.append(item)
+            continue
+        if "end_date" not in item:
+            raise errors.ValidationError(
+                f"Invalid statement period {index}: end_date is required",
+                field_errors=[{"field": f"periods[{index}].end_date", "message": "required"}],
+            )
+        end = _coerce_date(item["end_date"], field=f"periods[{index}].end_date")
+        start_raw = item.get("start_date")
+        start = (
+            None
+            if start_raw is None
+            else _coerce_date(start_raw, field=f"periods[{index}].start_date")
+        )
+        if start is not None and start > end:
+            raise errors.ValidationError(
+                f"Invalid statement period {index}: the range ends before it starts",
+                field_errors=[
+                    {
+                        "field": f"periods[{index}].start_date",
+                        "message": "must be on or before end_date",
+                    }
+                ],
+            )
+        label = item.get("label")
+        periods.append(
+            StatementPeriod(
+                label=str(label) if label is not None else _period_label(start, end),
+                start_date=start,
+                end_date=end,
+            )
+        )
+    return tuple(periods)
 
 
 @dataclass(frozen=True, slots=True)
@@ -264,6 +344,7 @@ class DrillDownPage:
     total_debit: Decimal
     total_credit: Decimal
     net: Decimal
+    statement_amount: Decimal
     entries: tuple[DrillDownEntry, ...]
 
 
@@ -727,7 +808,7 @@ async def trial_balance(
     connection: asyncpg.Connection,
     *,
     tenant_id: UUID,
-    periods: Sequence[StatementPeriod],
+    periods: Sequence[StatementPeriodLike],
 ) -> TrialBalanceReport:
     """Trial balance with opening, movement and closing columns per period.
 
@@ -740,6 +821,7 @@ async def trial_balance(
             "A trial balance needs at least one period",
             field_errors=[{"field": "periods", "message": "at least one period"}],
         )
+    periods = normalize_periods(periods)
     accounts = await _load_accounts(connection, tenant_id=tenant_id)
     sums = await _movement_sums(connection, tenant_id=tenant_id, periods=periods)
     own: dict[UUID, list[Decimal]] = {}
@@ -837,7 +919,7 @@ async def profit_and_loss(
     connection: asyncpg.Connection,
     *,
     tenant_id: UUID,
-    periods: Sequence[StatementPeriod],
+    periods: Sequence[StatementPeriodLike],
 ) -> ProfitAndLossReport:
     """Income and expense over one or more periods, grouped by the chart.
 
@@ -851,6 +933,7 @@ async def profit_and_loss(
             "A profit and loss statement needs at least one period",
             field_errors=[{"field": "periods", "message": "at least one period"}],
         )
+    periods = normalize_periods(periods)
     accounts = await _load_accounts(connection, tenant_id=tenant_id)
     sums = await _movement_sums(connection, tenant_id=tenant_id, periods=periods)
     pl_accounts = {
@@ -895,9 +978,11 @@ async def profit_and_loss(
         )
     income = [Decimal(0)] * len(periods)
     expense = [Decimal(0)] * len(periods)
-    for root in roots:
-        values = totals[root]
-        target = income if accounts[root].root_type == "Income" else expense
+    # Totals come from the leaf amounts by root type, not from the tree
+    # roots: a chart that oddly nests one root type under another still
+    # reports income and expense in their own sections.
+    for account_id, values in own.items():
+        target = income if accounts[account_id].root_type == "Income" else expense
         for index in range(len(periods)):
             target[index] += values[index]
     return ProfitAndLossReport(
@@ -913,7 +998,7 @@ async def balance_sheet(
     connection: asyncpg.Connection,
     *,
     tenant_id: UUID,
-    periods: Sequence[StatementPeriod],
+    periods: Sequence[StatementPeriodLike],
 ) -> BalanceSheetReport:
     """Assets, liabilities and equity as of one or more dates.
 
@@ -927,6 +1012,7 @@ async def balance_sheet(
             "A balance sheet needs at least one as-of date",
             field_errors=[{"field": "periods", "message": "at least one as-of date"}],
         )
+    periods = normalize_periods(periods)
     for period in periods:
         if period.start_date is not None:
             raise errors.ValidationError(
@@ -990,13 +1076,15 @@ async def balance_sheet(
     assets = [Decimal(0)] * len(periods)
     liabilities = [Decimal(0)] * len(periods)
     equity = [Decimal(0)] * len(periods)
-    for root in roots:
-        values = totals[root]
+    # Totals use each account's own presentation amount by root type, so a
+    # mixed-root chart cannot unbalance the sheet; group rows still show
+    # their subtree as the chart defines it.
+    for account_id, values in own.items():
         target = (
             assets
-            if accounts[root].root_type == "Asset"
+            if accounts[account_id].root_type == "Asset"
             else liabilities
-            if accounts[root].root_type == "Liability"
+            if accounts[account_id].root_type == "Liability"
             else equity
         )
         for index in range(len(periods)):
@@ -1130,6 +1218,10 @@ async def drill_down(
     )
     total_debit = _money(_dec(summary["debit"]))
     total_credit = _money(_dec(summary["credit"]))
+    net = total_debit - total_credit
+    # Normal-side presentation: the direction the statement shows the
+    # account (assets and expenses debit-positive, the rest credit-positive).
+    statement_amount = net if account.root_type in ("Asset", "Expense") else -net
     return DrillDownPage(
         account=account.id,
         account_code=account.code,
@@ -1143,6 +1235,7 @@ async def drill_down(
         limit=limit,
         total_debit=total_debit,
         total_credit=total_credit,
-        net=total_debit - total_credit,
+        net=net,
+        statement_amount=statement_amount,
         entries=entries,
     )

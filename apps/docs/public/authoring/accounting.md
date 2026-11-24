@@ -99,6 +99,84 @@ rows = await service.get_trial_balance(
 - `get_trial_balance` sums posted entries (not the cache) so a period
   or as-of date filters exactly; its column totals always agree.
 
+## Reading financial statements
+
+The statements (issue #62) are ordinary service reads on the same
+`accounting.posting` service, so a module that needs a P&L, balance
+sheet or trial balance never queries `accounting.gl_entry` itself and
+keeps degrading when accounting is absent:
+
+```python
+from datetime import date
+
+service = ctx.services.optional("accounting.posting")
+if service is None or not ctx.features.available("accounting.statements"):
+    # No accounting in this tenant/build: skip the report, never fail.
+    return
+periods = [
+    {"label": "FY26", "start_date": date(2026, 1, 1), "end_date": date(2026, 12, 31)}
+]
+profit = await service.get_profit_and_loss(connection, tenant_id=tenant_id, periods=periods)
+sheet = await service.get_balance_sheet(
+    connection,
+    tenant_id=tenant_id,
+    periods=[{"label": "As of 2026-12-31", "start_date": None, "end_date": date(2026, 12, 31)}],
+)
+trial = await service.get_trial_balance_statement(
+    connection, tenant_id=tenant_id, periods=periods
+)
+entries = await service.get_statement_drilldown(
+    connection, tenant_id=tenant_id, account=sales_account, limit=50, offset=0
+)
+```
+
+Periods are plain mappings (`label`, `start_date`, `end_date` as dates or
+ISO strings; one column per period) or the module's `StatementPeriod`
+dataclass if you already have the package. A balance-sheet column has
+`start_date=None` and is the cumulative position at `end_date`. Periods
+are capped at twelve per request.
+
+Sign conventions:
+
+- **Trial balance**: each row has opening, movement and closing
+  debit/credit per column. Opening and closing split the signed
+  cumulative balance (`debit - credit`) into its sides; movement is the
+  raw debit/credit sum inside the period. Group rows subtotal their
+  subtree, and the report's totals are taken from the tree leaves, so
+  both sides always agree.
+- **Profit and loss**: income amounts are `credit - debit`, expense
+  amounts `debit - credit` (both positive in normal use). Group rows
+  subtotal their children; `net_profit` is income minus expense per
+  column (negative is a loss).
+- **Balance sheet**: assets are `debit - credit`, liabilities and equity
+  `credit - debit`. `current_earnings` is the unclosed income/expense
+  balance and is included in `total_equity`; `difference` is assets
+  minus liabilities minus equity per column, and `balanced` is true when
+  every column is zero. Closing a year moves the earnings into retained
+  earnings without changing the totals.
+- Every amount is a `Decimal` quantized to the ledger base scale of two
+  places at the boundary. Foreign-currency postings are already
+  converted to their base legs at posting; statements never revalue.
+
+The drill-down includes the whole subtree of a group account and totals
+the whole filtered set, not the page, so a statement line can be checked
+exactly: `statement_amount` is the total in the account's normal
+direction (debits for assets and expenses, credits for income,
+liabilities and equity), and `net` is always `debit - credit`. CSV
+downloads are plain
+`GET /api/v1/accounting/statements/<kind>/export` responses on the same
+permission and range; the reporting module's job-based exports are not
+needed for a statement-sized result.
+
+Performance and limits: one chart query plus one conditional-aggregation
+query per statement regardless of the number of accounts, periods or
+entries (the query count is tested), over the existing
+`(tenant_id, posting_date)` and `(tenant_id, account)` indexes. The
+balance cache is deliberately never read — a past-dated statement must
+report the ledger as it stood then, and only the entries can do that. A
+drill-down page is capped at 500 rows (default 50), statements at twelve
+columns, and the CSV responses at the same bounded result the page shows.
+
 Cancelling a source document appends reversals through
 `erp_core.ledger.reverse_entries` (idempotent) — never an `UPDATE`.
 Balances are a cache: anything they hold, `ledger.rebuild_balances`

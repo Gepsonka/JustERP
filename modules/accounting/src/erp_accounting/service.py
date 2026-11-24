@@ -938,7 +938,7 @@ class PostingService:
         connection: asyncpg.Connection,
         *,
         tenant_id: UUID,
-        periods: Sequence[statements.StatementPeriod],
+        periods: Sequence[statements.StatementPeriodLike],
     ) -> statements.TrialBalanceReport:
         """Trial balance with opening, movement and closing columns (#62)."""
         return await statements.trial_balance(connection, tenant_id=tenant_id, periods=periods)
@@ -948,7 +948,7 @@ class PostingService:
         connection: asyncpg.Connection,
         *,
         tenant_id: UUID,
-        periods: Sequence[statements.StatementPeriod],
+        periods: Sequence[statements.StatementPeriodLike],
     ) -> statements.ProfitAndLossReport:
         """Income and expense over the given periods, grouped by the chart."""
         return await statements.profit_and_loss(connection, tenant_id=tenant_id, periods=periods)
@@ -958,7 +958,7 @@ class PostingService:
         connection: asyncpg.Connection,
         *,
         tenant_id: UUID,
-        periods: Sequence[statements.StatementPeriod],
+        periods: Sequence[statements.StatementPeriodLike],
     ) -> statements.BalanceSheetReport:
         """Assets, liabilities and equity at the given as-of dates."""
         return await statements.balance_sheet(connection, tenant_id=tenant_id, periods=periods)

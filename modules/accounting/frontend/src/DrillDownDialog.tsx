@@ -17,8 +17,7 @@ import {
 } from "@justerp/ui";
 import { Link } from "react-router-dom";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { formatStatementMoney } from "./statements.js";
-import { useDrillDown } from "./statements.js";
+import { formatStatementMoney, useDrillDown } from "./statements.js";
 
 /** One statement line the drill-down opens on. */
 export interface DrillDownTarget {
@@ -100,8 +99,8 @@ export function DrillDownDialog({
                 {t("accounting.statements.drilldown_total", { count: String(data.total) })}
               </Badge>
               <span className="text-muted-foreground">
-                {t("accounting.statements.drilldown_entries_net", {
-                  amount: formatStatementMoney(data.net, currency, language),
+                {t("accounting.statements.drilldown_entries_total", {
+                  amount: formatStatementMoney(data.statement_amount, currency, language),
                 })}
               </span>
               <span className="text-muted-foreground">

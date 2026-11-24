@@ -218,6 +218,7 @@ const DRILL_DOWN = {
   total_debit: "100.00",
   total_credit: "0.00",
   net: "100.00",
+  statement_amount: "100.00",
   items: [
     {
       id: "entry-1",

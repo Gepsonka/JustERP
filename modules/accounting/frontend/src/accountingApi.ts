@@ -387,6 +387,7 @@ export interface DrillDownResponse {
   total_debit: string;
   total_credit: string;
   net: string;
+  statement_amount: string;
   items: DrillDownEntry[];
 }
 

@@ -681,6 +681,9 @@ class DrillDownResponse(BaseModel):
     total_debit: str = Field(description="Debit total of the whole filtered set")
     total_credit: str = Field(description="Credit total of the whole filtered set")
     net: str = Field(description="Debit minus credit of the whole filtered set")
+    statement_amount: str = Field(
+        description="The total in the account's normal statement direction"
+    )
     items: list[DrillDownEntry] = Field(description="This page of ledger entries")
 
 
@@ -1010,6 +1013,7 @@ async def statement_drilldown(
         total_debit=_fmt(page.total_debit),
         total_credit=_fmt(page.total_credit),
         net=_fmt(page.net),
+        statement_amount=_fmt(page.statement_amount),
         items=[
             DrillDownEntry(
                 id=str(entry.id),

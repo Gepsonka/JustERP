@@ -369,6 +369,16 @@ async def test_profit_and_loss_totals_groups_and_comparison(
         None,
         {"absolute": "-35.00", "percent": "-43.75"},
     ]
+    sales_drill = await api_request(
+        app,
+        "GET",
+        f"{STATEMENTS}/drilldown?account={chart['sales']['id']}"
+        "&from_date=2026-01-01&to_date=2026-02-28",
+    )
+    assert sales_drill.status_code == 200, sales_drill.text
+    assert sales_drill.json()["net"] == "-120.00"
+    assert sales_drill.json()["statement_amount"] == "120.00"
+    assert sales_drill.json()["statement_amount"] == rows["PL-4100"]["amounts"][0]
 
 
 async def test_balance_sheet_balances_before_and_after_year_close(
@@ -427,6 +437,16 @@ async def test_balance_sheet_balances_before_and_after_year_close(
     assert len(synthetic) == 1
     assert synthetic[0]["account_name"] == "Current year earnings"
     assert synthetic[0]["amounts"] == ["20.00"]
+
+    capital_drill = await api_request(
+        app,
+        "GET",
+        f"{STATEMENTS}/drilldown?account={chart['capital']['id']}&to_date=2026-01-31",
+    )
+    assert capital_drill.status_code == 200, capital_drill.text
+    assert capital_drill.json()["net"] == "-100.00"
+    assert capital_drill.json()["statement_amount"] == "100.00"
+    assert capital_drill.json()["statement_amount"] == rows["BS-3100"]["amounts"][0]
 
     periods = await api_request(
         app, "GET", f"/api/v1/resource/{PERIOD}?limit=100&order_by=start_date"
@@ -547,7 +567,8 @@ async def test_drilldown_pages_entries_and_matches_the_statement(
     assert cash_body["total_debit"] == "140.00"
     assert cash_body["total_credit"] == "0.00"
     assert cash_body["net"] == "140.00"
-    assert cash_body["net"] == cash_row["closing_net"][0]
+    assert cash_body["statement_amount"] == "140.00"
+    assert cash_body["statement_amount"] == cash_row["closing_net"][0]
     assert len(cash_body["items"]) == 1
     assert cash_body["items"][0]["voucher"]["entity"] == ENTRY
     # Newest first: the second posting is on the first page.
@@ -572,7 +593,8 @@ async def test_drilldown_pages_entries_and_matches_the_statement(
     assert group.status_code == 200, group.text
     assert group.json()["total"] == 3
     assert group.json()["net"] == "150.00"
-    assert group.json()["net"] == group_row["closing_net"][0]
+    assert group.json()["statement_amount"] == "150.00"
+    assert group.json()["statement_amount"] == group_row["closing_net"][0]
     assert group.json()["is_group"] is True
 
     other_account = await create_doc(
@@ -1163,5 +1185,51 @@ async def test_statement_query_count_does_not_grow_with_accounts(
         second = await trial_balance(counting2, tenant_id=tenant_id, periods=(period,))
         assert counting2.calls == 2
         assert second.total_period_debit == first.total_period_debit
+    finally:
+        await admin.close()
+
+
+async def test_statement_service_accepts_plain_period_mappings(
+    accounting_tenants: dict[str, Any],
+) -> None:
+    """Modules without erp_accounting pass plain mappings through ctx.services."""
+    import asyncpg
+    from erp_accounting.service import PostingService
+    from test_accounting_helpers import ADMIN_DSN
+
+    app = app_for(accounting_tenants["users"]["admin"], ("Tenant Admin",))
+    chart = await _seed_chart(app, "SVC")
+    await _post(
+        app,
+        [_line(chart["cash"], "80"), _line(chart["sales"], credit="80")],
+        "2026-01-10",
+    )
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        report = await PostingService().get_profit_and_loss(
+            admin,
+            tenant_id=accounting_tenants["tenant_id"],
+            periods=[
+                {
+                    "label": "January",
+                    "start_date": "2026-01-01",
+                    "end_date": "2026-01-31",
+                }
+            ],
+        )
+        assert report.periods[0].label == "January"
+        assert report.income_total == (Decimal("80.00"),)
+        sheet = await PostingService().get_balance_sheet(
+            admin,
+            tenant_id=accounting_tenants["tenant_id"],
+            periods=[
+                {
+                    "start_date": None,
+                    "end_date": date(2026, 1, 31),
+                }
+            ],
+        )
+        assert sheet.periods[0].label == "As of 2026-01-31"
+        assert sheet.balanced == (True,)
     finally:
         await admin.close()
