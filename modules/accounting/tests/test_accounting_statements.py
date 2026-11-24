@@ -958,6 +958,29 @@ async def test_statements_reconcile_with_invoices_and_payments(
     )
     assert outstanding.json()["outstanding_amount"] == "60.00"
 
+    # A purchase invoice adds the payable side: 80 outstanding, expense 80.
+    purchase = await create_doc(
+        app,
+        "invoicing.PurchaseInvoice",
+        {
+            "supplier": "SUP",
+            "posting_date": "2026-02-12",
+            "currency_code": "USD",
+            "lines": [{"item": "Rent", "qty": "1", "rate": "80", "tax_rate": "0"}],
+        },
+    )
+    purchase_submitted = await api_request(
+        app,
+        "POST",
+        f"/api/v1/resource/invoicing.PurchaseInvoice/{purchase['id']}/actions/submit",
+        json={"version": purchase["version"]},
+    )
+    assert purchase_submitted.status_code == 200, purchase_submitted.text
+    payable = await api_request(
+        app, "GET", f"/api/v1/resource/invoicing.PurchaseInvoice/{purchase['id']}"
+    )
+    assert payable.json()["outstanding_amount"] == "80.00"
+
     profit = await api_request(
         app,
         "GET",
@@ -965,7 +988,8 @@ async def test_statements_reconcile_with_invoices_and_payments(
     )
     assert profit.status_code == 200, profit.text
     assert profit.json()["income_total"] == ["100.00"]
-    assert profit.json()["net_profit"] == ["100.00"]
+    assert profit.json()["expense_total"] == ["80.00"]
+    assert profit.json()["net_profit"] == ["20.00"]
 
     sheet = await api_request(app, "GET", f"{STATEMENTS}/balance_sheet?as_of=2026-02-28")
     assert sheet.status_code == 200, sheet.text
@@ -973,10 +997,13 @@ async def test_statements_reconcile_with_invoices_and_payments(
     rows = {row["account_code"]: row for row in sheet_body["rows"]}
     assert rows["DOC-1200"]["amounts"] == ["60.00"]
     assert rows["DOC-1110"]["amounts"] == ["40.00"]
+    assert rows["DOC-2100"]["amounts"] == ["80.00"]
     assert rows["DOC-1200"]["amounts"] == [outstanding.json()["outstanding_amount"]]
+    assert rows["DOC-2100"]["amounts"] == [payable.json()["outstanding_amount"]]
     assert sheet_body["total_assets"] == ["100.00"]
-    assert sheet_body["current_earnings"] == ["100.00"]
-    assert sheet_body["total_equity"] == ["100.00"]
+    assert sheet_body["total_liabilities"] == ["80.00"]
+    assert sheet_body["current_earnings"] == ["20.00"]
+    assert sheet_body["total_equity"] == ["20.00"]
     assert sheet_body["balanced"] is True
 
     trial = await api_request(
@@ -989,7 +1016,10 @@ async def test_statements_reconcile_with_invoices_and_payments(
     trial_rows = {row["account_code"]: row for row in trial.json()["rows"]}
     assert trial_rows["DOC-1200"]["closing_debit"] == ["60.00"]
     assert trial_rows["DOC-1200"]["closing_debit"] == rows["DOC-1200"]["amounts"]
+    assert trial_rows["DOC-2100"]["closing_credit"] == ["80.00"]
+    assert trial_rows["DOC-2100"]["closing_credit"] == rows["DOC-2100"]["amounts"]
     assert trial_rows["DOC-4100"]["closing_credit"] == profit.json()["income_total"]
+    assert trial_rows["DOC-5100"]["closing_debit"] == profit.json()["expense_total"]
 
     cancelled = await api_request(
         app,
@@ -1005,6 +1035,10 @@ async def test_statements_reconcile_with_invoices_and_payments(
     after_cancel = await api_request(app, "GET", f"{STATEMENTS}/balance_sheet?as_of=2026-02-28")
     after_rows = {row["account_code"]: row for row in after_cancel.json()["rows"]}
     assert after_rows["DOC-1200"]["amounts"] == ["100.00"]
+    assert "DOC-1110" not in after_rows
+    assert after_cancel.json()["total_assets"] == ["100.00"]
+    assert after_cancel.json()["total_liabilities"] == ["80.00"]
+    assert after_cancel.json()["current_earnings"] == ["20.00"]
     assert after_cancel.json()["balanced"] is True
 
     invoice_cancelled = await api_request(
@@ -1014,8 +1048,22 @@ async def test_statements_reconcile_with_invoices_and_payments(
         json={"version": restored.json()["version"]},
     )
     assert invoice_cancelled.status_code == 200, invoice_cancelled.text
+    sales_gone = await api_request(app, "GET", f"{STATEMENTS}/balance_sheet?as_of=2026-02-28")
+    assert sales_gone.json()["total_assets"] == ["0.00"]
+    assert sales_gone.json()["total_liabilities"] == ["80.00"]
+    assert sales_gone.json()["current_earnings"] == ["-80.00"]
+    assert sales_gone.json()["balanced"] is True
+
+    purchase_cancelled = await api_request(
+        app,
+        "POST",
+        f"/api/v1/resource/invoicing.PurchaseInvoice/{purchase['id']}/actions/cancel",
+        json={"version": purchase_submitted.json()["version"]},
+    )
+    assert purchase_cancelled.status_code == 200, purchase_cancelled.text
     empty = await api_request(app, "GET", f"{STATEMENTS}/balance_sheet?as_of=2026-02-28")
     assert empty.json()["total_assets"] == ["0.00"]
+    assert empty.json()["total_liabilities"] == ["0.00"]
     assert empty.json()["current_earnings"] == ["0.00"]
     assert empty.json()["balanced"] is True
 
