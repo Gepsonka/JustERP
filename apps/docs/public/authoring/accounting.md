@@ -113,18 +113,14 @@ service = ctx.services.optional("accounting.posting")
 if service is None or not ctx.features.available("accounting.statements"):
     # No accounting in this tenant/build: skip the report, never fail.
     return
-periods = [
-    {"label": "FY26", "start_date": date(2026, 1, 1), "end_date": date(2026, 12, 31)}
-]
+periods = [{"label": "FY26", "start_date": date(2026, 1, 1), "end_date": date(2026, 12, 31)}]
 profit = await service.get_profit_and_loss(connection, tenant_id=tenant_id, periods=periods)
 sheet = await service.get_balance_sheet(
     connection,
     tenant_id=tenant_id,
     periods=[{"label": "As of 2026-12-31", "start_date": None, "end_date": date(2026, 12, 31)}],
 )
-trial = await service.get_trial_balance_statement(
-    connection, tenant_id=tenant_id, periods=periods
-)
+trial = await service.get_trial_balance_statement(connection, tenant_id=tenant_id, periods=periods)
 entries = await service.get_statement_drilldown(
     connection, tenant_id=tenant_id, account=sales_account, limit=50, offset=0
 )

@@ -439,6 +439,11 @@
             "title": "Root Type",
             "type": "string"
           },
+          "statement_amount": {
+            "description": "The total in the account's normal statement direction",
+            "title": "Statement Amount",
+            "type": "string"
+          },
           "to_date": {
             "anyOf": [
               {
@@ -479,6 +484,7 @@
           "total_debit",
           "total_credit",
           "net",
+          "statement_amount",
           "items"
         ],
         "title": "DrillDownResponse",
