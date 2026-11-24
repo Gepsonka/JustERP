@@ -10,11 +10,14 @@ summary: Chart of accounts, general ledger, journal entries and fiscal years on 
 icon: BookOpen
 provides:
   entities: [Account, GLEntry, JournalEntry, JournalEntryLine, FiscalYear, FiscalPeriod, AccountBalance]
-  features: [accounting.posting, accounting.trial_balance]
+  features: [accounting.posting, accounting.trial_balance, accounting.statements]
 uses:
   - feature: masterdata.currency
     fallback: skip
     reason: Validate account and entry currency codes against master data currencies when that module is enabled
+  - feature: invoicing.invoices
+    fallback: skip
+    reason: Label financial statements with the base currency from Invoice Settings when invoicing is enabled for the tenant (no symbol otherwise)
 # Stable top-level prefix for the trial-balance and balance routes
 # (ARCHITECTURE.md §9.11): the module router mounts here in addition to
 # /api/v1/m/accounting so the paths other modules and the web client use
@@ -36,6 +39,14 @@ navigation:
   - label: Trial Balance
     icon: Scale
     path: /app/accounting/trial-balance
+    section: Accounting
+  - label: Profit and Loss
+    icon: TrendingUp
+    path: /app/accounting/profit-loss
+    section: Accounting
+  - label: Balance Sheet
+    icon: Landmark
+    path: /app/accounting/balance-sheet
     section: Accounting
   - label: Fiscal Years
     icon: CalendarDays

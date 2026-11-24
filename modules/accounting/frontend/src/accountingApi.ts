@@ -231,3 +231,319 @@ export async function reopenYear(
     `/years/${encodeURIComponent(yearId)}/reopen?cancel_closing_entry=${cancelClosingEntry ? "true" : "false"}`,
   );
 }
+
+/** One statement column: a period range or a balance-sheet as-of date. */
+export interface StatementPeriod {
+  label: string;
+  start_date: string | null;
+  end_date: string;
+}
+
+/** Change of a line from the previous column. */
+export interface StatementChange {
+  absolute: string;
+  percent: string | null;
+}
+
+/** Statement request options shared by every statement and its CSV export. */
+export interface StatementQuery {
+  fiscalYear?: string | null;
+  fiscalPeriod?: string | null;
+  fromDate?: string | null;
+  toDate?: string | null;
+  asOf?: string | null;
+  compare?: "previous_period" | "previous_year" | "" | null;
+  periods?: string[] | null;
+}
+
+/** One trial-balance row with opening, movement and closing values. */
+export interface TrialBalanceStatementRow {
+  account: string;
+  account_code: string;
+  account_name: string;
+  root_type: string;
+  account_type: string;
+  parent_account: string | null;
+  is_group: boolean;
+  depth: number;
+  opening_debit: string[];
+  opening_credit: string[];
+  period_debit: string[];
+  period_credit: string[];
+  period_net: string[];
+  closing_debit: string[];
+  closing_credit: string[];
+  closing_net: string[];
+  changes: (StatementChange | null)[];
+}
+
+/** Trial balance response with reconciled column totals. */
+export interface TrialBalanceStatementResponse {
+  kind: "trial_balance";
+  currency: string | null;
+  columns: StatementPeriod[];
+  rows: TrialBalanceStatementRow[];
+  total_opening_debit: string[];
+  total_opening_credit: string[];
+  total_period_debit: string[];
+  total_period_credit: string[];
+  total_closing_debit: string[];
+  total_closing_credit: string[];
+}
+
+/** One profit-and-loss account or group. */
+export interface ProfitAndLossRow {
+  account: string;
+  account_code: string;
+  account_name: string;
+  root_type: string;
+  account_type: string;
+  parent_account: string | null;
+  is_group: boolean;
+  depth: number;
+  amounts: string[];
+  changes: (StatementChange | null)[];
+}
+
+/** Profit and loss with income, expense and net totals. */
+export interface ProfitAndLossStatementResponse {
+  kind: "profit_loss";
+  currency: string | null;
+  columns: StatementPeriod[];
+  rows: ProfitAndLossRow[];
+  income_total: string[];
+  expense_total: string[];
+  net_profit: string[];
+  net_profit_changes: (StatementChange | null)[];
+}
+
+/** One balance-sheet account, group or the computed earnings line. */
+export interface BalanceSheetRow {
+  account: string | null;
+  account_code: string | null;
+  account_name: string;
+  root_type: string;
+  account_type: string;
+  parent_account: string | null;
+  is_group: boolean;
+  depth: number;
+  amounts: string[];
+  changes: (StatementChange | null)[];
+  synthetic: string | null;
+}
+
+/** Balance sheet with the accounting equation check. */
+export interface BalanceSheetStatementResponse {
+  kind: "balance_sheet";
+  currency: string | null;
+  columns: StatementPeriod[];
+  rows: BalanceSheetRow[];
+  total_assets: string[];
+  total_liabilities: string[];
+  total_equity: string[];
+  current_earnings: string[];
+  prior_unclosed_earnings: string[];
+  difference: string[];
+  balanced: boolean;
+}
+
+/** The source voucher of one ledger row. */
+export interface DrillDownVoucher {
+  entity: string | null;
+  id: string | null;
+  name: string | null;
+}
+
+/** One ledger row behind a statement line. */
+export interface DrillDownEntry {
+  id: string;
+  posting_date: string;
+  account: string;
+  account_code: string;
+  account_name: string;
+  root_type: string;
+  debit: string;
+  credit: string;
+  transaction_currency: string | null;
+  transaction_amount: string | null;
+  exchange_rate: string | null;
+  party_type: string | null;
+  party: string | null;
+  remarks: string | null;
+  is_reversal: boolean;
+  voucher: DrillDownVoucher;
+}
+
+/** A page of ledger entries with whole-set totals. */
+export interface DrillDownResponse {
+  account: string;
+  account_code: string;
+  account_name: string;
+  root_type: string;
+  is_group: boolean;
+  from_date: string | null;
+  to_date: string | null;
+  total: number;
+  offset: number;
+  limit: number;
+  total_debit: string;
+  total_credit: string;
+  net: string;
+  statement_amount: string;
+  exclude_closing: boolean;
+  items: DrillDownEntry[];
+}
+
+/** Drill-down options: the account, the statement range and the page. */
+export interface DrillDownQuery {
+  account: string;
+  fromDate?: string | null;
+  toDate?: string | null;
+  limit?: number;
+  offset?: number;
+  excludeClosing?: boolean;
+}
+
+function putOptional(params: URLSearchParams, key: string, value: string | null | undefined): void {
+  const trimmed = value?.trim();
+  if (trimmed !== undefined && trimmed !== "") params.set(key, trimmed);
+}
+
+/** Query string for one statement; blank optional inputs are omitted. */
+export function statementSearch(options: StatementQuery = {}): string {
+  const params = new URLSearchParams();
+  putOptional(params, "fiscal_year", options.fiscalYear);
+  putOptional(params, "fiscal_period", options.fiscalPeriod);
+  putOptional(params, "from_date", options.fromDate);
+  putOptional(params, "to_date", options.toDate);
+  putOptional(params, "as_of", options.asOf);
+  putOptional(params, "compare", options.compare);
+  for (const period of options.periods ?? []) {
+    const trimmed = period.trim();
+    if (trimmed !== "") params.append("periods", trimmed);
+  }
+  return params.toString();
+}
+
+function statementPath(
+  kind: "trial_balance" | "profit_loss" | "balance_sheet",
+  query = "",
+): string {
+  return `/statements/${kind}${query ? `?${query}` : ""}`;
+}
+
+/** Trial balance with opening, movement and closing columns. */
+export async function fetchTrialBalanceStatement(
+  options: StatementQuery = {},
+): Promise<TrialBalanceStatementResponse> {
+  return request<TrialBalanceStatementResponse>(
+    statementPath("trial_balance", statementSearch(options)),
+  );
+}
+
+/** Profit and loss over the requested periods. */
+export async function fetchProfitLossStatement(
+  options: StatementQuery = {},
+): Promise<ProfitAndLossStatementResponse> {
+  return request<ProfitAndLossStatementResponse>(
+    statementPath("profit_loss", statementSearch(options)),
+  );
+}
+
+/** Balance sheet at the requested as-of dates. */
+export async function fetchBalanceSheetStatement(
+  options: StatementQuery = {},
+): Promise<BalanceSheetStatementResponse> {
+  return request<BalanceSheetStatementResponse>(
+    statementPath("balance_sheet", statementSearch(options)),
+  );
+}
+
+/** Paged ledger entries behind one statement line. */
+export async function fetchDrillDown(options: DrillDownQuery): Promise<DrillDownResponse> {
+  const params = new URLSearchParams({
+    account: options.account,
+    limit: String(options.limit ?? 50),
+    offset: String(options.offset ?? 0),
+  });
+  putOptional(params, "from_date", options.fromDate);
+  putOptional(params, "to_date", options.toDate);
+  if (options.excludeClosing === true) params.set("exclude_closing", "true");
+  return request<DrillDownResponse>(`/statements/drilldown?${params.toString()}`);
+}
+
+const CSV_FILENAMES = {
+  trial_balance: "trial-balance.csv",
+  profit_loss: "profit-and-loss.csv",
+  balance_sheet: "balance-sheet.csv",
+} as const;
+
+/** Download one statement as CSV (plain endpoint, bearer token included). */
+export async function downloadStatementCsv(
+  kind: "trial_balance" | "profit_loss" | "balance_sheet",
+  options: StatementQuery = {},
+): Promise<void> {
+  const query = statementSearch(options);
+  let res: Response;
+  try {
+    res = await fetch(`${BASE}/statements/${kind}/export${query ? `?${query}` : ""}`, {
+      headers: authHeaders(),
+    });
+  } catch (error) {
+    throw new ApiError(0, `Network error: ${String(error)}`);
+  }
+  if (res.status === 401) throw new ApiError(401, "Session expired — please sign in again");
+  if (!res.ok) throw new ApiError(res.status, `Request failed: ${res.status}`);
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = CSV_FILENAMES[kind];
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
+/** One fiscal year row from the generic resource list. */
+export interface FiscalYearOption {
+  id: string;
+  year_name: string;
+  start_date: string;
+  end_date: string;
+}
+
+/** One fiscal period row from the generic resource list. */
+export interface FiscalPeriodOption {
+  id: string;
+  fiscal_year: string;
+  period_name: string;
+  start_date: string;
+  end_date: string;
+}
+
+/** Fiscal years for the statement period picker. */
+export async function listFiscalYears(): Promise<FiscalYearOption[]> {
+  const page = await resourceRequest<{ items: FiscalYearOption[] }>(
+    "/api/v1/resource/accounting.FiscalYear?limit=100&order_by=start_date",
+  );
+  return page.items;
+}
+
+/** The periods of one fiscal year for the statement period picker. */
+export async function listFiscalPeriods(fiscalYear: string): Promise<FiscalPeriodOption[]> {
+  const filters = JSON.stringify({
+    field: "fiscal_year",
+    op: "=",
+    value: fiscalYear,
+  });
+  const query = new URLSearchParams({
+    limit: "100",
+    order_by: "start_date",
+    filters,
+  });
+  const page = await resourceRequest<{ items: FiscalPeriodOption[] }>(
+    `/api/v1/resource/accounting.FiscalPeriod?${query.toString()}`,
+  );
+  return page.items;
+}

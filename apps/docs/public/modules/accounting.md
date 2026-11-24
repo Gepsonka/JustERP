@@ -8,7 +8,7 @@ the chart of accounts, manual journal entries, the append-only general
 ledger behind them, and fiscal years with monthly open/close periods.
 When enabled, an **Accounting** section appears in the sidebar with
 Chart of Accounts, Journal Entries, General Ledger, Trial Balance,
-Fiscal Years and Periods.
+Profit and Loss, Balance Sheet, Fiscal Years and Periods.
 
 Record names are assigned automatically (`ACC-00001`, `JV-2026-00001`,
 `FY-00001`, and so on).
@@ -64,8 +64,63 @@ posted entries per account (optionally as of a date or for one fiscal
 year); its debit and credit columns always agree, because unbalanced
 vouchers cannot commit. Account balances shown elsewhere are a cache
 rebuilt from the ledger — never stored anywhere else, so they are
-always right. (Financial statements build on the trial balance in a
-later release.)
+always right.
+
+## Financial statements
+
+The **Trial Balance**, **Profit and Loss** and **Balance Sheet** pages
+read the posted ledger directly — never the balance cache — so a
+statement dated in the past reports the books as they stood then.
+Choose a period with the **Period selection** picker — explicit
+**From**/**To** dates, a fiscal year, a fiscal period, or a custom list
+of columns (or a single **As of** date on the balance sheet) — and
+optionally add a comparison column:
+**Previous period** (the previous calendar month for a whole-month
+period, otherwise the same-length range immediately before) or
+**Previous year**. Every account row expands and collapses through the
+account tree; groups subtotal their whole subtree at any depth, and an
+account that only moved in one of the compared periods still appears
+with a zero in the other column.
+
+- **Trial balance** shows, per account, the opening balance, the
+  period movement and the closing balance as debit/credit columns.
+  Opening and closing are the signed cumulative balance split into its
+  sides; the movement is the operating debit/credit sum inside the
+  period and excludes year-end closing journals, while the opening and
+  closing balances include them. The column totals always agree — an
+  unbalanced voucher cannot commit.
+- **Profit and loss** presents income as credit minus debit and
+  expense as debit minus credit, grouped by the account tree, with
+  income, expense and net profit (or loss) per period. A net loss is
+  negative.
+- **Balance sheet** presents assets as debit minus credit and
+  liabilities/equity as credit minus debit. It adds the current fiscal
+  year's unclosed result as **Current year earnings** and any earlier
+  unclosed years as **Retained earnings (unclosed)** inside equity, so
+  the sheet balances before a year close. After the close those lines
+  are zero and retained earnings carries the same amount: the totals do
+  not change. A **Balanced** badge confirms that assets equal
+  liabilities plus equity, and the check shows any difference by column.
+
+Click an account name (or press Enter on its row) to open the general
+ledger entries behind that line: the account itself, or its whole
+subtree for a group, over the same dates. The dialog pages through the
+entries and links each voucher back to its source document; its debit,
+credit and net totals cover the whole filtered set, not just the
+visible page. **Print** renders the statement without the controls,
+and **Export CSV** downloads the same columns and totals.
+
+Amounts are always in the ledger's base currency with the fixed ledger
+scale of two decimals. The currency symbol appears when Invoicing is
+enabled for the tenant (its Invoice Settings hold the base currency);
+without Invoicing the same two-place amounts are shown without a
+symbol. Foreign-currency postings (a JPY or KWD transaction, for
+example) are converted to their base legs when they post, and the
+statements sum those base legs exactly — no revaluation happens in a
+statement.
+
+Cash-flow statements, consolidation across companies and budgets are
+future work; they are not part of this release.
 
 Money is stored as exact decimals, never floats — `NaN` and infinities
 are refused at the door and by the database — and amounts travel

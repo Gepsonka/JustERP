@@ -38,6 +38,7 @@ class AccountingModule(Module):
         # and call the service (``ARCHITECTURE.md`` §9.12, §10.7).
         ctx.features.provide("accounting.posting")
         ctx.features.provide("accounting.trial_balance")
+        ctx.features.provide("accounting.statements")
         ctx.services.provide(POSTING_SERVICE, PostingService())
         ctx.hooks.register(
             JOURNAL_ENTRY, "before_submit", accounting_hooks.validate_journal_entry_before_submit

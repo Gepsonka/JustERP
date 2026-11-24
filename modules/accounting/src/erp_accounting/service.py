@@ -3,8 +3,9 @@
 ``accounting.posting`` is the posting facade over the general ledger:
 invoices and payments (issues #60/#61) post balanced vouchers through
 ``ctx.services.optional("accounting.posting")`` instead of touching the
-ledger tables themselves. Reads (trial balance, subtree balances) sit
-beside it so reports and the API share one implementation. Money stays
+ledger tables themselves. Reads (trial balance, subtree balances and the
+financial statements in :mod:`erp_accounting.statements`) sit beside it
+so reports and the API share one implementation. Money stays
 :class:`~decimal.Decimal`, never float; base legs carry the fixed
 ledger scale of 2, transaction amounts fit their currency's
 ``decimal_places`` from masterdata when enabled (2 otherwise), and
@@ -25,7 +26,7 @@ import asyncpg
 from erp_core import errors
 from erp_core.ledger import LedgerEntry, post_entries
 
-from erp_accounting import rules
+from erp_accounting import rules, statements
 from erp_accounting.posting import ACCOUNT, FISCAL_PERIOD, FISCAL_YEAR, GL_ENTRY
 
 __all__ = [
@@ -850,9 +851,10 @@ class PostingService:
     """Registry service behind ``accounting.posting`` (``ARCHITECTURE.md`` §10.7).
 
     Thin async facade over :func:`post_gl_voucher` (for invoices and
-    payments, issues #60/#61) plus the balance reads, so other modules
-    call one named service instead of querying ledger tables. All amounts
-    stay :class:`~decimal.Decimal`.
+    payments, issues #60/#61) plus the balance reads and financial
+    statements (issue #62), so other modules call one named service
+    instead of querying ledger tables. All amounts stay
+    :class:`~decimal.Decimal`.
     """
 
     async def post_voucher(
@@ -931,4 +933,58 @@ class PostingService:
         """Trial-balance rows, optionally as of a date or for one year."""
         return await trial_balance(
             connection, tenant_id=tenant_id, as_of=as_of, fiscal_year_id=fiscal_year_id
+        )
+
+    async def get_trial_balance_statement(
+        self,
+        connection: asyncpg.Connection,
+        *,
+        tenant_id: UUID,
+        periods: Sequence[statements.StatementPeriodLike],
+    ) -> statements.TrialBalanceReport:
+        """Trial balance with opening, movement and closing columns (#62)."""
+        return await statements.trial_balance(connection, tenant_id=tenant_id, periods=periods)
+
+    async def get_profit_and_loss(
+        self,
+        connection: asyncpg.Connection,
+        *,
+        tenant_id: UUID,
+        periods: Sequence[statements.StatementPeriodLike],
+    ) -> statements.ProfitAndLossReport:
+        """Income and expense over the given periods, grouped by the chart."""
+        return await statements.profit_and_loss(connection, tenant_id=tenant_id, periods=periods)
+
+    async def get_balance_sheet(
+        self,
+        connection: asyncpg.Connection,
+        *,
+        tenant_id: UUID,
+        periods: Sequence[statements.StatementPeriodLike],
+    ) -> statements.BalanceSheetReport:
+        """Assets, liabilities and equity at the given as-of dates."""
+        return await statements.balance_sheet(connection, tenant_id=tenant_id, periods=periods)
+
+    async def get_statement_drilldown(
+        self,
+        connection: asyncpg.Connection,
+        *,
+        tenant_id: UUID,
+        account: UUID,
+        from_date: date | None = None,
+        to_date: date | None = None,
+        limit: int = 50,
+        offset: int = 0,
+        exclude_closing: bool = False,
+    ) -> statements.DrillDownPage:
+        """Ledger entries behind one statement line, paged with totals."""
+        return await statements.drill_down(
+            connection,
+            tenant_id=tenant_id,
+            account_id=account,
+            from_date=from_date,
+            to_date=to_date,
+            limit=limit,
+            offset=offset,
+            exclude_closing=exclude_closing,
         )

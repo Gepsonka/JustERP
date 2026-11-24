@@ -56,12 +56,42 @@ exactly one journal.
 
 ## Roles
 
-| Role             | Chart & entries                                    | Periods & years       | Ledger & balances |
-| ---------------- | -------------------------------------------------- | --------------------- | ----------------- |
-| Tenant Admin     | Full control                                       | Create, close, reopen | Read only         |
-| Accounts Manager | Full control, including closing and reopening      | Create, close, reopen | Read only         |
-| Accounts User    | Read everything; create and submit journal entries | Read only             | Read only         |
+| Role             | Chart & entries                                    | Periods & years       | Ledger, balances & statements |
+| ---------------- | -------------------------------------------------- | --------------------- | ----------------------------- |
+| Tenant Admin     | Full control                                       | Create, close, reopen | Read only                     |
+| Accounts Manager | Full control, including closing and reopening      | Create, close, reopen | Read only                     |
+| Accounts User    | Read everything; create and submit journal entries | Read only             | Read only                     |
 
 Nobody can edit the general ledger or the balance cache — not even
 managers. Balances rebuild from the ledger by the nightly rebuild job;
 suspected drift is repaired by re-running it, never by edits.
+
+## Statements and who can see them
+
+The financial statements (Trial Balance, Profit and Loss, Balance
+Sheet) and their drill-down are reads of the general ledger, so every
+route requires the `accounting.GLEntry` **read** permission — the same
+grant that opens the General Ledger list. A role that may see account
+balances but not ledger entries gets no statements and no drill-down:
+the rows behind a statement line would otherwise leak ledger detail.
+All three built-in accounting roles have it; a custom role needs it
+explicitly. CSV downloads use the same permission and the same
+tenant-scoped queries as the pages.
+
+The module declares the `accounting.statements` feature, so another
+module can gate statement reads through `ctx.features.available(...)`
+and call the same service the pages use (`accounting.posting`); it
+degrades to skipping when the module is absent. Statements also declare
+`invoicing.invoices` as a soft `uses` feature: with Invoicing enabled
+the amounts carry the base-currency symbol from Invoice Settings,
+without it they show the same two-place ledger amounts without a symbol.
+There is no separate "statements administrator": whoever may read the
+ledger may read the statements, and tenant isolation is enforced by the
+same tenant-scoped ledger policies.
+
+Statements cover the whole posting history by date, not just closed
+periods. Draft journal entries never reach the ledger; cancelled
+documents append reversals, so they net out of every statement. The
+balance sheet's current-year-earnings line is computed from the
+unclosed income/expense balances, which is why closing a year does not
+change the sheet's totals.
