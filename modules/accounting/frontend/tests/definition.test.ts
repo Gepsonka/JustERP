@@ -13,11 +13,13 @@ function manifestPaths(): string[] {
 }
 
 describe("accounting frontend module", () => {
-  it("registers the chart and trial-balance pages under the accounting name", () => {
+  it("registers the chart and statement pages under the accounting name", () => {
     expect(definition.name).toBe("accounting");
     expect(definition.routes?.map((route) => route.path)).toEqual([
       "/app/accounting/chart",
       "/app/accounting/trial-balance",
+      "/app/accounting/profit-loss",
+      "/app/accounting/balance-sheet",
     ]);
     expect(definition.actions ?? []).toEqual([]);
     expect(definition.navigation ?? []).toEqual([]);

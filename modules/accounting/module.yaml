@@ -37,6 +37,14 @@ navigation:
     icon: Scale
     path: /app/accounting/trial-balance
     section: Accounting
+  - label: Profit and Loss
+    icon: TrendingUp
+    path: /app/accounting/profit-loss
+    section: Accounting
+  - label: Balance Sheet
+    icon: Landmark
+    path: /app/accounting/balance-sheet
+    section: Accounting
   - label: Fiscal Years
     icon: CalendarDays
     entity: accounting.FiscalYear
