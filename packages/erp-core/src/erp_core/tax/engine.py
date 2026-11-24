@@ -290,7 +290,10 @@ def _validate_breakdown(
                 f"Tax breakdown totals do not use {context.places} decimal place(s)",
                 field="totals",
             )
-        supplied[_key(total)] = total
+        key = _key(total)
+        if key in supplied:
+            raise TaxCalculationError("Tax breakdown repeats a tax total", field="totals")
+        supplied[key] = total
     if supplied != grouped:
         raise TaxCalculationError(
             "Tax breakdown totals do not match its line results", field="totals"

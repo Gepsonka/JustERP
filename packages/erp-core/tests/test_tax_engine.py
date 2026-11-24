@@ -250,6 +250,20 @@ async def test_provider_exception_becomes_a_clear_refusal() -> None:
             result,
             lines=(replace(result.lines[0], tax_amount=Decimal("9.999")),),
         ),
+        # Numerically equal but the wrong scale: money is asserted exactly.
+        lambda result: replace(
+            result,
+            lines=(replace(result.lines[0], tax_amount=Decimal("10.0")),),
+        ),
+        lambda result: replace(
+            result,
+            lines=(replace(result.lines[0], taxable_base=Decimal("100.0")),),
+        ),
+        lambda result: replace(result, tax_total=Decimal("10.0")),
+        lambda result: replace(
+            result,
+            totals=(replace(result.totals[0], tax_amount=Decimal("10.0")),),
+        ),
         lambda result: replace(
             result,
             lines=(replace(result.lines[0], account_role="sideways"),),
