@@ -138,7 +138,6 @@ export function BalanceSheetPage(): JSX.Element {
       from: null,
       to: data.columns[lastColumn]?.end_date ?? control.asOf,
       amount: row.amounts[lastColumn] ?? "0",
-      kind: "balance_sheet",
     });
   };
   return (

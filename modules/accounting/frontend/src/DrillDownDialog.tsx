@@ -26,10 +26,8 @@ export interface DrillDownTarget {
   /** Inclusive range of the statement column (null = open-ended). */
   from: string | null;
   to: string | null;
-  /** The statement line amount, shown for comparison with the entry net. */
+  /** The statement line amount, shown for comparison with the entry total. */
   amount: string;
-  /** Balance sheet lines drill into an as-of position, not a range. */
-  kind: "trial_balance" | "profit_loss" | "balance_sheet";
 }
 
 export interface DrillDownDialogProps {

@@ -102,7 +102,6 @@ export function TrialBalancePage(): JSX.Element {
       from: control.from,
       to: control.to,
       amount: row.closing_net[lastColumn] ?? "0",
-      kind: "trial_balance",
     });
   };
   const columns: StatementColumn<TrialBalanceStatementRow>[] = [];

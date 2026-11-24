@@ -738,7 +738,7 @@ async def _statement_currency(
     try:
         async with tx.connection.transaction():
             code = await getter(tx.connection, tenant_id=tenant_id)
-    except (asyncpg.UndefinedTableError, AttributeError):
+    except (asyncpg.UndefinedTableError, asyncpg.UndefinedColumnError, AttributeError):
         return None
     return str(code) if code else None
 

@@ -141,7 +141,6 @@ export function ProfitLossPage(): JSX.Element {
       from: control.from,
       to: control.to,
       amount: row.amounts[lastColumn] ?? "0",
-      kind: "profit_loss",
     });
   };
   return (
