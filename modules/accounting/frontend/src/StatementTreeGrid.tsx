@@ -17,6 +17,7 @@ import {
   TableHead,
   TableHeader,
   TableRow,
+  cn,
 } from "@justerp/ui";
 import { ArrowUpRight, ChevronDown, ChevronRight } from "lucide-react";
 
@@ -234,10 +235,10 @@ export function StatementTreeGrid<T>({
           ) : (
             <TableRow role="row">
               <TableHead role="columnheader" className="pe-4 font-medium">
-                Code
+                {t("accounting.statements.code")}
               </TableHead>
               <TableHead role="columnheader" className="pe-4 font-medium">
-                Account
+                {t("accounting.statements.account")}
               </TableHead>
               {columns.map((column) => (
                 <TableHead
@@ -270,7 +271,10 @@ export function StatementTreeGrid<T>({
                 }}
                 onFocus={() => setFocusedKey(row.key)}
                 onKeyDown={(event) => onKeyDown(event, index)}
-                className={`${rowClassName?.(row) ?? ""} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`}
+                className={cn(
+                  rowClassName?.(row),
+                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                )}
               >
                 <TableCell role="gridcell" className="pe-4 font-mono text-xs text-muted-foreground">
                   {row.code ?? ""}

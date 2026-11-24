@@ -139,5 +139,18 @@
   "accounting.statements.drilldown_page": "Showing {from}-{to} of {total}",
   "accounting.statements.previous": "Previous",
   "accounting.statements.next": "Next",
-  "accounting.statements.drilldown_entries_total": "Entries total: {amount}"
+  "accounting.statements.drilldown_entries_total": "Entries total: {amount}",
+  "accounting.statements.selection": "Period selection",
+  "accounting.statements.selection_dates": "Dates",
+  "accounting.statements.selection_fiscal_year": "Fiscal year",
+  "accounting.statements.selection_fiscal_period": "Fiscal period",
+  "accounting.statements.selection_custom": "Custom columns",
+  "accounting.statements.fiscal_year": "Fiscal year",
+  "accounting.statements.fiscal_period": "Fiscal period",
+  "accounting.statements.custom_periods": "Custom columns",
+  "accounting.statements.custom_periods_placeholder": "2026-01-01:2026-01-31, 2026-02-01:2026-02-28",
+  "accounting.statements.forbidden": "You do not have permission to view financial statements.",
+  "accounting.statements.trial_balance_closing_note": "Movement excludes year-end closing journals; opening and closing balances include them.",
+  "accounting.statements.current_earnings": "Current year earnings",
+  "accounting.statements.prior_unclosed_earnings": "Retained earnings (unclosed)"
 }

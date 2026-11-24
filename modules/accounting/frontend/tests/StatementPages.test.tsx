@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { JSX, ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -78,6 +78,7 @@ function tbRow(overrides: Partial<TrialBalanceStatementRow>): TrialBalanceStatem
     opening_credit: ["0.00", "0.00"],
     period_debit: ["100.00", "50.00"],
     period_credit: ["0.00", "0.00"],
+    period_net: ["100.00", "50.00"],
     closing_debit: ["100.00", "150.00"],
     closing_credit: ["0.00", "0.00"],
     closing_net: ["100.00", "150.00"],
@@ -124,6 +125,33 @@ const COLUMNS = [
   { label: "2026-02-01 - 2026-02-28", start_date: "2026-02-01", end_date: "2026-02-28" },
 ];
 
+const PERIOD = COLUMNS[0] as (typeof COLUMNS)[number];
+
+const FISCAL_YEARS = [
+  {
+    id: "fy26",
+    year_name: "FY26",
+    start_date: "2026-01-01",
+    end_date: "2026-12-31",
+  },
+  {
+    id: "fy25",
+    year_name: "FY25",
+    start_date: "2025-01-01",
+    end_date: "2025-12-31",
+  },
+];
+
+const FISCAL_PERIODS = [
+  {
+    id: "period-jan",
+    fiscal_year: "fy26",
+    period_name: "2026-01",
+    start_date: "2026-01-01",
+    end_date: "2026-01-31",
+  },
+];
+
 const TB = {
   kind: "trial_balance",
   currency: "USD",
@@ -155,6 +183,7 @@ const TB = {
       opening_credit: ["0.00", "100.00"],
       period_debit: ["0.00", "0.00"],
       period_credit: ["100.00", "50.00"],
+      period_net: ["-100.00", "-50.00"],
       closing_debit: ["0.00", "0.00"],
       closing_credit: ["100.00", "150.00"],
       closing_net: ["-100.00", "-150.00"],
@@ -184,6 +213,7 @@ const DRILL = {
   total_credit: "0.00",
   net: "100.00",
   statement_amount: "100.00",
+  exclude_closing: false,
   items: [
     {
       id: "entry-1",
@@ -395,6 +425,7 @@ describe("BalanceSheetPage", () => {
     total_liabilities: ["0.00", "0.00"],
     total_equity: ["100.00", "120.00"],
     current_earnings: ["0.00", "20.00"],
+    prior_unclosed_earnings: ["0.00", "0.00"],
     difference: ["0.00", "0.00"],
     balanced: true,
   };
@@ -414,7 +445,7 @@ describe("BalanceSheetPage", () => {
     expect(
       screen.getByRole("treegrid", { name: "accounting.statements.liabilities" }),
     ).toBeVisible();
-    expect(screen.getByText("Current year earnings")).toBeVisible();
+    expect(screen.getByText("accounting.statements.current_earnings")).toBeVisible();
     expect(screen.getByText("accounting.statements.balanced")).toBeVisible();
     expect(
       screen.getAllByRole("columnheader", { name: "accounting.statements.change_percent" }).length,
@@ -537,5 +568,274 @@ describe("StatementTreeGrid accessibility", () => {
     );
     expect(screen.getByRole("status")).toHaveTextContent("Empty");
     expect(screen.getByRole("treegrid", { name: "Statement" })).toBeVisible();
+  });
+});
+
+describe("statement controls", () => {
+  function statementUrls(mock: ReturnType<typeof vi.fn>): string[] {
+    return mock.mock.calls
+      .map(([url]) => String(url))
+      .filter((url) => url.includes("/api/v1/accounting/statements/"));
+  }
+
+  it("builds requests from dates, comparison, fiscal year/period and custom columns", async () => {
+    const user = userEvent.setup();
+    const fetchMock = stubFetch((url) => {
+      if (url.includes("/resource/accounting.FiscalYear")) return { body: { items: FISCAL_YEARS } };
+      if (url.includes("/resource/accounting.FiscalPeriod")) {
+        return { body: { items: FISCAL_PERIODS } };
+      }
+      return { body: TB };
+    });
+    render(shell(<TrialBalancePage />));
+    await screen.findByRole("treegrid", { name: "accounting.statements.trial_balance_title" });
+
+    fireEvent.change(screen.getByLabelText("accounting.statements.from"), {
+      target: { value: "2026-02-01" },
+    });
+    await waitFor(() => expect(statementUrls(fetchMock).at(-1)).toContain("from_date=2026-02-01"));
+
+    await user.click(screen.getByRole("combobox", { name: "accounting.statements.compare" }));
+    await user.click(
+      await screen.findByRole("option", { name: "accounting.statements.compare_previous_year" }),
+    );
+    await waitFor(() => expect(statementUrls(fetchMock).at(-1)).toContain("compare=previous_year"));
+
+    await user.click(screen.getByRole("combobox", { name: "accounting.statements.selection" }));
+    await user.click(
+      await screen.findByRole("option", { name: "accounting.statements.selection_fiscal_year" }),
+    );
+    await waitFor(() => expect(statementUrls(fetchMock).at(-1)).toContain("fiscal_year=fy26"));
+    expect(statementUrls(fetchMock).at(-1)).not.toContain("from_date");
+
+    await user.click(screen.getByRole("combobox", { name: "accounting.statements.selection" }));
+    await user.click(
+      await screen.findByRole("option", { name: "accounting.statements.selection_fiscal_period" }),
+    );
+    await waitFor(() =>
+      expect(statementUrls(fetchMock).at(-1)).toContain("fiscal_period=period-jan"),
+    );
+
+    await user.click(screen.getByRole("combobox", { name: "accounting.statements.selection" }));
+    await user.click(
+      await screen.findByRole("option", { name: "accounting.statements.selection_custom" }),
+    );
+    const custom = await screen.findByLabelText("accounting.statements.custom_periods");
+    await user.type(custom, "2026-01-01:2026-01-31, 2026-02-01:2026-02-28");
+    await waitFor(() =>
+      expect(statementUrls(fetchMock).at(-1)).toContain(
+        "periods=2026-01-01%3A2026-01-31&periods=2026-02-01%3A2026-02-28",
+      ),
+    );
+    expect(screen.queryByRole("combobox", { name: "accounting.statements.compare" })).toBeNull();
+  });
+
+  it("shows a specific permission message on 403 and keeps the controls", async () => {
+    stubFetch(() => ({ status: 403, ok: false, body: { title: "forbidden" } }));
+    render(shell(<TrialBalancePage />));
+    expect(await screen.findByRole("alert")).toHaveTextContent("accounting.statements.forbidden");
+    expect(screen.getByLabelText("accounting.statements.from")).toBeVisible();
+  });
+
+  it("formats amounts without a currency symbol when the tenant has no invoicing", async () => {
+    const data = {
+      kind: "profit_loss",
+      currency: null,
+      columns: [PERIOD],
+      rows: [
+        {
+          account: "sales",
+          account_code: "4100",
+          account_name: "Sales",
+          root_type: "Income",
+          account_type: "none",
+          parent_account: null,
+          is_group: false,
+          depth: 0,
+          amounts: ["70.00"],
+          changes: [null],
+        },
+      ],
+      income_total: ["70.00"],
+      expense_total: ["0.00"],
+      net_profit: ["70.00"],
+      net_profit_changes: [null],
+    };
+    stubFetch(() => ({ body: data }));
+    render(shell(<ProfitLossPage />));
+    await screen.findByRole("treegrid", { name: "accounting.statements.income" });
+    expect(screen.getAllByText("70.00").length).toBeGreaterThan(0);
+    expect(screen.queryByText("$70.00")).toBeNull();
+    expect(
+      screen.getAllByRole("columnheader", { name: "accounting.statements.code" }).length,
+    ).toBeGreaterThan(0);
+    expect(
+      screen.getAllByRole("columnheader", { name: "accounting.statements.account" }).length,
+    ).toBeGreaterThan(0);
+  });
+
+  it("labels both unclosed-earnings lines through the catalog", async () => {
+    const data = {
+      kind: "balance_sheet",
+      currency: "USD",
+      columns: [{ label: "As of 2026-06-30", start_date: null, end_date: "2026-06-30" }],
+      rows: [
+        {
+          account: null,
+          account_code: null,
+          account_name: "Current year earnings",
+          root_type: "Equity",
+          account_type: "none",
+          parent_account: null,
+          is_group: false,
+          depth: 0,
+          amounts: ["100.00"],
+          changes: [null],
+          synthetic: "current_earnings",
+        },
+        {
+          account: null,
+          account_code: null,
+          account_name: "Retained earnings (unclosed)",
+          root_type: "Equity",
+          account_type: "none",
+          parent_account: null,
+          is_group: false,
+          depth: 0,
+          amounts: ["200.00"],
+          changes: [null],
+          synthetic: "prior_unclosed_earnings",
+        },
+      ],
+      total_assets: ["300.00"],
+      total_liabilities: ["0.00"],
+      total_equity: ["300.00"],
+      current_earnings: ["100.00"],
+      prior_unclosed_earnings: ["200.00"],
+      difference: ["0.00"],
+      balanced: true,
+    };
+    stubFetch(() => ({ body: data }));
+    render(shell(<BalanceSheetPage />));
+    expect(await screen.findByText("accounting.statements.current_earnings")).toBeVisible();
+    expect(screen.getByText("accounting.statements.prior_unclosed_earnings")).toBeVisible();
+    expect(
+      screen.getAllByRole("columnheader", { name: "accounting.statements.code" }).length,
+    ).toBeGreaterThan(0);
+  });
+
+  it("pages the drill-down dialog and excludes closing entries", async () => {
+    const user = userEvent.setup();
+    const paged = { ...DRILL, total: 60, exclude_closing: true };
+    const fetchMock = stubFetch((url) =>
+      url.includes("/drilldown") ? { body: paged } : { body: TB },
+    );
+    render(shell(<TrialBalancePage />));
+    await screen.findByRole("treegrid", { name: "accounting.statements.trial_balance_title" });
+    await user.click(
+      screen.getByRole("button", { name: /accounting\.statements\.open_entries .*Cash/ }),
+    );
+    await screen.findByRole("dialog");
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    const drillUrls = (): string[] =>
+      fetchMock.mock.calls
+        .map(([url]) => String(url))
+        .filter((url) => url.includes("/statements/drilldown"));
+    expect(drillUrls().at(-1)).toContain("offset=0");
+    expect(drillUrls().at(-1)).toContain("exclude_closing=true");
+    await user.click(screen.getByRole("button", { name: "accounting.statements.next" }));
+    await waitFor(() => expect(drillUrls().at(-1)).toContain("offset=25"));
+    await user.click(screen.getByRole("button", { name: "accounting.statements.previous" }));
+    await waitFor(() => expect(drillUrls().at(-1)).toContain("offset=0"));
+  });
+});
+
+describe("StatementTreeGrid keyboard details", () => {
+  const keyboardRows = [
+    {
+      key: "assets",
+      parent: null,
+      depth: 0,
+      isGroup: true,
+      code: "1000",
+      label: "Assets",
+      accountId: "assets",
+      data: "assets",
+    },
+    {
+      key: "cash",
+      parent: "assets",
+      depth: 1,
+      isGroup: false,
+      code: "1100",
+      label: "Cash",
+      accountId: "cash",
+      data: "cash",
+    },
+    {
+      key: "bank",
+      parent: "assets",
+      depth: 1,
+      isGroup: false,
+      code: "1110",
+      label: "Bank",
+      accountId: "bank",
+      data: "bank",
+    },
+    {
+      key: "costs",
+      parent: null,
+      depth: 0,
+      isGroup: true,
+      code: "6000",
+      label: "Costs",
+      accountId: null,
+      data: "costs",
+    },
+  ];
+  const keyboardColumns = [{ key: "amount", label: "Amount", render: () => "$1.00" }];
+
+  it("handles Space, Home/End, ArrowRight on a leaf and Enter on an account-less group", async () => {
+    const user = userEvent.setup();
+    const onDrillDown = vi.fn();
+    render(
+      shell(
+        <StatementTreeGrid
+          ariaLabel="Keyboard statement"
+          rows={keyboardRows}
+          columns={keyboardColumns}
+          emptyLabel="Empty"
+          onDrillDown={onDrillDown}
+        />,
+      ),
+    );
+    const assets = screen.getByRole("row", { name: /Assets/ });
+    const costs = screen.getByRole("row", { name: /Costs/ });
+
+    assets.focus();
+    await user.keyboard(" ");
+    await waitFor(() => expect(screen.queryByRole("row", { name: /Cash/ })).toBeNull());
+    expect(assets).toHaveAttribute("aria-expanded", "false");
+    await user.keyboard(" ");
+    expect(await screen.findByRole("row", { name: /Cash/ })).toBeVisible();
+
+    assets.focus();
+    await user.keyboard("{End}");
+    expect(costs).toHaveFocus();
+    await user.keyboard("{Home}");
+    expect(assets).toHaveFocus();
+
+    const cashRow = screen.getByRole("row", { name: /Cash/ });
+    cashRow.focus();
+    await waitFor(() => expect(cashRow).toHaveAttribute("tabindex", "0"));
+    expect(assets).toHaveAttribute("tabindex", "-1");
+    await user.keyboard("{ArrowRight}");
+    const bankRow = screen.getByRole("row", { name: /Bank/ });
+    expect(bankRow).toHaveFocus();
+
+    costs.focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(costs).toHaveAttribute("aria-expanded", "false"));
+    expect(onDrillDown).not.toHaveBeenCalled();
   });
 });

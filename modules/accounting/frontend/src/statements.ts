@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { formatCurrencyDecimal, formatDecimalString } from "@justerp/engine";
 import {
@@ -5,7 +6,11 @@ import {
   fetchDrillDown,
   fetchProfitLossStatement,
   fetchTrialBalanceStatement,
+  listFiscalPeriods,
+  listFiscalYears,
   type DrillDownQuery,
+  type FiscalPeriodOption,
+  type FiscalYearOption,
   type StatementQuery,
 } from "./accountingApi.js";
 
@@ -17,6 +22,8 @@ export const statementKeys = {
     [...statementKeys.all, "profit", normalise(options)] as const,
   balance: (options: StatementQuery) =>
     [...statementKeys.all, "balance", normalise(options)] as const,
+  fiscalYears: ["accounting", "statements", "fiscal-years"] as const,
+  fiscalPeriods: (year: string) => ["accounting", "statements", "fiscal-periods", year] as const,
   drill: (query: DrillDownQuery) =>
     [
       ...statementKeys.all,
@@ -26,6 +33,7 @@ export const statementKeys = {
       query.toDate ?? "",
       String(query.limit ?? 50),
       String(query.offset ?? 0),
+      query.excludeClosing === true ? "exclude-closing" : "all-entries",
     ] as const,
 };
 
@@ -113,4 +121,92 @@ export function formatStatementPercent(value: string, locale: string): string {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}%`;
+}
+
+/** How the statement page selected its periods. */
+export type StatementSelectionMode = "dates" | "fiscal_year" | "fiscal_period" | "custom";
+
+/** One statement page's full period selection state. */
+export interface StatementControlValue {
+  from: string;
+  to: string;
+  asOf: string;
+  compare: "" | "previous_period" | "previous_year";
+  selection: StatementSelectionMode;
+  fiscalYear: string;
+  fiscalPeriod: string;
+  customPeriods: string;
+}
+
+/** Split a custom period list (comma, semicolon or newline separated). */
+export function splitPeriods(text: string): string[] {
+  return text
+    .split(/[,\n;]+/)
+    .map((value) => value.trim())
+    .filter((value) => value !== "");
+}
+
+/** Build the API query from the page controls (blank values stay omitted). */
+export function queryFromControl(
+  control: StatementControlValue,
+  mode: "range" | "as_of",
+): StatementQuery {
+  if (control.selection === "fiscal_year") {
+    return { fiscalYear: control.fiscalYear, compare: control.compare };
+  }
+  if (control.selection === "fiscal_period") {
+    return { fiscalPeriod: control.fiscalPeriod, compare: control.compare };
+  }
+  if (control.selection === "custom") {
+    return { periods: splitPeriods(control.customPeriods) };
+  }
+  if (mode === "as_of") {
+    return { asOf: control.asOf, compare: control.compare };
+  }
+  return { fromDate: control.from, toDate: control.to, compare: control.compare };
+}
+
+/** Fiscal years for the picker, fetched only while one is needed. */
+export function useFiscalYears(enabled: boolean) {
+  return useQuery({
+    queryKey: statementKeys.fiscalYears,
+    queryFn: listFiscalYears,
+    enabled,
+  });
+}
+
+/** The chosen year's periods for the picker. */
+export function useFiscalPeriods(fiscalYear: string, enabled: boolean) {
+  return useQuery({
+    queryKey: statementKeys.fiscalPeriods(fiscalYear),
+    queryFn: () => listFiscalPeriods(fiscalYear),
+    enabled: enabled && fiscalYear !== "",
+  });
+}
+
+/** Fill the picker defaults once the year/period lists arrive. */
+export function useStatementDefaults(
+  control: StatementControlValue,
+  onChange: (next: StatementControlValue) => void,
+  fiscalYears: FiscalYearOption[],
+  fiscalPeriods: FiscalPeriodOption[],
+): void {
+  useEffect(() => {
+    if (
+      (control.selection === "fiscal_year" || control.selection === "fiscal_period") &&
+      control.fiscalYear === "" &&
+      fiscalYears.length > 0
+    ) {
+      onChange({ ...control, fiscalYear: fiscalYears[0]?.id ?? "" });
+      return;
+    }
+    if (
+      control.selection === "fiscal_period" &&
+      control.fiscalYear !== "" &&
+      control.fiscalPeriod === "" &&
+      fiscalPeriods.length > 0
+    ) {
+      onChange({ ...control, fiscalPeriod: fiscalPeriods[0]?.id ?? "" });
+    }
+  }, [control, onChange, fiscalYears, fiscalPeriods]);
 }

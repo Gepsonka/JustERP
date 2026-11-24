@@ -1,14 +1,10 @@
 import { useState, type JSX } from "react";
-import { useI18n } from "@justerp/engine";
+import { ApiError, useI18n } from "@justerp/engine";
 import { Button } from "@justerp/ui";
 import { Download, Printer, Scale } from "lucide-react";
-import {
-  downloadStatementCsv,
-  type StatementQuery,
-  type TrialBalanceStatementRow,
-} from "./accountingApi.js";
+import { downloadStatementCsv, type TrialBalanceStatementRow } from "./accountingApi.js";
 import { DrillDownDialog, type DrillDownTarget } from "./DrillDownDialog.js";
-import { StatementPeriodControls, type StatementControlValue } from "./StatementPeriodControls.js";
+import { StatementPeriodControls } from "./StatementPeriodControls.js";
 import {
   StatementTreeGrid,
   type StatementColumn,
@@ -19,12 +15,19 @@ import {
   formatStatementPercent,
   isoStartOfYear,
   isoToday,
+  queryFromControl,
+  useFiscalPeriods,
+  useFiscalYears,
+  useStatementDefaults,
   useTrialBalanceStatement,
+  type StatementControlValue,
 } from "./statements.js";
 
 /**
  * Trial balance (issue #62): opening, period movement and closing balances
  * per account, one column group per period, with comparison and drill-down.
+ * Movement excludes year-end closing journals; opening and closing balances
+ * include them.
  */
 export function TrialBalancePage(): JSX.Element {
   const { t, language } = useI18n();
@@ -33,14 +36,18 @@ export function TrialBalancePage(): JSX.Element {
     to: isoToday(),
     asOf: "",
     compare: "",
+    selection: "dates",
+    fiscalYear: "",
+    fiscalPeriod: "",
+    customPeriods: "",
   });
   const [drill, setDrill] = useState<DrillDownTarget | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
-  const query: StatementQuery = {
-    fromDate: control.from,
-    toDate: control.to,
-    compare: control.compare,
-  };
+  const picker = control.selection === "fiscal_year" || control.selection === "fiscal_period";
+  const years = useFiscalYears(picker);
+  const periods = useFiscalPeriods(control.fiscalYear, control.selection === "fiscal_period");
+  useStatementDefaults(control, setControl, years.data ?? [], periods.data ?? []);
+  const query = queryFromControl(control, "range");
   const trial = useTrialBalanceStatement(query);
   const title = t("accounting.statements.trial_balance_title");
   const exportCsv = (): void => {
@@ -58,7 +65,13 @@ export function TrialBalancePage(): JSX.Element {
       <p className="mb-4 text-sm text-muted-foreground print:mb-2">
         {t("accounting.statements.base_currency_note")}
       </p>
-      <StatementPeriodControls mode="range" value={control} onChange={setControl}>
+      <StatementPeriodControls
+        mode="range"
+        value={control}
+        onChange={setControl}
+        fiscalYears={years.data ?? []}
+        fiscalPeriods={periods.data ?? []}
+      >
         <Button type="button" variant="outline" size="sm" onClick={() => window.print()}>
           <Printer aria-hidden className="size-4" />
           {t("accounting.statements.print")}
@@ -80,10 +93,13 @@ export function TrialBalancePage(): JSX.Element {
     );
   }
   if (trial.isError || trial.data === undefined) {
+    const forbidden = trial.error instanceof ApiError && trial.error.status === 403;
     return (
       <section aria-label={title}>
         {header}
-        <p role="alert">{t("accounting.statements.load_error")}</p>
+        <p role="alert">
+          {forbidden ? t("accounting.statements.forbidden") : t("accounting.statements.load_error")}
+        </p>
       </section>
     );
   }
@@ -91,17 +107,15 @@ export function TrialBalancePage(): JSX.Element {
   const lastColumn = data.columns.length - 1;
   const money = (value: string | undefined): string =>
     formatStatementMoney(value ?? "0", data.currency, language);
-  const drillFor = (
-    row: TrialBalanceStatementRow,
-    accountName: string,
-    accountId: string,
-  ): void => {
+  const drillFor = (row: TrialBalanceStatementRow, accountName: string): void => {
+    const column = data.columns[lastColumn];
     setDrill({
-      accountId,
+      accountId: row.account,
       accountName,
-      from: control.from,
-      to: control.to,
-      amount: row.closing_net[lastColumn] ?? "0",
+      from: column?.start_date ?? null,
+      to: column?.end_date ?? null,
+      amount: row.period_net[lastColumn] ?? "0",
+      excludeClosing: true,
     });
   };
   const columns: StatementColumn<TrialBalanceStatementRow>[] = [];
@@ -179,6 +193,9 @@ export function TrialBalancePage(): JSX.Element {
           ? t("accounting.statements.trial_balance_balanced")
           : t("accounting.statements.trial_balance_unbalanced")}
       </p>
+      <p className="mb-2 text-xs text-muted-foreground print:mb-1">
+        {t("accounting.statements.trial_balance_closing_note")}
+      </p>
       <StatementTreeGrid
         ariaLabel={title}
         rows={rows}
@@ -186,9 +203,7 @@ export function TrialBalancePage(): JSX.Element {
         emptyLabel={t("accounting.statements.empty")}
         footerRows={footerRows}
         onDrillDown={(row) => {
-          if (row.accountId !== null) {
-            drillFor(row.data, row.label, row.accountId);
-          }
+          if (row.accountId !== null) drillFor(row.data, row.label);
         }}
       />
       <DrillDownDialog

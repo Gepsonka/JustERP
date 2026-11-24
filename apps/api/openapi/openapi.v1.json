@@ -349,7 +349,7 @@
             "title": "Currency"
           },
           "current_earnings": {
-            "description": "Unclosed P&L per column",
+            "description": "Current fiscal year unclosed P&L per column",
             "items": {
               "type": "string"
             },
@@ -370,6 +370,14 @@
             "title": "Kind",
             "type": "string"
           },
+          "prior_unclosed_earnings": {
+            "description": "Unclosed P&L from earlier fiscal years per column",
+            "items": {
+              "type": "string"
+            },
+            "title": "Prior Unclosed Earnings",
+            "type": "array"
+          },
           "rows": {
             "description": "Account rows in tree order",
             "items": {
@@ -387,7 +395,7 @@
             "type": "array"
           },
           "total_equity": {
-            "description": "Equity totals including current earnings",
+            "description": "Equity totals including current and prior unclosed earnings",
             "items": {
               "type": "string"
             },
@@ -410,6 +418,7 @@
           "total_liabilities",
           "total_equity",
           "current_earnings",
+          "prior_unclosed_earnings",
           "difference",
           "balanced"
         ],
@@ -1410,6 +1419,11 @@
             "title": "Account Name",
             "type": "string"
           },
+          "exclude_closing": {
+            "description": "Whether year-end closing journals were excluded",
+            "title": "Exclude Closing",
+            "type": "boolean"
+          },
           "from_date": {
             "anyOf": [
               {
@@ -1501,6 +1515,7 @@
           "total_credit",
           "net",
           "statement_amount",
+          "exclude_closing",
           "items"
         ],
         "title": "DrillDownResponse",
@@ -5832,6 +5847,14 @@
             "title": "Period Debit",
             "type": "array"
           },
+          "period_net": {
+            "description": "Operating movement debit minus credit per column",
+            "items": {
+              "type": "string"
+            },
+            "title": "Period Net",
+            "type": "array"
+          },
           "root_type": {
             "description": "Asset, Liability, Equity, Income or Expense",
             "title": "Root Type",
@@ -5850,6 +5873,7 @@
           "opening_credit",
           "period_debit",
           "period_credit",
+          "period_net",
           "closing_debit",
           "closing_credit",
           "closing_net",
@@ -8717,6 +8741,18 @@
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Drop year-end closing journals (P&L and TB movement)",
+            "in": "query",
+            "name": "exclude_closing",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Drop year-end closing journals (P&L and TB movement)",
+              "title": "Exclude Closing",
+              "type": "boolean"
             }
           }
         ],

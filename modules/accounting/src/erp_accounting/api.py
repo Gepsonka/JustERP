@@ -23,9 +23,10 @@ from __future__ import annotations
 import csv
 import io
 import itertools
+import re
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Annotated
+from typing import Annotated, Protocol, cast
 from uuid import UUID
 
 import asyncpg
@@ -34,6 +35,7 @@ from erp_api.resource.compiled import EngineHandle
 from erp_api.resource.read import read_document
 from erp_core import errors as core_errors
 from erp_core.deps import CurrentContext, TransactionContext
+from erp_core.modules.features import FeaturesView
 from erp_core.permissions import require_permission
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field
@@ -530,6 +532,7 @@ class TrialBalanceStatementRow(BaseModel):
     opening_credit: list[str] = Field(description="Opening credit per column")
     period_debit: list[str] = Field(description="Period movement debit per column")
     period_credit: list[str] = Field(description="Period movement credit per column")
+    period_net: list[str] = Field(description="Operating movement debit minus credit per column")
     closing_debit: list[str] = Field(description="Closing debit per column")
     closing_credit: list[str] = Field(description="Closing credit per column")
     closing_net: list[str] = Field(description="Closing debit minus credit per column")
@@ -624,8 +627,13 @@ class BalanceSheetStatementResponse(BaseModel):
     rows: list[BalanceSheetRow] = Field(description="Account rows in tree order")
     total_assets: list[str] = Field(description="Asset totals per column")
     total_liabilities: list[str] = Field(description="Liability totals per column")
-    total_equity: list[str] = Field(description="Equity totals including current earnings")
-    current_earnings: list[str] = Field(description="Unclosed P&L per column")
+    total_equity: list[str] = Field(
+        description="Equity totals including current and prior unclosed earnings"
+    )
+    current_earnings: list[str] = Field(description="Current fiscal year unclosed P&L per column")
+    prior_unclosed_earnings: list[str] = Field(
+        description="Unclosed P&L from earlier fiscal years per column"
+    )
     difference: list[str] = Field(description="Assets minus liabilities and equity per column")
     balanced: bool = Field(description="Whether every column satisfies the accounting equation")
 
@@ -684,6 +692,7 @@ class DrillDownResponse(BaseModel):
     statement_amount: str = Field(
         description="The total in the account's normal statement direction"
     )
+    exclude_closing: bool = Field(description="Whether year-end closing journals were excluded")
     items: list[DrillDownEntry] = Field(description="This page of ledger entries")
 
 
@@ -717,37 +726,76 @@ def _change_entries(values: tuple[Decimal, ...]) -> list[StatementChangeResponse
     return changes
 
 
+class _BaseCurrencyProvider(Protocol):
+    """The optional invoicing service surface this module calls."""
+
+    async def base_currency(self, connection: asyncpg.Connection, *, tenant_id: UUID) -> str: ...
+
+
 async def _statement_currency(
-    registries: EngineRegistries, tx: TransactionContext, tenant_id: UUID
+    tx: TransactionContext, registries: EngineRegistries, tenant_id: UUID
 ) -> str | None:
-    """The tenant's base currency through the optional invoicing service.
+    """The tenant's base currency, only while invoicing is enabled.
 
     Invoicing owns Invoice Settings, the only place the base currency is
-    configured. Resolving its registry service keeps accounting free of
-    an import; without invoicing (or before its table exists) statements
-    simply report no currency code and the UI formats the two-place
-    ledger amounts without a symbol. A savepoint keeps a missing table
-    during a rolling upgrade from aborting the request transaction.
+    configured; the feature dependency is declared in ``module.yaml``.
+    A tenant without invoicing gets no currency code (the UI then shows
+    the ledger's fixed two-place amounts without a symbol) — the
+    process-wide service alone must never label another tenant's books.
+    A savepoint keeps a missing table during a rolling upgrade from
+    aborting the request transaction.
     """
+    enabled_rows = await tx.connection.fetch(
+        "SELECT module FROM meta.tenant_module WHERE tenant_id = $1 AND state = 'enabled'",
+        tenant_id,
+    )
+    enabled = {str(row["module"]) for row in enabled_rows}
+    view = FeaturesView(
+        tenant_id=str(tenant_id),
+        registry=registries.features,
+        manifests=registries.manifests,
+        enabled=enabled,
+    )
+    if not await view.available("invoicing.invoices"):
+        return None
     provided = registries.services.optional("invoicing.invoices")
     if provided is None:
         return None
-    getter = getattr(provided, "base_currency", None)
-    if getter is None:
-        return None
+    service = cast(_BaseCurrencyProvider, provided)
     try:
         async with tx.connection.transaction():
-            code = await getter(tx.connection, tenant_id=tenant_id)
-    except (asyncpg.UndefinedTableError, asyncpg.UndefinedColumnError, AttributeError):
+            code = await service.base_currency(tx.connection, tenant_id=tenant_id)
+    except (asyncpg.UndefinedTableError, asyncpg.UndefinedColumnError):
         return None
     return str(code) if code else None
 
 
+#: Spreadsheet formula starters an exported text cell must never lead with.
+_FORMULA_PREFIXES = ("=", "+", "-", "@")
+_NUMERIC_CELL = re.compile(r"^-?\d+(?:\.\d+)?$")
+
+
+def _csv_safe(value: str) -> str:
+    """Neutralize spreadsheet formula injection without mangling numbers.
+
+    Account names are user data; a name starting with ``=`` (or the other
+    OWASP starters) would execute in a spreadsheet. Negative money cells
+    stay numeric. ``csv.writer`` handles quotes, commas and newlines.
+    """
+    if value and value[0] in _FORMULA_PREFIXES and _NUMERIC_CELL.match(value) is None:
+        return f"'{value}"
+    return value
+
+
 def _csv_response(rows: list[list[str]], filename: str) -> Response:
-    """A plain CSV download (the existing export mechanism runs as jobs)."""
+    """A plain CSV download (the existing export mechanism runs as jobs).
+
+    Headers are fixed English field labels, like the OpenAPI property
+    names; the data cells are formula-neutralized.
+    """
     buffer = io.StringIO()
     writer = csv.writer(buffer)
-    writer.writerows(rows)
+    writer.writerows([[_csv_safe(str(cell)) for cell in row] for row in rows])
     return Response(
         content=buffer.getvalue(),
         media_type="text/csv; charset=utf-8",
@@ -798,7 +846,7 @@ async def statement_trial_balance(
         tx.connection, tenant_id=tenant_id, periods=columns
     )
     return TrialBalanceStatementResponse(
-        currency=await _statement_currency(registries, tx, tenant_id),
+        currency=await _statement_currency(tx, registries, tenant_id),
         columns=_periods_response(report.periods),
         rows=[
             TrialBalanceStatementRow(
@@ -814,6 +862,10 @@ async def statement_trial_balance(
                 opening_credit=[_fmt(value) for value in row.opening_credit],
                 period_debit=[_fmt(value) for value in row.period_debit],
                 period_credit=[_fmt(value) for value in row.period_credit],
+                period_net=[
+                    _fmt(debit - credit)
+                    for debit, credit in zip(row.period_debit, row.period_credit, strict=True)
+                ],
                 closing_debit=[_fmt(value) for value in row.closing_debit],
                 closing_credit=[_fmt(value) for value in row.closing_credit],
                 closing_net=[_fmt(value) for value in row.closing_net()],
@@ -871,7 +923,7 @@ async def statement_profit_loss(
     svc = await _service(registries)
     report = await svc.get_profit_and_loss(tx.connection, tenant_id=tenant_id, periods=columns)
     return ProfitAndLossStatementResponse(
-        currency=await _statement_currency(registries, tx, tenant_id),
+        currency=await _statement_currency(tx, registries, tenant_id),
         columns=_periods_response(report.periods),
         rows=[
             ProfitAndLossRow(
@@ -936,7 +988,7 @@ async def statement_balance_sheet(
     svc = await _service(registries)
     report = await svc.get_balance_sheet(tx.connection, tenant_id=tenant_id, periods=columns)
     return BalanceSheetStatementResponse(
-        currency=await _statement_currency(registries, tx, tenant_id),
+        currency=await _statement_currency(tx, registries, tenant_id),
         columns=_periods_response(report.periods),
         rows=[
             BalanceSheetRow(
@@ -958,6 +1010,7 @@ async def statement_balance_sheet(
         total_liabilities=[_fmt(value) for value in report.total_liabilities],
         total_equity=[_fmt(value) for value in report.total_equity],
         current_earnings=[_fmt(value) for value in report.current_earnings],
+        prior_unclosed_earnings=[_fmt(value) for value in report.prior_unclosed_earnings],
         difference=[_fmt(value) for value in report.difference],
         balanced=all(report.balanced),
     )
@@ -982,6 +1035,9 @@ async def statement_drilldown(
     to_date: ToDateQuery = None,
     limit: Annotated[int, Query(ge=1, le=500, description="Page size")] = 50,
     offset: Annotated[int, Query(ge=0, description="Page offset")] = 0,
+    exclude_closing: Annotated[
+        bool, Query(description="Drop year-end closing journals (P&L and TB movement)")
+    ] = False,
 ) -> DrillDownResponse:
     """Paged ledger rows behind one account (the whole subtree for a group).
 
@@ -998,6 +1054,7 @@ async def statement_drilldown(
         to_date=to_date,
         limit=limit,
         offset=offset,
+        exclude_closing=exclude_closing,
     )
     return DrillDownResponse(
         account=str(page.account),
@@ -1014,6 +1071,7 @@ async def statement_drilldown(
         total_credit=_fmt(page.total_credit),
         net=_fmt(page.net),
         statement_amount=_fmt(page.statement_amount),
+        exclude_closing=page.exclude_closing,
         items=[
             DrillDownEntry(
                 id=str(entry.id),

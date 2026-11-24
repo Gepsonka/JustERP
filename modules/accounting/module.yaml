@@ -15,6 +15,9 @@ uses:
   - feature: masterdata.currency
     fallback: skip
     reason: Validate account and entry currency codes against master data currencies when that module is enabled
+  - feature: invoicing.invoices
+    fallback: skip
+    reason: Label financial statements with the base currency from Invoice Settings when invoicing is enabled for the tenant (no symbol otherwise)
 # Stable top-level prefix for the trial-balance and balance routes
 # (ARCHITECTURE.md §9.11): the module router mounts here in addition to
 # /api/v1/m/accounting so the paths other modules and the web client use

@@ -71,6 +71,7 @@ const TB_ROW = {
   opening_credit: ["0.00"],
   period_debit: ["100.00"],
   period_credit: ["0.00"],
+  period_net: ["100.00"],
   closing_debit: ["100.00"],
   closing_credit: ["0.00"],
   closing_net: ["100.00"],
@@ -106,6 +107,7 @@ const TRIAL_BALANCE = {
       opening_credit: ["0.00"],
       period_debit: ["0.00"],
       period_credit: ["100.00"],
+      period_net: ["-100.00"],
       closing_debit: ["0.00"],
       closing_credit: ["100.00"],
       closing_net: ["-100.00"],
@@ -200,6 +202,7 @@ const BALANCE_SHEET = {
   total_liabilities: ["0.00", "0.00"],
   total_equity: ["100.00", "120.00"],
   current_earnings: ["0.00", "20.00"],
+  prior_unclosed_earnings: ["0.00", "0.00"],
   difference: ["0.00", "0.00"],
   balanced: true,
 };
@@ -219,6 +222,7 @@ const DRILL_DOWN = {
   total_credit: "0.00",
   net: "100.00",
   statement_amount: "100.00",
+  exclude_closing: false,
   items: [
     {
       id: "entry-1",

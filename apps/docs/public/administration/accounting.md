@@ -81,10 +81,13 @@ tenant-scoped queries as the pages.
 The module declares the `accounting.statements` feature, so another
 module can gate statement reads through `ctx.features.available(...)`
 and call the same service the pages use (`accounting.posting`); it
-degrades to skipping when the module is absent. There is no separate
-"statements administrator": whoever may read the ledger may read the
-statements, and tenant isolation is enforced by the same tenant-scoped
-ledger policies.
+degrades to skipping when the module is absent. Statements also declare
+`invoicing.invoices` as a soft `uses` feature: with Invoicing enabled
+the amounts carry the base-currency symbol from Invoice Settings,
+without it they show the same two-place ledger amounts without a symbol.
+There is no separate "statements administrator": whoever may read the
+ledger may read the statements, and tenant isolation is enforced by the
+same tenant-scoped ledger policies.
 
 Statements cover the whole posting history by date, not just closed
 periods. Draft journal entries never reach the ledger; cancelled

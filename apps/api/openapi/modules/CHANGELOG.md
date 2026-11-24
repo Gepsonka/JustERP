@@ -14,11 +14,12 @@ for a module change.
 Stable prefix `/api/v1/accounting` (plus the `/api/v1/m/accounting` mount).
 
 - Financial statements (issue #62): 7 additive paths under
-  `/statements` — trial balance with opening/movement/closing columns,
-  profit and loss, balance sheet, paged ledger drill-down, and one plain
-  CSV export per statement. The existing `/trial_balance` and `/balance`
-  paths are unchanged. All statement routes require read on
-  `accounting.GLEntry`.
+  `/statements` — trial balance with opening/movement/closing columns
+  and a separate operating `period_net`, profit and loss, balance sheet
+  with current and prior unclosed earnings, paged ledger drill-down
+  (`exclude_closing`, `statement_amount`) and one plain CSV export per
+  statement. The existing `/trial_balance` and `/balance` paths are
+  unchanged. All statement routes require read on `accounting.GLEntry`.
 
 ## invoicing (`0.1.0`)
 

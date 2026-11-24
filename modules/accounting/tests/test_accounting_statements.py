@@ -12,7 +12,7 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from test_accounting_helpers import api_request, app_for, create_doc, submit_entry
@@ -453,6 +453,8 @@ async def test_balance_sheet_balances_before_and_after_year_close(
     )
     assert periods.status_code == 200, periods.text
     for period in sorted(periods.json()["items"], key=lambda row: row["start_date"]):
+        if period["fiscal_year"] != year["id"]:
+            continue
         closed = await api_request(
             manager_app, "POST", f"/api/v1/accounting/periods/{period['id']}/close"
         )
@@ -872,7 +874,10 @@ async def document_tenant(accounting_tenants: dict[str, Any]):
                 "SELECT 1 FROM meta.installed_module WHERE name = $1", module
             )
             if installed is None:
-                pytest.skip(f"{module} is not installed in this build")
+                raise RuntimeError(
+                    f"{module} is not installed: the statement reconciliation test"
+                    " must run against a build with invoicing and payments"
+                )
             await admin.execute(
                 "INSERT INTO meta.tenant_module (tenant_id, module, state)"
                 " VALUES ($1, $2, 'enabled') ON CONFLICT DO NOTHING",
@@ -1021,6 +1026,53 @@ async def test_statements_reconcile_with_invoices_and_payments(
     assert trial_rows["DOC-4100"]["closing_credit"] == profit.json()["income_total"]
     assert trial_rows["DOC-5100"]["closing_debit"] == profit.json()["expense_total"]
 
+    receivable_drill = await api_request(
+        app,
+        "GET",
+        f"{STATEMENTS}/drilldown?account={chart['receivable']['id']}"
+        "&from_date=2026-02-01&to_date=2026-02-28",
+    )
+    assert receivable_drill.status_code == 200, receivable_drill.text
+    receivable_items = receivable_drill.json()["items"]
+    sales_item = next(
+        item for item in receivable_items if item["voucher"]["entity"] == "invoicing.SalesInvoice"
+    )
+    payment_item = next(
+        item for item in receivable_items if item["voucher"]["entity"] == "payments.PaymentEntry"
+    )
+    assert sales_item["voucher"]["name"] == invoice["name"]
+    assert payment_item["voucher"]["name"] == payment["name"]
+    bank_drill = await api_request(
+        app,
+        "GET",
+        f"{STATEMENTS}/drilldown?account={chart['bank']['id']}"
+        "&from_date=2026-02-01&to_date=2026-02-28",
+    )
+    assert bank_drill.status_code == 200, bank_drill.text
+    assert bank_drill.json()["items"][0]["voucher"]["entity"] == "payments.PaymentEntry"
+    assert bank_drill.json()["items"][0]["voucher"]["name"] == payment["name"]
+    payable_drill = await api_request(
+        app,
+        "GET",
+        f"{STATEMENTS}/drilldown?account={chart['payable']['id']}"
+        "&from_date=2026-02-01&to_date=2026-02-28",
+    )
+    assert payable_drill.status_code == 200, payable_drill.text
+    assert payable_drill.json()["net"] == "-80.00"
+    assert payable_drill.json()["statement_amount"] == "80.00"
+    assert payable_drill.json()["statement_amount"] == rows["DOC-2100"]["amounts"][0]
+    assert payable_drill.json()["items"][0]["voucher"]["entity"] == "invoicing.PurchaseInvoice"
+    assert payable_drill.json()["items"][0]["voucher"]["name"] == purchase["name"]
+    expense_drill = await api_request(
+        app,
+        "GET",
+        f"{STATEMENTS}/drilldown?account={chart['office']['id']}"
+        "&from_date=2026-02-01&to_date=2026-02-28&exclude_closing=true",
+    )
+    assert expense_drill.status_code == 200, expense_drill.text
+    assert expense_drill.json()["net"] == "80.00"
+    assert expense_drill.json()["statement_amount"] == "80.00"
+
     cancelled = await api_request(
         app,
         "POST",
@@ -1078,13 +1130,13 @@ async def test_multicurrency_postings_sum_exactly(
         [
             {
                 "account": chart["cash"]["id"],
-                "debit": "6.70",
+                "debit": "6.67",
                 "credit": "0",
                 "transaction_currency": "JPY",
                 "transaction_amount": "1000",
-                "exchange_rate": "0.0067",
+                "exchange_rate": "0.006666",
             },
-            _line(chart["sales"], credit="6.70"),
+            _line(chart["sales"], credit="6.67"),
         ],
         "2026-02-10",
     )
@@ -1097,7 +1149,7 @@ async def test_multicurrency_postings_sum_exactly(
                 "credit": "0",
                 "transaction_currency": "KWD",
                 "transaction_amount": "1.234",
-                "exchange_rate": "2.48",
+                "exchange_rate": "2.4801",
             },
             _line(chart["sales"], credit="3.06"),
         ],
@@ -1109,19 +1161,19 @@ async def test_multicurrency_postings_sum_exactly(
         f"{STATEMENTS}/profit_loss?from_date=2026-02-01&to_date=2026-02-28",
     )
     assert profit.status_code == 200, profit.text
-    assert profit.json()["income_total"] == ["9.76"]
-    assert profit.json()["net_profit"] == ["9.76"]
+    assert profit.json()["income_total"] == ["9.73"]
+    assert profit.json()["net_profit"] == ["9.73"]
     trial = await api_request(
         app,
         "GET",
         f"{STATEMENTS}/trial_balance?from_date=2026-02-01&to_date=2026-02-28",
     )
     cash = next(row for row in trial.json()["rows"] if row["account_code"] == "FX-1100")
-    assert cash["period_debit"] == ["9.76"]
-    assert trial.json()["total_period_debit"] == ["9.76"]
-    assert trial.json()["total_period_credit"] == ["9.76"]
+    assert cash["period_debit"] == ["9.73"]
+    assert trial.json()["total_period_debit"] == ["9.73"]
+    assert trial.json()["total_period_credit"] == ["9.73"]
     sheet = await api_request(app, "GET", f"{STATEMENTS}/balance_sheet?as_of=2026-02-28")
-    assert sheet.json()["total_assets"] == ["9.76"]
+    assert sheet.json()["total_assets"] == ["9.73"]
     assert sheet.json()["balanced"] is True
 
 
@@ -1149,7 +1201,12 @@ async def test_statement_query_count_does_not_grow_with_accounts(
     accounting_tenants: dict[str, Any],
 ) -> None:
     import asyncpg
-    from erp_accounting.statements import StatementPeriod, trial_balance
+    from erp_accounting.statements import (
+        StatementPeriod,
+        balance_sheet,
+        profit_and_loss,
+        trial_balance,
+    )
     from test_accounting_helpers import ADMIN_DSN
 
     tenant_id = accounting_tenants["tenant_id"]
@@ -1214,11 +1271,22 @@ async def test_statement_query_count_does_not_grow_with_accounts(
         period = StatementPeriod(
             label="2026-01", start_date=date(2026, 1, 1), end_date=date(2026, 1, 31)
         )
+        as_of = StatementPeriod(
+            label="As of 2026-01-31", start_date=None, end_date=date(2026, 1, 31)
+        )
         counting = _CountingConnection(admin)
-        first = await trial_balance(counting, tenant_id=tenant_id, periods=(period,))
-        assert counting.calls == 2
-        assert first.total_period_debit == (Decimal("1000.00"),)
-        assert first.total_period_credit == (Decimal("1000.00"),)
+        first_trial = await trial_balance(counting, tenant_id=tenant_id, periods=(period,))
+        first_trial_calls = counting.calls
+        counting = _CountingConnection(admin)
+        first_profit = await profit_and_loss(counting, tenant_id=tenant_id, periods=(period,))
+        first_profit_calls = counting.calls
+        counting = _CountingConnection(admin)
+        first_sheet = await balance_sheet(counting, tenant_id=tenant_id, periods=(as_of,))
+        first_sheet_calls = counting.calls
+        assert first_trial.total_period_debit == (Decimal("1000.00"),)
+        assert first_trial.total_period_credit == (Decimal("1000.00"),)
+        assert first_profit.income_total == (Decimal("0.00"),)
+        assert first_sheet.total_assets == (Decimal("0.00"),)
 
         async with admin.transaction():
             for index in range(300, 400):
@@ -1233,10 +1301,21 @@ async def test_statement_query_count_does_not_grow_with_accounts(
                     f"Perf {index}",
                     accounting_tenants["users"]["admin"]["user_id"],
                 )
-        counting2 = _CountingConnection(admin)
-        second = await trial_balance(counting2, tenant_id=tenant_id, periods=(period,))
-        assert counting2.calls == 2
-        assert second.total_period_debit == first.total_period_debit
+        counting = _CountingConnection(admin)
+        second_trial = await trial_balance(counting, tenant_id=tenant_id, periods=(period,))
+        second_trial_calls = counting.calls
+        counting = _CountingConnection(admin)
+        second_profit = await profit_and_loss(counting, tenant_id=tenant_id, periods=(period,))
+        second_profit_calls = counting.calls
+        counting = _CountingConnection(admin)
+        second_sheet = await balance_sheet(counting, tenant_id=tenant_id, periods=(as_of,))
+        second_sheet_calls = counting.calls
+        assert second_trial_calls == first_trial_calls
+        assert second_profit_calls == first_profit_calls
+        assert second_sheet_calls == first_sheet_calls
+        assert second_trial.total_period_debit == first_trial.total_period_debit
+        assert second_profit.income_total == first_profit.income_total
+        assert second_sheet.total_assets == first_sheet.total_assets
     finally:
         await admin.close()
 
@@ -1310,14 +1389,20 @@ async def test_statements_need_ledger_read_not_just_balance_read(
         # The old trial-balance route keeps its AccountBalance read gate...
         old = await api_request(reader_app, "GET", "/api/v1/accounting/trial_balance")
         assert old.status_code == 200, old.text
-        # ...but every financial statement needs read on the ledger itself.
+        # ...but every financial statement, drill-down and CSV export needs
+        # read on the ledger itself.
         for path in (
             f"{STATEMENTS}/trial_balance?from_date=2026-01-01&to_date=2026-01-31",
             f"{STATEMENTS}/profit_loss?from_date=2026-01-01&to_date=2026-01-31",
             f"{STATEMENTS}/balance_sheet?as_of=2026-01-31",
+            f"{STATEMENTS}/drilldown?account={uuid4()}",
+            f"{STATEMENTS}/trial_balance/export?from_date=2026-01-01&to_date=2026-01-31",
+            f"{STATEMENTS}/profit_loss/export?from_date=2026-01-01&to_date=2026-01-31",
+            f"{STATEMENTS}/balance_sheet/export?as_of=2026-01-31",
         ):
             denied = await api_request(reader_app, "GET", path)
             assert denied.status_code == 403, (path, denied.text)
+            assert denied.json()["detail"] == "You do not have read access to accounting.GLEntry."
     finally:
         await admin.execute("DELETE FROM meta.permission WHERE role = $1", role)
         await admin.execute("DELETE FROM core.user_role WHERE user_id = $1", reader["user_id"])
@@ -1357,14 +1442,20 @@ async def test_balance_sheet_flags_an_unbalanced_ledger(
 
     async def fake_sums(
         connection: Any, *, tenant_id: Any, periods: Any
-    ) -> dict[Any, list[tuple[Decimal, Decimal, Decimal, Decimal]]]:
+    ) -> dict[Any, list[tuple[Decimal, Decimal, Decimal, Decimal, Decimal, Decimal]]]:
         return {
-            cash.id: [(Decimal(0), Decimal(0), Decimal(100), Decimal(0))],
-            capital.id: [(Decimal(0), Decimal(0), Decimal(0), Decimal(90))],
+            cash.id: [(Decimal(0), Decimal(0), Decimal(100), Decimal(0), Decimal(100), Decimal(0))],
+            capital.id: [
+                (Decimal(0), Decimal(0), Decimal(0), Decimal(90), Decimal(0), Decimal(90))
+            ],
         }
+
+    async def fake_ranges(connection: Any, *, tenant_id: Any) -> tuple[Any, ...]:
+        return ()
 
     monkeypatch.setattr(statements, "_load_accounts", fake_accounts)
     monkeypatch.setattr(statements, "_movement_sums", fake_sums)
+    monkeypatch.setattr(statements, "_fiscal_year_ranges", fake_ranges)
     report = await statements.balance_sheet(
         None,  # type: ignore[arg-type]
         tenant_id=uuid4(),
@@ -1378,3 +1469,745 @@ async def test_balance_sheet_flags_an_unbalanced_ledger(
     assert report.total_equity == (Decimal("90.00"),)
     assert report.difference == (Decimal("10.00"),)
     assert report.balanced == (False,)
+
+
+async def _close_fiscal_year(
+    app: Any, manager_app: Any, year: dict[str, Any], retained: dict[str, Any]
+) -> None:
+    """Close every period then the year through the API (test shorthand)."""
+    periods = await api_request(
+        app, "GET", f"/api/v1/resource/{PERIOD}?limit=100&order_by=start_date"
+    )
+    assert periods.status_code == 200, periods.text
+    for period in sorted(periods.json()["items"], key=lambda row: row["start_date"]):
+        if period["fiscal_year"] != year["id"]:
+            continue
+        closed = await api_request(
+            manager_app, "POST", f"/api/v1/accounting/periods/{period['id']}/close"
+        )
+        assert closed.status_code == 200, closed.text
+    closed_year = await api_request(
+        manager_app,
+        "POST",
+        f"/api/v1/accounting/years/{year['id']}/close?retained_earnings_account={retained['id']}",
+    )
+    assert closed_year.status_code == 200, closed_year.text
+
+
+async def test_closed_year_pnl_comparison_and_drilldown_match_the_open_year(
+    accounting_tenants: dict[str, Any],
+) -> None:
+    app = app_for(accounting_tenants["users"]["admin"], ("Tenant Admin",))
+    manager_app = app_for(accounting_tenants["users"]["manager"], ("Accounts Manager",))
+    chart = await _seed_chart(app, "CY")
+    year25 = await create_doc(
+        app, YEAR, {"year_name": "FY25", "start_date": "2025-01-01", "end_date": "2025-12-31"}
+    )
+    year26 = await create_doc(
+        app, YEAR, {"year_name": "FY26", "start_date": "2026-01-01", "end_date": "2026-12-31"}
+    )
+    for year in (year25, year26):
+        generated = await api_request(
+            manager_app,
+            "POST",
+            f"/api/v1/accounting/periods/generate?fiscal_year={year['id']}",
+        )
+        assert generated.status_code == 200, generated.text
+    await _post(
+        app,
+        [_line(chart["cash"], "300"), _line(chart["sales"], credit="300")],
+        "2025-03-10",
+    )
+    await _post(
+        app,
+        [_line(chart["office"], "100"), _line(chart["cash"], credit="100")],
+        "2025-04-10",
+    )
+
+    def _assert_open_year(body: dict[str, Any]) -> None:
+        assert body["income_total"] == ["300.00"]
+        assert body["expense_total"] == ["100.00"]
+        assert body["net_profit"] == ["200.00"]
+
+    before = await api_request(app, "GET", f"{STATEMENTS}/profit_loss?fiscal_year={year25['id']}")
+    assert before.status_code == 200, before.text
+    _assert_open_year(before.json())
+    before_drill = await api_request(
+        app,
+        "GET",
+        f"{STATEMENTS}/drilldown?account={chart['sales']['id']}"
+        "&from_date=2025-01-01&to_date=2025-12-31&exclude_closing=true",
+    )
+    assert before_drill.status_code == 200, before_drill.text
+    assert before_drill.json()["net"] == "-300.00"
+    assert before_drill.json()["statement_amount"] == "300.00"
+
+    await _close_fiscal_year(app, manager_app, year25, chart["retained"])
+
+    after = await api_request(app, "GET", f"{STATEMENTS}/profit_loss?fiscal_year={year25['id']}")
+    assert after.status_code == 200, after.text
+    _assert_open_year(after.json())
+    after_drill = await api_request(
+        app,
+        "GET",
+        f"{STATEMENTS}/drilldown?account={chart['sales']['id']}"
+        "&from_date=2025-01-01&to_date=2025-12-31&exclude_closing=true",
+    )
+    assert after_drill.status_code == 200, after_drill.text
+    assert after_drill.json()["net"] == "-300.00"
+    assert after_drill.json()["statement_amount"] == "300.00"
+    raw_drill = await api_request(
+        app,
+        "GET",
+        f"{STATEMENTS}/drilldown?account={chart['sales']['id']}"
+        "&from_date=2025-01-01&to_date=2025-12-31",
+    )
+    assert raw_drill.json()["net"] == "0.00"
+
+    # A range ending exactly on the closing date is not poisoned either.
+    closing_day = await api_request(
+        app,
+        "GET",
+        f"{STATEMENTS}/profit_loss?from_date=2025-01-01&to_date=2025-12-31",
+    )
+    assert closing_day.status_code == 200, closing_day.text
+    _assert_open_year(closing_day.json())
+
+    # The trial balance movement excludes the closing journal (operating
+    # activity stays 300/100) while the closing balances include it.
+    trial = await api_request(app, "GET", f"{STATEMENTS}/trial_balance?fiscal_year={year25['id']}")
+    assert trial.status_code == 200, trial.text
+    trial_body = trial.json()
+    assert trial_body["total_period_debit"] == ["400.00"]
+    assert trial_body["total_period_credit"] == ["400.00"]
+    assert trial_body["total_closing_debit"] == ["200.00"]
+    assert trial_body["total_closing_credit"] == ["200.00"]
+    trial_rows = {row["account_code"]: row for row in trial_body["rows"]}
+    assert trial_rows["CY-4100"]["period_debit"] == ["0.00"]
+    assert trial_rows["CY-4100"]["period_credit"] == ["300.00"]
+    assert trial_rows["CY-4100"]["period_net"] == ["-300.00"]
+    assert trial_rows["CY-4100"]["closing_net"] == ["0.00"]
+    assert trial_rows["CY-1100"]["period_debit"] == ["300.00"]
+    assert trial_rows["CY-1100"]["period_credit"] == ["100.00"]
+    assert trial_rows["CY-1100"]["closing_debit"] == ["200.00"]
+
+    # A previous-year comparison of a closed year keeps its real result.
+    await _post(
+        app,
+        [_line(chart["cash"], "50"), _line(chart["sales"], credit="50")],
+        "2026-02-10",
+    )
+    compared = await api_request(
+        app,
+        "GET",
+        f"{STATEMENTS}/profit_loss?fiscal_year={year26['id']}&compare=previous_year",
+    )
+    assert compared.status_code == 200, compared.text
+    compared_body = compared.json()
+    assert [column["label"] for column in compared_body["columns"]] == [
+        "2025-01-01 - 2025-12-31",
+        "FY26",
+    ]
+    assert compared_body["income_total"] == ["300.00", "50.00"]
+    assert compared_body["expense_total"] == ["100.00", "0.00"]
+    assert compared_body["net_profit"] == ["200.00", "50.00"]
+
+    reopened = await api_request(
+        manager_app,
+        "POST",
+        f"/api/v1/accounting/years/{year25['id']}/reopen?cancel_closing_entry=true",
+    )
+    assert reopened.status_code == 200, reopened.text
+    after_reopen = await api_request(
+        app, "GET", f"{STATEMENTS}/profit_loss?fiscal_year={year25['id']}"
+    )
+    assert after_reopen.status_code == 200, after_reopen.text
+    _assert_open_year(after_reopen.json())
+    reopened_drill = await api_request(
+        app,
+        "GET",
+        f"{STATEMENTS}/drilldown?account={chart['sales']['id']}"
+        "&from_date=2025-01-01&to_date=2025-12-31&exclude_closing=true",
+    )
+    assert reopened_drill.status_code == 200, reopened_drill.text
+    assert reopened_drill.json()["net"] == "-300.00"
+    assert reopened_drill.json()["statement_amount"] == "300.00"
+
+
+async def test_statement_currency_only_when_invoicing_is_enabled(
+    accounting_tenants: dict[str, Any],
+) -> None:
+    """The base-currency label never comes from another tenant's service."""
+    import asyncpg
+    from test_accounting_helpers import ADMIN_DSN
+
+    app = app_for(accounting_tenants["users"]["admin"], ("Tenant Admin",))
+    chart = await _seed_chart(app, "CUR")
+    await _post(
+        app,
+        [_line(chart["cash"], "100"), _line(chart["sales"], credit="100")],
+        "2026-01-10",
+    )
+    for path in (
+        f"{STATEMENTS}/trial_balance?from_date=2026-01-01&to_date=2026-01-31",
+        f"{STATEMENTS}/profit_loss?from_date=2026-01-01&to_date=2026-01-31",
+        f"{STATEMENTS}/balance_sheet?as_of=2026-01-31",
+    ):
+        response = await api_request(app, "GET", path)
+        assert response.status_code == 200, response.text
+        assert response.json()["currency"] is None, path
+
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        installed = await admin.fetchval(
+            "SELECT 1 FROM meta.installed_module WHERE name = 'invoicing'"
+        )
+        if installed is None:
+            return
+        await admin.execute(
+            "INSERT INTO meta.tenant_module (tenant_id, module, state)"
+            " VALUES ($1, 'invoicing', 'enabled') ON CONFLICT DO NOTHING",
+            accounting_tenants["tenant_id"],
+        )
+        enabled = await api_request(
+            app,
+            "GET",
+            f"{STATEMENTS}/profit_loss?from_date=2026-01-01&to_date=2026-01-31",
+        )
+        assert enabled.status_code == 200, enabled.text
+        assert enabled.json()["currency"] == "USD"
+    finally:
+        await admin.close()
+
+
+async def test_service_reads_filter_by_tenant_without_rls(
+    accounting_tenants: dict[str, Any],
+) -> None:
+    """The privileged-connection path (ctx.services callers) stays tenant-scoped."""
+    import asyncpg
+    from erp_accounting import statements as statement_reads
+    from erp_core import errors as core_errors
+    from test_accounting_helpers import ADMIN_DSN
+
+    app = app_for(accounting_tenants["users"]["admin"], ("Tenant Admin",))
+    other_app = app_for(accounting_tenants["other"], ("Tenant Admin",))
+    chart = await _seed_chart(app, "TNA")
+    other_chart = await _seed_chart(other_app, "TNB")
+    other_year = await create_doc(
+        other_app,
+        YEAR,
+        {"year_name": "TNB-FY26", "start_date": "2026-01-01", "end_date": "2026-12-31"},
+    )
+    generated = await api_request(
+        other_app, "POST", f"/api/v1/accounting/periods/generate?fiscal_year={other_year['id']}"
+    )
+    assert generated.status_code == 200, generated.text
+    other_periods = await api_request(
+        other_app, "GET", f"/api/v1/resource/{PERIOD}?limit=100&order_by=start_date"
+    )
+    other_period = other_periods.json()["items"][0]
+    await _post(
+        app,
+        [_line(chart["cash"], "100"), _line(chart["sales"], credit="100")],
+        "2026-01-10",
+    )
+    await _post(
+        other_app,
+        [_line(other_chart["cash"], "999"), _line(other_chart["sales"], credit="999")],
+        "2026-01-10",
+    )
+    period = statement_reads.StatementPeriod(
+        label="2026-01", start_date=date(2026, 1, 1), end_date=date(2026, 1, 31)
+    )
+    tenant_id = accounting_tenants["tenant_id"]
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        accounts = await statement_reads._load_accounts(admin, tenant_id=tenant_id)
+        assert set(accounts) == {UUID(account["id"]) for account in chart.values()}
+
+        profit = await statement_reads.profit_and_loss(admin, tenant_id=tenant_id, periods=[period])
+        assert profit.income_total == (Decimal("100.00"),)
+        assert all(not row.account_code.startswith("TNB-") for row in profit.rows)
+
+        trial = await statement_reads.trial_balance(admin, tenant_id=tenant_id, periods=[period])
+        assert trial.total_period_debit == (Decimal("100.00"),)
+        assert all(not row.account_code.startswith("TNB-") for row in trial.rows)
+
+        sheet = await statement_reads.balance_sheet(
+            admin,
+            tenant_id=tenant_id,
+            periods=[
+                statement_reads.StatementPeriod(
+                    label="As of 2026-01-31", start_date=None, end_date=date(2026, 1, 31)
+                )
+            ],
+        )
+        assert sheet.total_assets == (Decimal("100.00"),)
+
+        drill = await statement_reads.drill_down(
+            admin, tenant_id=tenant_id, account_id=UUID(chart["cash"]["id"])
+        )
+        assert drill.total == 1
+        assert drill.net == Decimal("100.00")
+        with pytest.raises(core_errors.NotFound):
+            await statement_reads.drill_down(
+                admin, tenant_id=tenant_id, account_id=UUID(other_chart["cash"]["id"])
+            )
+        with pytest.raises(core_errors.NotFound):
+            await statement_reads.resolve_periods(
+                admin,
+                tenant_id=tenant_id,
+                kind="trial_balance",
+                fiscal_year_id=UUID(other_year["id"]),
+            )
+        with pytest.raises(core_errors.NotFound):
+            await statement_reads.resolve_periods(
+                admin,
+                tenant_id=tenant_id,
+                kind="profit_loss",
+                fiscal_period_id=UUID(other_period["id"]),
+            )
+    finally:
+        await admin.close()
+
+
+async def test_period_boundaries_and_opening_balance(
+    accounting_tenants: dict[str, Any],
+) -> None:
+    """Start/end days are inside the period; the day before is opening."""
+    app = app_for(accounting_tenants["users"]["admin"], ("Tenant Admin",))
+    chart = await _seed_chart(app, "BND")
+    await _post(
+        app,
+        [_line(chart["cash"], "10"), _line(chart["sales"], credit="10")],
+        "2025-12-31",
+    )
+    await _post(
+        app,
+        [_line(chart["cash"], "20"), _line(chart["sales"], credit="20")],
+        "2026-01-01",
+    )
+    await _post(
+        app,
+        [_line(chart["cash"], "30"), _line(chart["sales"], credit="30")],
+        "2026-01-31",
+    )
+    trial = await api_request(
+        app,
+        "GET",
+        f"{STATEMENTS}/trial_balance?from_date=2026-01-01&to_date=2026-01-31",
+    )
+    assert trial.status_code == 200, trial.text
+    rows = {row["account_code"]: row for row in trial.json()["rows"]}
+    cash = rows["BND-1100"]
+    assert cash["opening_debit"] == ["10.00"]
+    assert cash["opening_credit"] == ["0.00"]
+    assert cash["period_debit"] == ["50.00"]
+    assert cash["period_credit"] == ["0.00"]
+    assert cash["closing_debit"] == ["60.00"]
+    sales = rows["BND-4100"]
+    assert sales["opening_credit"] == ["10.00"]
+    assert sales["period_credit"] == ["50.00"]
+    assert sales["closing_credit"] == ["60.00"]
+
+    profit = await api_request(
+        app,
+        "GET",
+        f"{STATEMENTS}/profit_loss?from_date=2026-01-01&to_date=2026-01-31",
+    )
+    assert profit.status_code == 200, profit.text
+    assert profit.json()["income_total"] == ["50.00"]
+    assert profit.json()["net_profit"] == ["50.00"]
+
+    drill = await api_request(
+        app,
+        "GET",
+        f"{STATEMENTS}/drilldown?account={chart['cash']['id']}"
+        "&from_date=2026-01-01&to_date=2026-01-31",
+    )
+    assert drill.status_code == 200, drill.text
+    assert drill.json()["total"] == 2
+    assert drill.json()["total_debit"] == "50.00"
+    assert drill.json()["net"] == "50.00"
+    only_start = await api_request(
+        app,
+        "GET",
+        f"{STATEMENTS}/drilldown?account={chart['cash']['id']}"
+        "&from_date=2026-01-01&to_date=2026-01-01",
+    )
+    assert only_start.status_code == 200, only_start.text
+    assert only_start.json()["total"] == 1
+    assert only_start.json()["total_debit"] == "20.00"
+
+
+async def test_comparison_percentage_edge_cases(
+    accounting_tenants: dict[str, Any],
+) -> None:
+    """Zero base, negative base and half-up rounding are explicit."""
+    app = app_for(accounting_tenants["users"]["admin"], ("Tenant Admin",))
+    chart = await _seed_chart(app, "PCT")
+    # January: a contra income line (-50) and a 160 base for the rounding case.
+    await _post(
+        app,
+        [_line(chart["consulting"], "50"), _line(chart["cash"], credit="50")],
+        "2026-01-10",
+    )
+    await _post(
+        app,
+        [_line(chart["cash"], "160"), _line(chart["sales"], credit="160")],
+        "2026-01-11",
+    )
+    # February: Sales appears only now (zero base), consulting turns positive,
+    # and Sales moves 160 -> 161 (0.625% -> half-up 0.63).
+    await _post(
+        app,
+        [_line(chart["cash"], "100"), _line(chart["sales"], credit="100")],
+        "2026-02-10",
+    )
+    await _post(
+        app,
+        [_line(chart["cash"], "50"), _line(chart["consulting"], credit="50")],
+        "2026-02-11",
+    )
+    await _post(
+        app,
+        [_line(chart["cash"], "1"), _line(chart["sales"], credit="1")],
+        "2026-02-12",
+    )
+    response = await api_request(
+        app,
+        "GET",
+        f"{STATEMENTS}/profit_loss?periods=2026-01-01:2026-01-31&periods=2026-02-01:2026-02-28",
+    )
+    assert response.status_code == 200, response.text
+    rows = {row["account_code"]: row for row in response.json()["rows"]}
+    # Sales moved 160 -> 101: absolute -59, percent -36.875 -> -36.88.
+    assert rows["PCT-4100"]["amounts"] == ["160.00", "101.00"]
+    assert rows["PCT-4100"]["changes"] == [
+        None,
+        {"absolute": "-59.00", "percent": "-36.88"},
+    ]
+    # Consulting moved -50 -> 50: absolute 100, percent 200 (abs base).
+    assert rows["PCT-4200"]["amounts"] == ["-50.00", "50.00"]
+    assert rows["PCT-4200"]["changes"] == [
+        None,
+        {"absolute": "100.00", "percent": "200.00"},
+    ]
+
+    # A dedicated 0 -> 100 row proves percent is null (not 0.00).
+    zero_chart = await _seed_chart(app, "ZPC")
+    await _post(
+        app,
+        [_line(zero_chart["cash"], "100"), _line(zero_chart["sales"], credit="100")],
+        "2026-02-10",
+    )
+    zero = await api_request(
+        app,
+        "GET",
+        f"{STATEMENTS}/profit_loss?periods=2026-01-01:2026-01-31&periods=2026-02-01:2026-02-28",
+    )
+    assert zero.status_code == 200, zero.text
+    zero_rows = {row["account_code"]: row for row in zero.json()["rows"]}
+    assert zero_rows["ZPC-4100"]["amounts"] == ["0.00", "100.00"]
+    assert zero_rows["ZPC-4100"]["changes"] == [
+        None,
+        {"absolute": "100.00", "percent": None},
+    ]
+
+    # Rounding: 1/160 = 0.625% rounds half-up to 0.63, not half-even 0.62.
+    fresh = await create_doc(
+        app,
+        ACCOUNT,
+        {"account_code": "PCT-4300", "account_name": "Rounding", "root_type": "Income"},
+    )
+    await _post(
+        app,
+        [_line(chart["cash"], "160"), _line(fresh, credit="160")],
+        "2026-03-10",
+    )
+    await _post(
+        app,
+        [_line(chart["cash"], "161"), _line(fresh, credit="161")],
+        "2026-04-10",
+    )
+    rounding_only = await api_request(
+        app,
+        "GET",
+        f"{STATEMENTS}/profit_loss?periods=2026-03-01:2026-03-31&periods=2026-04-01:2026-04-30",
+    )
+    assert rounding_only.status_code == 200, rounding_only.text
+    rounding_row = next(
+        row for row in rounding_only.json()["rows"] if row["account_code"] == "PCT-4300"
+    )
+    assert rounding_row["amounts"] == ["160.00", "161.00"]
+    assert rounding_row["changes"] == [None, {"absolute": "1.00", "percent": "0.63"}]
+
+
+async def test_csv_neutralizes_formulas_and_keeps_exact_numbers(
+    accounting_tenants: dict[str, Any],
+) -> None:
+    """CSV cells are formula-safe; TB opening/closing and BS difference are exact."""
+    import csv
+    import io
+
+    app = app_for(accounting_tenants["users"]["admin"], ("Tenant Admin",))
+    chart = await _seed_chart(app, "CSV")
+    dangerous_name = '=HYPERLINK("http://example.test"), "quoted"\nnext line'
+    dangerous = await create_doc(
+        app,
+        ACCOUNT,
+        {
+            "account_code": "CSV-1300",
+            "account_name": dangerous_name,
+            "root_type": "Asset",
+            "parent_account": chart["assets"]["id"],
+        },
+    )
+    await _post(
+        app,
+        [_line(dangerous, "10"), _line(chart["sales"], credit="10")],
+        "2025-12-31",
+    )
+    await _post(
+        app,
+        [_line(chart["cash"], "100"), _line(chart["sales"], credit="100")],
+        "2026-01-10",
+    )
+    trial = await api_request(
+        app,
+        "GET",
+        f"{STATEMENTS}/trial_balance/export?from_date=2026-01-01&to_date=2026-01-31",
+    )
+    assert trial.status_code == 200, trial.text
+    rows = list(csv.reader(io.StringIO(trial.text)))
+    assert rows[0][0:3] == ["Code", "Account", "Root type"]
+    assert rows[0][3] == "2026-01-01 - 2026-01-31 opening debit"
+    dangerous_row = next(row for row in rows if row[0] == "CSV-1300")
+    assert dangerous_row[1] == f"'{dangerous_name}"
+    assert dangerous_row[3:9] == ["10.00", "0.00", "0.00", "0.00", "10.00", "0.00"]
+    cash_row = next(row for row in rows if row[0] == "CSV-1100")
+    assert cash_row[3:9] == ["0.00", "0.00", "100.00", "0.00", "100.00", "0.00"]
+    totals = rows[-1]
+    assert totals[1] == "Total"
+    assert totals[3:9] == ["10.00", "10.00", "100.00", "100.00", "110.00", "110.00"]
+
+    sheet = await api_request(app, "GET", f"{STATEMENTS}/balance_sheet/export?as_of=2026-01-31")
+    assert sheet.status_code == 200, sheet.text
+    sheet_rows = list(csv.reader(io.StringIO(sheet.text)))
+    assert ["", "Difference", "Check", "0.00"] in sheet_rows
+    assert ["", "Total assets", "Asset", "110.00"] in sheet_rows
+
+
+async def test_comparison_extreme_and_calendar_dates(
+    accounting_tenants: dict[str, Any],
+) -> None:
+    """Year-1 underflow is a 400; leap and month-end comparisons clamp."""
+    app = app_for(accounting_tenants["users"]["admin"], ("Tenant Admin",))
+    underflow = await api_request(
+        app,
+        "GET",
+        f"{STATEMENTS}/profit_loss?from_date=0001-01-01&to_date=0001-01-01&compare=previous_period",
+    )
+    assert underflow.status_code == 400, underflow.text
+    assert underflow.json()["errors"][0]["field"] == "compare"
+    for compare in ("previous_year", "previous_period"):
+        underflow_sheet = await api_request(
+            app,
+            "GET",
+            f"{STATEMENTS}/balance_sheet?as_of=0001-01-01&compare={compare}",
+        )
+        assert underflow_sheet.status_code == 400, underflow_sheet.text
+        assert underflow_sheet.json()["errors"][0]["field"] == "compare"
+
+    leap = await api_request(
+        app,
+        "GET",
+        f"{STATEMENTS}/balance_sheet?as_of=2024-02-29&compare=previous_year",
+    )
+    assert leap.status_code == 200, leap.text
+    assert [column["label"] for column in leap.json()["columns"]] == [
+        "As of 2023-02-28",
+        "As of 2024-02-29",
+    ]
+    month_end = await api_request(
+        app,
+        "GET",
+        f"{STATEMENTS}/balance_sheet?as_of=2026-03-15&compare=previous_period",
+    )
+    assert month_end.status_code == 200, month_end.text
+    assert [column["label"] for column in month_end.json()["columns"]] == [
+        "As of 2026-02-28",
+        "As of 2026-03-15",
+    ]
+    non_month = await api_request(
+        app,
+        "GET",
+        f"{STATEMENTS}/profit_loss?from_date=2026-02-10&to_date=2026-02-20&compare=previous_period",
+    )
+    assert non_month.status_code == 200, non_month.text
+    assert [column["label"] for column in non_month.json()["columns"]] == [
+        "2026-01-30 - 2026-02-09",
+        "2026-02-10 - 2026-02-20",
+    ]
+
+
+async def test_balance_sheet_splits_current_and_prior_unclosed_earnings(
+    accounting_tenants: dict[str, Any],
+) -> None:
+    app = app_for(accounting_tenants["users"]["admin"], ("Tenant Admin",))
+    manager_app = app_for(accounting_tenants["users"]["manager"], ("Accounts Manager",))
+    chart = await _seed_chart(app, "PRIOR")
+    year25 = await create_doc(
+        app, YEAR, {"year_name": "FY25", "start_date": "2025-01-01", "end_date": "2025-12-31"}
+    )
+    year26 = await create_doc(
+        app, YEAR, {"year_name": "FY26", "start_date": "2026-01-01", "end_date": "2026-12-31"}
+    )
+    for year in (year25, year26):
+        generated = await api_request(
+            manager_app,
+            "POST",
+            f"/api/v1/accounting/periods/generate?fiscal_year={year['id']}",
+        )
+        assert generated.status_code == 200, generated.text
+    await _post(
+        app,
+        [_line(chart["cash"], "300"), _line(chart["sales"], credit="300")],
+        "2025-03-10",
+    )
+    await _post(
+        app,
+        [_line(chart["office"], "100"), _line(chart["cash"], credit="100")],
+        "2025-04-10",
+    )
+    await _post(
+        app,
+        [_line(chart["cash"], "100"), _line(chart["sales"], credit="100")],
+        "2026-02-10",
+    )
+    sheet = await api_request(app, "GET", f"{STATEMENTS}/balance_sheet?as_of=2026-06-30")
+    assert sheet.status_code == 200, sheet.text
+    body = sheet.json()
+    assert body["current_earnings"] == ["100.00"]
+    assert body["prior_unclosed_earnings"] == ["200.00"]
+    assert body["total_equity"] == ["300.00"]
+    assert body["total_assets"] == ["300.00"]
+    assert body["balanced"] is True
+    synthetic = {
+        row["synthetic"]: row["amounts"] for row in body["rows"] if row["synthetic"] is not None
+    }
+    assert synthetic == {
+        "current_earnings": ["100.00"],
+        "prior_unclosed_earnings": ["200.00"],
+    }
+
+    await _close_fiscal_year(app, manager_app, year25, chart["retained"])
+    closed = await api_request(app, "GET", f"{STATEMENTS}/balance_sheet?as_of=2026-06-30")
+    assert closed.status_code == 200, closed.text
+    closed_body = closed.json()
+    assert closed_body["current_earnings"] == ["100.00"]
+    assert closed_body["prior_unclosed_earnings"] == ["0.00"]
+    assert closed_body["total_equity"] == ["300.00"]
+    assert closed_body["total_assets"] == ["300.00"]
+    assert closed_body["balanced"] is True
+    closed_synthetic = {
+        row["synthetic"]: row["amounts"]
+        for row in closed_body["rows"]
+        if row["synthetic"] is not None
+    }
+    assert closed_synthetic == {"current_earnings": ["100.00"]}
+
+
+async def test_statement_validation_and_default_selection(
+    accounting_tenants: dict[str, Any],
+) -> None:
+    from erp_accounting import statements as statement_reads
+    from erp_core import errors as core_errors
+
+    app = app_for(accounting_tenants["users"]["admin"], ("Tenant Admin",))
+    chart = await _seed_chart(app, "VAL")
+    await _post(
+        app,
+        [_line(chart["cash"], "100"), _line(chart["sales"], credit="100")],
+        "2026-01-10",
+    )
+    bad_drill = await api_request(
+        app,
+        "GET",
+        f"{STATEMENTS}/drilldown?account={chart['cash']['id']}"
+        "&from_date=2026-02-01&to_date=2026-01-01",
+    )
+    assert bad_drill.status_code == 400, bad_drill.text
+    assert bad_drill.json()["errors"][0]["field"] == "from_date"
+    as_of_pnl = await api_request(app, "GET", f"{STATEMENTS}/profit_loss?as_of=2026-01-31")
+    assert as_of_pnl.status_code == 400, as_of_pnl.text
+    assert as_of_pnl.json()["errors"][0]["field"] == "as_of"
+    custom_compare = await api_request(
+        app,
+        "GET",
+        f"{STATEMENTS}/profit_loss?periods=2026-01-01:2026-01-31&compare=previous_year",
+    )
+    assert custom_compare.status_code == 400, custom_compare.text
+    assert custom_compare.json()["errors"][0]["field"] == "periods"
+    bad_limit = await api_request(
+        app, "GET", f"{STATEMENTS}/drilldown?account={chart['cash']['id']}&limit=0"
+    )
+    assert bad_limit.status_code == 422, bad_limit.text
+    bad_offset = await api_request(
+        app, "GET", f"{STATEMENTS}/drilldown?account={chart['cash']['id']}&offset=-1"
+    )
+    assert bad_offset.status_code == 422, bad_offset.text
+
+    as_of_trial = await api_request(app, "GET", f"{STATEMENTS}/trial_balance?as_of=2026-01-31")
+    assert as_of_trial.status_code == 200, as_of_trial.text
+    assert as_of_trial.json()["columns"] == [
+        {"label": "As of 2026-01-31", "start_date": "1900-01-01", "end_date": "2026-01-31"}
+    ]
+    assert as_of_trial.json()["total_period_debit"] == ["100.00"]
+
+    for path, field in (
+        (f"{STATEMENTS}/trial_balance", "columns"),
+        (f"{STATEMENTS}/profit_loss", "columns"),
+        (f"{STATEMENTS}/balance_sheet", "columns"),
+    ):
+        default = await api_request(app, "GET", path)
+        assert default.status_code == 200, (path, default.text)
+        assert len(default.json()[field]) == 1
+
+    with pytest.raises(core_errors.ValidationError):
+        statement_reads.normalize_periods(
+            [{"label": "bad", "start_date": "2026-02-01", "end_date": "2026-01-01"}]
+        )
+    with pytest.raises(core_errors.ValidationError):
+        await statement_reads.drill_down(
+            None,  # type: ignore[arg-type]
+            tenant_id=accounting_tenants["tenant_id"],
+            account_id=UUID(chart["cash"]["id"]),
+            limit=0,
+        )
+    with pytest.raises(core_errors.ValidationError):
+        await statement_reads.drill_down(
+            None,  # type: ignore[arg-type]
+            tenant_id=accounting_tenants["tenant_id"],
+            account_id=UUID(chart["cash"]["id"]),
+            offset=-1,
+        )
+    with pytest.raises(core_errors.ValidationError):
+        await statement_reads.drill_down(
+            None,  # type: ignore[arg-type]
+            tenant_id=accounting_tenants["tenant_id"],
+            account_id=UUID(chart["cash"]["id"]),
+            from_date=date(2026, 2, 1),
+            to_date=date(2026, 1, 1),
+        )
+
+
+def test_csv_safe_neutralizes_every_formula_prefix_but_keeps_numbers() -> None:
+    from erp_accounting.api import _csv_safe
+
+    for prefix in ("=", "+", "-", "@"):
+        assert _csv_safe(f"{prefix}cmd") == f"'{prefix}cmd"
+        assert _csv_safe(f"{prefix}HYPERLINK(...)") == f"'{prefix}HYPERLINK(...)"
+    assert _csv_safe("-10.00") == "-10.00"
+    assert _csv_safe("+10.00") == "'+10.00"
+    assert _csv_safe("plain") == "plain"

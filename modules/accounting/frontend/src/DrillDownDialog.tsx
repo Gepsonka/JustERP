@@ -28,6 +28,8 @@ export interface DrillDownTarget {
   to: string | null;
   /** The statement line amount, shown for comparison with the entry total. */
   amount: string;
+  /** P&L and TB movement lines hide year-end closing journals. */
+  excludeClosing: boolean;
 }
 
 export interface DrillDownDialogProps {
@@ -64,6 +66,7 @@ export function DrillDownDialog({
     toDate: target?.to ?? null,
     limit: PAGE_SIZE,
     offset,
+    excludeClosing: target?.excludeClosing ?? false,
   };
   const drill = useDrillDown(query, target !== null);
   const open = target !== null;

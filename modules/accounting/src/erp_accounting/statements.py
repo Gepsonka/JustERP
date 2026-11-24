@@ -42,6 +42,7 @@ from uuid import UUID
 
 import asyncpg
 from erp_core import errors
+from erp_core.store import EntityStore
 
 from erp_accounting import rules
 
@@ -299,6 +300,7 @@ class BalanceSheetReport:
     total_liabilities: tuple[Decimal, ...]
     total_equity: tuple[Decimal, ...]
     current_earnings: tuple[Decimal, ...]
+    prior_unclosed_earnings: tuple[Decimal, ...]
     difference: tuple[Decimal, ...]
     balanced: tuple[bool, ...]
 
@@ -345,6 +347,7 @@ class DrillDownPage:
     total_credit: Decimal
     net: Decimal
     statement_amount: Decimal
+    exclude_closing: bool
     entries: tuple[DrillDownEntry, ...]
 
 
@@ -436,7 +439,11 @@ def _parse_as_of(value: str, *, index: int) -> StatementPeriod:
 
 def _with_previous(period: StatementPeriod, kind: StatementKind, compare: str) -> StatementPeriod:
     """One comparison column immediately before the base column."""
-    assert period.start_date is not None or kind == "balance_sheet"
+    if period.start_date is None and kind != "balance_sheet":
+        raise errors.ValidationError(
+            "A comparison needs a period with a start date",
+            field_errors=[{"field": "compare", "message": "period has no start date"}],
+        )
     if compare == "previous_year":
         return StatementPeriod(
             label=_period_label(
@@ -452,7 +459,11 @@ def _with_previous(period: StatementPeriod, kind: StatementKind, compare: str) -
             label=_period_label(None, previous), start_date=None, end_date=previous
         )
     start = period.start_date
-    assert start is not None
+    if start is None:  # pragma: no cover - guarded above
+        raise errors.ValidationError(
+            "A comparison needs a period with a start date",
+            field_errors=[{"field": "compare", "message": "period has no start date"}],
+        )
     previous_start, previous_end = _previous_range(start, period.end_date)
     return StatementPeriod(
         label=_period_label(previous_start, previous_end),
@@ -561,21 +572,19 @@ async def resolve_periods(
                 periods.append(_parse_as_of(value, index=index))
             else:
                 periods.append(_parse_range(value, index=index))
-    elif fiscal_year_id is not None:
-        name, start, end = await _fiscal_year_period(
-            connection, tenant_id=tenant_id, fiscal_year_id=fiscal_year_id
-        )
-        periods.append(
-            StatementPeriod(
-                label=name if kind != "balance_sheet" else _period_label(None, end),
-                start_date=None if kind == "balance_sheet" else start,
-                end_date=end,
+    elif fiscal_year_id is not None or fiscal_period_id is not None:
+        if fiscal_year_id is not None:
+            name, start, end = await _fiscal_year_period(
+                connection, tenant_id=tenant_id, fiscal_year_id=fiscal_year_id
             )
-        )
-    elif fiscal_period_id is not None:
-        name, start, end = await _fiscal_period_period(
-            connection, tenant_id=tenant_id, fiscal_period_id=fiscal_period_id
-        )
+        else:
+            if fiscal_period_id is None:  # pragma: no cover - guarded above
+                raise errors.ValidationError(
+                    "A fiscal period is required", field_errors=[{"field": "fiscal_period"}]
+                )
+            name, start, end = await _fiscal_period_period(
+                connection, tenant_id=tenant_id, fiscal_period_id=fiscal_period_id
+            )
         periods.append(
             StatementPeriod(
                 label=name if kind != "balance_sheet" else _period_label(None, end),
@@ -633,7 +642,16 @@ async def resolve_periods(
             ],
         )
     if compare is not None:
-        periods.insert(0, _with_previous(periods[0], kind, compare))
+        try:
+            previous = _with_previous(periods[0], kind, compare)
+        except (OverflowError, ValueError) as exc:
+            raise errors.ValidationError(
+                "The comparison period falls outside the supported date range",
+                field_errors=[
+                    {"field": "compare", "message": "no comparable period before this one"}
+                ],
+            ) from exc
+        periods.insert(0, previous)
     return tuple(periods)
 
 
@@ -668,14 +686,22 @@ async def _movement_sums(
     *,
     tenant_id: UUID,
     periods: Sequence[StatementPeriod],
-) -> dict[UUID, list[tuple[Decimal, Decimal, Decimal, Decimal]]]:
+) -> dict[UUID, list[tuple[Decimal, Decimal, Decimal, Decimal, Decimal, Decimal]]]:
     """Per-account opening and in-period debit/credit sums, in one query.
 
     Returns ``{account: [(opening_debit, opening_credit, period_debit,
-    period_credit), ...]}`` with one tuple per period. Opening sums every
-    entry before the period start; the period sums entries inside it. The
-    balance sheet passes ``start_date=None``, so its opening is zero and
-    the period is the cumulative position through the as-of date.
+    period_credit, operating_debit, operating_credit), ...]}`` with one
+    tuple per period. Opening sums every entry before the period start;
+    the period sums entries inside it. ``operating_*`` are the same
+    in-period sums without year-end closing journals, which are balanced
+    bookkeeping entries rather than operating activity (issue #62 review):
+    profit and loss and the trial-balance movement columns use them, while
+    the balance sheet and the trial-balance closing balances use the full
+    period sums.
+
+    Cancelling a closing journal appends reversal rows with the same
+    ``source_id``, so the closing-journal link excludes both the closing
+    entry and its reversal — a reopened year reads like an open one.
     """
     parts: list[str] = []
     params: list[object] = [tenant_id]
@@ -701,18 +727,31 @@ async def _movement_sums(
             f"COALESCE(SUM(CASE WHEN e.posting_date BETWEEN ${start_index}"
             f" AND ${end_index} THEN e.credit ELSE 0 END), 0) AS period_credit_{index}"
         )
+        parts.append(
+            f"COALESCE(SUM(CASE WHEN e.posting_date BETWEEN ${start_index}"
+            f" AND ${end_index} AND NOT COALESCE(j.is_closing_entry, false)"
+            f" THEN e.debit ELSE 0 END), 0) AS operating_debit_{index}"
+        )
+        parts.append(
+            f"COALESCE(SUM(CASE WHEN e.posting_date BETWEEN ${start_index}"
+            f" AND ${end_index} AND NOT COALESCE(j.is_closing_entry, false)"
+            f" THEN e.credit ELSE 0 END), 0) AS operating_credit_{index}"
+        )
     params.append(max(period.end_date for period in periods))
     cap_index = len(params)
     rows = await connection.fetch(
         "SELECT e.account, " + ", ".join(parts) + " FROM accounting.gl_entry e"
+        " LEFT JOIN accounting.journal_entry j ON j.id = e.source_id"
+        " AND j.tenant_id = e.tenant_id"
+        " AND e.source_entity = 'accounting.JournalEntry'"
         " WHERE e.tenant_id = $1 AND e.deleted_at IS NULL"
         f" AND e.posting_date <= ${cap_index}"
         " GROUP BY e.account",
         *params,
     )
-    sums: dict[UUID, list[tuple[Decimal, Decimal, Decimal, Decimal]]] = {}
+    sums: dict[UUID, list[tuple[Decimal, Decimal, Decimal, Decimal, Decimal, Decimal]]] = {}
     for row in rows:
-        cells: list[tuple[Decimal, Decimal, Decimal, Decimal]] = []
+        cells: list[tuple[Decimal, Decimal, Decimal, Decimal, Decimal, Decimal]] = []
         for index in range(len(periods)):
             cells.append(
                 (
@@ -720,6 +759,8 @@ async def _movement_sums(
                     _dec(row[f"opening_credit_{index}"]),
                     _dec(row[f"period_debit_{index}"]),
                     _dec(row[f"period_credit_{index}"]),
+                    _dec(row[f"operating_debit_{index}"]),
+                    _dec(row[f"operating_credit_{index}"]),
                 )
             )
         sums[row["account"]] = cells
@@ -829,13 +870,20 @@ async def trial_balance(
         if account_id not in accounts:
             continue
         values: list[Decimal] = []
-        for open_debit, open_credit, moved_debit, moved_credit in cells:
+        for (
+            open_debit,
+            open_credit,
+            moved_debit,
+            moved_credit,
+            operating_debit,
+            operating_credit,
+        ) in cells:
             opening_net = open_debit - open_credit
             values.extend(
                 [
                     opening_net,
-                    moved_debit,
-                    moved_credit,
+                    operating_debit,
+                    operating_credit,
                     opening_net + moved_debit - moved_credit,
                 ]
             )
@@ -947,11 +995,18 @@ async def profit_and_loss(
         if cells is None:
             continue
         values: list[Decimal] = []
-        for _opening_debit, _opening_credit, period_debit, period_credit in cells:
+        for (
+            _opening_debit,
+            _opening_credit,
+            _period_debit,
+            _period_credit,
+            operating_debit,
+            operating_credit,
+        ) in cells:
             if account.root_type == "Income":
-                values.append(period_credit - period_debit)
+                values.append(operating_credit - operating_debit)
             else:
-                values.append(period_debit - period_credit)
+                values.append(operating_debit - operating_credit)
         if any(value != 0 for value in values):
             own[account_id] = values
     included: set[UUID] = set(own)
@@ -994,6 +1049,31 @@ async def profit_and_loss(
     )
 
 
+async def _fiscal_year_ranges(
+    connection: asyncpg.Connection, *, tenant_id: UUID
+) -> tuple[tuple[date, date], ...]:
+    """Live fiscal year ranges of one tenant (newest first)."""
+    rows = await connection.fetch(
+        "SELECT start_date, end_date FROM accounting.fiscal_year"
+        " WHERE tenant_id = $1 AND deleted_at IS NULL ORDER BY start_date DESC",
+        tenant_id,
+    )
+    return tuple((row["start_date"], row["end_date"]) for row in rows)
+
+
+def _current_year_start(as_of: date, ranges: Iterable[tuple[date, date]]) -> date:
+    """First day of the fiscal year containing ``as_of`` (or the beginning).
+
+    The balance sheet splits unclosed earnings into the current fiscal
+    year and earlier unclosed years; without a covering fiscal year all
+    unclosed earnings are current.
+    """
+    for start, end in ranges:
+        if start <= as_of <= end:
+            return start
+    return _EARLIEST
+
+
 async def balance_sheet(
     connection: asyncpg.Connection,
     *,
@@ -1002,10 +1082,12 @@ async def balance_sheet(
 ) -> BalanceSheetReport:
     """Assets, liabilities and equity as of one or more dates.
 
-    The unclosed income/expense balance is presented as *current year
-    earnings* inside equity, so the sheet balances before a year close
-    and reports the same totals after it (closing entries move the
-    earnings into retained earnings without changing equity).
+    The unclosed income/expense balance is split into the current fiscal
+    year's earnings and earlier unclosed years, so the sheet balances
+    before a year close and reports the same totals after it (closing
+    entries move the earnings into retained earnings without changing
+    equity). Closing journals stay in the balance sheet: they are what
+    zeroes the earnings accounts at the close.
     """
     if not periods:
         raise errors.ValidationError(
@@ -1020,21 +1102,62 @@ async def balance_sheet(
                 field_errors=[{"field": "periods", "message": "expected as-of dates"}],
             )
     accounts = await _load_accounts(connection, tenant_id=tenant_id)
-    sums = await _movement_sums(connection, tenant_id=tenant_id, periods=periods)
+    ranges = await _fiscal_year_ranges(connection, tenant_id=tenant_id)
+    internal_periods = tuple(
+        StatementPeriod(
+            label=period.label,
+            start_date=_current_year_start(period.end_date, ranges),
+            end_date=period.end_date,
+        )
+        for period in periods
+    )
+    sums = await _movement_sums(connection, tenant_id=tenant_id, periods=internal_periods)
     own: dict[UUID, list[Decimal]] = {}
     earnings = [Decimal(0)] * len(periods)
+    prior_earnings = [Decimal(0)] * len(periods)
     for account_id, account in accounts.items():
         cells = sums.get(account_id)
         if cells is None:
             continue
-        nets = [period_debit - period_credit for _od, _oc, period_debit, period_credit in cells]
+        total_nets = [
+            opening_debit - opening_credit + period_debit - period_credit
+            for (
+                opening_debit,
+                opening_credit,
+                period_debit,
+                period_credit,
+                _moved_debit,
+                _moved_credit,
+            ) in cells
+        ]
+        current_nets = [
+            period_debit - period_credit
+            for (
+                _od,
+                _oc,
+                period_debit,
+                period_credit,
+                _moved_debit,
+                _moved_credit,
+            ) in cells
+        ]
+        prior_nets = [
+            opening_debit - opening_credit
+            for (
+                opening_debit,
+                opening_credit,
+                _pd,
+                _pc,
+                _moved_debit,
+                _moved_credit,
+            ) in cells
+        ]
         if account.root_type in _PROFIT_AND_LOSS_ROOTS:
-            # Income minus expense: the negative of every income/expense
-            # debit-minus-credit net, in one place.
-            for index, net in enumerate(nets):
-                earnings[index] -= net
+            for index in range(len(periods)):
+                earnings[index] -= current_nets[index]
+                prior_earnings[index] -= prior_nets[index]
         elif account.root_type in _BALANCE_SHEET_ROOTS:
-            values = nets if account.root_type == "Asset" else [-net for net in nets]
+            values = total_nets if account.root_type == "Asset" else [-net for net in total_nets]
             if any(value != 0 for value in values):
                 own[account_id] = values
     included: set[UUID] = set(own)
@@ -1073,6 +1196,21 @@ async def balance_sheet(
             synthetic="current_earnings",
         )
     )
+    if any(value != 0 for value in prior_earnings):
+        lines.append(
+            BalanceSheetLine(
+                account=None,
+                account_code=None,
+                account_name="Retained earnings (unclosed)",
+                root_type="Equity",
+                account_type="none",
+                parent_account=None,
+                is_group=False,
+                depth=0,
+                amounts=tuple(_money(value) for value in prior_earnings),
+                synthetic="prior_unclosed_earnings",
+            )
+        )
     assets = [Decimal(0)] * len(periods)
     liabilities = [Decimal(0)] * len(periods)
     equity = [Decimal(0)] * len(periods)
@@ -1090,7 +1228,8 @@ async def balance_sheet(
         for index in range(len(periods)):
             target[index] += values[index]
     equity_with_earnings = [
-        total + earning for total, earning in zip(equity, earnings, strict=True)
+        total + earning + prior
+        for total, earning, prior in zip(equity, earnings, prior_earnings, strict=True)
     ]
     difference = [
         asset - liability - total_equity
@@ -1105,6 +1244,7 @@ async def balance_sheet(
         total_liabilities=tuple(_money(value) for value in liabilities),
         total_equity=tuple(_money(value) for value in equity_with_earnings),
         current_earnings=tuple(_money(value) for value in earnings),
+        prior_unclosed_earnings=tuple(_money(value) for value in prior_earnings),
         difference=tuple(_money(value) for value in difference),
         balanced=tuple(value == 0 for value in difference),
     )
@@ -1119,12 +1259,15 @@ async def drill_down(
     to_date: date | None = None,
     limit: int = 50,
     offset: int = 0,
+    exclude_closing: bool = False,
 ) -> DrillDownPage:
     """One page of ledger entries behind an account (its whole subtree).
 
     The totals cover the whole filtered set, not just the page, so a
     statement line can be checked against its drill-down exactly. Group
     accounts include every descendant account; a leaf includes itself.
+    ``exclude_closing`` drops year-end closing journals (and their
+    reversals) for profit-and-loss and trial-balance movement lines.
     """
     if limit < 1 or limit > 500:
         raise errors.ValidationError(
@@ -1154,6 +1297,8 @@ async def drill_down(
     if to_date is not None:
         params.append(to_date)
         clauses.append(f"e.posting_date <= ${len(params)}")
+    if exclude_closing:
+        clauses.append("NOT COALESCE(j.is_closing_entry, false)")
     where = " AND ".join(clauses)
     subtree = (
         "WITH RECURSIVE subtree(id) AS ("
@@ -1168,10 +1313,13 @@ async def drill_down(
         subtree + " SELECT COUNT(*) AS total, COALESCE(SUM(e.debit), 0) AS debit,"
         " COALESCE(SUM(e.credit), 0) AS credit"
         " FROM accounting.gl_entry e"
+        " LEFT JOIN accounting.journal_entry j ON j.id = e.source_id"
+        " AND j.tenant_id = e.tenant_id AND e.source_entity = 'accounting.JournalEntry'"
         f" WHERE {where} AND e.account IN (SELECT id FROM subtree)",
         *params,
     )
-    assert summary is not None
+    if summary is None:  # pragma: no cover - a COUNT row always comes back
+        raise errors.IntegrationError("Drill-down summary query returned no row")
     page_params = [*params, limit, offset]
     rows = await connection.fetch(
         subtree + " SELECT e.id, e.posting_date, e.account, a.account_code, a.account_name,"
@@ -1187,35 +1335,65 @@ async def drill_down(
         f" LIMIT ${len(page_params) - 1} OFFSET ${len(page_params)}",
         *page_params,
     )
-    entries = tuple(
-        DrillDownEntry(
-            id=row["id"],
-            posting_date=row["posting_date"],
-            account=row["account"],
-            account_code=str(row["account_code"]),
-            account_name=str(row["account_name"]),
-            root_type=str(row["root_type"]),
-            debit=_money(_dec(row["debit"])),
-            credit=_money(_dec(row["credit"])),
-            transaction_currency=(
-                str(row["transaction_currency"]) if row["transaction_currency"] else None
-            ),
-            transaction_amount=(
-                _dec(row["transaction_amount"]) if row["transaction_amount"] is not None else None
-            ),
-            exchange_rate=(
-                _dec(row["exchange_rate"]) if row["exchange_rate"] is not None else None
-            ),
-            party_type=str(row["party_type"]) if row["party_type"] else None,
-            party=str(row["party"]) if row["party"] else None,
-            remarks=str(row["remarks"]) if row["remarks"] else None,
-            is_reversal=bool(row["is_reversal"]),
-            source_entity=str(row["source_entity"]) if row["source_entity"] else None,
-            source_id=row["source_id"],
-            voucher_name=str(row["voucher_name"]) if row["voucher_name"] else None,
+    names: dict[tuple[str, UUID], str] = {}
+    wanted: dict[str, set[UUID]] = defaultdict(set)
+    for row in rows:
+        entity = row["source_entity"]
+        source_id = row["source_id"]
+        if entity and source_id and entity != "accounting.JournalEntry":
+            wanted[str(entity)].add(UUID(str(source_id)))
+    for entity, ids in wanted.items():
+        try:
+            store = await EntityStore.for_entity(connection, entity, tenant_id=tenant_id)
+            documents = await store.find_many(
+                {"field": "id", "op": "in", "value": [str(item) for item in ids]},
+                limit=len(ids),
+            )
+        except errors.NotFound:
+            continue
+        for document in documents:
+            document_id = document.get("id")
+            document_name = document.get("name")
+            if document_id is not None and document_name is not None:
+                names[(entity, UUID(str(document_id)))] = str(document_name)
+    entries_list: list[DrillDownEntry] = []
+    for row in rows:
+        source_entity = str(row["source_entity"]) if row["source_entity"] else None
+        source_id = UUID(str(row["source_id"])) if row["source_id"] else None
+        voucher_name = str(row["voucher_name"]) if row["voucher_name"] else None
+        if voucher_name is None and source_entity is not None and source_id is not None:
+            voucher_name = names.get((source_entity, source_id))
+        entries_list.append(
+            DrillDownEntry(
+                id=row["id"],
+                posting_date=row["posting_date"],
+                account=row["account"],
+                account_code=str(row["account_code"]),
+                account_name=str(row["account_name"]),
+                root_type=str(row["root_type"]),
+                debit=_money(_dec(row["debit"])),
+                credit=_money(_dec(row["credit"])),
+                transaction_currency=(
+                    str(row["transaction_currency"]) if row["transaction_currency"] else None
+                ),
+                transaction_amount=(
+                    _dec(row["transaction_amount"])
+                    if row["transaction_amount"] is not None
+                    else None
+                ),
+                exchange_rate=(
+                    _dec(row["exchange_rate"]) if row["exchange_rate"] is not None else None
+                ),
+                party_type=str(row["party_type"]) if row["party_type"] else None,
+                party=str(row["party"]) if row["party"] else None,
+                remarks=str(row["remarks"]) if row["remarks"] else None,
+                is_reversal=bool(row["is_reversal"]),
+                source_entity=source_entity,
+                source_id=source_id,
+                voucher_name=voucher_name,
+            )
         )
-        for row in rows
-    )
+    entries = tuple(entries_list)
     total_debit = _money(_dec(summary["debit"]))
     total_credit = _money(_dec(summary["credit"]))
     net = total_debit - total_credit
@@ -1237,5 +1415,6 @@ async def drill_down(
         total_credit=total_credit,
         net=net,
         statement_amount=statement_amount,
+        exclude_closing=exclude_closing,
         entries=entries,
     )

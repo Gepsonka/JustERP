@@ -131,3 +131,50 @@ describe("statement request parameters", () => {
     expect(click).toHaveBeenCalledOnce();
   });
 });
+
+describe("statement control mapping", () => {
+  it("maps each picker mode to the matching API query", async () => {
+    const { queryFromControl, splitPeriods } = await import("../src/statements.js");
+    const base = {
+      from: "2026-01-01",
+      to: "2026-01-31",
+      asOf: "2026-02-28",
+      compare: "" as const,
+      selection: "dates" as const,
+      fiscalYear: "fy26",
+      fiscalPeriod: "period-jan",
+      customPeriods: "2026-01-01:2026-01-31; 2026-02-01:2026-02-28",
+    };
+    expect(queryFromControl(base, "range")).toEqual({
+      fromDate: "2026-01-01",
+      toDate: "2026-01-31",
+      compare: "",
+    });
+    expect(queryFromControl(base, "as_of")).toEqual({ asOf: "2026-02-28", compare: "" });
+    expect(queryFromControl({ ...base, selection: "fiscal_year" }, "range")).toEqual({
+      fiscalYear: "fy26",
+      compare: "",
+    });
+    expect(queryFromControl({ ...base, selection: "fiscal_period" }, "range")).toEqual({
+      fiscalPeriod: "period-jan",
+      compare: "",
+    });
+    expect(queryFromControl({ ...base, selection: "custom" }, "range")).toEqual({
+      periods: ["2026-01-01:2026-01-31", "2026-02-01:2026-02-28"],
+    });
+    expect(splitPeriods(" a , b\nc; ")).toEqual(["a", "b", "c"]);
+  });
+
+  it("adds exclude_closing only when the statement asks for it", async () => {
+    const seen: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        seen.push(url);
+        return { status: 200, ok: true, headers: new Headers(), json: async () => ({ items: [] }) };
+      }),
+    );
+    await fetchDrillDown({ account: "acc-1", excludeClosing: true });
+    expect(seen[0]).toContain("exclude_closing=true");
+  });
+});

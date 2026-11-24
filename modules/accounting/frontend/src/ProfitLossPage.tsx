@@ -1,14 +1,10 @@
 import { useState, type JSX } from "react";
-import { useI18n } from "@justerp/engine";
+import { ApiError, useI18n } from "@justerp/engine";
 import { Button, Card, CardContent, CardHeader, CardTitle } from "@justerp/ui";
 import { Download, Printer, TrendingUp } from "lucide-react";
-import {
-  downloadStatementCsv,
-  type ProfitAndLossRow,
-  type StatementQuery,
-} from "./accountingApi.js";
+import { downloadStatementCsv, type ProfitAndLossRow } from "./accountingApi.js";
 import { DrillDownDialog, type DrillDownTarget } from "./DrillDownDialog.js";
-import { StatementPeriodControls, type StatementControlValue } from "./StatementPeriodControls.js";
+import { StatementPeriodControls } from "./StatementPeriodControls.js";
 import {
   StatementTreeGrid,
   type StatementColumn,
@@ -19,7 +15,12 @@ import {
   formatStatementPercent,
   isoStartOfYear,
   isoToday,
+  queryFromControl,
+  useFiscalPeriods,
+  useFiscalYears,
   useProfitLossStatement,
+  useStatementDefaults,
+  type StatementControlValue,
 } from "./statements.js";
 
 function treeRows(rows: ProfitAndLossRow[]): StatementTreeRow<ProfitAndLossRow>[] {
@@ -37,7 +38,8 @@ function treeRows(rows: ProfitAndLossRow[]): StatementTreeRow<ProfitAndLossRow>[
 
 /**
  * Profit and loss (issue #62): income and expense over one or more
- * periods, grouped by the account tree, with the net result.
+ * periods, grouped by the account tree, with the net result. Year-end
+ * closing journals are excluded, so a closed year reads like an open one.
  */
 export function ProfitLossPage(): JSX.Element {
   const { t, language } = useI18n();
@@ -46,14 +48,18 @@ export function ProfitLossPage(): JSX.Element {
     to: isoToday(),
     asOf: "",
     compare: "",
+    selection: "dates",
+    fiscalYear: "",
+    fiscalPeriod: "",
+    customPeriods: "",
   });
   const [drill, setDrill] = useState<DrillDownTarget | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
-  const query: StatementQuery = {
-    fromDate: control.from,
-    toDate: control.to,
-    compare: control.compare,
-  };
+  const picker = control.selection === "fiscal_year" || control.selection === "fiscal_period";
+  const years = useFiscalYears(picker);
+  const periods = useFiscalPeriods(control.fiscalYear, control.selection === "fiscal_period");
+  useStatementDefaults(control, setControl, years.data ?? [], periods.data ?? []);
+  const query = queryFromControl(control, "range");
   const statement = useProfitLossStatement(query);
   const title = t("accounting.statements.profit_loss_title");
   const exportCsv = (): void => {
@@ -71,7 +77,13 @@ export function ProfitLossPage(): JSX.Element {
       <p className="mb-4 text-sm text-muted-foreground print:mb-2">
         {t("accounting.statements.base_currency_note")}
       </p>
-      <StatementPeriodControls mode="range" value={control} onChange={setControl}>
+      <StatementPeriodControls
+        mode="range"
+        value={control}
+        onChange={setControl}
+        fiscalYears={years.data ?? []}
+        fiscalPeriods={periods.data ?? []}
+      >
         <Button type="button" variant="outline" size="sm" onClick={() => window.print()}>
           <Printer aria-hidden className="size-4" />
           {t("accounting.statements.print")}
@@ -93,10 +105,13 @@ export function ProfitLossPage(): JSX.Element {
     );
   }
   if (statement.isError || statement.data === undefined) {
+    const forbidden = statement.error instanceof ApiError && statement.error.status === 403;
     return (
       <section aria-label={title}>
         {header}
-        <p role="alert">{t("accounting.statements.load_error")}</p>
+        <p role="alert">
+          {forbidden ? t("accounting.statements.forbidden") : t("accounting.statements.load_error")}
+        </p>
       </section>
     );
   }
@@ -134,13 +149,15 @@ export function ProfitLossPage(): JSX.Element {
   const footerFor = (total: string[], label: string): string[][] => [
     ["", label, ...total, ...(data.columns.length > 1 ? ["—", "—"] : [])],
   ];
-  const drillFor = (row: ProfitAndLossRow, accountName: string, accountId: string): void => {
+  const drillFor = (row: ProfitAndLossRow, accountName: string): void => {
+    const column = data.columns[lastColumn];
     setDrill({
-      accountId,
+      accountId: row.account,
       accountName,
-      from: control.from,
-      to: control.to,
+      from: column?.start_date ?? null,
+      to: column?.end_date ?? null,
       amount: row.amounts[lastColumn] ?? "0",
+      excludeClosing: true,
     });
   };
   return (
@@ -154,7 +171,7 @@ export function ProfitLossPage(): JSX.Element {
         emptyLabel={t("accounting.statements.empty")}
         footerRows={footerFor(data.income_total, t("accounting.statements.income_total"))}
         onDrillDown={(row) => {
-          if (row.accountId !== null) drillFor(row.data, row.label, row.accountId);
+          if (row.accountId !== null) drillFor(row.data, row.label);
         }}
       />
       <h2 className="mb-2 mt-6 text-sm font-semibold">{t("accounting.statements.expense")}</h2>
@@ -165,7 +182,7 @@ export function ProfitLossPage(): JSX.Element {
         emptyLabel={t("accounting.statements.empty")}
         footerRows={footerFor(data.expense_total, t("accounting.statements.expense_total"))}
         onDrillDown={(row) => {
-          if (row.accountId !== null) drillFor(row.data, row.label, row.accountId);
+          if (row.accountId !== null) drillFor(row.data, row.label);
         }}
       />
       <Card className="mt-6">
@@ -175,7 +192,7 @@ export function ProfitLossPage(): JSX.Element {
         <CardContent>
           <dl className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {data.columns.map((column, index) => (
-              <div key={column.label} className="flex flex-col">
+              <div key={`${column.label}-${index}`} className="flex flex-col">
                 <dt className="text-xs text-muted-foreground">{column.label}</dt>
                 <dd className="text-lg font-semibold tabular-nums">
                   {money(data.net_profit[index])}

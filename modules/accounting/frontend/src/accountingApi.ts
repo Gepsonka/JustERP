@@ -270,6 +270,7 @@ export interface TrialBalanceStatementRow {
   opening_credit: string[];
   period_debit: string[];
   period_credit: string[];
+  period_net: string[];
   closing_debit: string[];
   closing_credit: string[];
   closing_net: string[];
@@ -341,6 +342,7 @@ export interface BalanceSheetStatementResponse {
   total_liabilities: string[];
   total_equity: string[];
   current_earnings: string[];
+  prior_unclosed_earnings: string[];
   difference: string[];
   balanced: boolean;
 }
@@ -388,6 +390,7 @@ export interface DrillDownResponse {
   total_credit: string;
   net: string;
   statement_amount: string;
+  exclude_closing: boolean;
   items: DrillDownEntry[];
 }
 
@@ -398,6 +401,7 @@ export interface DrillDownQuery {
   toDate?: string | null;
   limit?: number;
   offset?: number;
+  excludeClosing?: boolean;
 }
 
 function putOptional(params: URLSearchParams, key: string, value: string | null | undefined): void {
@@ -464,6 +468,7 @@ export async function fetchDrillDown(options: DrillDownQuery): Promise<DrillDown
   });
   putOptional(params, "from_date", options.fromDate);
   putOptional(params, "to_date", options.toDate);
+  if (options.excludeClosing === true) params.set("exclude_closing", "true");
   return request<DrillDownResponse>(`/statements/drilldown?${params.toString()}`);
 }
 
@@ -498,4 +503,47 @@ export async function downloadStatementCsv(
   link.click();
   link.remove();
   URL.revokeObjectURL(url);
+}
+
+/** One fiscal year row from the generic resource list. */
+export interface FiscalYearOption {
+  id: string;
+  year_name: string;
+  start_date: string;
+  end_date: string;
+}
+
+/** One fiscal period row from the generic resource list. */
+export interface FiscalPeriodOption {
+  id: string;
+  fiscal_year: string;
+  period_name: string;
+  start_date: string;
+  end_date: string;
+}
+
+/** Fiscal years for the statement period picker. */
+export async function listFiscalYears(): Promise<FiscalYearOption[]> {
+  const page = await resourceRequest<{ items: FiscalYearOption[] }>(
+    "/api/v1/resource/accounting.FiscalYear?limit=100&order_by=start_date",
+  );
+  return page.items;
+}
+
+/** The periods of one fiscal year for the statement period picker. */
+export async function listFiscalPeriods(fiscalYear: string): Promise<FiscalPeriodOption[]> {
+  const filters = JSON.stringify({
+    field: "fiscal_year",
+    op: "=",
+    value: fiscalYear,
+  });
+  const query = new URLSearchParams({
+    limit: "100",
+    order_by: "start_date",
+    filters,
+  });
+  const page = await resourceRequest<{ items: FiscalPeriodOption[] }>(
+    `/api/v1/resource/accounting.FiscalPeriod?${query.toString()}`,
+  );
+  return page.items;
 }

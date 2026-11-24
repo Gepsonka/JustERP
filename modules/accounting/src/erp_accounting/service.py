@@ -975,6 +975,7 @@ class PostingService:
         to_date: date | None = None,
         limit: int = 50,
         offset: int = 0,
+        exclude_closing: bool = False,
     ) -> statements.DrillDownPage:
         """Ledger entries behind one statement line, paged with totals."""
         return await statements.drill_down(
@@ -985,4 +986,5 @@ class PostingService:
             to_date=to_date,
             limit=limit,
             offset=offset,
+            exclude_closing=exclude_closing,
         )

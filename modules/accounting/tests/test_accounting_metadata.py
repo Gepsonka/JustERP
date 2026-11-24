@@ -78,6 +78,7 @@ def test_accounting_manifest() -> None:
     assert "accounting.statements" in manifest.provides_features
     used = {use.feature for use in manifest.uses}
     assert "masterdata.currency" in used
+    assert "invoicing.invoices" in used
     assert "Account" in manifest.provides_entities
     assert "GLEntry" in manifest.provides_entities
 
