@@ -113,6 +113,9 @@ transaction, for example) are converted to their base legs when they
 post, and the statements sum those base legs exactly — no revaluation
 happens in a statement.
 
+Cash-flow statements, consolidation across companies and budgets are
+future work; they are not part of this release.
+
 Money is stored as exact decimals, never floats — `NaN` and infinities
 are refused at the door and by the database — and amounts travel
 through the API as plain fixed-point strings (never exponent
