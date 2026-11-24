@@ -3,8 +3,9 @@
 ``accounting.posting`` is the posting facade over the general ledger:
 invoices and payments (issues #60/#61) post balanced vouchers through
 ``ctx.services.optional("accounting.posting")`` instead of touching the
-ledger tables themselves. Reads (trial balance, subtree balances) sit
-beside it so reports and the API share one implementation. Money stays
+ledger tables themselves. Reads (trial balance, subtree balances and the
+financial statements in :mod:`erp_accounting.statements`) sit beside it
+so reports and the API share one implementation. Money stays
 :class:`~decimal.Decimal`, never float; base legs carry the fixed
 ledger scale of 2, transaction amounts fit their currency's
 ``decimal_places`` from masterdata when enabled (2 otherwise), and
@@ -850,9 +851,10 @@ class PostingService:
     """Registry service behind ``accounting.posting`` (``ARCHITECTURE.md`` §10.7).
 
     Thin async facade over :func:`post_gl_voucher` (for invoices and
-    payments, issues #60/#61) plus the balance reads, so other modules
-    call one named service instead of querying ledger tables. All amounts
-    stay :class:`~decimal.Decimal`.
+    payments, issues #60/#61) plus the balance reads and financial
+    statements (issue #62), so other modules call one named service
+    instead of querying ledger tables. All amounts stay
+    :class:`~decimal.Decimal`.
     """
 
     async def post_voucher(
