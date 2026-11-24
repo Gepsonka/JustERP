@@ -28,10 +28,17 @@ from uuid import UUID
 import asyncpg
 from erp_core import errors
 from erp_core.ledger import reverse_entries
+from erp_core.tax import (
+    configured_provider_code,
+    resolve_accounts,
+    resolve_provider,
+)
 
 from erp_invoicing.accounts import (
     resolve_purchase_accounts,
     resolve_sales_accounts,
+    resolve_tax_account,
+    settings_accounts,
     validate_configured_account,
 )
 from erp_invoicing.currency import valid_currency_code
@@ -46,6 +53,7 @@ from erp_invoicing.documents import (
 )
 from erp_invoicing.money import BASE_PLACES, MAX_AMOUNT, allocate_cents, to_decimal
 from erp_invoicing.source_validation import validate_sources, validation_source
+from erp_invoicing.tax import TaxRow, load_tax_lines
 
 __all__ = [
     "POSTING_SERVICE",
@@ -130,6 +138,16 @@ async def _groups(
     return groups
 
 
+@dataclass(frozen=True, slots=True)
+class TaxPostingLine:
+    """One stored tax row as a ledger leg (base amounts stay in cents)."""
+
+    account: UUID
+    amount: Decimal
+    self_assessed: bool = False
+    counter_account: UUID | None = None
+
+
 def _build_legs(
     *,
     kind: InvoiceKind,
@@ -141,16 +159,19 @@ def _build_legs(
     total: Decimal,
     tax_total: Decimal,
     groups: dict[UUID, Decimal],
-    tax_account: UUID | None,
+    tax_lines: tuple[TaxPostingLine, ...],
     party_account: UUID,
     receivable: bool,
 ) -> tuple[PostingLeg, ...]:
-    """Turn the invoice totals into balanced legs (exact to the cent).
+    """Turn the invoice totals and stored tax rows into balanced legs.
 
     The party leg carries the document total in base currency; income or
-    expense groups share the net base by largest remainder; tax is its
-    own leg. Zero-cent legs are dropped (a tiny foreign amount can round
-    away), and the net must stay positive — an invoice that converts to
+    expense groups share the net base by largest remainder. Charged tax
+    rows share the tax pool in smallest units, so the legs still add up
+    exactly when several rates or a foreign currency round differently.
+    Reverse-charge purchase rows add both sides (input debit, output
+    credit) without changing the document total. Zero-cent legs are
+    dropped, and the net must stay positive — an invoice that converts to
     nothing cannot post its party leg.
     """
     total_cents = _cents(total, rate=rate)
@@ -195,20 +216,36 @@ def _build_legs(
                 credit=base if receivable else Decimal(0),
             )
         )
-    if tax_cents > 0:
-        if tax_account is None:
-            raise errors.ValidationError(
-                f"Invalid {kind.entity} {invoice_name}: the tax account is missing",
-                field_errors=[{"field": "tax_account", "message": "choose a tax account"}],
-            )
-        base = Decimal(tax_cents) / (10**BASE_PLACES)
+
+    charged = [line for line in tax_lines if not line.self_assessed and line.amount > 0]
+    tax_shares = allocate_cents([line.amount for line in charged], tax_cents)
+    for line, cents in zip(charged, tax_shares, strict=True):
+        if cents <= 0:
+            continue
+        base = Decimal(cents) / (10**BASE_PLACES)
         legs.append(
             PostingLeg(
-                account=tax_account,
+                account=line.account,
                 debit=Decimal(0) if receivable else base,
                 credit=base if receivable else Decimal(0),
             )
         )
+    for line in tax_lines:
+        if not line.self_assessed or line.amount <= 0:
+            continue
+        cents = _cents(line.amount, rate=rate)
+        if cents <= 0:
+            continue
+        if line.counter_account is None:
+            raise errors.ValidationError(
+                f"Invalid {kind.entity} {invoice_name}: the reverse-charge tax account is missing",
+                field_errors=[
+                    {"field": "tax_account", "message": "choose a reverse-charge tax account"}
+                ],
+            )
+        base = Decimal(cents) / (10**BASE_PLACES)
+        legs.append(PostingLeg(account=line.account, debit=base, credit=Decimal(0)))
+        legs.append(PostingLeg(account=line.counter_account, debit=Decimal(0), credit=base))
     return tuple(legs)
 
 
@@ -265,41 +302,123 @@ async def _resolve_accounts(
     kind: InvoiceKind,
     header: dict[str, Any],
     currency: str,
-    need_tax: bool,
-) -> tuple[UUID, UUID, UUID | None]:
-    """Resolve the party, line-default and (when taxed) tax accounts."""
+) -> tuple[UUID, UUID]:
+    """Resolve the party and line-default accounts (tax accounts separately)."""
+    del header
     if kind.receivable:
         sales = await resolve_sales_accounts(
-            connection, tenant_id=tenant_id, need_tax=need_tax, currency=currency
+            connection, tenant_id=tenant_id, need_tax=False, currency=currency
         )
-        party_account, default_account, tax_account = (
-            sales.receivable,
-            sales.income,
-            sales.tax,
-        )
+        return sales.receivable, sales.income
+    purchase = await resolve_purchase_accounts(
+        connection, tenant_id=tenant_id, need_tax=False, currency=currency
+    )
+    return purchase.payable, purchase.expense
+
+
+async def _resolve_tax_lines(
+    connection: asyncpg.Connection,
+    *,
+    tenant_id: UUID,
+    kind: InvoiceKind,
+    header: dict[str, Any],
+    provider: Any,
+) -> tuple[tuple[TaxPostingLine, ...], list[TaxRow]]:
+    """Resolve every stored tax row's accounts and build ledger entries.
+
+    Account precedence per role: the country pack's setting, then Invoice
+    Settings, then the seeded chart fallback. An invoice-level tax account
+    still overrides the primary role (the legacy single-account field).
+    Reverse-charge purchases need both an input and an output account; a
+    missing account refuses the submit with ``tax_account`` named.
+    """
+    rows = await load_tax_lines(
+        connection, tenant_id=tenant_id, kind=kind, invoice_id=UUID(str(header["id"]))
+    )
+    settings = await settings_accounts(connection, tenant_id=tenant_id)
+    pack = await resolve_accounts(provider, connection, tenant_id=tenant_id)
+    header_override = (
+        UUID(str(header["tax_account"])) if header.get("tax_account") is not None else None
+    )
+    if kind.receivable:
+        output_configured = header_override or pack.output or settings["tax_payable_account"]
+        input_configured = pack.input or settings["tax_receivable_account"]
     else:
-        purchase = await resolve_purchase_accounts(
-            connection, tenant_id=tenant_id, need_tax=need_tax, currency=currency
-        )
-        party_account, default_account, tax_account = (
-            purchase.payable,
-            purchase.expense,
-            purchase.tax,
-        )
-    if need_tax and header.get("tax_account") is not None:
-        tax_account = UUID(str(header["tax_account"]))
-        await validate_configured_account(
+        output_configured = pack.output or settings["tax_payable_account"]
+        input_configured = header_override or pack.input or settings["tax_receivable_account"]
+
+    nonzero = [row for row in rows if to_decimal(row.get("tax_amount")) != 0]
+    if kind.receivable:
+        need_output = any(not bool(row["reverse_charge"]) for row in nonzero)
+        need_input = False
+    else:
+        need_output = any(bool(row["reverse_charge"]) for row in nonzero)
+        need_input = bool(nonzero)
+    output_account = (
+        await resolve_tax_account(
             connection,
             tenant_id=tenant_id,
-            account_id=tax_account,
-            field="tax_account",
+            role="output",
+            configured=output_configured,
+            field="tax_account" if kind.receivable and header_override else "output_tax_account",
         )
-    if need_tax and tax_account is None:
+        if need_output
+        else None
+    )
+    input_account = (
+        await resolve_tax_account(
+            connection,
+            tenant_id=tenant_id,
+            role="input",
+            configured=input_configured,
+            field="tax_account" if not kind.receivable and header_override else "input_tax_account",
+        )
+        if need_input
+        else None
+    )
+    if need_output and output_account is None:
         raise errors.ValidationError(
-            f"Invalid {kind.entity} document: no tax account is configured",
-            field_errors=[{"field": "tax_account", "message": "choose a tax account"}],
+            f"Invalid {kind.entity} document: no output tax account is configured",
+            field_errors=[{"field": "tax_account", "message": "choose an output VAT account"}],
         )
-    return party_account, default_account, tax_account
+    if need_input and input_account is None:
+        raise errors.ValidationError(
+            f"Invalid {kind.entity} document: no input tax account is configured",
+            field_errors=[{"field": "tax_account", "message": "choose an input VAT account"}],
+        )
+    entries: list[TaxPostingLine] = []
+    for row in rows:
+        amount = to_decimal(row.get("tax_amount"))
+        reverse = bool(row["reverse_charge"])
+        primary: UUID | None = output_account if kind.receivable else input_account
+        if primary is not None:
+            await connection.execute(
+                "UPDATE "
+                + (
+                    "invoicing.sales_invoice_tax"
+                    if kind.receivable
+                    else "invoicing.purchase_invoice_tax"
+                )
+                + " SET tax_account = $1 WHERE id = $2 AND tenant_id = $3",
+                primary,
+                row["id"],
+                tenant_id,
+            )
+        if amount == 0:
+            continue
+        if kind.receivable and reverse:
+            continue
+        if primary is None:
+            continue
+        entries.append(
+            TaxPostingLine(
+                account=primary,
+                amount=amount,
+                self_assessed=bool(reverse and not kind.receivable),
+                counter_account=output_account if reverse and not kind.receivable else None,
+            )
+        )
+    return tuple(entries), rows
 
 
 async def prepare_invoice(
@@ -309,6 +428,7 @@ async def prepare_invoice(
     entity: str,
     invoice_id: UUID,
     features: Any,
+    services: Any = None,
 ) -> PostingPlan:
     """Validate a draft invoice and build its posting plan (submit path).
 
@@ -333,7 +453,12 @@ async def prepare_invoice(
         )
     await _require_sources_enabled(header, lines, kind, features)
     await recalculate(
-        connection, tenant_id=tenant_id, kind=kind, invoice_id=invoice_id, features=features
+        connection,
+        tenant_id=tenant_id,
+        kind=kind,
+        invoice_id=invoice_id,
+        features=features,
+        services=services,
     )
     header = await load_invoice(connection, tenant_id=tenant_id, kind=kind, invoice_id=invoice_id)
     lines = await load_lines(connection, tenant_id=tenant_id, kind=kind, invoice_id=invoice_id)
@@ -362,14 +487,21 @@ async def prepare_invoice(
         )
     total = to_decimal(header.get("grand_total"))
     tax_total = to_decimal(header.get("tax_total"))
-    need_tax = tax_total > 0
-    party_account, default_account, tax_account = await _resolve_accounts(
+    party_account, default_account = await _resolve_accounts(
         connection,
         tenant_id=tenant_id,
         kind=kind,
         header=header,
         currency=currency,
-        need_tax=need_tax,
+    )
+    provider_code = await configured_provider_code(connection, tenant_id=tenant_id)
+    provider = resolve_provider(services, provider_code)
+    tax_lines, _rows = await _resolve_tax_lines(
+        connection,
+        tenant_id=tenant_id,
+        kind=kind,
+        header=header,
+        provider=provider,
     )
     groups = await _groups(
         connection,
@@ -393,7 +525,7 @@ async def prepare_invoice(
         total=total,
         tax_total=tax_total,
         groups=groups,
-        tax_account=tax_account,
+        tax_lines=tax_lines,
         party_account=party_account,
         receivable=kind.receivable,
     )

@@ -14,6 +14,17 @@ permissions:
     cancel: true
     export: true
     print: true
+  - entity: core.TaxSettings
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: false
+    delete: false
+    submit: false
+    cancel: false
+    export: true
+    print: false
   - entity: core.Comment
     role: Tenant Admin
     permlevel: 0

@@ -19,6 +19,8 @@ import pytest_asyncio
 from erp_api.module_routers import clear_module_enabled_cache
 from erp_core.db import close_pool
 from erp_core.metadata.compiler import invalidate_all_cached
+from erp_core.modules.features import invalidate_feature_cache
+from erp_tax_hu import module as tax_hu_module
 from invoicing_helpers import (
     add_user,
     cleanup_tenant,
@@ -194,6 +196,34 @@ async def fx_tenant(invoicing_tenants: dict[str, Any]) -> AsyncIterator[dict[str
                 tenant_id,
             )
         finally:
+            await admin.close()
+
+
+@pytest_asyncio.fixture
+async def hu_tenant(invoicing_tenants: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
+    """The billing tenant with the Hungary tax pack seeded and enabled."""
+    admin = await connect_admin()
+    tenant_id = invoicing_tenants["tenant_id"]
+    await _enable(admin, tenant_id, ("tax_hu",))
+    await tax_hu_module.on_install(
+        type("Ctx", (), {"tenant_id": tenant_id, "connection": admin})()  # type: ignore[arg-type]
+    )
+    invalidate_feature_cache(str(tenant_id))
+    clear_module_enabled_cache()
+    try:
+        yield invoicing_tenants
+    finally:
+        try:
+            for table in ("tax_rate", "tax_category", "tax_settings"):
+                await admin.execute(f"DELETE FROM tax_hu.{table} WHERE tenant_id = $1", tenant_id)
+            await admin.execute("DELETE FROM core.tax_settings WHERE tenant_id = $1", tenant_id)
+            await admin.execute(
+                "DELETE FROM meta.tenant_module WHERE tenant_id = $1 AND module = 'tax_hu'",
+                tenant_id,
+            )
+        finally:
+            invalidate_feature_cache(str(tenant_id))
+            clear_module_enabled_cache()
             await admin.close()
 
 

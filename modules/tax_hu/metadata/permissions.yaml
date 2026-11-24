@@ -1,0 +1,53 @@
+# yaml-language-server: $schema=../../../schemas/permissions.schema.json
+# Role permissions for the Hungary tax pack (issue #63). Tenant Admin owns
+# the rates, categories and settings; billing/accounting readers can read
+# them so invoice forms show the labels. Rates are configuration, never
+# edited by the invoice clerk roles.
+permissions:
+  - entity: tax_hu.TaxCategory
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    export: true
+    print: true
+  - entity: tax_hu.TaxCategory
+    role: Invoicing Manager
+    permlevel: 0
+    read: true
+  - entity: tax_hu.TaxCategory
+    role: Accounts Manager
+    permlevel: 0
+    read: true
+  - entity: tax_hu.TaxRate
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    export: true
+    print: true
+  - entity: tax_hu.TaxRate
+    role: Invoicing Manager
+    permlevel: 0
+    read: true
+  - entity: tax_hu.TaxRate
+    role: Accounts Manager
+    permlevel: 0
+    read: true
+  - entity: tax_hu.TaxSettings
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+  - entity: tax_hu.TaxSettings
+    role: Invoicing Manager
+    permlevel: 0
+    read: true
+  - entity: tax_hu.TaxSettings
+    role: Accounts Manager
+    permlevel: 0
+    read: true

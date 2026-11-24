@@ -1,0 +1,11 @@
+view: TaxCategory.list
+entity: tax_hu.TaxCategory
+type: list
+layout:
+  - table:
+      id: tbl_tax_categories
+    children:
+      - column: { id: c_name, field: name }
+      - column: { id: c_code, field: code }
+      - column: { id: c_treatment, field: treatment }
+      - column: { id: c_active, field: active }

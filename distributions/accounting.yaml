@@ -20,3 +20,8 @@ modules:
     source: builtin
   - name: payments
     source: builtin
+  # Optional country pack: Hungary VAT through the kernel tax engine. A
+  # deployment that bills elsewhere leaves it out and keeps the built-in
+  # simple percentage provider.
+  - name: tax_hu
+    source: builtin

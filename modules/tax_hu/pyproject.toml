@@ -1,0 +1,23 @@
+[project]
+name = "justerp-module-tax-hu"
+version = "0.1.0"
+description = "JustERP Hungary VAT pack: rates, categories and reverse charge through the kernel tax engine"
+requires-python = ">=3.12"
+# No third-party runtime dependencies: every import here is the standard
+# library or comes from the platform (erp-core is always installed). A
+# library only this module imports must be declared in `dependencies`
+# below so `erp build` pins it (ARCHITECTURE.md §9.11).
+dependencies = []
+
+[project.entry-points."erp.modules"]
+tax_hu = "erp_tax_hu:module"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/erp_tax_hu"]
+
+[tool.hatch.build.targets.sdist]
+packages = ["src/erp_tax_hu"]

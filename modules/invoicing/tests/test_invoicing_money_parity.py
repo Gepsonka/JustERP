@@ -30,7 +30,7 @@ except ImportError:  # pragma: no cover - provider modules not installed
 
 from erp_invoicing.documents import INVOICE_KINDS, SALES_INVOICE
 from erp_invoicing.money import BASE_PLACES, round_money
-from erp_invoicing.posting import PostingLeg, _build_legs
+from erp_invoicing.posting import PostingLeg, TaxPostingLine, _build_legs
 
 KIND = INVOICE_KINDS[SALES_INVOICE]
 
@@ -64,7 +64,9 @@ def _legs(total: str, tax: str, rate: str, groups: list[str], currency: str) -> 
         total=Decimal(total),
         tax_total=Decimal(tax),
         groups={account: Decimal(amount) for account, amount in zip(accounts, groups, strict=True)},
-        tax_account=uuid4() if Decimal(tax) > 0 else None,
+        tax_lines=(TaxPostingLine(account=uuid4(), amount=Decimal(tax)),)
+        if Decimal(tax) > 0
+        else (),
         party_account=uuid4(),
         receivable=True,
     )

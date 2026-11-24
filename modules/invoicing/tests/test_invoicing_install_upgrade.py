@@ -44,10 +44,14 @@ async def test_invoicing_install_and_resync_are_idempotent() -> None:
             "invoicing.SalesInvoiceLine",
             "invoicing.PurchaseInvoice",
             "invoicing.PurchaseInvoiceLine",
+            "invoicing.PurchaseInvoiceTax",
+            "invoicing.SalesInvoiceTax",
             "invoicing.InvoiceSettings",
         }
         assert entities["invoicing.SalesInvoiceLine"]["is_child"] is True
         assert entities["invoicing.PurchaseInvoiceLine"]["is_child"] is True
+        assert entities["invoicing.SalesInvoiceTax"]["is_child"] is True
+        assert entities["invoicing.PurchaseInvoiceTax"]["is_child"] is True
         assert entities["invoicing.InvoiceSettings"]["is_singleton"] is True
 
         views = {
@@ -82,6 +86,10 @@ async def test_invoicing_install_and_resync_are_idempotent() -> None:
                 "SELECT filename FROM meta.module_migrations WHERE module = 'invoicing'"
             )
         ]
-        assert files == ["0001_init.sql", "0002_payment_tracking.sql"]
+        assert files == [
+            "0001_init.sql",
+            "0002_payment_tracking.sql",
+            "0003_tax_lines.sql",
+        ]
     finally:
         await admin.close()

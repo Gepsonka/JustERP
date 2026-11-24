@@ -1,0 +1,8 @@
+# Kernel Tax Settings form (issue #63, ARCHITECTURE.md §7.4).
+view: TaxSettings.form
+entity: core.TaxSettings
+type: form
+layout:
+  - section: { id: sec_provider, columns: 1 }
+    children:
+      - field: { id: f_provider, field: provider }

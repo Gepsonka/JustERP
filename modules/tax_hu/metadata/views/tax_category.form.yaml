@@ -1,0 +1,11 @@
+view: TaxCategory.form
+entity: tax_hu.TaxCategory
+type: form
+layout:
+  - section: { id: sec_category, columns: 2 }
+    children:
+      - field: { id: f_code, field: code }
+      - field: { id: f_treatment, field: treatment }
+      - field: { id: f_exemption_reason, field: exemption_reason }
+      - field: { id: f_active, field: active }
+      - field: { id: f_is_system, field: is_system }

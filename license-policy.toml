@@ -45,6 +45,7 @@ ignore_packages = [
   "justerp-module-printing",
   "justerp-module-purchasing",
   "justerp-module-sales",
+  "justerp-module-tax-hu",
   "justerp-module-webhooks",
   "justerp-module-import-export",
   "justerp-module-config-as-code",

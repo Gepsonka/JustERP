@@ -32,6 +32,7 @@ members = [
     "justerp-module-purchasing",
     "justerp-module-reporting",
     "justerp-module-sales",
+    "justerp-module-tax-hu",
     "justerp-module-webhooks",
 ]
 
@@ -1577,6 +1578,11 @@ requires-dist = [
 name = "justerp-module-sales"
 version = "0.1.0"
 source = { editable = "modules/sales" }
+
+[[package]]
+name = "justerp-module-tax-hu"
+version = "0.1.0"
+source = { editable = "modules/tax_hu" }
 
 [[package]]
 name = "justerp-module-webhooks"

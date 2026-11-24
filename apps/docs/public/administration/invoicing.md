@@ -31,6 +31,12 @@ deleted refuses the submit with the field named — an invoice never
 posts to a guessed account, and it never posts at all when one side has
 neither a setting nor a fallback.
 
+When a tax country pack is active, its output/input VAT accounts take
+precedence over these defaults, then the invoice's own tax account
+override applies to the primary side. See [Tax
+settings](./tax.md) for the provider selection, the Hungary pack's
+accounts and the rate tables.
+
 **Party accounts and currency.** The receivable/payable leg carries the
 invoice currency, so a party account that names a currency only takes
 invoices in that currency (a EUR receivable refuses a JPY invoice with

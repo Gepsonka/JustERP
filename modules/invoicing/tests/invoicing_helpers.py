@@ -296,8 +296,10 @@ async def cleanup_tenant(admin: asyncpg.Connection, tenant_id: UUID, user_ids: l
     async with admin.transaction():
         await admin.execute("SET LOCAL session_replication_role = 'replica'")
         for table in (
+            "sales_invoice_tax",
             "sales_invoice_line",
             "sales_invoice",
+            "purchase_invoice_tax",
             "purchase_invoice_line",
             "purchase_invoice",
             "invoice_settings",

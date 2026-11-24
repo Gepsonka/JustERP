@@ -26,6 +26,13 @@ from uuid import UUID
 
 import asyncpg
 from erp_core import errors
+from erp_core.tax import (
+    SimpleTaxProvider,
+    TaxContext,
+    TaxLineInput,
+    calculate,
+    calculate_for_tenant,
+)
 
 from erp_invoicing.currency import (
     DEFAULT_CURRENCY,
@@ -43,6 +50,7 @@ from erp_invoicing.money import (
     compute_totals,
     to_decimal,
 )
+from erp_invoicing.tax import optional_rate, store_tax_lines
 
 __all__ = [
     "INVOICE_KINDS",
@@ -239,6 +247,72 @@ def _validate_and_price_lines(
     return totals
 
 
+async def _tax_context(
+    connection: asyncpg.Connection,
+    *,
+    tenant_id: UUID,
+    kind: InvoiceKind,
+    header: Mapping[str, Any],
+    places: int,
+    rounding: str,
+) -> TaxContext:
+    """Build the provider context from the invoice and its tenant company."""
+    company = await connection.fetchrow(
+        "SELECT id, country FROM core.company"
+        " WHERE tenant_id = $1 AND deleted_at IS NULL ORDER BY created_at, id LIMIT 1",
+        tenant_id,
+    )
+    return TaxContext(
+        tenant_id=tenant_id,
+        transaction_kind="sale" if kind.receivable else "purchase",
+        document_date=to_date(header.get("posting_date")),
+        currency=normalize_currency(header.get("currency_code")),
+        places=places,
+        rounding=rounding,
+        tax_country=_text(header.get("tax_country"))
+        or (str(company["country"]) if company and company["country"] else None),
+        party_country=_text(header.get("party_country")),
+        party_tax_number=_text(header.get("tax_number")),
+        party_tax_status=_text(header.get("tax_status")),
+        company_id=UUID(str(company["id"])) if company is not None else None,
+        connection=connection,
+    )
+
+
+def _text(value: object) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
+
+
+async def _tax_breakdown(
+    connection: asyncpg.Connection,
+    *,
+    tenant_id: UUID,
+    context: TaxContext,
+    inputs: list[TaxLineInput],
+    features: Any,
+    services: Any,
+) -> Any:
+    """Calculate through the selected provider, or the kernel fallback.
+
+    The ``tax.engine`` feature is kernel-provided and always available; the
+    explicit check keeps the seam honest in a build that overrides features
+    and still returns the old percentage result.
+    """
+    if features is not None and not await features.available("tax.engine"):
+        return await calculate(context, inputs, provider=SimpleTaxProvider())
+    return await calculate_for_tenant(
+        connection,
+        services=services,
+        tenant_id=tenant_id,
+        context=context,
+        lines=inputs,
+        features=features,
+    )
+
+
 async def recalculate(
     connection: asyncpg.Connection,
     *,
@@ -246,6 +320,7 @@ async def recalculate(
     kind: InvoiceKind,
     invoice_id: UUID,
     features: Any = None,
+    services: Any = None,
 ) -> InvoiceTotals:
     """Recompute one draft invoice's rates, line amounts and totals.
 
@@ -308,6 +383,48 @@ async def recalculate(
             line["id"],
             tenant_id,
         )
+    context = await _tax_context(
+        connection,
+        tenant_id=tenant_id,
+        kind=kind,
+        header=header,
+        places=places,
+        rounding=rounding,
+    )
+    inputs = [
+        TaxLineInput(
+            net_amount=amount,
+            tax_rate=optional_rate(line.get("tax_rate")),
+            tax_category=(
+                str(line["tax_category"]).strip()
+                if line.get("tax_category") not in (None, "")
+                else None
+            ),
+            item=str(line.get("item")) if line.get("item") is not None else None,
+        )
+        for line, amount in zip(lines, totals.line_amounts, strict=True)
+    ]
+    breakdown = await _tax_breakdown(
+        connection,
+        tenant_id=tenant_id,
+        context=context,
+        inputs=inputs,
+        features=features,
+        services=services,
+    )
+    await store_tax_lines(
+        connection,
+        tenant_id=tenant_id,
+        kind=kind,
+        invoice_id=invoice_id,
+        totals=breakdown.totals,
+    )
+    result = InvoiceTotals(
+        subtotal=totals.subtotal,
+        tax_total=breakdown.tax_total,
+        grand_total=totals.subtotal + breakdown.tax_total,
+        line_amounts=totals.line_amounts,
+    )
     await connection.execute(
         f"UPDATE {kind.parent_table}"
         " SET currency_code = $1, base_currency = $2, exchange_rate = $3,"
@@ -316,10 +433,10 @@ async def recalculate(
         currency,
         base,
         rate,
-        totals.subtotal,
-        totals.tax_total,
-        totals.grand_total,
+        result.subtotal,
+        result.tax_total,
+        result.grand_total,
         invoice_id,
         tenant_id,
     )
-    return totals
+    return result

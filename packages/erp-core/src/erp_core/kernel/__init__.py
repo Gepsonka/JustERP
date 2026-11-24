@@ -37,4 +37,5 @@ KERNEL_FEATURES: tuple[str, ...] = (
     "themes",
     "attachments.upload",
     "config.kinds",
+    "tax.engine",
 )

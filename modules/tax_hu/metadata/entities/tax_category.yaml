@@ -1,0 +1,45 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Hungary Tax Category (issue #63): a statutory treatment plus the reason
+# printed/stored on documents. Seeded rows are marked is_system so a
+# provider can tell the standard data from tenant additions.
+entity: TaxCategory
+module: tax_hu
+table: tax_hu.tax_category
+label: Tax Category
+naming:
+  series: "TAXCAT-.#####"
+title_field: name
+search_fields: [name, code]
+fields:
+  - name: code
+    type: data
+    label: Code
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: treatment
+    type: select
+    label: Treatment
+    options: { choices: [vat, exempt, reverse_charge, intra_eu, export] }
+    default: vat
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: exemption_reason
+    type: data
+    label: Exemption reason
+    description: Stored on the tax line (for example Tárgyi adómentes / AAM)
+
+  - name: active
+    type: check
+    label: Active
+    default: true
+    in_list_view: true
+
+  - name: is_system
+    type: check
+    label: Seeded
+    read_only: true
+    description: True for the rows this pack seeds on install

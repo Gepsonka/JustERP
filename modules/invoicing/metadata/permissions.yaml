@@ -121,6 +121,30 @@ permissions:
     permlevel: 0
     write: true
     if_owner: true
+  - entity: invoicing.SalesInvoiceTax
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+  - entity: invoicing.SalesInvoiceTax
+    role: Invoicing Manager
+    permlevel: 0
+    read: true
+  - entity: invoicing.SalesInvoiceTax
+    role: Invoicing User
+    permlevel: 0
+    read: true
+  - entity: invoicing.PurchaseInvoiceTax
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+  - entity: invoicing.PurchaseInvoiceTax
+    role: Invoicing Manager
+    permlevel: 0
+    read: true
+  - entity: invoicing.PurchaseInvoiceTax
+    role: Invoicing User
+    permlevel: 0
+    read: true
   - entity: invoicing.InvoiceSettings
     role: Tenant Admin
     permlevel: 0
