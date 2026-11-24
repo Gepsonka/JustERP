@@ -73,6 +73,24 @@ def _request_state(ctx: Any, entity: str) -> tuple[Any, UUID, UUID | None]:
     return engine, tenant_id, document_id
 
 
+async def _payment_document_id(ctx: Any, doc: Any, tenant_id: UUID, connection: Any) -> UUID:
+    """Resolve the payment id on create (the context may not carry it yet)."""
+    raw = getattr(ctx, "document_id", None)
+    if raw is not None:
+        return UUID(str(raw))
+    name = doc.get("name") if isinstance(doc, dict) else None
+    if not name:
+        raise errors.IntegrationError(f"{PAYMENT_ENTRY} hook document has no name")
+    found = await connection.fetchval(
+        "SELECT id FROM payments.payment_entry WHERE tenant_id = $1 AND name = $2",
+        tenant_id,
+        str(name),
+    )
+    if found is None:
+        raise errors.IntegrationError(f"{PAYMENT_ENTRY} hook document {name!r} is not stored")
+    return UUID(str(found))
+
+
 def payment_entry_hooks() -> dict[HookEvent, Hook]:
     """Every lifecycle hook for Payment Entry."""
 
@@ -117,6 +135,23 @@ def payment_entry_hooks() -> dict[HookEvent, Hook]:
                     }
                 ],
             )
+
+    async def after_insert(doc: Any, ctx: Any) -> None:
+        engine, tenant_id, _ = _request_state(ctx, PAYMENT_ENTRY)
+        connection = engine.tx.connection
+        document_id = await _payment_document_id(ctx, doc, tenant_id, connection)
+        await posting.validate_draft_allocation_totals(
+            connection, tenant_id=tenant_id, payment_id=document_id
+        )
+
+    async def after_update(doc: Any, ctx: Any) -> None:
+        del doc
+        engine, tenant_id, document_id = _request_state(ctx, PAYMENT_ENTRY)
+        if document_id is None:
+            raise errors.IntegrationError(f"{PAYMENT_ENTRY} update hook has no document id")
+        await posting.validate_draft_allocation_totals(
+            engine.tx.connection, tenant_id=tenant_id, payment_id=document_id
+        )
 
     async def before_submit(doc: Any, ctx: Any) -> None:
         del doc
@@ -248,11 +283,22 @@ def payment_entry_hooks() -> dict[HookEvent, Hook]:
             tenant_id,
         )
 
-    for hook in (reset_status, guard_status, before_submit, on_submit, before_cancel, on_cancel):
+    for hook in (
+        reset_status,
+        guard_status,
+        after_insert,
+        after_update,
+        before_submit,
+        on_submit,
+        before_cancel,
+        on_cancel,
+    ):
         hook.__name__ = f"{hook.__name__}_payment_entry"
     return {
         "before_insert": reset_status,
         "before_update": guard_status,
+        "after_insert": after_insert,
+        "after_update": after_update,
         "before_submit": before_submit,
         "on_submit": on_submit,
         "before_cancel": before_cancel,
@@ -358,7 +404,6 @@ def bank_statement_line_hooks() -> dict[HookEvent, Hook]:
     async def fingerprint_line(doc: Any, ctx: Any) -> None:
         if not isinstance(doc, dict):
             return
-        engine, tenant_id, _ = _request_state(ctx, BANK_STATEMENT_LINE)
         if doc.get("status") not in (None, "Unmatched"):
             raise errors.ValidationError(
                 f"Invalid {BANK_STATEMENT_LINE} document: status is server-managed",
@@ -372,27 +417,14 @@ def bank_statement_line_hooks() -> dict[HookEvent, Hook]:
         description = str(doc.get("description") or "")
         amount = to_decimal(doc.get("amount"))
         reference = str(doc["reference"]) if doc.get("reference") else None
-        occurrence = 0
-        while True:
-            candidate = statement_fingerprint(
-                bank_account=account,
-                line_date=line_date,
-                description=description,
-                amount=amount,
-                reference=reference,
-                occurrence=occurrence,
-            )
-            taken = await engine.tx.connection.fetchval(
-                "SELECT 1 FROM payments.bank_statement_line"
-                " WHERE tenant_id = $1 AND bank_account = $2 AND fingerprint = $3",
-                tenant_id,
-                account,
-                candidate,
-            )
-            if taken is None:
-                doc["fingerprint"] = candidate
-                return
-            occurrence += 1
+        doc["fingerprint"] = statement_fingerprint(
+            bank_account=account,
+            line_date=line_date,
+            description=description,
+            amount=amount,
+            reference=reference,
+            occurrence=0,
+        )
 
     async def guard_matched_line(doc: Any, ctx: Any) -> None:
         if not isinstance(doc, dict):

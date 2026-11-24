@@ -112,6 +112,15 @@ async def test_on_install_seeds_chart_idempotently(
             by_code = {row["account_code"]: row["account_name"] for row in rows}
             assert by_code["1100"] == "Cash in Hand"
             assert by_code["3200"] == "Retained Earnings"
+            system_flags = {
+                row["account_code"]: row["is_system"]
+                for row in await admin.fetch(
+                    "SELECT account_code, is_system FROM accounting.account"
+                    " WHERE tenant_id = $1 AND account_code IN ('1100', '5400')",
+                    tenant_id,
+                )
+            }
+            assert system_flags == {"1100": True, "5400": True}
 
             parent = await admin.fetchval(
                 "SELECT p.account_code FROM accounting.account c"

@@ -6,7 +6,7 @@
 -- invoices and locks matched statement lines. Real tables are used and
 -- the file ends with a rollback, so nothing persists.
 begin;
-select plan(39);
+select plan(41);
 
 select has_schema('payments', 'payments schema exists');
 select has_table('payments', 'payment_entry', 'payment entry table exists');
@@ -126,6 +126,17 @@ insert into payments.payment_entry
     '11111111-1111-1111-1111-111111111111',
     '11111111-1111-1111-1111-111111111111');
 
+select throws_ok(
+  $$insert into payments.payment_allocation
+     (tenant_id, parent_id, parent_field, idx, invoice_type, invoice,
+      allocated_amount, owner_id)
+     values ('11111111-1111-1111-1111-111111111111',
+       'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e999', 'allocations', 0, 'Sales Invoice',
+       'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e001', 1,
+       '11111111-1111-1111-1111-111111111111')$$,
+  'P0001'::char(5), '[user-facing] Payment allocation names an unknown payment',
+  'an allocation under an unknown payment is refused');
+
 select lives_ok(
   $$insert into payments.payment_allocation
      (tenant_id, name, parent_id, parent_field, idx, invoice_type, invoice,
@@ -236,6 +247,13 @@ select throws_ok(
      where id = 'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e301'$$,
   'P0001'::char(5), '[user-facing] Matched bank statement lines are locked',
   'a matched statement line cannot be deleted');
+select throws_ok(
+  $$update payments.bank_statement_line
+     set payment_entry = null, status = 'Unmatched', matched_amount = 0,
+         description = 'Edited while un-matching'
+     where id = 'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e301'$$,
+  'P0001'::char(5), '[user-facing] Only the payment link can change while un-matching',
+  'un-matching cannot edit another field');
 select lives_ok(
   $$update payments.bank_statement_line
      set payment_entry = null, status = 'Unmatched', matched_amount = 0

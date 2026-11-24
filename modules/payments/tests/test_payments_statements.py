@@ -9,6 +9,7 @@ summary compares the GL bank balance with the statement closing balance.
 from __future__ import annotations
 
 import asyncio
+import re
 from datetime import date
 from decimal import Decimal
 from typing import Any
@@ -26,6 +27,7 @@ from payments_helpers import (
     create_payment,
     seed_invoice,
     submit_doc,
+    submitted_invoice,
 )
 
 pytestmark = pytest.mark.db
@@ -1121,3 +1123,176 @@ async def test_matched_line_response_includes_the_payment_name(
         await api_request(app, "GET", f"/api/v1/payments/reconciliation?bank_account={bank['id']}")
     ).json()
     assert context["lines"][0]["payment_name"] == payment["name"]
+
+
+async def test_base_currency_reconciliation_uses_the_statement_date(
+    payments_tenants: dict[str, Any],
+) -> None:
+    tenants = payments_tenants
+    app = app_for(tenants["users"]["admin"], ("Tenant Admin",))
+    bank = await create_bank_account(app, account=tenants["accounts"]["6700"])
+    for amount, posting_date, payment_date in (
+        ("50", "2026-02-10", "2026-02-15"),
+        ("70", "2026-02-24", "2026-02-25"),
+    ):
+        invoice = await submitted_invoice(app, SALES, amount=amount, posting_date=posting_date)
+        payment = await create_payment(
+            app,
+            payment_account=tenants["accounts"]["6700"],
+            bank_account=bank["id"],
+            amount=amount,
+            posting_date=payment_date,
+            allocations=[allocation(invoice, invoice_type="Sales Invoice", amount=amount)],
+        )
+        submitted = await submit_doc(app, PAYMENT, payment)
+        assert submitted.status_code == 200, submitted.text
+    imported = await _import(
+        app,
+        bank["id"],
+        csv_text="Date,Description,Amount,Reference\n2026-02-15,Before,50.00,USD-1\n",
+        statement_date="2026-02-20",
+        closing="50",
+    )
+    assert imported.status_code == 200, imported.text
+    context = (
+        await api_request(app, "GET", f"/api/v1/payments/reconciliation?bank_account={bank['id']}")
+    ).json()
+    summary = context["summary"]
+    assert summary["as_of"] == "2026-02-20"
+    assert summary["currency_code"] == "USD"
+    assert summary["places"] == 2
+    assert summary["gl_balance"] == "50.00"
+    assert summary["difference"] == "0.00"
+
+
+async def test_imported_lines_use_the_bsl_naming_series(
+    payments_tenants: dict[str, Any],
+) -> None:
+    tenants = payments_tenants
+    app = app_for(tenants["users"]["admin"], ("Tenant Admin",))
+    bank = await create_bank_account(app, account=tenants["accounts"]["6700"])
+    imported = await _import(app, bank["id"])
+    assert imported.status_code == 200, imported.text
+    lines = (await api_request(app, "GET", f"/api/v1/resource/{LINE}?limit=100")).json()["items"]
+    assert lines
+    assert all(re.fullmatch(r"BSL-\d{4}-\d{5}", line["name"]) for line in lines)
+
+
+async def test_manual_duplicate_line_is_refused(
+    payments_tenants: dict[str, Any],
+) -> None:
+    tenants = payments_tenants
+    app = app_for(tenants["users"]["admin"], ("Tenant Admin",))
+    bank = await create_bank_account(app, account=tenants["accounts"]["6700"])
+    imported = (await _import(app, bank["id"])).json()
+    values = {
+        "bank_account": bank["id"],
+        "statement": imported["statement"]["id"],
+        "line_date": "2026-02-18",
+        "description": "Manual duplicate",
+        "amount": "12.34",
+        "currency_code": "USD",
+    }
+    first = await api_request(app, "POST", f"/api/v1/resource/{LINE}", json=values)
+    assert first.status_code == 201, first.text
+    second = await api_request(app, "POST", f"/api/v1/resource/{LINE}", json=values)
+    assert second.status_code == 409, second.text
+    assert "duplicate" in second.text.lower()
+
+
+async def test_foreign_bank_balance_filters_currency_and_converts_base_only_entries(
+    fx_tenant: dict[str, Any],
+) -> None:
+    tenants = fx_tenant
+    accounts = tenants["accounts"]
+    app = app_for(tenants["users"]["admin"], ("Tenant Admin",))
+    await configure_advance(app, accounts["6800"])
+    bank = await create_bank_account(
+        app, account=accounts["6700"], bank_name="KWD bank", currency="KWD"
+    )
+    invoice = await submitted_invoice(
+        app,
+        SALES,
+        amount="50",
+        posting_date="2026-02-10",
+        currency="KWD",
+        exchange_rate="2.48",
+    )
+    kdw_payment = await create_payment(
+        app,
+        payment_account=accounts["6700"],
+        bank_account=bank["id"],
+        amount="50",
+        currency="KWD",
+        posting_date="2026-02-15",
+        exchange_rate="2.48",
+        allocations=[allocation(invoice, invoice_type="Sales Invoice", amount="50")],
+    )
+    submitted = await submit_doc(app, PAYMENT, kdw_payment)
+    assert submitted.status_code == 200, submitted.text
+
+    jpy_payment = await create_payment(
+        app,
+        payment_account=accounts["6700"],
+        amount="1000",
+        currency="JPY",
+        exchange_rate="0.0067",
+        posting_date="2026-02-16",
+    )
+    submitted_jpy = await submit_doc(app, PAYMENT, jpy_payment)
+    assert submitted_jpy.status_code == 200, submitted_jpy.text
+
+    journal = await create_doc(
+        app,
+        "accounting.JournalEntry",
+        {
+            "posting_date": "2026-02-18",
+            "remarks": "Base-only bank entry",
+            "lines": [
+                {"account": str(accounts["6700"]), "debit": "24.80", "credit": "0"},
+                {"account": str(accounts["6100"]), "debit": "0", "credit": "24.80"},
+            ],
+        },
+    )
+    submitted_journal = await submit_doc(app, "accounting.JournalEntry", journal)
+    assert submitted_journal.status_code == 200, submitted_journal.text
+
+    imported = await _import(
+        app,
+        bank["id"],
+        csv_text="Date,Description,Amount,Reference\n2026-02-15,KWD,50.00,K1\n",
+        statement_date="2026-02-20",
+        closing="60",
+    )
+    assert imported.status_code == 200, imported.text
+    summary = (
+        await api_request(app, "GET", f"/api/v1/payments/reconciliation?bank_account={bank['id']}")
+    ).json()["summary"]
+    assert summary["gl_balance"] == "60.000"
+    assert summary["statement_closing_balance"] == "60.000"
+    assert summary["difference"] == "0.000"
+
+
+async def test_foreign_bank_without_a_quote_reports_unavailable(
+    fx_tenant: dict[str, Any],
+) -> None:
+    tenants = fx_tenant
+    app = app_for(tenants["users"]["admin"], ("Tenant Admin",))
+    bank = await create_bank_account(
+        app, account=tenants["accounts"]["6700"], bank_name="KWD bank", currency="KWD"
+    )
+    imported = await _import(
+        app,
+        bank["id"],
+        csv_text="Date,Description,Amount,Reference\n2026-02-01,Old,10.00,NOFX\n",
+        statement_date="2026-02-01",
+        closing="10",
+    )
+    assert imported.status_code == 200, imported.text
+    summary = (
+        await api_request(app, "GET", f"/api/v1/payments/reconciliation?bank_account={bank['id']}")
+    ).json()["summary"]
+    assert summary["gl_available"] is False
+    assert summary["gl_balance"] is None
+    assert summary["difference"] is None
+    assert summary["unavailable_reason"] == "no exchange rate for the statement date"

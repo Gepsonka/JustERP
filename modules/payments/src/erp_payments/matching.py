@@ -349,6 +349,7 @@ async def reconciliation_summary(
             on_date=as_of,
         )
         if quote is None:
+            summary["gl_available"] = False
             summary["unavailable_reason"] = "no exchange rate for the statement date"
             return summary
         currency_amount, base_only = await posting_service.get_currency_balance_as_of(

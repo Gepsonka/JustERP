@@ -371,6 +371,8 @@ async def test_service_revalidates_advance_and_exchange_account_types(
     tenants = fx_tenant
     accounts = tenants["accounts"]
     app = app_for(tenants["users"]["admin"], ("Tenant Admin",))
+    settings = await api_request(app, "GET", f"/api/v1/settings/{SETTINGS}")
+    assert settings.status_code == 200, settings.text
     payment = await create_payment(
         app, payment_account=accounts["6700"], amount="10", currency="USD"
     )
@@ -386,6 +388,7 @@ async def test_service_revalidates_advance_and_exchange_account_types(
     refused = await submit_doc(app, PAYMENT, payment)
     assert refused.status_code == 400, refused.text
     assert any(error["field"] == "advance_account" for error in refused.json()["errors"])
+    assert "wrong root type" in refused.text
 
     bank = await create_bank_account(app, account=accounts["6700"], bank_name="KWD", currency="KWD")
     invoice = await seed_invoice(
@@ -413,8 +416,10 @@ async def test_service_revalidates_advance_and_exchange_account_types(
     admin = await connect_admin()
     try:
         await admin.execute(
-            "UPDATE payments.payment_settings SET exchange_gain_loss_account = $1"
-            " WHERE tenant_id = $2",
+            "UPDATE payments.payment_settings"
+            " SET advance_account = $1, exchange_gain_loss_account = $2"
+            " WHERE tenant_id = $3",
+            accounts["6800"],
             accounts["6700"],
             tenants["tenant_id"],
         )
@@ -425,3 +430,134 @@ async def test_service_revalidates_advance_and_exchange_account_types(
     assert any(
         error["field"] == "exchange_gain_loss_account" for error in refused_fx.json()["errors"]
     )
+    assert "wrong root type" in refused_fx.text
+
+
+async def test_draft_write_refuses_wrong_invoice_type_and_submit_still_checks(
+    payments_tenants: dict[str, Any],
+) -> None:
+    tenants = payments_tenants
+    app = app_for(tenants["users"]["admin"], ("Tenant Admin",))
+    sales_invoice = await submitted_invoice(app, SALES, amount="100")
+    purchase_invoice = await submitted_invoice(app, "invoicing.PurchaseInvoice", amount="100")
+
+    wrong_receive = await api_request(
+        app,
+        "POST",
+        f"/api/v1/resource/{PAYMENT}",
+        json={
+            "payment_type": "Receive",
+            "party": "ACME",
+            "posting_date": "2026-02-15",
+            "payment_account": str(tenants["accounts"]["6700"]),
+            "amount": "100",
+            "currency_code": "USD",
+            "allocations": [
+                allocation(purchase_invoice, invoice_type="Purchase Invoice", amount="10")
+            ],
+        },
+    )
+    assert wrong_receive.status_code == 400, wrong_receive.text
+    assert any(error["field"] == "allocations" for error in wrong_receive.json()["errors"])
+    assert "Sales Invoice" in wrong_receive.text
+
+    wrong_pay = await api_request(
+        app,
+        "POST",
+        f"/api/v1/resource/{PAYMENT}",
+        json={
+            "payment_type": "Pay",
+            "party": "ACME",
+            "posting_date": "2026-02-15",
+            "payment_account": str(tenants["accounts"]["6700"]),
+            "amount": "100",
+            "currency_code": "USD",
+            "allocations": [allocation(sales_invoice, invoice_type="Sales Invoice", amount="10")],
+        },
+    )
+    assert wrong_pay.status_code == 400, wrong_pay.text
+    assert any(error["field"] == "allocations" for error in wrong_pay.json()["errors"])
+
+    # Submit keeps its own check when a direct write bypasses the draft hook.
+    draft = await create_payment(
+        app,
+        payment_account=tenants["accounts"]["6700"],
+        amount="100",
+        allocations=[allocation(sales_invoice, invoice_type="Sales Invoice", amount="10")],
+    )
+    admin = await connect_admin()
+    try:
+        async with admin.transaction():
+            await admin.execute("SET LOCAL session_replication_role = 'replica'")
+            await admin.execute(
+                "UPDATE payments.payment_allocation SET invoice_type = 'Purchase Invoice'"
+                " WHERE parent_id = $1",
+                UUID(draft["id"]),
+            )
+    finally:
+        await admin.close()
+    refused = await submit_doc(app, PAYMENT, draft)
+    assert refused.status_code == 400, refused.text
+    assert any(error["field"] == "allocations" for error in refused.json()["errors"])
+
+
+async def test_amount_edit_and_submit_both_refuse_allocations_above_amount(
+    payments_tenants: dict[str, Any],
+) -> None:
+    tenants = payments_tenants
+    app = app_for(tenants["users"]["admin"], ("Tenant Admin",))
+    invoice = await submitted_invoice(app, SALES, amount="100")
+    draft = await create_payment(
+        app,
+        payment_account=tenants["accounts"]["6700"],
+        amount="100",
+        allocations=[allocation(invoice, invoice_type="Sales Invoice", amount="80")],
+    )
+    patched = await api_request(
+        app,
+        "PATCH",
+        f"/api/v1/resource/{PAYMENT}/{draft['id']}",
+        json={"version": draft["version"], "amount": "50"},
+    )
+    assert patched.status_code == 400, patched.text
+    assert any(error["field"] == "allocations" for error in patched.json()["errors"])
+    assert "exceed the payment amount" in patched.text
+
+    draft_service = await create_payment(
+        app,
+        payment_account=tenants["accounts"]["6700"],
+        amount="100",
+        allocations=[allocation(invoice, invoice_type="Sales Invoice", amount="80")],
+    )
+    admin = await connect_admin()
+    try:
+        async with admin.transaction():
+            await admin.execute("SET LOCAL session_replication_role = 'replica'")
+            await admin.execute(
+                "UPDATE payments.payment_entry SET amount = 50 WHERE id = $1",
+                UUID(draft_service["id"]),
+            )
+    finally:
+        await admin.close()
+    refused = await submit_doc(app, PAYMENT, draft_service)
+    assert refused.status_code == 400, refused.text
+    assert any(error["field"] == "allocations" for error in refused.json()["errors"])
+    assert "exceed the payment amount" in refused.text
+
+
+async def test_unknown_currency_is_refused_with_a_field_error(
+    fx_tenant: dict[str, Any],
+) -> None:
+    tenants = fx_tenant
+    app = app_for(tenants["users"]["admin"], ("Tenant Admin",))
+    payment = await create_payment(
+        app,
+        payment_account=tenants["accounts"]["6700"],
+        amount="10",
+        currency="ZZZ",
+        exchange_rate="1",
+    )
+    refused = await submit_doc(app, PAYMENT, payment)
+    assert refused.status_code == 400, refused.text
+    assert any(error["field"] == "currency_code" for error in refused.json()["errors"])
+    assert "unknown currency" in refused.text.lower()

@@ -361,6 +361,45 @@ async def _settled_base(
     return {UUID(str(row["invoice"])): _base_cents(to_decimal(row["settled"])) for row in rows}
 
 
+def _check_allocation_envelope(
+    rows: Sequence[Any], *, amount: Decimal, payment_type: str
+) -> Decimal:
+    """Refuse a draft whose allocations exceed the amount or wrong invoice type."""
+    total_allocated = sum((item.amount for item in rows), Decimal(0))
+    if total_allocated > amount:
+        raise errors.ValidationError(
+            "Invalid payment: allocations exceed the payment amount",
+            field_errors=[
+                {"field": "allocations", "message": "allocated more than the payment amount"}
+            ],
+        )
+    expected_label = "Sales Invoice" if payment_type == RECEIVE else "Purchase Invoice"
+    if any(item.invoice_type != expected_label for item in rows):
+        raise errors.ValidationError(
+            f"Invalid payment: a {payment_type} payment allocates {expected_label}s",
+            field_errors=[{"field": "allocations", "message": f"choose {expected_label} rows"}],
+        )
+    return total_allocated
+
+
+async def validate_draft_allocation_totals(
+    connection: asyncpg.Connection, *, tenant_id: UUID, payment_id: UUID
+) -> None:
+    """Early draft-write guard shared by create/update and submit.
+
+    Child rows land after the parent insert, so the create path calls this
+    from ``after_insert``; updates already have their rows. The submit path
+    keeps its own check under invoice locks.
+    """
+    header = await load_payment(connection, tenant_id=tenant_id, payment_id=payment_id)
+    rows = allocation_rows(
+        await load_allocations(connection, tenant_id=tenant_id, payment_id=payment_id)
+    )
+    _check_allocation_envelope(
+        rows, amount=to_decimal(header["amount"]), payment_type=str(header["payment_type"])
+    )
+
+
 async def _plan_allocations(
     connection: asyncpg.Connection,
     *,
@@ -378,27 +417,13 @@ async def _plan_allocations(
     rows = allocation_rows(
         await load_allocations(connection, tenant_id=tenant_id, payment_id=payment_id)
     )
-    labels = {item.invoice_type for item in rows}
     ids = [item.invoice_id for item in rows]
     if len(ids) != len(set(ids)):
         raise errors.ValidationError(
             "Invalid payment: an invoice is allocated twice",
             field_errors=[{"field": "allocations", "message": "each invoice may appear once"}],
         )
-    total_allocated = sum((item.amount for item in rows), Decimal(0))
-    if total_allocated > amount:
-        raise errors.ValidationError(
-            "Invalid payment: allocations exceed the payment amount",
-            field_errors=[
-                {"field": "allocations", "message": "allocated more than the payment amount"}
-            ],
-        )
-    expected_label = "Sales Invoice" if payment_type == RECEIVE else "Purchase Invoice"
-    if any(label != expected_label for label in labels):
-        raise errors.ValidationError(
-            f"Invalid payment: a {payment_type} payment allocates {expected_label}s",
-            field_errors=[{"field": "allocations", "message": f"choose {expected_label} rows"}],
-        )
+    total_allocated = _check_allocation_envelope(rows, amount=amount, payment_type=payment_type)
     for index, item in enumerate(rows):
         _check_places(
             item.amount,
