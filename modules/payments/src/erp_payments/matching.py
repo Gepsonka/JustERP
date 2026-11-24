@@ -25,7 +25,7 @@ import asyncpg
 from erp_core import errors
 
 from erp_payments.documents import PAY, RECEIVE
-from erp_payments.money import to_decimal
+from erp_payments.money import DEFAULT_PLACES, round_money, to_decimal
 
 __all__ = [
     "DATE_WINDOW_DAYS",
@@ -34,9 +34,11 @@ __all__ = [
     "SCORE_EXACT_AMOUNT",
     "SCORE_PARTIAL_AMOUNT",
     "SCORE_REFERENCE",
+    "currency_places",
     "match_score",
     "match_statement_line",
     "reconciliation_context",
+    "reconciliation_summary",
     "unmatch_statement_line",
 ]
 
@@ -253,6 +255,113 @@ async def reconciliation_context(
         "matched_totals": {str(key): format(value, "f") for key, value in matched.items()},
         "unmatched_amount": format(unmatched, "f"),
     }
+
+
+async def currency_places(
+    connection: asyncpg.Connection,
+    *,
+    tenant_id: UUID,
+    features: Any,
+    services: Any,
+    currency: str,
+) -> int:
+    """Resolve one currency's decimal places through the invoicing seam."""
+    service = services.optional("invoicing.invoices") if services is not None else None
+    if service is None:
+        return DEFAULT_PLACES
+    info = await service.currency_info(
+        connection, tenant_id=tenant_id, features=features, code=currency
+    )
+    return int(info[0]) if info is not None else DEFAULT_PLACES
+
+
+async def reconciliation_summary(
+    connection: asyncpg.Connection,
+    *,
+    tenant_id: UUID,
+    context: dict[str, Any],
+    features: Any,
+    services: Any,
+) -> dict[str, Any]:
+    """Build the as-of, bank-currency reconciliation summary.
+
+    Transactions with a transaction-currency detail (payments) sum exactly
+    in the bank currency; base-only ledger entries (manual journals) are
+    converted with one quote at the statement date. When the ledger or a
+    required rate is unavailable the GL side is ``None`` with a reason,
+    never a misleading zero.
+    """
+    account = UUID(str(context["bank_account"]["account"]))
+    bank_currency = str(context["bank_account"]["currency_code"])
+    closing = (
+        to_decimal(context["statement"]["closing_balance"])
+        if context["statement"] is not None
+        else Decimal(0)
+    )
+    as_of = None
+    if context["statement"] is not None:
+        raw_as_of = context["statement"].get("period_end") or context["statement"]["statement_date"]
+        as_of = raw_as_of if isinstance(raw_as_of, date) else date.fromisoformat(str(raw_as_of))
+    places = await currency_places(
+        connection,
+        tenant_id=tenant_id,
+        features=features,
+        services=services,
+        currency=bank_currency,
+    )
+
+    def _money(value: Decimal) -> str:
+        return format(round_money(value, places=places), "f")
+
+    posting_service = services.optional("accounting.posting") if services is not None else None
+    invoice_service = services.optional("invoicing.invoices") if services is not None else None
+    summary: dict[str, Any] = {
+        "statement_closing_balance": _money(closing),
+        "unmatched_amount": context["unmatched_amount"],
+        "currency_code": bank_currency,
+        "places": places,
+        "as_of": as_of.isoformat() if as_of is not None else None,
+        "gl_available": posting_service is not None and invoice_service is not None,
+        "gl_balance": None,
+        "difference": None,
+        "unavailable_reason": None,
+    }
+    if posting_service is None:
+        summary["unavailable_reason"] = "accounting.posting is unavailable"
+        return summary
+    if invoice_service is None:
+        summary["unavailable_reason"] = "invoicing.invoices is unavailable"
+        return summary
+    if as_of is None:
+        return summary
+    base = await invoice_service.base_currency(connection, tenant_id=tenant_id)
+    if bank_currency == base:
+        gl_bank = await posting_service.get_balance_as_of(
+            connection, tenant_id=tenant_id, account=account, as_of=as_of
+        )
+    else:
+        quote: Decimal | None = await invoice_service.quote_rate(
+            connection,
+            tenant_id=tenant_id,
+            features=features,
+            from_code=bank_currency,
+            to_code=base,
+            on_date=as_of,
+        )
+        if quote is None:
+            summary["unavailable_reason"] = "no exchange rate for the statement date"
+            return summary
+        currency_amount, base_only = await posting_service.get_currency_balance_as_of(
+            connection,
+            tenant_id=tenant_id,
+            account=account,
+            as_of=as_of,
+            currency=bank_currency,
+        )
+        gl_bank = currency_amount + base_only / Decimal(str(quote))
+    summary["gl_balance"] = _money(gl_bank)
+    summary["difference"] = _money(gl_bank - closing)
+    return summary
 
 
 async def match_statement_line(

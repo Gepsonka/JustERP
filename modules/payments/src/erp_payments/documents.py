@@ -256,6 +256,8 @@ def allocation_rows(rows: list[dict[str, Any]]) -> list[AllocationRow]:
                     {"field": f"allocations[{index}].invoice", "message": "not a valid id"}
                 ],
             ) from exc
+        # Strict parse: unlike to_decimal (used for stored numerics), a
+        # garbage allocation must be a 400, never silently become zero.
         try:
             amount = Decimal(str(row.get("allocated_amount")))
         except (InvalidOperation, ValueError, TypeError) as exc:

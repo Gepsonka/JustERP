@@ -72,7 +72,7 @@ async def test_realized_fx_difference_clears_the_party_account(
     tenants = fx_tenant
     accounts = tenants["accounts"]
     app = app_for(tenants["users"]["admin"], ("Tenant Admin",))
-    await configure_payment_settings(app, advance=accounts["6800"], exchange=accounts["6800"])
+    await configure_payment_settings(app, advance=accounts["6800"], exchange=accounts["6801"])
     invoice = await _invoice(app, entity, amount="100", rate="2.48")
     invoice_type = "Sales Invoice" if entity == SALES else "Purchase Invoice"
     bank = await create_bank_account(
@@ -118,7 +118,7 @@ async def test_realized_fx_difference_clears_the_party_account(
             Decimal(0),
         )
         assert invoice_party + party_base == 0
-        fx_entries = by_account[accounts["6800"]]
+        fx_entries = by_account[accounts["6801"]]
         assert sum((Decimal(str(row[fx_side])) for row in fx_entries), Decimal(0)) == Decimal(
             fx_amount
         )
@@ -227,3 +227,307 @@ async def test_half_up_base_conversion_boundary(fx_tenant: dict[str, Any]) -> No
         assert Decimal(str(bank["debit"])) == Decimal("0.01")
     finally:
         await admin.close()
+
+
+async def _pay(
+    app: Any,
+    *,
+    invoice: dict[str, Any],
+    amount: str,
+    rate: str,
+    payment_account: Any,
+    payment_type: str = "Receive",
+    bank: dict[str, Any] | None = None,
+) -> Any:
+    invoice_type = "Sales Invoice" if payment_type == "Receive" else "Purchase Invoice"
+    return await create_payment(
+        app,
+        payment_type=payment_type,
+        payment_account=payment_account,
+        bank_account=None if bank is None else bank["id"],
+        amount=amount,
+        currency="KWD",
+        posting_date="2026-02-15",
+        exchange_rate=rate,
+        allocations=[allocation(invoice, invoice_type=invoice_type, amount=amount)],
+    )
+
+
+async def _party_and_fx_balances(
+    admin: Any, tenant_id: Any, entity: str, invoice_id: Any, accounts: dict[str, Any]
+) -> tuple[Decimal, Decimal]:
+    entries = await fetch_gl(admin, tenant_id, entity, UUID(str(invoice_id)))
+    party = sum(
+        (
+            Decimal(str(row["debit"])) - Decimal(str(row["credit"]))
+            for row in entries
+            if UUID(str(row["account"])) == accounts["6000"]
+            or UUID(str(row["account"])) == accounts["6300"]
+        ),
+        Decimal(0),
+    )
+    payments = await admin.fetch(
+        "SELECT source_id FROM accounting.gl_entry"
+        " WHERE tenant_id = $1 AND source_entity = 'payments.PaymentEntry'"
+        " AND is_reversal = false",
+        tenant_id,
+    )
+    payment_ids = {UUID(str(row["source_id"])) for row in payments}
+    fx = Decimal(0)
+    for payment_id in payment_ids:
+        rows = await fetch_gl(admin, tenant_id, PAYMENT, payment_id)
+        party += sum(
+            (
+                Decimal(str(row["debit"])) - Decimal(str(row["credit"]))
+                for row in rows
+                if UUID(str(row["account"])) == accounts["6000"]
+                or UUID(str(row["account"])) == accounts["6300"]
+            ),
+            Decimal(0),
+        )
+        fx += sum(
+            (
+                Decimal(str(row["debit"])) - Decimal(str(row["credit"]))
+                for row in rows
+                if UUID(str(row["account"])) == accounts["6801"]
+            ),
+            Decimal(0),
+        )
+    return party, fx
+
+
+async def test_three_partial_fx_payments_close_the_party_account(
+    fx_tenant: dict[str, Any],
+) -> None:
+    tenants = fx_tenant
+    accounts = tenants["accounts"]
+    app = app_for(tenants["users"]["admin"], ("Tenant Admin",))
+    await configure_payment_settings(app, advance=accounts["6800"], exchange=accounts["6801"])
+    invoice = await _invoice(app, SALES, amount="100", rate="2.48")
+    bank = await create_bank_account(app, account=accounts["6700"], bank_name="KWD", currency="KWD")
+    for amount, rate in (("33.333", "2.60"), ("33.333", "2.30"), ("33.334", "2.48")):
+        payment = await _pay(
+            app,
+            invoice=invoice,
+            amount=amount,
+            rate=rate,
+            payment_account=accounts["6700"],
+            bank=bank,
+        )
+        submitted = await submit_doc(app, PAYMENT, payment)
+        assert submitted.status_code == 200, submitted.text
+    reread = (await api_request(app, "GET", f"/api/v1/resource/{SALES}/{invoice['id']}")).json()
+    assert Decimal(reread["outstanding_amount"]) == Decimal(0)
+    assert reread["status"] == "Paid"
+    admin = await connect_admin()
+    try:
+        party, fx = await _party_and_fx_balances(
+            admin, tenants["tenant_id"], SALES, invoice["id"], accounts
+        )
+        assert party == 0
+        assert fx != 0
+    finally:
+        await admin.close()
+
+
+async def test_cancelled_payment_is_excluded_from_settled_fx_base(
+    fx_tenant: dict[str, Any],
+) -> None:
+    tenants = fx_tenant
+    accounts = tenants["accounts"]
+    app = app_for(tenants["users"]["admin"], ("Tenant Admin",))
+    await configure_payment_settings(app, advance=accounts["6800"], exchange=accounts["6801"])
+    invoice = await _invoice(app, SALES, amount="100", rate="2.48")
+    bank = await create_bank_account(app, account=accounts["6700"], bank_name="KWD", currency="KWD")
+    first = await _pay(
+        app, invoice=invoice, amount="40", rate="2.60", payment_account=accounts["6700"], bank=bank
+    )
+    submitted = await submit_doc(app, PAYMENT, first)
+    assert submitted.status_code == 200, submitted.text
+    cancelled = await api_request(
+        app,
+        "POST",
+        f"/api/v1/resource/{PAYMENT}/{first['id']}/actions/cancel",
+        json={"version": submitted.json()["version"]},
+    )
+    assert cancelled.status_code == 200, cancelled.text
+    second = await _pay(
+        app, invoice=invoice, amount="100", rate="2.30", payment_account=accounts["6700"], bank=bank
+    )
+    submitted_second = await submit_doc(app, PAYMENT, second)
+    assert submitted_second.status_code == 200, submitted_second.text
+    admin = await connect_admin()
+    try:
+        party, _fx = await _party_and_fx_balances(
+            admin, tenants["tenant_id"], SALES, invoice["id"], accounts
+        )
+        assert party == 0
+    finally:
+        await admin.close()
+
+
+async def test_fx_rounding_residue_on_the_last_payment(
+    fx_tenant: dict[str, Any],
+) -> None:
+    tenants = fx_tenant
+    accounts = tenants["accounts"]
+    app = app_for(tenants["users"]["admin"], ("Tenant Admin",))
+    await configure_payment_settings(app, advance=accounts["6800"], exchange=accounts["6801"])
+    invoice = await _invoice(app, SALES, amount="0.100", rate="2.485")
+    bank = await create_bank_account(app, account=accounts["6700"], bank_name="KWD", currency="KWD")
+    for amount in ("0.033", "0.033", "0.034"):
+        payment = await _pay(
+            app,
+            invoice=invoice,
+            amount=amount,
+            rate="2.485",
+            payment_account=accounts["6700"],
+            bank=bank,
+        )
+        submitted = await submit_doc(app, PAYMENT, payment)
+        assert submitted.status_code == 200, submitted.text
+    reread = (await api_request(app, "GET", f"/api/v1/resource/{SALES}/{invoice['id']}")).json()
+    assert Decimal(reread["outstanding_amount"]) == Decimal(0)
+    admin = await connect_admin()
+    try:
+        party, _fx = await _party_and_fx_balances(
+            admin, tenants["tenant_id"], SALES, invoice["id"], accounts
+        )
+        assert party == 0
+    finally:
+        await admin.close()
+
+
+async def test_seeded_fallback_exchange_account(fx_tenant: dict[str, Any]) -> None:
+    tenants = fx_tenant
+    accounts = tenants["accounts"]
+    app = app_for(tenants["users"]["admin"], ("Tenant Admin",))
+    await configure_payment_settings(app, advance=accounts["6800"])
+    admin = await connect_admin()
+    try:
+        seeded = await admin.fetchval(
+            "INSERT INTO accounting.account"
+            " (tenant_id, name, account_code, account_name, root_type, account_type,"
+            "  is_group, is_system, owner_id, created_by, modified_by)"
+            " VALUES ($1, 'ACC-FX', '5400', 'Exchange Gain/Loss', 'Expense', 'none',"
+            "  false, true, $2, $2, $2) RETURNING id",
+            tenants["tenant_id"],
+            tenants["users"]["admin"]["user_id"],
+        )
+    finally:
+        await admin.close()
+    invoice = await _invoice(app, SALES, amount="100", rate="2.48")
+    bank = await create_bank_account(app, account=accounts["6700"], bank_name="KWD", currency="KWD")
+    payment = await _pay(
+        app, invoice=invoice, amount="100", rate="2.60", payment_account=accounts["6700"], bank=bank
+    )
+    submitted = await submit_doc(app, PAYMENT, payment)
+    assert submitted.status_code == 200, submitted.text
+    admin = await connect_admin()
+    try:
+        entries = await fetch_gl(admin, tenants["tenant_id"], PAYMENT, UUID(payment["id"]))
+        assert any(UUID(str(row["account"])) == UUID(str(seeded)) for row in entries)
+    finally:
+        await admin.close()
+
+
+async def test_missing_exchange_account_is_refused(fx_tenant: dict[str, Any]) -> None:
+    tenants = fx_tenant
+    accounts = tenants["accounts"]
+    app = app_for(tenants["users"]["admin"], ("Tenant Admin",))
+    await configure_payment_settings(app, advance=accounts["6800"])
+    invoice = await _invoice(app, SALES, amount="100", rate="2.48")
+    bank = await create_bank_account(app, account=accounts["6700"], bank_name="KWD", currency="KWD")
+    payment = await _pay(
+        app, invoice=invoice, amount="100", rate="2.60", payment_account=accounts["6700"], bank=bank
+    )
+    refused = await submit_doc(app, PAYMENT, payment)
+    assert refused.status_code == 400, refused.text
+    assert any(error["field"] == "exchange_gain_loss_account" for error in refused.json()["errors"])
+
+
+async def test_multi_invoice_remainder_distribution(fx_tenant: dict[str, Any]) -> None:
+    tenants = fx_tenant
+    accounts = tenants["accounts"]
+    app = app_for(tenants["users"]["admin"], ("Tenant Admin",))
+    await configure_payment_settings(app, advance=accounts["6800"], exchange=accounts["6801"])
+    invoices = [await _invoice(app, SALES, amount="33.333", rate="1") for _ in range(3)]
+    payment = await create_payment(
+        app,
+        payment_account=accounts["6700"],
+        amount="99.999",
+        currency="KWD",
+        posting_date="2026-02-15",
+        exchange_rate="1",
+        allocations=[
+            allocation(invoice, invoice_type="Sales Invoice", amount="33.333")
+            for invoice in invoices
+        ],
+    )
+    submitted = await submit_doc(app, PAYMENT, payment)
+    assert submitted.status_code == 200, submitted.text
+    admin = await connect_admin()
+    try:
+        entries = await fetch_gl(admin, tenants["tenant_id"], PAYMENT, UUID(payment["id"]))
+        party_debits = sum(
+            (
+                Decimal(str(row["debit"]))
+                for row in entries
+                if UUID(str(row["account"])) == accounts["6000"]
+            ),
+            Decimal(0),
+        )
+        party_credits = sum(
+            (
+                Decimal(str(row["credit"]))
+                for row in entries
+                if UUID(str(row["account"])) == accounts["6000"]
+            ),
+            Decimal(0),
+        )
+        assert party_debits == Decimal(0)
+        # 99.999 KWD converts to exactly 100.00 base with one cent of
+        # remainder distributed across the three equal 33.333 weights.
+        assert party_credits == Decimal("99.99")
+    finally:
+        await admin.close()
+    for invoice in invoices:
+        reread = (await api_request(app, "GET", f"/api/v1/resource/{SALES}/{invoice['id']}")).json()
+        assert Decimal(reread["outstanding_amount"]) == Decimal(0)
+
+
+def test_base_cents_rounds_half_up() -> None:
+    from erp_payments.posting import _base_cents, _cents
+
+    assert _base_cents(Decimal("1.005")) == 101
+    assert _cents(Decimal("0.005"), rate=Decimal(1)) == 1
+
+
+async def test_tenant_own_5400_account_is_not_the_seeded_fallback(
+    fx_tenant: dict[str, Any],
+) -> None:
+    tenants = fx_tenant
+    accounts = tenants["accounts"]
+    app = app_for(tenants["users"]["admin"], ("Tenant Admin",))
+    await configure_payment_settings(app, advance=accounts["6800"])
+    admin = await connect_admin()
+    try:
+        await admin.execute(
+            "INSERT INTO accounting.account"
+            " (tenant_id, name, account_code, account_name, root_type, account_type,"
+            "  is_group, is_system, owner_id, created_by, modified_by)"
+            " VALUES ($1, 'ACC-CUSTOM-FX', '5400', 'Exchange Gain/Loss', 'Expense', 'none',"
+            "  false, false, $2, $2, $2)",
+            tenants["tenant_id"],
+            tenants["users"]["admin"]["user_id"],
+        )
+    finally:
+        await admin.close()
+    invoice = await _invoice(app, SALES, amount="100", rate="2.48")
+    bank = await create_bank_account(app, account=accounts["6700"], bank_name="KWD", currency="KWD")
+    payment = await _pay(
+        app, invoice=invoice, amount="100", rate="2.60", payment_account=accounts["6700"], bank=bank
+    )
+    refused = await submit_doc(app, PAYMENT, payment)
+    assert refused.status_code == 400, refused.text
+    assert any(error["field"] == "exchange_gain_loss_account" for error in refused.json()["errors"])

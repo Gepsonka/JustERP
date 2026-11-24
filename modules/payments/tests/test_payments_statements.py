@@ -12,6 +12,7 @@ import asyncio
 from datetime import date
 from decimal import Decimal
 from typing import Any
+from uuid import UUID
 
 import pytest
 from payments_helpers import (
@@ -19,6 +20,7 @@ from payments_helpers import (
     api_request,
     app_for,
     configure_advance,
+    connect_admin,
     create_bank_account,
     create_doc,
     create_payment,
@@ -547,11 +549,12 @@ async def test_match_rejections(payments_tenants: dict[str, Any]) -> None:
     wrong_currency = await create_payment(
         app,
         payment_account=tenants["accounts"]["6700"],
-        bank_account=bank["id"],
         amount="50",
         currency="EUR",
         exchange_rate="1.1",
     )
+    submitted_wrong_currency = await submit_doc(app, PAYMENT, wrong_currency)
+    assert submitted_wrong_currency.status_code == 200, submitted_wrong_currency.text
     refused_currency = await api_request(
         app,
         "POST",
@@ -559,6 +562,27 @@ async def test_match_rejections(payments_tenants: dict[str, Any]) -> None:
         json={"payment_entry": wrong_currency["id"]},
     )
     assert refused_currency.status_code == 400, refused_currency.text
+    assert "currenc" in refused_currency.text.lower()
+
+    wrong_direction = await create_payment(
+        app,
+        payment_type="Pay",
+        party="ACME",
+        payment_account=tenants["accounts"]["6700"],
+        bank_account=bank["id"],
+        amount="50",
+        posting_date="2026-02-15",
+    )
+    submitted_wrong_direction = await submit_doc(app, PAYMENT, wrong_direction)
+    assert submitted_wrong_direction.status_code == 200, submitted_wrong_direction.text
+    refused_direction = await api_request(
+        app,
+        "POST",
+        f"/api/v1/payments/statement-lines/{lines[3]['id']}/match",
+        json={"payment_entry": wrong_direction["id"]},
+    )
+    assert refused_direction.status_code == 400, refused_direction.text
+    assert "deposit" in refused_direction.text.lower()
 
     foreign_payment = await create_payment(
         theirs, payment_account=tenants["other_accounts"]["6700"], amount="10"
@@ -687,6 +711,13 @@ async def test_payments_user_reads_reconciliation_but_cannot_reconcile(
         f"/api/v1/payments/statement-lines/{line['id']}/unmatch",
     )
     assert match_denied.status_code == 403, match_denied.text
+    create_denied = await api_request(
+        clerk,
+        "POST",
+        f"/api/v1/payments/statement-lines/{line['id']}/create-payment",
+        json={"party": "ACME"},
+    )
+    assert create_denied.status_code == 403, create_denied.text
 
 
 def test_match_score_components_and_date_window() -> None:
@@ -774,6 +805,30 @@ async def test_reconciliation_uses_the_statement_date_and_bank_currency(
     )
     submitted_payment = await submit_doc(app, PAYMENT, payment)
     assert submitted_payment.status_code == 200, submitted_payment.text
+    later_invoice = await seed_invoice(
+        app,
+        SALES,
+        posting_date="2026-02-22",
+        currency="KWD",
+        lines=[{"item": "Service", "qty": "1", "rate": "100", "tax_rate": "0"}],
+        exchange_rate="2.48",
+    )
+    later_submitted = await submit_doc(app, SALES, later_invoice)
+    assert later_submitted.status_code == 200, later_submitted.text
+    later_payment = await create_payment(
+        app,
+        payment_account=tenants["accounts"]["6700"],
+        bank_account=bank["id"],
+        amount="100",
+        currency="KWD",
+        posting_date="2026-02-25",
+        exchange_rate="2.48",
+        allocations=[
+            allocation(later_submitted.json(), invoice_type="Sales Invoice", amount="100")
+        ],
+    )
+    later_submitted_payment = await submit_doc(app, PAYMENT, later_payment)
+    assert later_submitted_payment.status_code == 200, later_submitted_payment.text
     imported = await _import(
         app,
         bank["id"],
@@ -789,9 +844,9 @@ async def test_reconciliation_uses_the_statement_date_and_bank_currency(
     assert summary["as_of"] == "2026-02-20"
     assert summary["currency_code"] == "KWD"
     assert summary["places"] == 3
-    assert Decimal(summary["gl_balance"]) == Decimal("100.000")
-    assert Decimal(summary["statement_closing_balance"]) == Decimal("100.000")
-    assert Decimal(summary["difference"]) == Decimal("0.000")
+    assert summary["gl_balance"] == "100.000"
+    assert summary["statement_closing_balance"] == "100.000"
+    assert summary["difference"] == "0.000"
 
 
 async def test_suggestions_sort_exact_before_partial(
@@ -833,3 +888,236 @@ async def test_suggestions_sort_exact_before_partial(
         exact["id"],
         partial["id"],
     ]
+
+
+async def test_statement_import_defaults_a_blank_opening_balance_to_zero(
+    payments_tenants: dict[str, Any],
+) -> None:
+    tenants = payments_tenants
+    app = app_for(tenants["users"]["admin"], ("Tenant Admin",))
+    bank = await create_bank_account(app, account=tenants["accounts"]["6700"])
+    base = {
+        "bank_account": bank["id"],
+        "statement_date": "2026-02-28",
+        "closing_balance": "10",
+        "csv_text": "Date,Description,Amount\n2026-02-15,Opening,10.00\n",
+        "mapping": {"date": "Date", "description": "Description", "amount": "Amount"},
+    }
+    omitted = await api_request(app, "POST", "/api/v1/payments/statements/import", json=base)
+    assert omitted.status_code == 200, omitted.text
+    assert Decimal(omitted.json()["statement"]["opening_balance"]) == Decimal(0)
+    nulled = await api_request(
+        app,
+        "POST",
+        "/api/v1/payments/statements/import",
+        json={**base, "opening_balance": None, "statement_date": "2026-03-31"},
+    )
+    assert nulled.status_code == 200, nulled.text
+    assert Decimal(nulled.json()["statement"]["opening_balance"]) == Decimal(0)
+
+
+async def test_fingerprint_keeps_lines_that_differ_in_one_field(
+    payments_tenants: dict[str, Any],
+) -> None:
+    tenants = payments_tenants
+    app = app_for(tenants["users"]["admin"], ("Tenant Admin",))
+    bank = await create_bank_account(app, account=tenants["accounts"]["6700"])
+    csv_text = (
+        "Date,Description,Amount,Reference\n"
+        "2026-02-15,Same,10.00,REF\n"
+        "2026-02-16,Same,10.00,REF\n"
+        "2026-02-15,Same,11.00,REF\n"
+        "2026-02-15,Same,10.00,REF-2\n"
+    )
+    imported = await _import(app, bank["id"], csv_text=csv_text, closing="41.00")
+    assert imported.status_code == 200, imported.text
+    assert imported.json()["line_count"] == 4
+    lines = (
+        await api_request(app, "GET", f"/api/v1/resource/{LINE}?limit=100&order_by=line_date")
+    ).json()["items"]
+    assert len(lines) == 4
+
+
+async def test_match_waits_for_the_payment_row_lock(
+    payments_tenants: dict[str, Any],
+) -> None:
+    tenants = payments_tenants
+    app = app_for(tenants["users"]["admin"], ("Tenant Admin",))
+    bank = await create_bank_account(app, account=tenants["accounts"]["6700"])
+    await configure_advance(app, tenants["accounts"]["6800"])
+    imported = await _import(
+        app,
+        bank["id"],
+        csv_text="Date,Description,Amount,Reference\n2026-02-15,Locked,50.00,L1\n",
+        closing="50.00",
+    )
+    assert imported.status_code == 200, imported.text
+    line = (await api_request(app, "GET", f"/api/v1/resource/{LINE}?limit=1")).json()["items"][0]
+    payment = await create_payment(
+        app, payment_account=tenants["accounts"]["6700"], bank_account=bank["id"], amount="50"
+    )
+    submitted = await submit_doc(app, PAYMENT, payment)
+    assert submitted.status_code == 200, submitted.text
+    admin = await connect_admin()
+    transaction = admin.transaction()
+    await transaction.start()
+    try:
+        await admin.fetchrow(
+            "SELECT id FROM payments.payment_entry WHERE id = $1 FOR UPDATE",
+            UUID(payment["id"]),
+        )
+        task = asyncio.create_task(
+            api_request(
+                app,
+                "POST",
+                f"/api/v1/payments/statement-lines/{line['id']}/match",
+                json={"payment_entry": payment["id"]},
+            )
+        )
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(asyncio.shield(task), timeout=0.75)
+        assert not task.done(), "match must wait for the payment row lock"
+    finally:
+        await transaction.rollback()
+        await admin.close()
+    response = await asyncio.wait_for(task, timeout=15)
+    assert response.status_code == 200, response.text
+
+
+async def test_cancel_waits_for_the_matched_line_lock(
+    payments_tenants: dict[str, Any],
+) -> None:
+    tenants = payments_tenants
+    app = app_for(tenants["users"]["admin"], ("Tenant Admin",))
+    bank = await create_bank_account(app, account=tenants["accounts"]["6700"])
+    await configure_advance(app, tenants["accounts"]["6800"])
+    imported = await _import(
+        app,
+        bank["id"],
+        csv_text="Date,Description,Amount,Reference\n2026-02-15,Locked,50.00,L2\n",
+        closing="50.00",
+    )
+    assert imported.status_code == 200, imported.text
+    line = (await api_request(app, "GET", f"/api/v1/resource/{LINE}?limit=1")).json()["items"][0]
+    payment = await create_payment(
+        app, payment_account=tenants["accounts"]["6700"], bank_account=bank["id"], amount="50"
+    )
+    submitted = await submit_doc(app, PAYMENT, payment)
+    assert submitted.status_code == 200, submitted.text
+    matched = await api_request(
+        app,
+        "POST",
+        f"/api/v1/payments/statement-lines/{line['id']}/match",
+        json={"payment_entry": payment["id"]},
+    )
+    assert matched.status_code == 200, matched.text
+    admin = await connect_admin()
+    transaction = admin.transaction()
+    await transaction.start()
+    try:
+        await admin.fetchrow(
+            "SELECT id FROM payments.bank_statement_line WHERE id = $1 FOR UPDATE",
+            UUID(line["id"]),
+        )
+        task = asyncio.create_task(
+            api_request(
+                app,
+                "POST",
+                f"/api/v1/resource/{PAYMENT}/{payment['id']}/actions/cancel",
+                json={"version": submitted.json()["version"]},
+            )
+        )
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(asyncio.shield(task), timeout=0.75)
+        assert not task.done(), "cancel must wait for the matched line lock"
+    finally:
+        await transaction.rollback()
+        await admin.close()
+    response = await asyncio.wait_for(task, timeout=15)
+    assert response.status_code == 400, response.text
+
+
+async def test_import_rejects_inactive_bank_account(
+    payments_tenants: dict[str, Any],
+) -> None:
+    tenants = payments_tenants
+    app = app_for(tenants["users"]["admin"], ("Tenant Admin",))
+    bank = await create_bank_account(
+        app, account=tenants["accounts"]["6700"], bank_name="Inactive", active=False
+    )
+    response = await _import(app, bank["id"])
+    assert response.status_code == 400, response.text
+    assert "inactive" in response.text.lower()
+
+
+async def test_import_hash_covers_content_and_parallel_overlaps_share_lines(
+    payments_tenants: dict[str, Any],
+) -> None:
+    tenants = payments_tenants
+    app = app_for(tenants["users"]["admin"], ("Tenant Admin",))
+    bank = await create_bank_account(app, account=tenants["accounts"]["6700"])
+    first_csv = "Date,Description,Amount,Reference\n2026-02-15,Shared,10.00,A\n"
+    second_csv = (
+        "Date,Description,Amount,Reference\n2026-02-15,Shared,10.00,A\n2026-02-16,New,20.00,B\n"
+    )
+    first = await _import(app, bank["id"], csv_text=first_csv, closing="10.00")
+    assert first.status_code == 200, first.text
+    changed = await _import(
+        app,
+        bank["id"],
+        csv_text=first_csv.replace("Shared", "Changed"),
+        statement_date="2026-03-01",
+        closing="10.00",
+    )
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["created"] is True
+
+    other_bank = await create_bank_account(
+        app, account=tenants["accounts"]["6701"], bank_name="Parallel"
+    )
+    responses = await asyncio.wait_for(
+        asyncio.gather(
+            _import(app, other_bank["id"], csv_text=first_csv, closing="10.00"),
+            _import(app, other_bank["id"], csv_text=second_csv, closing="30.00"),
+        ),
+        timeout=30,
+    )
+    assert all(response.status_code == 200 for response in responses), [
+        response.text for response in responses
+    ]
+    lines = (await api_request(app, "GET", f"/api/v1/resource/{LINE}?limit=100")).json()["items"]
+    own_lines = [line for line in lines if line["bank_account"] == other_bank["id"]]
+    assert sorted(line["description"] for line in own_lines) == ["New", "Shared"]
+
+
+async def test_matched_line_response_includes_the_payment_name(
+    payments_tenants: dict[str, Any],
+) -> None:
+    tenants = payments_tenants
+    app = app_for(tenants["users"]["admin"], ("Tenant Admin",))
+    bank = await create_bank_account(app, account=tenants["accounts"]["6700"])
+    await configure_advance(app, tenants["accounts"]["6800"])
+    imported = await _import(
+        app,
+        bank["id"],
+        csv_text="Date,Description,Amount,Reference\n2026-02-15,Named,50.00,N1\n",
+        closing="50.00",
+    )
+    assert imported.status_code == 200, imported.text
+    line = (await api_request(app, "GET", f"/api/v1/resource/{LINE}?limit=1")).json()["items"][0]
+    payment = await create_payment(
+        app, payment_account=tenants["accounts"]["6700"], bank_account=bank["id"], amount="50"
+    )
+    submitted = await submit_doc(app, PAYMENT, payment)
+    assert submitted.status_code == 200, submitted.text
+    matched = await api_request(
+        app,
+        "POST",
+        f"/api/v1/payments/statement-lines/{line['id']}/match",
+        json={"payment_entry": payment["id"]},
+    )
+    assert matched.status_code == 200, matched.text
+    context = (
+        await api_request(app, "GET", f"/api/v1/payments/reconciliation?bank_account={bank['id']}")
+    ).json()
+    assert context["lines"][0]["payment_name"] == payment["name"]

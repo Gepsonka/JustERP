@@ -152,12 +152,14 @@ test.describe("payments", () => {
         version: 3,
       }),
     );
-    await page.route("**/api/v1/payments/invoices/**/register-payment", async (route) =>
-      json(route, 200, {
+    let registerBody: Record<string, unknown> | null = null;
+    await page.route("**/api/v1/payments/invoices/**/register-payment", async (route) => {
+      registerBody = route.request().postDataJSON() as Record<string, unknown>;
+      await json(route, 200, {
         payment: { id: "pay-1", name: "PAY-2026-00001", version: 1 },
         invoice: { id: "inv-1", outstanding_amount: "0.00", status: "Paid" },
-      }),
-    );
+      });
+    });
     await page.route(`**/api/v1/resource/${PAYMENT}/pay-1`, async (route) =>
       json(route, 200, {
         id: "pay-1",
@@ -180,6 +182,8 @@ test.describe("payments", () => {
     await page.getByRole("button", { name: "Record payment" }).click();
     await page.waitForURL(new RegExp(`/app/${PAYMENT}/pay-1$`));
     await expect(page.getByRole("heading", { name: "PAY-2026-00001" })).toBeVisible();
+    expect(registerBody).not.toBeNull();
+    expect(registerBody).not.toHaveProperty("reference");
   });
 
   test("reconciles a statement line against a suggested payment", async ({ page }) => {
@@ -287,5 +291,72 @@ test.describe("payments", () => {
     await expect(page.getByRole("option", { name: /ACME transfer/ })).toBeVisible();
     await page.getByRole("button", { name: "Match" }).click();
     await expect(page.getByText("Matched", { exact: true })).toBeVisible();
+  });
+
+  test("imports a statement with the opening balance left blank", async ({ page }) => {
+    await installShell(page);
+    let importBody: Record<string, unknown> | null = null;
+    await page.route("**/api/v1/resource/payments.BankAccount?**", async (route) =>
+      json(route, 200, {
+        items: [
+          {
+            id: "bank-1",
+            name: "BANK-00001",
+            bank_name: "Main Bank",
+            account_number: "123",
+            iban: null,
+            account: "acc-bank",
+            currency_code: "USD",
+            active: true,
+          },
+        ],
+      }),
+    );
+    await page.route("**/api/v1/payments/reconciliation?**", async (route) =>
+      json(route, 200, {
+        bank_account: {
+          id: "bank-1",
+          name: "BANK-00001",
+          bank_name: "Main Bank",
+          account_number: "123",
+          iban: null,
+          account: "acc-bank",
+          currency_code: "USD",
+          active: true,
+        },
+        statement: null,
+        lines: [],
+        payments: [],
+        matched_totals: {},
+        unmatched_amount: "0",
+        summary: {
+          gl_balance: null,
+          statement_closing_balance: "0.00",
+          difference: null,
+          unmatched_amount: "0",
+          currency_code: "USD",
+          places: 2,
+          as_of: null,
+          gl_available: false,
+          unavailable_reason: "accounting.posting is unavailable",
+        },
+      }),
+    );
+    await page.route("**/api/v1/payments/statements/import", async (route) => {
+      importBody = route.request().postDataJSON() as Record<string, unknown>;
+      await json(route, 200, { statement: {}, created: true, line_count: 1 });
+    });
+    await signIn(page);
+    await page.goto("/app/payments/reconciliation");
+    await page.getByRole("button", { name: "Import CSV" }).click();
+    await page.getByLabel("CSV file").setInputFiles({
+      name: "statement.csv",
+      mimeType: "text/csv",
+      buffer: Buffer.from("Date,Description,Amount,Reference\n2026-02-15,One,10.00,REF\n"),
+    });
+    await page.getByLabel("Statement date").fill("2026-02-28");
+    await page.getByRole("button", { name: "Import" }).click();
+    await expect.poll(() => importBody).not.toBeNull();
+    expect(importBody).toMatchObject({ opening_balance: "0" });
   });
 });

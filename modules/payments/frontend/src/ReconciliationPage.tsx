@@ -47,6 +47,7 @@ export function ReconciliationPage(): JSX.Element {
   const [bankAccount, setBankAccount] = useState<string | null>(null);
   const [selectedLine, setSelectedLine] = useState<string | null>(null);
   const [importOpen, setImportOpen] = useState(false);
+  const [party, setParty] = useState("");
   const [error, setError] = useState<string | null>(null);
   const lineRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
@@ -158,7 +159,8 @@ export function ReconciliationPage(): JSX.Element {
   });
 
   const createPayment = useMutation({
-    mutationFn: (lineId: string) => createPaymentFromLine(lineId, {}),
+    mutationFn: (input: { lineId: string; party: string }) =>
+      createPaymentFromLine(input.lineId, input.party === "" ? {} : { party: input.party }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: [...KEY, bankAccount] });
     },
@@ -175,7 +177,10 @@ export function ReconciliationPage(): JSX.Element {
   }
 
   function onLinesKeyDown(event: KeyboardEvent<HTMLDivElement>): void {
-    const current = lines.findIndex((line) => line.id === selectedLine);
+    const focused = Object.entries(lineRefs.current).find(
+      ([, element]) => element === event.target,
+    )?.[0];
+    const current = lines.findIndex((line) => line.id === (focused ?? selectedLine));
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
       const line = lines[current];
@@ -369,11 +374,22 @@ export function ReconciliationPage(): JSX.Element {
                       </div>
                     ))
                   )}
+                  <div className="flex flex-col gap-1.5">
+                    <Label htmlFor="payments-create-party">
+                      {t("payments.reconciliation.party")}
+                    </Label>
+                    <Input
+                      id="payments-create-party"
+                      value={party}
+                      disabled={createPayment.isPending}
+                      onChange={(event) => setParty(event.target.value)}
+                    />
+                  </div>
                   <Button
                     type="button"
                     variant="outline"
                     disabled={createPayment.isPending}
-                    onClick={() => createPayment.mutate(selected.id)}
+                    onClick={() => createPayment.mutate({ lineId: selected.id, party })}
                   >
                     <Plus aria-hidden className="size-4" />
                     {t("payments.reconciliation.create_payment")}
@@ -456,7 +472,7 @@ function ImportDialog({
       const result = await importStatement({
         bank_account: bankAccountId,
         statement_date: statementDate,
-        ...(opening === "" ? {} : { opening_balance: opening }),
+        opening_balance: opening === "" ? "0" : opening,
         closing_balance: closing,
         csv_text: csv,
         decimal_separator: decimalSeparator,

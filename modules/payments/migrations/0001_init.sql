@@ -227,7 +227,7 @@ begin
     from payments.payment_entry
    where id = new.parent_id and tenant_id = new.tenant_id and deleted_at is null;
   if v_payment_amount is null then
-    raise exception 'Payment allocation names an unknown payment'
+    raise exception '[user-facing] Payment allocation names an unknown payment'
       using errcode = 'P0001';
   end if;
   select coalesce(sum(allocated_amount), 0) into v_allocated
@@ -236,7 +236,7 @@ begin
      and parent_field = new.parent_field and deleted_at is null
      and id <> new.id;
   if v_allocated + new.allocated_amount > v_payment_amount then
-    raise exception 'Payment allocation exceeds the payment amount'
+    raise exception '[user-facing] Payment allocation exceeds the payment amount'
       using errcode = 'P0001';
   end if;
 
@@ -248,15 +248,15 @@ begin
     ' from %s where id = $1 and tenant_id = $2 and deleted_at is null', v_table)
     into v_invoice using new.invoice, new.tenant_id;
   if v_invoice.id is null then
-    raise exception 'Payment allocation names an unknown invoice'
+    raise exception '[user-facing] Payment allocation names an unknown invoice'
       using errcode = 'P0001';
   end if;
   if v_invoice.docstatus <> 1 then
-    raise exception 'Payment allocation names an invoice that is not submitted'
+    raise exception '[user-facing] Payment allocation names an invoice that is not submitted'
       using errcode = 'P0001';
   end if;
   if v_invoice.currency_code <> v_payment_currency then
-    raise exception 'Payment allocation names an invoice in another currency'
+    raise exception '[user-facing] Payment allocation names an invoice in another currency'
       using errcode = 'P0001';
   end if;
   select coalesce(sum(allocated_amount), 0) into v_allocated
@@ -265,7 +265,7 @@ begin
      and parent_field = new.parent_field and invoice = new.invoice
      and deleted_at is null and id <> new.id;
   if v_allocated + new.allocated_amount > v_invoice.outstanding_amount then
-    raise exception 'Payment allocation exceeds the invoice outstanding amount'
+    raise exception '[user-facing] Payment allocation exceeds the invoice outstanding amount'
       using errcode = 'P0001';
   end if;
   return new;
@@ -286,11 +286,11 @@ begin
     return coalesce(new, old);
   end if;
   if tg_op = 'DELETE' then
-    raise exception 'Matched bank statement lines are locked'
+    raise exception '[user-facing] Matched bank statement lines are locked'
       using errcode = 'P0001', hint = 'Un-match the line first';
   end if;
   if new.payment_entry is not null then
-    raise exception 'Matched bank statement lines are locked'
+    raise exception '[user-facing] Matched bank statement lines are locked'
       using errcode = 'P0001', hint = 'Un-match the line first';
   end if;
   if (to_jsonb(new) - 'payment_entry' - 'status' - 'matched_amount'
@@ -298,7 +298,7 @@ begin
      is distinct from
      (to_jsonb(old) - 'payment_entry' - 'status' - 'matched_amount'
        - 'modified_at' - 'modified_by' - 'version') then
-    raise exception 'Only the payment link can change while un-matching'
+    raise exception '[user-facing] Only the payment link can change while un-matching'
       using errcode = 'P0001';
   end if;
   return new;

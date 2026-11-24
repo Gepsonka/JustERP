@@ -122,9 +122,10 @@ def data_violation_error(
 ) -> errors.ValidationError:
     """Build the 400 for a database data-rule violation (pure: unit-testable).
 
-    Trigger-authored ``RAISE EXCEPTION`` messages are intentional user
-    guidance (for example a locked statement line); ordinary constraint
-    violations keep the safe generic text so internal SQL never leaks.
+    Only trigger messages explicitly prefixed with ``[user-facing]`` are
+    surfaced (for example a locked statement line). All other trigger and
+    constraint messages keep the safe generic text, so platform internals
+    and tenant ids never leak.
     """
     detail = server_message or "rejected by the database"
     field = column if column is not None else "body"
@@ -183,8 +184,10 @@ def reraise_db_error(
     ):
         logger.warning("Data violation on %s (%s): %s", entity_key, constraint, exc)
         column = getattr(exc, "column_name", None)
+        raw_message = str(exc).split("\n")[0].strip() if isinstance(exc, asyncpg.RaiseError) else ""
+        marker = "[user-facing] "
         server_message = (
-            str(exc).split("\n")[0].strip() if isinstance(exc, asyncpg.RaiseError) else None
+            raw_message.removeprefix(marker) if raw_message.startswith(marker) else None
         )
         raise data_violation_error(
             entity_key,

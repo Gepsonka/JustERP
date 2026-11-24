@@ -89,8 +89,8 @@ payments for the selected line, with an automatic suggestion score:
   withdrawal/Pay) and still have enough unmatched amount;
 - exact amount scores 60, a partial remaining amount 45;
 - a shared non-empty reference scores 25;
-- the payment date scores up to 15, dropping by two per day and zero
-  outside seven days.
+- the payment date scores up to 15, dropping by two per day; candidates
+  dated more than seven days away are not suggested at all.
 
 Match a line to a payment, or create, submit and match a payment from
 the line (direction, amount, bank account, party and reference
@@ -115,7 +115,6 @@ people cannot over-match the same payment.
 | Payments Manager    | Payments, settings, bank data | Entries, settings, bank accounts and statements                |
 | Payments User       | Payments and settings         | Creates and submits payments; edits only own drafts, no cancel |
 | Bank Reconciliation | Payments (read) and bank data | Bank accounts, statements, lines, matching                     |
-| Visitor             | —                             | —                                                              |
 
 Payment staff also need the accounting and invoicing read roles (for
 example `Accounts User` and `Invoicing User`) to pick chart accounts and

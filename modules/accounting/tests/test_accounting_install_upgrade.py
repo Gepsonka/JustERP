@@ -201,6 +201,6 @@ async def test_upgrade_reruns_cleanly_with_data(install_tenant: dict[str, Any]) 
                 " WHERE module = 'accounting' ORDER BY filename"
             )
         ]
-        assert applied == ["0001_init.sql"]
+        assert applied == ["0001_init.sql", "0002_system_account_marker.sql"]
     finally:
         await admin.close()

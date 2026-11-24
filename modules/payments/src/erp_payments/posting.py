@@ -24,7 +24,7 @@ commit: a refusal rolls the whole submit/cancel back.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 from typing import Any, Final
@@ -544,7 +544,7 @@ async def _resolve_accounts(
         exchange = await connection.fetchval(
             "SELECT id FROM accounting.account"
             " WHERE tenant_id = $1 AND deleted_at IS NULL AND not is_group AND not disabled"
-            " AND account_code = $2 LIMIT 1",
+            " AND account_code = $2 AND is_system LIMIT 1",
             tenant_id,
             EXCHANGE_FALLBACK_CODE,
         )
@@ -555,6 +555,7 @@ async def _resolve_accounts(
             tenant_id=tenant_id,
             account_id=exchange,
             field=EXCHANGE_GAIN_LOSS_ACCOUNT,
+            root_types=("Income", "Expense"),
         )
     return payment_account, advance, exchange
 
@@ -635,7 +636,16 @@ def _build_legs(
         )
         if advance_leg is not None:
             legs.append(advance_leg)
-    bank_leg = _sided_leg(payment_account, total_base_cents, side=bank_side, remarks=payment_name)
+    txn_currency = None if plan.currency == plan.base_currency else plan.currency
+    bank_leg = _sided_leg(
+        payment_account,
+        total_base_cents,
+        side=bank_side,
+        remarks=payment_name,
+        transaction_currency=txn_currency,
+        transaction_amount=None if txn_currency is None else plan.amount,
+        exchange_rate=None if txn_currency is None else plan.exchange_rate,
+    )
     if bank_leg is not None:
         legs.append(bank_leg)
     debit = sum((leg.debit for leg in legs), Decimal(0))
@@ -738,20 +748,7 @@ async def prepare_payment(
         allocated_cents=allocated_cents,
         payment_name=payment_name,
     )
-    return PaymentPlan(
-        payment_id=partial.payment_id,
-        payment_name=partial.payment_name,
-        payment_type=partial.payment_type,
-        posting_date=partial.posting_date,
-        party=partial.party,
-        currency=partial.currency,
-        base_currency=partial.base_currency,
-        exchange_rate=partial.exchange_rate,
-        amount=partial.amount,
-        unallocated_amount=partial.unallocated_amount,
-        allocations=partial.allocations,
-        legs=legs,
-    )
+    return replace(partial, legs=legs)
 
 
 async def post_payment(

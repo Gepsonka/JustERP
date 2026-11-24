@@ -112,3 +112,76 @@ async def test_0002_backfill_updates_existing_submitted_invoices(
         )
     finally:
         await admin.close()
+
+
+async def test_invoicing_service_guards_each_layer(invoicing_tenants: dict[str, Any]) -> None:
+    from decimal import Decimal
+
+    from erp_core import errors
+    from erp_invoicing.service import PARTIALLY_PAID, InvoiceService, invoice_status
+
+    tenants = invoicing_tenants
+    admin = await connect_admin()
+    service = InvoiceService()
+    tenant_id = tenants["tenant_id"]
+    owner = tenants["users"]["admin"]["user_id"]
+    try:
+        rows: dict[str, UUID] = {}
+        for name, docstatus, outstanding in (
+            ("SINV-SVC-OPEN", 1, 50),
+            ("SINV-SVC-RESTORE", 1, 10),
+            ("SINV-SVC-DRAFT", 0, 0),
+        ):
+            rows[name] = await admin.fetchval(
+                "INSERT INTO invoicing.sales_invoice"
+                " (tenant_id, name, customer, posting_date, docstatus, status,"
+                "  grand_total, outstanding_amount, owner_id, created_by, modified_by)"
+                " VALUES ($1, $2, 'ACME', '2026-02-10', $3, 'Unpaid', 100, $4, $5, $5, $5)"
+                " RETURNING id",
+                tenant_id,
+                name,
+                docstatus,
+                outstanding,
+                owner,
+            )
+        with pytest.raises(errors.ValidationError, match="only 50"):
+            await service.apply_allocations(
+                admin,
+                tenant_id=tenant_id,
+                allocations=[
+                    {
+                        "invoice_entity": SALES,
+                        "invoice": rows["SINV-SVC-OPEN"],
+                        "amount": Decimal("51"),
+                    }
+                ],
+            )
+        with pytest.raises(errors.ValidationError, match="over-restore"):
+            await service.apply_allocations(
+                admin,
+                tenant_id=tenant_id,
+                allocations=[
+                    {
+                        "invoice_entity": SALES,
+                        "invoice": rows["SINV-SVC-RESTORE"],
+                        "amount": Decimal("95"),
+                    }
+                ],
+                reverse=True,
+            )
+        with pytest.raises(errors.ValidationError, match="not a submitted"):
+            await service.apply_allocations(
+                admin,
+                tenant_id=tenant_id,
+                allocations=[
+                    {
+                        "invoice_entity": SALES,
+                        "invoice": rows["SINV-SVC-DRAFT"],
+                        "amount": Decimal("1"),
+                    }
+                ],
+            )
+        assert invoice_status(Decimal("100"), Decimal("0.5")) == PARTIALLY_PAID
+        assert invoice_status(Decimal("100"), Decimal("0")) == "Paid"
+    finally:
+        await admin.close()

@@ -280,6 +280,7 @@ async def validate_payment_settings(doc: Any, ctx: Any) -> None:
             tenant_id=tenant_id,
             account_id=UUID(str(doc[EXCHANGE_GAIN_LOSS_ACCOUNT])),
             field=EXCHANGE_GAIN_LOSS_ACCOUNT,
+            root_types=("Income", "Expense"),
         )
 
 
@@ -371,13 +372,6 @@ def bank_statement_line_hooks() -> dict[HookEvent, Hook]:
         description = str(doc.get("description") or "")
         amount = to_decimal(doc.get("amount"))
         reference = str(doc["reference"]) if doc.get("reference") else None
-        rows = await engine.tx.connection.fetch(
-            "SELECT fingerprint FROM payments.bank_statement_line"
-            " WHERE tenant_id = $1 AND bank_account = $2 AND deleted_at IS NULL",
-            tenant_id,
-            account,
-        )
-        taken = {str(row["fingerprint"]) for row in rows}
         occurrence = 0
         while True:
             candidate = statement_fingerprint(
@@ -388,7 +382,14 @@ def bank_statement_line_hooks() -> dict[HookEvent, Hook]:
                 reference=reference,
                 occurrence=occurrence,
             )
-            if candidate not in taken:
+            taken = await engine.tx.connection.fetchval(
+                "SELECT 1 FROM payments.bank_statement_line"
+                " WHERE tenant_id = $1 AND bank_account = $2 AND fingerprint = $3",
+                tenant_id,
+                account,
+                candidate,
+            )
+            if taken is None:
                 doc["fingerprint"] = candidate
                 return
             occurrence += 1

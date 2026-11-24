@@ -31,6 +31,7 @@ from uuid import UUID
 from erp_api.resource.read import read_document
 from erp_api.resource.write import create_document
 from erp_core import errors
+from erp_core.naming import allocate_name
 
 from erp_payments.documents import (
     BANK_ACCOUNT,
@@ -90,6 +91,21 @@ def normalize_csv_text(csv_text: str) -> str:
     return csv_text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
 
 
+def _validate_separators(decimal_separator: str, thousands_separator: str) -> None:
+    """Validate the per-file separator configuration exactly once."""
+    for separator in (decimal_separator, thousands_separator):
+        if len(separator) != 1 or separator.isdigit() or separator in "-+()":
+            raise errors.ValidationError(
+                "Invalid statement import: bad separator",
+                field_errors=[{"field": "separators", "message": "use one non-digit character"}],
+            )
+    if decimal_separator == thousands_separator:
+        raise errors.ValidationError(
+            "Invalid statement import: decimal and thousands separators match",
+            field_errors=[{"field": "separators", "message": "choose two different characters"}],
+        )
+
+
 def _parse_amount(
     raw: str,
     *,
@@ -105,17 +121,6 @@ def _parse_amount(
         text = text[1:-1].strip()
     if text in ("", "+", "-"):
         raise _row_error(row, "amount", f"amount {raw!r} is empty")
-    for separator in (decimal_separator, thousands_separator):
-        if len(separator) != 1 or separator.isdigit() or separator in "-+()":
-            raise errors.ValidationError(
-                "Invalid statement import: bad separator",
-                field_errors=[{"field": "separators", "message": "use one non-digit character"}],
-            )
-    if decimal_separator == thousands_separator:
-        raise errors.ValidationError(
-            "Invalid statement import: decimal and thousands separators match",
-            field_errors=[{"field": "separators", "message": "choose two different characters"}],
-        )
     allowed = set("0123456789+-()")
     allowed.update({decimal_separator, thousands_separator})
     if thousands_separator == " ":
@@ -124,6 +129,11 @@ def _parse_amount(
         raise _row_error(row, "amount", f"amount {raw!r} contains non-numeric characters")
     if text.count(decimal_separator) > 1:
         raise _row_error(row, "amount", f"amount {raw!r} has more than one decimal separator")
+    integer_part, _, fraction_part = text.partition(decimal_separator)
+    if thousands_separator in fraction_part:
+        raise _row_error(
+            row, "amount", f"amount {raw!r} has a thousands separator after the decimal"
+        )
     integer_part = text.split(decimal_separator, 1)[0]
     if thousands_separator in integer_part:
         groups = integer_part.split(thousands_separator)
@@ -194,6 +204,7 @@ def parse_statement_csv(
             f"Invalid statement import: the file is larger than {MAX_IMPORT_BYTES} bytes",
             field_errors=[{"field": "csv", "message": "file is too large"}],
         )
+    _validate_separators(decimal_separator, thousands_separator)
     missing = [name for name in REQUIRED_COLUMNS if not mapping.get(name)]
     if missing:
         raise errors.ValidationError(
@@ -304,7 +315,9 @@ async def import_statement(
     )
     tenant_id = engine.tenant_id
     connection = engine.tx.connection
-    lock_key = f"payments:statement:{tenant_id}:{bank_account_id}:{parsed.source_hash}"
+    # Serialize every import into one bank account, not only identical files:
+    # two overlapping re-exports must not race their fingerprint checks.
+    lock_key = f"payments:statement:{tenant_id}:{bank_account_id}"
     await connection.fetchval("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", lock_key)
     existing = await connection.fetchrow(
         "SELECT * FROM payments.bank_statement"
@@ -326,12 +339,13 @@ async def import_statement(
     statement_values: dict[str, Any] = {
         "bank_account": str(bank_account_id),
         "statement_date": statement_date.isoformat(),
+        "opening_balance": format(
+            opening_balance if opening_balance is not None else Decimal(0), "f"
+        ),
         "closing_balance": format(closing_balance, "f"),
         "currency_code": currency,
         "source_hash": parsed.source_hash,
     }
-    if opening_balance is not None:
-        statement_values["opening_balance"] = format(opening_balance, "f")
     if period_start is not None:
         statement_values["period_start"] = period_start.isoformat()
     if period_end is not None:
@@ -340,7 +354,6 @@ async def import_statement(
         statement_values["source_file_name"] = source_file_name
     statement = await create_document(engine, BANK_STATEMENT, statement_values)
     statement_id = UUID(str(statement["id"]))
-    statement_name = str(statement["name"])
     existing_rows = await connection.fetch(
         "SELECT fingerprint FROM payments.bank_statement_line"
         " WHERE tenant_id = $1 AND bank_account = $2 AND deleted_at IS NULL",
@@ -350,7 +363,7 @@ async def import_statement(
     taken = {str(row["fingerprint"]) for row in existing_rows}
     occurrences: dict[tuple[Any, ...], int] = {}
     created = 0
-    for index, line in enumerate(parsed.lines, start=1):
+    for line in parsed.lines:
         key = (line.line_date, line.description, line.amount, line.reference)
         occurrence = occurrences.get(key, 0)
         occurrences[key] = occurrence + 1
@@ -365,6 +378,7 @@ async def import_statement(
         if fingerprint in taken:
             continue
         taken.add(fingerprint)
+        line_name = await allocate_name(connection, tenant_id=tenant_id, series="BSL-.YYYY.-.#####")
         row = await connection.fetchrow(
             "INSERT INTO payments.bank_statement_line"
             " (tenant_id, name, bank_account, statement, line_date, description,"
@@ -375,7 +389,7 @@ async def import_statement(
             " WHERE deleted_at IS NULL DO NOTHING"
             " RETURNING id",
             tenant_id,
-            f"{statement_name}-L{index:05d}",
+            line_name,
             bank_account_id,
             statement_id,
             line.line_date,

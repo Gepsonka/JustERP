@@ -16,9 +16,11 @@ or clearing account. Payments without a remainder never need it; a
 payment with a remainder refuses to submit with the field named when the
 setting is empty. The account must be a live, enabled Asset or Liability
 clearing leaf. The **Exchange gain/loss account** holds the base
-difference when a foreign invoice is paid at another rate; without it the
-payments module falls back to the seeded `5400 Exchange Gain/Loss` chart
-account and refuses clearly when neither exists.
+difference when a foreign invoice is paid at another rate; it must be an
+Income or Expense leaf. Without it the payments module falls back only
+to the **seeded** `5400 Exchange Gain/Loss` chart account (marked as a
+system row, never a tenant-created account with the same code) and
+refuses clearly when neither exists.
 
 Payment accounts must be chart accounts of type `bank` or `cash`; a
 receivable, income or expense account is refused with the field named.

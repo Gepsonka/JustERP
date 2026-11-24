@@ -52,6 +52,7 @@ CHART = (
     ("6700", "Main Bank", "Asset", "bank", None),
     ("6701", "Second Bank", "Asset", "bank", None),
     ("6800", "Payment Clearing", "Asset", "none", None),
+    ("6801", "Exchange Gain/Loss Test", "Expense", "none", None),
 )
 
 

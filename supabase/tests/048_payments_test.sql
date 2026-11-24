@@ -148,7 +148,7 @@ select throws_ok(
        'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e101', 'allocations', 1, 'Sales Invoice',
        'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e001', 70,
        '11111111-1111-1111-1111-111111111111')$$,
-  'P0001'::char(5), 'Payment allocation exceeds the payment amount',
+  'P0001'::char(5), '[user-facing] Payment allocation exceeds the payment amount',
   'allocations above the payment amount are refused');
 
 -- Invoice cap only: 71 total is still under the payment's 100, but the
@@ -161,7 +161,7 @@ select throws_ok(
        'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e101', 'allocations', 2, 'Sales Invoice',
        'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e004', 31,
        '11111111-1111-1111-1111-111111111111')$$,
-  'P0001'::char(5), 'Payment allocation exceeds the invoice outstanding amount',
+  'P0001'::char(5), '[user-facing] Payment allocation exceeds the invoice outstanding amount',
   'allocations above the invoice outstanding are refused');
 
 -- A real invoice owned by another tenant must read as unknown, not leak.
@@ -173,7 +173,7 @@ select throws_ok(
        'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e101', 'allocations', 3, 'Sales Invoice',
        'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e005', 1,
        '11111111-1111-1111-1111-111111111111')$$,
-  'P0001'::char(5), 'Payment allocation names an unknown invoice',
+  'P0001'::char(5), '[user-facing] Payment allocation names an unknown invoice',
   'another tenant invoice is refused');
 
 select throws_ok(
@@ -184,7 +184,7 @@ select throws_ok(
        'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e101', 'allocations', 4, 'Sales Invoice',
        'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e002', 1,
        '11111111-1111-1111-1111-111111111111')$$,
-  'P0001'::char(5), 'Payment allocation names an invoice that is not submitted',
+  'P0001'::char(5), '[user-facing] Payment allocation names an invoice that is not submitted',
   'a cancelled invoice cannot receive an allocation');
 
 select throws_ok(
@@ -195,7 +195,7 @@ select throws_ok(
        'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e101', 'allocations', 5, 'Sales Invoice',
        'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e003', 1,
        '11111111-1111-1111-1111-111111111111')$$,
-  'P0001'::char(5), 'Payment allocation names an invoice in another currency',
+  'P0001'::char(5), '[user-facing] Payment allocation names an invoice in another currency',
   'an invoice in another currency is refused');
 
 update payments.payment_entry set docstatus = 1
@@ -229,12 +229,12 @@ insert into payments.bank_statement_line
 select throws_ok(
   $$update payments.bank_statement_line set description = 'Edited'
      where id = 'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e301'$$,
-  'P0001'::char(5), 'Matched bank statement lines are locked',
+  'P0001'::char(5), '[user-facing] Matched bank statement lines are locked',
   'a matched statement line is locked');
 select throws_ok(
   $$delete from payments.bank_statement_line
      where id = 'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e301'$$,
-  'P0001'::char(5), 'Matched bank statement lines are locked',
+  'P0001'::char(5), '[user-facing] Matched bank statement lines are locked',
   'a matched statement line cannot be deleted');
 select lives_ok(
   $$update payments.bank_statement_line

@@ -61,6 +61,7 @@ def test_money_formats_parse_explicitly(
         ("1.234", ".", ",", 2),
         ("1.2.3", ".", ",", 2),
         ("1,2,3.4", ".", ",", 2),
+        ("12.3,4", ".", ",", 2),
     ],
 )
 def test_bad_money_cells_are_refused_with_the_row(
@@ -82,7 +83,12 @@ def test_european_ambiguous_cell_needs_explicit_separators() -> None:
 
 def test_same_separators_are_refused() -> None:
     with pytest.raises(errors.ValidationError, match="separators"):
-        _parse("1.234,56", decimal=",", thousands=",")
+        parse_statement_csv(
+            csv_text=HEADER + '2026-02-15,One,"1.234,56"\n',
+            mapping={"date": "Date", "description": "Description", "amount": "Amount"},
+            decimal_separator=",",
+            thousands_separator=",",
+        )
 
 
 def test_parser_maps_columns_and_normalizes_line_endings() -> None:
@@ -143,3 +149,28 @@ def test_parser_refuses_oversized_files() -> None:
             csv_text=huge,
             mapping={"date": "Date", "description": "Description", "amount": "Amount"},
         )
+
+
+def test_statement_fingerprint_covers_every_business_field() -> None:
+    from uuid import uuid4
+
+    from erp_payments.documents import statement_fingerprint
+
+    base = {
+        "bank_account": uuid4(),
+        "line_date": __import__("datetime").date(2026, 2, 15),
+        "description": "Transfer",
+        "amount": Decimal("10.00"),
+        "reference": "REF-1",
+        "occurrence": 0,
+    }
+    fingerprint = statement_fingerprint(**base)
+    for field, value in (
+        ("bank_account", uuid4()),
+        ("line_date", __import__("datetime").date(2026, 2, 16)),
+        ("description", "Other transfer"),
+        ("amount", Decimal("11.00")),
+        ("reference", "REF-2"),
+        ("occurrence", 1),
+    ):
+        assert statement_fingerprint(**{**base, field: value}) != fingerprint

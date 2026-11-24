@@ -29,7 +29,10 @@ own rate when the payment currency differs from the base; counter-legs
 are base amounts. The settled base amount is tracked per allocation
 (`invoice_base_amount`), so a later payment at another rate posts only
 the difference to the exchange gain/loss account and the party control
-account reaches zero when the invoice is fully paid. The base total is
+account's base balance reaches zero when the invoice is fully paid.
+(For a base-currency invoice that party balance equals the transaction
+outstanding; for a foreign invoice the outstanding stays in its currency
+while the base control account nets to zero through the FX adjustment.) The base total is
 distributed across allocations in whole cents by largest remainder, so
 the voucher always balances. The receivable or payable account is read
 from the invoice's original ledger party entry, not re-resolved from
@@ -99,8 +102,12 @@ The invoicing seam documents each method's contract: `lock_invoices`
 locks rows in id order, `party_ledger` returns the original party account
 and base amount, `base_currency`/`currency_info`/`quote_rate` expose the
 currency rules, and `apply_allocations` maintains outstanding/status.
-`modules/payments/metadata/permissions.yaml` defines Payments Manager,
-Payments User and Bank Reconciliation; Tenant Admin holds everything.
+Trigger messages intended for users are prefixed `[user-facing] `; the
+API surfaces only those, while every other `RAISE EXCEPTION` message
+keeps the generic database-rejection text so platform internals and
+tenant ids never leak. `modules/payments/metadata/permissions.yaml`
+defines Payments Manager, Payments User and Bank Reconciliation; Tenant
+Admin holds everything.
 Payment staff also need the accounting/invoicing read roles for account
 and invoice pickers. Every table has forced RLS and no client grants;
 `payments_*` tests prove tenant isolation with the other tenant's real

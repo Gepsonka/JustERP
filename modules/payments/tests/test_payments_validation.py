@@ -13,6 +13,7 @@ from payments_helpers import (
     app_for,
     cancel_doc,
     configure_payment_settings,
+    connect_admin,
     create_bank_account,
     create_payment,
     seed_invoice,
@@ -263,7 +264,7 @@ async def test_register_payment_without_reference_and_with_overpay_advance(
     tenants = payments_tenants
     app = app_for(tenants["users"]["admin"], ("Tenant Admin",))
     await configure_payment_settings(
-        app, advance=tenants["accounts"]["6800"], exchange=tenants["accounts"]["6800"]
+        app, advance=tenants["accounts"]["6800"], exchange=tenants["accounts"]["6801"]
     )
     invoice = await submitted_invoice(app, SALES, amount="100")
     response = await api_request(
@@ -342,3 +343,85 @@ async def test_bank_account_currency_must_match_the_payment(
     refused = await submit_doc(app, PAYMENT, payment)
     assert refused.status_code == 400, refused.text
     assert "currency" in refused.text.lower()
+
+
+async def test_exchange_gain_loss_account_must_be_a_profit_and_loss_leaf(
+    payments_tenants: dict[str, Any],
+) -> None:
+    tenants = payments_tenants
+    app = app_for(tenants["users"]["admin"], ("Tenant Admin",))
+    read = await api_request(app, "GET", f"/api/v1/settings/{SETTINGS}")
+    settings = read.json()
+    refused = await api_request(
+        app,
+        "PATCH",
+        f"/api/v1/settings/{SETTINGS}",
+        json={
+            "version": settings["version"],
+            "exchange_gain_loss_account": str(tenants["accounts"]["6700"]),
+        },
+    )
+    assert refused.status_code == 400, refused.text
+    assert any(error["field"] == "exchange_gain_loss_account" for error in refused.json()["errors"])
+
+
+async def test_service_revalidates_advance_and_exchange_account_types(
+    fx_tenant: dict[str, Any],
+) -> None:
+    tenants = fx_tenant
+    accounts = tenants["accounts"]
+    app = app_for(tenants["users"]["admin"], ("Tenant Admin",))
+    payment = await create_payment(
+        app, payment_account=accounts["6700"], amount="10", currency="USD"
+    )
+    admin = await connect_admin()
+    try:
+        await admin.execute(
+            "UPDATE payments.payment_settings SET advance_account = $1 WHERE tenant_id = $2",
+            accounts["6100"],
+            tenants["tenant_id"],
+        )
+    finally:
+        await admin.close()
+    refused = await submit_doc(app, PAYMENT, payment)
+    assert refused.status_code == 400, refused.text
+    assert any(error["field"] == "advance_account" for error in refused.json()["errors"])
+
+    bank = await create_bank_account(app, account=accounts["6700"], bank_name="KWD", currency="KWD")
+    invoice = await seed_invoice(
+        app,
+        SALES,
+        posting_date="2026-02-15",
+        currency="KWD",
+        lines=[{"item": "Service", "qty": "1", "rate": "100", "tax_rate": "0"}],
+        exchange_rate="2.48",
+    )
+    submitted_invoice = await submit_doc(app, SALES, invoice)
+    assert submitted_invoice.status_code == 200, submitted_invoice.text
+    fx_payment = await create_payment(
+        app,
+        payment_account=accounts["6700"],
+        bank_account=bank["id"],
+        amount="100",
+        currency="KWD",
+        posting_date="2026-02-15",
+        exchange_rate="2.60",
+        allocations=[
+            allocation(submitted_invoice.json(), invoice_type="Sales Invoice", amount="100")
+        ],
+    )
+    admin = await connect_admin()
+    try:
+        await admin.execute(
+            "UPDATE payments.payment_settings SET exchange_gain_loss_account = $1"
+            " WHERE tenant_id = $2",
+            accounts["6700"],
+            tenants["tenant_id"],
+        )
+    finally:
+        await admin.close()
+    refused_fx = await submit_doc(app, PAYMENT, fx_payment)
+    assert refused_fx.status_code == 400, refused_fx.text
+    assert any(
+        error["field"] == "exchange_gain_loss_account" for error in refused_fx.json()["errors"]
+    )

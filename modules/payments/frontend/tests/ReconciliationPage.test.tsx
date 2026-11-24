@@ -142,8 +142,9 @@ describe("ReconciliationPage", () => {
     await waitFor(() => expect(screen.getByText("Matched")).toBeInTheDocument());
   });
 
-  it("rolls back the optimistic match when the server refuses it", async () => {
+  it("shows the optimistic match before the server answers, then rolls it back", async () => {
     const user = userEvent.setup();
+    let finishMatch: ((value: unknown) => void) | undefined;
     vi.stubGlobal(
       "fetch",
       vi.fn().mockImplementation((url: string, init?: RequestInit) => {
@@ -162,10 +163,12 @@ describe("ReconciliationPage", () => {
           });
         }
         if (url.includes("/match") && init?.method === "POST") {
-          return Promise.resolve({
-            ok: false,
-            status: 400,
-            json: () => Promise.resolve({ title: "payment is used up" }),
+          return new Promise((resolve) => {
+            const previous = finishMatch;
+            finishMatch = (value) => {
+              previous?.(value);
+              resolve(value);
+            };
           });
         }
         return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({}) });
@@ -174,6 +177,12 @@ describe("ReconciliationPage", () => {
     render(wrap(<ReconciliationPage />));
     expect(await screen.findByText("ACME transfer")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Match" }));
+    await waitFor(() => expect(screen.getByText("Matched")).toBeInTheDocument());
+    finishMatch?.({
+      ok: false,
+      status: 400,
+      json: () => Promise.resolve({ title: "payment is used up" }),
+    });
     expect(await screen.findByRole("alert")).toHaveTextContent("payment is used up");
     expect(screen.getByRole("option", { name: /ACME transfer/ })).toHaveAttribute(
       "aria-selected",
@@ -220,14 +229,59 @@ describe("ReconciliationPage", () => {
     await waitFor(() => expect(screen.getByText("Unmatched")).toBeInTheDocument());
   });
 
+  it("rolls back the optimistic un-match when the server refuses it", async () => {
+    const user = userEvent.setup();
+    let finishUnmatch: ((value: unknown) => void) | undefined;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+        if (url.includes("payments.BankAccount")) {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: () => Promise.resolve({ items: [ACCOUNT] }),
+          });
+        }
+        if (url.includes("/reconciliation")) {
+          const body = reconciliation("Matched", "pay-1");
+          if (body.lines[0] !== undefined) body.lines[0].payment_name = "PAY-2026-00001";
+          return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) });
+        }
+        if (url.includes("/unmatch") && init?.method === "POST") {
+          return new Promise((resolve) => {
+            const previous = finishUnmatch;
+            finishUnmatch = (value) => {
+              previous?.(value);
+              resolve(value);
+            };
+          });
+        }
+        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({}) });
+      }),
+    );
+    render(wrap(<ReconciliationPage />));
+    await screen.findByText(/PAY-2026-00001/);
+    await user.click(screen.getByRole("button", { name: "Un-match" }));
+    await waitFor(() => expect(screen.getByText("Unmatched")).toBeInTheDocument());
+    finishUnmatch?.({
+      ok: false,
+      status: 400,
+      json: () => Promise.resolve({ title: "line is locked" }),
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent("line is locked");
+    expect(screen.getByText("Matched")).toBeInTheDocument();
+  });
+
   it("creates and matches a payment from the selected line", async () => {
     const user = userEvent.setup();
     let didCreate = false;
     const calls: string[] = [];
+    const bodies: unknown[] = [];
     vi.stubGlobal(
       "fetch",
       vi.fn().mockImplementation((url: string, init?: RequestInit) => {
         calls.push(`${init?.method ?? "GET"} ${url}`);
+        if (init?.body !== undefined) bodies.push(JSON.parse(String(init.body)));
         if (url.includes("payments.BankAccount")) {
           return Promise.resolve({
             ok: true,
@@ -258,10 +312,12 @@ describe("ReconciliationPage", () => {
     );
     render(wrap(<ReconciliationPage />));
     expect(await screen.findByText("ACME transfer")).toBeInTheDocument();
+    await user.type(screen.getByLabelText("Party"), "ACME");
     await user.click(screen.getByRole("button", { name: "Create payment" }));
     await waitFor(() =>
       expect(calls).toContain("POST /api/v1/payments/statement-lines/line-1/create-payment"),
     );
+    expect(bodies).toContainEqual({ party: "ACME" });
     await waitFor(() => expect(screen.getByText("Matched")).toBeInTheDocument());
   });
 
@@ -304,12 +360,12 @@ describe("ReconciliationPage", () => {
     await user.keyboard("{ArrowDown}");
     expect(second).toHaveAttribute("aria-selected", "true");
     expect(document.activeElement).toBe(second);
+    first.focus();
     await user.keyboard(" ");
-    expect(second).toHaveAttribute("aria-selected", "true");
-    await user.keyboard("{ArrowUp}");
     expect(first).toHaveAttribute("aria-selected", "true");
+    second.focus();
     await user.keyboard("{Enter}");
-    expect(first).toHaveAttribute("aria-selected", "true");
+    expect(second).toHaveAttribute("aria-selected", "true");
   });
 
   it("submits the import dialog separators and opening balance", async () => {
@@ -357,9 +413,6 @@ describe("ReconciliationPage", () => {
     fireEvent.change(screen.getByLabelText("Statement date"), {
       target: { value: "2026-02-28" },
     });
-    fireEvent.change(screen.getByLabelText("Opening balance (optional)"), {
-      target: { value: "10" },
-    });
     fireEvent.change(screen.getByLabelText("Decimal separator"), {
       target: { value: "," },
     });
@@ -369,7 +422,7 @@ describe("ReconciliationPage", () => {
     await user.click(screen.getByRole("button", { name: "Import" }));
     await waitFor(() => expect(bodies).toHaveLength(1));
     expect(bodies[0]).toMatchObject({
-      opening_balance: "10",
+      opening_balance: "0",
       decimal_separator: ",",
       thousands_separator: ".",
       mapping: {

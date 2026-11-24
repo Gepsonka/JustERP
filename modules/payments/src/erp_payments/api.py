@@ -46,8 +46,7 @@ from erp_payments.documents import (
     SALES_INVOICE,
 )
 from erp_payments.imports import import_statement
-from erp_payments.money import DEFAULT_PLACES, round_money, to_decimal
-from erp_payments.posting import INVOICE_SERVICE, POSTING_SERVICE
+from erp_payments.money import to_decimal
 
 __all__ = ["router"]
 
@@ -253,18 +252,13 @@ async def import_statement_route(
             "Invalid statement import: the currency differs from the bank account",
             field_errors=[{"field": "currency_code", "message": "must match the bank account"}],
         )
-    service = registries.services.optional(INVOICE_SERVICE)
-    info = (
-        await service.currency_info(
-            tx.connection,
-            tenant_id=engine.tenant_id,
-            features=engine.features,
-            code=str(bank["currency_code"]),
-        )
-        if service is not None
-        else None
+    max_places = await matching.currency_places(
+        tx.connection,
+        tenant_id=engine.tenant_id,
+        features=engine.features,
+        services=registries.services,
+        currency=str(bank["currency_code"]),
     )
-    max_places = info[0] if info is not None else DEFAULT_PLACES
     result = await import_statement(
         engine,
         bank_account_id=body.bank_account,
@@ -312,84 +306,13 @@ async def reconciliation(
         bank_account_id=bank_account,
         statement_id=statement,
     )
-    account = UUID(str(context["bank_account"]["account"]))
-    bank_currency = str(context["bank_account"]["currency_code"])
-    closing = (
-        to_decimal(context["statement"]["closing_balance"])
-        if context["statement"] is not None
-        else Decimal(0)
+    context["summary"] = await matching.reconciliation_summary(
+        tx.connection,
+        tenant_id=engine.tenant_id,
+        context=context,
+        features=engine.features,
+        services=registries.services,
     )
-    as_of = None
-    if context["statement"] is not None:
-        as_of = context["statement"].get("period_end") or context["statement"]["statement_date"]
-        if not isinstance(as_of, date):
-            as_of = date.fromisoformat(str(as_of))
-    service = registries.services.optional(INVOICE_SERVICE)
-    info = (
-        await service.currency_info(
-            tx.connection,
-            tenant_id=engine.tenant_id,
-            features=engine.features,
-            code=bank_currency,
-        )
-        if service is not None
-        else None
-    )
-    places = info[0] if info is not None else DEFAULT_PLACES
-
-    def _money(value: Decimal) -> str:
-        return format(round_money(value, places=places), "f")
-
-    posting_service = registries.services.optional(POSTING_SERVICE)
-    summary: dict[str, Any] = {
-        "statement_closing_balance": _money(closing),
-        "unmatched_amount": context["unmatched_amount"],
-        "currency_code": bank_currency,
-        "places": places,
-        "as_of": as_of.isoformat() if as_of is not None else None,
-        "gl_available": posting_service is not None,
-        "gl_balance": None,
-        "difference": None,
-        "unavailable_reason": None,
-    }
-    if posting_service is None:
-        summary["unavailable_reason"] = "accounting.posting is unavailable"
-    else:
-        gl_base = (
-            await posting_service.get_balance_as_of(
-                tx.connection,
-                tenant_id=engine.tenant_id,
-                account=account,
-                as_of=as_of,
-            )
-            if as_of is not None
-            else await posting_service.get_balance(
-                tx.connection, tenant_id=engine.tenant_id, account=account
-            )
-        )
-        if service is None:
-            summary["unavailable_reason"] = "invoicing.invoices is unavailable"
-            context["summary"] = summary
-            return context
-        base = await service.base_currency(tx.connection, tenant_id=engine.tenant_id)
-        gl_bank = gl_base
-        if bank_currency != base:
-            quote: Decimal | None = await service.quote_rate(
-                tx.connection,
-                tenant_id=engine.tenant_id,
-                features=engine.features,
-                from_code=bank_currency,
-                to_code=base,
-                on_date=as_of or date.today(),
-            )
-            if quote is None:
-                summary["unavailable_reason"] = "no exchange rate for the statement date"
-                context["summary"] = summary
-                return context
-            gl_bank = gl_base / Decimal(str(quote))
-        summary["gl_balance"] = _money(gl_bank)
-        summary["difference"] = _money(gl_bank - closing)
-    context["summary"] = summary
     return context
 
 
@@ -455,7 +378,7 @@ async def create_payment_from_line(
     line_id: UUID,
     body: CreatePaymentFromLineRequest,
     ctx: PaymentCreate,
-    line_read: StatementLineRead,
+    line_write: StatementLineWrite,
     tx: TransactionContext,
     registries: RegistriesContext,
 ) -> dict[str, Any]:
