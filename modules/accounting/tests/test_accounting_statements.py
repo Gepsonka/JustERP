@@ -986,6 +986,10 @@ async def test_statements_reconcile_with_invoices_and_payments(
     )
     assert trial.status_code == 200, trial.text
     assert trial.json()["total_period_debit"] == trial.json()["total_period_credit"]
+    trial_rows = {row["account_code"]: row for row in trial.json()["rows"]}
+    assert trial_rows["DOC-1200"]["closing_debit"] == ["60.00"]
+    assert trial_rows["DOC-1200"]["closing_debit"] == rows["DOC-1200"]["amounts"]
+    assert trial_rows["DOC-4100"]["closing_credit"] == profit.json()["income_total"]
 
     cancelled = await api_request(
         app,
@@ -1233,3 +1237,96 @@ async def test_statement_service_accepts_plain_period_mappings(
         assert sheet.balanced == (True,)
     finally:
         await admin.close()
+
+
+async def test_statements_need_ledger_read_not_just_balance_read(
+    accounting_tenants: dict[str, Any],
+) -> None:
+    """The statement routes guard on accounting.GLEntry, not AccountBalance."""
+    import asyncpg
+    from erp_core.metadata.compiler import invalidate_all_cached
+    from test_accounting_helpers import ADMIN_DSN, add_user
+
+    admin = await asyncpg.connect(ADMIN_DSN)
+    role = f"Statement Balance Reader {uuid4().hex[:8]}"
+    try:
+        reader = await add_user(admin, accounting_tenants["tenant_id"], "reader", role)
+        await admin.execute(
+            "INSERT INTO meta.permission"
+            " (entity_key, role, permlevel, module, can_read)"
+            " VALUES ('accounting.AccountBalance', $1, 0, 'accounting', true)",
+            role,
+        )
+        invalidate_all_cached()
+        reader_app = app_for(reader, (role,))
+        # The old trial-balance route keeps its AccountBalance read gate...
+        old = await api_request(reader_app, "GET", "/api/v1/accounting/trial_balance")
+        assert old.status_code == 200, old.text
+        # ...but every financial statement needs read on the ledger itself.
+        for path in (
+            f"{STATEMENTS}/trial_balance?from_date=2026-01-01&to_date=2026-01-31",
+            f"{STATEMENTS}/profit_loss?from_date=2026-01-01&to_date=2026-01-31",
+            f"{STATEMENTS}/balance_sheet?as_of=2026-01-31",
+        ):
+            denied = await api_request(reader_app, "GET", path)
+            assert denied.status_code == 403, (path, denied.text)
+    finally:
+        await admin.execute("DELETE FROM meta.permission WHERE role = $1", role)
+        await admin.execute("DELETE FROM core.user_role WHERE user_id = $1", reader["user_id"])
+        await admin.execute('DELETE FROM core."user" WHERE id = $1', reader["user_id"])
+        await admin.execute("DELETE FROM auth.users WHERE id = $1", reader["user_id"])
+        invalidate_all_cached()
+        await admin.close()
+
+
+async def test_balance_sheet_flags_an_unbalanced_ledger(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The accounting-equation check is computed, not assumed."""
+    from erp_accounting import statements
+
+    cash = statements._Account(
+        id=uuid4(),
+        code="1000",
+        name="Cash",
+        root_type="Asset",
+        account_type="cash",
+        parent=None,
+        is_group=False,
+    )
+    capital = statements._Account(
+        id=uuid4(),
+        code="3000",
+        name="Capital",
+        root_type="Equity",
+        account_type="none",
+        parent=None,
+        is_group=False,
+    )
+
+    async def fake_accounts(connection: Any, *, tenant_id: Any) -> dict[Any, Any]:
+        return {cash.id: cash, capital.id: capital}
+
+    async def fake_sums(
+        connection: Any, *, tenant_id: Any, periods: Any
+    ) -> dict[Any, list[tuple[Decimal, Decimal, Decimal, Decimal]]]:
+        return {
+            cash.id: [(Decimal(0), Decimal(0), Decimal(100), Decimal(0))],
+            capital.id: [(Decimal(0), Decimal(0), Decimal(0), Decimal(90))],
+        }
+
+    monkeypatch.setattr(statements, "_load_accounts", fake_accounts)
+    monkeypatch.setattr(statements, "_movement_sums", fake_sums)
+    report = await statements.balance_sheet(
+        None,  # type: ignore[arg-type]
+        tenant_id=uuid4(),
+        periods=[
+            statements.StatementPeriod(
+                label="As of 2026-01-31", start_date=None, end_date=date(2026, 1, 31)
+            )
+        ],
+    )
+    assert report.total_assets == (Decimal("100.00"),)
+    assert report.total_equity == (Decimal("90.00"),)
+    assert report.difference == (Decimal("10.00"),)
+    assert report.balanced == (False,)

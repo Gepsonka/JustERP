@@ -159,13 +159,18 @@ export function StatementTreeGrid<T>({
         else if (row.parent !== null) focusRow(row.parent);
         break;
       case "Enter":
+        if (row.accountId !== null && onDrillDown !== undefined) {
+          event.preventDefault();
+          onDrillDown(row);
+        } else if (row.isGroup) {
+          event.preventDefault();
+          toggle(row.key);
+        }
+        break;
       case " ":
         if (row.isGroup) {
           event.preventDefault();
           toggle(row.key);
-        } else if (row.accountId !== null && onDrillDown !== undefined) {
-          event.preventDefault();
-          onDrillDown(row);
         }
         break;
       default:
@@ -281,6 +286,7 @@ export function StatementTreeGrid<T>({
                         variant="ghost"
                         size="icon"
                         className="size-6 shrink-0"
+                        tabIndex={-1}
                         aria-expanded={expanded}
                         aria-label={
                           expanded === true
@@ -303,6 +309,7 @@ export function StatementTreeGrid<T>({
                         type="button"
                         variant="link"
                         className="h-auto justify-start p-0 text-start font-normal"
+                        tabIndex={-1}
                         aria-label={t("accounting.statements.open_entries", { account: row.label })}
                         onClick={() => onDrillDown(row)}
                       >

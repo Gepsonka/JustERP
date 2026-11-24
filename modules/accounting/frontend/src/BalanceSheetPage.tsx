@@ -51,9 +51,50 @@ export function BalanceSheetPage(): JSX.Element {
   const [exportError, setExportError] = useState<string | null>(null);
   const query: StatementQuery = { asOf: control.asOf, compare: control.compare };
   const statement = useBalanceSheetStatement(query);
-  if (statement.isPending) return <p role="status">{t("accounting.statements.loading")}</p>;
+  const title = t("accounting.statements.balance_sheet_title");
+  const exportCsv = (): void => {
+    setExportError(null);
+    void downloadStatementCsv("balance_sheet", query).catch(() =>
+      setExportError(t("accounting.statements.export_error")),
+    );
+  };
+  const header = (
+    <>
+      <h1 className="mb-4 flex items-center gap-2 text-lg font-semibold">
+        <Landmark aria-hidden className="size-5" />
+        {title}
+      </h1>
+      <p className="mb-4 text-sm text-muted-foreground print:mb-2">
+        {t("accounting.statements.base_currency_note")}
+      </p>
+      <StatementPeriodControls mode="as_of" value={control} onChange={setControl}>
+        <Button type="button" variant="outline" size="sm" onClick={() => window.print()}>
+          <Printer aria-hidden className="size-4" />
+          {t("accounting.statements.print")}
+        </Button>
+        <Button type="button" variant="outline" size="sm" onClick={exportCsv}>
+          <Download aria-hidden className="size-4" />
+          {t("accounting.statements.export_csv")}
+        </Button>
+      </StatementPeriodControls>
+      {exportError !== null ? <p role="alert">{exportError}</p> : null}
+    </>
+  );
+  if (statement.isPending) {
+    return (
+      <section aria-label={title}>
+        {header}
+        <p role="status">{t("accounting.statements.loading")}</p>
+      </section>
+    );
+  }
   if (statement.isError || statement.data === undefined) {
-    return <p role="alert">{t("accounting.statements.load_error")}</p>;
+    return (
+      <section aria-label={title}>
+        {header}
+        <p role="alert">{t("accounting.statements.load_error")}</p>
+      </section>
+    );
   }
   const data = statement.data;
   const lastColumn = data.columns.length - 1;
@@ -100,32 +141,9 @@ export function BalanceSheetPage(): JSX.Element {
       kind: "balance_sheet",
     });
   };
-  const exportCsv = (): void => {
-    setExportError(null);
-    void downloadStatementCsv("balance_sheet", query).catch(() =>
-      setExportError(t("accounting.statements.export_error")),
-    );
-  };
   return (
-    <section aria-label={t("accounting.statements.balance_sheet_title")}>
-      <h1 className="mb-4 flex items-center gap-2 text-lg font-semibold">
-        <Landmark aria-hidden className="size-5" />
-        {t("accounting.statements.balance_sheet_title")}
-      </h1>
-      <p className="mb-4 text-sm text-muted-foreground print:mb-2">
-        {t("accounting.statements.base_currency_note")}
-      </p>
-      <StatementPeriodControls mode="as_of" value={control} onChange={setControl}>
-        <Button type="button" variant="outline" size="sm" onClick={() => window.print()}>
-          <Printer aria-hidden className="size-4" />
-          {t("accounting.statements.print")}
-        </Button>
-        <Button type="button" variant="outline" size="sm" onClick={exportCsv}>
-          <Download aria-hidden className="size-4" />
-          {t("accounting.statements.export_csv")}
-        </Button>
-      </StatementPeriodControls>
-      {exportError !== null ? <p role="alert">{exportError}</p> : null}
+    <section aria-label={title}>
+      {header}
       <h2 className="mb-2 text-sm font-semibold">{t("accounting.statements.assets")}</h2>
       <StatementTreeGrid
         ariaLabel={t("accounting.statements.assets")}

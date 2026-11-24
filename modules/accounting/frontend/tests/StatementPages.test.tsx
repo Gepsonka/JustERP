@@ -217,7 +217,7 @@ describe("TrialBalancePage", () => {
       await screen.findByRole("heading", { name: "accounting.statements.trial_balance_title" }),
     ).toBeVisible();
     expect(
-      screen.getByRole("treegrid", { name: "accounting.statements.trial_balance_title" }),
+      await screen.findByRole("treegrid", { name: "accounting.statements.trial_balance_title" }),
     ).toBeVisible();
     expect(
       screen.getAllByRole("columnheader", { name: "accounting.statements.opening_debit" }).length,
@@ -339,7 +339,9 @@ describe("ProfitLossPage", () => {
     expect(
       await screen.findByRole("heading", { name: "accounting.statements.profit_loss_title" }),
     ).toBeVisible();
-    expect(screen.getByRole("treegrid", { name: "accounting.statements.income" })).toBeVisible();
+    expect(
+      await screen.findByRole("treegrid", { name: "accounting.statements.income" }),
+    ).toBeVisible();
     expect(screen.getByRole("treegrid", { name: "accounting.statements.expense" })).toBeVisible();
     expect(screen.getByText("accounting.statements.net_profit")).toBeVisible();
     expect(screen.getAllByText("$50.00").length).toBeGreaterThan(0);
@@ -406,7 +408,9 @@ describe("BalanceSheetPage", () => {
     expect(
       await screen.findByRole("heading", { name: "accounting.statements.balance_sheet_title" }),
     ).toBeVisible();
-    expect(screen.getByRole("treegrid", { name: "accounting.statements.assets" })).toBeVisible();
+    expect(
+      await screen.findByRole("treegrid", { name: "accounting.statements.assets" }),
+    ).toBeVisible();
     expect(
       screen.getByRole("treegrid", { name: "accounting.statements.liabilities" }),
     ).toBeVisible();
@@ -478,6 +482,7 @@ describe("StatementTreeGrid accessibility", () => {
 
   it("uses a valid treegrid pattern with roving focus and arrow-key expansion", async () => {
     const user = userEvent.setup();
+    const onDrillDown = vi.fn();
     render(
       shell(
         <StatementTreeGrid
@@ -485,6 +490,7 @@ describe("StatementTreeGrid accessibility", () => {
           rows={rows}
           columns={columns}
           emptyLabel="Empty"
+          onDrillDown={onDrillDown}
         />,
       ),
     );
@@ -493,6 +499,9 @@ describe("StatementTreeGrid accessibility", () => {
     expect(screen.queryByRole("listbox")).toBeNull();
     expect(screen.queryByRole("option")).toBeNull();
     expect(screen.getAllByRole("columnheader")).toHaveLength(3);
+    // A treegrid is a single tab stop; arrow keys move the roving focus.
+    expect(grid.querySelectorAll('[tabindex="0"]')).toHaveLength(1);
+    expect(grid.querySelectorAll('[tabindex="-1"]').length).toBeGreaterThan(0);
     const group = screen.getByRole("row", { name: /Assets/ });
     expect(group).toHaveAttribute("aria-level", "1");
     expect(group).toHaveAttribute("aria-expanded", "true");
@@ -500,6 +509,8 @@ describe("StatementTreeGrid accessibility", () => {
 
     group.focus();
     expect(group).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(onDrillDown).toHaveBeenCalledWith(expect.objectContaining({ key: "assets" }));
     await user.keyboard("{ArrowDown}");
     const cash = screen.getByRole("row", { name: /Cash/ });
     expect(cash).toHaveFocus();

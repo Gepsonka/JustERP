@@ -42,9 +42,50 @@ export function TrialBalancePage(): JSX.Element {
     compare: control.compare,
   };
   const trial = useTrialBalanceStatement(query);
-  if (trial.isPending) return <p role="status">{t("accounting.statements.loading")}</p>;
+  const title = t("accounting.statements.trial_balance_title");
+  const exportCsv = (): void => {
+    setExportError(null);
+    void downloadStatementCsv("trial_balance", query).catch(() =>
+      setExportError(t("accounting.statements.export_error")),
+    );
+  };
+  const header = (
+    <>
+      <h1 className="mb-4 flex items-center gap-2 text-lg font-semibold">
+        <Scale aria-hidden className="size-5" />
+        {title}
+      </h1>
+      <p className="mb-4 text-sm text-muted-foreground print:mb-2">
+        {t("accounting.statements.base_currency_note")}
+      </p>
+      <StatementPeriodControls mode="range" value={control} onChange={setControl}>
+        <Button type="button" variant="outline" size="sm" onClick={() => window.print()}>
+          <Printer aria-hidden className="size-4" />
+          {t("accounting.statements.print")}
+        </Button>
+        <Button type="button" variant="outline" size="sm" onClick={exportCsv}>
+          <Download aria-hidden className="size-4" />
+          {t("accounting.statements.export_csv")}
+        </Button>
+      </StatementPeriodControls>
+      {exportError !== null ? <p role="alert">{exportError}</p> : null}
+    </>
+  );
+  if (trial.isPending) {
+    return (
+      <section aria-label={title}>
+        {header}
+        <p role="status">{t("accounting.statements.loading")}</p>
+      </section>
+    );
+  }
   if (trial.isError || trial.data === undefined) {
-    return <p role="alert">{t("accounting.statements.load_error")}</p>;
+    return (
+      <section aria-label={title}>
+        {header}
+        <p role="alert">{t("accounting.statements.load_error")}</p>
+      </section>
+    );
   }
   const data = trial.data;
   const lastColumn = data.columns.length - 1;
@@ -131,39 +172,16 @@ export function TrialBalancePage(): JSX.Element {
     data.total_opening_debit.every((value, index) => value === data.total_opening_credit[index]) &&
     data.total_period_debit.every((value, index) => value === data.total_period_credit[index]) &&
     data.total_closing_debit.every((value, index) => value === data.total_closing_credit[index]);
-  const exportCsv = (): void => {
-    setExportError(null);
-    void downloadStatementCsv("trial_balance", query).catch(() =>
-      setExportError(t("accounting.statements.export_error")),
-    );
-  };
   return (
-    <section aria-label={t("accounting.statements.trial_balance_title")}>
-      <h1 className="mb-4 flex items-center gap-2 text-lg font-semibold">
-        <Scale aria-hidden className="size-5" />
-        {t("accounting.statements.trial_balance_title")}
-      </h1>
-      <p className="mb-4 text-sm text-muted-foreground print:mb-2">
-        {t("accounting.statements.base_currency_note")}
-      </p>
-      <StatementPeriodControls mode="range" value={control} onChange={setControl}>
-        <Button type="button" variant="outline" size="sm" onClick={() => window.print()}>
-          <Printer aria-hidden className="size-4" />
-          {t("accounting.statements.print")}
-        </Button>
-        <Button type="button" variant="outline" size="sm" onClick={exportCsv}>
-          <Download aria-hidden className="size-4" />
-          {t("accounting.statements.export_csv")}
-        </Button>
-      </StatementPeriodControls>
-      {exportError !== null ? <p role="alert">{exportError}</p> : null}
+    <section aria-label={title}>
+      {header}
       <p role={balanced ? "status" : "alert"} className="mb-2 text-sm">
         {balanced
           ? t("accounting.statements.trial_balance_balanced")
           : t("accounting.statements.trial_balance_unbalanced")}
       </p>
       <StatementTreeGrid
-        ariaLabel={t("accounting.statements.trial_balance_title")}
+        ariaLabel={title}
         rows={rows}
         columns={columns}
         emptyLabel={t("accounting.statements.empty")}
