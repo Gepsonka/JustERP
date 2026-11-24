@@ -10,7 +10,7 @@ summary: Chart of accounts, general ledger, journal entries and fiscal years on 
 icon: BookOpen
 provides:
   entities: [Account, GLEntry, JournalEntry, JournalEntryLine, FiscalYear, FiscalPeriod, AccountBalance]
-  features: [accounting.posting, accounting.trial_balance]
+  features: [accounting.posting, accounting.trial_balance, accounting.statements]
 uses:
   - feature: masterdata.currency
     fallback: skip

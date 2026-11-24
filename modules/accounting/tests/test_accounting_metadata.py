@@ -75,6 +75,7 @@ def test_accounting_manifest() -> None:
     assert manifest.api_prefix == "/api/v1/accounting"
     assert "accounting.posting" in manifest.provides_features
     assert "accounting.trial_balance" in manifest.provides_features
+    assert "accounting.statements" in manifest.provides_features
     used = {use.feature for use in manifest.uses}
     assert "masterdata.currency" in used
     assert "Account" in manifest.provides_entities

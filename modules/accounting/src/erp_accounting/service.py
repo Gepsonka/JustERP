@@ -25,7 +25,7 @@ import asyncpg
 from erp_core import errors
 from erp_core.ledger import LedgerEntry, post_entries
 
-from erp_accounting import rules
+from erp_accounting import rules, statements
 from erp_accounting.posting import ACCOUNT, FISCAL_PERIOD, FISCAL_YEAR, GL_ENTRY
 
 __all__ = [
@@ -931,4 +931,56 @@ class PostingService:
         """Trial-balance rows, optionally as of a date or for one year."""
         return await trial_balance(
             connection, tenant_id=tenant_id, as_of=as_of, fiscal_year_id=fiscal_year_id
+        )
+
+    async def get_trial_balance_statement(
+        self,
+        connection: asyncpg.Connection,
+        *,
+        tenant_id: UUID,
+        periods: Sequence[statements.StatementPeriod],
+    ) -> statements.TrialBalanceReport:
+        """Trial balance with opening, movement and closing columns (#62)."""
+        return await statements.trial_balance(connection, tenant_id=tenant_id, periods=periods)
+
+    async def get_profit_and_loss(
+        self,
+        connection: asyncpg.Connection,
+        *,
+        tenant_id: UUID,
+        periods: Sequence[statements.StatementPeriod],
+    ) -> statements.ProfitAndLossReport:
+        """Income and expense over the given periods, grouped by the chart."""
+        return await statements.profit_and_loss(connection, tenant_id=tenant_id, periods=periods)
+
+    async def get_balance_sheet(
+        self,
+        connection: asyncpg.Connection,
+        *,
+        tenant_id: UUID,
+        periods: Sequence[statements.StatementPeriod],
+    ) -> statements.BalanceSheetReport:
+        """Assets, liabilities and equity at the given as-of dates."""
+        return await statements.balance_sheet(connection, tenant_id=tenant_id, periods=periods)
+
+    async def get_statement_drilldown(
+        self,
+        connection: asyncpg.Connection,
+        *,
+        tenant_id: UUID,
+        account: UUID,
+        from_date: date | None = None,
+        to_date: date | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> statements.DrillDownPage:
+        """Ledger entries behind one statement line, paged with totals."""
+        return await statements.drill_down(
+            connection,
+            tenant_id=tenant_id,
+            account_id=account,
+            from_date=from_date,
+            to_date=to_date,
+            limit=limit,
+            offset=offset,
         )

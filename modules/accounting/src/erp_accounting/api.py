@@ -1,4 +1,4 @@
-"""Accounting API routes: trial balance, balances and period closing (issue #59).
+"""Accounting API routes: ledger reads, statements and period closing.
 
 ``router`` holds the module's custom endpoints; the API mounts it under
 ``/api/v1/m/accounting`` plus the stable ``api_prefix``
@@ -8,28 +8,38 @@ and enablement guard, so the routes below only declare their own grants
 
 ``GET /trial_balance`` and ``GET /balance`` answer from posted entries
 through the ``accounting.posting`` service — other modules call the same
-service, so the routes and the consumers can never disagree. Closing and
+service, so the routes and the consumers can never disagree. The
+financial statements (issue #62) live under ``/statements``: trial
+balance with opening/movement/closing columns, profit and loss, balance
+sheet, paged drill-down and plain CSV downloads. Every statement route
+needs read on ``accounting.GLEntry`` — a caller who cannot see the
+ledger cannot see the statements built from it either. Closing and
 reopening are permissioned at the route (Accounts Manager closes; the
 standard audit trail logs who did it and when).
 """
 
 from __future__ import annotations
 
+import csv
+import io
+import itertools
 from datetime import date
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Annotated
 from uuid import UUID
 
+import asyncpg
 from erp_api.registries import EngineRegistries, get_engine_registries
 from erp_api.resource.compiled import EngineHandle
 from erp_api.resource.read import read_document
 from erp_core import errors as core_errors
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.permissions import require_permission
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field
 
 from erp_accounting import service as gl_service
+from erp_accounting import statements as gl_statements
 from erp_accounting.posting import ACCOUNT, FISCAL_YEAR
 from erp_accounting.service import POSTING_SERVICE, PostingService
 
@@ -43,6 +53,9 @@ RegistriesContext = Annotated[EngineRegistries, Depends(get_engine_registries)]
 
 ReadGrant = Annotated[
     CurrentContext, Depends(require_permission("accounting.AccountBalance", "read"))
+]
+StatementReadGrant = Annotated[
+    CurrentContext, Depends(require_permission("accounting.GLEntry", "read"))
 ]
 PeriodWriteGrant = Annotated[
     CurrentContext, Depends(require_permission("accounting.FiscalPeriod", "write"))
@@ -452,3 +465,766 @@ async def year_status(
             for row in period_rows
         ],
     )
+
+
+# ---------------------------------------------------------------------------
+# Financial statements (issue #62): trial balance, profit and loss, balance
+# sheet, period comparison, drill-down and CSV downloads.
+# ---------------------------------------------------------------------------
+
+FiscalYearQuery = Annotated[UUID | None, Query(description="Scope to one fiscal year")]
+FiscalPeriodQuery = Annotated[UUID | None, Query(description="Scope to one fiscal period")]
+FromDateQuery = Annotated[date | None, Query(description="Range start (inclusive)")]
+ToDateQuery = Annotated[date | None, Query(description="Range end (inclusive)")]
+AsOfQuery = Annotated[date | None, Query(description="Statement position at this day")]
+CompareQuery = Annotated[
+    str | None,
+    Query(description="Add a comparison column: previous_period or previous_year"),
+]
+PeriodsQuery = Annotated[
+    list[str] | None,
+    Query(
+        description=(
+            "Custom columns: from:to ranges for the trial balance and P&L,"
+            " YYYY-MM-DD as-of dates for the balance sheet"
+        )
+    ),
+]
+
+
+class StatementPeriodResponse(BaseModel):
+    """One statement column: a period range or a balance-sheet as-of date."""
+
+    model_config = {"extra": "ignore"}
+
+    label: str = Field(description="Column label")
+    start_date: str | None = Field(default=None, description="Range start (None for as-of)")
+    end_date: str = Field(description="Range end or as-of date")
+
+
+class StatementChangeResponse(BaseModel):
+    """Change of a line from the previous column (absolute and percent)."""
+
+    model_config = {"extra": "ignore"}
+
+    absolute: str = Field(description="Current minus previous (decimal as string)")
+    percent: str | None = Field(
+        default=None, description="Percent change, None when the previous amount is zero"
+    )
+
+
+class TrialBalanceStatementRow(BaseModel):
+    """One trial-balance account with opening, movement and closing columns."""
+
+    model_config = {"extra": "ignore"}
+
+    account: str = Field(description="Account id")
+    account_code: str = Field(description="Account code")
+    account_name: str = Field(description="Account name")
+    root_type: str = Field(description="Asset, Liability, Equity, Income or Expense")
+    account_type: str = Field(description="Operational account type")
+    parent_account: str | None = Field(default=None, description="Parent group account id")
+    is_group: bool = Field(description="Whether the account is a group")
+    depth: int = Field(description="Tree depth in the statement")
+    opening_debit: list[str] = Field(description="Opening debit per column")
+    opening_credit: list[str] = Field(description="Opening credit per column")
+    period_debit: list[str] = Field(description="Period movement debit per column")
+    period_credit: list[str] = Field(description="Period movement credit per column")
+    closing_debit: list[str] = Field(description="Closing debit per column")
+    closing_credit: list[str] = Field(description="Closing credit per column")
+    closing_net: list[str] = Field(description="Closing debit minus credit per column")
+    changes: list[StatementChangeResponse | None] = Field(
+        description="Change in closing net versus the previous column (first is None)"
+    )
+
+
+class TrialBalanceStatementResponse(BaseModel):
+    """Trial balance with opening, movement and closing totals per column."""
+
+    model_config = {"extra": "ignore"}
+
+    kind: str = Field(default="trial_balance", description="Statement kind")
+    currency: str | None = Field(default=None, description="Ledger base currency when known")
+    columns: list[StatementPeriodResponse] = Field(description="Statement columns in order")
+    rows: list[TrialBalanceStatementRow] = Field(description="Account rows in tree order")
+    total_opening_debit: list[str] = Field(description="Opening debit totals per column")
+    total_opening_credit: list[str] = Field(description="Opening credit totals per column")
+    total_period_debit: list[str] = Field(description="Movement debit totals per column")
+    total_period_credit: list[str] = Field(description="Movement credit totals per column")
+    total_closing_debit: list[str] = Field(description="Closing debit totals per column")
+    total_closing_credit: list[str] = Field(description="Closing credit totals per column")
+
+
+class ProfitAndLossRow(BaseModel):
+    """One profit-and-loss account or group with one amount per column."""
+
+    model_config = {"extra": "ignore"}
+
+    account: str = Field(description="Account id")
+    account_code: str = Field(description="Account code")
+    account_name: str = Field(description="Account name")
+    root_type: str = Field(description="Income or Expense")
+    account_type: str = Field(description="Operational account type")
+    parent_account: str | None = Field(default=None, description="Parent group account id")
+    is_group: bool = Field(description="Whether the account is a group")
+    depth: int = Field(description="Tree depth in the statement")
+    amounts: list[str] = Field(description="Normal-side amount per column")
+    changes: list[StatementChangeResponse | None] = Field(
+        description="Change versus the previous column (first is None)"
+    )
+
+
+class ProfitAndLossStatementResponse(BaseModel):
+    """Profit and loss with income, expense and net totals per column."""
+
+    model_config = {"extra": "ignore"}
+
+    kind: str = Field(default="profit_loss", description="Statement kind")
+    currency: str | None = Field(default=None, description="Ledger base currency when known")
+    columns: list[StatementPeriodResponse] = Field(description="Statement columns in order")
+    rows: list[ProfitAndLossRow] = Field(description="Account rows in tree order")
+    income_total: list[str] = Field(description="Income totals per column")
+    expense_total: list[str] = Field(description="Expense totals per column")
+    net_profit: list[str] = Field(description="Income minus expense per column")
+    net_profit_changes: list[StatementChangeResponse | None] = Field(
+        description="Net profit change versus the previous column (first is None)"
+    )
+
+
+class BalanceSheetRow(BaseModel):
+    """One balance-sheet account, group or the computed earnings line."""
+
+    model_config = {"extra": "ignore"}
+
+    account: str | None = Field(default=None, description="Account id (None when synthetic)")
+    account_code: str | None = Field(default=None, description="Account code")
+    account_name: str = Field(description="Account name")
+    root_type: str = Field(description="Asset, Liability or Equity")
+    account_type: str = Field(description="Operational account type")
+    parent_account: str | None = Field(default=None, description="Parent group account id")
+    is_group: bool = Field(description="Whether the account is a group")
+    depth: int = Field(description="Tree depth in the statement")
+    amounts: list[str] = Field(description="Normal-side amount per as-of column")
+    changes: list[StatementChangeResponse | None] = Field(
+        description="Change versus the previous column (first is None)"
+    )
+    synthetic: str | None = Field(
+        default=None, description="Synthetic line kind (current_earnings) when not an account"
+    )
+
+
+class BalanceSheetStatementResponse(BaseModel):
+    """Assets, liabilities and equity per as-of column with the equation check."""
+
+    model_config = {"extra": "ignore"}
+
+    kind: str = Field(default="balance_sheet", description="Statement kind")
+    currency: str | None = Field(default=None, description="Ledger base currency when known")
+    columns: list[StatementPeriodResponse] = Field(description="As-of columns in order")
+    rows: list[BalanceSheetRow] = Field(description="Account rows in tree order")
+    total_assets: list[str] = Field(description="Asset totals per column")
+    total_liabilities: list[str] = Field(description="Liability totals per column")
+    total_equity: list[str] = Field(description="Equity totals including current earnings")
+    current_earnings: list[str] = Field(description="Unclosed P&L per column")
+    difference: list[str] = Field(description="Assets minus liabilities and equity per column")
+    balanced: bool = Field(description="Whether every column satisfies the accounting equation")
+
+
+class DrillDownVoucher(BaseModel):
+    """The source voucher of one ledger row, for the link back."""
+
+    model_config = {"extra": "ignore"}
+
+    entity: str | None = Field(default=None, description="Source entity key")
+    id: str | None = Field(default=None, description="Source document id")
+    name: str | None = Field(default=None, description="Source document name when known")
+
+
+class DrillDownEntry(BaseModel):
+    """One general-ledger row behind a statement line."""
+
+    model_config = {"extra": "ignore"}
+
+    id: str = Field(description="GL entry id")
+    posting_date: str = Field(description="Posting date")
+    account: str = Field(description="Account id")
+    account_code: str = Field(description="Account code")
+    account_name: str = Field(description="Account name")
+    root_type: str = Field(description="Account root type")
+    debit: str = Field(description="Debit (decimal as string)")
+    credit: str = Field(description="Credit (decimal as string)")
+    transaction_currency: str | None = Field(default=None, description="Transaction currency")
+    transaction_amount: str | None = Field(default=None, description="Transaction amount")
+    exchange_rate: str | None = Field(default=None, description="Exchange rate")
+    party_type: str | None = Field(default=None, description="Party type")
+    party: str | None = Field(default=None, description="Party")
+    remarks: str | None = Field(default=None, description="Remarks")
+    is_reversal: bool = Field(description="Whether the row is a reversal")
+    voucher: DrillDownVoucher = Field(description="Source voucher link")
+
+
+class DrillDownResponse(BaseModel):
+    """A page of ledger entries behind a statement line, with whole-set totals."""
+
+    model_config = {"extra": "ignore"}
+
+    account: str = Field(description="Account id")
+    account_code: str = Field(description="Account code")
+    account_name: str = Field(description="Account name")
+    root_type: str = Field(description="Account root type")
+    is_group: bool = Field(description="Whether the account is a group (subtree included)")
+    from_date: str | None = Field(default=None, description="Range start filter")
+    to_date: str | None = Field(default=None, description="Range end filter")
+    total: int = Field(description="Rows in the whole filtered set")
+    offset: int = Field(description="Page offset")
+    limit: int = Field(description="Page size")
+    total_debit: str = Field(description="Debit total of the whole filtered set")
+    total_credit: str = Field(description="Credit total of the whole filtered set")
+    net: str = Field(description="Debit minus credit of the whole filtered set")
+    items: list[DrillDownEntry] = Field(description="This page of ledger entries")
+
+
+def _periods_response(
+    periods: tuple[gl_statements.StatementPeriod, ...],
+) -> list[StatementPeriodResponse]:
+    """Serialize statement periods (dates as ISO strings, data not UI copy)."""
+    return [
+        StatementPeriodResponse(
+            label=period.label,
+            start_date=period.start_date.isoformat() if period.start_date else None,
+            end_date=period.end_date.isoformat(),
+        )
+        for period in periods
+    ]
+
+
+def _change_entries(values: tuple[Decimal, ...]) -> list[StatementChangeResponse | None]:
+    """Absolute and percentage change of every column over the previous one."""
+    changes: list[StatementChangeResponse | None] = [None]
+    for previous, current in itertools.pairwise(values):
+        absolute = current - previous
+        percent: str | None = None
+        if previous != 0:
+            percent = _fmt(
+                (absolute / abs(previous) * Decimal(100)).quantize(
+                    Decimal("0.01"), rounding=ROUND_HALF_UP
+                )
+            )
+        changes.append(StatementChangeResponse(absolute=_fmt(absolute), percent=percent))
+    return changes
+
+
+async def _statement_currency(
+    registries: EngineRegistries, tx: TransactionContext, tenant_id: UUID
+) -> str | None:
+    """The tenant's base currency through the optional invoicing service.
+
+    Invoicing owns Invoice Settings, the only place the base currency is
+    configured. Resolving its registry service keeps accounting free of
+    an import; without invoicing (or before its table exists) statements
+    simply report no currency code and the UI formats the two-place
+    ledger amounts without a symbol. A savepoint keeps a missing table
+    during a rolling upgrade from aborting the request transaction.
+    """
+    provided = registries.services.optional("invoicing.invoices")
+    if provided is None:
+        return None
+    getter = getattr(provided, "base_currency", None)
+    if getter is None:
+        return None
+    try:
+        async with tx.connection.transaction():
+            code = await getter(tx.connection, tenant_id=tenant_id)
+    except (asyncpg.UndefinedTableError, AttributeError):
+        return None
+    return str(code) if code else None
+
+
+def _csv_response(rows: list[list[str]], filename: str) -> Response:
+    """A plain CSV download (the existing export mechanism runs as jobs)."""
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerows(rows)
+    return Response(
+        content=buffer.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get(
+    "/statements/trial_balance",
+    response_model=TrialBalanceStatementResponse,
+    summary="Trial balance with opening, movement and closing columns",
+    operation_id="accounting_statement_trial_balance",
+    responses={403: {"description": "No read grant on general-ledger entries"}},
+)
+async def statement_trial_balance(
+    ctx: StatementReadGrant,
+    tx: TransactionContext,
+    registries: RegistriesContext,
+    fiscal_year: FiscalYearQuery = None,
+    fiscal_period: FiscalPeriodQuery = None,
+    from_date: FromDateQuery = None,
+    to_date: ToDateQuery = None,
+    as_of: AsOfQuery = None,
+    compare: CompareQuery = None,
+    periods: PeriodsQuery = None,
+) -> TrialBalanceStatementResponse:
+    """Trial balance over posted entries, one column per period.
+
+    Each row carries opening, period movement and closing debit/credit
+    per column; group accounts subtotal their subtree. The column totals
+    always agree, because unbalanced vouchers cannot commit.
+    """
+    tenant_id = UUID(ctx.tenant_id)
+    columns = await gl_statements.resolve_periods(
+        tx.connection,
+        tenant_id=tenant_id,
+        kind="trial_balance",
+        fiscal_year_id=fiscal_year,
+        fiscal_period_id=fiscal_period,
+        from_date=from_date,
+        to_date=to_date,
+        as_of=as_of,
+        compare=compare,
+        custom_periods=periods,
+    )
+    svc = await _service(registries)
+    report = await svc.get_trial_balance_statement(
+        tx.connection, tenant_id=tenant_id, periods=columns
+    )
+    return TrialBalanceStatementResponse(
+        currency=await _statement_currency(registries, tx, tenant_id),
+        columns=_periods_response(report.periods),
+        rows=[
+            TrialBalanceStatementRow(
+                account=str(row.account),
+                account_code=row.account_code,
+                account_name=row.account_name,
+                root_type=row.root_type,
+                account_type=row.account_type,
+                parent_account=str(row.parent_account) if row.parent_account else None,
+                is_group=row.is_group,
+                depth=row.depth,
+                opening_debit=[_fmt(value) for value in row.opening_debit],
+                opening_credit=[_fmt(value) for value in row.opening_credit],
+                period_debit=[_fmt(value) for value in row.period_debit],
+                period_credit=[_fmt(value) for value in row.period_credit],
+                closing_debit=[_fmt(value) for value in row.closing_debit],
+                closing_credit=[_fmt(value) for value in row.closing_credit],
+                closing_net=[_fmt(value) for value in row.closing_net()],
+                changes=_change_entries(row.closing_net()),
+            )
+            for row in report.rows
+        ],
+        total_opening_debit=[_fmt(value) for value in report.total_opening_debit],
+        total_opening_credit=[_fmt(value) for value in report.total_opening_credit],
+        total_period_debit=[_fmt(value) for value in report.total_period_debit],
+        total_period_credit=[_fmt(value) for value in report.total_period_credit],
+        total_closing_debit=[_fmt(value) for value in report.total_closing_debit],
+        total_closing_credit=[_fmt(value) for value in report.total_closing_credit],
+    )
+
+
+@router.get(
+    "/statements/profit_loss",
+    response_model=ProfitAndLossStatementResponse,
+    summary="Profit and loss over one or more periods",
+    operation_id="accounting_statement_profit_loss",
+    responses={403: {"description": "No read grant on general-ledger entries"}},
+)
+async def statement_profit_loss(
+    ctx: StatementReadGrant,
+    tx: TransactionContext,
+    registries: RegistriesContext,
+    fiscal_year: FiscalYearQuery = None,
+    fiscal_period: FiscalPeriodQuery = None,
+    from_date: FromDateQuery = None,
+    to_date: ToDateQuery = None,
+    as_of: AsOfQuery = None,
+    compare: CompareQuery = None,
+    periods: PeriodsQuery = None,
+) -> ProfitAndLossStatementResponse:
+    """Income and expense over the requested periods, grouped by the chart.
+
+    Income is credit minus debit, expense debit minus credit; the net
+    result is income minus expense (negative is a loss). Group rows
+    subtotal their children and every column carries the same accounts.
+    """
+    tenant_id = UUID(ctx.tenant_id)
+    columns = await gl_statements.resolve_periods(
+        tx.connection,
+        tenant_id=tenant_id,
+        kind="profit_loss",
+        fiscal_year_id=fiscal_year,
+        fiscal_period_id=fiscal_period,
+        from_date=from_date,
+        to_date=to_date,
+        as_of=as_of,
+        compare=compare,
+        custom_periods=periods,
+    )
+    svc = await _service(registries)
+    report = await svc.get_profit_and_loss(tx.connection, tenant_id=tenant_id, periods=columns)
+    return ProfitAndLossStatementResponse(
+        currency=await _statement_currency(registries, tx, tenant_id),
+        columns=_periods_response(report.periods),
+        rows=[
+            ProfitAndLossRow(
+                account=str(row.account),
+                account_code=row.account_code,
+                account_name=row.account_name,
+                root_type=row.root_type,
+                account_type=row.account_type,
+                parent_account=str(row.parent_account) if row.parent_account else None,
+                is_group=row.is_group,
+                depth=row.depth,
+                amounts=[_fmt(value) for value in row.amounts],
+                changes=_change_entries(row.amounts),
+            )
+            for row in report.rows
+        ],
+        income_total=[_fmt(value) for value in report.income_total],
+        expense_total=[_fmt(value) for value in report.expense_total],
+        net_profit=[_fmt(value) for value in report.net_profit],
+        net_profit_changes=_change_entries(report.net_profit),
+    )
+
+
+@router.get(
+    "/statements/balance_sheet",
+    response_model=BalanceSheetStatementResponse,
+    summary="Balance sheet as of one or more dates",
+    operation_id="accounting_statement_balance_sheet",
+    responses={403: {"description": "No read grant on general-ledger entries"}},
+)
+async def statement_balance_sheet(
+    ctx: StatementReadGrant,
+    tx: TransactionContext,
+    registries: RegistriesContext,
+    fiscal_year: FiscalYearQuery = None,
+    fiscal_period: FiscalPeriodQuery = None,
+    from_date: FromDateQuery = None,
+    to_date: ToDateQuery = None,
+    as_of: AsOfQuery = None,
+    compare: CompareQuery = None,
+    periods: PeriodsQuery = None,
+) -> BalanceSheetStatementResponse:
+    """Assets, liabilities and equity as of the requested dates.
+
+    The unclosed income/expense balance appears as the computed current
+    year earnings line, so the sheet balances before a year close and
+    reports the same totals after it.
+    """
+    tenant_id = UUID(ctx.tenant_id)
+    columns = await gl_statements.resolve_periods(
+        tx.connection,
+        tenant_id=tenant_id,
+        kind="balance_sheet",
+        fiscal_year_id=fiscal_year,
+        fiscal_period_id=fiscal_period,
+        from_date=from_date,
+        to_date=to_date,
+        as_of=as_of,
+        compare=compare,
+        custom_periods=periods,
+    )
+    svc = await _service(registries)
+    report = await svc.get_balance_sheet(tx.connection, tenant_id=tenant_id, periods=columns)
+    return BalanceSheetStatementResponse(
+        currency=await _statement_currency(registries, tx, tenant_id),
+        columns=_periods_response(report.periods),
+        rows=[
+            BalanceSheetRow(
+                account=str(row.account) if row.account else None,
+                account_code=row.account_code,
+                account_name=row.account_name,
+                root_type=row.root_type,
+                account_type=row.account_type,
+                parent_account=str(row.parent_account) if row.parent_account else None,
+                is_group=row.is_group,
+                depth=row.depth,
+                amounts=[_fmt(value) for value in row.amounts],
+                changes=_change_entries(row.amounts),
+                synthetic=row.synthetic,
+            )
+            for row in report.rows
+        ],
+        total_assets=[_fmt(value) for value in report.total_assets],
+        total_liabilities=[_fmt(value) for value in report.total_liabilities],
+        total_equity=[_fmt(value) for value in report.total_equity],
+        current_earnings=[_fmt(value) for value in report.current_earnings],
+        difference=[_fmt(value) for value in report.difference],
+        balanced=all(report.balanced),
+    )
+
+
+@router.get(
+    "/statements/drilldown",
+    response_model=DrillDownResponse,
+    summary="Ledger entries behind a statement line",
+    operation_id="accounting_statement_drilldown",
+    responses={
+        403: {"description": "No read grant on general-ledger entries"},
+        404: {"description": "Unknown account in this tenant"},
+    },
+)
+async def statement_drilldown(
+    ctx: StatementReadGrant,
+    tx: TransactionContext,
+    registries: RegistriesContext,
+    account: Annotated[UUID, Query(description="Account (its subtree) to drill into")],
+    from_date: FromDateQuery = None,
+    to_date: ToDateQuery = None,
+    limit: Annotated[int, Query(ge=1, le=500, description="Page size")] = 50,
+    offset: Annotated[int, Query(ge=0, description="Page offset")] = 0,
+) -> DrillDownResponse:
+    """Paged ledger rows behind one account (the whole subtree for a group).
+
+    The returned debit/credit totals cover the whole filtered set, not
+    just the page, so the caller can check the statement line exactly.
+    """
+    tenant_id = UUID(ctx.tenant_id)
+    svc = await _service(registries)
+    page = await svc.get_statement_drilldown(
+        tx.connection,
+        tenant_id=tenant_id,
+        account=account,
+        from_date=from_date,
+        to_date=to_date,
+        limit=limit,
+        offset=offset,
+    )
+    return DrillDownResponse(
+        account=str(page.account),
+        account_code=page.account_code,
+        account_name=page.account_name,
+        root_type=page.root_type,
+        is_group=page.is_group,
+        from_date=page.from_date.isoformat() if page.from_date else None,
+        to_date=page.to_date.isoformat() if page.to_date else None,
+        total=page.total,
+        offset=page.offset,
+        limit=page.limit,
+        total_debit=_fmt(page.total_debit),
+        total_credit=_fmt(page.total_credit),
+        net=_fmt(page.net),
+        items=[
+            DrillDownEntry(
+                id=str(entry.id),
+                posting_date=entry.posting_date.isoformat(),
+                account=str(entry.account),
+                account_code=entry.account_code,
+                account_name=entry.account_name,
+                root_type=entry.root_type,
+                debit=_fmt(entry.debit),
+                credit=_fmt(entry.credit),
+                transaction_currency=entry.transaction_currency,
+                transaction_amount=(
+                    _fmt(entry.transaction_amount) if entry.transaction_amount is not None else None
+                ),
+                exchange_rate=(
+                    _fmt(entry.exchange_rate) if entry.exchange_rate is not None else None
+                ),
+                party_type=entry.party_type,
+                party=entry.party,
+                remarks=entry.remarks,
+                is_reversal=entry.is_reversal,
+                voucher=DrillDownVoucher(
+                    entity=entry.source_entity,
+                    id=str(entry.source_id) if entry.source_id else None,
+                    name=entry.voucher_name,
+                ),
+            )
+            for entry in page.entries
+        ],
+    )
+
+
+@router.get(
+    "/statements/trial_balance/export",
+    summary="Download the trial balance as CSV",
+    operation_id="accounting_statement_trial_balance_export",
+    response_class=Response,
+    responses={
+        200: {"content": {"text/csv": {}}},
+        403: {"description": "No read grant on general-ledger entries"},
+    },
+)
+async def statement_trial_balance_export(
+    ctx: StatementReadGrant,
+    tx: TransactionContext,
+    registries: RegistriesContext,
+    fiscal_year: FiscalYearQuery = None,
+    fiscal_period: FiscalPeriodQuery = None,
+    from_date: FromDateQuery = None,
+    to_date: ToDateQuery = None,
+    as_of: AsOfQuery = None,
+    compare: CompareQuery = None,
+    periods: PeriodsQuery = None,
+) -> Response:
+    """CSV of the trial balance, one row per account plus column totals."""
+    tenant_id = UUID(ctx.tenant_id)
+    columns = await gl_statements.resolve_periods(
+        tx.connection,
+        tenant_id=tenant_id,
+        kind="trial_balance",
+        fiscal_year_id=fiscal_year,
+        fiscal_period_id=fiscal_period,
+        from_date=from_date,
+        to_date=to_date,
+        as_of=as_of,
+        compare=compare,
+        custom_periods=periods,
+    )
+    svc = await _service(registries)
+    report = await svc.get_trial_balance_statement(
+        tx.connection, tenant_id=tenant_id, periods=columns
+    )
+    header = ["Code", "Account", "Root type"]
+    for period in report.periods:
+        header.extend(
+            [
+                f"{period.label} opening debit",
+                f"{period.label} opening credit",
+                f"{period.label} movement debit",
+                f"{period.label} movement credit",
+                f"{period.label} closing debit",
+                f"{period.label} closing credit",
+            ]
+        )
+    rows: list[list[str]] = [header]
+    for row in report.rows:
+        line = [row.account_code, row.account_name, row.root_type]
+        for index in range(len(report.periods)):
+            line.extend(
+                [
+                    _fmt(row.opening_debit[index]),
+                    _fmt(row.opening_credit[index]),
+                    _fmt(row.period_debit[index]),
+                    _fmt(row.period_credit[index]),
+                    _fmt(row.closing_debit[index]),
+                    _fmt(row.closing_credit[index]),
+                ]
+            )
+        rows.append(line)
+    totals = ["", "Total", ""]
+    for index in range(len(report.periods)):
+        totals.extend(
+            [
+                _fmt(report.total_opening_debit[index]),
+                _fmt(report.total_opening_credit[index]),
+                _fmt(report.total_period_debit[index]),
+                _fmt(report.total_period_credit[index]),
+                _fmt(report.total_closing_debit[index]),
+                _fmt(report.total_closing_credit[index]),
+            ]
+        )
+    rows.append(totals)
+    return _csv_response(rows, "trial-balance.csv")
+
+
+@router.get(
+    "/statements/profit_loss/export",
+    summary="Download the profit and loss statement as CSV",
+    operation_id="accounting_statement_profit_loss_export",
+    response_class=Response,
+    responses={
+        200: {"content": {"text/csv": {}}},
+        403: {"description": "No read grant on general-ledger entries"},
+    },
+)
+async def statement_profit_loss_export(
+    ctx: StatementReadGrant,
+    tx: TransactionContext,
+    registries: RegistriesContext,
+    fiscal_year: FiscalYearQuery = None,
+    fiscal_period: FiscalPeriodQuery = None,
+    from_date: FromDateQuery = None,
+    to_date: ToDateQuery = None,
+    as_of: AsOfQuery = None,
+    compare: CompareQuery = None,
+    periods: PeriodsQuery = None,
+) -> Response:
+    """CSV of the profit and loss statement with its totals."""
+    tenant_id = UUID(ctx.tenant_id)
+    columns = await gl_statements.resolve_periods(
+        tx.connection,
+        tenant_id=tenant_id,
+        kind="profit_loss",
+        fiscal_year_id=fiscal_year,
+        fiscal_period_id=fiscal_period,
+        from_date=from_date,
+        to_date=to_date,
+        as_of=as_of,
+        compare=compare,
+        custom_periods=periods,
+    )
+    svc = await _service(registries)
+    report = await svc.get_profit_and_loss(tx.connection, tenant_id=tenant_id, periods=columns)
+    header = ["Code", "Account", "Root type", *(period.label for period in report.periods)]
+    rows: list[list[str]] = [header]
+    for row in report.rows:
+        rows.append(
+            [row.account_code, row.account_name, row.root_type]
+            + [_fmt(value) for value in row.amounts]
+        )
+    rows.append(["", "Income total", "Income"] + [_fmt(value) for value in report.income_total])
+    rows.append(["", "Expense total", "Expense"] + [_fmt(value) for value in report.expense_total])
+    rows.append(["", "Net profit", "Net"] + [_fmt(value) for value in report.net_profit])
+    return _csv_response(rows, "profit-and-loss.csv")
+
+
+@router.get(
+    "/statements/balance_sheet/export",
+    summary="Download the balance sheet as CSV",
+    operation_id="accounting_statement_balance_sheet_export",
+    response_class=Response,
+    responses={
+        200: {"content": {"text/csv": {}}},
+        403: {"description": "No read grant on general-ledger entries"},
+    },
+)
+async def statement_balance_sheet_export(
+    ctx: StatementReadGrant,
+    tx: TransactionContext,
+    registries: RegistriesContext,
+    fiscal_year: FiscalYearQuery = None,
+    fiscal_period: FiscalPeriodQuery = None,
+    from_date: FromDateQuery = None,
+    to_date: ToDateQuery = None,
+    as_of: AsOfQuery = None,
+    compare: CompareQuery = None,
+    periods: PeriodsQuery = None,
+) -> Response:
+    """CSV of the balance sheet, its current-earnings line and the check."""
+    tenant_id = UUID(ctx.tenant_id)
+    columns = await gl_statements.resolve_periods(
+        tx.connection,
+        tenant_id=tenant_id,
+        kind="balance_sheet",
+        fiscal_year_id=fiscal_year,
+        fiscal_period_id=fiscal_period,
+        from_date=from_date,
+        to_date=to_date,
+        as_of=as_of,
+        compare=compare,
+        custom_periods=periods,
+    )
+    svc = await _service(registries)
+    report = await svc.get_balance_sheet(tx.connection, tenant_id=tenant_id, periods=columns)
+    header = ["Code", "Account", "Root type", *(period.label for period in report.periods)]
+    rows: list[list[str]] = [header]
+    for row in report.rows:
+        rows.append(
+            [row.account_code or "", row.account_name, row.root_type]
+            + [_fmt(value) for value in row.amounts]
+        )
+    rows.append(["", "Total assets", "Asset"] + [_fmt(value) for value in report.total_assets])
+    rows.append(
+        ["", "Total liabilities", "Liability"] + [_fmt(value) for value in report.total_liabilities]
+    )
+    rows.append(["", "Total equity", "Equity"] + [_fmt(value) for value in report.total_equity])
+    rows.append(["", "Difference", "Check"] + [_fmt(value) for value in report.difference])
+    return _csv_response(rows, "balance-sheet.csv")
