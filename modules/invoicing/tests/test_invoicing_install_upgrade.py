@@ -90,6 +90,44 @@ async def test_invoicing_install_and_resync_are_idempotent() -> None:
             "0001_init.sql",
             "0002_payment_tracking.sql",
             "0003_tax_lines.sql",
+            "0004_tax_backfill.sql",
         ]
+    finally:
+        await admin.close()
+
+
+async def test_tax_backfill_adds_a_legacy_row_to_submitted_invoices(
+    invoicing_tenants: dict,
+) -> None:
+    """The forward-only backfill is idempotent on real, non-empty data."""
+    tenant = invoicing_tenants
+    admin = await connect_admin()
+    try:
+        invoice_id = await admin.fetchval(
+            "INSERT INTO invoicing.sales_invoice"
+            " (tenant_id, name, customer, posting_date, docstatus, subtotal,"
+            "  tax_total, grand_total, owner_id, created_by, modified_by)"
+            " VALUES ($1, 'SINV-LEGACY-BACKFILL', 'ACME', '2026-02-10', 1,"
+            "  100.00, 27.00, 127.00, $2, $2, $2) RETURNING id",
+            tenant["tenant_id"],
+            tenant["users"]["admin"]["user_id"],
+        )
+        sql = (
+            REPO_ROOT / "modules" / "invoicing" / "migrations" / "0004_tax_backfill.sql"
+        ).read_text()
+        await admin.execute(sql)
+        await admin.execute(sql)
+        rows = await admin.fetch(
+            "SELECT tax_code, taxable_base, tax_amount, exemption_reason"
+            " FROM invoicing.sales_invoice_tax"
+            " WHERE tenant_id = $1 AND parent_id = $2",
+            tenant["tenant_id"],
+            invoice_id,
+        )
+        assert len(rows) == 1
+        assert rows[0]["tax_code"] == "legacy"
+        assert str(rows[0]["taxable_base"]) == "100.00"
+        assert str(rows[0]["tax_amount"]) == "27.00"
+        assert "pre-0003" in str(rows[0]["exemption_reason"])
     finally:
         await admin.close()

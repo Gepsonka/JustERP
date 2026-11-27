@@ -16,27 +16,33 @@ from collections.abc import Sequence
 from decimal import Decimal
 from typing import Final
 
+from erp_core.tax.breakdown import build_breakdown
 from erp_core.tax.types import (
+    ROUNDINGS,
     AccountRole,
     TaxBreakdown,
     TaxContext,
     TaxLineInput,
     TaxLineResult,
-    TaxTotal,
+    format_rate,
 )
 
-__all__ = ["SIMPLE_PROVIDER_CODE", "SimpleTaxProvider"]
+__all__ = ["SIMPLE_PROVIDER_CODE", "SimpleTaxProvider", "simple_tax_amount"]
 
 #: Stable code of the fallback provider (``core.tax_settings.provider``).
 SIMPLE_PROVIDER_CODE: Final = "simple"
 
 
-def _rate_text(rate: Decimal) -> str:
-    """Stable code suffix: ``10`` for ``10.00``, ``0`` for zero."""
-    normalized = rate.normalize()
-    if normalized == 0:
-        return "0"
-    return format(normalized, "f")
+def simple_tax_amount(
+    amount: Decimal, rate: Decimal | None, *, places: int, rounding: str = "half_up"
+) -> Decimal:
+    """The one pure percentage rule (also used by the legacy money helper)."""
+    try:
+        mode = ROUNDINGS[rounding]
+    except KeyError as exc:
+        raise ValueError(f"Unknown rounding rule {rounding!r}") from exc
+    ratio = rate if rate is not None else Decimal(0)
+    return (amount * ratio / Decimal(100)).quantize(Decimal(1).scaleb(-places), rounding=mode)
 
 
 class SimpleTaxProvider:
@@ -47,48 +53,22 @@ class SimpleTaxProvider:
     async def calculate(self, context: TaxContext, lines: Sequence[TaxLineInput]) -> TaxBreakdown:
         """Price every line at its own percentage (zero when absent)."""
         results: list[TaxLineResult] = []
-        groups: dict[tuple[str, str, Decimal, str, bool, str | None, bool], TaxTotal] = {}
         for index, line in enumerate(lines):
             base = context.quantize(line.net_amount)
-            rate = context.quantize(line.tax_rate if line.tax_rate is not None else Decimal(0))
+            # A percentage is not money: keep every digit the caller gave
+            # (7.5 stays 7.5) and quantize only the resulting tax.
+            rate = line.tax_rate if line.tax_rate is not None else Decimal(0)
             tax = context.quantize(base * rate / Decimal(100))
-            code = f"simple-{_rate_text(rate)}"
-            category = line.tax_category or "standard"
             role: AccountRole = "output" if context.transaction_kind == "sale" else "input"
-            result = TaxLineResult(
-                line_index=index,
-                tax_code=code,
-                tax_category=category,
-                rate=rate,
-                taxable_base=base,
-                tax_amount=tax,
-                account_role=role,
-            )
-            results.append(result)
-            key = (code, category, rate, role, False, None, True)
-            existing = groups.get(key)
-            if existing is None:
-                groups[key] = TaxTotal(
-                    tax_code=code,
-                    tax_category=category,
+            results.append(
+                TaxLineResult(
+                    line_index=index,
+                    tax_code=f"simple-{format_rate(rate)}",
+                    tax_category=line.tax_category or "standard",
                     rate=rate,
                     taxable_base=base,
                     tax_amount=tax,
                     account_role=role,
                 )
-            else:
-                groups[key] = TaxTotal(
-                    tax_code=existing.tax_code,
-                    tax_category=existing.tax_category,
-                    rate=existing.rate,
-                    taxable_base=existing.taxable_base + base,
-                    tax_amount=existing.tax_amount + tax,
-                    account_role=existing.account_role,
-                )
-        tax_total = sum((result.tax_amount for result in results if result.charged), Decimal(0))
-        return TaxBreakdown(
-            provider=self.code,
-            lines=tuple(results),
-            totals=tuple(groups[key] for key in sorted(groups)),
-            tax_total=context.quantize(tax_total),
-        )
+            )
+        return build_breakdown(self.code, results, context)

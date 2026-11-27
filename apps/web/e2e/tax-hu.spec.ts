@@ -119,6 +119,29 @@ const FORM = {
   ],
 };
 
+const SETTINGS_ENTITY = "core.TaxSettings";
+const SETTINGS_META = {
+  key: SETTINGS_ENTITY,
+  module: "core",
+  table: "core.tax_settings",
+  label: "Tax Settings",
+  singleton: true,
+  title_field: "name",
+  metadata_version: 1,
+  fields: [{ name: "provider", type: "data", label: "Tax provider", default: "simple" }],
+  views: {},
+};
+const SETTINGS_FORM = {
+  key: `${SETTINGS_ENTITY}.form`,
+  view_type: "form",
+  layout: [
+    {
+      section: { id: "sec_provider", columns: 1 },
+      children: [{ field: { id: "f_provider", field: "provider" } }],
+    },
+  ],
+};
+
 const TAX_ROWS = [
   {
     id: "tax-1",
@@ -169,7 +192,11 @@ function json(route: Route, status: number, body: unknown): Promise<void> {
   });
 }
 
-async function installBackend(page: Page, posts: Record<string, unknown>[]): Promise<void> {
+async function installBackend(
+  page: Page,
+  posts: Record<string, unknown>[],
+  settingsPatches: Record<string, unknown>[] = [],
+): Promise<void> {
   await page.route("**/auth/v1/token**", async (route) => json(route, 200, SESSION));
   await page.route("**/auth/v1/user**", async (route) => json(route, 200, { user: SUPABASE_USER }));
   await page.route("**/auth/v1/logout**", async (route) =>
@@ -188,10 +215,41 @@ async function installBackend(page: Page, posts: Record<string, unknown>[]): Pro
         navigation: [{ section: "Accounting", label: "Sales Invoices", path: `/app/${ENTITY}` }],
       });
     }
+    if (url.pathname.endsWith(`/meta/${SETTINGS_ENTITY}/views/form`)) {
+      return json(route, 200, SETTINGS_FORM);
+    }
+    if (url.pathname.endsWith(`/meta/${SETTINGS_ENTITY}`)) {
+      return json(route, 200, SETTINGS_META);
+    }
     if (url.pathname.endsWith("/views/form")) return json(route, 200, FORM);
     if (url.pathname.endsWith(`/meta/${ENTITY}`)) return json(route, 200, META);
     return json(route, 404, { title: "not found" });
   });
+  await page.route("**/api/v1/settings/core.TaxSettings", async (route) => {
+    if (route.request().method() === "PATCH") {
+      settingsPatches.push(route.request().postDataJSON() as Record<string, unknown>);
+      return json(route, 200, {
+        id: "tax-settings-1",
+        name: "TAXSETTINGS-1",
+        provider: "hu",
+        version: 2,
+      });
+    }
+    return json(route, 200, {
+      id: "tax-settings-1",
+      name: "TAXSETTINGS-1",
+      provider: "simple",
+      version: 1,
+    });
+  });
+  await page.route("**/api/v1/tax/providers", async (route) =>
+    json(route, 200, {
+      providers: [
+        { code: "simple", label: "Simple percentage", available: true },
+        { code: "hu", label: "Hungary VAT (ÁFA)", available: true },
+      ],
+    }),
+  );
   await page.route("**/api/v1/resource/**", async (route) => {
     const url = new URL(route.request().url());
     const method = route.request().method();
@@ -240,6 +298,7 @@ test.describe("Hungary VAT on a sales invoice", () => {
     expect(body["customer"]).toBe("Acme Kft");
     expect(body["party_country"]).toBe("HU");
     expect(body["tax_number"]).toBe("12345678-2-42");
+    expect(body["tax_status"]).toBe("Business");
     const lines = body["lines"] as Record<string, unknown>[];
     expect(lines).toHaveLength(1);
     expect(lines[0]?.["tax_category"]).toBe("standard");
@@ -252,5 +311,27 @@ test.describe("Hungary VAT on a sales invoice", () => {
     await expect(breakdown).toContainText("HU-27");
     await expect(breakdown).toContainText("270.00");
     await expect(page.getByLabel(/tax total/i)).toHaveValue("270.00");
+  });
+});
+
+test.describe("Tax provider settings", () => {
+  test("selects the Hungary pack from the kernel provider catalog", async ({ page }) => {
+    const patches: Record<string, unknown>[] = [];
+    await installBackend(page, [], patches);
+    await page.goto(`/login?next=%2Fapp%2Fsettings%2F${SETTINGS_ENTITY}`);
+    await page.getByLabel(/email/i).fill("test@example.com");
+    await page.getByLabel(/password/i).fill("secret");
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await page.waitForURL(/\/app\//);
+
+    await expect(page.getByRole("heading", { name: "Tax Settings" })).toBeVisible();
+    const trigger = page.getByRole("combobox", { name: "Tax provider" });
+    await expect(trigger).toContainText("Simple percentage");
+    await trigger.click();
+    await page.getByRole("option", { name: "Hungary VAT (ÁFA)" }).click();
+    await page.getByRole("button", { name: "Save" }).click();
+    await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+    expect(patches).toHaveLength(1);
+    expect(patches[0]?.["provider"]).toBe("hu");
   });
 });

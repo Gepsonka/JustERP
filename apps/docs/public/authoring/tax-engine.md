@@ -19,8 +19,8 @@ from erp_core.tax import (
     TaxContext,
     TaxLineInput,
     TaxLineResult,
-    TaxTotal,
     TaxBreakdown,
+    build_breakdown,
 )
 
 
@@ -41,10 +41,19 @@ itself never writes and must be deterministic for the same stored data.
 
 `TaxLineInput` carries the already-rounded line net amount, the optional
 explicit line rate, the category code and the item name. Return one
-`TaxLineResult` per input line and one `TaxTotal` per distinct tax code.
-`charged` says whether the tax enters the document total (reverse charge
-sets it false); `account_role` is `output` on sales and `input` on
-purchases. `TaxBreakdown.tax_total` is the sum of the charged line taxes.
+`TaxLineResult` per input line, then group them with the kernel helper:
+
+```python
+return build_breakdown(self.code, results, context)
+```
+
+The helper builds the `TaxTotal` rows, sorts them deterministically and
+sums the charged line taxes into `TaxBreakdown.tax_total`; a pack must not
+hand-build that shape. Keep the percentage unquantized (7.545% stays
+7.545%); only the taxable base and the resulting tax are money and use the
+currency's places. `charged` says whether the tax enters the document
+total (reverse charge sets it false); `account_role` is `output` on sales
+and `input` on purchases.
 
 The kernel validates every result before a document stores it:
 
@@ -92,11 +101,15 @@ uses:
 ```
 
 The tenant selects the code (`hu`) in the kernel `core.TaxSettings`
-singleton. The engine resolves `tax.provider.hu`, checks that the
-feature is available for the tenant, and only then calls the provider.
-Without a selection it uses the built-in `simple` provider, which
-reproduces the pre-engine percentage behaviour exactly. An unknown or
-disabled code is refused, never silently replaced.
+singleton. The settings form gets its choices from the kernel provider
+catalog (`GET /api/v1/tax/providers`), so a second pack needs no frontend
+change. The kernel validates the selected code at save time. The engine
+resolves `tax.provider.hu`, checks that the feature is available for the
+tenant, and only then calls the provider. Without a selection it uses the
+built-in `simple` provider, which reproduces the pre-engine percentage
+behaviour exactly. An unknown or disabled code is refused, never silently
+replaced (a pack disabled after selection fails with a message naming Tax
+Settings).
 
 ## Rates are data, not code
 
@@ -108,8 +121,10 @@ dates. The Hungary pack uses:
 - a per-tenant settings singleton for the default category, the
   line-override policy and the output/input VAT accounts.
 
-A rate change closes the old row and inserts a new one. The provider
-picks the latest row whose `valid_from` is on or before the document
+A rate change closes the old row and inserts a new one. Overlapping
+validity windows for one category are refused with a field error, and
+seeded rows are read-only except for closing their `valid_to`. The
+provider picks the row whose `valid_from` is on or before the document
 date and whose `valid_to` is empty or on/after it. A submitted document
 keeps its stored tax rows, so history is never recalculated.
 
@@ -121,16 +136,19 @@ platform migration.
 ## Rounding and reverse charge
 
 Round per line on the context's currency places and rule; the kernel
-does not re-round a valid result. Per-document rounding is not the
-default: a pack that needs it must still return line results whose tax
-matches the line formula, so document-level schemes belong behind the
-same per-line contract or a later engine extension.
+does not re-round a valid result. Keep the rate unquantized and quantize
+only the base and tax amounts. Per-document rounding is not the default:
+a pack that needs it must still return line results whose tax matches
+the line formula, so document-level schemes belong behind the same
+per-line contract or a later engine extension.
 
 Reverse charge stores the self-assessed tax on the line but sets
 `charged=False`. The posting path debits input VAT and credits output
 VAT for a purchase and leaves the supplier total unchanged; a sales
 reverse-charge line records the reason without posting either side.
-Exempt, intra-EU and export lines carry a stored exemption reason.
+A purchase from another EU member with a tax number defaults to reverse
+charge (acquisition); a sale defaults to intra-EU. Exempt, intra-EU and
+export lines carry a stored exemption reason.
 
 ## Testing a pack
 

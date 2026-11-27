@@ -19,6 +19,7 @@ from typing import Any, Final, Protocol
 from uuid import UUID
 
 import asyncpg
+from erp_core.tax import TaxTotal
 
 from erp_invoicing.money import to_decimal
 
@@ -95,7 +96,7 @@ async def store_tax_lines(
     tenant_id: UUID,
     kind: _InvoiceKind,
     invoice_id: UUID,
-    totals: Sequence[Any],
+    totals: Sequence[TaxTotal],
 ) -> None:
     """Replace the draft's tax rows with one row per distinct tax code.
 

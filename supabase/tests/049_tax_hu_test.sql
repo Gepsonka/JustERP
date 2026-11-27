@@ -7,7 +7,7 @@
 -- engine role cannot read or write another tenant. Real tables are used
 -- and the file ends with a rollback.
 begin;
-select plan(29);
+select plan(49);
 
 select has_schema('tax_hu', 'tax_hu schema exists');
 select has_table('tax_hu', 'tax_category', 'tax category table exists');
@@ -32,6 +32,16 @@ select table_privs_are('tax_hu', 'tax_settings', 'authenticated', array[]::text[
   'authenticated has no privileges on tax settings');
 select table_privs_are('invoicing', 'sales_invoice_tax', 'authenticated', array[]::text[],
   'authenticated has no privileges on invoice tax rows');
+
+select table_privs_are('core', 'tax_settings', 'anon', array[]::text[],
+  'anon has no privileges on kernel tax settings');
+select table_privs_are('core', 'tax_settings', 'authenticated', array[]::text[],
+  'authenticated has no privileges on kernel tax settings');
+select ok(
+  (select relrowsecurity and relforcerowsecurity from pg_class c
+    join pg_namespace n on n.oid = c.relnamespace
+    where n.nspname = 'core' and c.relname = 'tax_settings'),
+  'RLS is enabled and forced on kernel tax settings');
 
 select has_index('core', 'tax_settings', 'ux_tax_settings_singleton_tenant',
   'kernel tax settings are one row per tenant');
@@ -103,6 +113,133 @@ select throws_ok(
        'ACME', '2026-02-10', 'Bogus')$$,
   '23514'::char(5), null::text, 'unknown party tax status refused');
 
+insert into tax_hu.tax_category
+  (id, tenant_id, name, code, treatment)
+  values ('33333333-3333-3333-3333-333333333333',
+    '11111111-1111-1111-1111-111111111111', 'CAT-49-BASE', 'standard', 'vat');
+insert into tax_hu.tax_rate
+  (tenant_id, name, code, category, rate, valid_from)
+  values ('11111111-1111-1111-1111-111111111111', 'RATE-49-BASE', 'HU-49D',
+    '33333333-3333-3333-3333-333333333333', 27, '2026-01-01');
+insert into core.tax_settings (tenant_id, name, provider)
+  values ('11111111-1111-1111-1111-111111111111', 'TAXSET-49-OWN', 'simple')
+  on conflict (tenant_id) do nothing;
+insert into invoicing.purchase_invoice
+  (id, tenant_id, name, supplier, posting_date, owner_id, created_by, modified_by)
+  values ('a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0c1',
+    '11111111-1111-1111-1111-111111111111', 'PINV-49-BASE', 'ACME',
+    '2026-02-10',
+    '11111111-1111-1111-1111-111111111111',
+    '11111111-1111-1111-1111-111111111111',
+    '11111111-1111-1111-1111-111111111111');
+insert into invoicing.purchase_invoice
+  (id, tenant_id, name, supplier, posting_date, owner_id, created_by, modified_by)
+  values ('a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0c2',
+    '11111111-1111-1111-1111-111111111111', 'PINV-49-TAXSTATUS', 'ACME',
+    '2026-02-10',
+    '11111111-1111-1111-1111-111111111111',
+    '11111111-1111-1111-1111-111111111111',
+    '11111111-1111-1111-1111-111111111111');
+
+select throws_ok(
+  $$insert into tax_hu.tax_category
+     (tenant_id, name, code, treatment)
+     values ('11111111-1111-1111-1111-111111111111', 'CAT-49-DUP', 'standard', 'vat')$$,
+  '23505'::char(5), null::text, 'duplicate category code refused');
+select throws_ok(
+  $$insert into tax_hu.tax_rate
+     (tenant_id, name, code, category, rate, valid_from)
+     values ('11111111-1111-1111-1111-111111111111', 'RATE-49-DUP', 'HU-49D',
+       '33333333-3333-3333-3333-333333333333', 27, '2026-01-01')$$,
+  '23505'::char(5), null::text, 'duplicate rate code/start date refused');
+select throws_ok(
+  $$insert into core.tax_settings (tenant_id, name, provider)
+     values ('11111111-1111-1111-1111-111111111111', 'TAXSET-49-DUP', 'simple')$$,
+  '23505'::char(5), null::text, 'kernel tax settings are a singleton');
+select throws_ok(
+  $$insert into tax_hu.tax_rate
+     (tenant_id, name, code, category, rate, valid_from)
+     values ('11111111-1111-1111-1111-111111111111', 'RATE-49-NEG', 'HU-49N',
+       '33333333-3333-3333-3333-333333333333', -1, '2026-01-01')$$,
+  '23514'::char(5), null::text, 'negative rate refused');
+select throws_ok(
+  $$insert into tax_hu.tax_rate
+     (tenant_id, name, code, category, rate, valid_from)
+     values ('11111111-1111-1111-1111-111111111111', 'RATE-49-NAN', 'HU-49X',
+       '33333333-3333-3333-3333-333333333333', 'NaN', '2026-01-01')$$,
+  '23514'::char(5), null::text, 'NaN rate refused');
+select throws_ok(
+  $$insert into invoicing.sales_invoice_tax
+     (tenant_id, parent_id, parent_field, idx, tax_code, taxable_base, tax_amount)
+     values ('11111111-1111-1111-1111-111111111111',
+       'c0c0c0c0-c0c0-c0c0-c0c0-c0c0c0c0c0c0', 'tax_breakdown', 1, 'HU-27', -1, 0)$$,
+  '23514'::char(5), null::text, 'negative taxable base refused');
+select throws_ok(
+  $$insert into invoicing.sales_invoice_tax
+     (tenant_id, parent_id, parent_field, idx, tax_code, rate, tax_amount)
+     values ('11111111-1111-1111-1111-111111111111',
+       'c0c0c0c0-c0c0-c0c0-c0c0-c0c0c0c0c0c0', 'tax_breakdown', 2, 'HU-27', 101, 0)$$,
+  '23514'::char(5), null::text, 'invoice tax rate above 100 refused');
+select throws_ok(
+  $$insert into invoicing.purchase_invoice_tax
+     (tenant_id, parent_id, parent_field, idx, tax_code, tax_amount)
+     values ('11111111-1111-1111-1111-111111111111',
+       'a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0c1', 'tax_breakdown', 0, 'HU-27', -1)$$,
+  '23514'::char(5), null::text, 'negative purchase tax amount refused');
+select throws_ok(
+  $$update invoicing.sales_invoice
+     set tax_status = 'Bogus'
+     where id = 'c0c0c0c0-c0c0-c0c0-c0c0-c0c0c0c0c0c0'$$,
+  '23514'::char(5), null::text, 'unknown sales party tax status refused');
+select throws_ok(
+  $$update invoicing.purchase_invoice
+     set tax_status = 'Bogus'
+     where id = 'a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0c2'$$,
+  '23514'::char(5), null::text, 'unknown purchase party tax status refused');
+
+
+insert into tax_hu.tax_rate
+  (id, tenant_id, name, code, category, rate, valid_from)
+  values ('66666666-6666-6666-6666-666666666666',
+    '22222222-2222-2222-2222-222222222222', 'RATE-49-OTHER', 'HU-49-OTHER',
+    '44444444-4444-4444-4444-444444444444', 27, '2026-01-01');
+insert into tax_hu.tax_settings
+  (id, tenant_id, name, default_category)
+  values ('77777777-7777-7777-7777-777777777777',
+    '22222222-2222-2222-2222-222222222222', 'TAXSET-49-OTHER', 'standard');
+insert into core.tax_settings
+  (id, tenant_id, name, provider)
+  values ('88888888-8888-8888-8888-888888888888',
+    '22222222-2222-2222-2222-222222222222', 'TAXSET-49-OTHER', 'simple');
+insert into invoicing.sales_invoice
+  (id, tenant_id, name, customer, posting_date, owner_id, created_by, modified_by)
+  values ('b0b0b0b0-b0b0-b0b0-b0b0-b0b0b0b0b0b1',
+    '22222222-2222-2222-2222-222222222222', 'SINV-49-OTHER', 'Other Co',
+    '2026-02-10',
+    '22222222-2222-2222-2222-222222222222',
+    '22222222-2222-2222-2222-222222222222',
+    '22222222-2222-2222-2222-222222222222');
+insert into invoicing.sales_invoice_tax
+  (id, tenant_id, parent_id, parent_field, idx, tax_code, tax_amount)
+  values ('99999999-9999-9999-9999-999999999999',
+    '22222222-2222-2222-2222-222222222222',
+    'b0b0b0b0-b0b0-b0b0-b0b0-b0b0b0b0b0b1', 'tax_breakdown', 0, 'HU-27', 27);
+insert into invoicing.sales_invoice
+  (id, tenant_id, name, customer, posting_date, docstatus, owner_id, created_by, modified_by)
+  values ('c0c0c0c0-c0c0-c0c0-c0c0-c0c0c0c0c0c1',
+    '11111111-1111-1111-1111-111111111111', 'SINV-49-FROZEN', 'ACME',
+    '2026-02-10', 0,
+    '11111111-1111-1111-1111-111111111111',
+    '11111111-1111-1111-1111-111111111111',
+    '11111111-1111-1111-1111-111111111111');
+insert into invoicing.sales_invoice_tax
+  (id, tenant_id, parent_id, parent_field, idx, tax_code, tax_amount)
+  values ('c1c1c1c1-c1c1-c1c1-c1c1-c1c1c1c1c1c1',
+    '11111111-1111-1111-1111-111111111111',
+    'c0c0c0c0-c0c0-c0c0-c0c0-c0c0c0c0c0c1', 'tax_breakdown', 0, 'HU-27', 27);
+update invoicing.sales_invoice set docstatus = 1
+ where id = 'c0c0c0c0-c0c0-c0c0-c0c0-c0c0c0c0c0c1';
+
 grant usage on schema extensions to erp_engine;
 set local role erp_engine;
 select set_config('app.tenant_id', '11111111-1111-1111-1111-111111111111', true);
@@ -124,6 +261,38 @@ select lives_ok(
      values ('55555555-5555-5555-5555-555555555555',
        '11111111-1111-1111-1111-111111111111', 'CAT-49-OWN', 'own', 'vat')$$,
   'engine scoped to tenant A inserts its own category');
+
+
+select is_empty(
+  $$select 1 from tax_hu.tax_rate
+     where tenant_id = '22222222-2222-2222-2222-222222222222'$$,
+  'engine scoped to tenant A cannot read tenant B tax rates');
+select is_empty(
+  $$select 1 from tax_hu.tax_settings
+     where tenant_id = '22222222-2222-2222-2222-222222222222'$$,
+  'engine scoped to tenant A cannot read tenant B tax settings');
+select is_empty(
+  $$select 1 from invoicing.sales_invoice_tax
+     where tenant_id = '22222222-2222-2222-2222-222222222222'$$,
+  'engine scoped to tenant A cannot read tenant B invoice tax rows');
+select is_empty(
+  $$select 1 from core.tax_settings
+     where tenant_id = '22222222-2222-2222-2222-222222222222'$$,
+  'engine scoped to tenant A cannot read tenant B kernel settings');
+select throws_ok(
+  $$insert into core.tax_settings (tenant_id, name, provider)
+     values ('22222222-2222-2222-2222-222222222222', 'TAXSET-49-HIJACK', 'simple')$$,
+  '42501'::char(5), null::text, 'engine scoped to tenant A cannot insert tenant B settings');
+select throws_ok(
+  $$insert into invoicing.sales_invoice_tax
+     (tenant_id, parent_id, parent_field, idx, tax_code, tax_amount)
+     values ('11111111-1111-1111-1111-111111111111',
+       'c0c0c0c0-c0c0-c0c0-c0c0-c0c0c0c0c0c1', 'tax_breakdown', 1, 'HU-27', 27)$$,
+  'P0001'::char(5), null::text, 'tax rows of a submitted invoice are frozen');
+select throws_ok(
+  $$update invoicing.sales_invoice_tax set tax_amount = 1
+     where id = 'c1c1c1c1-c1c1-c1c1-c1c1-c1c1c1c1c1c1'$$,
+  'P0001'::char(5), null::text, 'submitted invoice tax rows cannot be updated');
 
 select * from finish();
 rollback;

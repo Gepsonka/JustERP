@@ -56,6 +56,17 @@ currency's own places drive the invoice amounts. Change the base
 currency only before the first posting in a new deployment: the ledger
 does not re-value history.
 
+## Historical tax rows
+
+Invoices submitted before the tax engine's child tables existed keep
+their ledger tax, but their document has no per-code breakdown. The
+module's `0004_tax_backfill` migration adds one aggregate `legacy` tax
+row per submitted or cancelled invoice with a positive tax total, using
+the stored subtotal and tax total; it is idempotent and leaves existing
+rows untouched. Drafts are not backfilled because their next save
+recomputes them from the active provider. A cancelled historical invoice
+therefore still reverses against the ledger exactly as before.
+
 ## Exchange rates
 
 Foreign invoices use the latest **Master data → Currency Rates** quote

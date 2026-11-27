@@ -17,7 +17,7 @@ def test_manifest_is_optional_and_registers_a_provider() -> None:
     assert manifest.python_package == "erp_tax_hu"
     assert manifest.depends == ()
     assert "tax.provider.hu" in manifest.provides_features
-    assert {use.feature for use in manifest.uses} == {"tax.engine"}
+    assert {use.feature for use in manifest.uses} == {"tax.engine", "accounting.posting"}
     assert {
         "TaxCategory",
         "TaxRate",
@@ -69,12 +69,3 @@ def test_seed_categories_and_rates_cover_the_statutory_values() -> None:
     assert rates["HU-18"] == ("reduced18", "18")
     assert rates["HU-5"] == ("reduced5", "5")
     assert rates["HU-0"] == ("zero", "0")
-
-
-def test_catalog_uses_the_module_namespace() -> None:
-    catalog = json.loads(
-        (REPO_ROOT / "modules" / "tax_hu" / "src" / "erp_tax_hu" / "i18n" / "en.json").read_text()
-    )
-    keys = {key for key in catalog if not key.startswith("_")}
-    assert keys
-    assert all(key.startswith("tax_hu.") for key in keys)

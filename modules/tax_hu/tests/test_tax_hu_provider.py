@@ -285,3 +285,258 @@ async def test_zero_and_negative_lines_are_supported(tax_hu_tenant: dict[str, An
     )
     assert [str(item.tax_amount) for item in result.lines] == ["0", "-270"]
     assert str(result.tax_total) == "-270"
+
+
+async def test_fractional_rate_and_override_keep_full_precision(
+    tax_hu_tenant: dict[str, Any],
+) -> None:
+    tenant = tax_hu_tenant
+    admin = tenant["admin"]
+    category = await admin.fetchval(
+        "INSERT INTO tax_hu.tax_category (tenant_id, name, code, treatment)"
+        " VALUES ($1, 'TAXCAT-FRACTION', 'fraction', 'vat') RETURNING id",
+        tenant["tenant_id"],
+    )
+    await admin.execute(
+        "INSERT INTO tax_hu.tax_rate"
+        " (tenant_id, name, code, category, rate, valid_from, valid_to, active, is_system)"
+        " VALUES ($1, 'TAXRATE-FRACTION', 'HU-FRACTION', $2, 27.123456,"
+        " '2026-01-01', NULL, true, false)",
+        tenant["tenant_id"],
+        category,
+    )
+    result = await _calculate(
+        tenant,
+        [TaxLineInput(net_amount=Decimal("1000.00"), tax_category="fraction")],
+        places=2,
+        currency="HUF",
+    )
+    assert str(result.lines[0].rate) == "27.123456"
+    assert str(result.tax_total) == "271.23"
+
+    override = await _calculate(
+        tenant,
+        [
+            TaxLineInput(
+                net_amount=Decimal("1000.00"),
+                tax_category="standard",
+                tax_rate=Decimal("7.545"),
+            )
+        ],
+        places=2,
+        currency="EUR",
+    )
+    assert str(override.lines[0].rate) == "7.545"
+    assert str(override.tax_total) == "75.45"
+
+
+async def test_rate_validity_edges_are_inclusive(tax_hu_tenant: dict[str, Any]) -> None:
+    tenant = tax_hu_tenant
+    admin = tenant["admin"]
+    category = await admin.fetchval(
+        "INSERT INTO tax_hu.tax_category (tenant_id, name, code, treatment)"
+        " VALUES ($1, 'TAXCAT-EDGE', 'edge', 'vat') RETURNING id",
+        tenant["tenant_id"],
+    )
+    await admin.execute(
+        "INSERT INTO tax_hu.tax_rate"
+        " (tenant_id, name, code, category, rate, valid_from, valid_to, active, is_system)"
+        " VALUES ($1, 'TAXRATE-EDGE', 'HU-EDGE', $2, 10,"
+        " '2026-01-01', '2026-01-31', true, false)",
+        tenant["tenant_id"],
+        category,
+    )
+    for day, expected in (
+        ("2025-12-31", None),
+        ("2026-01-01", "10.00"),
+        ("2026-01-31", "10.00"),
+        ("2026-02-01", None),
+    ):
+        line = TaxLineInput(net_amount=Decimal("100.00"), tax_category="edge")
+        if expected is None:
+            from erp_core import errors
+
+            with pytest.raises(errors.ValidationError):
+                await _calculate(tenant, [line], document_date=date.fromisoformat(day), places=2)
+        else:
+            result = await _calculate(
+                tenant, [line], document_date=date.fromisoformat(day), places=2
+            )
+            assert str(result.tax_total) == expected
+
+
+async def test_eu_purchase_defaults_to_reverse_charge_and_greek_buyer_is_intra_eu(
+    tax_hu_tenant: dict[str, Any],
+) -> None:
+    tenant = tax_hu_tenant
+    sale = await _calculate(
+        tenant,
+        [TaxLineInput(net_amount=Decimal("1000"), tax_category=None)],
+        party_country="GR",
+        party_tax_number="EL123456789",
+        places=0,
+    )
+    assert sale.lines[0].tax_category == "intra_eu"
+    assert sale.lines[0].tax_amount == 0
+
+    purchase = await _calculate(
+        tenant,
+        [TaxLineInput(net_amount=Decimal("1000"), tax_category=None)],
+        transaction_kind="purchase",
+        party_country="DE",
+        party_tax_number="DE123456789",
+        places=0,
+    )
+    assert purchase.lines[0].tax_category == "reverse_charge"
+    assert str(purchase.lines[0].tax_amount) == "270"
+    assert purchase.lines[0].charged is False
+
+
+async def test_two_tenants_get_their_own_provider_rates_settings_and_accounts(
+    tax_hu_tenant: dict[str, Any],
+) -> None:
+    from erp_core.tax import configured_provider_code
+    from tax_hu_helpers import cleanup_tenant, make_tenant
+
+    tenant = tax_hu_tenant
+    admin = tenant["admin"]
+    other = await make_tenant(admin, "other")
+    await tax_hu_module.on_install(
+        type("Ctx", (), {"tenant_id": other["tenant_id"], "connection": admin})()  # type: ignore[arg-type]
+    )
+    try:
+        await admin.execute(
+            "INSERT INTO core.tax_settings (tenant_id, name, provider)"
+            " VALUES ($1, 'TAXSET-A', 'hu'), ($2, 'TAXSET-B', 'simple')",
+            tenant["tenant_id"],
+            other["tenant_id"],
+        )
+        assert await configured_provider_code(admin, tenant_id=tenant["tenant_id"]) == "hu"
+        assert await configured_provider_code(admin, tenant_id=other["tenant_id"]) == "simple"
+
+        await admin.execute(
+            "INSERT INTO tax_hu.tax_settings (tenant_id, name, default_category)"
+            " VALUES ($1, 'TAX-HU-A', 'standard'), ($2, 'TAX-HU-B', 'reduced18')",
+            tenant["tenant_id"],
+            other["tenant_id"],
+        )
+        own = await _calculate(
+            tenant, [TaxLineInput(net_amount=Decimal("1000"), tax_category=None)], places=0
+        )
+        theirs = await _calculate(
+            {**other, "admin": admin},
+            [TaxLineInput(net_amount=Decimal("1000"), tax_category=None)],
+            places=0,
+        )
+        assert own.lines[0].tax_category == "standard"
+        assert theirs.lines[0].tax_category == "reduced18"
+        assert str(own.tax_total) == "270"
+        assert str(theirs.tax_total) == "180"
+
+        # Inactive and soft-deleted rows are invisible to their own tenant.
+        await admin.execute(
+            "UPDATE tax_hu.tax_rate SET active = false WHERE tenant_id = $1 AND code = 'HU-27'",
+            tenant["tenant_id"],
+        )
+        from erp_core import errors
+
+        with pytest.raises(errors.ValidationError):
+            await _calculate(
+                tenant,
+                [TaxLineInput(net_amount=Decimal("1000"), tax_category="standard")],
+                places=0,
+            )
+        await admin.execute(
+            "UPDATE tax_hu.tax_rate SET active = true, deleted_at = now()"
+            " WHERE tenant_id = $1 AND code = 'HU-27'",
+            tenant["tenant_id"],
+        )
+        with pytest.raises(errors.ValidationError):
+            await _calculate(
+                tenant,
+                [TaxLineInput(net_amount=Decimal("1000"), tax_category="standard")],
+                places=0,
+            )
+
+        def account(tenant_id: Any, code: str, root: str, kind: str) -> Any:
+            return admin.fetchval(
+                "INSERT INTO accounting.account"
+                " (tenant_id, name, account_code, account_name, root_type, account_type,"
+                "  is_group, owner_id, created_by, modified_by)"
+                " VALUES ($1, $2, $2, $2, $3, $4, false, $1, $1, $1) RETURNING id",
+                tenant_id,
+                code,
+                root,
+                kind,
+            )
+
+        own_output = await account(tenant["tenant_id"], "AA-OWN", "Liability", "tax")
+        other_output = await account(other["tenant_id"], "AA-OTHER", "Liability", "tax")
+        await admin.execute(
+            "UPDATE tax_hu.tax_settings SET output_tax_account = $1 WHERE tenant_id = $2",
+            own_output,
+            tenant["tenant_id"],
+        )
+        await admin.execute(
+            "UPDATE tax_hu.tax_settings SET output_tax_account = $1 WHERE tenant_id = $2",
+            other_output,
+            other["tenant_id"],
+        )
+        own_accounts = await HungarianTaxProvider().resolve_accounts(
+            admin, tenant_id=tenant["tenant_id"]
+        )
+        other_accounts = await HungarianTaxProvider().resolve_accounts(
+            admin, tenant_id=other["tenant_id"]
+        )
+        assert own_accounts.output == UUID(str(own_output))
+        assert other_accounts.output == UUID(str(other_output))
+    finally:
+        await cleanup_tenant(admin, other["tenant_id"], other["user_id"])
+
+
+async def test_latest_valid_from_wins_for_overlapping_rows_written_directly(
+    tax_hu_tenant: dict[str, Any],
+) -> None:
+    """The provider tie-break is deterministic even for legacy overlapping data."""
+    tenant = tax_hu_tenant
+    admin = tenant["admin"]
+    category = await admin.fetchval(
+        "SELECT id FROM tax_hu.tax_category WHERE tenant_id = $1 AND code = 'standard'",
+        tenant["tenant_id"],
+    )
+    await admin.execute(
+        "INSERT INTO tax_hu.tax_rate"
+        " (tenant_id, name, code, category, rate, valid_from, valid_to, active, is_system)"
+        " VALUES ($1, 'TAXRATE-49-LATER', 'HU-27-LATER', $2, 30,"
+        " '2026-03-01', NULL, true, false)",
+        tenant["tenant_id"],
+        category,
+    )
+    result = await _calculate(
+        tenant,
+        [TaxLineInput(net_amount=Decimal("1000"), tax_category="standard")],
+        document_date=date(2026, 6, 1),
+        places=0,
+    )
+    assert str(result.lines[0].rate) == "30"
+    assert str(result.tax_total) == "300"
+
+
+async def test_exempt_category_refuses_a_nonzero_override(
+    tax_hu_tenant: dict[str, Any],
+) -> None:
+    from erp_core import errors
+
+    with pytest.raises(errors.ValidationError) as caught:
+        await _calculate(
+            tax_hu_tenant,
+            [
+                TaxLineInput(
+                    net_amount=Decimal("1000"),
+                    tax_category="exempt",
+                    tax_rate=Decimal("5"),
+                )
+            ],
+            places=0,
+        )
+    assert caught.value.field_errors[0]["field"] == "lines[0].tax_rate"

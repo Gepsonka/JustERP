@@ -186,8 +186,12 @@ def _line_payload(
         "item_id": item_id,
         "qty": str(row["qty"]),
         "rate": str(row.get("rate") or 0),
-        "tax_rate": str(row.get("tax_rate") or 0),
     }
+    # A source order's default 0% is not a deliberate line override: omit it
+    # so the tax provider (or the simple fallback) applies its own rules.
+    tax_rate = row.get("tax_rate")
+    if tax_rate not in (None, "") and Decimal(str(tax_rate)) != 0:
+        payload["tax_rate"] = str(tax_rate)
     document = spec.document
     if document is not None:
         payload[document.line_field] = str(row["id"])

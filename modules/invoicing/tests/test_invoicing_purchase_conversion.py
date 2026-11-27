@@ -300,3 +300,53 @@ async def test_purchase_order_invoice_blocks_the_receipt_conversion(
     assert (await submit_doc(app, RECEIPT, receipt_doc.json())).status_code == 200
     blocked = await api_request(app, "POST", MAKE_FROM_RECEIPT.format(id=receipt_id), json={})
     assert blocked.status_code == 409, blocked.text
+
+
+async def test_hu_purchase_order_conversion_uses_the_country_pack_rate(
+    hu_purchasing_tenant: dict[str, Any],
+) -> None:
+    app = app_for(
+        hu_purchasing_tenant["users"]["admin"],
+        ("Tenant Admin", "Purchase User", "Purchase Manager", "Director"),
+    )
+    read = await api_request(app, "GET", "/api/v1/settings/core.TaxSettings")
+    patched = await api_request(
+        app,
+        "PATCH",
+        "/api/v1/settings/core.TaxSettings",
+        json={"version": read.json()["version"], "provider": "hu"},
+    )
+    assert patched.status_code == 200, patched.text
+    masters = await _masters(app)
+    order = await create_doc(
+        app,
+        ORDER,
+        {
+            "supplier": masters["supplier"]["id"],
+            "order_date": "2026-02-01",
+            "currency_code": "USD",
+            "lines": [
+                {"item": masters["item"]["id"], "qty": "10", "rate": "100"},
+            ],
+        },
+    )
+    pending = await api_request(
+        app,
+        "POST",
+        f"/api/v1/resource/{ORDER}/{order['id']}/actions/Submit for Approval",
+        json={"version": order["version"]},
+    )
+    assert pending.status_code == 200, pending.text
+    approved = await api_request(
+        app,
+        "POST",
+        f"/api/v1/resource/{ORDER}/{order['id']}/actions/Approve",
+        json={"version": pending.json()["version"]},
+    )
+    assert approved.status_code == 200, approved.text
+    response = await api_request(app, "POST", MAKE_FROM_ORDER.format(id=order["id"]), json={})
+    invoice = await _invoice_doc(app, response)
+    assert invoice["tax_total"] == "270.00"
+    assert invoice["lines"][0]["tax_rate"] is None
+    assert invoice["tax_breakdown"][0]["tax_code"] == "HU-27"
+    assert invoice["tax_breakdown"][0]["rate"] == "27"

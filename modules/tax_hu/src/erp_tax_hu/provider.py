@@ -29,8 +29,10 @@ from erp_core.tax import (
     TaxContext,
     TaxLineInput,
     TaxLineResult,
-    TaxTotal,
+    format_rate,
+    text_or_none,
 )
+from erp_core.tax.breakdown import build_breakdown
 
 __all__ = ["EU_COUNTRIES", "HungarianTaxProvider", "provider"]
 
@@ -46,6 +48,7 @@ EU_COUNTRIES: Final = frozenset(
         "DK",
         "EE",
         "EL",
+        "GR",
         "ES",
         "FI",
         "FR",
@@ -90,18 +93,6 @@ class _Settings:
     allow_line_override: bool
 
 
-def _text(value: object) -> str | None:
-    if value is None:
-        return None
-    text = str(value).strip()
-    return text or None
-
-
-def _rate_text(rate: Decimal) -> str:
-    normalized = rate.normalize()
-    return "0" if normalized == 0 else format(normalized, "f")
-
-
 def _line_error(index: int, field: str, message: str) -> errors.ValidationError:
     return errors.ValidationError(
         f"Invalid tax line {index}: {message}",
@@ -123,7 +114,7 @@ class HungarianTaxProvider:
         if row is None:
             return _Settings(default_category="standard", allow_line_override=True)
         return _Settings(
-            default_category=_text(row["default_category"]) or "standard",
+            default_category=text_or_none(row["default_category"]) or "standard",
             allow_line_override=bool(row["allow_line_override"]),
         )
 
@@ -138,7 +129,7 @@ class HungarianTaxProvider:
                 id=UUID(str(row["id"])),
                 code=str(row["code"]),
                 treatment=str(row["treatment"]),
-                exemption_reason=_text(row["exemption_reason"]),
+                exemption_reason=text_or_none(row["exemption_reason"]),
             )
             for row in rows
         }
@@ -180,12 +171,78 @@ class HungarianTaxProvider:
             if (
                 seller in EU_COUNTRIES
                 and buyer in EU_COUNTRIES
-                and _text(context.party_tax_number) is not None
+                and text_or_none(context.party_tax_number) is not None
             ):
-                return "intra_eu"
+                # A sale is an intra-EU supply; the buyer self-assesses an
+                # acquisition, so a purchase from another EU member defaults
+                # to reverse charge.
+                return "intra_eu" if context.transaction_kind == "sale" else "reverse_charge"
             if buyer not in EU_COUNTRIES:
                 return "export"
         return settings.default_category
+
+    def _price_line(
+        self,
+        index: int,
+        line: TaxLineInput,
+        *,
+        context: TaxContext,
+        settings: _Settings,
+        categories: dict[str, _Category],
+        rates: dict[UUID, _Rate],
+    ) -> TaxLineResult:
+        """Price one line from its category, rate and optional override."""
+        category_code = text_or_none(line.tax_category) or self._default_category(context, settings)
+        category = categories.get(category_code.lower())
+        if category is None:
+            raise _line_error(index, "tax_category", f"unknown tax category {category_code!r}")
+        rate_row = rates.get(category.id)
+        if rate_row is None:
+            raise _line_error(
+                index,
+                "tax_category",
+                f"no {category.code!r} tax rate is valid on {context.document_date.isoformat()}",
+            )
+        rate = rate_row.rate
+        code = rate_row.code
+        if line.tax_rate is not None:
+            if not settings.allow_line_override:
+                raise _line_error(
+                    index,
+                    "tax_rate",
+                    "this tenant does not allow an explicit line tax rate",
+                )
+            override = line.tax_rate
+            if override < 0 or override > 100:
+                raise _line_error(index, "tax_rate", "must be between 0 and 100")
+            if override != rate:
+                code = f"{rate_row.code}-override-{format_rate(override)}"
+            rate = override
+        treatment = category.treatment
+        if treatment in ("exempt", "intra_eu", "export"):
+            if line.tax_rate is not None and rate != rate_row.rate:
+                raise _line_error(
+                    index,
+                    "tax_rate",
+                    "cannot override an exempt or zero-rated category",
+                )
+            rate = rate_row.rate
+            code = rate_row.code
+        base = context.quantize(line.net_amount)
+        tax = context.quantize(base * rate / Decimal(100))
+        reverse = treatment == "reverse_charge"
+        return TaxLineResult(
+            line_index=index,
+            tax_code=code,
+            tax_category=category.code,
+            rate=rate,
+            taxable_base=base,
+            tax_amount=tax,
+            account_role="output" if context.transaction_kind == "sale" else "input",
+            reverse_charge=reverse,
+            exemption_reason=category.exemption_reason if treatment != "vat" else None,
+            charged=not reverse,
+        )
 
     async def calculate(self, context: TaxContext, lines: Sequence[TaxLineInput]) -> TaxBreakdown:
         """Price every line from the valid Hungarian rates."""
@@ -197,98 +254,18 @@ class HungarianTaxProvider:
         settings = await self._settings(connection, context.tenant_id)
         categories = await self._categories(connection, context.tenant_id)
         rates = await self._rates(connection, context.tenant_id, context.document_date)
-        results: list[TaxLineResult] = []
-        groups: dict[tuple[object, ...], TaxTotal] = {}
-        for index, line in enumerate(lines):
-            category_code = _text(line.tax_category) or self._default_category(context, settings)
-            category = categories.get(category_code.lower())
-            if category is None:
-                raise _line_error(index, "tax_category", f"unknown tax category {category_code!r}")
-            rate_row = rates.get(category.id)
-            if rate_row is None:
-                raise _line_error(
-                    index,
-                    "tax_category",
-                    f"no {category.code!r} tax rate is valid on"
-                    f" {context.document_date.isoformat()}",
-                )
-            rate = context.quantize(rate_row.rate)
-            code = rate_row.code
-            if line.tax_rate is not None:
-                if not settings.allow_line_override:
-                    raise _line_error(
-                        index,
-                        "tax_rate",
-                        "this tenant does not allow an explicit line tax rate",
-                    )
-                override = context.quantize(line.tax_rate)
-                if override < 0 or override > 100:
-                    raise _line_error(index, "tax_rate", "must be between 0 and 100")
-                if override != rate:
-                    code = f"{rate_row.code}-override-{_rate_text(override)}"
-                rate = override
-            treatment = category.treatment
-            if treatment in ("exempt", "intra_eu", "export"):
-                rate = context.quantize(rate_row.rate)
-            base = context.quantize(line.net_amount)
-            tax = context.quantize(base * rate / Decimal(100))
-            reverse = treatment == "reverse_charge"
-            charged = not reverse
-            reason = category.exemption_reason if treatment != "vat" else None
-            result = TaxLineResult(
-                line_index=index,
-                tax_code=code,
-                tax_category=category.code,
-                rate=rate,
-                taxable_base=base,
-                tax_amount=tax,
-                account_role="output" if context.transaction_kind == "sale" else "input",
-                reverse_charge=reverse,
-                exemption_reason=reason,
-                charged=charged,
+        results = [
+            self._price_line(
+                index,
+                line,
+                context=context,
+                settings=settings,
+                categories=categories,
+                rates=rates,
             )
-            results.append(result)
-            key = (
-                result.tax_code,
-                result.tax_category,
-                result.rate,
-                result.account_role,
-                result.reverse_charge,
-                result.exemption_reason,
-                result.charged,
-            )
-            existing = groups.get(key)
-            if existing is None:
-                groups[key] = TaxTotal(
-                    tax_code=result.tax_code,
-                    tax_category=result.tax_category,
-                    rate=result.rate,
-                    taxable_base=base,
-                    tax_amount=tax,
-                    account_role=result.account_role,
-                    reverse_charge=result.reverse_charge,
-                    exemption_reason=result.exemption_reason,
-                    charged=result.charged,
-                )
-            else:
-                groups[key] = TaxTotal(
-                    tax_code=existing.tax_code,
-                    tax_category=existing.tax_category,
-                    rate=existing.rate,
-                    taxable_base=existing.taxable_base + base,
-                    tax_amount=existing.tax_amount + tax,
-                    account_role=existing.account_role,
-                    reverse_charge=existing.reverse_charge,
-                    exemption_reason=existing.exemption_reason,
-                    charged=existing.charged,
-                )
-        tax_total = sum((result.tax_amount for result in results if result.charged), Decimal(0))
-        return TaxBreakdown(
-            provider=self.code,
-            lines=tuple(results),
-            totals=tuple(groups[key] for key in sorted(groups)),
-            tax_total=context.quantize(tax_total),
-        )
+            for index, line in enumerate(lines)
+        ]
+        return build_breakdown(self.code, results, context)
 
     async def resolve_accounts(self, connection: Any, *, tenant_id: UUID) -> TaxAccounts:
         """The pack's configured output/input VAT accounts (may be empty)."""

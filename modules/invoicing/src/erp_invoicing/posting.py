@@ -28,7 +28,9 @@ from uuid import UUID
 import asyncpg
 from erp_core import errors
 from erp_core.ledger import reverse_entries
+from erp_core.services import ServiceRegistry
 from erp_core.tax import (
+    TaxProvider,
     configured_provider_code,
     resolve_accounts,
     resolve_provider,
@@ -53,7 +55,7 @@ from erp_invoicing.documents import (
 )
 from erp_invoicing.money import BASE_PLACES, MAX_AMOUNT, allocate_cents, to_decimal
 from erp_invoicing.source_validation import validate_sources, validation_source
-from erp_invoicing.tax import TaxRow, load_tax_lines
+from erp_invoicing.tax import TaxRow, load_tax_lines, tax_table
 
 __all__ = [
     "POSTING_SERVICE",
@@ -300,11 +302,9 @@ async def _resolve_accounts(
     *,
     tenant_id: UUID,
     kind: InvoiceKind,
-    header: dict[str, Any],
     currency: str,
 ) -> tuple[UUID, UUID]:
     """Resolve the party and line-default accounts (tax accounts separately)."""
-    del header
     if kind.receivable:
         sales = await resolve_sales_accounts(
             connection, tenant_id=tenant_id, need_tax=False, currency=currency
@@ -316,25 +316,16 @@ async def _resolve_accounts(
     return purchase.payable, purchase.expense
 
 
-async def _resolve_tax_lines(
+async def _resolve_tax_accounts(
     connection: asyncpg.Connection,
     *,
     tenant_id: UUID,
     kind: InvoiceKind,
     header: dict[str, Any],
-    provider: Any,
-) -> tuple[tuple[TaxPostingLine, ...], list[TaxRow]]:
-    """Resolve every stored tax row's accounts and build ledger entries.
-
-    Account precedence per role: the country pack's setting, then Invoice
-    Settings, then the seeded chart fallback. An invoice-level tax account
-    still overrides the primary role (the legacy single-account field).
-    Reverse-charge purchases need both an input and an output account; a
-    missing account refuses the submit with ``tax_account`` named.
-    """
-    rows = await load_tax_lines(
-        connection, tenant_id=tenant_id, kind=kind, invoice_id=UUID(str(header["id"]))
-    )
+    provider: TaxProvider,
+    rows: list[TaxRow],
+) -> tuple[UUID | None, UUID | None]:
+    """Resolve the output/input VAT accounts a stored breakdown needs."""
     settings = await settings_accounts(connection, tenant_id=tenant_id)
     pack = await resolve_accounts(provider, connection, tenant_id=tenant_id)
     header_override = (
@@ -346,7 +337,6 @@ async def _resolve_tax_lines(
     else:
         output_configured = pack.output or settings["tax_payable_account"]
         input_configured = header_override or pack.input or settings["tax_receivable_account"]
-
     nonzero = [row for row in rows if to_decimal(row.get("tax_amount")) != 0]
     if kind.receivable:
         need_output = any(not bool(row["reverse_charge"]) for row in nonzero)
@@ -386,29 +376,25 @@ async def _resolve_tax_lines(
             f"Invalid {kind.entity} document: no input tax account is configured",
             field_errors=[{"field": "tax_account", "message": "choose an input VAT account"}],
         )
+    return output_account, input_account
+
+
+def _tax_posting_entries(
+    rows: list[TaxRow],
+    *,
+    kind: InvoiceKind,
+    output_account: UUID | None,
+    input_account: UUID | None,
+) -> tuple[TaxPostingLine, ...]:
+    """Turn resolved stored tax rows into ledger entries (pure)."""
+    primary: UUID | None = output_account if kind.receivable else input_account
     entries: list[TaxPostingLine] = []
     for row in rows:
         amount = to_decimal(row.get("tax_amount"))
         reverse = bool(row["reverse_charge"])
-        primary: UUID | None = output_account if kind.receivable else input_account
-        if primary is not None:
-            await connection.execute(
-                "UPDATE "
-                + (
-                    "invoicing.sales_invoice_tax"
-                    if kind.receivable
-                    else "invoicing.purchase_invoice_tax"
-                )
-                + " SET tax_account = $1 WHERE id = $2 AND tenant_id = $3",
-                primary,
-                row["id"],
-                tenant_id,
-            )
-        if amount == 0:
+        if amount == 0 or primary is None:
             continue
         if kind.receivable and reverse:
-            continue
-        if primary is None:
             continue
         entries.append(
             TaxPostingLine(
@@ -418,7 +404,60 @@ async def _resolve_tax_lines(
                 counter_account=output_account if reverse and not kind.receivable else None,
             )
         )
-    return tuple(entries), rows
+    return tuple(entries)
+
+
+async def _store_tax_accounts(
+    connection: asyncpg.Connection,
+    *,
+    tenant_id: UUID,
+    kind: InvoiceKind,
+    invoice_id: UUID,
+    account: UUID | None,
+) -> None:
+    """Persist the primary tax account on every stored tax row (one UPDATE)."""
+    if account is None:
+        return
+    await connection.execute(
+        f"UPDATE {tax_table(kind)} SET tax_account = $1"
+        " WHERE tenant_id = $2 AND parent_id = $3 AND parent_field = $4",
+        account,
+        tenant_id,
+        invoice_id,
+        "tax_breakdown",
+    )
+
+
+async def _prepare_tax_entries(
+    connection: asyncpg.Connection,
+    *,
+    tenant_id: UUID,
+    kind: InvoiceKind,
+    header: dict[str, Any],
+    provider: TaxProvider,
+) -> tuple[TaxPostingLine, ...]:
+    """Load rows, resolve accounts, persist them and build the entries."""
+    rows = await load_tax_lines(
+        connection, tenant_id=tenant_id, kind=kind, invoice_id=UUID(str(header["id"]))
+    )
+    output_account, input_account = await _resolve_tax_accounts(
+        connection,
+        tenant_id=tenant_id,
+        kind=kind,
+        header=header,
+        provider=provider,
+        rows=rows,
+    )
+    await _store_tax_accounts(
+        connection,
+        tenant_id=tenant_id,
+        kind=kind,
+        invoice_id=UUID(str(header["id"])),
+        account=output_account if kind.receivable else input_account,
+    )
+    return _tax_posting_entries(
+        rows, kind=kind, output_account=output_account, input_account=input_account
+    )
 
 
 async def prepare_invoice(
@@ -428,7 +467,7 @@ async def prepare_invoice(
     entity: str,
     invoice_id: UUID,
     features: Any,
-    services: Any = None,
+    services: ServiceRegistry | None = None,
 ) -> PostingPlan:
     """Validate a draft invoice and build its posting plan (submit path).
 
@@ -491,12 +530,11 @@ async def prepare_invoice(
         connection,
         tenant_id=tenant_id,
         kind=kind,
-        header=header,
         currency=currency,
     )
     provider_code = await configured_provider_code(connection, tenant_id=tenant_id)
     provider = resolve_provider(services, provider_code)
-    tax_lines, _rows = await _resolve_tax_lines(
+    tax_lines = await _prepare_tax_entries(
         connection,
         tenant_id=tenant_id,
         kind=kind,

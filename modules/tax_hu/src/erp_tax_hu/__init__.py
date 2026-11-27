@@ -11,8 +11,11 @@ and without accounting it only stores account ids (nothing posts here).
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from datetime import date
+from decimal import Decimal
 from typing import Any
+from uuid import UUID
 
 from erp_core import errors
 from erp_core.modules.registration import Module, RegistrationContext, TenantContext
@@ -77,9 +80,23 @@ async def _validate_category(doc: Any, ctx: Any) -> None:
     doc["treatment"] = treatment
 
 
+def _as_date(value: object) -> date | None:
+    if value is None or value == "":
+        return None
+    if isinstance(value, date):
+        return value
+    return date.fromisoformat(str(value))
+
+
+def _request_connection(ctx: Any) -> Any:
+    connection = getattr(getattr(getattr(ctx, "engine", None), "tx", None), "connection", None)
+    if connection is None:
+        raise errors.IntegrationError("tax_hu rate hooks need the request transaction connection")
+    return connection
+
+
 async def _validate_rate(doc: Any, ctx: Any) -> None:
-    """Refuse a blank code or a validity range that runs backwards."""
-    del ctx
+    """Refuse a blank code, backwards validity or overlapping rate ranges."""
     if not isinstance(doc, dict):
         return
     code = str(doc.get("code") or "").strip()
@@ -89,13 +106,87 @@ async def _validate_rate(doc: Any, ctx: Any) -> None:
             field_errors=[{"field": "code", "message": "must not be blank"}],
         )
     doc["code"] = code
-    valid_from = doc.get("valid_from")
-    valid_to = doc.get("valid_to")
-    if valid_from is not None and valid_to is not None and valid_to < valid_from:
+    valid_from = _as_date(doc.get("valid_from"))
+    valid_to = _as_date(doc.get("valid_to"))
+    if valid_from is None:
+        raise errors.ValidationError(
+            f"Invalid {TAX_RATE} document: valid_from is required",
+            field_errors=[{"field": "valid_from", "message": "must be a date"}],
+        )
+    doc["valid_from"] = valid_from
+    doc["valid_to"] = valid_to
+    if valid_to is not None and valid_to < valid_from:
         raise errors.ValidationError(
             f"Invalid {TAX_RATE} document: valid_to precedes valid_from",
             field_errors=[{"field": "valid_to", "message": "must be on or after valid_from"}],
         )
+    category = doc.get("category")
+    if category is None:
+        return
+    connection = _request_connection(ctx)
+    document_id = getattr(ctx, "document_id", None)
+    rows = await connection.fetch(
+        "SELECT id, valid_from, valid_to FROM tax_hu.tax_rate"
+        " WHERE tenant_id = $1 AND category = $2 AND active AND deleted_at IS NULL",
+        UUID(str(ctx.tenant_id)),
+        category,
+    )
+    for row in rows:
+        if document_id is not None and str(row["id"]) == str(document_id):
+            continue
+        other_from = _as_date(row["valid_from"])
+        if other_from is None:
+            continue
+        other_to = _as_date(row["valid_to"])
+        if valid_from <= (other_to or date.max) and (valid_to or date.max) >= other_from:
+            raise errors.ValidationError(
+                f"Invalid {TAX_RATE} document: the validity range overlaps an existing rate",
+                field_errors=[
+                    {
+                        "field": "valid_from",
+                        "message": (
+                            "overlaps another rate for this category; close the old row first"
+                        ),
+                    }
+                ],
+            )
+
+
+async def _guard_seeded_rate(doc: Any, ctx: Any) -> None:
+    """Seeded rates are history: close them, never rewrite their rules."""
+    if not isinstance(doc, dict):
+        return
+    document_id = getattr(ctx, "document_id", None)
+    if document_id is None:
+        return
+    connection = _request_connection(ctx)
+    stored = await connection.fetchrow(
+        "SELECT code, category, rate, valid_from, is_system FROM tax_hu.tax_rate"
+        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
+        UUID(str(document_id)),
+        UUID(str(ctx.tenant_id)),
+    )
+    if stored is None or not bool(stored["is_system"]):
+        return
+    protected: dict[str, tuple[object, Callable[[object], object]]] = {
+        "code": (str(stored["code"]), lambda value: str(value).strip()),
+        "category": (str(stored["category"]), lambda value: str(value)),
+        "rate": (Decimal(str(stored["rate"])), lambda value: Decimal(str(value))),
+        "valid_from": (_as_date(stored["valid_from"]), _as_date),
+    }
+    for field, (old, convert) in protected.items():
+        if field not in doc:
+            continue
+        if convert(doc[field]) != old:
+            raise errors.ValidationError(
+                f"Invalid {TAX_RATE} document: seeded rates are read-only",
+                field_errors=[
+                    {
+                        "field": field,
+                        "message": "close this seeded row with valid_to and add a new rate instead",
+                    }
+                ],
+            )
 
 
 async def _validate_settings(doc: Any, ctx: Any) -> None:
@@ -127,6 +218,7 @@ class HungaryTaxModule(Module):
         )
         ctx.hooks.register(TAX_CATEGORY, "validate", _validate_category)
         ctx.hooks.register(TAX_RATE, "validate", _validate_rate)
+        ctx.hooks.register(TAX_RATE, "before_update", _guard_seeded_rate)
         ctx.hooks.register(TAX_SETTINGS, "validate", _validate_settings)
 
     async def on_install(self, tenant_ctx: TenantContext) -> None:
@@ -157,7 +249,8 @@ class HungaryTaxModule(Module):
                 treatment,
                 reason,
             )
-            assert row is not None
+            if row is None:
+                raise errors.IntegrationError("tax_hu category seed did not return a row")
             category_ids[code] = row["id"]
         for code, category_code, percentage in RATES:
             existing = await connection.fetchval(

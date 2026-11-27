@@ -6,8 +6,10 @@ import { registerDefaultWidgets } from "@justerp/ui";
 import "./index.css";
 import { App } from "./App.js";
 import { frontendModules } from "./modules/index.js";
+import { kernelFrontendModule } from "./kernelFrontend.js";
 
 registerDefaultWidgets(frontendRegistry);
+frontendRegistry.registerModule(kernelFrontendModule);
 for (const mod of frontendModules) {
   frontendRegistry.registerModule(mod);
 }

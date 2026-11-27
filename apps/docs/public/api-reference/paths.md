@@ -2938,6 +2938,20 @@ Tags: `shares`
 | `404` | Unknown share. |
 | `422` | Validation Error |
 
+## `/api/v1/tax/providers`
+
+### `GET /api/v1/tax/providers`
+
+List Tax Providers
+
+Operation ID: `list_tax_providers_api_v1_tax_providers_get`
+
+Tags: `tax`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+
 ## `/api/v1/tenants/current`
 
 ### `GET /api/v1/tenants/current`

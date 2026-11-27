@@ -102,8 +102,11 @@ instead.
 The invoice form shows the server-computed **Tax breakdown** table
 (one row per tax code, with the taxable base, tax amount and any
 exemption reason). Submitting posts exactly those rows; a submitted
-invoice keeps them forever. Choose the provider and its accounts in
-[Tax settings](../administration/tax.md).
+invoice keeps them forever. A line with no tax rate uses the provider's
+category rules; a saved `0` on a line without a category (the old
+default from before country packs) is treated as no override, while an
+explicit zero override with a category still stores zero. Choose the
+provider and its accounts in [Tax settings](../administration/tax.md).
 
 ## Settings and roles
 

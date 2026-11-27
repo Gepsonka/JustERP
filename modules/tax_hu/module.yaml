@@ -19,6 +19,9 @@ uses:
   - feature: tax.engine
     fallback: skip
     reason: Register a provider through the kernel tax engine; the pack cannot calculate anything without the kernel interface
+  - feature: accounting.posting
+    fallback: skip
+    reason: Store optional output/input VAT account links; without Accounting the pack still prices documents and simply leaves the account ids empty
 navigation:
   - label: Hungarian VAT
     icon: Percent

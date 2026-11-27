@@ -3,7 +3,7 @@ title: Tax settings
 sidebar_position: 9
 ---
 
-The tax engine is a kernel service (`ARCHITECTURE.md` §20). One provider
+The tax engine is a kernel service. One provider
 is active per tenant; country packs are optional modules and the
 built-in **Simple percentage** provider is always available. This page
 covers choosing a provider and configuring the Hungary VAT pack.
@@ -18,11 +18,12 @@ singleton) and set **Tax provider**:
 | `simple`      | Kernel, always present        | Each line's own percentage; zero when no rate is given |
 | `hu`          | Optional **Hungary VAT** pack | Hungarian categories and validity-dated rates          |
 
-An empty value means `simple`. A country pack is only usable when the
-module is enabled for the tenant: selecting `hu` without enabling
-**Hungary VAT** refuses invoice saves with a clear provider error
-instead of silently falling back. An unknown code is refused the same
-way, so a deployment never posts with a provider it does not have.
+An empty value means `simple`. The settings form lists the providers in
+the build and refuses an unknown code at save time. A country pack is
+only usable when the module is enabled for the tenant: selecting `hu`
+without enabling **Hungary VAT** is refused while saving Tax Settings,
+and if the pack is disabled later an invoice save says to choose another
+provider in Tax Settings instead of silently falling back.
 
 The provider selection is per tenant, not per company or document.
 Switching it affects drafts saved afterwards; submitted documents keep
@@ -64,9 +65,10 @@ additions. To change a rate:
    the change date as **Valid from**.
 
 Documents dated inside the old range keep using the old row. Overlapping
-ranges are not merged: the provider uses the latest **Valid from** on or
-before the document date. Rates, categories and settings are audited
-like every other metadata document.
+ranges are refused with a field error, and seeded rows are read-only
+except for closing their **Valid to**; editing a rate always creates a
+new row. Rates, categories and settings are audited like every other
+metadata document.
 
 ## Permissions
 

@@ -310,3 +310,91 @@ async def admin_entries(tenant_id: UUID, invoice_id: UUID) -> list[dict[str, Any
     finally:
         await admin.close()
     return [dict(row) for row in rows]
+
+
+async def _use_hu_provider(app: Any) -> None:
+    read = await api_request(app, "GET", "/api/v1/settings/core.TaxSettings")
+    patched = await api_request(
+        app,
+        "PATCH",
+        "/api/v1/settings/core.TaxSettings",
+        json={"version": read.json()["version"], "provider": "hu"},
+    )
+    assert patched.status_code == 200, patched.text
+
+
+async def test_hu_converted_order_uses_the_country_pack_rate(
+    hu_sales_tenant: dict[str, Any],
+) -> None:
+    app = app_for(hu_sales_tenant["users"]["admin"], ("Tenant Admin",))
+    await _use_hu_provider(app)
+    masters = await _masters(app, tag="HU")
+    order = await _order(app, masters)
+    response = await _make_from_order(app, order["id"])
+    assert response.status_code == 201, response.text
+    document = (
+        await api_request(
+            app, "GET", f"/api/v1/resource/{INVOICE}/{response.json()['invoice']['id']}"
+        )
+    ).json()
+    assert document["tax_total"] == "270.00"
+    assert document["grand_total"] == "1270.00"
+    assert document["lines"][0]["tax_rate"] is None
+    assert document["tax_breakdown"][0]["tax_code"] == "HU-27"
+    assert document["tax_breakdown"][0]["rate"] == "27"
+    submitted = await submit_doc(app, INVOICE, document)
+    assert submitted.status_code == 200, submitted.text
+
+
+async def test_simple_conversion_still_omits_a_zero_source_rate(
+    sales_tenant: dict[str, Any],
+) -> None:
+    app = app_for(sales_tenant["users"]["admin"], ("Tenant Admin",))
+    masters = await _masters(app, tag="SIMPLE")
+    order = await _order(app, masters)
+    response = await _make_from_order(app, order["id"])
+    assert response.status_code == 201, response.text
+    document = (
+        await api_request(
+            app, "GET", f"/api/v1/resource/{INVOICE}/{response.json()['invoice']['id']}"
+        )
+    ).json()
+    assert document["tax_total"] == "0.00"
+    assert document["lines"][0]["tax_rate"] is None
+
+
+async def test_legacy_zero_without_category_is_recomputed_but_real_zero_override_stays(
+    hu_sales_tenant: dict[str, Any],
+) -> None:
+    app = app_for(hu_sales_tenant["users"]["admin"], ("Tenant Admin",))
+    await _use_hu_provider(app)
+    legacy = await create_doc(
+        app,
+        INVOICE,
+        {
+            "customer": "ACME",
+            "posting_date": "2026-06-01",
+            "lines": [{"item": "Legacy", "qty": "1", "rate": "1000", "tax_rate": "0"}],
+        },
+    )
+    assert legacy["tax_total"] == "270.00"
+
+    explicit = await create_doc(
+        app,
+        INVOICE,
+        {
+            "customer": "ACME",
+            "posting_date": "2026-06-01",
+            "lines": [
+                {
+                    "item": "Zero override",
+                    "qty": "1",
+                    "rate": "1000",
+                    "tax_category": "standard",
+                    "tax_rate": "0",
+                }
+            ],
+        },
+    )
+    assert explicit["tax_total"] == "0.00"
+    assert explicit["tax_breakdown"][0]["rate"] == "0"

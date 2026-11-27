@@ -11,9 +11,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "invitation_id"
-        ],
+        "required": ["invitation_id"],
         "title": "AcceptIn",
         "type": "object"
       },
@@ -27,9 +25,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "tenant_id"
-        ],
+        "required": ["tenant_id"],
         "title": "AcceptOut",
         "type": "object"
       },
@@ -55,12 +51,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "media_type",
-          "byte_size",
-          "updated_at",
-          "url"
-        ],
+        "required": ["media_type", "byte_size", "updated_at", "url"],
         "title": "AssetMeta",
         "type": "object"
       },
@@ -93,11 +84,7 @@
             "type": "array"
           }
         },
-        "required": [
-          "roles",
-          "role_profiles",
-          "module_profiles"
-        ],
+        "required": ["roles", "role_profiles", "module_profiles"],
         "title": "AssignablesOut",
         "type": "object"
       },
@@ -109,9 +96,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "file"
-        ],
+        "required": ["file"],
         "title": "Body_write_asset_api_v1_meta_branding__kind__put",
         "type": "object"
       },
@@ -123,9 +108,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "file"
-        ],
+        "required": ["file"],
         "title": "Body_write_company_asset_api_v1_meta_branding_companies__company_id___kind__put",
         "type": "object"
       },
@@ -172,11 +155,7 @@
             "$ref": "#/components/schemas/BrandingResponse"
           }
         },
-        "required": [
-          "company_id",
-          "company",
-          "tenant"
-        ],
+        "required": ["company_id", "company", "tenant"],
         "title": "CompanyBrandingResponse",
         "type": "object"
       },
@@ -319,13 +298,7 @@
             "title": "Workflow"
           }
         },
-        "required": [
-          "key",
-          "module",
-          "table",
-          "label",
-          "metadata_version"
-        ],
+        "required": ["key", "module", "table", "label", "metadata_version"],
         "title": "CompiledEntity",
         "type": "object"
       },
@@ -438,13 +411,7 @@
             "type": "boolean"
           }
         },
-        "required": [
-          "name",
-          "type",
-          "label",
-          "storage",
-          "module"
-        ],
+        "required": ["name", "type", "label", "storage", "module"],
         "title": "CompiledField",
         "type": "object"
       },
@@ -471,11 +438,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "key",
-          "view_type",
-          "layout"
-        ],
+        "required": ["key", "view_type", "layout"],
         "title": "CompiledView",
         "type": "object"
       },
@@ -542,11 +505,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "name",
-          "type",
-          "label"
-        ],
+        "required": ["name", "type", "label"],
         "title": "CustomFieldCreate",
         "type": "object"
       },
@@ -689,11 +648,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "name",
-          "type",
-          "label"
-        ],
+        "required": ["name", "type", "label"],
         "title": "CustomFieldResponse",
         "type": "object"
       },
@@ -735,12 +690,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "id",
-          "kind",
-          "target",
-          "payload"
-        ],
+        "required": ["id", "kind", "target", "payload"],
         "title": "CustomizationItem",
         "type": "object"
       },
@@ -816,9 +766,7 @@
             "title": "Workflow"
           }
         },
-        "required": [
-          "kind"
-        ],
+        "required": ["kind"],
         "title": "CustomizationPreviewRequest",
         "type": "object"
       },
@@ -867,9 +815,7 @@
             "type": "array"
           }
         },
-        "required": [
-          "target"
-        ],
+        "required": ["target"],
         "title": "DisableResultOut",
         "type": "object"
       },
@@ -913,9 +859,7 @@
             "type": "array"
           }
         },
-        "required": [
-          "requested"
-        ],
+        "required": ["requested"],
         "title": "EnableResultOut",
         "type": "object"
       },
@@ -955,9 +899,7 @@
             "title": "Reason"
           }
         },
-        "required": [
-          "id"
-        ],
+        "required": ["id"],
         "title": "FeatureStateOut",
         "type": "object"
       },
@@ -986,10 +928,7 @@
             "title": "Reason"
           }
         },
-        "required": [
-          "feature",
-          "fallback"
-        ],
+        "required": ["feature", "fallback"],
         "title": "FeatureUseOut",
         "type": "object"
       },
@@ -1021,10 +960,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "key_id",
-          "value"
-        ],
+        "required": ["key_id", "value"],
         "title": "FrontendBundleSignatureOut",
         "type": "object"
       },
@@ -1084,12 +1020,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "module",
-          "version",
-          "entry",
-          "integrity"
-        ],
+        "required": ["module", "version", "entry", "integrity"],
         "title": "FrontendModuleEntryOut",
         "type": "object"
       },
@@ -1201,11 +1132,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "layer",
-          "effect",
-          "detail"
-        ],
+        "required": ["layer", "effect", "detail"],
         "title": "InspectorLayer",
         "type": "object"
       },
@@ -1247,14 +1174,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "user_id",
-          "entity_key",
-          "right",
-          "document_id",
-          "allowed",
-          "layers"
-        ],
+        "required": ["user_id", "entity_key", "right", "document_id", "allowed", "layers"],
         "title": "InspectorResult",
         "type": "object"
       },
@@ -1274,10 +1194,7 @@
             "type": "integer"
           }
         },
-        "required": [
-          "invitations",
-          "total"
-        ],
+        "required": ["invitations", "total"],
         "title": "InvitationListOut",
         "type": "object"
       },
@@ -1403,11 +1320,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "id",
-          "email",
-          "status"
-        ],
+        "required": ["id", "email", "status"],
         "title": "InvitationOut",
         "type": "object"
       },
@@ -1457,9 +1370,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "email"
-        ],
+        "required": ["email"],
         "title": "InviteIn",
         "type": "object"
       },
@@ -1535,12 +1446,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "id",
-          "operation",
-          "module",
-          "state"
-        ],
+        "required": ["id", "operation", "module", "state"],
         "title": "JobOut",
         "type": "object"
       },
@@ -1609,12 +1515,7 @@
             "type": "array"
           }
         },
-        "required": [
-          "languages",
-          "default_language",
-          "allowed_languages",
-          "current"
-        ],
+        "required": ["languages", "default_language", "allowed_languages", "current"],
         "title": "LanguageListOut",
         "type": "object"
       },
@@ -1649,12 +1550,7 @@
             "type": "boolean"
           }
         },
-        "required": [
-          "code",
-          "name",
-          "english_name",
-          "direction"
-        ],
+        "required": ["code", "name", "english_name", "direction"],
         "title": "LanguageOut",
         "type": "object"
       },
@@ -1684,10 +1580,7 @@
             "type": "array"
           }
         },
-        "required": [
-          "dimensions",
-          "amounts"
-        ],
+        "required": ["dimensions", "amounts"],
         "title": "LedgerConfig",
         "type": "object"
       },
@@ -1721,11 +1614,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "entity",
-          "role",
-          "rights"
-        ],
+        "required": ["entity", "role", "rights"],
         "title": "MatrixCellSave",
         "type": "object"
       },
@@ -1739,9 +1628,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "user_id"
-        ],
+        "required": ["user_id"],
         "title": "MemberBody",
         "type": "object"
       },
@@ -1916,11 +1803,7 @@
             "title": "Website"
           }
         },
-        "required": [
-          "name",
-          "title",
-          "version"
-        ],
+        "required": ["name", "title", "version"],
         "title": "ModuleDetailOut",
         "type": "object"
       },
@@ -1957,9 +1840,7 @@
             "type": "array"
           }
         },
-        "required": [
-          "module"
-        ],
+        "required": ["module"],
         "title": "ModulePlanOut",
         "type": "object"
       },
@@ -1991,9 +1872,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "name"
-        ],
+        "required": ["name"],
         "title": "ModuleProfileCreate",
         "type": "object"
       },
@@ -2117,10 +1996,7 @@
             "type": "array"
           }
         },
-        "required": [
-          "name",
-          "title"
-        ],
+        "required": ["name", "title"],
         "title": "ModuleSummaryOut",
         "type": "object"
       },
@@ -2165,11 +2041,7 @@
             "title": "Singleton"
           }
         },
-        "required": [
-          "section",
-          "label",
-          "path"
-        ],
+        "required": ["section", "label", "path"],
         "title": "NavigationEntryOut",
         "type": "object"
       },
@@ -2191,9 +2063,7 @@
             "type": "array"
           }
         },
-        "required": [
-          "navigation"
-        ],
+        "required": ["navigation"],
         "title": "NavigationResponse",
         "type": "object"
       },
@@ -2265,12 +2135,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "invitation_id",
-          "tenant_id",
-          "tenant_name",
-          "tenant_slug"
-        ],
+        "required": ["invitation_id", "tenant_id", "tenant_name", "tenant_slug"],
         "title": "PendingInvitationOut",
         "type": "object"
       },
@@ -2322,10 +2187,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "name",
-          "title"
-        ],
+        "required": ["name", "title"],
         "title": "PlatformModuleOut",
         "type": "object"
       },
@@ -2498,9 +2360,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "id"
-        ],
+        "required": ["id"],
         "title": "ProfileOut",
         "type": "object"
       },
@@ -2520,11 +2380,7 @@
             "title": "Value"
           }
         },
-        "required": [
-          "field",
-          "property",
-          "value"
-        ],
+        "required": ["field", "property", "value"],
         "title": "PropertyOverrideCreate",
         "type": "object"
       },
@@ -2553,12 +2409,7 @@
             "title": "Value"
           }
         },
-        "required": [
-          "id",
-          "field",
-          "property",
-          "value"
-        ],
+        "required": ["id", "field", "property", "value"],
         "title": "PropertyOverrideResponse",
         "type": "object"
       },
@@ -2570,9 +2421,7 @@
             "title": "Value"
           }
         },
-        "required": [
-          "value"
-        ],
+        "required": ["value"],
         "title": "PropertyOverrideUpdate",
         "type": "object"
       },
@@ -2590,10 +2439,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "key",
-          "label"
-        ],
+        "required": ["key", "label"],
         "title": "ProvidedEntityOut",
         "type": "object"
       },
@@ -2652,9 +2498,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "name"
-        ],
+        "required": ["name"],
         "title": "RoleCreate",
         "type": "object"
       },
@@ -2727,9 +2571,7 @@
             "type": "array"
           }
         },
-        "required": [
-          "name"
-        ],
+        "required": ["name"],
         "title": "RoleProfileCreate",
         "type": "object"
       },
@@ -2791,10 +2633,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "name",
-          "filter"
-        ],
+        "required": ["name", "filter"],
         "title": "SavedFilter",
         "type": "object"
       },
@@ -2863,9 +2702,7 @@
             "title": "User Agent"
           }
         },
-        "required": [
-          "session_id"
-        ],
+        "required": ["session_id"],
         "title": "SessionOut",
         "type": "object"
       },
@@ -2897,9 +2734,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "user_id"
-        ],
+        "required": ["user_id"],
         "title": "SessionsOut",
         "type": "object"
       },
@@ -2943,10 +2778,7 @@
             "title": "Shared With User Id"
           }
         },
-        "required": [
-          "entity_key",
-          "document_id"
-        ],
+        "required": ["entity_key", "document_id"],
         "title": "ShareCreate",
         "type": "object"
       },
@@ -3031,9 +2863,7 @@
             "type": "integer"
           }
         },
-        "required": [
-          "revoked"
-        ],
+        "required": ["revoked"],
         "title": "SignOutOut",
         "type": "object"
       },
@@ -3051,9 +2881,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "field"
-        ],
+        "required": ["field"],
         "title": "SortSpec",
         "type": "object"
       },
@@ -3074,11 +2902,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "target",
-          "language",
-          "value"
-        ],
+        "required": ["target", "language", "value"],
         "title": "StringOverrideCreate",
         "type": "object"
       },
@@ -3104,12 +2928,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "id",
-          "target",
-          "language",
-          "value"
-        ],
+        "required": ["id", "target", "language", "value"],
         "title": "StringOverrideResponse",
         "type": "object"
       },
@@ -3129,10 +2948,7 @@
             "type": "object"
           }
         },
-        "required": [
-          "language",
-          "strings"
-        ],
+        "required": ["language", "strings"],
         "title": "StringsOut",
         "type": "object"
       },
@@ -3146,10 +2962,56 @@
             "type": "string"
           }
         },
-        "required": [
-          "tenant_id"
-        ],
+        "required": ["tenant_id"],
         "title": "SwitchTenantRequest",
+        "type": "object"
+      },
+      "TaxProviderOut": {
+        "description": "One selectable tax provider.",
+        "properties": {
+          "available": {
+            "default": false,
+            "title": "Available",
+            "type": "boolean"
+          },
+          "code": {
+            "minLength": 1,
+            "title": "Code",
+            "type": "string"
+          },
+          "label": {
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": ["code", "label"],
+        "title": "TaxProviderOut",
+        "type": "object"
+      },
+      "TaxProvidersResponse": {
+        "description": "Every provider in this build, with the tenant's verdicts.",
+        "properties": {
+          "providers": {
+            "items": {
+              "$ref": "#/components/schemas/TaxProviderOut"
+            },
+            "title": "Providers",
+            "type": "array"
+          }
+        },
+        "title": "TaxProvidersResponse",
         "type": "object"
       },
       "TenantCreateOut": {
@@ -3184,12 +3046,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "slug",
-          "name",
-          "admin_email",
-          "admin_password_once"
-        ],
+        "required": ["slug", "name", "admin_email", "admin_password_once"],
         "title": "TenantCreateOut",
         "type": "object"
       },
@@ -3227,10 +3084,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "slug",
-          "admin_email"
-        ],
+        "required": ["slug", "admin_email"],
         "title": "TenantCreateRequest",
         "type": "object"
       },
@@ -3261,11 +3115,7 @@
             "type": "integer"
           }
         },
-        "required": [
-          "slug",
-          "name",
-          "status"
-        ],
+        "required": ["slug", "name", "status"],
         "title": "TenantDetailOut",
         "type": "object"
       },
@@ -3312,13 +3162,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "id",
-          "name",
-          "slug",
-          "default_language",
-          "allowed_languages"
-        ],
+        "required": ["id", "name", "slug", "default_language", "allowed_languages"],
         "title": "TenantLanguageOut",
         "type": "object"
       },
@@ -3356,12 +3200,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "id",
-          "name",
-          "slug",
-          "current"
-        ],
+        "required": ["id", "name", "slug", "current"],
         "title": "TenantMembership",
         "type": "object"
       },
@@ -3391,9 +3230,7 @@
             "type": "array"
           }
         },
-        "required": [
-          "target"
-        ],
+        "required": ["target"],
         "title": "TenantModuleDisableOut",
         "type": "object"
       },
@@ -3439,9 +3276,7 @@
             "type": "array"
           }
         },
-        "required": [
-          "requested"
-        ],
+        "required": ["requested"],
         "title": "TenantModuleEnableOut",
         "type": "object"
       },
@@ -3483,11 +3318,7 @@
             "type": "integer"
           }
         },
-        "required": [
-          "slug",
-          "name",
-          "status"
-        ],
+        "required": ["slug", "name", "status"],
         "title": "TenantSummaryOut",
         "type": "object"
       },
@@ -3560,12 +3391,7 @@
             "title": "Override"
           }
         },
-        "required": [
-          "id",
-          "name",
-          "css",
-          "etag"
-        ],
+        "required": ["id", "name", "css", "etag"],
         "title": "ThemeResponse",
         "type": "object"
       },
@@ -3583,9 +3409,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "parent"
-        ],
+        "required": ["parent"],
         "title": "TreeConfig",
         "type": "object"
       },
@@ -3625,9 +3449,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "module"
-        ],
+        "required": ["module"],
         "title": "UninstallPreviewOut",
         "type": "object"
       },
@@ -3674,10 +3496,7 @@
             "type": "array"
           }
         },
-        "required": [
-          "feature",
-          "fallback"
-        ],
+        "required": ["feature", "fallback"],
         "title": "UnmetUseOut",
         "type": "object"
       },
@@ -3862,10 +3681,7 @@
             "type": "array"
           }
         },
-        "required": [
-          "users",
-          "total"
-        ],
+        "required": ["users", "total"],
         "title": "UserListOut",
         "type": "object"
       },
@@ -3989,9 +3805,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "id"
-        ],
+        "required": ["id"],
         "title": "UserOut",
         "type": "object"
       },
@@ -4035,11 +3849,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "user_ids",
-          "entity_key",
-          "value"
-        ],
+        "required": ["user_ids", "entity_key", "value"],
         "title": "UserPermissionBulk",
         "type": "object"
       },
@@ -4080,11 +3890,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "user_id",
-          "entity_key",
-          "value"
-        ],
+        "required": ["user_id", "entity_key", "value"],
         "title": "UserPermissionCreate",
         "type": "object"
       },
@@ -4120,11 +3926,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "loc",
-          "msg",
-          "type"
-        ],
+        "required": ["loc", "msg", "type"],
         "title": "ValidationError",
         "type": "object"
       },
@@ -4145,10 +3947,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "view",
-          "operations"
-        ],
+        "required": ["view", "operations"],
         "title": "ViewPatchCreate",
         "type": "object"
       },
@@ -4182,12 +3981,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "id",
-          "view",
-          "target",
-          "operations"
-        ],
+        "required": ["id", "view", "target", "operations"],
         "title": "ViewPatchResponse",
         "type": "object"
       },
@@ -4204,9 +3998,7 @@
             "type": "array"
           }
         },
-        "required": [
-          "operations"
-        ],
+        "required": ["operations"],
         "title": "ViewPatchUpdate",
         "type": "object"
       },
@@ -4242,10 +4034,7 @@
             "title": "Workflow"
           }
         },
-        "required": [
-          "states",
-          "transitions"
-        ],
+        "required": ["states", "transitions"],
         "title": "WorkflowPutRequest",
         "type": "object"
       },
@@ -4303,11 +4092,7 @@
             "title": "Workflow"
           }
         },
-        "required": [
-          "entity",
-          "workflow",
-          "base"
-        ],
+        "required": ["entity", "workflow", "base"],
         "title": "WorkflowResponse",
         "type": "object"
       }
@@ -4373,9 +4158,7 @@
           }
         ],
         "summary": "Get Matrix",
-        "tags": [
-          "access"
-        ]
+        "tags": ["access"]
       }
     },
     "/api/v1/access/matrix/cells": {
@@ -4457,9 +4240,7 @@
           }
         ],
         "summary": "Reset Matrix Cell",
-        "tags": [
-          "access"
-        ]
+        "tags": ["access"]
       },
       "put": {
         "description": "Save one cell as a tenant ``permission_rule`` (tighten-only).\n\nRights the module never granted are a 400 naming each right (§8);\nsaving exactly the module grant deletes the override row (reset).",
@@ -4509,9 +4290,7 @@
           }
         ],
         "summary": "Save Matrix Cell",
-        "tags": [
-          "access"
-        ]
+        "tags": ["access"]
       }
     },
     "/api/v1/access/module-profiles": {
@@ -4537,9 +4316,7 @@
           }
         ],
         "summary": "List Module Profiles",
-        "tags": [
-          "access"
-        ]
+        "tags": ["access"]
       },
       "post": {
         "description": "Create a blocked-modules bundle; assigning a user hides those modules.",
@@ -4586,9 +4363,7 @@
           }
         ],
         "summary": "Create Module Profile",
-        "tags": [
-          "access"
-        ]
+        "tags": ["access"]
       }
     },
     "/api/v1/access/module-profiles/{profile_id}": {
@@ -4634,9 +4409,7 @@
           }
         ],
         "summary": "Delete Module Profile",
-        "tags": [
-          "access"
-        ]
+        "tags": ["access"]
       },
       "get": {
         "description": "One module profile with its blocked modules and assigned members.",
@@ -4685,9 +4458,7 @@
           }
         ],
         "summary": "Get Module Profile",
-        "tags": [
-          "access"
-        ]
+        "tags": ["access"]
       },
       "patch": {
         "description": "Rename a profile or replace its blocked list (applies next request).",
@@ -4749,9 +4520,7 @@
           }
         ],
         "summary": "Update Module Profile",
-        "tags": [
-          "access"
-        ]
+        "tags": ["access"]
       }
     },
     "/api/v1/access/module-profiles/{profile_id}/members": {
@@ -4815,9 +4584,7 @@
           }
         ],
         "summary": "Assign Module Profile",
-        "tags": [
-          "access"
-        ]
+        "tags": ["access"]
       }
     },
     "/api/v1/access/module-profiles/{profile_id}/members/{user_id}": {
@@ -4873,9 +4640,7 @@
           }
         ],
         "summary": "Unassign Module Profile",
-        "tags": [
-          "access"
-        ]
+        "tags": ["access"]
       }
     },
     "/api/v1/access/role-profiles": {
@@ -4901,9 +4666,7 @@
           }
         ],
         "summary": "List Role Profiles",
-        "tags": [
-          "access"
-        ]
+        "tags": ["access"]
       },
       "post": {
         "description": "Create a role profile; assign users through its members routes.",
@@ -4950,9 +4713,7 @@
           }
         ],
         "summary": "Create Role Profile",
-        "tags": [
-          "access"
-        ]
+        "tags": ["access"]
       }
     },
     "/api/v1/access/role-profiles/{profile_id}": {
@@ -4998,9 +4759,7 @@
           }
         ],
         "summary": "Delete Role Profile",
-        "tags": [
-          "access"
-        ]
+        "tags": ["access"]
       },
       "get": {
         "description": "One role profile with its roles and assigned members.",
@@ -5049,9 +4808,7 @@
           }
         ],
         "summary": "Get Role Profile",
-        "tags": [
-          "access"
-        ]
+        "tags": ["access"]
       },
       "patch": {
         "description": "Rename a profile or replace its bundle (members re-sync on save).",
@@ -5113,9 +4870,7 @@
           }
         ],
         "summary": "Update Role Profile",
-        "tags": [
-          "access"
-        ]
+        "tags": ["access"]
       }
     },
     "/api/v1/access/role-profiles/{profile_id}/members": {
@@ -5179,9 +4934,7 @@
           }
         ],
         "summary": "Assign Role Profile",
-        "tags": [
-          "access"
-        ]
+        "tags": ["access"]
       }
     },
     "/api/v1/access/role-profiles/{profile_id}/members/{user_id}": {
@@ -5240,9 +4993,7 @@
           }
         ],
         "summary": "Unassign Role Profile",
-        "tags": [
-          "access"
-        ]
+        "tags": ["access"]
       }
     },
     "/api/v1/access/roles": {
@@ -5268,9 +5019,7 @@
           }
         ],
         "summary": "List Roles",
-        "tags": [
-          "access"
-        ]
+        "tags": ["access"]
       },
       "post": {
         "description": "Create one custom tenant role (standard names are reserved).",
@@ -5317,9 +5066,7 @@
           }
         ],
         "summary": "Create Role",
-        "tags": [
-          "access"
-        ]
+        "tags": ["access"]
       }
     },
     "/api/v1/access/roles/{role_id}": {
@@ -5368,9 +5115,7 @@
           }
         ],
         "summary": "Delete Role",
-        "tags": [
-          "access"
-        ]
+        "tags": ["access"]
       },
       "patch": {
         "description": "Edit a role; standard roles keep their names (desk access editable).",
@@ -5432,9 +5177,7 @@
           }
         ],
         "summary": "Update Role",
-        "tags": [
-          "access"
-        ]
+        "tags": ["access"]
       }
     },
     "/api/v1/access/user-permissions": {
@@ -5489,9 +5232,7 @@
           }
         ],
         "summary": "List User Permissions",
-        "tags": [
-          "access"
-        ]
+        "tags": ["access"]
       },
       "post": {
         "description": "Restrict one user to one record; applies on their next request.",
@@ -5541,9 +5282,7 @@
           }
         ],
         "summary": "Create User Permission",
-        "tags": [
-          "access"
-        ]
+        "tags": ["access"]
       }
     },
     "/api/v1/access/user-permissions/bulk": {
@@ -5595,9 +5334,7 @@
           }
         ],
         "summary": "Bulk User Permissions",
-        "tags": [
-          "access"
-        ]
+        "tags": ["access"]
       }
     },
     "/api/v1/access/user-permissions/{permission_id}": {
@@ -5643,9 +5380,7 @@
           }
         ],
         "summary": "Delete User Permission",
-        "tags": [
-          "access"
-        ]
+        "tags": ["access"]
       }
     },
     "/api/v1/access/users": {
@@ -5712,9 +5447,7 @@
           }
         ],
         "summary": "List Users",
-        "tags": [
-          "access"
-        ]
+        "tags": ["access"]
       }
     },
     "/api/v1/frontend-modules/{module}/{version}/{path}": {
@@ -5771,9 +5504,7 @@
           }
         },
         "summary": "Read Frontend Module File",
-        "tags": [
-          "frontend-modules"
-        ]
+        "tags": ["frontend-modules"]
       }
     },
     "/api/v1/invitations": {
@@ -5830,9 +5561,7 @@
           }
         ],
         "summary": "List the tenant's invitations",
-        "tags": [
-          "users"
-        ]
+        "tags": ["users"]
       }
     },
     "/api/v1/invitations/accept": {
@@ -5889,9 +5618,7 @@
           }
         ],
         "summary": "Accept an invitation",
-        "tags": [
-          "users"
-        ]
+        "tags": ["users"]
       }
     },
     "/api/v1/invitations/pending": {
@@ -5926,9 +5653,7 @@
           }
         ],
         "summary": "List my pending invitations",
-        "tags": [
-          "users"
-        ]
+        "tags": ["users"]
       }
     },
     "/api/v1/invitations/{invitation_id}/resend": {
@@ -5987,9 +5712,7 @@
           }
         ],
         "summary": "Resend an invitation",
-        "tags": [
-          "users"
-        ]
+        "tags": ["users"]
       }
     },
     "/api/v1/invitations/{invitation_id}/revoke": {
@@ -6045,9 +5768,7 @@
           }
         ],
         "summary": "Revoke an invitation",
-        "tags": [
-          "users"
-        ]
+        "tags": ["users"]
       }
     },
     "/api/v1/me": {
@@ -6097,9 +5818,7 @@
           }
         ],
         "summary": "Describe the tenant's logo and favicon",
-        "tags": [
-          "branding"
-        ]
+        "tags": ["branding"]
       }
     },
     "/api/v1/meta/branding/companies/{company_id}": {
@@ -6148,9 +5867,7 @@
           }
         ],
         "summary": "Describe a company's brand files over the tenant files",
-        "tags": [
-          "branding"
-        ]
+        "tags": ["branding"]
       }
     },
     "/api/v1/meta/branding/companies/{company_id}/{kind}": {
@@ -6201,9 +5918,7 @@
           }
         ],
         "summary": "Remove a company's logo or favicon (Tenant Admin only)",
-        "tags": [
-          "branding"
-        ]
+        "tags": ["branding"]
       },
       "put": {
         "description": "Validate and store one company brand file; it overrides the tenant one.",
@@ -6272,9 +5987,7 @@
           }
         ],
         "summary": "Upload a company's logo or favicon (Tenant Admin only)",
-        "tags": [
-          "branding"
-        ]
+        "tags": ["branding"]
       }
     },
     "/api/v1/meta/branding/companies/{company_id}/{kind}/content": {
@@ -6330,9 +6043,7 @@
           }
         ],
         "summary": "Serve a company's effective brand file (company, else tenant)",
-        "tags": [
-          "branding"
-        ]
+        "tags": ["branding"]
       }
     },
     "/api/v1/meta/branding/{kind}": {
@@ -6374,9 +6085,7 @@
           }
         ],
         "summary": "Remove the tenant logo or favicon (Tenant Admin only)",
-        "tags": [
-          "branding"
-        ]
+        "tags": ["branding"]
       },
       "put": {
         "description": "Validate and store one tenant brand file; replaces any previous upload.",
@@ -6436,9 +6145,7 @@
           }
         ],
         "summary": "Upload the tenant logo or favicon (Tenant Admin only)",
-        "tags": [
-          "branding"
-        ]
+        "tags": ["branding"]
       }
     },
     "/api/v1/meta/branding/{kind}/content": {
@@ -6485,9 +6192,7 @@
           }
         ],
         "summary": "Serve the tenant logo or favicon bytes",
-        "tags": [
-          "branding"
-        ]
+        "tags": ["branding"]
       }
     },
     "/api/v1/meta/features": {
@@ -6515,9 +6220,7 @@
           }
         ],
         "summary": "Read Features",
-        "tags": [
-          "meta"
-        ]
+        "tags": ["meta"]
       }
     },
     "/api/v1/meta/frontend-modules": {
@@ -6545,9 +6248,7 @@
           }
         ],
         "summary": "Read Frontend Modules",
-        "tags": [
-          "meta"
-        ]
+        "tags": ["meta"]
       }
     },
     "/api/v1/meta/languages": {
@@ -6575,9 +6276,7 @@
           }
         ],
         "summary": "List the supported languages",
-        "tags": [
-          "meta"
-        ]
+        "tags": ["meta"]
       }
     },
     "/api/v1/meta/navigation": {
@@ -6605,9 +6304,7 @@
           }
         ],
         "summary": "Read Navigation",
-        "tags": [
-          "meta"
-        ]
+        "tags": ["meta"]
       }
     },
     "/api/v1/meta/string-overrides": {
@@ -6639,9 +6336,7 @@
           }
         ],
         "summary": "List the tenant's per-language string overrides",
-        "tags": [
-          "customization"
-        ]
+        "tags": ["customization"]
       },
       "post": {
         "description": "Store a per-language label/string override (tenant admin only).",
@@ -6690,9 +6385,7 @@
           }
         ],
         "summary": "Override one string for this tenant in one language",
-        "tags": [
-          "customization"
-        ]
+        "tags": ["customization"]
       }
     },
     "/api/v1/meta/string-overrides/{override_id}": {
@@ -6737,9 +6430,7 @@
           }
         ],
         "summary": "Discard one per-language string override",
-        "tags": [
-          "customization"
-        ]
+        "tags": ["customization"]
       }
     },
     "/api/v1/meta/strings": {
@@ -6795,9 +6486,7 @@
           }
         ],
         "summary": "Show the tenant's string overrides for one language",
-        "tags": [
-          "meta"
-        ]
+        "tags": ["meta"]
       }
     },
     "/api/v1/meta/theme": {
@@ -6818,9 +6507,7 @@
           }
         ],
         "summary": "Reset the tenant's theme to the built-in default",
-        "tags": [
-          "theme"
-        ]
+        "tags": ["theme"]
       },
       "get": {
         "description": "Return the override and the CSS the app injects into one ``<style>``.",
@@ -6846,9 +6533,7 @@
           }
         ],
         "summary": "Read the tenant's theme (override plus compiled CSS)",
-        "tags": [
-          "theme"
-        ]
+        "tags": ["theme"]
       },
       "put": {
         "description": "Validate the override and upsert the tenant's theme row.",
@@ -6899,9 +6584,7 @@
           }
         ],
         "summary": "Replace the tenant's theme (Tenant Admin only)",
-        "tags": [
-          "theme"
-        ]
+        "tags": ["theme"]
       }
     },
     "/api/v1/meta/theme/companies/{company_id}": {
@@ -6946,9 +6629,7 @@
           }
         ],
         "summary": "Reset a company to the tenant theme (Tenant Admin only)",
-        "tags": [
-          "theme"
-        ]
+        "tags": ["theme"]
       },
       "get": {
         "description": "Return the merged override plus the CSS the app injects.",
@@ -6998,9 +6679,7 @@
           }
         ],
         "summary": "Read a company's effective theme (company layer over tenant)",
-        "tags": [
-          "theme"
-        ]
+        "tags": ["theme"]
       },
       "put": {
         "description": "Validate the merged theme, then upsert the company's layer row.",
@@ -7065,9 +6744,7 @@
           }
         ],
         "summary": "Replace a company's theme layer (Tenant Admin only)",
-        "tags": [
-          "theme"
-        ]
+        "tags": ["theme"]
       }
     },
     "/api/v1/meta/theme/mode": {
@@ -7092,9 +6769,7 @@
           }
         ],
         "summary": "Read the caller's theme mode (light, dark, system)",
-        "tags": [
-          "theme"
-        ]
+        "tags": ["theme"]
       },
       "put": {
         "description": "Upsert the caller's mode row only; never touches the metadata ETag.",
@@ -7142,9 +6817,7 @@
           }
         ],
         "summary": "Set the caller's theme mode",
-        "tags": [
-          "theme"
-        ]
+        "tags": ["theme"]
       }
     },
     "/api/v1/meta/{entity}": {
@@ -7196,9 +6869,7 @@
           }
         ],
         "summary": "Read Entity Metadata",
-        "tags": [
-          "meta"
-        ]
+        "tags": ["meta"]
       }
     },
     "/api/v1/meta/{entity}/custom-fields": {
@@ -7254,9 +6925,7 @@
           }
         ],
         "summary": "List the tenant's custom fields for one entity",
-        "tags": [
-          "customization"
-        ]
+        "tags": ["customization"]
       },
       "post": {
         "description": "Create one tenant custom field; it merges into metadata on next read.",
@@ -7319,9 +6988,7 @@
           }
         ],
         "summary": "Add a tenant custom field",
-        "tags": [
-          "customization"
-        ]
+        "tags": ["customization"]
       }
     },
     "/api/v1/meta/{entity}/custom-fields/{field_name}": {
@@ -7375,9 +7042,7 @@
           }
         ],
         "summary": "Deactivate a tenant custom field (stored values stay)",
-        "tags": [
-          "customization"
-        ]
+        "tags": ["customization"]
       },
       "patch": {
         "description": "Update label, options, required, list visibility, or help text.",
@@ -7449,9 +7114,7 @@
           }
         ],
         "summary": "Update a tenant custom field (type and name are immutable)",
-        "tags": [
-          "customization"
-        ]
+        "tags": ["customization"]
       }
     },
     "/api/v1/meta/{entity}/customizations": {
@@ -7523,9 +7186,7 @@
           }
         ],
         "summary": "List the tenant's customizations for one entity",
-        "tags": [
-          "customization"
-        ]
+        "tags": ["customization"]
       }
     },
     "/api/v1/meta/{entity}/customizations/preview": {
@@ -7592,9 +7253,7 @@
           }
         ],
         "summary": "Preview a view patch or property override without saving it",
-        "tags": [
-          "customization"
-        ]
+        "tags": ["customization"]
       }
     },
     "/api/v1/meta/{entity}/customizations/{customization_id}": {
@@ -7648,9 +7307,7 @@
           }
         ],
         "summary": "Discard one customization (orphaned or live)",
-        "tags": [
-          "customization"
-        ]
+        "tags": ["customization"]
       }
     },
     "/api/v1/meta/{entity}/customizations/{customization_id}/repoint": {
@@ -7724,9 +7381,7 @@
           }
         ],
         "summary": "Re-point an orphaned customization at a live target",
-        "tags": [
-          "customization"
-        ]
+        "tags": ["customization"]
       }
     },
     "/api/v1/meta/{entity}/orphans": {
@@ -7782,9 +7437,7 @@
           }
         ],
         "summary": "Report orphaned customizations (targets a module upgrade removed)",
-        "tags": [
-          "customization"
-        ]
+        "tags": ["customization"]
       }
     },
     "/api/v1/meta/{entity}/property-overrides": {
@@ -7849,9 +7502,7 @@
           }
         ],
         "summary": "Override one property of a module-defined field",
-        "tags": [
-          "customization"
-        ]
+        "tags": ["customization"]
       }
     },
     "/api/v1/meta/{entity}/property-overrides/{field}/{prop}": {
@@ -7914,9 +7565,7 @@
           }
         ],
         "summary": "Remove a property override (the module default applies again)",
-        "tags": [
-          "customization"
-        ]
+        "tags": ["customization"]
       },
       "patch": {
         "description": "Re-check the new value against the module base (without the old row).",
@@ -7997,9 +7646,7 @@
           }
         ],
         "summary": "Change an existing property override",
-        "tags": [
-          "customization"
-        ]
+        "tags": ["customization"]
       }
     },
     "/api/v1/meta/{entity}/view-patches": {
@@ -8064,9 +7711,7 @@
           }
         ],
         "summary": "Save the tenant's patch for one view (one row per view)",
-        "tags": [
-          "customization"
-        ]
+        "tags": ["customization"]
       }
     },
     "/api/v1/meta/{entity}/view-patches/{view}": {
@@ -8120,9 +7765,7 @@
           }
         ],
         "summary": "Reset a view to default (delete the tenant's patches for it)",
-        "tags": [
-          "customization"
-        ]
+        "tags": ["customization"]
       },
       "patch": {
         "description": "Dry-run the new ops against the layout without the old patch, then replace it.",
@@ -8194,9 +7837,7 @@
           }
         ],
         "summary": "Replace the tenant's patch for one view",
-        "tags": [
-          "customization"
-        ]
+        "tags": ["customization"]
       }
     },
     "/api/v1/meta/{entity}/views/{view_type}": {
@@ -8257,9 +7898,7 @@
           }
         ],
         "summary": "Read Entity View",
-        "tags": [
-          "meta"
-        ]
+        "tags": ["meta"]
       }
     },
     "/api/v1/meta/{entity}/views/{view_type}/preferences": {
@@ -8317,9 +7956,7 @@
           }
         ],
         "summary": "Read the caller's view preferences (column order, filters, sort)",
-        "tags": [
-          "preferences"
-        ]
+        "tags": ["preferences"]
       },
       "put": {
         "description": "Validate against the compiled entity and upsert the caller's row only.",
@@ -8388,9 +8025,7 @@
           }
         ],
         "summary": "Replace the caller's view preferences",
-        "tags": [
-          "preferences"
-        ]
+        "tags": ["preferences"]
       }
     },
     "/api/v1/meta/{entity}/workflow": {
@@ -8435,9 +8070,7 @@
           }
         ],
         "summary": "Reset the workflow to the module default",
-        "tags": [
-          "customization"
-        ]
+        "tags": ["customization"]
       },
       "get": {
         "description": "Return the module workflow plus the tenant's override (if any).",
@@ -8487,9 +8120,7 @@
           }
         ],
         "summary": "Read the effective workflow for one entity",
-        "tags": [
-          "customization"
-        ]
+        "tags": ["customization"]
       },
       "put": {
         "description": "Validate (shape, ceiling, preview) then upsert the single workflow row.",
@@ -8552,9 +8183,7 @@
           }
         ],
         "summary": "Replace the tenant's workflow for one entity",
-        "tags": [
-          "customization"
-        ]
+        "tags": ["customization"]
       }
     },
     "/api/v1/modules": {
@@ -8583,9 +8212,7 @@
           }
         ],
         "summary": "List Modules",
-        "tags": [
-          "modules"
-        ]
+        "tags": ["modules"]
       }
     },
     "/api/v1/modules/{name}": {
@@ -8631,9 +8258,7 @@
           }
         ],
         "summary": "Module Detail",
-        "tags": [
-          "modules"
-        ]
+        "tags": ["modules"]
       }
     },
     "/api/v1/modules/{name}/disable": {
@@ -8689,9 +8314,7 @@
           }
         ],
         "summary": "Disable Module",
-        "tags": [
-          "modules"
-        ]
+        "tags": ["modules"]
       }
     },
     "/api/v1/modules/{name}/enable": {
@@ -8747,9 +8370,7 @@
           }
         ],
         "summary": "Enable Module",
-        "tags": [
-          "modules"
-        ]
+        "tags": ["modules"]
       }
     },
     "/api/v1/openapi.json": {
@@ -8775,9 +8396,7 @@
           }
         ],
         "summary": "Read Tenant Openapi",
-        "tags": [
-          "meta"
-        ]
+        "tags": ["meta"]
       }
     },
     "/api/v1/permissions/inspect": {
@@ -8868,9 +8487,7 @@
           }
         ],
         "summary": "Inspect Permission",
-        "tags": [
-          "permissions"
-        ]
+        "tags": ["permissions"]
       }
     },
     "/api/v1/platform/health": {
@@ -8895,9 +8512,7 @@
           }
         ],
         "summary": "Platform Health",
-        "tags": [
-          "platform"
-        ]
+        "tags": ["platform"]
       }
     },
     "/api/v1/platform/jobs/{job_id}": {
@@ -8943,9 +8558,7 @@
           }
         ],
         "summary": "Platform Get Job",
-        "tags": [
-          "platform"
-        ]
+        "tags": ["platform"]
       }
     },
     "/api/v1/platform/modules": {
@@ -8974,9 +8587,7 @@
           }
         ],
         "summary": "Platform List Modules",
-        "tags": [
-          "platform"
-        ]
+        "tags": ["platform"]
       }
     },
     "/api/v1/platform/modules/{name}/install": {
@@ -9040,9 +8651,7 @@
           }
         ],
         "summary": "Platform Install Module",
-        "tags": [
-          "platform"
-        ]
+        "tags": ["platform"]
       }
     },
     "/api/v1/platform/modules/{name}/uninstall": {
@@ -9123,9 +8732,7 @@
           }
         ],
         "summary": "Platform Uninstall Module",
-        "tags": [
-          "platform"
-        ]
+        "tags": ["platform"]
       }
     },
     "/api/v1/platform/modules/{name}/upgrade": {
@@ -9189,9 +8796,7 @@
           }
         ],
         "summary": "Platform Upgrade Module",
-        "tags": [
-          "platform"
-        ]
+        "tags": ["platform"]
       }
     },
     "/api/v1/platform/tenants": {
@@ -9220,9 +8825,7 @@
           }
         ],
         "summary": "Platform List Tenants",
-        "tags": [
-          "platform"
-        ]
+        "tags": ["platform"]
       },
       "post": {
         "description": "Create a tenant with a Tenant Admin login (the API form of ``erp tenant create``).\n\nEnables the requested modules through the activation planner, creates\nthe admin as a Supabase Auth user through the Auth Admin API, and\nreturns the generated password **once** — it is never stored or logged.\nRe-running with the same slug fails with 409. The kernel needs no\nenablement and is never listed.",
@@ -9265,9 +8868,7 @@
           }
         ],
         "summary": "Platform Create Tenant",
-        "tags": [
-          "platform"
-        ]
+        "tags": ["platform"]
       }
     },
     "/api/v1/platform/tenants/{slug}": {
@@ -9313,9 +8914,7 @@
           }
         ],
         "summary": "Platform Get Tenant",
-        "tags": [
-          "platform"
-        ]
+        "tags": ["platform"]
       }
     },
     "/api/v1/platform/tenants/{slug}/modules/{module}/disable": {
@@ -9380,9 +8979,7 @@
           }
         ],
         "summary": "Platform Disable Tenant Module",
-        "tags": [
-          "platform"
-        ]
+        "tags": ["platform"]
       }
     },
     "/api/v1/platform/tenants/{slug}/modules/{module}/enable": {
@@ -9447,9 +9044,7 @@
           }
         ],
         "summary": "Platform Enable Tenant Module",
-        "tags": [
-          "platform"
-        ]
+        "tags": ["platform"]
       }
     },
     "/api/v1/profile": {
@@ -9477,9 +9072,7 @@
           }
         ],
         "summary": "Show my profile",
-        "tags": [
-          "users"
-        ]
+        "tags": ["users"]
       },
       "patch": {
         "description": "Self-service: display name, language, time zone and default company. Password and email changes go through Supabase's own confirmation flows in the client.",
@@ -9531,9 +9124,7 @@
           }
         ],
         "summary": "Edit my profile",
-        "tags": [
-          "users"
-        ]
+        "tags": ["users"]
       }
     },
     "/api/v1/profile/sign-out-everywhere": {
@@ -9554,9 +9145,7 @@
           }
         ],
         "summary": "Sign out everywhere",
-        "tags": [
-          "users"
-        ]
+        "tags": ["users"]
       }
     },
     "/api/v1/resource/{entity}": {
@@ -9680,9 +9269,7 @@
           }
         ],
         "summary": "List Resources",
-        "tags": [
-          "resource"
-        ]
+        "tags": ["resource"]
       },
       "post": {
         "description": "Create a document through the §11 lifecycle (201 with the document).\n\nAccepts ``Idempotency-Key`` (issue #104): a replay with the same key\nand body returns the original response with ``Idempotent-Replay``.",
@@ -9739,9 +9326,7 @@
           }
         ],
         "summary": "Create Resource",
-        "tags": [
-          "resource"
-        ]
+        "tags": ["resource"]
       }
     },
     "/api/v1/resource/{entity}/aggregate": {
@@ -9868,9 +9453,7 @@
           }
         ],
         "summary": "Aggregate Resources",
-        "tags": [
-          "resource"
-        ]
+        "tags": ["resource"]
       }
     },
     "/api/v1/resource/{entity}/attachments/uploads": {
@@ -9920,9 +9503,7 @@
           }
         ],
         "summary": "Request Parentless Attachment Upload",
-        "tags": [
-          "resource"
-        ]
+        "tags": ["resource"]
       }
     },
     "/api/v1/resource/{entity}/attachments/{attachment_id}": {
@@ -9978,9 +9559,7 @@
           }
         ],
         "summary": "Remove Document Attachment",
-        "tags": [
-          "resource"
-        ]
+        "tags": ["resource"]
       },
       "get": {
         "description": "One attachment with a fresh download URL (needs read; §20).",
@@ -10034,9 +9613,7 @@
           }
         ],
         "summary": "Read Document Attachment",
-        "tags": [
-          "resource"
-        ]
+        "tags": ["resource"]
       }
     },
     "/api/v1/resource/{entity}/attachments/{attachment_id}/finalize": {
@@ -10095,9 +9672,7 @@
           }
         ],
         "summary": "Finalize Document Attachment Upload",
-        "tags": [
-          "resource"
-        ]
+        "tags": ["resource"]
       }
     },
     "/api/v1/resource/{entity}/bulk": {
@@ -10169,9 +9744,7 @@
           }
         ],
         "summary": "Bulk Resources",
-        "tags": [
-          "resource"
-        ]
+        "tags": ["resource"]
       }
     },
     "/api/v1/resource/{entity}/search": {
@@ -10257,9 +9830,7 @@
           }
         ],
         "summary": "Search Resources",
-        "tags": [
-          "resource"
-        ]
+        "tags": ["resource"]
       }
     },
     "/api/v1/resource/{entity}/{document_id}": {
@@ -10321,9 +9892,7 @@
           }
         ],
         "summary": "Delete Resource",
-        "tags": [
-          "resource"
-        ]
+        "tags": ["resource"]
       },
       "get": {
         "description": "Read one document by id (404 when missing, deleted or foreign).\n\n``?fields=a,b`` projects the document like the list endpoint (issue\n#104); the response carries ``ETag: \"<version>\"`` and answers ``304``\non ``If-None-Match``.",
@@ -10396,9 +9965,7 @@
           }
         ],
         "summary": "Get Resource",
-        "tags": [
-          "resource"
-        ]
+        "tags": ["resource"]
       },
       "patch": {
         "description": "Patch a document; the body must carry the current ``version`` (§11).\n\n``If-Match\"`` is accepted as an alias for the body ``version`` (issue\n#104): a lone ``If-Match: \"3\"`` guards the write, and when both are\npresent they must agree. The response carries the new ``ETag``.",
@@ -10474,9 +10041,7 @@
           }
         ],
         "summary": "Patch Resource",
-        "tags": [
-          "resource"
-        ]
+        "tags": ["resource"]
       }
     },
     "/api/v1/resource/{entity}/{document_id}/actions/{action}": {
@@ -10556,9 +10121,7 @@
           }
         ],
         "summary": "Run Lifecycle Action",
-        "tags": [
-          "resource"
-        ]
+        "tags": ["resource"]
       }
     },
     "/api/v1/resource/{entity}/{document_id}/ancestors": {
@@ -10617,9 +10180,7 @@
           }
         ],
         "summary": "List Resource Ancestors",
-        "tags": [
-          "resource"
-        ]
+        "tags": ["resource"]
       }
     },
     "/api/v1/resource/{entity}/{document_id}/attachments": {
@@ -10704,9 +10265,7 @@
           }
         ],
         "summary": "List Document Attachments",
-        "tags": [
-          "resource"
-        ]
+        "tags": ["resource"]
       }
     },
     "/api/v1/resource/{entity}/{document_id}/attachments/uploads": {
@@ -10765,9 +10324,7 @@
           }
         ],
         "summary": "Request Document Attachment Upload",
-        "tags": [
-          "resource"
-        ]
+        "tags": ["resource"]
       }
     },
     "/api/v1/resource/{entity}/{document_id}/children": {
@@ -10884,9 +10441,7 @@
           }
         ],
         "summary": "List Resource Children",
-        "tags": [
-          "resource"
-        ]
+        "tags": ["resource"]
       }
     },
     "/api/v1/resource/{entity}/{document_id}/comments": {
@@ -10971,9 +10526,7 @@
           }
         ],
         "summary": "List Resource Comments",
-        "tags": [
-          "resource"
-        ]
+        "tags": ["resource"]
       },
       "post": {
         "description": "Comment on a document; the author comes from the token (§20).\n\nAccepts ``Idempotency-Key`` (issue #104).",
@@ -11039,9 +10592,7 @@
           }
         ],
         "summary": "Create Resource Comment",
-        "tags": [
-          "resource"
-        ]
+        "tags": ["resource"]
       }
     },
     "/api/v1/resource/{entity}/{document_id}/comments/{comment_id}": {
@@ -11106,9 +10657,7 @@
           }
         ],
         "summary": "Delete Resource Comment",
-        "tags": [
-          "resource"
-        ]
+        "tags": ["resource"]
       },
       "patch": {
         "description": "Edit a comment; only the author may edit (§20).",
@@ -11174,9 +10723,7 @@
           }
         ],
         "summary": "Patch Resource Comment",
-        "tags": [
-          "resource"
-        ]
+        "tags": ["resource"]
       }
     },
     "/api/v1/resource/{entity}/{document_id}/mentionable": {
@@ -11261,9 +10808,7 @@
           }
         ],
         "summary": "List Resource Mentionable",
-        "tags": [
-          "resource"
-        ]
+        "tags": ["resource"]
       }
     },
     "/api/v1/resource/{entity}/{document_id}/timeline": {
@@ -11348,9 +10893,7 @@
           }
         ],
         "summary": "Get Timeline",
-        "tags": [
-          "resource"
-        ]
+        "tags": ["resource"]
       }
     },
     "/api/v1/session/switch-tenant": {
@@ -11387,9 +10930,7 @@
           }
         ],
         "summary": "Switch the active tenant",
-        "tags": [
-          "session"
-        ]
+        "tags": ["session"]
       }
     },
     "/api/v1/session/tenants": {
@@ -11421,9 +10962,7 @@
           }
         ],
         "summary": "List the caller's tenant memberships",
-        "tags": [
-          "session"
-        ]
+        "tags": ["session"]
       }
     },
     "/api/v1/settings/{entity}": {
@@ -11473,9 +11012,7 @@
           }
         ],
         "summary": "Read Settings",
-        "tags": [
-          "settings"
-        ]
+        "tags": ["settings"]
       },
       "patch": {
         "description": "Patch the tenant's singleton document; the body must carry the current ``version``.",
@@ -11526,9 +11063,7 @@
           }
         ],
         "summary": "Patch Settings",
-        "tags": [
-          "settings"
-        ]
+        "tags": ["settings"]
       }
     },
     "/api/v1/shares": {
@@ -11591,9 +11126,7 @@
           }
         ],
         "summary": "List Shares",
-        "tags": [
-          "shares"
-        ]
+        "tags": ["shares"]
       },
       "post": {
         "description": "Share one document with a user (or everyone), outside their roles.",
@@ -11645,9 +11178,7 @@
           }
         ],
         "summary": "Create Share",
-        "tags": [
-          "shares"
-        ]
+        "tags": ["shares"]
       }
     },
     "/api/v1/shares/{share_id}": {
@@ -11701,9 +11232,32 @@
           }
         ],
         "summary": "Delete Share",
-        "tags": [
-          "shares"
-        ]
+        "tags": ["shares"]
+      }
+    },
+    "/api/v1/tax/providers": {
+      "get": {
+        "description": "List registered providers and whether this tenant may use them.",
+        "operationId": "list_tax_providers_api_v1_tax_providers_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaxProvidersResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Tax Providers",
+        "tags": ["tax"]
       }
     },
     "/api/v1/tenants/current": {
@@ -11731,9 +11285,7 @@
           }
         ],
         "summary": "Show the tenant's language settings",
-        "tags": [
-          "tenants"
-        ]
+        "tags": ["tenants"]
       },
       "patch": {
         "description": "Tenant admin only: change the default language and/or restrict the allowed languages. The default must itself be allowed.",
@@ -11785,9 +11337,7 @@
           }
         ],
         "summary": "Update the tenant's language settings",
-        "tags": [
-          "tenants"
-        ]
+        "tags": ["tenants"]
       }
     },
     "/api/v1/users": {
@@ -11889,9 +11439,7 @@
           }
         ],
         "summary": "List the tenant's members",
-        "tags": [
-          "users"
-        ]
+        "tags": ["users"]
       }
     },
     "/api/v1/users/assignables": {
@@ -11919,9 +11467,7 @@
           }
         ],
         "summary": "List assignable roles and profiles",
-        "tags": [
-          "users"
-        ]
+        "tags": ["users"]
       }
     },
     "/api/v1/users/invite": {
@@ -11978,9 +11524,7 @@
           }
         ],
         "summary": "Invite a colleague by email",
-        "tags": [
-          "users"
-        ]
+        "tags": ["users"]
       }
     },
     "/api/v1/users/{user_id}": {
@@ -12029,9 +11573,7 @@
           }
         ],
         "summary": "Remove a membership",
-        "tags": [
-          "users"
-        ]
+        "tags": ["users"]
       },
       "get": {
         "description": "Tenant Admins only. Detail for one membership in the caller's tenant.",
@@ -12082,9 +11624,7 @@
           }
         ],
         "summary": "Show one member",
-        "tags": [
-          "users"
-        ]
+        "tags": ["users"]
       },
       "patch": {
         "description": "Tenant Admins only. Display name, user type, direct roles and profile assignments. Demoting the last administrator fails with 400.",
@@ -12148,9 +11688,7 @@
           }
         ],
         "summary": "Edit a member",
-        "tags": [
-          "users"
-        ]
+        "tags": ["users"]
       }
     },
     "/api/v1/users/{user_id}/deactivate": {
@@ -12206,9 +11744,7 @@
           }
         ],
         "summary": "Deactivate a member",
-        "tags": [
-          "users"
-        ]
+        "tags": ["users"]
       }
     },
     "/api/v1/users/{user_id}/force-password-reset": {
@@ -12254,9 +11790,7 @@
           }
         ],
         "summary": "Force a password reset",
-        "tags": [
-          "users"
-        ]
+        "tags": ["users"]
       }
     },
     "/api/v1/users/{user_id}/reactivate": {
@@ -12309,9 +11843,7 @@
           }
         ],
         "summary": "Reactivate a member",
-        "tags": [
-          "users"
-        ]
+        "tags": ["users"]
       }
     },
     "/api/v1/users/{user_id}/sessions": {
@@ -12364,9 +11896,7 @@
           }
         ],
         "summary": "List a member's sessions",
-        "tags": [
-          "users"
-        ]
+        "tags": ["users"]
       }
     },
     "/api/v1/users/{user_id}/sign-out": {
@@ -12419,9 +11949,7 @@
           }
         ],
         "summary": "Sign a member out everywhere",
-        "tags": [
-          "users"
-        ]
+        "tags": ["users"]
       }
     },
     "/health": {

@@ -29,7 +29,7 @@ except ImportError:  # pragma: no cover - provider modules not installed
     )
 
 from erp_invoicing.documents import INVOICE_KINDS, SALES_INVOICE
-from erp_invoicing.money import BASE_PLACES, round_money
+from erp_invoicing.money import BASE_PLACES, compute_totals, round_money
 from erp_invoicing.posting import PostingLeg, TaxPostingLine, _build_legs
 
 KIND = INVOICE_KINDS[SALES_INVOICE]
@@ -100,3 +100,39 @@ def test_voucher_legs_pass_the_accounting_validator(
             voucher="GL voucher",
         )
     assert sum(leg.debit for leg in legs) == sum(leg.credit for leg in legs)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("places", [0, 2, 3])
+@pytest.mark.parametrize("rule", ROUNDING_RULES)
+@pytest.mark.parametrize("rate", ["7.5", "12.5", "7.545"])
+async def test_fractional_rates_match_the_legacy_totals_exactly(
+    places: int, rule: str, rate: str
+) -> None:
+    """The dormant engine and the old helper agree on fractional percentages."""
+    from datetime import date
+    from uuid import UUID
+
+    from erp_core.tax import SimpleTaxProvider, TaxContext, TaxLineInput, calculate
+
+    lines = [
+        {"qty": "1", "rate": "1000", "tax_rate": rate},
+        {"qty": "3", "rate": "333.33", "tax_rate": rate},
+    ]
+    legacy = compute_totals(lines, places=places, rounding=rule)
+    context = TaxContext(
+        tenant_id=UUID(int=0),
+        transaction_kind="sale",
+        document_date=date(2026, 1, 1),
+        currency="EUR",
+        places=places,
+        rounding=rule,
+    )
+    engine = await calculate(
+        context,
+        [TaxLineInput(net_amount=amount, tax_rate=Decimal(rate)) for amount in legacy.line_amounts],
+        provider=SimpleTaxProvider(),
+    )
+    assert str(engine.tax_total) == str(legacy.tax_total)
+    assert str(engine.lines[0].rate) == rate
+    assert str(engine.tax_total) == str(legacy.tax_total)

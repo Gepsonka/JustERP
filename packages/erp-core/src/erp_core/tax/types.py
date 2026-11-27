@@ -73,8 +73,16 @@ class TaxContext:
     connection: Any = field(default=None, repr=False, compare=False)
 
     def quantize(self, value: Decimal) -> Decimal:
-        """Round ``value`` to the currency's places with its own rule."""
-        mode = ROUNDINGS.get(self.rounding, ROUND_HALF_UP)
+        """Round ``value`` to the currency's places with its own rule.
+
+        An unknown rounding name is a wiring error, never a silent
+        fallback: money must never be rounded by a rule the caller did not
+        ask for.
+        """
+        try:
+            mode = ROUNDINGS[self.rounding]
+        except KeyError as exc:
+            raise ValueError(f"Unknown rounding rule {self.rounding!r}") from exc
         return value.quantize(Decimal(1).scaleb(-self.places), rounding=mode)
 
 
@@ -173,3 +181,17 @@ class TaxAccountProvider(Protocol):
     async def resolve_accounts(self, connection: Any, *, tenant_id: UUID) -> TaxAccounts:
         """Return the pack's configured output/input VAT accounts."""
         ...
+
+
+def text_or_none(value: object) -> str | None:
+    """Trimmed text, or ``None`` for a blank/absent value."""
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
+
+
+def format_rate(rate: Decimal) -> str:
+    """Stable human/code suffix for a percentage (``10.00`` -> ``10``)."""
+    normalized = rate.normalize()
+    return "0" if normalized == 0 else format(normalized, "f")

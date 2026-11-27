@@ -245,3 +245,85 @@ async def test_register_payment_route_creates_and_submits_for_the_invoice(
     assert Decimal(body["payment"]["unallocated_amount"]) == Decimal(0)
     assert Decimal(body["invoice"]["outstanding_amount"]) == Decimal("40")
     assert body["invoice"]["status"] == "Partially Paid"
+
+
+async def test_hu_tax_invoice_payment_reconciles_the_vat_account(
+    payments_tenants: dict[str, Any],
+) -> None:
+    from decimal import Decimal
+
+    from erp_tax_hu import module as tax_hu_module
+
+    tenants = payments_tenants
+    accounts = tenants["accounts"]
+    apps = _apps(tenants)
+    admin = await connect_admin()
+    try:
+        await admin.execute(
+            "INSERT INTO meta.tenant_module (tenant_id, module, state)"
+            " VALUES ($1, 'tax_hu', 'enabled') ON CONFLICT DO NOTHING",
+            tenants["tenant_id"],
+        )
+        await tax_hu_module.on_install(
+            type("Ctx", (), {"tenant_id": tenants["tenant_id"], "connection": admin})()  # type: ignore[arg-type]
+        )
+        await admin.execute(
+            "INSERT INTO core.tax_settings (tenant_id, name, provider)"
+            " VALUES ($1, 'TAXSET-PAY', 'hu')"
+            " ON CONFLICT (tenant_id) DO UPDATE SET provider = 'hu'",
+            tenants["tenant_id"],
+        )
+        invoice = await submitted_invoice(apps["admin"], SALES, amount="100")
+        assert invoice["tax_total"] == "27.00"
+        assert invoice["grand_total"] == "127.00"
+        assert invoice["outstanding_amount"] == "127.00"
+        tax_rows = await admin.fetch(
+            "SELECT tax_amount FROM invoicing.sales_invoice_tax"
+            " WHERE tenant_id = $1 AND parent_id = $2",
+            tenants["tenant_id"],
+            invoice["id"],
+        )
+        assert sum((Decimal(str(row["tax_amount"])) for row in tax_rows), Decimal(0)) == Decimal(
+            "27.00"
+        )
+
+        payment = await create_payment(
+            apps["clerk"],
+            payment_account=accounts["6700"],
+            amount="127",
+            allocations=[allocation(invoice, invoice_type="Sales Invoice", amount="127")],
+        )
+        submitted = await submit_doc(apps["clerk"], PAYMENT, payment)
+        assert submitted.status_code == 200, submitted.text
+        paid = (
+            await api_request(apps["admin"], "GET", f"/api/v1/resource/{SALES}/{invoice['id']}")
+        ).json()
+        assert paid["outstanding_amount"] == "0.00"
+        assert paid["status"] == "Paid"
+
+        vat_credit = await admin.fetchval(
+            "SELECT coalesce(sum(credit), 0) FROM accounting.gl_entry"
+            " WHERE tenant_id = $1 AND source_entity = $2 AND source_id = $3"
+            " AND account = $4 AND is_reversal = false",
+            tenants["tenant_id"],
+            SALES,
+            invoice["id"],
+            accounts["6200"],
+        )
+        assert Decimal(str(vat_credit)) == Decimal("27.00")
+    finally:
+        try:
+            for table in ("tax_rate", "tax_category", "tax_settings"):
+                await admin.execute(
+                    f"DELETE FROM tax_hu.{table} WHERE tenant_id = $1",
+                    tenants["tenant_id"],
+                )
+            await admin.execute(
+                "DELETE FROM core.tax_settings WHERE tenant_id = $1", tenants["tenant_id"]
+            )
+            await admin.execute(
+                "DELETE FROM meta.tenant_module WHERE tenant_id = $1 AND module = 'tax_hu'",
+                tenants["tenant_id"],
+            )
+        finally:
+            await admin.close()

@@ -22,7 +22,8 @@ protocol=TaxProvider)`` and ``ctx.features.provide("tax.provider.hu")``.
 
 from __future__ import annotations
 
-from erp_core.tax.contract import assert_provider_contract
+from erp_core.tax.breakdown import build_breakdown, total_key
+from erp_core.tax.contract import TaxContractError, assert_provider_contract
 from erp_core.tax.engine import (
     PROVIDER_FEATURE_PREFIX,
     PROVIDER_SERVICE_PREFIX,
@@ -36,7 +37,11 @@ from erp_core.tax.engine import (
     resolve_accounts,
     resolve_provider,
 )
-from erp_core.tax.simple import SIMPLE_PROVIDER_CODE, SimpleTaxProvider
+from erp_core.tax.simple import (
+    SIMPLE_PROVIDER_CODE,
+    SimpleTaxProvider,
+    simple_tax_amount,
+)
 from erp_core.tax.types import (
     AccountRole,
     TaxAccountProvider,
@@ -48,6 +53,8 @@ from erp_core.tax.types import (
     TaxProvider,
     TaxTotal,
     TransactionKind,
+    format_rate,
+    text_or_none,
 )
 
 __all__ = [
@@ -62,17 +69,23 @@ __all__ = [
     "TaxBreakdown",
     "TaxCalculationError",
     "TaxContext",
+    "TaxContractError",
     "TaxLineInput",
     "TaxLineResult",
     "TaxProvider",
     "TaxTotal",
     "TransactionKind",
     "assert_provider_contract",
+    "build_breakdown",
     "calculate",
     "calculate_for_tenant",
     "configured_provider_code",
+    "format_rate",
     "provider_feature",
     "provider_service_name",
     "resolve_accounts",
     "resolve_provider",
+    "simple_tax_amount",
+    "text_or_none",
+    "total_key",
 ]

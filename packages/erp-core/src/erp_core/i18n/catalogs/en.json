@@ -913,5 +913,7 @@
   "theme.scope_dirty_confirm": "Discard and switch",
   "theme.scope_company_cap": "Showing the first 100 companies",
   "theme.server_title": "Server validation",
-  "theme.elevation_title": "Shadows"
+  "theme.elevation_title": "Shadows",
+  "tax.provider.simple": "Simple percentage (built in)",
+  "tax.provider.load_failed": "Could not load the provider list; the current code stays selectable."
 }

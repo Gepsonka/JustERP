@@ -14,6 +14,7 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
 
+import asyncpg
 import pytest
 from erp_core import errors
 from erp_core.services import ServiceRegistry
@@ -103,6 +104,8 @@ class _Connection:
 
     async def fetchrow(self, query: str, *args: Any) -> Any:
         del query, args
+        if not self.table:
+            raise asyncpg.UndefinedTableError("core.tax_settings does not exist")
         if self.provider is None:
             return None
         return {"provider": self.provider}
@@ -121,8 +124,8 @@ async def test_simple_provider_matches_the_previous_percentage_math() -> None:
     assert [
         (str(total.rate), str(total.taxable_base), str(total.tax_amount)) for total in result.totals
     ] == [
-        ("0.00", "49.50", "0.00"),
-        ("10.00", "200.00", "20.00"),
+        ("0", "49.50", "0.00"),
+        ("10", "200.00", "20.00"),
     ]
 
 
@@ -160,6 +163,14 @@ async def test_rounding_rules_are_honoured(rounding: str, expected: str) -> None
 
 
 @pytest.mark.asyncio
+async def test_default_zero_rate_and_unknown_rounding() -> None:
+    zero = await calculate(context(), [line("100.00")], provider=SimpleTaxProvider())
+    assert str(zero.tax_total) == "0.00"
+    assert str(zero.lines[0].rate) == "0"
+    with pytest.raises(ValueError, match="Unknown rounding rule"):
+        context(rounding="nonsense").quantize(Decimal("1.005"))
+
+
 async def test_zero_and_negative_amounts_are_deterministic() -> None:
     result = await calculate(
         context(),
@@ -190,8 +201,8 @@ async def test_purchase_role_and_grouping_by_rate_and_category() -> None:
     assert {item.account_role for item in result.lines} == {"input"}
     assert len(result.totals) == 2
     assert [(str(t.rate), str(t.taxable_base), str(t.tax_amount)) for t in result.totals] == [
-        ("27.00", "150.00", "40.50"),
-        ("5.00", "10.00", "0.50"),
+        ("27", "150.00", "40.50"),
+        ("5", "10.00", "0.50"),
     ]
 
 
