@@ -598,10 +598,8 @@ async def register_modules(
     # every boot, even with no modules at all. Same-module re-provides
     # merge, so a second call (tests, reloads) never fails.
     from erp_core.kernel.features import register_kernel_features
-    from erp_core.kernel.hooks import register_kernel_hooks
 
     register_kernel_features(features)
-    register_kernel_hooks(hooks)
     for name in order:
         service_registry.register_module(name, resolved.dependencies[name])
     # Manifest-declared features first, so ``Module.register`` merges its

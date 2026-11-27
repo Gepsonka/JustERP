@@ -103,7 +103,9 @@ uses:
 The tenant selects the code (`hu`) in the kernel `core.TaxSettings`
 singleton. The settings form gets its choices from the kernel provider
 catalog (`GET /api/v1/tax/providers`), so a second pack needs no frontend
-change. The kernel validates the selected code at save time. The engine
+change. The kernel validates the selected code at save time through its
+own document-validation path, not the module hook registry: a minimal
+build still registers zero module-style hooks. The engine
 resolves `tax.provider.hu`, checks that the feature is available for the
 tenant, and only then calls the provider. Without a selection it uses the
 built-in `simple` provider, which reproduces the pre-engine percentage
