@@ -480,6 +480,17 @@ async def test_disabled_pack_is_refused_even_when_installed(
 
     invalidate_feature_cache(str(tenant["tenant_id"]))
     clear_module_enabled_cache()
+    current = (await api_request(app, "GET", f"/api/v1/settings/{TAX_SETTINGS}")).json()
+    save = await api_request(
+        app,
+        "PATCH",
+        f"/api/v1/settings/{TAX_SETTINGS}",
+        json={"version": current["version"], "provider": "hu"},
+    )
+    assert save.status_code == 400, save.text
+    assert any(error["field"] == "provider" for error in save.json()["errors"])
+    assert "enable the country pack" in save.text
+
     response = await _hu_response(
         app,
         SALES,
@@ -922,3 +933,142 @@ async def test_negative_line_amounts_are_refused_by_the_write_path(
     )
     assert response.status_code == 400, response.text
     assert response.json()["errors"], response.text
+
+
+async def _assert_foreign_tax_allocation(
+    app: Any,
+    admin: Any,
+    tenant: dict[str, Any],
+    entity: str,
+    invoice: dict[str, Any],
+    *,
+    expected_legs: list[str],
+    tax_account: str,
+    side: str,
+) -> None:
+    from erp_invoicing.posting import _cents
+
+    assert invoice["tax_total"] == "0.03"
+    submit = await submit_doc(app, entity, invoice)
+    assert submit.status_code == 200, submit.text
+    entries = await fetch_gl(admin, tenant["tenant_id"], entity, invoice["id"])
+    legs = [
+        Decimal(str(entry[f"{side}"]))
+        for entry in entries
+        if entry["account"] == tenant["accounts"][tax_account]
+    ]
+    assert sorted(str(value) for value in legs) == sorted(expected_legs)
+    tax_total = _cents(Decimal("0.03"), rate=Decimal("1.5"))
+    assert sum(legs, Decimal(0)) == Decimal(tax_total) / 100
+    debit = sum((Decimal(str(entry["debit"])) for entry in entries), Decimal(0))
+    credit = sum((Decimal(str(entry["credit"])) for entry in entries), Decimal(0))
+    assert debit == credit
+
+
+async def test_foreign_tax_legs_are_allocated_not_rounded_per_row(
+    hu_tenant: dict[str, Any],
+) -> None:
+    """Three 0.01 EUR taxes at 1.5: per-row rounding gives 0.06, total 0.05."""
+    tenant = hu_tenant
+    app = app_for(tenant["users"]["admin"], ("Tenant Admin",))
+    await _use_hungary(app)
+    lines = [
+        {"item": "Standard", "qty": "1", "rate": "0.04", "tax_category": "standard"},
+        {"item": "Reduced 18", "qty": "1", "rate": "0.06", "tax_category": "reduced18"},
+        {"item": "Reduced 5", "qty": "1", "rate": "0.20", "tax_category": "reduced5"},
+    ]
+    admin = await connect_admin()
+    try:
+        sale = await _hu_invoice(
+            app,
+            SALES,
+            currency_code="EUR",
+            exchange_rate="1.5",
+            lines=lines,
+        )
+        assert [row["tax_amount"] for row in sale["tax_breakdown"]] == ["0.01", "0.01", "0.01"]
+        await _assert_foreign_tax_allocation(
+            app,
+            admin,
+            tenant,
+            SALES,
+            sale,
+            expected_legs=["0.01", "0.02", "0.02"],
+            tax_account="6200",
+            side="credit",
+        )
+
+        purchase = await _hu_invoice(
+            app,
+            PURCHASE,
+            currency_code="EUR",
+            exchange_rate="1.5",
+            lines=lines,
+        )
+        await _assert_foreign_tax_allocation(
+            app,
+            admin,
+            tenant,
+            PURCHASE,
+            purchase,
+            expected_legs=["0.01", "0.02", "0.02"],
+            tax_account="6500",
+            side="debit",
+        )
+
+        reverse = await _hu_invoice(
+            app,
+            PURCHASE,
+            currency_code="EUR",
+            exchange_rate="1.5",
+            lines=[
+                {
+                    "item": "Reverse 27",
+                    "qty": "1",
+                    "rate": "0.04",
+                    "tax_category": "reverse_charge",
+                },
+                {
+                    "item": "Reverse 18",
+                    "qty": "1",
+                    "rate": "0.06",
+                    "tax_category": "reverse_charge",
+                    "tax_rate": "18",
+                },
+                {
+                    "item": "Reverse 5",
+                    "qty": "1",
+                    "rate": "0.20",
+                    "tax_category": "reverse_charge",
+                    "tax_rate": "5",
+                },
+            ],
+        )
+        assert reverse["tax_total"] == "0.00"
+        assert [row["tax_amount"] for row in reverse["tax_breakdown"]] == [
+            "0.01",
+            "0.01",
+            "0.01",
+        ]
+        submit = await submit_doc(app, PURCHASE, reverse)
+        assert submit.status_code == 200, submit.text
+        entries = await fetch_gl(admin, tenant["tenant_id"], PURCHASE, reverse["id"])
+        input_legs = [
+            Decimal(str(entry["debit"]))
+            for entry in entries
+            if entry["account"] == tenant["accounts"]["6500"]
+        ]
+        output_legs = [
+            Decimal(str(entry["credit"]))
+            for entry in entries
+            if entry["account"] == tenant["accounts"]["6200"]
+        ]
+        assert sorted(str(value) for value in input_legs) == ["0.01", "0.02", "0.02"]
+        assert sorted(str(value) for value in output_legs) == ["0.01", "0.02", "0.02"]
+        assert sum(input_legs, Decimal(0)) == Decimal("0.05")
+        assert sum(output_legs, Decimal(0)) == Decimal("0.05")
+        debit = sum((Decimal(str(entry["debit"])) for entry in entries), Decimal(0))
+        credit = sum((Decimal(str(entry["credit"])) for entry in entries), Decimal(0))
+        assert debit == credit
+    finally:
+        await admin.close()

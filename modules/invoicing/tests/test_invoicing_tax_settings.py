@@ -215,3 +215,96 @@ async def test_tax_pack_hooks_reject_overlap_backwards_ranges_and_seed_edits(
     blank_default = await _patch_settings(app, HU_SETTINGS, default_category=" ")
     assert blank_default.status_code == 400, blank_default.text
     assert any(error["field"] == "default_category" for error in blank_default.json()["errors"])
+
+
+async def test_generic_resource_routes_validate_tax_settings_on_create_and_patch(
+    invoicing_tenants: dict[str, Any],
+) -> None:
+    tenant = invoicing_tenants
+    app = app_for(tenant["users"]["admin"], ("Tenant Admin",))
+    created = await api_request(
+        app,
+        "POST",
+        "/api/v1/resource/core.TaxSettings",
+        json={"provider": "not-a-pack"},
+    )
+    # The generic route deliberately redirects singleton entities to the
+    # settings API; the create_document call site is proved separately below.
+    assert created.status_code == 400, created.text
+    assert "use /api/v1/settings/core.TaxSettings" in created.text
+
+    settings = await api_request(app, "GET", "/api/v1/settings/core.TaxSettings")
+    assert settings.status_code == 200, settings.text
+    patched = await api_request(
+        app,
+        "PATCH",
+        f"/api/v1/resource/core.TaxSettings/{settings.json()['id']}",
+        json={"version": settings.json()["version"], "provider": "also-not-a-pack"},
+    )
+    assert patched.status_code == 400, patched.text
+    assert any(error["field"] == "provider" for error in patched.json()["errors"])
+
+    disabled = await api_request(
+        app,
+        "PATCH",
+        f"/api/v1/resource/core.TaxSettings/{settings.json()['id']}",
+        json={"version": settings.json()["version"], "provider": "hu"},
+    )
+    assert disabled.status_code == 400, disabled.text
+    assert "enable the country pack" in disabled.text
+    db = await connect_admin()
+    try:
+        await db.execute("DELETE FROM core.tax_settings WHERE tenant_id = $1", tenant["tenant_id"])
+    finally:
+        await db.close()
+
+
+async def test_create_document_call_site_validates_tax_settings(
+    invoicing_tenants: dict[str, Any],
+) -> None:
+    """The direct create path (used by settings seeding) runs kernel validation."""
+    from erp_api.registries import build_engine_registries
+    from erp_api.resource.compiled import EngineHandle
+    from erp_api.resource.write import create_document
+    from erp_core import errors
+    from erp_core.db import EngineTransaction
+    from erp_core.permissions import PermissionBundle, PermissionRow
+
+    class AllowAll:
+        async def for_entity(self, connection: Any, *, tenant_id: Any, entity_key: str) -> Any:
+            del connection, tenant_id
+            return PermissionBundle(
+                entity_key=entity_key,
+                permissions=(
+                    PermissionRow(
+                        entity_key=entity_key,
+                        role="Tenant Admin",
+                        permlevel=0,
+                        rights=frozenset({"read", "write", "create"}),
+                    ),
+                ),
+            )
+
+        async def for_user_permissions(
+            self, connection: Any, *, tenant_id: Any, user_id: Any
+        ) -> Any:
+            del connection, tenant_id, user_id
+            return ()
+
+    tenant = invoicing_tenants
+    admin = await connect_admin()
+    try:
+        registries = await build_engine_registries()
+        engine = EngineHandle(
+            tx=EngineTransaction(admin, tenant_id=tenant["tenant_id"]),
+            registries=registries,
+            tenant_id=tenant["tenant_id"],
+            user_id=tenant["users"]["admin"]["user_id"],
+            roles=("Tenant Admin",),
+            permissions=AllowAll(),  # type: ignore[arg-type]
+        )
+        with pytest.raises(errors.ValidationError) as caught:
+            await create_document(engine, "core.TaxSettings", {"provider": "not-a-pack"})
+        assert caught.value.field_errors[0]["field"] == "provider"
+    finally:
+        await admin.close()

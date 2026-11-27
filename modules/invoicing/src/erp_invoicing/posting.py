@@ -232,10 +232,13 @@ def _build_legs(
                 credit=base if receivable else Decimal(0),
             )
         )
-    for line in tax_lines:
-        if not line.self_assessed or line.amount <= 0:
-            continue
-        cents = _cents(line.amount, rate=rate)
+    self_assessed = [line for line in tax_lines if line.self_assessed and line.amount > 0]
+    self_cents = _cents(sum((line.amount for line in self_assessed), Decimal(0)), rate=rate)
+    for line, cents in zip(
+        self_assessed,
+        allocate_cents([line.amount for line in self_assessed], self_cents),
+        strict=True,
+    ):
         if cents <= 0:
             continue
         if line.counter_account is None:

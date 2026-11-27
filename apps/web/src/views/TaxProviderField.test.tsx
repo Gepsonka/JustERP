@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { http, HttpResponse } from "msw";
 import { server } from "../test/msw/server.js";
-import { renderWithProviders } from "../test/render.js";
+import { renderWithProviders, testI18nMessages } from "../test/render.js";
 import { TaxProviderField } from "./TaxProviderField.js";
 
 const PROVIDERS = {
@@ -30,7 +30,9 @@ describe("TaxProviderField", () => {
     const user = userEvent.setup();
     const onChange = renderField("simple");
     const trigger = screen.getByRole("combobox", { name: "Tax provider" });
-    await waitFor(() => expect(trigger).toHaveTextContent("Simple percentage"));
+    await waitFor(() =>
+      expect(trigger).toHaveTextContent(String(testI18nMessages()["tax.provider.simple"])),
+    );
     await user.click(trigger);
     await user.click(await screen.findByRole("option", { name: "Hungary VAT (ÁFA)" }));
     expect(onChange).toHaveBeenCalledWith("hu");
@@ -55,7 +57,7 @@ describe("TaxProviderField", () => {
     const trigger = screen.getByRole("combobox", { name: "Tax provider" });
     await waitFor(() => expect(trigger).toHaveTextContent("hu"));
     expect(await screen.findByRole("status")).toHaveTextContent(
-      "Could not load the provider list; the current code stays selectable.",
+      String(testI18nMessages()["tax.provider.load_failed"]),
     );
   });
 });

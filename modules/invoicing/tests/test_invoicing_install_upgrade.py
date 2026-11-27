@@ -99,7 +99,7 @@ async def test_invoicing_install_and_resync_are_idempotent() -> None:
 async def test_tax_backfill_adds_a_legacy_row_to_submitted_invoices(
     invoicing_tenants: dict,
 ) -> None:
-    """The forward-only backfill is idempotent on real, non-empty data."""
+    """The migration runner applies 0004 idempotently to real, non-empty data."""
     tenant = invoicing_tenants
     admin = await connect_admin()
     try:
@@ -112,11 +112,13 @@ async def test_tax_backfill_adds_a_legacy_row_to_submitted_invoices(
             tenant["tenant_id"],
             tenant["users"]["admin"]["user_id"],
         )
-        sql = (
-            REPO_ROOT / "modules" / "invoicing" / "migrations" / "0004_tax_backfill.sql"
-        ).read_text()
-        await admin.execute(sql)
-        await admin.execute(sql)
+        migrations = REPO_ROOT / "modules" / "invoicing" / "migrations"
+        await admin.execute(
+            "DELETE FROM meta.module_migrations"
+            " WHERE module = 'invoicing' AND filename = '0004_tax_backfill.sql'"
+        )
+        applied = await apply_module_migrations(admin, "invoicing", migrations)
+        assert "0004_tax_backfill.sql" in applied.applied
         rows = await admin.fetch(
             "SELECT tax_code, taxable_base, tax_amount, exemption_reason"
             " FROM invoicing.sales_invoice_tax"
@@ -129,5 +131,15 @@ async def test_tax_backfill_adds_a_legacy_row_to_submitted_invoices(
         assert str(rows[0]["taxable_base"]) == "100.00"
         assert str(rows[0]["tax_amount"]) == "27.00"
         assert "pre-0003" in str(rows[0]["exemption_reason"])
+
+        rerun = await apply_module_migrations(admin, "invoicing", migrations)
+        assert rerun.applied == ()
+        count = await admin.fetchval(
+            "SELECT count(*) FROM invoicing.sales_invoice_tax"
+            " WHERE tenant_id = $1 AND parent_id = $2",
+            tenant["tenant_id"],
+            invoice_id,
+        )
+        assert count == 1
     finally:
         await admin.close()
