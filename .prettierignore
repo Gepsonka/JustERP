@@ -9,3 +9,7 @@ apps/docs/public/api-reference/modules/*.md
 
 # pnpm owns this generated lockfile; prettier reformatting creates huge merge conflicts.
 pnpm-lock.yaml
+
+# Generated canonical OpenAPI snapshots (dump_openapi.py owns their formatting).
+apps/api/openapi/*.json
+apps/api/openapi/modules/*.json
