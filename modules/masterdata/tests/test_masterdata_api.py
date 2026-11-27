@@ -12,9 +12,9 @@ install masterdata`` done; the module CI job deselects these
 from __future__ import annotations
 
 import os
+import re
 import uuid
 from collections.abc import AsyncIterator
-from datetime import date
 from typing import Any
 from uuid import UUID
 
@@ -235,7 +235,7 @@ async def test_rate_create_and_list(tenants: dict[str, Any]) -> None:
         },
     )
     assert response.status_code == 201, response.text
-    assert response.json()["name"].startswith(f"FX-{date.today().year}-")
+    assert re.fullmatch(r"FX-\d{4}-\d{5}", response.json()["name"])
 
     listing = await _request(app, "GET", "/api/v1/resource/masterdata.CurrencyRate")
     assert listing.status_code == 200, listing.text

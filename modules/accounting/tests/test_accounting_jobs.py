@@ -2,8 +2,9 @@
 
 `period_check` tops up missing months (reporting how many it created)
 and warns about open periods ending within seven days through the
-outbox. Dates derive from today, so the suite never depends on the
-calendar.
+outbox. The warning query's ``CURRENT_DATE`` is proxied to fixed
+mid-month, month-end, leap-day and year-end dates so the suite never
+depends on the calendar.
 """
 
 from __future__ import annotations
@@ -30,11 +31,47 @@ async def _outbox(admin: asyncpg.Connection, tenant_id: UUID) -> list[Any]:
     )
 
 
+class _FixedDateConnection:
+    """Proxy that substitutes a fixed date for SQL ``CURRENT_DATE``.
+
+    The job's warning query uses the database clock; the test needs fixed
+    mid-month, month-end, leap-day and year-end cases without changing
+    production code.
+    """
+
+    def __init__(self, connection: asyncpg.Connection, today: date) -> None:
+        self._connection = connection
+        self._today = today
+
+    async def fetch(self, query: str, *args: Any) -> list[Any]:
+        if "CURRENT_DATE" in query:
+            query = query.replace("CURRENT_DATE", "$3")
+            return await self._connection.fetch(query, *args, self._today)
+        return await self._connection.fetch(query, *args)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._connection, name)
+
+
+def _month_end(day: date) -> date:
+    following = date(day.year + (day.month == 12), day.month % 12 + 1, 1)
+    return following - timedelta(days=1)
+
+
+@pytest.mark.parametrize(
+    "today",
+    [
+        date(2026, 6, 15),  # mid-month: today + 3 stays in the month
+        date(2026, 1, 31),  # last day: clamped to the month end
+        date(2026, 2, 28),  # non-leap February month end
+        date(2024, 2, 29),  # leap-day month end
+        date(2026, 12, 31),  # year end
+    ],
+)
 async def test_period_check_tops_up_and_warns(
-    accounting_tenants: dict[str, Any],
+    accounting_tenants: dict[str, Any], today: date
 ) -> None:
     tenant_id = accounting_tenants["tenant_id"]
-    today = date.today()
     month_name = f"{today.year}-{today.month:02d}"
     admin = await asyncpg.connect(ADMIN_DSN)
     try:
@@ -46,8 +83,9 @@ async def test_period_check_tops_up_and_warns(
             today - timedelta(days=60),
             today + timedelta(days=300),
         )
-        # One custom month ending in three days: the generator skips it
-        # by name, and the job warns about exactly this period.
+        # One custom month ending at most three days out, clamped to the
+        # current month so it can never spill into the generated next
+        # month on the last days of a month.
         await admin.execute(
             "INSERT INTO accounting.fiscal_period"
             " (tenant_id, name, fiscal_year, period_name, start_date, end_date, owner_id)"
@@ -56,9 +94,9 @@ async def test_period_check_tops_up_and_warns(
             month_name,
             UUID(str(year_id)),
             date(today.year, today.month, 1),
-            today + timedelta(days=3),
+            min(today + timedelta(days=3), _month_end(today)),
         )
-        ctx = SimpleNamespace(connection=admin, tenant_id=tenant_id)
+        ctx = SimpleNamespace(connection=_FixedDateConnection(admin, today), tenant_id=tenant_id)
         first = await period_check(ctx)
         assert first["topped"] >= 1
         assert first["warned"] == 1

@@ -35,11 +35,14 @@ vi.mock("../app/supabaseClient.js", () => {
 const TASK = "test.Task";
 const CUSTOMER = "test.Customer";
 
-/** Records dated relative to today so they land in the visible month. */
+/** Records dated relative to today, clamped to the visible month. */
 function datedTaskRecords(): Record<string, unknown>[] {
   const now = new Date();
+  const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
   const at = (offset: number): string =>
-    dayKeyOfDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset));
+    dayKeyOfDate(
+      new Date(now.getFullYear(), now.getMonth(), Math.min(now.getDate() + offset, monthEnd)),
+    );
   return [
     { ...taskRecords[0], due_date: at(0) },
     { ...taskRecords[1], due_date: at(2) },
