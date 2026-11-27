@@ -71,11 +71,7 @@ export function useEntityMeta(entity: string) {
     enabled: tenantId !== null && entity !== "",
     staleTime: 30_000,
     queryFn: ({ signal }): Promise<CachedMeta> =>
-      fetchCachedMeta(
-        entity,
-        queryClient.getQueryData<CachedMeta>(key),
-        signal,
-      ),
+      fetchCachedMeta(entity, queryClient.getQueryData<CachedMeta>(key), signal),
   });
 }
 

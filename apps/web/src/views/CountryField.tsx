@@ -29,5 +29,7 @@ export function CountryField(props: WidgetProps): JSX.Element {
   if (current !== "" && !values.includes(current)) {
     choices.push({ value: current, label: current });
   }
-  return <SelectWidget {...props} def={{ ...props.def, options: { ...props.def.options, choices } }} />;
+  return (
+    <SelectWidget {...props} def={{ ...props.def, options: { ...props.def.options, choices } }} />
+  );
 }

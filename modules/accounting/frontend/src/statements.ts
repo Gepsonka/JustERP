@@ -126,7 +126,6 @@ export function formatStatementPercent(value: string, locale: string): string {
   return formatPercentValue(value, locale);
 }
 
-
 /** Localized statement column label: the backend sends a stable code. */
 export function statementColumnLabel(
   column: StatementPeriod,
