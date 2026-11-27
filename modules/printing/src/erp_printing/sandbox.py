@@ -34,8 +34,11 @@ Two layers, both mandatory:
 All failures surface as :class:`PrintTemplateError` subclasses, so
 callers (the API preview, the worker job) handle one hierarchy.
 
-``sandbox.py`` itself must stay free of relative and ``erp_*`` imports:
-the render child loads this file by path, outside the package.
+``sandbox.py`` itself must stay free of relative imports and of the
+printing/engine stack: the render child loads this file by path. The only
+``erp_*`` import is the pure ``erp_core.i18n.formats`` CLDR helper (Babel,
+no database/engine), so print output uses the same money/date rules as the
+UI instead of a second copy.
 """
 
 from __future__ import annotations
@@ -55,6 +58,21 @@ from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Any, Final
 
+from erp_core.i18n.formats import (
+    format_currency as _kernel_currency,
+)
+from erp_core.i18n.formats import (
+    format_date as _kernel_date,
+)
+from erp_core.i18n.formats import (
+    format_datetime as _kernel_datetime,
+)
+from erp_core.i18n.formats import (
+    format_number as _kernel_number,
+)
+from erp_core.i18n.formats import (
+    format_time as _kernel_time,
+)
 from jinja2 import StrictUndefined, Undefined
 from jinja2.exceptions import (
     SecurityError as JinjaSecurityError,
@@ -191,18 +209,6 @@ def _utcnow() -> datetime:
     return datetime.now(UTC)
 
 
-def _babel_locale(locale: str | None) -> str | None:
-    """A usable Babel locale tag, or ``None`` for the historical C locale."""
-    if not locale:
-        return None
-    try:
-        from babel import Locale
-
-        return str(Locale.parse(locale.replace("-", "_")))
-    except Exception:
-        return None
-
-
 def _as_date(value: Any) -> date | datetime | None:
     if isinstance(value, (datetime, date)):
         return value
@@ -220,39 +226,64 @@ def _as_date(value: Any) -> date | datetime | None:
     return None
 
 
-def format_date(value: Any, fmt: str = "%Y-%m-%d", *, locale: str | None = None) -> str:
+def format_date(value: Any, fmt: str | None = None, *, locale: str | None = None) -> str:
     """Format a date/datetime/ISO string (``{{ doc.posting_date|format_date }}``).
 
-    With a document locale (and the default format) this uses CLDR's medium
-    date style; an explicit ``fmt`` keeps the template's own strftime
-    pattern. The filter is bound to the render language in
-    :func:`build_environment`.
+    Without a document ``locale`` this keeps the historical ISO default and
+    any explicit strftime pattern. With a locale, no pattern means CLDR's
+    medium date style; an explicit pattern still wins.
     """
     if value is None or value is False:
         return ""
-    parsed = _as_date(value)
-    if parsed is None:
+    if locale is None:
+        parsed = _as_date(value)
+        if parsed is None:
+            return str(value)
+        return parsed.strftime(fmt or "%Y-%m-%d")
+    if fmt is not None:
+        parsed = _as_date(value)
+        return str(value) if parsed is None else parsed.strftime(fmt)
+    try:
+        return _kernel_date(value, locale=locale)
+    except (TypeError, ValueError, OverflowError):
         return str(value)
-    babel_locale = _babel_locale(locale)
-    if babel_locale is not None and fmt == "%Y-%m-%d":
-        from babel.dates import format_date as _cldr_date
-
-        return str(_cldr_date(parsed, format="medium", locale=babel_locale))
-    return parsed.strftime(fmt)
 
 
-def format_datetime(value: Any, fmt: str = "%Y-%m-%d %H:%M", *, locale: str | None = None) -> str:
+def format_datetime(value: Any, fmt: str | None = None, *, locale: str | None = None) -> str:
     """Format a datetime/ISO string (``{{ doc.created_at|format_datetime }}``)."""
-    return format_date(value, fmt, locale=locale)
+    if value is None or value is False:
+        return ""
+    if locale is None:
+        parsed = _as_date(value)
+        if parsed is None:
+            return str(value)
+        return parsed.strftime(fmt or "%Y-%m-%d %H:%M")
+    if fmt is not None:
+        parsed = _as_date(value)
+        return str(value) if parsed is None else parsed.strftime(fmt)
+    try:
+        return _kernel_datetime(value, locale=locale)
+    except (TypeError, ValueError, OverflowError):
+        return str(value)
 
 
-def format_time(value: Any, fmt: str = "%H:%M", *, locale: str | None = None) -> str:
+def format_time(value: Any, fmt: str | None = None, *, locale: str | None = None) -> str:
     """Format a time/datetime/ISO string (``{{ doc.slot|format_time }}``)."""
     if value is None or value is False:
         return ""
-    if isinstance(value, time):
-        return value.strftime(fmt)
-    return format_date(value, fmt, locale=locale)
+    if locale is None or fmt is not None:
+        if isinstance(value, time):
+            return value.strftime(fmt or "%H:%M")
+        parsed = _as_date(value)
+        if parsed is None:
+            return str(value)
+        return parsed.strftime(fmt or "%H:%M")
+    try:
+        if isinstance(value, time):
+            value = datetime.combine(date.today(), value)
+        return _kernel_time(value, locale=locale)
+    except (TypeError, ValueError, OverflowError):
+        return str(value)
 
 
 def format_number(value: Any, decimals: int = 2, *, locale: str | None = None) -> str:
@@ -264,13 +295,12 @@ def format_number(value: Any, decimals: int = 2, *, locale: str | None = None) -
     except (TypeError, ValueError):
         return str(value)
     places = max(0, int(decimals))
-    babel_locale = _babel_locale(locale)
-    if babel_locale is not None:
-        from babel.numbers import format_decimal
-
-        pattern = "#,##0" + ("" if places == 0 else "." + ("0" * places))
-        return str(format_decimal(number, format=pattern, locale=babel_locale))
-    return f"{number:,.{places}f}"
+    if locale is None:
+        return f"{number:,.{places}f}"
+    try:
+        return _kernel_number(value, locale=locale, decimals=places)
+    except (TypeError, ValueError):
+        return str(value)
 
 
 _CURRENCY_SYMBOLS: Final[Mapping[str, str]] = {
@@ -290,9 +320,9 @@ def format_currency(
 ) -> str:
     """Format money (``{{ doc.total|format_currency(doc.currency) }}``).
 
-    With a document locale this uses CLDR patterns (HUF shows no fillér,
-    EUR keeps two places, Japanese dates stay Japanese). Without one, the
-    tiny built-in symbol table keeps the historical output.
+    With a document locale the kernel CLDR rule decides (HUF keeps fillér
+    when stored, whole forint without them; EUR two places; JPY none).
+    Without a locale the tiny built-in symbol table keeps the old output.
     """
     if value is None or value is False:
         return ""
@@ -301,28 +331,11 @@ def format_currency(
     except (TypeError, ValueError):
         return str(value)
     code = (currency or "USD").upper()
-    babel_locale = _babel_locale(locale)
-    if babel_locale is not None:
-        from babel import Locale
-        from babel.numbers import format_currency as _babel_currency
-        from babel.numbers import get_currency_precision
-
-        places = 0 if code == "HUF" else get_currency_precision(code)
-        parsed = Locale.parse(babel_locale)
-        pattern = str(parsed.currency_formats["standard"].pattern)
-        replacement = "" if places == 0 else "." + ("0" * places)
-        import re as _re
-
-        pattern = _re.sub(r"\.0+", replacement, pattern, count=1)
-        return str(
-            _babel_currency(
-                value,
-                code,
-                format=pattern,
-                locale=parsed,
-                currency_digits=False,
-            )
-        )
+    if locale is not None:
+        try:
+            return _kernel_currency(value, code, locale=locale)
+        except (TypeError, ValueError, OverflowError):
+            return str(value)
     symbol = _CURRENCY_SYMBOLS.get(code, f"{code} ")
     places = max(0, int(decimals))
     if code == "JPY" and decimals == 2:

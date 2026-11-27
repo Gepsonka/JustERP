@@ -162,9 +162,16 @@ def _number(value: Any, *, name: str) -> float | Decimal:
     raise ValueError(f"{name} must be a number")
 
 
-def format_number(value: Any, *, locale: str) -> str:
-    """Group-aware decimal, ``Intl.NumberFormat(locale)`` defaults (max 3 fraction digits)."""
-    return _babel_decimal(_number(value, name="value"), locale=supported_locale(locale))
+def format_number(value: Any, *, locale: str, decimals: int | None = None) -> str:
+    """Group-aware decimal (``decimals`` pins the scale when given)."""
+    number = _number(value, name="value")
+    if decimals is None:
+        return _babel_decimal(number, locale=supported_locale(locale))
+    places = max(0, int(decimals))
+    pattern = "#,##0" + ("" if places == 0 else "." + ("0" * places))
+    return _babel_decimal(
+        number, format=pattern, locale=supported_locale(locale), decimal_quantization=False
+    )
 
 
 def format_integer(value: Any, *, locale: str) -> str:
@@ -173,9 +180,9 @@ def format_integer(value: Any, *, locale: str) -> str:
     return _babel_decimal(int(number), format="#,##0", locale=supported_locale(locale))
 
 
-#: Currencies whose CLDR display scale differs from their ISO minor units.
-#: HUF is stored with two decimals but shown without fillér, like Intl.
-_DISPLAY_PLACES: Final[dict[str, int]] = {"HUF": 0}
+#: Single kernel source for CLDR display scales where they differ from ISO
+#: storage minor units. Web formatting reads the same CLDR data from Intl.
+CURRENCY_DISPLAY_PLACES: Final[dict[str, int]] = {"HUF": 0}
 
 
 def _currency_pattern(locale: str, places: int) -> str:
@@ -195,12 +202,18 @@ def format_currency(value: Any, currency: str, *, locale: str, display: str = "s
     as the currency affix.
     """
     code = currency.upper()
-    places = _DISPLAY_PLACES.get(code, get_currency_precision(code))
+    number = _number(value, name="value")
+    stored_places = get_currency_precision(code)
+    display_places = CURRENCY_DISPLAY_PLACES.get(code, stored_places)
+    integral = Decimal(str(number)) == Decimal(str(number)).to_integral_value()
+    # Never hide stored fillér: a whole amount may drop trailing zeros, a
+    # fractional one keeps the currency's full storage scale.
+    places = display_places if integral else stored_places
     pattern = _currency_pattern(locale, places)
     if display == "code":
         pattern = pattern.replace("¤", "¤¤")
     return _babel_currency(
-        _number(value, name="value"),
+        number,
         code,
         format=pattern,
         locale=supported_locale(locale),

@@ -47,6 +47,7 @@ __all__ = [
     "page_options_from_format",
     "pdf_storage_key",
     "render_job_html",
+    "resolve_print_language",
     "snapshot_company_id",
     "snapshot_size_ok",
     "theme_for_snapshot",
@@ -222,7 +223,7 @@ def build_template_context(
     tenant_name: str,
     document_version: int = 1,
     theme: Mapping[str, Any] | None = None,
-    language: str = "en",
+    language: str | None = None,
 ) -> dict[str, Any]:
     """Build the exact variable set a template renders with.
 
@@ -246,8 +247,9 @@ def build_template_context(
         "theme": dict(theme) if theme is not None else {},
         "document_version": document_version,
         # The render language controls date/number/currency filters in the
-        # sandbox (issue #64), so a PDF follows the document language.
-        "locale": language or "en",
+        # sandbox (issue #64); ``None`` keeps the historical English/ISO
+        # output for callers that did not resolve a language.
+        "locale": language,
     }
 
 
@@ -371,6 +373,26 @@ async def theme_for_snapshot(
     return cache[key]
 
 
+async def resolve_print_language(
+    connection: Any, *, tenant_id: UUID, document: Mapping[str, Any]
+) -> str | None:
+    """Document -> company -> tenant language, or ``None`` for the old English output."""
+    from erp_core.countries import first_company_locale
+
+    raw_document = document.get("language")
+    if isinstance(raw_document, str) and raw_document.strip():
+        language = raw_document.strip()
+    else:
+        _country, company_language = await first_company_locale(connection, tenant_id=tenant_id)
+        tenant_default = await connection.fetchval(
+            "SELECT default_language FROM core.tenant WHERE id = $1", tenant_id
+        )
+        language = str(company_language or tenant_default or "en")
+    # English is the source: keep the historical ISO/English print output
+    # unless a document explicitly asks for another language.
+    return None if language.split("-", 1)[0].lower() == "en" else language
+
+
 async def render_job_html(
     format_row: Mapping[str, Any],
     snapshot: Mapping[str, Any],
@@ -380,6 +402,7 @@ async def render_job_html(
     document_version: int = 1,
     timeout: float | None = None,
     theme: Mapping[str, Any] | None,
+    language: str | None = None,
 ) -> str:
     """Render a pinned snapshot through the format into a full HTML page.
 
@@ -399,6 +422,7 @@ async def render_job_html(
         tenant_name=tenant_name,
         document_version=document_version,
         theme=theme,
+        language=language,
     )
     kwargs: dict[str, Any] = {}
     if timeout is not None:

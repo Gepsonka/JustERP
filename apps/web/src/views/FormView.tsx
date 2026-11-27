@@ -195,12 +195,17 @@ function applyPrefill(
   return next;
 }
 
-/** Blank values for a new document, honoring field defaults. */
+/**
+ * Blank values for a new document. Metadata defaults are deliberately NOT
+ * copied into the form state: the server applies them (plus tenant/country
+ * defaults) when the request omits the field. This keeps a metadata default
+ * such as USD from shadowing a HU company's HUF default (issue #64).
+ */
 function blankValues(meta: EntityMeta): Record<string, unknown> {
   const values: Record<string, unknown> = {};
   for (const field of meta.fields) {
     if (!isEditable(field)) continue;
-    values[field.name] = field.default ?? null;
+    values[field.name] = null;
   }
   return values;
 }
@@ -1220,6 +1225,7 @@ function FieldControlInner({
                 readOnly={def.read_only || locked}
                 disabled={saving}
                 error={fieldState.error?.message}
+                formValues={values}
                 {...linkExtras(def, targetMetaCache.current, linkLabelCache.current)}
               />
               {lockNote}
@@ -1245,6 +1251,7 @@ function FieldControlInner({
               readOnly={def.read_only || locked}
               disabled={saving}
               error={fieldState.error?.message}
+              formValues={values}
               {...linkExtras(def, targetMetaCache.current, linkLabelCache.current)}
               {...attachmentExtras(def, entity, documentId)}
             />

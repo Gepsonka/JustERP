@@ -4,9 +4,11 @@ title: "Localization architecture"
 
 Issue 254 built the kernel language mechanism end to end; issue 64 adds
 Hungarian (beta, machine-assisted first draft pending native review) for
-the Phase 3 finance application, country pack hooks, module error codes
-and the formatting audit. The remaining kernel pages still convert family
-by family.
+the Phase 3 finance application and finance-facing kernel menus, country
+pack hooks, module error codes and the formatting audit. The kernel
+catalog is marked partial: access-role/matrix, user, custom-field and
+theme admin screens still contain English source values, reported honestly
+by `erp i18n stats`.
 
 ## The pieces
 
@@ -52,9 +54,15 @@ translation pass pending)`, never as `FAIL`. Wave-1 translations are
   day one, logical CSS properties in the shell chrome.
 - **Server formatting**: `RenderContext` (language + time zone) over
   Babel/CLDR; CSV/XLSX exports stay locale-neutral with an explicit
-  opt-in. HUF renders without fillér (CLDR display scale) while storage
-  keeps two minor units. Print templates receive the document/company
-  language as `locale`, so their date/number/currency filters match the UI.
+  opt-in. Money shows CLDR display digits only for whole amounts and the
+  full storage scale for fractions (`302 Ft`, `301,50 Ft`). Print templates
+  receive the document -> company -> tenant language, call the kernel
+  formatters, and keep the historical ISO/English output when no
+  non-English language is resolved.
+- **Catalog validation**: `erp i18n check` parses every message with the
+  shared ICU parser, compares placeholders with English, validates plural
+  categories per language, rejects empty/HTML values, and warns when a
+  complete catalog still has many English-identical values.
 - **Module errors**: a `DomainError.code` may be a module-namespaced
   catalog key (`tax_hu.error.unknown_category`); the API resolves it
   through the module catalog per request language and falls back to the

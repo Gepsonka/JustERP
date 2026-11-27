@@ -11,11 +11,13 @@
  */
 import { type Page, type Route } from "@playwright/test";
 import { expect, test } from "./hermetic.js";
+import { stubEmptyActivity } from "./activity-stubs.js";
 import {
   KERNEL_FEATURES_ON,
   stubBrandingEmpty,
   stubFeatureVerdicts,
   stubFrontendModulesEmpty,
+  stubSharesGranted,
   stubTenantThemeDefault,
 } from "./fixtures.js";
 
@@ -39,6 +41,8 @@ function json(route: Route, status: number, body: unknown): Promise<void> {
 
 const PERIOD = {
   label: "2026-01-01 - 2026-01-31",
+  label_code: "range",
+  label_args: { from: "2026-01-01", to: "2026-01-31" },
   start_date: "2026-01-01",
   end_date: "2026-01-31",
 };
@@ -58,21 +62,21 @@ const TRIAL_BALANCE = {
       depth: 0,
       opening_debit: ["0.00"],
       opening_credit: ["0.00"],
-      period_debit: ["1234.50"],
+      period_debit: ["301.50"],
       period_credit: ["0.00"],
-      period_net: ["1234.50"],
-      closing_debit: ["1234.50"],
+      period_net: ["301.50"],
+      closing_debit: ["301.50"],
       closing_credit: ["0.00"],
-      closing_net: ["1234.50"],
+      closing_net: ["301.50"],
       changes: [null],
     },
   ],
   total_opening_debit: ["0.00"],
   total_opening_credit: ["0.00"],
-  total_period_debit: ["1234.50"],
-  total_period_credit: ["1234.50"],
-  total_closing_debit: ["1234.50"],
-  total_closing_credit: ["1234.50"],
+  total_period_debit: ["301.50"],
+  total_period_credit: ["301.50"],
+  total_closing_debit: ["301.50"],
+  total_closing_credit: ["301.50"],
 };
 
 const RECONCILIATION = {
@@ -104,7 +108,7 @@ const RECONCILIATION = {
       bank_account: "bank-1",
       line_date: "2026-02-15",
       description: "ACME átutalás",
-      amount: "1234.50",
+      amount: "301.50",
       currency_code: "HUF",
       reference: "TRX-1",
       status: "Unmatched",
@@ -117,12 +121,12 @@ const RECONCILIATION = {
   ],
   payments: [],
   matched_totals: {},
-  unmatched_amount: "1234.50",
+  unmatched_amount: "301.50",
   summary: {
     gl_balance: "1235",
     statement_closing_balance: "1235",
     difference: "0",
-    unmatched_amount: "1234.50",
+    unmatched_amount: "301.50",
     currency_code: "HUF",
     places: 0,
     as_of: "2026-02-28",
@@ -133,6 +137,40 @@ const RECONCILIATION = {
 
 function field(name: string, label: string, extra: Record<string, unknown> = {}) {
   return { name, type: "data", label, ...extra };
+}
+
+const ENGLISH: Record<string, string> = {
+  "Értékesítési számla": "Sales Invoice",
+  Név: "Name",
+  Ügyfél: "Customer",
+  "Könyvelési dátum": "Posting date",
+  Pénznem: "Currency",
+  Előleg: "Advance",
+  "Adózási státusz": "Tax status",
+  Vállalkozás: "Business",
+  "Magánszemély": "Consumer",
+  Adómentes: "Exempt",
+  Részösszeg: "Subtotal",
+  Végösszeg: "Grand total",
+  Tételek: "Lines",
+  Cikk: "Item",
+  Mennyiség: "Quantity",
+  Egységár: "Rate",
+  Összeg: "Amount",
+  Adatok: "Details",
+  "Fő adatok": "Main",
+  "Adóbeállítások": "Tax Settings",
+  Adószolgáltató: "Tax provider",
+};
+
+/** The English response an API without a Hungarian header would serve. */
+function englishMeta<T>(value: T): T {
+  return JSON.parse(
+    JSON.stringify(value).replace(
+      /"(Értékesítési számla|Név|Ügyfél|Könyvelési dátum|Pénznem|Előleg|Adózási státusz|Vállalkozás|Magánszemély|Adómentes|Részösszeg|Végösszeg|Tételek|Cikk|Mennyiség|Egységár|Összeg|Adatok|Fő adatok|Adóbeállítások|Adószolgáltató)"/g,
+      (match, key: string) => JSON.stringify(ENGLISH[key] ?? key),
+    ),
+  ) as T;
 }
 
 const INVOICE_META = {
@@ -148,7 +186,7 @@ const INVOICE_META = {
     field("customer", "Ügyfél", { required: true }),
     field("posting_date", "Könyvelési dátum", { type: "date", required: true }),
     field("currency_code", "Pénznem", { default: "HUF" }),
-    field("advance", "Előleg", { type: "currency", options: { currency: "EUR" } }),
+    field("advance", "Előleg", { type: "currency", options: { currency: "JPY" } }),
     field("tax_status", "Adózási státusz", {
       type: "select",
       options: { choices: ["Vállalkozás", "Magánszemély", "Adómentes"] },
@@ -233,7 +271,14 @@ const TAX_FORM = {
   ],
 };
 
-async function installBackend(page: Page, seen: { languageHeader: string | null }): Promise<void> {
+interface Seen {
+  language: string;
+  languageHeader: string | null;
+  metadataLanguage: string | null;
+  createdBody: Record<string, unknown> | null;
+}
+
+async function installBackend(page: Page, seen: Seen): Promise<void> {
   await page.routeWebSocket("**/realtime/v1/websocket**", (ws) => ws.close());
   await page.route("**/auth/v1/token**", async (route) => json(route, 200, SESSION));
   await page.route("**/auth/v1/user**", async (route) => json(route, 200, { user: USER }));
@@ -246,19 +291,23 @@ async function installBackend(page: Page, seen: { languageHeader: string | null 
   await page.route("**/api/v1/session/tenants", async (route) =>
     json(route, 200, [{ id: "tenant-1", name: "Acme", slug: "acme", current: true }]),
   );
-  await page.route("**/api/v1/profile", async (route) =>
-    json(route, 200, {
+  await page.route("**/api/v1/profile", async (route) => {
+    if (route.request().method() === "PATCH") {
+      const body = route.request().postDataJSON() as { language?: string };
+      if (typeof body.language === "string") seen.language = body.language;
+    }
+    return json(route, 200, {
       id: "user-1",
       email: "test@example.com",
       display_name: "Member",
       user_type: "system",
       roles: ["Tenant Admin"],
-      language: "hu",
+      language: seen.language,
       time_zone: "Europe/Budapest",
       default_company_id: null,
       last_sign_in_at: null,
-    }),
-  );
+    });
+  });
   await page.route("**/api/v1/meta/languages", async (route) => {
     seen.languageHeader = (await route.request().allHeaders())["accept-language"] ?? null;
     return json(route, 200, {
@@ -266,41 +315,83 @@ async function installBackend(page: Page, seen: { languageHeader: string | null 
         { code: "en", name: "English", english_name: "English", direction: "ltr" },
         { code: "hu", name: "magyar", english_name: "Hungarian", direction: "ltr", beta: true },
       ],
-      default_language: "hu",
+      default_language: seen.language,
       allowed_languages: ["hu", "en"],
-      current: "hu",
+      current: seen.language,
     });
   });
   await page.route("**/api/v1/meta/strings**", async (route) =>
     json(route, 200, { language: "hu", strings: {} }),
   );
   await page.route("**/api/v1/meta/navigation", async (route) => {
-    const header = (await route.request().allHeaders())["accept-language"] ?? null;
-    if (seen.languageHeader === null && header !== null) seen.languageHeader = header;
+    const header = (await route.request().allHeaders())["accept-language"] ?? "";
+    const hungarian = header.includes("hu");
+    if (hungarian) seen.metadataLanguage = header;
     return json(route, 200, {
-      navigation: [
-        {
-          section: "Könyvelés",
-          label: "Értékesítési számlák",
-          path: "/app/invoicing.SalesInvoice",
-        },
-        { section: "Könyvelés", label: "Főkönyvi kivonat", path: "/app/accounting/trial-balance" },
-        { section: "Könyvelés", label: "Bankegyeztetés", path: "/app/payments/reconciliation" },
-        { section: "Könyvelés", label: "Adóbeállítások", path: "/app/settings/core.TaxSettings" },
-      ],
+      navigation: hungarian
+        ? [
+            {
+              section: "Könyvelés",
+              label: "Értékesítési számlák",
+              path: "/app/invoicing.SalesInvoice",
+            },
+            {
+              section: "Könyvelés",
+              label: "Főkönyvi kivonat",
+              path: "/app/accounting/trial-balance",
+            },
+            {
+              section: "Könyvelés",
+              label: "Bankegyeztetés",
+              path: "/app/payments/reconciliation",
+            },
+            {
+              section: "Könyvelés",
+              label: "Adóbeállítások",
+              path: "/app/settings/core.TaxSettings",
+            },
+          ]
+        : [
+            {
+              section: "Accounting",
+              label: "Sales Invoices",
+              path: "/app/invoicing.SalesInvoice",
+            },
+            {
+              section: "Accounting",
+              label: "Trial Balance",
+              path: "/app/accounting/trial-balance",
+            },
+            {
+              section: "Accounting",
+              label: "Bank Reconciliation",
+              path: "/app/payments/reconciliation",
+            },
+            {
+              section: "Accounting",
+              label: "Tax Settings",
+              path: "/app/settings/core.TaxSettings",
+            },
+          ],
       enabled_modules: ["accounting", "invoicing", "payments"],
     });
   });
-  await page.route("**/api/v1/meta/invoicing.SalesInvoice/views/form", async (route) =>
-    json(route, 200, INVOICE_FORM),
-  );
-  await page.route("**/api/v1/meta/invoicing.SalesInvoice", async (route) =>
-    json(route, 200, INVOICE_META),
-  );
-  await page.route("**/api/v1/meta/core.TaxSettings/views/form", async (route) =>
-    json(route, 200, TAX_FORM),
-  );
-  await page.route("**/api/v1/meta/core.TaxSettings", async (route) => json(route, 200, TAX_META));
+  await page.route("**/api/v1/meta/invoicing.SalesInvoice/views/form", async (route) => {
+    const header = (await route.request().allHeaders())["accept-language"] ?? "";
+    return json(route, 200, header.includes("hu") ? INVOICE_FORM : englishMeta(INVOICE_FORM));
+  });
+  await page.route("**/api/v1/meta/invoicing.SalesInvoice", async (route) => {
+    const header = (await route.request().allHeaders())["accept-language"] ?? "";
+    return json(route, 200, header.includes("hu") ? INVOICE_META : englishMeta(INVOICE_META));
+  });
+  await page.route("**/api/v1/meta/core.TaxSettings/views/form", async (route) => {
+    const header = (await route.request().allHeaders())["accept-language"] ?? "";
+    return json(route, 200, header.includes("hu") ? TAX_FORM : englishMeta(TAX_FORM));
+  });
+  await page.route("**/api/v1/meta/core.TaxSettings", async (route) => {
+    const header = (await route.request().allHeaders())["accept-language"] ?? "";
+    return json(route, 200, header.includes("hu") ? TAX_META : englishMeta(TAX_META));
+  });
   await page.route("**/api/v1/tax/providers", async (route) =>
     json(route, 200, {
       providers: [
@@ -312,8 +403,66 @@ async function installBackend(page: Page, seen: { languageHeader: string | null 
   await page.route("**/api/v1/settings/core.TaxSettings", async (route) =>
     json(route, 200, { id: "tax-1", name: "TAXSETTINGS-1", provider: "hu", version: 1 }),
   );
-  await page.route("**/api/v1/resource/**", async (route) =>
-    json(route, 200, { items: [], next_cursor: null }),
+  await page.route(
+    (url) => url.pathname === "/api/v1/resource/invoicing.SalesInvoice",
+    async (route) => {
+    if (route.request().method() !== "POST") {
+      return json(route, 200, { items: [], next_cursor: null });
+    }
+    const body = route.request().postDataJSON() as Record<string, unknown>;
+    seen.createdBody = body;
+    const header = (await route.request().allHeaders())["accept-language"] ?? "";
+    if (body["customer"] === "VALIDATION") {
+      return json(route, 400, {
+        type: "validation_error",
+        title: header.includes("hu") ? "Érvénytelen kérés" : "Invalid request",
+        status: 400,
+        errors: [
+          {
+            field: "customer",
+            code: "required",
+            message: header.includes("hu")
+              ? "Ez a mező kötelező."
+              : "This field is required.",
+          },
+        ],
+      });
+    }
+    return json(route, 201, {
+      id: "inv-1",
+      name: "SINV-2026-00001",
+      docstatus: 0,
+      status: "Draft",
+      version: 1,
+      customer: body["customer"],
+      posting_date: body["posting_date"] ?? "2026-06-01",
+      currency_code: header.includes("hu") ? "HUF" : "USD",
+      tax_country: header.includes("hu") ? "HU" : null,
+      subtotal: "0.00",
+      tax_total: "0.00",
+      grand_total: "0.00",
+      lines: [],
+    });
+    },
+  );
+  await page.route(
+    (url) => url.pathname === "/api/v1/resource/invoicing.SalesInvoice/inv-1",
+    async (route) =>
+      json(route, 200, {
+        id: "inv-1",
+        name: "SINV-2026-00001",
+        docstatus: 0,
+        status: "Draft",
+        version: 1,
+        customer: "Acme Kft",
+        posting_date: "2026-06-01",
+        currency_code: "HUF",
+        tax_country: "HU",
+        subtotal: "0.00",
+        tax_total: "0.00",
+        grand_total: "0.00",
+        lines: [],
+      }),
   );
   await page.route("**/api/v1/resource/accounting.Account?**", async (route) =>
     json(route, 200, { items: [], next_cursor: null }),
@@ -331,6 +480,8 @@ async function installBackend(page: Page, seen: { languageHeader: string | null 
     (url) => url.pathname === "/api/v1/accounting/statements/trial_balance",
     async (route) => json(route, 200, TRIAL_BALANCE),
   );
+  await stubEmptyActivity(page);
+  await stubSharesGranted(page);
   await stubFeatureVerdicts(page, [
     ...KERNEL_FEATURES_ON,
     { id: "accounting.trial_balance", available: true, provider: "accounting" },
@@ -345,34 +496,44 @@ async function installBackend(page: Page, seen: { languageHeader: string | null 
   );
 }
 
-async function gotoHungarian(page: Page, path: string): Promise<void> {
-  await page.addInitScript(() => window.localStorage.setItem("justerp-language", "hu"));
+async function gotoApp(page: Page, path: string): Promise<void> {
+  // The browser is en-US and the cached pre-auth language is English: only
+  // the user's server profile can make the app request Hungarian.
+  await page.addInitScript(() => window.localStorage.setItem("justerp-language", "en"));
   await page.goto(path);
-  await page.getByLabel(/e-mail/i).fill("test@example.com");
-  await page.getByLabel(/jelszó/i).fill("secret");
-  await page.getByRole("button", { name: "Bejelentkezés" }).click();
+  await page.getByLabel(/email|e-mail/i).fill("test@example.com");
+  await page.getByLabel(/password|jelszó/i).fill("secret");
+  await page.getByRole("button", { name: /sign in|bejelentkezés/i }).click();
   await page.waitForURL(/\/app\//);
 }
 
 test.describe("Hungarian finance application", () => {
-  test.use({ locale: "hu-HU", viewport: { width: 1280, height: 900 } });
+  test.use({ locale: "en-US", viewport: { width: 1280, height: 900 } });
 
   test("menu, invoice form, statements, reconciliation and Tax Settings run in Hungarian", async ({
     page,
   }) => {
-    const seen = { languageHeader: null as string | null };
+    const seen: Seen = {
+      language: "hu",
+      languageHeader: null,
+      metadataLanguage: null,
+      createdBody: null,
+    };
     await installBackend(page, seen);
-    await gotoHungarian(page, "/login?next=%2Fapp%2Faccounting%2Ftrial-balance");
+    await gotoApp(page, "/login?next=%2Fapp%2Faccounting%2Ftrial-balance");
 
     // The stored/browser language reached the API, and Hungarian is the
     // resolved language the shell renders.
-    await expect.poll(() => seen.languageHeader ?? "").toContain("hu");
+    // The browser/locale is en-US and the cached language is en: this
+    // header comes from the user's server profile (hu).
+    await expect.poll(() => seen.metadataLanguage ?? "").toContain("hu");
     await expect(page.locator("html")).toHaveAttribute("lang", "hu");
 
     // Financial statements: translated chrome, row labels and HUF money.
     await expect(page.getByRole("heading", { name: "Főkönyvi kivonat" })).toBeVisible();
     await expect(page.getByText("Nyitó tartozik").first()).toBeVisible();
-    await expect(page.getByText(/1\s234,50\sFt/).first()).toBeVisible();
+    await expect(page.getByText(/301,50\s*Ft/).first()).toBeVisible();
+    await expect(page.getByText(/2026\. jan\. 1\./).first()).toBeVisible();
     await expect(page.getByText("A tartozik és követel összege megegyezik.")).toBeVisible();
     // The Hungarian menu is visible in the shell.
     await expect(page.getByRole("link", { name: "Értékesítési számlák" }).first()).toBeVisible();
@@ -387,18 +548,50 @@ test.describe("Hungarian finance application", () => {
     // EUR keeps two places, JPY (line rate) has none.
     await page.getByLabel("Előleg").fill("1234.5");
     await page.getByLabel("Előleg").blur();
-    await expect(page.getByLabel("Előleg")).toHaveValue("1\u00a0234,50\u00a0EUR");
+    await expect(page.getByLabel("Előleg")).toHaveValue("¥1,235");
+    await page.getByLabel("Ügyfél").fill("Acme Kft");
+    await page.getByRole("button", { name: "Save" }).click();
+    await expect.poll(() => seen.createdBody).not.toBeNull();
+    expect(seen.createdBody).not.toHaveProperty("currency_code");
+    await expect(page.getByLabel("Pénznem")).toHaveValue("HUF");
+
+    // A real server validation message, not a fixture label.
+    await page.goto("/app/invoicing.SalesInvoice/new?posting_date=2026-06-01");
+    await page.getByLabel("Ügyfél").fill("VALIDATION");
+    await page.getByRole("button", { name: "Save" }).click();
+    await expect(page.getByText("Ez a mező kötelező.")).toBeVisible();
 
     // Bank reconciliation: translated page, statement date and HUF amount.
     await page.goto("/app/payments/reconciliation");
     await expect(page.getByRole("heading", { name: "Bankegyeztetés" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Kivonat sorai" })).toBeVisible();
     await expect(page.getByText(/2026\. febr\. 15\./)).toBeVisible();
+    await expect(page.getByText(/301,50\s*Ft/).first()).toBeVisible();
     await expect(page.getByText(/1\s235\sFt/).first()).toBeVisible();
 
     // Tax Settings: Hungarian labels and the Hungary VAT provider.
     await page.goto("/app/settings/core.TaxSettings");
     await expect(page.getByRole("heading", { name: "Adóbeállítások" })).toBeVisible();
     await expect(page.getByRole("textbox", { name: "Adószolgáltató" })).toHaveValue("hu");
+  });
+
+  test("a live language switch refetches metadata and navigation without reload", async ({
+    page,
+  }) => {
+    const seen: Seen = {
+      language: "en",
+      languageHeader: null,
+      metadataLanguage: null,
+      createdBody: null,
+    };
+    await installBackend(page, seen);
+    await gotoApp(page, "/login?next=%2Fapp%2Fprofile");
+    await expect(page.getByRole("link", { name: "Sales Invoices" }).first()).toBeVisible();
+    await page.locator("#profile-language").selectOption("hu");
+    await expect.poll(() => seen.language).toBe("hu");
+    await expect(page.getByRole("link", { name: "Értékesítési számlák" }).first()).toBeVisible();
+    await page.locator("#profile-language").selectOption("en");
+    await expect.poll(() => seen.language).toBe("en");
+    await expect(page.getByRole("link", { name: "Sales Invoices" }).first()).toBeVisible();
   });
 });

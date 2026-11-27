@@ -65,19 +65,40 @@ def coerce_decimal(value: Any, *, where: str, field: str, voucher: str) -> Decim
     if isinstance(value, bool):
         raise errors.ValidationError(
             f"Invalid {voucher}: {where}.{field} must be numeric",
-            field_errors=[{"field": f"{where}.{field}", "message": "must be numeric"}],
+            field_errors=[
+                {
+                    "field": f"{where}.{field}",
+                    "code": "accounting.error.amount_not_numeric",
+                    "message": "must be numeric",
+                }
+            ],
+            code="accounting.error.amount_not_numeric",
         )
     try:
         result = Decimal(str(value))
     except (InvalidOperation, ValueError, AttributeError) as exc:
         raise errors.ValidationError(
             f"Invalid {voucher}: {where}.{field} must be numeric",
-            field_errors=[{"field": f"{where}.{field}", "message": "must be numeric"}],
+            field_errors=[
+                {
+                    "field": f"{where}.{field}",
+                    "code": "accounting.error.amount_not_numeric",
+                    "message": "must be numeric",
+                }
+            ],
+            code="accounting.error.amount_not_numeric",
         ) from exc
     if not result.is_finite():
         raise errors.ValidationError(
             f"Invalid {voucher}: {where}.{field} must be finite",
-            field_errors=[{"field": f"{where}.{field}", "message": "must be finite"}],
+            field_errors=[
+                {
+                    "field": f"{where}.{field}",
+                    "code": "accounting.error.amount_not_finite",
+                    "message": "must be finite",
+                }
+            ],
+            code="accounting.error.amount_not_finite",
         )
     return result
 
@@ -87,7 +108,14 @@ def require_finite(value: Any, *, where: str, field: str, voucher: str) -> Decim
     if isinstance(value, bool) or not isinstance(value, Decimal) or not value.is_finite():
         raise errors.ValidationError(
             f"Invalid {voucher}: {where}.{field} must be a finite decimal",
-            field_errors=[{"field": f"{where}.{field}", "message": "must be finite"}],
+            field_errors=[
+                {
+                    "field": f"{where}.{field}",
+                    "code": "accounting.error.amount_not_finite",
+                    "message": "must be finite",
+                }
+            ],
+            code="accounting.error.amount_not_finite",
         )
     return value
 
@@ -101,9 +129,12 @@ def check_scale(value: Decimal, places: int, *, where: str, field: str, voucher:
             field_errors=[
                 {
                     "field": f"{where}.{field}",
+                    "code": "accounting.error.amount_scale",
                     "message": f"at most {places} decimal places",
                 }
             ],
+            code="accounting.error.amount_scale",
+            params={"places": places},
         )
 
 
@@ -112,7 +143,14 @@ def check_magnitude(value: Decimal, *, where: str, field: str, voucher: str) -> 
     if abs(value) >= MAX_AMOUNT:
         raise errors.ValidationError(
             f"Invalid {voucher}: {where}.{field} is too large",
-            field_errors=[{"field": f"{where}.{field}", "message": "amount is too large"}],
+            field_errors=[
+                {
+                    "field": f"{where}.{field}",
+                    "code": "accounting.error.amount_too_large",
+                    "message": "amount is too large",
+                }
+            ],
+            code="accounting.error.amount_too_large",
         )
 
 
@@ -249,14 +287,26 @@ def check_line_amounts(
     if debit < 0 or credit < 0:
         raise errors.ValidationError(
             f"Invalid {voucher}: {where} amounts must be non-negative",
-            field_errors=[{"field": where, "message": "amounts must be non-negative"}],
+            field_errors=[
+                {
+                    "field": where,
+                    "code": "accounting.error.amount_negative",
+                    "message": "amounts must be non-negative",
+                }
+            ],
+            code="accounting.error.amount_negative",
         )
     if not ((debit > 0 and credit == 0) or (credit > 0 and debit == 0)):
         raise errors.ValidationError(
             f"Invalid {voucher}: {where} needs exactly one side non-zero",
             field_errors=[
-                {"field": where, "message": "exactly one of debit/credit must be non-zero"}
+                {
+                    "field": where,
+                    "code": "accounting.error.one_sided_line",
+                    "message": "exactly one of debit/credit must be non-zero",
+                }
             ],
+            code="accounting.error.one_sided_line",
         )
     check_scale(debit, BASE_PLACES, where=where, field="debit", voucher=voucher)
     check_scale(credit, BASE_PLACES, where=where, field="credit", voucher=voucher)
@@ -273,9 +323,11 @@ def check_line_amounts(
             field_errors=[
                 {
                     "field": f"{where}.transaction_currency",
+                    "code": "accounting.error.currency_mismatch",
                     "message": "must match the account currency",
                 }
             ],
+            code="accounting.error.currency_mismatch",
         )
     if txn_amount is not None:
         check_scale(txn_amount, places, where=where, field="transaction_amount", voucher=voucher)

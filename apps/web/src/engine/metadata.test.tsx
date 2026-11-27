@@ -62,7 +62,7 @@ describe("metadata hooks", () => {
     await waitFor(() => {
       expect(result.current.data?.data.key).toBe(ENTITY);
     });
-    const cached = queryClient.getQueryData<{ etag: string }>(metaKeys.detail(ENTITY));
+    const cached = queryClient.getQueryData<{ etag: string }>(metaKeys.detail(ENTITY, "en"));
     expect(cached?.etag).toBe('"1:abc"');
   });
 
@@ -80,7 +80,7 @@ describe("metadata hooks", () => {
     });
     // Force a refetch past the 30s hook staleTime: the stored ETag must go
     // out as If-None-Match and the 304 must resolve to the cached copy.
-    await queryClient.invalidateQueries({ queryKey: metaKeys.detail(ENTITY) });
+    await queryClient.invalidateQueries({ queryKey: metaKeys.detail(ENTITY, "en") });
     await waitFor(() => {
       expect(result.current.isFetching).toBe(false);
     });

@@ -25,24 +25,31 @@ def test_hungarian_defaults() -> None:
     assert HU_DEFAULTS.language == "hu"
     assert HU_DEFAULTS.locale == "hu-HU"
     assert HU_DEFAULTS.currency == "HUF"
-    # ISO keeps two minor units; CLDR displays forint without fillér.
-    assert HU_DEFAULTS.currency_places == 2
-    assert HU_DEFAULTS.display_currency_places == 0
-    assert HU_DEFAULTS.first_weekday == 0
     assert HU_DEFAULTS.default_tax_provider == "hu"
-    assert HU_DEFAULTS.fiscal_year_start == (1, 1)
     assert HU_DEFAULTS.tax_id_label == "Adószám"
+    assert HU_DEFAULTS.tax_id_hint == "10773381-2-44 or HU10773381"
+    import re
+
+    assert re.fullmatch(HU_DEFAULTS.tax_id_pattern, "HU10773381")
+    assert re.fullmatch(HU_DEFAULTS.tax_id_pattern, "10773381-2-44")
+    assert not re.fullmatch(HU_DEFAULTS.tax_id_pattern, "10773381-1-01")
 
 
 @pytest.mark.parametrize(
     "value",
     [
-        "12345674",
-        "HU12345674",
-        "12345674-1",
-        "12345674-1-42",
-        "hu 12345674-1-42",
-        "12345674-5-99",
+        "10773381",
+        "10537914",
+        "10901232",
+        "12345676",
+        "HU10773381",
+        "10773381-2",
+        "10773381-2-44",
+        "10537914-4-44",
+        "10901232-2-44",
+        "12345676-1-42",
+        "hu 10773381-2-44",
+        "10773381-5-51",
     ],
 )
 def test_valid_tax_ids(value: str) -> None:
@@ -54,15 +61,23 @@ def test_valid_tax_ids(value: str) -> None:
     "value",
     [
         "",
+        "12345674",
         "12345678",
         "12345678-1-42",
+        "10773382",
+        "10537913",
+        "10901233",
+        "12345675",
         "1234567-1-42",
-        "12345674-6-42",
-        "12345674-1-00",
-        "12345674-1-100",
-        "HU1234567",
-        "XX12345674",
-        "12345674-1-4a",
+        "10773381-6-44",
+        "10773381-1-01",
+        "10773381-1-21",
+        "10773381-1-45",
+        "10773381-1-99",
+        "10773381-1-100",
+        "HU1077338",
+        "XX10773381",
+        "10773381-1-4a",
     ],
 )
 def test_invalid_tax_ids(value: str) -> None:
@@ -87,7 +102,7 @@ def test_valid_phone_numbers(value: str) -> None:
     assert HungaryCountryPack().validate_phone(value)
 
 
-@pytest.mark.parametrize("value", ["", "12345", "+49 30 1234567", "06 30 123"])
+@pytest.mark.parametrize("value", ["", "12345", "+49 30 1234567", "06 30 123", "+36 30 123 456"])
 def test_invalid_phone_numbers(value: str) -> None:
     assert not HungaryCountryPack().validate_phone(value)
 

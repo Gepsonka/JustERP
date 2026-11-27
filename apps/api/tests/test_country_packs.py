@@ -54,8 +54,6 @@ class FakePack:
             language="en",
             locale=f"en-{code}",
             currency=currency,
-            postal_code_pattern=r"^\d{4}$",
-            phone_pattern=r"^\+\d{6,15}$",
             tax_id_pattern=r"^[A-Z]{2}\d{6}$",
             default_tax_provider="fake",
         )
@@ -185,14 +183,14 @@ async def test_lists_packs_and_marks_tenant_availability(seed: dict[str, Any]) -
     response = await _request(app, "GET", "/api/v1/countries")
     assert response.status_code == 200, response.text
     body = response.json()
-    countries = {item["code"]: item for item in body["countries"]}
+    countries = {item["defaults"]["code"]: item for item in body["countries"]}
     assert set(countries) == {"AA", "ZZ"}
     assert countries["ZZ"]["available"] is True
     assert countries["ZZ"]["defaults"]["currency"] == "EUR"
     assert countries["ZZ"]["defaults"]["default_tax_provider"] == "fake"
     assert countries["AA"]["available"] is False
     assert body["selected"] == "ZZ"
-    assert body["selected_pack"]["code"] == "ZZ"
+    assert body["selected_pack"]["defaults"]["code"] == "ZZ"
 
 
 async def test_unknown_country_is_404_and_one_pack_route(seed: dict[str, Any]) -> None:
@@ -201,7 +199,7 @@ async def test_unknown_country_is_404_and_one_pack_route(seed: dict[str, Any]) -
     assert missing.status_code == 404, missing.text
     found = await _request(app, "GET", "/api/v1/countries/zz")
     assert found.status_code == 200, found.text
-    assert found.json()["country"]["code"] == "ZZ"
+    assert found.json()["country"]["defaults"]["code"] == "ZZ"
     assert found.json()["selected"] is False
 
 
@@ -209,7 +207,7 @@ async def test_any_signed_in_role_may_read_the_catalog(seed: dict[str, Any]) -> 
     app = _app_for(seed, _registries(FakePack("ZZ")), roles=("Sales User",))
     response = await _request(app, "GET", "/api/v1/countries")
     assert response.status_code == 200, response.text
-    assert [item["code"] for item in response.json()["countries"]] == ["ZZ"]
+    assert [item["defaults"]["code"] for item in response.json()["countries"]] == ["ZZ"]
 
 
 async def test_broken_pack_does_not_hide_healthy_ones(seed: dict[str, Any]) -> None:
@@ -221,8 +219,42 @@ async def test_broken_pack_does_not_hide_healthy_ones(seed: dict[str, Any]) -> N
     app = _app_for(seed, _registries(FakePack("ZZ"), broken=Broken()))
     response = await _request(app, "GET", "/api/v1/countries")
     assert response.status_code == 200, response.text
-    assert [item["code"] for item in response.json()["countries"]] == ["ZZ"]
+    assert [item["defaults"]["code"] for item in response.json()["countries"]] == ["ZZ"]
 
 
 def test_feature_name_matches_pack_code() -> None:
     assert country_pack_feature("zz") == "country.pack.zz"
+
+
+async def test_disabled_module_and_soft_deleted_company_are_not_selected(
+    seed: dict[str, Any],
+) -> None:
+    app = _app_for(seed, _registries(FakePack("ZZ")))
+    await _add_company(seed["admin"], seed, "ZZ")
+    await seed["admin"].execute(
+        "UPDATE meta.tenant_module SET state = 'disabled'"
+        " WHERE tenant_id = $1 AND module = 'packs'",
+        seed["tenant_id"],
+    )
+    disabled = await _request(app, "GET", "/api/v1/countries")
+    assert disabled.status_code == 200, disabled.text
+    zz = next(item for item in disabled.json()["countries"] if item["defaults"]["code"] == "ZZ")
+    assert zz["available"] is False
+    assert disabled.json()["selected"] == "ZZ"
+    # A soft-deleted company must not select a country.
+    await seed["admin"].execute(
+        "UPDATE core.company SET deleted_at = now() WHERE tenant_id = $1",
+        seed["tenant_id"],
+    )
+    gone = await _request(app, "GET", "/api/v1/countries")
+    assert gone.json()["selected"] is None
+    assert gone.json()["selected_pack"] is None
+
+
+async def test_selected_flag_is_per_pack(seed: dict[str, Any]) -> None:
+    app = _app_for(seed, _registries(FakePack("ZZ"), FakePack("AA")))
+    await _add_company(seed["admin"], seed, "ZZ")
+    selected = await _request(app, "GET", "/api/v1/countries/zz")
+    other = await _request(app, "GET", "/api/v1/countries/aa")
+    assert selected.json()["selected"] is True
+    assert other.json()["selected"] is False

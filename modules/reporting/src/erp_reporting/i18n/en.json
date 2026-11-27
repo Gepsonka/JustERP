@@ -103,5 +103,6 @@
   "reporting.ReportRun.fields.result_key.label": "Result key",
   "reporting.ReportRun.fields.result_size.label": "Result size",
   "reporting.ReportRun.fields.total_rows.label": "Total rows",
-  "reporting.ReportRun.fields.error.label": "Error"
+  "reporting.ReportRun.fields.error.label": "Error",
+  "reporting.nav.section.reporting": "Reporting"
 }

@@ -31,6 +31,43 @@ import typer
 
 from erp_cli.common import repo_root
 
+#: A catalog marked complete may still carry this many legitimately identical
+#: values (codes, brand names, symbols) before check warns about coverage.
+IDENTICAL_WARNING_THRESHOLD = 10
+_IDENTICAL_ALLOWLIST = frozenset(
+    {
+        "—",
+        "— ",
+        "JustERP",
+        "PDF",
+        "CSV",
+        "XLSX",
+        "JSON",
+        "URL",
+        "ID",
+        "API",
+        "HTTP",
+        "HTTPS",
+        "IBAN",
+        "SKU",
+        "UOM",
+        "VAT",
+        "ÁFA",
+        "EUR",
+        "USD",
+        "HUF",
+        "JPY",
+        "KWD",
+    }
+)
+_HTML_RE = re.compile(r"</?[A-Za-z][^>]*>")
+_ARG_RE = re.compile(r"\{([A-Za-z_][\w]*)\s*(?:,|\})")
+_PLURAL_RE = re.compile(
+    r"\{\s*([A-Za-z_][\w]*)\s*,\s*(plural|selectordinal)\s*,\s*(.*?)\}\s*$",
+    re.DOTALL,
+)
+
+
 i18n_app = typer.Typer(
     name="i18n",
     help="Extract, check and report translation catalog keys.",
@@ -362,6 +399,89 @@ def _has_letter(text: str) -> bool:
     return any(unicodedata.category(char).startswith("L") for char in text)
 
 
+def _message_arguments(pattern: str) -> set[str]:
+    """Argument names referenced by a pattern (via the shared ICU parser)."""
+    from erp_core.i18n.messageformat import analyze_message
+
+    return analyze_message(pattern)[0]
+
+
+def _plural_categories(pattern: str) -> list[set[str]]:
+    """Every plural/selectordinal block's explicit categories."""
+    from erp_core.i18n.messageformat import analyze_message
+
+    return analyze_message(pattern)[1]
+
+
+def _sample_args(pattern: str, language: str) -> dict[str, Any]:
+    """Safe sample values for every arg so the parser/formatter runs."""
+    args: dict[str, Any] = {}
+    for name in _message_arguments(pattern):
+        segment = re.search(rf"\{{{re.escape(name)}\s*,([^}}]*)\}}", pattern)
+        kind = segment.group(1).split(",", 1)[0].strip() if segment else ""
+        if kind in ("plural", "selectordinal", "number", "integer", "percent"):
+            args[name] = 1
+        elif kind == "select":
+            args[name] = "other"
+        elif kind == "date":
+            args[name] = "2026-03-04"
+        elif kind == "time":
+            args[name] = "12:30"
+        else:
+            args[name] = f"sample-{name}"
+    return args
+
+
+def _validate_message(
+    *, namespace: str, language: str, key: str, pattern: str, english: str
+) -> list[str]:
+    """Parse one translated message and compare its ICU arguments to English."""
+    problems: list[str] = []
+    if not isinstance(pattern, str) or not pattern.strip():
+        return [f"{namespace}: {language}.json key {key!r} is empty"]
+    if _HTML_RE.search(pattern):
+        problems.append(f"{namespace}: {language}.json key {key!r} contains HTML")
+    try:
+        from erp_core.i18n.formats import plural_category
+        from erp_core.i18n.messageformat import format_message
+
+        if _message_arguments(pattern) != _message_arguments(english):
+            problems.append(
+                f"{namespace}: {language}.json key {key!r} has different ICU placeholders"
+            )
+        categories = _plural_categories(pattern)
+        allowed = {plural_category(number, locale=language) for number in range(0, 201)}
+        allowed.add("other")
+        for block in categories:
+            if "other" not in block:
+                problems.append(
+                    f"{namespace}: {language}.json key {key!r} plural is missing 'other'"
+                )
+            bad = sorted(
+                category
+                for category in block
+                if not category.startswith("=") and category not in allowed
+            )
+            if bad:
+                problems.append(
+                    f"{namespace}: {language}.json key {key!r} has invalid plural "
+                    f"categor{'y' if len(bad) == 1 else 'ies'} {bad}"
+                )
+        format_message(pattern, language, _sample_args(pattern, language))
+    except Exception as exc:  # parser or formatter error: the message is invalid
+        problems.append(f"{namespace}: {language}.json key {key!r} is not valid ICU: {exc}")
+    return problems
+
+
+def _identical_count(english: dict[str, str], messages: dict[str, str]) -> int:
+    """Values byte-identical to English, excluding reviewed brand/technical tokens."""
+    return sum(
+        1
+        for key, value in messages.items()
+        if key in english and value == english[key] and value.strip() not in _IDENTICAL_ALLOWLIST
+    )
+
+
 def _catalog_completeness(path: Path) -> str:
     """The catalog's ``_meta.completeness`` (``"complete"`` when absent).
 
@@ -383,36 +503,43 @@ def _catalog_completeness(path: Path) -> str:
 
 
 def catalog_fallback_warnings(root: Path) -> list[str]:
-    """Missing keys in incomplete catalogs (fallback to English, not an error).
+    """Missing keys (incomplete) and English-copy warnings (complete catalogs).
 
-    One warning with a count per incomplete language, e.g.
-    ``kernel: de.json falls back to English for 12 keys``. Complete
-    catalogs never warn here; their missing keys are hard errors in
-    :func:`check_catalogs`.
+    An incomplete catalog falls back per key to English and reports the
+    missing count. A complete catalog with more than a small threshold of
+    values byte-identical to English warns that it is not really translated
+    (brand codes and symbols are allowlisted).
     """
     warnings: list[str] = []
     namespaces = catalog_namespaces(root)
     for namespace, directory in sorted(namespaces.items()):
         en_path = directory / "en.json"
         try:
-            english = {k for k in _read_json(en_path) if k != "_meta"}
+            english = {k: v for k, v in _read_json(en_path).items() if k != "_meta"}
         except (OSError, ValueError):
             continue
+        english_keys = set(english)
         for catalog_path in sorted(directory.glob("*.json")):
             if catalog_path.name in ("en.json", "en-XA.json", "ar-XB.json"):
                 continue
-            if _catalog_completeness(catalog_path) == "complete":
-                continue
             try:
-                messages = {k for k in _read_json(catalog_path) if k != "_meta"}
+                document = {k: v for k, v in _read_json(catalog_path).items() if k != "_meta"}
             except (OSError, ValueError):
                 continue
-            missing = len(english - messages)
-            if missing:
-                warnings.append(
-                    f"{namespace}: {catalog_path.name} falls back to English"
-                    f" for {missing} keys (bulk translation pass pending)"
-                )
+            if _catalog_completeness(catalog_path) != "complete":
+                missing = len(english_keys - set(document))
+                if missing:
+                    warnings.append(
+                        f"{namespace}: {catalog_path.name} falls back to English"
+                        f" for {missing} keys (bulk translation pass pending)"
+                    )
+            else:
+                identical = _identical_count(english, document)
+                if identical > IDENTICAL_WARNING_THRESHOLD:
+                    warnings.append(
+                        f"{namespace}: {catalog_path.name} has {identical} values "
+                        "identical to English (mark the catalog partial or translate them)"
+                    )
     return warnings
 
 
@@ -493,6 +620,16 @@ def check_catalogs(root: Path) -> list[str]:
                     problems.append(f"{namespace}: {language}.json is missing key {key!r}")
             for key in sorted(set(messages) - set(english)):
                 problems.append(f"{namespace}: {language}.json has stale key {key!r}")
+            for key in sorted(set(messages) & set(english)):
+                problems.extend(
+                    _validate_message(
+                        namespace=namespace,
+                        language=language,
+                        key=key,
+                        pattern=messages[key],
+                        english=english[key],
+                    )
+                )
         # No undeclared catalog files: a shipped language must be declared
         # (module.yaml i18n.languages), so coverage stays intentional.
         declared_files = {f"{code}.json" for code in required.get(namespace, ["en"])}
@@ -601,14 +738,21 @@ def stats_command() -> None:
         for path in sorted(directory.glob("*.json")):
             if path.name == "en.json":
                 continue
-            messages = {k for k in _read_json(path) if k != "_meta"}
+            document = {k: v for k, v in _read_json(path).items() if k != "_meta"}
+            messages = set(document)
             missing = len(english - messages)
             stale = len(messages - english)
+            english_values = {
+                k: v for k, v in _read_json(directory / "en.json").items() if k != "_meta"
+            }
+            identical = _identical_count(english_values, document)
+            translated = len(messages & english) - identical
             fallback = ""
             if missing and _catalog_completeness(path) != "complete":
                 fallback = " (fallback to English)"
             typer.echo(
                 f"[{namespace}] {path.stem}: {len(messages)} keys,"
+                f" translated {translated}, identical {identical},"
                 f" missing {missing}, stale {stale}{fallback}"
             )
 

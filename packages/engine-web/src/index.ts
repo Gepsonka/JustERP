@@ -91,6 +91,8 @@ export {
 } from "./expressions/index.js";
 export {
   currencyFractionDigits,
+  currencyStorageFractionDigits,
+  currencyValueFractionDigits,
   formatCurrencyDecimal,
   formatDecimalString,
   formatPercentScaled,

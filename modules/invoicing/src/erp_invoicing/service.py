@@ -252,7 +252,14 @@ class InvoiceService:
             if amount <= 0:
                 raise errors.ValidationError(
                     "Invalid payment: allocated amounts must be greater than zero",
-                    field_errors=[{"field": "allocations", "message": "must be greater than zero"}],
+                    field_errors=[
+                        {
+                            "field": "allocations",
+                            "code": "invoicing.error.allocation_not_positive",
+                            "message": "must be greater than zero",
+                        }
+                    ],
+                    code="invoicing.error.allocation_not_positive",
                 )
             row = rows[key]
             docstatus = int(row["docstatus"])
@@ -276,6 +283,7 @@ class InvoiceService:
                         field_errors=[
                             {
                                 "field": "allocations",
+                                "code": "invoicing.error.outstanding_exceeds_total",
                                 "message": "the invoice outstanding amount cannot exceed its total",
                             }
                         ],
@@ -288,6 +296,7 @@ class InvoiceService:
                         field_errors=[
                             {
                                 "field": "allocations",
+                                "code": "invoicing.error.allocation_exceeds_outstanding",
                                 "message": "allocated more than the invoice outstanding amount",
                             }
                         ],

@@ -108,13 +108,21 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
         from erp_core.countries import country_pack_for_tenant
 
         pack = await country_pack_for_tenant(
-            engine.tx.connection, tenant_id=tenant_id, services=ctx.services
+            engine.tx.connection,
+            tenant_id=tenant_id,
+            services=ctx.services,
+            features=ctx.features,
         )
         if pack is None:
             return
         provided = set(getattr(ctx, "provided_fields", frozenset()))
         if "currency_code" not in provided:
-            doc["currency_code"] = pack.defaults.currency
+            settings_currency = await engine.tx.connection.fetchval(
+                "SELECT base_currency FROM invoicing.invoice_settings"
+                " WHERE tenant_id = $1 AND deleted_at IS NULL",
+                tenant_id,
+            )
+            doc["currency_code"] = valid_currency_code(settings_currency) or pack.defaults.currency
         if "tax_country" not in provided and not doc.get("tax_country"):
             doc["tax_country"] = pack.code
 
@@ -188,6 +196,49 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
                     }
                 ],
                 code="invoicing.error.due_before_posting",
+            )
+
+    async def validate_tax_number(doc: Any, ctx: Any) -> None:
+        """Validate the party tax id against the active country pack."""
+        if not isinstance(doc, dict):
+            return
+        value = doc.get("tax_number")
+        if value is None or str(value).strip() == "":
+            return
+        from erp_core.countries import (
+            country_pack_feature,
+            first_company_locale,
+            normalize_country_code,
+            resolve_country_pack,
+        )
+
+        engine, tenant_id, _ = _request_state(ctx, entity)
+        # The number belongs to the party; validate the party's country
+        # pack when it is available, not the seller's tax country.
+        country = normalize_country_code(str(doc.get("party_country") or ""))
+        if not country:
+            country = normalize_country_code(str(doc.get("tax_country") or ""))
+        if not country:
+            country, _language = await first_company_locale(
+                engine.tx.connection, tenant_id=tenant_id
+            )
+        pack = resolve_country_pack(ctx.services, country)
+        if pack is None or not await ctx.features.available(country_pack_feature(pack.code)):
+            return
+        if not pack.validate_tax_id(str(value)):
+            label = pack.defaults.tax_id_label
+            message = f"is not a valid {label}"
+            raise errors.ValidationError(
+                f"Invalid {entity} document: tax_number {message}",
+                field_errors=[
+                    {
+                        "field": "tax_number",
+                        "code": "invoicing.error.invalid_tax_id",
+                        "message": message,
+                    }
+                ],
+                code="invoicing.error.invalid_tax_id",
+                params={"label": label},
             )
 
     async def after_insert(doc: Any, ctx: Any) -> None:
@@ -330,6 +381,7 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
     return {
         "before_insert": reset_status,
         "validate": validate_dates,
+        "before_validate": validate_tax_number,
         "before_update": guard_status,
         "after_insert": after_insert,
         "after_update": after_update,

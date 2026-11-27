@@ -423,6 +423,10 @@ async def test_hungarian_navigation_labels(seed: dict[str, Any]) -> None:
     )
     assert response.status_code == 200, response.text
     assert response.headers["content-language"] == "hu"
+    assert response.headers["etag"].endswith(':hu"')
+    english = await _request(app, "GET", "/api/v1/meta/navigation")
+    assert english.headers["etag"] != response.headers["etag"]
+    assert english.headers["etag"].endswith(':en"')
     entries = {entry["path"]: entry for entry in response.json()["navigation"]}
     company = entries["/app/core.Company"]
     assert company["label"] == "Vállalat"
@@ -517,3 +521,30 @@ def test_finance_module_hungarian_metadata_labels_are_complete() -> None:
             assert catalog[f"{entity}.label"]
             for field in document.get("fields", []):
                 assert catalog[f"{entity}.fields.{field['name']}.label"]
+
+
+def test_every_finance_error_code_has_english_and_hungarian_keys() -> None:
+    import json
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[3]
+    pattern = re.compile(
+        r'"(?:code|"code"):\s*"((?:accounting|invoicing|payments|tax_hu)\.[a-z_.]+)"'
+    )
+    for module in ("accounting", "invoicing", "payments", "tax_hu"):
+        codes: set[str] = set()
+        for path in sorted((root / "modules" / module / "src").rglob("*.py")):
+            codes.update(pattern.findall(path.read_text(encoding="utf-8")))
+            codes.update(
+                re.findall(
+                    r'code="((?:accounting|invoicing|payments|tax_hu)\.[a-z_.]+)"',
+                    path.read_text(encoding="utf-8"),
+                )
+            )
+        assert codes, module
+        directory = root / "modules" / module / "src" / f"erp_{module}" / "i18n"
+        for language in ("en", "hu"):
+            catalog = json.loads((directory / f"{language}.json").read_text(encoding="utf-8"))
+            missing = sorted(code for code in codes if code not in catalog)
+            assert missing == [], f"{module} {language} misses codes {missing}"

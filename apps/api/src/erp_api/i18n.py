@@ -91,15 +91,40 @@ def error_template_key(code: str) -> str:
     return f"error.code.{code}"
 
 
+def _format_message(
+    template_key: str, *, language: str, args: dict[str, Any], fallback: str
+) -> str:
+    """Translate with a safe fallback: a missing arg never leaks ``{name}``."""
+    try:
+        rendered = translate(template_key, language=language, args=args, default="")
+    except Exception:
+        rendered = ""
+    if rendered and "{" not in rendered:
+        return rendered
+    # The source entry message is already human text; prefer it over a
+    # half-substituted catalog template.
+    if fallback and "{" not in fallback:
+        return fallback
+    try:
+        english = translate(template_key, language="en", args=args, default="")
+    except Exception:
+        english = ""
+    return english if english and "{" not in english else fallback
+
+
 def localize_field_errors(
-    entries: list[dict[str, str]] | None, *, language: str
+    entries: list[dict[str, str]] | None,
+    *,
+    language: str,
+    params: dict[str, Any] | None = None,
 ) -> list[dict[str, str]] | None:
     """Localize per-field messages carrying a stable ``code``.
 
-    Entries without a code (or without a template for it) keep their
-    English source message; ``field`` and ``code`` are never renamed.
-    Module-namespaced codes resolve through the module catalog, kernel
-    codes through the kernel catalog, with English source fallback.
+    Exception-level ``params`` (currency, base, date, ...) are merged into
+    every entry so a coded field message gets the same substitution as the
+    problem detail. When an argument is missing the English entry message
+    stays visible instead of ``{currency}``. Module-namespaced codes resolve
+    through that module's catalog, kernel codes through the kernel catalog.
     """
     if not entries:
         return entries
@@ -110,12 +135,21 @@ def localize_field_errors(
             localized.append(dict(entry))
             continue
         template_key = error_template_key(code)
-        template = translate(template_key, language="en", default="")
-        if not template:
+        english_template = translate(template_key, language="en", default="")
+        if not english_template:
             localized.append(dict(entry))
             continue
-        args = {"field": entry.get("field", ""), **_entry_params(entry)}
-        message = translate(template_key, language=language, args=args, default="")
+        args = {
+            **(params or {}),
+            "field": entry.get("field", ""),
+            **_entry_params(entry),
+        }
+        message = _format_message(
+            template_key,
+            language=language,
+            args=args,
+            fallback=entry.get("message", ""),
+        )
         localized.append({**entry, "message": message or entry.get("message", "")})
     return localized
 
@@ -134,7 +168,10 @@ def localize_detail(exc: BaseException, *, language: str) -> str:
     if not translate(template_key, language="en", default=""):
         return str(exc)
     try:
-        return translate(template_key, language=language, args=params, default=str(exc))
+        rendered = translate(template_key, language=language, args=params, default=str(exc))
+        # A missing argument must never leak ``{date}`` into the problem
+        # detail; the raised English source is always human text.
+        return str(exc) if "{" in rendered else rendered
     except Exception:
         return str(exc)
 

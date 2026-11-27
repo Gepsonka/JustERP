@@ -177,16 +177,25 @@ describe("QuantityWidget", () => {
 });
 
 describe("locale-aware money and percent display", () => {
-  it("uses the currency's CLDR places when no precision is configured", () => {
-    render(
+  it("never hides stored fillér but shows whole forint without them", () => {
+    const { rerender } = render(
       <CurrencyWidget
         def={def({ type: "currency", options: { currency: "HUF" } })}
-        value="1234.50"
+        value="301.50"
         onChange={() => undefined}
         locale="hu"
       />,
     );
-    expect(screen.getByLabelText("Amount")).toHaveValue("1\u00a0235\u00a0Ft");
+    expect(screen.getByLabelText("Amount")).toHaveValue("301,50\u00a0Ft");
+    rerender(
+      <CurrencyWidget
+        def={def({ type: "currency", options: { currency: "HUF" } })}
+        value="302"
+        onChange={() => undefined}
+        locale="hu"
+      />,
+    );
+    expect(screen.getByLabelText("Amount")).toHaveValue("302\u00a0Ft");
   });
 
   it("keeps two places for a two-place currency", () => {

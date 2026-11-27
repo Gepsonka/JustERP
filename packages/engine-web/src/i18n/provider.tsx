@@ -113,6 +113,14 @@ export function I18nProvider({
   const onLanguageChangeRef = useRef(onLanguageChange);
   onLanguageChangeRef.current = onLanguageChange;
 
+  // The shell resolves the server language after sign-in (profile, tenant
+  // default, Accept-Language). That prop change must swap the provider's
+  // catalog too, not only the shell's local state.
+  useEffect(() => {
+    if (initialLanguage !== language) setLanguageState(initialLanguage);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- prop sync only
+  }, [initialLanguage]);
+
   useEffect(() => {
     if (initialMessages !== undefined) return;
     let cancelled = false;

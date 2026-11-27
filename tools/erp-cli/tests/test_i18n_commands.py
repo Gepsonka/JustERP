@@ -126,3 +126,164 @@ def test_new_module_language_is_a_drop_in(tmp_path: Path) -> None:
     assert problems == [f"{DUMMY}: de.json is missing key '{DUMMY}.area.action'"]
     # The typo'd-key guard keeps working on scratch roots too.
     assert check_hardcoded(tmp_path) == []
+
+
+def _scratch_complete_module(root: Path) -> Path:
+    """A complete module catalog pair plus one metadata label."""
+    import shutil
+
+    kernel_dir = root / "packages/erp-core/src/erp_core/i18n/catalogs"
+    kernel_dir.mkdir(parents=True)
+    for catalog in REPO_CATALOGS.glob("*.json"):
+        shutil.copy(catalog, kernel_dir / catalog.name)
+    module = root / "modules" / DUMMY
+    i18n_dir = module / "src" / f"erp_{DUMMY}" / "i18n"
+    i18n_dir.mkdir(parents=True)
+    english = {
+        "dummy.area.title": "Hello {name}",
+        "dummy.area.count": "{count, plural, one {# item} other {# items}}",
+        "dummy.Thing.label": "Thing",
+        "dummy.Thing.fields.title.label": "Title",
+    }
+    hungarian = {
+        "dummy.area.title": "Szia {name}",
+        "dummy.area.count": "{count, plural, one {# elem} other {# elem}}",
+        "dummy.Thing.label": "Dolog",
+        "dummy.Thing.fields.title.label": "Cím",
+    }
+    (i18n_dir / "en.json").write_text(json.dumps(english), encoding="utf-8")
+    (i18n_dir / "hu.json").write_text(json.dumps(hungarian), encoding="utf-8")
+    (module / "module.yaml").write_text(
+        f"name: {DUMMY}\nversion: 0.1.0\ni18n:\n  languages: [hu]\n", encoding="utf-8"
+    )
+    entity = module / "metadata" / "entities"
+    entity.mkdir(parents=True)
+    (entity / "thing.yaml").write_text(
+        "entity: Thing\nmodule: dummy\nlabel: Thing\nfields:\n"
+        "  - name: title\n    type: data\n    label: Title\n",
+        encoding="utf-8",
+    )
+    return i18n_dir
+
+
+def _mutate(path: Path, key: str, value: str) -> None:
+    document = json.loads(path.read_text(encoding="utf-8"))
+    document[key] = value
+    path.write_text(json.dumps(document), encoding="utf-8")
+
+
+def test_check_rejects_bad_icu_placeholders_and_values(tmp_path: Path) -> None:
+    i18n_dir = _scratch_complete_module(tmp_path)
+    hu = i18n_dir / "hu.json"
+    expected = {
+        "lost": "different ICU placeholders",
+        "extra": "different ICU placeholders",
+        "syntax": "is not valid ICU",
+        "plural": "plural requires an 'other' option",
+        "category": "invalid plural category",
+        "empty": "is empty",
+        "html": "contains HTML",
+    }
+    mutations = {
+        "lost": ("dummy.area.title", "Szia"),
+        "extra": ("dummy.area.title", "Szia {name} {other}"),
+        "syntax": ("dummy.area.title", "Szia {name"),
+        "plural": ("dummy.area.count", "{count, plural, one {# elem}}"),
+        "category": ("dummy.area.count", "{count, plural, uno {#} other {#}}"),
+        "empty": ("dummy.area.title", ""),
+        "html": ("dummy.area.title", "<b>Szia</b> {name}"),
+    }
+    for name, (key, value) in mutations.items():
+        original = json.loads(hu.read_text(encoding="utf-8"))
+        _mutate(hu, key, value)
+        problems = check_catalogs(tmp_path)
+        assert any(expected[name] in problem for problem in problems), (name, problems)
+        hu.write_text(json.dumps(original), encoding="utf-8")
+
+
+def test_check_rejects_stale_and_missing_keys(tmp_path: Path) -> None:
+    i18n_dir = _scratch_complete_module(tmp_path)
+    hu = i18n_dir / "hu.json"
+    document = json.loads(hu.read_text(encoding="utf-8"))
+    document["dummy.stale.key"] = "Elavult"
+    hu.write_text(json.dumps(document), encoding="utf-8")
+    assert any("has stale key 'dummy.stale.key'" in item for item in check_catalogs(tmp_path))
+    document.pop("dummy.stale.key")
+    document.pop("dummy.area.title")
+    hu.write_text(json.dumps(document), encoding="utf-8")
+    assert any("is missing key 'dummy.area.title'" in item for item in check_catalogs(tmp_path))
+
+
+def test_metadata_label_keys_collects_entity_field_option_and_view(tmp_path: Path) -> None:
+    from erp_cli.i18n import metadata_label_keys
+
+    module = tmp_path / "modules" / DUMMY
+    entities = module / "metadata" / "entities"
+    views = module / "metadata" / "views"
+    entities.mkdir(parents=True)
+    views.mkdir(parents=True)
+    (entities / "thing.yaml").write_text(
+        "entity: Thing\nmodule: dummy\nlabel: Thing\nfields:\n"
+        "  - name: status\n    type: select\n    label: Status\n"
+        "    options: { choices: [Active, Archived] }\n",
+        encoding="utf-8",
+    )
+    (views / "thing.form.yaml").write_text(
+        "view: Thing.form\nentity: dummy.Thing\ntype: form\nlayout:\n"
+        "  - tab: { id: tab_details, label: Details }\n",
+        encoding="utf-8",
+    )
+    keys = metadata_label_keys(module / "metadata", DUMMY)
+    assert keys == {
+        "dummy.Thing.label",
+        "dummy.Thing.fields.status.label",
+        "dummy.Thing.fields.status.options.Active",
+        "dummy.Thing.fields.status.options.Archived",
+        "dummy.Thing.views.form.tab_details.label",
+    }
+
+
+def test_check_reports_each_missing_metadata_label(tmp_path: Path) -> None:
+    i18n_dir = _scratch_complete_module(tmp_path)
+    module = tmp_path / "modules" / DUMMY
+    entities = module / "metadata" / "entities"
+    views = module / "metadata" / "views"
+    views.mkdir(parents=True)
+    (entities / "thing.yaml").write_text(
+        "entity: Thing\nmodule: dummy\nlabel: Thing\nfields:\n"
+        "  - name: status\n    type: select\n    label: Status\n"
+        "    options: { choices: [Active, Archived] }\n",
+        encoding="utf-8",
+    )
+    (views / "thing.form.yaml").write_text(
+        "view: Thing.form\nentity: dummy.Thing\ntype: form\nlayout:\n"
+        "  - tab: { id: tab_details, label: Details }\n",
+        encoding="utf-8",
+    )
+    document = json.loads((i18n_dir / "en.json").read_text(encoding="utf-8"))
+    document.pop("dummy.Thing.label")
+    (i18n_dir / "en.json").write_text(json.dumps(document), encoding="utf-8")
+    problems = check_catalogs(tmp_path)
+    for key in (
+        "dummy.Thing.fields.status.label",
+        "dummy.Thing.fields.status.options.Active",
+        "dummy.Thing.fields.status.options.Archived",
+        "dummy.Thing.views.form.tab_details.label",
+    ):
+        assert any(f"metadata label {key!r} is missing from en.json" in p for p in problems), key
+
+
+def test_complete_catalog_with_many_english_values_warns(tmp_path: Path) -> None:
+    from erp_cli.i18n import catalog_fallback_warnings
+
+    i18n_dir = _scratch_complete_module(tmp_path)
+    hu_path = i18n_dir / "hu.json"
+    document = json.loads(hu_path.read_text(encoding="utf-8"))
+    for index in range(15):
+        document[f"dummy.area.english_{index}"] = f"English {index}"
+        english = json.loads((i18n_dir / "en.json").read_text(encoding="utf-8"))
+        english[f"dummy.area.english_{index}"] = f"English {index}"
+        (i18n_dir / "en.json").write_text(json.dumps(english), encoding="utf-8")
+    hu_path.write_text(json.dumps(document), encoding="utf-8")
+    warnings = catalog_fallback_warnings(tmp_path)
+    assert any("identical to English" in warning for warning in warnings)

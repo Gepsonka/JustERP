@@ -151,5 +151,11 @@
   "invoicing.SalesInvoice.views.form.sec_notes.label": "Notes",
   "invoicing.error.due_before_posting": "The due date must be on or after the posting date.",
   "invoicing.error.unknown_currency": "The currency {currency} is not active in Master data.",
-  "invoicing.error.missing_exchange_rate": "There is no {currency} to {base} exchange rate for the posting date."
+  "invoicing.error.missing_exchange_rate": "There is no {currency} to {base} exchange rate for the posting date.",
+  "invoicing.error.invalid_tax_id": "The tax number {label} is not valid for this country.",
+  "invoicing.error.allocation_not_positive": "Allocated amounts must be greater than zero.",
+  "invoicing.error.outstanding_exceeds_total": "The invoice outstanding amount cannot exceed its total.",
+  "invoicing.error.allocation_exceeds_outstanding": "Allocated more than the invoice outstanding amount.",
+  "invoicing.error.invalid_exchange_rate": "The exchange rate must be greater than zero.",
+  "invoicing.error.total_not_positive": "The document total must be greater than zero."
 }

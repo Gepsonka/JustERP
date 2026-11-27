@@ -933,12 +933,11 @@
   "core.UserViewSettings.fields.entity_key.label": "Entity",
   "core.UserViewSettings.fields.view_type.label": "View type",
   "core.UserViewSettings.fields.settings.label": "Settings",
-  "nav.section.accounting": "Accounting",
   "nav.section.administration": "Administration",
   "nav.section.core": "Core",
   "nav.section.inventory": "Inventory",
   "nav.section.master_data": "Master data",
-  "nav.section.purchasing": "Purchasing",
-  "nav.section.reporting": "Reporting",
-  "nav.section.sales": "Sales"
+  "error.code.invalid_company_country": "The country must be a two-letter ISO code (for example HU).",
+  "error.code.invalid_company_language": "The language is not supported.",
+  "error.code.invalid_company_currency": "The currency must be a three-letter ISO code (for example HUF)."
 }

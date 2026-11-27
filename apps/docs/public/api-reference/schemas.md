@@ -178,25 +178,16 @@ Required: `key`, `view_type`, `layout`
 
 Type: `object`
 
-Required: `code`, `name`, `language`, `locale`, `currency`, `currency_places`, `first_weekday`, `tax_id_label`
+Required: `code`, `name`, `language`, `locale`, `currency`, `tax_id_label`
 
 | Property | Type |
 | --- | --- |
-| `address_format` | `array[string]` |
 | `code` | `string` |
 | `currency` | `string` |
-| `currency_places` | `integer` |
-| `date_format` | `string \| null` |
 | `default_tax_provider` | `string \| null` |
-| `display_currency_places` | `integer \| null` |
-| `first_weekday` | `integer` |
-| `fiscal_year_start` | `array[integer]` |
 | `language` | `string` |
 | `locale` | `string` |
 | `name` | `string` |
-| `number_format` | `string \| null` |
-| `phone_pattern` | `string \| null` |
-| `postal_code_pattern` | `string \| null` |
 | `tax_id_hint` | `string \| null` |
 | `tax_id_label` | `string` |
 | `tax_id_pattern` | `string \| null` |
@@ -215,14 +206,12 @@ Type: `object`
 
 Type: `object`
 
-Required: `code`, `label`, `defaults`
+Required: `defaults`
 
 | Property | Type |
 | --- | --- |
 | `available` | `boolean` |
-| `code` | `string` |
 | `defaults` | `CountryDefaultsOut` |
-| `label` | `string` |
 | `reason` | `string \| null` |
 
 ## `CountryPackResponse`

@@ -17,11 +17,16 @@ pack ship `hu` catalogs, including metadata labels, statement rows,
 buttons, validation messages and date/number formats.
 
 The Hungarian catalogs are a **machine-assisted first draft**. Their
-`_meta.provenance` says so, the language is marked **beta**, and they are
-pending review by a native speaker. The translation policy below is
-unchanged: a language is listed as fully supported only after native
-review. Until then Hungarian is usable, complete key-for-key, and any
-reviewer correction is a normal catalog change.
+`_meta.provenance` says so, the language is marked **beta**, the kernel
+catalog is marked **partial**, and they are pending review by a native
+speaker. The translation policy below is unchanged: a language is listed as
+fully supported only after native review. Until then Hungarian is usable,
+key-for-key complete, and any reviewer correction is a normal catalog
+change. The finance modules and the finance-facing kernel screens/menus are
+translated; some kernel administration screens (access roles/matrix,
+users, custom-field editor, theme editor) still show English source text.
+`erp i18n stats` reports that honestly as identical values rather than
+claiming complete coverage.
 
 Other languages for the finance modules (for example German beyond the
 kernel catalog) remain future work.
@@ -44,10 +49,19 @@ kernel catalog) remain future work.
   `accounting.Account.fields.account_code.label`. `erp i18n check`
   enforces that every metadata label in an installed module with a
   catalog has an English key and, for a complete language, a translation.
+  It also parses every message with the shared ICU parser, compares the
+  placeholder set to English, validates plural categories, and rejects
+  empty/HTML values.
 - Module user-facing errors carry a module-namespaced code such as
   `tax_hu.error.unknown_category`; the API resolves it through that
   module's catalog per request language and keeps the English source
-  text as the fallback and in logs.
+  text as the fallback and in logs. Coverage is partial and explicit:
+  **34 coded errors across the four finance modules, against about 259
+  `raise errors.*` sites**. The normal invoice/payment/posting/statement
+  and tax-settings paths (amounts, currency/rate, closed period, missing
+  account, over-allocation, tax category/rate, status transitions) are
+  coded; rarer integration and data-shape branches still carry English
+  source text and are follow-up work, not silently claimed as translated.
 
 ## Coverage
 

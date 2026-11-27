@@ -1,6 +1,11 @@
 import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { formatCurrencyDecimal, formatDecimalString, formatPercentValue } from "@justerp/engine";
+import {
+  formatCurrencyDecimal,
+  formatDate,
+  formatDecimalString,
+  formatPercentValue,
+} from "@justerp/engine";
 import {
   fetchBalanceSheetStatement,
   fetchDrillDown,
@@ -11,6 +16,7 @@ import {
   type DrillDownQuery,
   type FiscalPeriodOption,
   type FiscalYearOption,
+  type StatementPeriod,
   type StatementQuery,
 } from "./accountingApi.js";
 
@@ -107,7 +113,7 @@ export function formatStatementMoney(
   locale: string,
 ): string {
   if (currency !== null && currency !== "") {
-    return formatCurrencyDecimal(value, currency, locale, 2);
+    return formatCurrencyDecimal(value, currency, locale);
   }
   return formatDecimalString(value, locale, {
     minimumFractionDigits: 2,
@@ -118,6 +124,28 @@ export function formatStatementMoney(
 /** Percentage change display (the API already sends 0-100 values). */
 export function formatStatementPercent(value: string, locale: string): string {
   return formatPercentValue(value, locale);
+}
+
+
+/** Localized statement column label: the backend sends a stable code. */
+export function statementColumnLabel(
+  column: StatementPeriod,
+  language: string,
+  t: (key: string, args?: Record<string, unknown>) => string,
+): string {
+  if (column.label_code === "as_of") {
+    return `${t("accounting.statements.as_of")} ${formatDate(column.end_date, language)}`;
+  }
+  if (column.label_code === "date") {
+    return formatDate(column.end_date, language);
+  }
+  if (column.label_code === "range" && column.start_date !== null) {
+    return t("accounting.statements.period_range", {
+      from: formatDate(column.start_date, language),
+      to: formatDate(column.end_date, language),
+    });
+  }
+  return column.label;
 }
 
 /** How the statement page selected its periods. */

@@ -146,6 +146,7 @@ async def tenants() -> AsyncIterator[dict[str, Any]]:
                     "DELETE FROM printing.print_format WHERE tenant_id = $1", tenant
                 )
                 await admin.execute("DELETE FROM crm.customer WHERE tenant_id = $1", tenant)
+                await admin.execute("DELETE FROM core.company WHERE tenant_id = $1", tenant)
                 await admin.execute("DELETE FROM core.naming_counter WHERE tenant_id = $1", tenant)
                 await admin.execute("DELETE FROM events.outbox WHERE tenant_id = $1", tenant)
                 await admin.execute("DELETE FROM meta.tenant_module WHERE tenant_id = $1", tenant)
@@ -640,3 +641,36 @@ async def test_save_validates_template_syntax(tenants: dict[str, Any]) -> None:
         admin_app, "PATCH", f"{FORMATS}/{created['id']}", json={"template": "{% if x %}"}
     )
     assert refused.status_code == 400, refused.text
+
+
+async def test_preview_formats_with_the_company_language(tenants: dict[str, Any]) -> None:
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        await admin.execute(
+            "INSERT INTO core.company (id, tenant_id, name, company_name, country, language)"
+            " VALUES ($1, $2, 'COMP-PRT-HU', 'Acme Kft', 'HU', 'hu')",
+            uuid.uuid4(),
+            tenants["tenant_id"],
+        )
+    finally:
+        await admin.close()
+    admin_app = _app_for(tenants["users"]["admin"], ("Tenant Admin",))
+    created = await _seed_format(
+        admin_app,
+        template=(
+            '{{ "2026-03-04"|format_date }}|'
+            '{{ 301.5|format_currency("HUF") }}|'
+            '{{ "2026-03-04T10:30:00"|format_datetime }}'
+        ),
+    )
+    response = await _request(
+        admin_app,
+        "POST",
+        f"{FORMATS}/{created['id']}/preview",
+        json={"entity": CUSTOMER, "sample": True},
+    )
+    assert response.status_code == 200, response.text
+    html = response.json()["html"]
+    assert "2026. márc. 4." in html
+    assert "301,50" in html
+    assert "10:30" in html

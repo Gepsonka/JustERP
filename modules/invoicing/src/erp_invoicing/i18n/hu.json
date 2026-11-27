@@ -151,5 +151,11 @@
   "invoicing.SalesInvoice.views.form.sec_notes.label": "Megjegyzések",
   "invoicing.error.due_before_posting": "Az esedékesség dátuma nem lehet korábbi a könyvelési dátumnál.",
   "invoicing.error.unknown_currency": "A(z) {currency} pénznem nem aktív a törzsadatokban.",
-  "invoicing.error.missing_exchange_rate": "Nincs {currency}–{base} árfolyam a könyvelési dátumhoz."
+  "invoicing.error.missing_exchange_rate": "Nincs {currency}–{base} árfolyam a könyvelési dátumhoz.",
+  "invoicing.error.invalid_tax_id": "A(z) {label} nem érvényes ehhez az országhoz.",
+  "invoicing.error.allocation_not_positive": "A hozzárendelt összegeknek nullánál nagyobbnak kell lenniük.",
+  "invoicing.error.outstanding_exceeds_total": "A számla fennálló összege nem haladhatja meg a végösszeget.",
+  "invoicing.error.allocation_exceeds_outstanding": "A hozzárendelés meghaladja a számla fennálló összegét.",
+  "invoicing.error.invalid_exchange_rate": "Az árfolyamnak nullánál nagyobbnak kell lennie.",
+  "invoicing.error.total_not_positive": "A dokumentum végösszegének nullánál nagyobbnak kell lennie."
 }

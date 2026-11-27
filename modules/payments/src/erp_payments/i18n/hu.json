@@ -137,12 +137,16 @@
   "payments.PaymentEntry.views.form.sec_amount.label": "Összeg",
   "payments.PaymentEntry.views.form.sec_allocations.label": "Hozzárendelések",
   "payments.PaymentEntry.views.form.sec_notes.label": "Megjegyzések",
-  "payments.nav.payments.reconciliation": "Bank Reconciliation",
+  "payments.nav.payments.reconciliation": "Bankegyeztetés",
   "payments.error.line_already_matched": "Érvénytelen egyeztetés: a kivonatsor már egyeztetve van.",
   "payments.error.payment_not_submitted": "Érvénytelen egyeztetés: a fizetés nincs benyújtva.",
-  "payments.error.direction_mismatch": "Érvénytelen egyeztetés: a befizetés Receive, a kifizetés Pay fizetéshez tartozik.",
+  "payments.error.direction_mismatch": "Érvénytelen egyeztetés: a befizetés beérkező (Receive), a kifizetés kimenő (Pay) fizetéshez tartozik.",
   "payments.error.bank_account_unknown": "A kivonatsorhoz nem tartozik ismert bankszámla.",
   "payments.error.bank_mismatch": "A fizetés másik bankszámlát használ.",
   "payments.error.currency_mismatch": "A fizetés és a kivonatsor pénzneme eltér.",
-  "payments.error.payment_exhausted": "A fizetés összege már teljesen felhasználásra került."
+  "payments.error.payment_exhausted": "A fizetés összege már teljesen felhasználásra került.",
+  "payments.nav.section.accounting": "Könyvelés",
+  "payments.error.amount_not_positive": "A fizetés összegének nullánál nagyobbnak kell lennie.",
+  "payments.error.allocation_exceeds_payment": "A hozzárendelés meghaladja a fizetés összegét.",
+  "payments.error.allocation_exceeds_outstanding": "A hozzárendelés meghaladja a számla fennálló összegét."
 }

@@ -103,6 +103,21 @@ describe("formatCurrencyDecimal", () => {
     expect(formatCurrencyDecimal("1234.56", "HUF", "hu", 0)).toBe("1\u00a0235\u00a0Ft");
     expect(formatCurrencyDecimal("1234.50", "EUR", "hu", 2)).toBe("1\u00a0234,50\u00a0EUR");
   });
+
+  it("never hides stored fillér and aligns HUF across locales", () => {
+    expect(formatCurrencyDecimal("301.50", "HUF", "hu")).toBe("301,50\u00a0Ft");
+    expect(formatCurrencyDecimal("100.50", "HUF", "hu")).toBe("100,50\u00a0Ft");
+    expect(formatCurrencyDecimal("0.40", "HUF", "hu")).toBe("0,40\u00a0Ft");
+    expect(formatCurrencyDecimal("302", "HUF", "hu")).toBe("302\u00a0Ft");
+    expect(formatCurrencyDecimal("-301.50", "huf", "hu")).toBe("-301,50\u00a0Ft");
+    expect(formatCurrencyDecimal("301.50", "HUF", "en")).toBe("HUF\u00a0301.50");
+    expect(formatCurrencyDecimal("301.50", "HUF", "ja")).toBe("HUF\u00a0301.50");
+    expect(formatCurrencyDecimal("302", "JPY", "ja")).toBe("￥302");
+    expect(formatCurrencyDecimal("301.5", "JPY", "ja")).toBe("￥302");
+    expect(formatCurrencyDecimal("301.5", "KWD", "en")).toBe("KWD\u00a0301.500");
+    expect(formatCurrencyDecimal("302", "EUR", "hu")).toBe("302,00\u00a0EUR");
+    expect(formatCurrencyDecimal("-302", "EUR", "hu")).toBe("-302,00\u00a0EUR");
+  });
 });
 
 describe("percent helpers", () => {

@@ -80,6 +80,31 @@ describe("<FormView>", () => {
     expect(created?.["email"]).toBe("hello@initech.example");
   });
 
+  it("omits untouched metadata defaults so the server can apply tenant defaults", async () => {
+    useBackend();
+    let body: Record<string, unknown> | null = null;
+    server.use(
+      http.post(`/api/v1/resource/${ENTITY}`, async ({ request }) => {
+        body = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json(
+          { id: "new-1", name: "CUST-1", version: 1, ...body },
+          { status: 201 },
+        );
+      }),
+    );
+    const user = userEvent.setup();
+    renderForm();
+
+    await user.type(await screen.findByLabelText(/Customer name/), "Defaultless");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(body).not.toBeNull());
+    // status has default "Lead" in the metadata, but the form sends no
+    // explicit value: the server decides defaults (country pack first).
+    expect(body).not.toHaveProperty("status");
+    expect(body?.["customer_name"]).toBe("Defaultless");
+  });
+
   it("blocks an empty required field with a validation error", async () => {
     useBackend();
     const user = userEvent.setup();

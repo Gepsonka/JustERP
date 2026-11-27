@@ -144,5 +144,9 @@
   "payments.error.bank_account_unknown": "The statement line has no known bank account.",
   "payments.error.bank_mismatch": "The payment uses another bank account.",
   "payments.error.currency_mismatch": "The payment and the statement line use different currencies.",
-  "payments.error.payment_exhausted": "The payment amount is already fully matched."
+  "payments.error.payment_exhausted": "The payment amount is already fully matched.",
+  "payments.nav.section.accounting": "Accounting",
+  "payments.error.amount_not_positive": "The payment amount must be greater than zero.",
+  "payments.error.allocation_exceeds_payment": "Allocated more than the payment amount.",
+  "payments.error.allocation_exceeds_outstanding": "Allocated more than the invoice outstanding amount."
 }

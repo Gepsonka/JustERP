@@ -40,11 +40,19 @@ def test_format_currency_per_locale() -> None:
     assert format_currency(1234.56, "USD", locale="en") == "$1,234.56"
 
 
-def test_format_currency_uses_cldr_display_scale() -> None:
-    # HUF is stored with two minor units but CLDR shows whole forint.
-    assert format_currency(1234.56, "HUF", locale="hu") == "1\u00a0235\u00a0Ft"
-    assert "1\u00a0234,56" in format_currency(1234.56, "EUR", locale="hu")
-    assert format_currency(1234.56, "JPY", locale="ja") == "￥1,235"
+def test_format_currency_never_hides_stored_fillér() -> None:
+    assert format_currency(301.50, "HUF", locale="hu") == "301,50\u00a0Ft"
+    assert format_currency(100.50, "HUF", locale="hu") == "100,50\u00a0Ft"
+    assert format_currency(0.40, "HUF", locale="hu") == "0,40\u00a0Ft"
+    assert format_currency(302, "HUF", locale="hu") == "302\u00a0Ft"
+    assert format_currency(-301.50, "huf", locale="hu") == "-301,50\u00a0Ft"
+    assert format_currency(301.50, "HUF", locale="en") == "HUF301.50"
+    assert format_currency(301.50, "HUF", locale="ja") == "HUF301.50"
+    assert "1\u00a0301,50" in format_currency(1301.50, "EUR", locale="hu")
+    assert format_currency(301.5, "JPY", locale="ja") == "￥302"
+    assert format_currency(301.5, "KWD", locale="en") == "KWD301.500"
+    assert format_currency(302, "EUR", locale="hu") == "302,00\u00a0EUR"
+    assert format_currency(302, "HUF", locale="hu", display="code") == "302\u00a0HUF"
 
 
 def test_hungarian_dates_and_week_start() -> None:

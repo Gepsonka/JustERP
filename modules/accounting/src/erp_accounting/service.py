@@ -268,7 +268,15 @@ async def post_gl_voucher(
         if configured is not None:
             raise errors.ValidationError(
                 f"Invalid GL voucher: posting date {posting_date} falls in no fiscal year",
-                field_errors=[{"field": "posting_date", "message": "falls in no fiscal year"}],
+                field_errors=[
+                    {
+                        "field": "posting_date",
+                        "code": "accounting.error.no_fiscal_year",
+                        "message": "falls in no fiscal year",
+                    }
+                ],
+                code="accounting.error.no_fiscal_year",
+                params={"date": posting_date.isoformat()},
             )
     try:
         return await post_entries(

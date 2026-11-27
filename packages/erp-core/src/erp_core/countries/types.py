@@ -22,12 +22,10 @@ __all__ = ["CountryDefaults", "CountryPack"]
 class CountryDefaults:
     """Regional defaults one country pack declares.
 
-    ``currency_places`` is the storage scale ISO 4217 assigns the currency
-    (HUF keeps two minor units when stored), while
-    ``display_currency_places`` is what CLDR shows for money (HUF shows
-    none). ``None`` means "use CLDR's own default". Date and number format
-    overrides are only needed where CLDR's choice is wrong for the country;
-    empty means CLDR.
+    Only the fields consumed today are part of the contract: language,
+    currency, the tax-id label/pattern/hint and the suggested default tax
+    provider. Date/number formats come from CLDR; first weekday, address
+    and fiscal-year rules stay module-local until a consumer exists.
     """
 
     code: str
@@ -35,19 +33,10 @@ class CountryDefaults:
     language: str
     locale: str
     currency: str
-    currency_places: int = 2
-    display_currency_places: int | None = None
-    date_format: str | None = None
-    number_format: str | None = None
-    first_weekday: int = 0
-    address_format: tuple[str, ...] = ()
-    postal_code_pattern: str = ""
-    phone_pattern: str = ""
     tax_id_label: str = "Tax ID"
     tax_id_pattern: str = ""
     tax_id_hint: str = ""
     default_tax_provider: str | None = None
-    fiscal_year_start: tuple[int, int] = (1, 1)
     metadata: dict[str, str] = field(default_factory=dict)
 
 
@@ -60,14 +49,6 @@ class CountryPack(Protocol):
 
     def validate_tax_id(self, value: str) -> bool:
         """Whether a tax/VAT registration number is well formed for the country."""
-        ...
-
-    def validate_postal_code(self, value: str) -> bool:
-        """Whether a postal code is well formed for the country."""
-        ...
-
-    def validate_phone(self, value: str) -> bool:
-        """Whether a phone number is well formed for the country."""
         ...
 
 

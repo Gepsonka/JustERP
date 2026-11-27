@@ -18,7 +18,7 @@ from typing import Any, Final
 
 from erp_core.i18n import formats as _formats
 
-__all__ = ["MessageFormatError", "format_message"]
+__all__ = ["MessageFormatError", "analyze_message", "format_message"]
 
 
 #: Plural/select branches may nest this deep; real messages nest two or three levels. A hostile or
@@ -280,6 +280,34 @@ class _Parser:
 
     def _peek(self) -> str:
         return self.pattern[self.pos] if self.pos < len(self.pattern) else ""
+
+
+def analyze_message(pattern: str) -> tuple[set[str], list[set[str]]]:
+    """Argument names and plural/selectordinal categories in a pattern.
+
+    Used by ``erp i18n check`` so catalog validation shares the exact parser
+    the API renders with; raises :class:`MessageFormatError` on bad ICU.
+    """
+    nodes = _Parser(pattern).parse()
+    arguments: set[str] = set()
+    plurals: list[set[str]] = []
+
+    def walk(items: tuple[_Node, ...]) -> None:
+        for node in items:
+            if isinstance(node, _Argument):
+                arguments.add(node.name)
+            elif isinstance(node, _Plural):
+                arguments.add(node.name)
+                plurals.append(set(node.options))
+                for children in node.options.values():
+                    walk(children)
+            elif isinstance(node, _Select):
+                arguments.add(node.name)
+                for children in node.options.values():
+                    walk(children)
+
+    walk(nodes)
+    return arguments, plurals
 
 
 def _coerce_number(value: Any, *, name: str) -> float:

@@ -65,21 +65,34 @@ deleting go through `GET` and `DELETE /api/v1/meta/string-overrides`.
 ## Country and document defaults
 
 The kernel **Company** entity carries the tenant's **Country**,
-**Language** and **Currency**. The country selects an installed country
-pack (for example Hungary), which supplies regional defaults:
+**Language** and **Currency**. The country selects an installed and
+tenant-enabled country pack (for example Hungary). Consumed today:
 
-- default document language, locale, currency and its display places;
-- date/number overrides only where CLDR needs a country override;
-- first weekday, postal-code/phone shapes and the tax-id label/pattern;
-- the suggested tax provider and the fiscal-year start.
+- default Company language and currency (blank fields only; explicit
+  values win);
+- default document currency when the request omits/blanks it, after the
+  tenant's Invoice Settings base currency (explicit > settings > pack);
+- default tax country on new invoices when omitted;
+- the party tax-id label/pattern/hint (invoice tax number is validated
+  against the pack, with a field error);
+- the suggested tax provider when no Tax Settings row exists (still
+  tenant-feature-gated);
+- the web Company country picker and invoice tax-number hint.
 
-Blank Company language/currency fields are filled from the pack; explicit
-values always win. New invoices inherit the pack's currency and tax
-country only when the request omitted them, so an explicit EUR invoice
-from a Hungarian company stays EUR. `GET /api/v1/countries` lists the
-packs this build registers with the tenant availability verdict;
+CLDR supplies date/number formats and the first weekday. Address and
+fiscal-year shapes remain module-local; they are not part of the kernel
+country contract yet. `GET /api/v1/countries` lists the packs this build
+registers with the tenant availability verdict;
 `GET /api/v1/countries/{code}` returns one. A minimal build returns an
-empty list and changes nothing.
+empty list and changes nothing. A pack disabled for the tenant fills no
+Company/document defaults and does not validate that tenant's tax ids.
+
+## Money display
+
+A display never hides stored precision. Whole amounts use CLDR's display
+scale (`302 Ft`), while fractional amounts use the currency's storage
+scale (`301,50 Ft`, `0,40 Ft`); EUR keeps two places and JPY none. The
+kernel formatter, web `Intl` and print templates apply the same rule.
 
 ## Custom fields
 

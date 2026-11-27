@@ -3,47 +3,53 @@ title: Writing a country pack
 sidebar_position: 10
 ---
 
-A country pack declares regional defaults and offline validation rules.
+A country pack declares regional defaults and an offline tax-id validator.
 The kernel owns the contract and the tenant selection; a pack is an
-optional module registering itself through the same service registry as
-a tax provider. The kernel never names a module, and a minimal build has
-no packs and no trace of them.
+optional module registering itself through the same service registry as a
+tax provider. The kernel never names a module, and a minimal build has no
+packs and no trace of them.
 
-## The contract
+## The contract (what is consumed today)
 
 `erp_core.countries` exports `CountryPack`, `CountryDefaults` and the
-contract test helper:
+contract test helper. The contract deliberately contains only fields the
+platform consumes:
 
 ```python
 from dataclasses import dataclass
-from erp_core.countries import CountryDefaults
 
 
 @dataclass(frozen=True, slots=True)
 class CountryDefaults:
     code: str  # ISO 3166-1 alpha-2, uppercase
-    name: str
-    language: str  # default document language
+    name: str  # English display name
+    language: str  # default Company/document language
     locale: str  # CLDR locale (hu-HU, de-AT, …)
     currency: str  # ISO 4217 default
-    currency_places: int  # storage scale (HUF keeps 2 minor units)
-    display_currency_places: int | None  # None = CLDR's display scale
-    date_format: str | None  # only when CLDR needs a country override
-    number_format: str | None
-    first_weekday: int  # 0 = Monday … 6 = Sunday
-    address_format: tuple[str, ...]
-    postal_code_pattern: str
-    phone_pattern: str
-    tax_id_label: str
-    tax_id_pattern: str
-    tax_id_hint: str
-    default_tax_provider: str | None
-    fiscal_year_start: tuple[int, int]
+    tax_id_label: str  # "Adószám"
+    tax_id_pattern: str  # published regex, including the HU prefix
+    tax_id_hint: str  # example shown by the web tax-number field
+    default_tax_provider: str | None  # suggested tax.provider.<code>
 ```
 
-A pack exposes `code`, `defaults` and three pure validators returning
-`bool`: `validate_tax_id`, `validate_postal_code`, `validate_phone`.
-There is no network lookup (no VIES/NAV call) and no write path.
+A pack exposes `code`, `defaults` and one pure validator returning `bool`:
+`validate_tax_id`. There is no network lookup (no VIES/NAV call) and no
+write path. Postal-code and phone helpers may live in the pack module as
+private country rules, but they are not part of the kernel contract.
+
+Consumption today:
+
+| Field | Consumer |
+| ----- | -------- |
+| `language` | Company blanks are filled from the pack; new documents/print fall back to it |
+| `currency` | Company blanks and omitted invoice currency (after tenant Invoice Settings) |
+| `tax_id_label`, `tax_id_pattern`, `tax_id_hint` | Invoice party tax-number validation and the web hint/label |
+| `default_tax_provider` | Suggested when no Tax Settings row exists (still tenant-feature-gated) |
+| `code`, `name`, `locale` | Catalog listing, selection and validation |
+
+Date/number formats come from CLDR (Babel/Intl), first weekday from CLDR,
+and fiscal-year/address rules live in their owning modules until a kernel
+consumer exists. They are not part of this contract.
 
 ## Registering
 
@@ -76,16 +82,32 @@ provides:
 
 Availability is tenant-gated through the matching feature, exactly like a
 tax provider. `GET /api/v1/countries` lists every registered pack with
-the tenant verdict; `GET /api/v1/countries/{code}` returns one.
+the tenant verdict; `GET /api/v1/countries/{code}` returns one. The web
+Company country picker and the invoice tax-number hint read that catalog.
 
 ## Selecting a country
 
 The kernel `core.Company` entity carries **Country**, **Language** and
-**Currency**. The country selects the pack; blank language and currency
-fields are filled from its defaults, while explicit values always win.
-New documents inherit the pack's currency and tax country only when the
-client omitted them, so a Hungarian company creates HUF invoices by
-default and a clerk can still bill in EUR.
+**Currency**. Blank values normalize to NULL and are filled from the
+enabled pack; explicit values always win. A regional language such as
+`hu-HU` normalizes to its base (`hu`). New documents inherit the pack's
+currency and tax country only when the client omitted or blanked them.
+Precedence for the default document currency is:
+
+1. the explicit request value,
+2. the tenant's `InvoiceSettings.base_currency` when that row exists,
+3. the country pack's `currency`.
+
+So a HU company with a USD ledger gets USD documents (and no spurious
+missing-rate error); a HU company without Invoice Settings gets HUF.
+
+## Money display rule
+
+The kernel has one CLDR display-scale table (`HUF` displays without
+fillér). Display never hides stored value: whole amounts use the display
+scale (`302 Ft`), fractional amounts use the currency's full storage scale
+(`301,50 Ft`, `0,40 Ft`). Web `Intl`, kernel Babel and print templates all
+apply that rule; print sandbox filters call `erp_core.i18n.formats`.
 
 ## Testing a pack
 
@@ -95,22 +117,23 @@ from erp_core.countries import assert_country_pack_contract
 pack = assert_country_pack_contract(HungaryCountryPack())
 ```
 
-The helper checks code shapes, a supported language and locale, currency
-and place bounds, first weekday, compilable patterns, the fiscal-year
-start and deterministic validators. Add tables for every valid and
-invalid tax-id form (the Hungarian adószám checksum, VAT form and county
-code), postal codes and phones, plus a registration test proving the
-feature and service are provided.
+The helper checks code/service shape, a supported language, a parseable
+CLDR locale, ISO currency, non-empty labels, the tax-id pattern, the
+suggested provider shape, callable/deterministic boolean validation, and
+rejects code mismatches. Add tables for every valid and invalid tax-id form
+(the Hungarian adószám checksum, VAT form and county code), plus a
+registration test proving the feature and service are provided.
 
-Hungary is the first implementation: HUF with no fillér in display but
-two stored minor units, Monday-first weeks, four-digit postal codes,
-`+36`/`06` phone forms, the `12345674-1-42` / `HU12345674` adószám forms,
-`hu` as the default language and the `hu` tax provider suggestion.
+Hungary is the first implementation: `hu` language, HUF default, the
+`10773381-2-44` / `HU10773381` adószám forms (checksum
+`(10 - sum % 10) % 10`, county codes 02-20, 22-44 and 51), four-digit postal
+codes and `+36`/`06` phone forms in the pack module, and the `hu` tax
+provider suggestion.
 
 ## What stays out of the kernel
 
-The kernel never imports a pack, names its module or puts pack strings in
-a contract test. A missing pack simply means no defaults are filled;
-`GET /api/v1/countries` returns an empty list on a minimal build. Country
-packs that need a chart of accounts or e-invoicing add those as their own
-modules and features.
+The kernel never imports a pack, names its module or registers pack rules
+in the module hook registry. A missing or disabled pack simply means no
+defaults are filled; `GET /api/v1/countries` returns no available pack on a
+minimal build. Country packs that need a chart of accounts or e-invoicing
+add those as their own modules and features.

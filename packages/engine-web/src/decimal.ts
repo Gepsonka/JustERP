@@ -147,15 +147,17 @@ function incrementDigitString(digits: string): string | null {
 }
 
 /**
- * Exact currency display without float64: groups the integer part,
- * rounds the fraction to `precision` (default 2), and wraps it with the
- * locale currency affixes from `formatToParts(0)` (safe reference).
+ * Exact currency display without float64: groups the integer part and
+ * wraps it with the locale currency affixes from `formatToParts(0)`.
+ * When `precision` is omitted, whole amounts show CLDR display places
+ * (HUF 0) while fractional amounts keep the currency's storage places
+ * (HUF 2), so stored fillér are never hidden.
  */
 export function formatCurrencyDecimal(
   value: string | number,
   currency: string,
   locale?: string,
-  precision = 2,
+  precision?: number,
 ): string {
   const raw = typeof value === "number" ? decimalStringFromValue(value) : value.trim();
   if (raw === null || raw === "") return "";
@@ -168,12 +170,13 @@ export function formatCurrencyDecimal(
   }
   const negative = text.startsWith("-");
   const magnitude = negative ? text.slice(1) : text;
-  const rounded = roundDecimalString(magnitude, precision);
+  const places = precision ?? currencyValueFractionDigits(magnitude, currency, locale);
+  const rounded = roundDecimalString(magnitude, places);
   const numberPart = formatDecimalString(rounded, locale, {
-    minimumFractionDigits: precision,
-    maximumFractionDigits: precision,
+    minimumFractionDigits: places,
+    maximumFractionDigits: places,
   });
-  const { prefix, suffix } = currencyAffixes(locale, currency, precision);
+  const { prefix, suffix } = currencyAffixes(locale, currency, places);
   return `${negative ? "-" : ""}${prefix}${numberPart}${suffix}`;
 }
 
@@ -182,13 +185,35 @@ export function currencyFractionDigits(currency: string, locale?: string): numbe
   try {
     const resolved = new Intl.NumberFormat(locale, {
       style: "currency",
-      currency,
+      currency: currency.toUpperCase(),
     }).resolvedOptions();
     const digits = resolved.maximumFractionDigits;
     return typeof digits === "number" && Number.isInteger(digits) && digits >= 0 ? digits : 2;
   } catch {
     return 2;
   }
+}
+
+/**
+ * Storage scale used when a value carries fillér/fils. HUF is the one ISO
+ * currency whose CLDR display scale (0) differs from its stored minor units
+ * (2); every other currency uses Intl's own scale.
+ */
+export function currencyStorageFractionDigits(currency: string, locale?: string): number {
+  return currency.toUpperCase() === "HUF" ? 2 : currencyFractionDigits(currency, locale);
+}
+
+/** Digits a money value should show: display for whole amounts, storage for fractions. */
+export function currencyValueFractionDigits(
+  value: string,
+  currency: string,
+  locale?: string,
+): number {
+  const parsed = parseDecimal(value);
+  const fractional = parsed.frac.replace(/0+$/, "") !== "";
+  return fractional
+    ? currencyStorageFractionDigits(currency, locale)
+    : currencyFractionDigits(currency, locale);
 }
 
 function currencyAffixes(
@@ -276,7 +301,11 @@ export function formatPercentScaled(value: string | number, locale?: string): st
  * (the API's 0-100 values): groups exactly and wraps the locale's percent
  * affixes without scaling (`19` -> `19%` in English, `19 %` in German).
  */
-export function formatPercentValue(value: string | number, locale?: string): string {
+export function formatPercentValue(
+  value: string | number,
+  locale?: string,
+  options?: { minimumFractionDigits?: number; maximumFractionDigits?: number },
+): string {
   const raw = typeof value === "number" ? decimalStringFromValue(value) : value.trim();
   if (raw === null || raw === "") return "";
   try {
@@ -286,7 +315,7 @@ export function formatPercentValue(value: string | number, locale?: string): str
   }
   const negative = raw.startsWith("-");
   const magnitude = negative ? raw.slice(1) : raw;
-  const numberPart = formatDecimalString(magnitude, locale);
+  const numberPart = formatDecimalString(magnitude, locale, options);
   const { prefix, suffix } = percentAffixes(locale);
   return `${negative ? "-" : ""}${prefix}${numberPart}${suffix}`;
 }

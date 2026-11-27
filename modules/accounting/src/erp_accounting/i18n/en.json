@@ -190,5 +190,15 @@
   "accounting.error.unbalanced": "Debits and credits must be equal.",
   "accounting.error.account_unknown": "The account is unknown or deleted.",
   "accounting.error.account_group": "Group accounts cannot be posted to.",
-  "accounting.error.account_disabled": "The account is disabled."
+  "accounting.error.account_disabled": "The account is disabled.",
+  "accounting.statements.period_range": "{from} – {to}",
+  "accounting.nav.section.accounting": "Accounting",
+  "accounting.error.amount_not_numeric": "The amount must be numeric.",
+  "accounting.error.amount_not_finite": "The amount must be finite.",
+  "accounting.error.amount_scale": "The amount carries more than {places} decimal places.",
+  "accounting.error.amount_too_large": "The amount is too large.",
+  "accounting.error.amount_negative": "Amounts must be non-negative.",
+  "accounting.error.one_sided_line": "Exactly one of debit and credit must be non-zero.",
+  "accounting.error.currency_mismatch": "The transaction currency must match the account currency.",
+  "accounting.error.no_fiscal_year": "The posting date {date} falls in no fiscal year."
 }

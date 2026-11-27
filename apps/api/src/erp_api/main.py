@@ -282,7 +282,7 @@ def create_app(
             "validation_error",
             problem_title("validation_error", language),
             detail=localize_detail(exc, language=language),
-            errors=localize_field_errors(exc.field_errors, language=language),
+            errors=localize_field_errors(exc.field_errors, language=language, params=exc.params),
             language=language,
         )
 
@@ -300,7 +300,7 @@ def create_app(
             "validation_error",
             problem_title("validation_error", language),
             detail=localize_detail(exc, language=language),
-            errors=localize_field_errors(exc.field_errors, language=language),
+            errors=localize_field_errors(exc.field_errors, language=language, params=exc.params),
             language=language,
         )
 
@@ -347,7 +347,7 @@ def create_app(
             "conflict",
             problem_title("conflict", language),
             detail=localize_detail(exc, language=language),
-            errors=localize_field_errors(exc.field_errors, language=language),
+            errors=localize_field_errors(exc.field_errors, language=language, params=exc.params),
             details=exc.details or None,
             language=language,
         )

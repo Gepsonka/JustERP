@@ -2,12 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, JSX, KeyboardEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FileSpreadsheet, GitCompareArrows, Link2, Link2Off, Plus } from "lucide-react";
-import {
-  currencyFractionDigits,
-  formatCurrencyDecimal,
-  formatDate,
-  useI18n,
-} from "@justerp/engine";
+import { formatCurrencyDecimal, formatDate, useI18n } from "@justerp/engine";
 import {
   Button,
   Dialog,
@@ -56,14 +51,7 @@ export function ReconciliationPage(): JSX.Element {
   const [error, setError] = useState<string | null>(null);
   const lineRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const money = (value: string | null, currency: string): string =>
-    value === null
-      ? ""
-      : formatCurrencyDecimal(
-          value,
-          currency,
-          language,
-          currencyFractionDigits(currency, language),
-        );
+    value === null ? "" : formatCurrencyDecimal(value, currency, language);
 
   const accounts = useQuery({
     queryKey: ["payments", "bank-accounts"],

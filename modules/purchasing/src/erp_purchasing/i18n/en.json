@@ -68,5 +68,6 @@
   "purchasing.PurchaseOrder.views.form.sec_totals.label": "Totals",
   "purchasing.PurchaseReceipt.views.form.tab_details.label": "Details",
   "purchasing.PurchaseReceipt.views.form.sec_lines.label": "Lines",
-  "purchasing.Supplier.views.form.tab_details.label": "Details"
+  "purchasing.Supplier.views.form.tab_details.label": "Details",
+  "purchasing.nav.section.purchasing": "Purchasing"
 }

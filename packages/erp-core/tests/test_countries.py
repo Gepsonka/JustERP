@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from typing import Any
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 import pytest
@@ -36,8 +36,6 @@ class FakePack:
             language="en",
             locale="en-ZZ",
             currency="EUR",
-            postal_code_pattern=r"^\d{4}$",
-            phone_pattern=r"^\+\d{6,15}$",
             tax_id_pattern=r"^[A-Z]{2}\d{6}$",
             default_tax_provider="test",
         )
@@ -72,15 +70,50 @@ def test_contract_helper_accepts_a_valid_pack() -> None:
     assert pack.code == "ZZ"
 
 
-def test_contract_helper_rejects_bad_shapes() -> None:
-    with pytest.raises(CountryPackContractError, match="alpha-2"):
-        assert_country_pack_contract(FakePack(code="ZZZ"))
-    with pytest.raises(CountryPackContractError, match="currency"):
-        assert_country_pack_contract(FakePack(currency="EURO"))
-    with pytest.raises(CountryPackContractError, match="first_weekday"):
-        assert_country_pack_contract(FakePack(first_weekday=7))
-    with pytest.raises(CountryPackContractError, match="pattern"):
-        assert_country_pack_contract(FakePack(postal_code_pattern="["))
+@pytest.mark.parametrize(
+    ("pack", "message"),
+    [
+        (FakePack(code="ZZZ"), "alpha-2"),
+        (FakePack(code="zz"), "uppercase"),
+        (FakePack(language="xx"), "not supported"),
+        (FakePack(locale="not a locale"), "not a CLDR locale"),
+        (FakePack(currency="EURO"), "currency"),
+        (FakePack(tax_id_pattern="["), "pattern"),
+        (FakePack(default_tax_provider="HU!"), "default_tax_provider"),
+        (FakePack(name=""), "defaults.name"),
+        (FakePack(tax_id_label=""), "tax_id_label"),
+    ],
+)
+def test_contract_helper_rejects_each_rule(pack: CountryPack, message: str) -> None:
+    with pytest.raises(CountryPackContractError, match=message):
+        assert_country_pack_contract(pack)
+
+
+def test_contract_helper_rejects_code_mismatch_and_bad_validators() -> None:
+    class Mismatch(FakePack):
+        def __init__(self) -> None:
+            super().__init__()
+            self.code = "AA"
+
+    class NotCallable(FakePack):
+        validate_tax_id = None  # type: ignore[assignment]
+
+    class NotBool(FakePack):
+        def validate_tax_id(self, value: str) -> bool:
+            return value  # type: ignore[return-value]
+
+    class Unstable(FakePack):
+        def __init__(self) -> None:
+            super().__init__()
+            self.calls = 0
+
+        def validate_tax_id(self, value: str) -> bool:
+            self.calls += 1
+            return self.calls % 2 == 0
+
+    for pack in (Mismatch(), NotCallable(), NotBool(), Unstable()):
+        with pytest.raises(CountryPackContractError):
+            assert_country_pack_contract(cast(CountryPack, pack))
 
 
 def test_registry_resolves_two_packs_and_unknown() -> None:
@@ -99,6 +132,11 @@ def test_registry_skips_a_pack_whose_properties_raise() -> None:
         @property
         def code(self) -> str:
             raise RuntimeError("boom")
+
+    class BrokenDefaults(FakePack):
+        @property
+        def defaults(self) -> CountryDefaults:  # type: ignore[override]
+            raise RuntimeError("boom defaults")
 
     services = ServiceRegistry()
     services.provide("country.pack.bb", Broken(), module="broken")
@@ -121,9 +159,11 @@ async def test_company_country_selects_the_pack() -> None:
         def __init__(self, country: str | None) -> None:
             self.country = country
 
-        async def fetchval(self, query: str, tenant_id: UUID) -> str | None:
+        async def fetchrow(self, query: str, tenant_id: UUID) -> dict[str, str | None] | None:
             assert "core.company" in query
-            return self.country
+            if self.country is None:
+                return None
+            return {"country": self.country, "language": "hu"}
 
     services = _registry(FakePack())
     tenant_id = uuid4()
@@ -167,3 +207,46 @@ async def test_company_validation_fills_pack_defaults_but_never_overrides() -> N
     with pytest.raises(errors.ValidationError) as language:
         await validate_company({"country": "ZZ", "language": "xx"}, services=services)
     assert language.value.field_errors[0]["field"] == "language"
+
+
+@pytest.mark.asyncio
+async def test_country_pack_for_tenant_gates_on_features_for_two_tenants() -> None:
+    class Features:
+        def __init__(self, allowed: bool) -> None:
+            self.allowed = allowed
+
+        async def available(self, feature: str) -> bool:
+            return self.allowed and feature == "country.pack.zz"
+
+    class Connection:
+        def __init__(self, country: str) -> None:
+            self.country = country
+
+        async def fetchrow(self, query: str, tenant_id: UUID) -> dict[str, str | None]:
+            return {"country": self.country, "language": None}
+
+    services = _registry(FakePack())
+    enabled = uuid4()
+    disabled = uuid4()
+    assert (
+        await country_pack_for_tenant(
+            Connection("zz"), tenant_id=enabled, services=services, features=Features(True)
+        )
+        is not None
+    )
+    assert (
+        await country_pack_for_tenant(
+            Connection("zz"), tenant_id=disabled, services=services, features=Features(False)
+        )
+        is None
+    )
+
+
+def test_minimal_boot_registers_no_country_pack_or_hook() -> None:
+    from erp_core.hooks import HookRegistry
+
+    services = ServiceRegistry()
+    services.freeze()
+    assert registered_country_packs(services) == []
+    assert HookRegistry().entities == []
+    assert country_pack_for_tenant is not None  # kernel helper, not a module registration

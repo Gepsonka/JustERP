@@ -10,6 +10,7 @@ import {
   type NavigationSection,
 } from "@justerp/engine";
 import { getApi } from "../app/api.js";
+import { useI18nOptional } from "@justerp/engine";
 import { TEMP_ENTITY_LIST } from "./entities.js";
 
 /** Where the sidebar entries came from (shown in the empty state). */
@@ -58,8 +59,9 @@ export function splitNavigation(
  */
 export function useNavigation() {
   const tenantId = useSessionStore((state) => state.tenantId);
+  const language = useI18nOptional()?.language ?? "en";
   const query = useQuery({
-    queryKey: navigationKeys.all,
+    queryKey: navigationKeys.forLanguage(language),
     enabled: tenantId !== null,
     staleTime: 30_000,
     queryFn: async ({ signal }): Promise<Navigation> => {

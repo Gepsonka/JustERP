@@ -689,3 +689,50 @@ describe("server error messages (issue #272)", () => {
     expect((error as ApiError).message).toBe("hook exploded");
   });
 });
+
+describe("Accept-Language on every language-sensitive fetch site", () => {
+  function languageAwareFetch(): ReturnType<typeof vi.fn> {
+    const mock = vi.fn(async (url: string) => {
+      if (String(url).includes("/meta/theme")) {
+        return jsonResponse({
+          id: "justerp",
+          name: "JustERP",
+          override: null,
+          css: "",
+          etag: '"x"',
+        });
+      }
+      if (String(url).includes("/views/form")) {
+        return jsonResponse({ key: "crm.Customer.form", view_type: "form", layout: [] });
+      }
+      if (String(url).includes("/meta/crm.Customer")) {
+        return jsonResponse({ key: "crm.Customer", label: "Customer", fields: [], views: {} });
+      }
+      return new Response(new Blob(["logo"]), {
+        status: 200,
+        headers: { "Content-Type": "image/png" },
+      });
+    });
+    vi.stubGlobal("fetch", mock);
+    return mock;
+  }
+
+  it("sends the language on getMeta, getView, the theme and brand bytes", async () => {
+    const fetchMock = languageAwareFetch();
+    const api = createApiClient({
+      baseUrl: "",
+      getToken: () => "token",
+      getLanguage: () => "hu",
+    });
+
+    await api.getMeta("crm.Customer");
+    await api.getView("crm.Customer", "form");
+    await api.getTheme();
+    await api.fetchBrandAssetBytes("/api/v1/meta/branding/logo/content");
+
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    for (const [, init] of fetchMock.mock.calls as unknown as [string, RequestInit][]) {
+      expect((init.headers as Record<string, string>)["accept-language"]).toBe("hu");
+    }
+  });
+});

@@ -17,20 +17,22 @@ from __future__ import annotations
 from typing import Annotated
 from uuid import UUID
 
+from erp_core import errors
 from erp_core.countries import (
     CountryDefaults,
     CountryPack,
     country_pack_feature,
-    normalize_country_code,
+    first_company_locale,
     registered_country_packs,
+    resolve_country_pack,
 )
 from erp_core.deps import CurrentContext, TransactionContext
-from erp_core.modules.features import FeaturesView
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
 
 from erp_api.ratelimit import require_rate_limit
 from erp_api.registries import EngineRegistries, get_engine_registries
+from erp_api.tenant_scope import feature_view
 
 router = APIRouter(
     prefix="/api/v1/countries",
@@ -51,19 +53,10 @@ class CountryDefaultsOut(BaseModel):
     language: str = Field(min_length=2)
     locale: str = Field(min_length=2)
     currency: str = Field(min_length=3, max_length=3)
-    currency_places: int = Field(ge=0, le=4)
-    display_currency_places: int | None = Field(default=None, ge=0, le=4)
-    date_format: str | None = None
-    number_format: str | None = None
-    first_weekday: int = Field(ge=0, le=6)
-    address_format: list[str] = Field(default_factory=list)
-    postal_code_pattern: str | None = None
-    phone_pattern: str | None = None
     tax_id_label: str = Field(min_length=1)
     tax_id_pattern: str | None = None
     tax_id_hint: str | None = None
     default_tax_provider: str | None = None
-    fiscal_year_start: list[int] = Field(default_factory=list)
 
     @classmethod
     def from_defaults(cls, defaults: CountryDefaults) -> CountryDefaultsOut:
@@ -73,29 +66,22 @@ class CountryDefaultsOut(BaseModel):
             language=defaults.language,
             locale=defaults.locale,
             currency=defaults.currency,
-            currency_places=defaults.currency_places,
-            display_currency_places=defaults.display_currency_places,
-            date_format=defaults.date_format,
-            number_format=defaults.number_format,
-            first_weekday=defaults.first_weekday,
-            address_format=list(defaults.address_format),
-            postal_code_pattern=defaults.postal_code_pattern or None,
-            phone_pattern=defaults.phone_pattern or None,
             tax_id_label=defaults.tax_id_label,
             tax_id_pattern=defaults.tax_id_pattern or None,
             tax_id_hint=defaults.tax_id_hint or None,
             default_tax_provider=defaults.default_tax_provider,
-            fiscal_year_start=list(defaults.fiscal_year_start),
         )
 
 
 class CountryPackOut(BaseModel):
-    """One country pack with the tenant's availability verdict."""
+    """One country pack with the tenant's availability verdict.
+
+    The country code and display name live inside ``defaults``; the outer
+    object adds only the tenant verdict.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
-    code: str
-    label: str
     available: bool = False
     reason: str | None = None
     defaults: CountryDefaultsOut
@@ -123,8 +109,6 @@ class CountryPackResponse(BaseModel):
 def _pack_out(pack: CountryPack, *, available: bool, reason: str | None) -> CountryPackOut:
     defaults = pack.defaults
     return CountryPackOut(
-        code=defaults.code,
-        label=defaults.name,
         available=available,
         reason=reason,
         defaults=CountryDefaultsOut.from_defaults(defaults),
@@ -132,13 +116,8 @@ def _pack_out(pack: CountryPack, *, available: bool, reason: str | None) -> Coun
 
 
 async def _selected_country(tx: TransactionContext, tenant_id: UUID) -> str | None:
-    value = await tx.connection.fetchval(
-        "SELECT country FROM core.company"
-        " WHERE tenant_id = $1 AND deleted_at IS NULL"
-        " ORDER BY created_at, id LIMIT 1",
-        tenant_id,
-    )
-    return normalize_country_code(str(value)) if value else None
+    country, _language = await first_company_locale(tx.connection, tenant_id=tenant_id)
+    return country
 
 
 @router.get(
@@ -161,17 +140,7 @@ async def list_countries(
 ) -> CountryListOut:
     """List registered packs and the company's current selection."""
     tenant_id = UUID(ctx.tenant_id)
-    rows = await tx.connection.fetch(
-        "SELECT module FROM meta.tenant_module WHERE tenant_id = $1 AND state = 'enabled'",
-        tenant_id,
-    )
-    enabled = {str(row["module"]) for row in rows}
-    view = FeaturesView(
-        tenant_id=str(tenant_id),
-        registry=registries.features,
-        manifests=registries.manifests,
-        enabled=enabled,
-    )
+    view = await feature_view(tx, tenant_id=tenant_id, registries=registries)
     selected = await _selected_country(tx, tenant_id)
     countries: list[CountryPackOut] = []
     selected_pack: CountryPackOut | None = None
@@ -202,9 +171,6 @@ async def read_country(
     registries: RegistriesContext,
 ) -> CountryPackResponse:
     """Return one pack or a 404 without leaking other modules' data."""
-    from erp_core import errors
-    from erp_core.countries import resolve_country_pack
-
     tenant_id = UUID(ctx.tenant_id)
     pack = resolve_country_pack(registries.services, code)
     if pack is None:
@@ -213,17 +179,7 @@ async def read_country(
             code="not_found",
             params={"entity": "country pack"},
         )
-    rows = await tx.connection.fetch(
-        "SELECT module FROM meta.tenant_module WHERE tenant_id = $1 AND state = 'enabled'",
-        tenant_id,
-    )
-    enabled = {str(row["module"]) for row in rows}
-    view = FeaturesView(
-        tenant_id=str(tenant_id),
-        registry=registries.features,
-        manifests=registries.manifests,
-        enabled=enabled,
-    )
+    view = await feature_view(tx, tenant_id=tenant_id, registries=registries)
     feature = country_pack_feature(pack.code)
     verdict = await view.status(feature)
     selected = await _selected_country(tx, tenant_id)

@@ -15,7 +15,12 @@ import re
 from typing import Any, Final
 from uuid import UUID
 
+import asyncpg
+from babel import Locale
+from babel.core import UnknownLocaleError
+
 from erp_core.countries.types import CountryDefaults, CountryPack, normalize_country_code
+from erp_core.i18n.registry import canonical_tag, find_language
 from erp_core.services import ServiceRegistry
 
 logger = logging.getLogger(__name__)
@@ -27,6 +32,7 @@ __all__ = [
     "country_pack_feature",
     "country_pack_for_tenant",
     "country_pack_service_name",
+    "first_company_locale",
     "registered_country_packs",
     "resolve_country_pack",
     "validate_country_pack",
@@ -80,25 +86,54 @@ def registered_country_packs(services: ServiceRegistry | None) -> list[CountryPa
     return sorted(packs, key=lambda pack: pack.code.upper())
 
 
-async def country_pack_for_tenant(
-    connection: Any, *, tenant_id: UUID, services: ServiceRegistry | None
-) -> CountryPack | None:
-    """The pack selected by the tenant's first live company country.
+async def first_company_locale(
+    connection: Any, *, tenant_id: UUID
+) -> tuple[str | None, str | None]:
+    """First live company's ``(country, language)`` for a tenant.
 
-    The Company entity is kernel-owned, so any module may ask this without
-    importing it. No company (or a country without a pack in this build)
-    reads as ``None``; callers keep their previous behavior.
+    One query shared by the country catalog, document defaults and print
+    language resolution. A missing table (scratch/older DB) degrades to
+    ``(None, None)``; other database errors propagate instead of poisoning
+    the surrounding transaction silently.
     """
     try:
-        country = await connection.fetchval(
-            "SELECT country FROM core.company"
+        row = await connection.fetchrow(
+            "SELECT country, language FROM core.company"
             " WHERE tenant_id = $1 AND deleted_at IS NULL"
             " ORDER BY created_at, id LIMIT 1",
             tenant_id,
         )
-    except Exception:
+    except asyncpg.UndefinedTableError:
+        logger.warning("core.company is missing; no company locale for tenant %s", tenant_id)
+        return None, None
+    if row is None:
+        return None, None
+    country = normalize_country_code(str(row["country"])) if row["country"] else None
+    language = str(row["language"]) if row["language"] else None
+    return country or None, language
+
+
+async def country_pack_for_tenant(
+    connection: Any,
+    *,
+    tenant_id: UUID,
+    services: ServiceRegistry | None,
+    features: Any = None,
+) -> CountryPack | None:
+    """The pack selected by the tenant's first live company country.
+
+    ``features`` is the request's tenant-scoped feature view: when given,
+    the matching ``country.pack.<code>`` feature must be available, exactly
+    like a tax provider. No company, an absent pack, or a disabled pack
+    reads as ``None``; callers keep their previous behavior.
+    """
+    country, _language = await first_company_locale(connection, tenant_id=tenant_id)
+    pack = resolve_country_pack(services, country)
+    if pack is None:
         return None
-    return resolve_country_pack(services, str(country) if country else None)
+    if features is not None and not await features.available(country_pack_feature(pack.code)):
+        return None
+    return pack
 
 
 def validate_country_pack(pack: object) -> CountryPack:
@@ -114,34 +149,28 @@ def validate_country_pack(pack: object) -> CountryPack:
     if not isinstance(defaults, CountryDefaults):
         raise CountryPackError("pack.defaults must be a CountryDefaults")
     code = normalize_country_code(defaults.code)
-    if not code or code != pack.code.strip().upper():
+    if not code or code != defaults.code:
+        raise CountryPackError("defaults.code must be uppercase ISO 3166-1 alpha-2")
+    if code != pack.code.strip().upper():
         raise CountryPackError(
             "pack.code and defaults.code must be the same ISO 3166-1 alpha-2 code"
         )
-    if code != defaults.code:
-        raise CountryPackError("defaults.code must be uppercase ISO 3166-1 alpha-2")
-    for name in ("language", "locale", "name", "tax_id_label"):
+    if country_pack_service_name(code) != f"{COUNTRY_PACK_SERVICE_PREFIX}{code.lower()}":
+        raise CountryPackError("pack code and service name disagree")
+    for name in ("name", "tax_id_label"):
         value = getattr(defaults, name)
         if not isinstance(value, str) or not value.strip():
             raise CountryPackError(f"defaults.{name} must be non-empty")
+    language = canonical_tag(defaults.language)
+    if find_language(language) is None and find_language(language.split("-", 1)[0]) is None:
+        raise CountryPackError(f"defaults.language {defaults.language!r} is not supported")
+    try:
+        Locale.parse(defaults.locale.replace("-", "_"))
+    except (UnknownLocaleError, ValueError) as exc:
+        raise CountryPackError(f"defaults.locale {defaults.locale!r} is not a CLDR locale") from exc
     if not re.fullmatch(r"[A-Z]{3}", defaults.currency):
         raise CountryPackError("defaults.currency must be an ISO 4217 code")
-    if isinstance(defaults.currency_places, bool) or not 0 <= defaults.currency_places <= 4:
-        raise CountryPackError("defaults.currency_places must be between 0 and 4")
-    if defaults.display_currency_places is not None and not (
-        0 <= defaults.display_currency_places <= 4
-    ):
-        raise CountryPackError("defaults.display_currency_places must be between 0 and 4")
-    if not 0 <= defaults.first_weekday <= 6:
-        raise CountryPackError("defaults.first_weekday must be between 0 (Monday) and 6 (Sunday)")
-    month, day = defaults.fiscal_year_start
-    if not (1 <= month <= 12 and 1 <= day <= 31):
-        raise CountryPackError("defaults.fiscal_year_start must be a valid month and day")
-    for pattern in (
-        defaults.postal_code_pattern,
-        defaults.phone_pattern,
-        defaults.tax_id_pattern,
-    ):
+    for pattern in (defaults.tax_id_pattern,):
         if pattern:
             try:
                 re.compile(pattern)
@@ -151,9 +180,12 @@ def validate_country_pack(pack: object) -> CountryPack:
         r"[a-z0-9_]+", defaults.default_tax_provider
     ):
         raise CountryPackError("defaults.default_tax_provider must be a lowercase code")
-    for method in ("validate_tax_id", "validate_postal_code", "validate_phone"):
-        if not callable(getattr(pack, method, None)):
-            raise CountryPackError(f"pack.{method} must be callable")
-    if not isinstance(pack.validate_tax_id(""), bool):
-        raise CountryPackError("validate_tax_id must return bool")
+    if not callable(getattr(pack, "validate_tax_id", None)):
+        raise CountryPackError("pack.validate_tax_id must be callable")
+    first = pack.validate_tax_id("")
+    second = pack.validate_tax_id("")
+    if not isinstance(first, bool) or not isinstance(second, bool):
+        raise CountryPackError("pack.validate_tax_id must return bool")
+    if first != second:
+        raise CountryPackError("pack.validate_tax_id is not deterministic")
     return pack

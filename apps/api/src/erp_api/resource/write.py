@@ -516,7 +516,11 @@ async def create_document(
     ctx = hook_ctx or RequestHookContext(
         tenant_id=engine.tenant_id, user_id=engine.user_id, engine=engine
     )
-    ctx.provided_fields = frozenset(values)
+    # Blank/null is the UI's "untouched" form value: country-pack defaults
+    # may fill it exactly as if the client had omitted the field.
+    ctx.provided_fields = frozenset(
+        name for name, value in values.items() if value is not None and value != ""
+    )
     controller = _build_controller(
         engine.registries, entity_key, doc, features=engine.features, services=engine.services
     )

@@ -26,7 +26,7 @@ import itertools
 import re
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Annotated, Protocol, cast
+from typing import Annotated, Any, Protocol, cast
 from uuid import UUID
 
 import asyncpg
@@ -499,7 +499,11 @@ class StatementPeriodResponse(BaseModel):
 
     model_config = {"extra": "ignore"}
 
-    label: str = Field(description="Column label")
+    label: str = Field(description="Stable English column label (CSV/data)")
+    label_code: str = Field(default="range", description="Translation code: as_of, date or range")
+    label_args: dict[str, str] = Field(
+        default_factory=dict, description="ISO dates for the translated label"
+    )
     start_date: str | None = Field(default=None, description="Range start (None for as-of)")
     end_date: str = Field(description="Range end or as-of date")
 
@@ -700,14 +704,29 @@ def _periods_response(
     periods: tuple[gl_statements.StatementPeriod, ...],
 ) -> list[StatementPeriodResponse]:
     """Serialize statement periods (dates as ISO strings, data not UI copy)."""
-    return [
-        StatementPeriodResponse(
+
+    def response(period: Any) -> StatementPeriodResponse:
+        if period.start_date is None:
+            code, args = "as_of", {"date": period.end_date.isoformat()}
+        elif period.start_date == period.end_date:
+            code, args = "date", {"date": period.end_date.isoformat()}
+        else:
+            code, args = (
+                "range",
+                {
+                    "from": period.start_date.isoformat(),
+                    "to": period.end_date.isoformat(),
+                },
+            )
+        return StatementPeriodResponse(
             label=period.label,
+            label_code=code,
+            label_args=args,
             start_date=period.start_date.isoformat() if period.start_date else None,
             end_date=period.end_date.isoformat(),
         )
-        for period in periods
-    ]
+
+    return [response(period) for period in periods]
 
 
 def _change_entries(values: tuple[Decimal, ...]) -> list[StatementChangeResponse | None]:

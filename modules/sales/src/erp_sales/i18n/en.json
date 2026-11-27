@@ -110,5 +110,6 @@
   "sales.SalesOrder.views.form.tab_details.label": "Details",
   "sales.SalesOrder.views.form.sec_lines.label": "Lines",
   "sales.SalesOrder.views.form.sec_totals.label": "Totals",
-  "sales.SalesOrder.views.form.sec_notes.label": "Notes"
+  "sales.SalesOrder.views.form.sec_notes.label": "Notes",
+  "sales.nav.section.sales": "Sales"
 }

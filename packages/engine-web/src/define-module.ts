@@ -28,6 +28,8 @@ export interface WidgetProps {
   disabled?: boolean;
   /** Validation message to display, if any. */
   error?: string;
+  /** Current form values (read-only) for widgets that need a sibling field. */
+  formValues?: Record<string, unknown>;
 }
 
 /** A replacement widget for one field type or one `entity.field`. */

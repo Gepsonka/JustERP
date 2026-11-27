@@ -483,13 +483,6 @@
         "additionalProperties": false,
         "description": "One country pack's regional defaults (serialized for clients).",
         "properties": {
-          "address_format": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Address Format",
-            "type": "array"
-          },
           "code": {
             "maxLength": 2,
             "minLength": 2,
@@ -502,23 +495,6 @@
             "title": "Currency",
             "type": "string"
           },
-          "currency_places": {
-            "maximum": 4.0,
-            "minimum": 0.0,
-            "title": "Currency Places",
-            "type": "integer"
-          },
-          "date_format": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Date Format"
-          },
           "default_tax_provider": {
             "anyOf": [
               {
@@ -529,32 +505,6 @@
               }
             ],
             "title": "Default Tax Provider"
-          },
-          "display_currency_places": {
-            "anyOf": [
-              {
-                "maximum": 4.0,
-                "minimum": 0.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Display Currency Places"
-          },
-          "first_weekday": {
-            "maximum": 6.0,
-            "minimum": 0.0,
-            "title": "First Weekday",
-            "type": "integer"
-          },
-          "fiscal_year_start": {
-            "items": {
-              "type": "integer"
-            },
-            "title": "Fiscal Year Start",
-            "type": "array"
           },
           "language": {
             "minLength": 2,
@@ -570,39 +520,6 @@
             "minLength": 1,
             "title": "Name",
             "type": "string"
-          },
-          "number_format": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Number Format"
-          },
-          "phone_pattern": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Phone Pattern"
-          },
-          "postal_code_pattern": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Postal Code Pattern"
           },
           "tax_id_hint": {
             "anyOf": [
@@ -638,8 +555,6 @@
           "language",
           "locale",
           "currency",
-          "currency_places",
-          "first_weekday",
           "tax_id_label"
         ],
         "title": "CountryDefaultsOut",
@@ -683,23 +598,15 @@
       },
       "CountryPackOut": {
         "additionalProperties": false,
-        "description": "One country pack with the tenant's availability verdict.",
+        "description": "One country pack with the tenant's availability verdict.\n\nThe country code and display name live inside ``defaults``; the outer\nobject adds only the tenant verdict.",
         "properties": {
           "available": {
             "default": false,
             "title": "Available",
             "type": "boolean"
           },
-          "code": {
-            "title": "Code",
-            "type": "string"
-          },
           "defaults": {
             "$ref": "#/components/schemas/CountryDefaultsOut"
-          },
-          "label": {
-            "title": "Label",
-            "type": "string"
           },
           "reason": {
             "anyOf": [
@@ -714,8 +621,6 @@
           }
         },
         "required": [
-          "code",
-          "label",
           "defaults"
         ],
         "title": "CountryPackOut",

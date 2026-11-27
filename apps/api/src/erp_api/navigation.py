@@ -130,11 +130,9 @@ async def enabled_modules_for(tx: TransactionContext, tenant_id: UUID) -> list[s
     """
     from erp_core.kernel import KERNEL_NAME
 
-    rows = await tx.connection.fetch(
-        "SELECT module FROM meta.tenant_module WHERE tenant_id = $1 AND state = 'enabled'",
-        tenant_id,
-    )
-    return sorted({str(row["module"]) for row in rows} - {KERNEL_NAME})
+    from erp_api.tenant_scope import enabled_modules
+
+    return sorted(await enabled_modules(tx, tenant_id) - {KERNEL_NAME})
 
 
 def _nav_slug(path: str) -> str:
@@ -143,6 +141,46 @@ def _nav_slug(path: str) -> str:
     if cleaned.startswith("app/"):
         cleaned = cleaned[len("app/") :]
     return cleaned.replace("-", "_").replace(" ", "_").replace("/", ".")
+
+
+def _nav_label(
+    language: str,
+    module: str,
+    fallback: str,
+    *,
+    entity_key: str | None = None,
+    path: str | None = None,
+) -> str:
+    """Localized menu label: entity metadata path or ``<module>.nav.<slug>``."""
+    from erp_core.kernel import KERNEL_NAME
+
+    if entity_key:
+        return resolve_label(
+            f"{entity_key}.label",
+            fallback,
+            language=language,
+            catalogs=label_catalogs(entity_key, language),
+        )
+    if path:
+        namespace = module or KERNEL_NAME
+        key = f"{namespace}.nav.{_nav_slug(path)}"
+        if namespace == KERNEL_NAME:
+            return kernel_translate(key, language=language, default=fallback)
+        return translate(key, language=language, default=fallback)
+    return fallback
+
+
+def _nav_section(language: str, module: str, section: str) -> str:
+    """Section label from the owning module catalog, then the kernel catalog."""
+    from erp_core.kernel import KERNEL_NAME
+
+    slug = _nav_slug(section)
+    if module and module != KERNEL_NAME:
+        module_key = f"{module}.nav.section.{slug}"
+        localized = translate(module_key, language=language, default="")
+        if localized:
+            return localized
+    return kernel_translate(f"nav.section.{slug}", language=language, default=section)
 
 
 async def build_navigation(
@@ -163,32 +201,6 @@ async def build_navigation(
     """
     from erp_core.kernel import KERNEL_NAME
     from erp_core.kernel.navigation import KERNEL_NAVIGATION
-
-    def nav_label(
-        module: str,
-        fallback: str,
-        *,
-        entity_key: str | None = None,
-        path: str | None = None,
-    ) -> str:
-        if entity_key:
-            return resolve_label(
-                f"{entity_key}.label",
-                fallback,
-                language=language,
-                catalogs=label_catalogs(entity_key, language),
-            )
-        if path:
-            namespace = module if module != KERNEL_NAME else KERNEL_NAME
-            key = f"{namespace}.nav.{_nav_slug(path)}"
-            if namespace == KERNEL_NAME:
-                return kernel_translate(key, language=language, default=fallback)
-            return translate(key, language=language, default=fallback)
-        return fallback
-
-    def nav_section(section: str) -> str:
-        key = f"nav.section.{_nav_slug(section)}"
-        return kernel_translate(key, language=language, default=section)
 
     enabled = await enabled_modules_for(tx, tenant_id)
     entity_rows = await tx.connection.fetch(
@@ -254,8 +266,10 @@ async def build_navigation(
                 (
                     KERNEL_NAME,
                     entity_entry(
-                        section=nav_section(section),
-                        label=nav_label(KERNEL_NAME, entry.label, entity_key=entry.entity),
+                        section=_nav_section(language, KERNEL_NAME, section),
+                        label=_nav_label(
+                            language, KERNEL_NAME, entry.label, entity_key=entry.entity
+                        ),
                         entity_key=entry.entity,
                         icon=entry.icon,
                     ),
@@ -266,8 +280,8 @@ async def build_navigation(
                 (
                     KERNEL_NAME,
                     NavigationEntryOut(
-                        section=nav_section(section),
-                        label=nav_label(KERNEL_NAME, entry.label, path=entry.path),
+                        section=_nav_section(language, KERNEL_NAME, section),
+                        label=_nav_label(language, KERNEL_NAME, entry.label, path=entry.path),
                         path=entry.path,
                         icon=entry.icon,
                     ),
@@ -285,10 +299,13 @@ async def build_navigation(
             (
                 KERNEL_NAME,
                 entity_entry(
-                    section=nav_section(
-                        kernel_entry.section if kernel_entry and kernel_entry.section else "Core"
+                    section=_nav_section(
+                        language,
+                        KERNEL_NAME,
+                        kernel_entry.section if kernel_entry and kernel_entry.section else "Core",
                     ),
-                    label=nav_label(
+                    label=_nav_label(
+                        language,
                         KERNEL_NAME,
                         kernel_entry.label if kernel_entry else str(by_key[key]["label"]),
                         entity_key=key,
@@ -316,8 +333,10 @@ async def build_navigation(
                     (
                         module,
                         entity_entry(
-                            section=nav_section(section),
-                            label=nav_label(module, entry.label, entity_key=entry.entity),
+                            section=_nav_section(language, module, section),
+                            label=_nav_label(
+                                language, module, entry.label, entity_key=entry.entity
+                            ),
                             entity_key=entry.entity,
                             icon=entry.icon,
                         ),
@@ -328,8 +347,8 @@ async def build_navigation(
                     (
                         module,
                         NavigationEntryOut(
-                            section=nav_section(section),
-                            label=nav_label(module, entry.label, path=entry.path),
+                            section=_nav_section(language, module, section),
+                            label=_nav_label(language, module, entry.label, path=entry.path),
                             path=entry.path,
                             icon=entry.icon,
                         ),
@@ -395,8 +414,8 @@ async def build_navigation(
                 (
                     module,
                     NavigationEntryOut(
-                        section=nav_section(str(bundle_section)),
-                        label=nav_label(module, str(bundle_label), path=str(nav_path)),
+                        section=_nav_section(language, module, str(bundle_section)),
+                        label=_nav_label(language, module, str(bundle_label), path=str(nav_path)),
                         path=str(nav_path),
                         icon=nav_icon if isinstance(nav_icon, str) else None,
                     ),

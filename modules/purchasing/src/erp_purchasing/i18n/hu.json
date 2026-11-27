@@ -68,5 +68,6 @@
   "purchasing.PurchaseOrder.views.form.sec_totals.label": "Összegek",
   "purchasing.PurchaseReceipt.views.form.tab_details.label": "Adatok",
   "purchasing.PurchaseReceipt.views.form.sec_lines.label": "Tételek",
-  "purchasing.Supplier.views.form.tab_details.label": "Adatok"
+  "purchasing.Supplier.views.form.tab_details.label": "Adatok",
+  "purchasing.nav.section.purchasing": "Beszerzés"
 }
