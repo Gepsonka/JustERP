@@ -11,7 +11,6 @@
  * request keeps the local language — the switcher must never break the
  * shell, like the theme toggle (issue 109).
  */
-import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { JSX, ReactNode } from "react";
 import {
@@ -76,7 +75,6 @@ interface I18nSetupProps {
 /** Mount once at the app root, above the router. */
 export function I18nSetup({ children }: I18nSetupProps): JSX.Element {
   const { status } = useAuth();
-  const queryClient = useQueryClient();
   const [language, setLanguage] = useState<string>(() => initialLanguage());
   const [extra, setExtra] = useState<Catalog>({});
   const requestId = useRef(0);
@@ -86,11 +84,7 @@ export function I18nSetup({ children }: I18nSetupProps): JSX.Element {
   // browser locale (issue #64).
   useEffect(() => {
     setApiLanguage(language);
-    // Labels are part of the server response: a live switch must refetch
-    // compiled metadata and navigation, not just swap static strings.
-    void queryClient.invalidateQueries({ queryKey: ["meta"] });
-    void queryClient.invalidateQueries({ queryKey: ["navigation"] });
-  }, [language, queryClient]);
+  }, [language]);
 
   // After sign-in the server resolution wins (profile, tenant default,
   // Accept-Language, English); tenant string overrides layer over the
@@ -125,7 +119,7 @@ export function I18nSetup({ children }: I18nSetupProps): JSX.Element {
     return () => {
       cancelled = true;
     };
-  }, [status, language]);
+  }, [status]);
 
   const onLanguageChange = useCallback((next: string) => {
     setApiLanguage(next);

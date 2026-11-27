@@ -39,13 +39,13 @@ private country rules, but they are not part of the kernel contract.
 
 Consumption today:
 
-| Field | Consumer |
-| ----- | -------- |
-| `language` | Company blanks are filled from the pack; new documents/print fall back to it |
-| `currency` | Company blanks and omitted invoice currency (after tenant Invoice Settings) |
-| `tax_id_label`, `tax_id_pattern`, `tax_id_hint` | Invoice party tax-number validation and the web hint/label |
-| `default_tax_provider` | Suggested when no Tax Settings row exists (still tenant-feature-gated) |
-| `code`, `name`, `locale` | Catalog listing, selection and validation |
+| Field                                           | Consumer                                                                     |
+| ----------------------------------------------- | ---------------------------------------------------------------------------- |
+| `language`                                      | Company blanks are filled from the pack; new documents/print fall back to it |
+| `currency`                                      | Company blanks and omitted invoice currency (after tenant Invoice Settings)  |
+| `tax_id_label`, `tax_id_pattern`, `tax_id_hint` | Invoice party tax-number validation and the web hint/label                   |
+| `default_tax_provider`                          | Suggested when no Tax Settings row exists (still tenant-feature-gated)       |
+| `code`, `name`, `locale`                        | Catalog listing, selection and validation                                    |
 
 Date/number formats come from CLDR (Babel/Intl), first weekday from CLDR,
 and fiscal-year/address rules live in their owning modules until a kernel

@@ -905,8 +905,22 @@
             "type": "string"
           },
           "label": {
-            "description": "Column label",
+            "description": "Stable English column label (CSV/data)",
             "title": "Label",
+            "type": "string"
+          },
+          "label_args": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "ISO dates for the translated label",
+            "title": "Label Args",
+            "type": "object"
+          },
+          "label_code": {
+            "default": "range",
+            "description": "Translation code: as_of, date or range",
+            "title": "Label Code",
             "type": "string"
           },
           "start_date": {

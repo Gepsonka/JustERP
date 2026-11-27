@@ -242,6 +242,27 @@ async function installBackend(
       version: 1,
     });
   });
+  await page.route("**/api/v1/countries", async (route) =>
+    json(route, 200, {
+      countries: [
+        {
+          available: true,
+          defaults: {
+            code: "HU",
+            name: "Hungary",
+            language: "hu",
+            locale: "hu-HU",
+            currency: "HUF",
+            tax_id_label: "Adószám",
+            tax_id_hint: "10773381-2-44 or HU10773381",
+            default_tax_provider: "hu",
+          },
+        },
+      ],
+      selected: "HU",
+      selected_pack: null,
+    }),
+  );
   await page.route("**/api/v1/tax/providers", async (route) =>
     json(route, 200, {
       providers: [
@@ -282,7 +303,7 @@ test.describe("Hungary VAT on a sales invoice", () => {
     await page.getByLabel(/^customer/i).fill("Acme Kft");
     await page.getByLabel(/^party country/i).fill("HU");
     await page.getByLabel(/^tax country/i).fill("HU");
-    await page.getByLabel(/^tax number/i).fill("12345678-2-42");
+    await page.getByLabel(/^(tax number|adószám)/i).fill("12345678-2-42");
 
     await page.getByRole("button", { name: "Add row" }).click();
     await page.getByLabel("Item row 1").fill("Consulting");
@@ -298,7 +319,9 @@ test.describe("Hungary VAT on a sales invoice", () => {
     expect(body["customer"]).toBe("Acme Kft");
     expect(body["party_country"]).toBe("HU");
     expect(body["tax_number"]).toBe("12345678-2-42");
-    expect(body["tax_status"]).toBe("Business");
+    // Metadata default "Business" is applied by the server, not by the
+    // form: untouched defaults stay off the wire (issue #64).
+    expect(body["tax_status"]).toBeUndefined();
     const lines = body["lines"] as Record<string, unknown>[];
     expect(lines).toHaveLength(1);
     expect(lines[0]?.["tax_category"]).toBe("standard");
@@ -310,7 +333,7 @@ test.describe("Hungary VAT on a sales invoice", () => {
     const breakdown = page.getByRole("table", { name: "Tax breakdown" });
     await expect(breakdown).toContainText("HU-27");
     await expect(breakdown).toContainText("270.00");
-    await expect(page.getByLabel(/tax total/i)).toHaveValue("270.00");
+    await expect(page.getByLabel(/tax total/i)).toHaveValue(/HUF\s*270/);
   });
 });
 

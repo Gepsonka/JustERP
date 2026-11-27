@@ -199,7 +199,7 @@ function applyPrefill(
  * Blank values for a new document. Metadata defaults are deliberately NOT
  * copied into the form state: the server applies them (plus tenant/country
  * defaults) when the request omits the field. This keeps a metadata default
- * such as USD from shadowing a HU company's HUF default (issue #64).
+ * such as USD from hiding a HU company's HUF default (issue #64).
  */
 function blankValues(meta: EntityMeta): Record<string, unknown> {
   const values: Record<string, unknown> = {};

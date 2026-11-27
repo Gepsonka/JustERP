@@ -19,8 +19,11 @@ the public API conventions page
   registered country packs with the tenant availability verdict and the
   company's selected country; `GET /api/v1/countries/{code}` returns one
   pack. Two new paths and their schemas (`CountryDefaultsOut`,
-  `CountryPackOut`, `CountryListOut`, `CountryPackResponse`). Purely
-  additive: no existing path, operation or schema changed.
+  `CountryPackOut`, `CountryListOut`, `CountryPackResponse`). The new
+  `CountryDefaultsOut` carries only fields consumed today (language,
+  currency, tax-id label/pattern/hint, suggested provider); unused
+  date/number/weekday/address/fiscal fields were removed before release.
+  Purely additive to existing paths: no existing operation changed.
 - Caller rights in entity metadata (issue #272): `GET /api/v1/meta/{entity}`
   now reports the caller's entity-level rights (`create`, `write`,
   `delete`, `submit`, `cancel`) as `caller_rights`, derived from the same

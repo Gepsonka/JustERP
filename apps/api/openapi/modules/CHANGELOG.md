@@ -13,6 +13,11 @@ for a module change.
 
 Stable prefix `/api/v1/accounting` (plus the `/api/v1/m/accounting` mount).
 
+- Statement column labels (issue #64): `StatementPeriodResponse` gains
+  additive `label_code` (`as_of`/`date`/`range`) and `label_args` (ISO
+  dates), so the web renders a localized header instead of printing the
+  backend's English data label. Existing `label`/dates are unchanged.
+
 - Financial statements (issue #62): 7 additive paths under
   `/statements` — trial balance with opening/movement/closing columns
   and a separate operating `period_net`, profit and loss, balance sheet
@@ -98,6 +103,11 @@ No stable prefix: serves under `/api/v1/m/crm`.
 ## accounting (`0.1.0`)
 
 Stable prefix `/api/v1/accounting` (plus the `/api/v1/m/accounting` mount).
+
+- Statement column labels (issue #64): `StatementPeriodResponse` gains
+  additive `label_code` (`as_of`/`date`/`range`) and `label_args` (ISO
+  dates), so the web renders a localized header instead of printing the
+  backend's English data label. Existing `label`/dates are unchanged.
 
 - Baseline (issue #59): 8 paths — trial balance, account and subtree
   balances, monthly period generation, period close/reopen, year close

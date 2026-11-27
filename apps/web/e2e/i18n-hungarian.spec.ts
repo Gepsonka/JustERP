@@ -148,7 +148,7 @@ const ENGLISH: Record<string, string> = {
   Előleg: "Advance",
   "Adózási státusz": "Tax status",
   Vállalkozás: "Business",
-  "Magánszemély": "Consumer",
+  Magánszemély: "Consumer",
   Adómentes: "Exempt",
   Részösszeg: "Subtotal",
   Végösszeg: "Grand total",
@@ -159,7 +159,7 @@ const ENGLISH: Record<string, string> = {
   Összeg: "Amount",
   Adatok: "Details",
   "Fő adatok": "Main",
-  "Adóbeállítások": "Tax Settings",
+  Adóbeállítások: "Tax Settings",
   Adószolgáltató: "Tax provider",
 };
 
@@ -185,7 +185,7 @@ const INVOICE_META = {
     field("name", "Név", { read_only: true }),
     field("customer", "Ügyfél", { required: true }),
     field("posting_date", "Könyvelési dátum", { type: "date", required: true }),
-    field("currency_code", "Pénznem", { default: "HUF" }),
+    field("currency_code", "Pénznem", { default: "USD" }),
     field("advance", "Előleg", { type: "currency", options: { currency: "JPY" } }),
     field("tax_status", "Adózási státusz", {
       type: "select",
@@ -406,43 +406,41 @@ async function installBackend(page: Page, seen: Seen): Promise<void> {
   await page.route(
     (url) => url.pathname === "/api/v1/resource/invoicing.SalesInvoice",
     async (route) => {
-    if (route.request().method() !== "POST") {
-      return json(route, 200, { items: [], next_cursor: null });
-    }
-    const body = route.request().postDataJSON() as Record<string, unknown>;
-    seen.createdBody = body;
-    const header = (await route.request().allHeaders())["accept-language"] ?? "";
-    if (body["customer"] === "VALIDATION") {
-      return json(route, 400, {
-        type: "validation_error",
-        title: header.includes("hu") ? "Érvénytelen kérés" : "Invalid request",
-        status: 400,
-        errors: [
-          {
-            field: "customer",
-            code: "required",
-            message: header.includes("hu")
-              ? "Ez a mező kötelező."
-              : "This field is required.",
-          },
-        ],
+      if (route.request().method() !== "POST") {
+        return json(route, 200, { items: [], next_cursor: null });
+      }
+      const body = route.request().postDataJSON() as Record<string, unknown>;
+      seen.createdBody = body;
+      const header = (await route.request().allHeaders())["accept-language"] ?? "";
+      if (body["customer"] === "VALIDATION") {
+        return json(route, 400, {
+          type: "validation_error",
+          title: header.includes("hu") ? "Érvénytelen kérés" : "Invalid request",
+          status: 400,
+          errors: [
+            {
+              field: "customer",
+              code: "required",
+              message: header.includes("hu") ? "Ez a mező kötelező." : "This field is required.",
+            },
+          ],
+        });
+      }
+      return json(route, 201, {
+        id: "inv-1",
+        name: "SINV-2026-00001",
+        docstatus: 0,
+        status: "Draft",
+        version: 1,
+        customer: body["customer"],
+        posting_date: body["posting_date"] ?? "2026-06-01",
+        currency_code: header.includes("hu") ? "HUF" : "USD",
+        tax_country: header.includes("hu") ? "HU" : null,
+        subtotal: "0.00",
+        tax_total: "0.00",
+        grand_total: "0.00",
+        lines: [],
       });
-    }
-    return json(route, 201, {
-      id: "inv-1",
-      name: "SINV-2026-00001",
-      docstatus: 0,
-      status: "Draft",
-      version: 1,
-      customer: body["customer"],
-      posting_date: body["posting_date"] ?? "2026-06-01",
-      currency_code: header.includes("hu") ? "HUF" : "USD",
-      tax_country: header.includes("hu") ? "HU" : null,
-      subtotal: "0.00",
-      tax_total: "0.00",
-      grand_total: "0.00",
-      lines: [],
-    });
     },
   );
   await page.route(
