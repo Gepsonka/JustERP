@@ -215,7 +215,7 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
         engine, tenant_id, _ = _request_state(ctx, entity)
         # The number belongs to the party; validate the party's country
         # pack when it is available, not the seller's tax country.
-        country = normalize_country_code(str(doc.get("party_country") or ""))
+        country: str | None = normalize_country_code(str(doc.get("party_country") or ""))
         if not country:
             country = normalize_country_code(str(doc.get("tax_country") or ""))
         if not country:
