@@ -95,10 +95,28 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
     kind = kind_for(entity)
 
     async def reset_status(doc: Any, ctx: Any) -> None:
-        """New invoices always start Draft (amendments copy Cancelled)."""
-        del ctx
-        if isinstance(doc, dict):
-            doc["status"] = "Draft"
+        """New invoices start Draft and take the country pack defaults.
+
+        An explicit request value always wins; only omitted fields are
+        filled, so a Hungarian company creates HUF invoices by default
+        while a clerk can still bill in EUR (issue #64).
+        """
+        if not isinstance(doc, dict):
+            return
+        doc["status"] = "Draft"
+        engine, tenant_id, _ = _request_state(ctx, entity)
+        from erp_core.countries import country_pack_for_tenant
+
+        pack = await country_pack_for_tenant(
+            engine.tx.connection, tenant_id=tenant_id, services=ctx.services
+        )
+        if pack is None:
+            return
+        provided = set(getattr(ctx, "provided_fields", frozenset()))
+        if "currency_code" not in provided:
+            doc["currency_code"] = pack.defaults.currency
+        if "tax_country" not in provided and not doc.get("tax_country"):
+            doc["tax_country"] = pack.code
 
     async def guard_status(doc: Any, ctx: Any) -> None:
         """Refuse foreign draft edits and client-driven status changes.
@@ -163,8 +181,13 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
             raise errors.ValidationError(
                 f"Invalid {entity} document: the due date precedes the posting date",
                 field_errors=[
-                    {"field": "due_date", "message": "must be on or after the posting date"}
+                    {
+                        "field": "due_date",
+                        "code": "invoicing.error.due_before_posting",
+                        "message": "must be on or after the posting date",
+                    }
                 ],
+                code="invoicing.error.due_before_posting",
             )
 
     async def after_insert(doc: Any, ctx: Any) -> None:

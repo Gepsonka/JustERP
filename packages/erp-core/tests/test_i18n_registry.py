@@ -25,7 +25,7 @@ from erp_core.i18n.registry import (
 
 def test_wave_one_languages_are_listed() -> None:
     codes = [entry.code for entry in SUPPORTED_LANGUAGES if not entry.pseudo]
-    assert codes == ["en", "es", "fr", "de", "pt-BR", "zh-Hans", "ja"]
+    assert codes == ["en", "es", "fr", "de", "hu", "pt-BR", "zh-Hans", "ja"]
 
 
 def test_pseudo_locales_are_flagged_and_rtl_for_arabic() -> None:
@@ -38,6 +38,7 @@ def test_pseudo_locales_are_flagged_and_rtl_for_arabic() -> None:
 def test_endonyms_come_from_cldr() -> None:
     names = {entry.code: entry.name for entry in SUPPORTED_LANGUAGES}
     assert names["de"] == "Deutsch"
+    assert names["hu"] == "magyar"
     assert names["ja"] == "日本語"
     assert names["zh-Hans"] == "简体中文"
     assert names["pt-BR"] == "Português (Brasil)"
@@ -98,7 +99,7 @@ def test_pseudo_locales_resolve_only_when_explicitly_allowed() -> None:
 
 
 def test_allowed_defaults_to_every_real_language() -> None:
-    assert allowed_languages(None) == ["en", "es", "fr", "de", "pt-BR", "zh-Hans", "ja"]
+    assert allowed_languages(None) == ["en", "es", "fr", "de", "hu", "pt-BR", "zh-Hans", "ja"]
     assert "en-XA" not in allowed_languages(None)
 
 
@@ -131,6 +132,6 @@ def test_find_language_and_support_flags() -> None:
     assert not is_supported("xx", include_pseudo=True)
 
 
-@pytest.mark.parametrize("code", ["en", "es", "fr", "de", "pt-BR", "zh-Hans", "ja"])
+@pytest.mark.parametrize("code", ["en", "es", "fr", "de", "hu", "pt-BR", "zh-Hans", "ja"])
 def test_supported_languages_have_unique_codes(code: str) -> None:
     assert sum(1 for entry in SUPPORTED_LANGUAGES if entry.code == code) == 1

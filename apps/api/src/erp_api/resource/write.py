@@ -158,6 +158,9 @@ class RequestHookContext:
     user_id: UUID | None
     engine: EngineHandle
     document_id: UUID | None = None
+    #: Field names the client sent explicitly on a create (issue #64):
+    #: country-pack defaults may fill omitted fields, never these.
+    provided_fields: frozenset[str] = frozenset()
     staged_events: list[dict[str, Any]] = field(default_factory=list)
     escalations: list[str] = field(default_factory=list)
     settings_cache: dict[str, Any] = field(default_factory=dict)
@@ -513,6 +516,7 @@ async def create_document(
     ctx = hook_ctx or RequestHookContext(
         tenant_id=engine.tenant_id, user_id=engine.user_id, engine=engine
     )
+    ctx.provided_fields = frozenset(values)
     controller = _build_controller(
         engine.registries, entity_key, doc, features=engine.features, services=engine.services
     )

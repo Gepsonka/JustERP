@@ -64,7 +64,8 @@ def test_template_context_shape() -> None:
     assert context["tenant"] == {"id": str(tenant_id), "name": "Acme Tenant"}
     assert context["document_version"] == 2
     assert context["theme"] == {}
-    assert set(context) == {"doc", "format", "tenant", "theme", "document_version"}
+    assert context["locale"] == "en"
+    assert set(context) == {"doc", "format", "tenant", "theme", "document_version", "locale"}
 
 
 def test_template_context_carries_brand_tokens() -> None:

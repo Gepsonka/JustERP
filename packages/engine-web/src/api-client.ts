@@ -93,6 +93,12 @@ export class ApiError extends Error {
 export interface ApiClientOptions {
   baseUrl: string;
   getToken: () => string | undefined | null;
+  /**
+   * The shell's current render language (issue #64). Sent as
+   * `Accept-Language` so server-resolved labels/errors follow the language
+   * the user picked even when the browser default differs.
+   */
+  getLanguage?: () => string | undefined | null;
   /** Called once when the API answers 401 so the shell can sign out. */
   onUnauthorized?: () => void;
 }
@@ -498,6 +504,13 @@ function detailsFrom(body: unknown): ConflictDetails | null {
  * "changed by someone else" banner for version conflicts only.
  */
 export function createApiClient(opts: ApiClientOptions) {
+  function languageHeaders(): Record<string, string> {
+    const language = opts.getLanguage?.();
+    return language !== undefined && language !== null && language.trim() !== ""
+      ? { "accept-language": language }
+      : {};
+  }
+
   async function parseBody(res: Response): Promise<unknown> {
     const text = await res.text();
     if (text.length === 0) return null;
@@ -520,6 +533,7 @@ export function createApiClient(opts: ApiClientOptions) {
     const res = await fetch(`${opts.baseUrl}${path}`, {
       ...init,
       headers: {
+        ...languageHeaders(),
         ...(hasBody && !isForm ? { "content-type": "application/json" } : {}),
         ...(token !== undefined && token !== null && token.length > 0
           ? { authorization: `Bearer ${token}` }
@@ -606,6 +620,7 @@ export function createApiClient(opts: ApiClientOptions) {
     const res = await fetch(`${opts.baseUrl}${path}`, {
       signal: options?.signal,
       headers: {
+        ...languageHeaders(),
         ...(token !== undefined && token !== null && token.length > 0
           ? { authorization: `Bearer ${token}` }
           : {}),
@@ -902,6 +917,7 @@ export function createApiClient(opts: ApiClientOptions) {
       return fetch(`${opts.baseUrl}${url}`, {
         signal: options?.signal,
         headers: {
+          ...languageHeaders(),
           ...(token !== undefined && token !== null && token.length > 0
             ? { authorization: `Bearer ${token}` }
             : {}),
@@ -1019,6 +1035,7 @@ export function createApiClient(opts: ApiClientOptions) {
       const res = await fetch(`${opts.baseUrl}/api/v1/meta/${entity}`, {
         signal: options?.signal,
         headers: {
+          ...languageHeaders(),
           ...(token !== undefined && token !== null && token.length > 0
             ? { authorization: `Bearer ${token}` }
             : {}),
@@ -1053,6 +1070,7 @@ export function createApiClient(opts: ApiClientOptions) {
       const res = await fetch(`${opts.baseUrl}/api/v1/meta/${entity}/views/${viewType}`, {
         signal: options?.signal,
         headers: {
+          ...languageHeaders(),
           ...(token !== undefined && token !== null && token.length > 0
             ? { authorization: `Bearer ${token}` }
             : {}),

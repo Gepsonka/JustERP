@@ -25,7 +25,11 @@ i18n:
 ```
 
 `erp i18n check` requires exactly those files with exactly the English
-key set, and rejects anything outside the module's namespace.
+key set, and rejects anything outside the module's namespace. It also
+checks metadata labels: every entity title, field label, select choice
+and explicit view-node label in `metadata/` needs an English catalog key
+(and a translation in every complete language). Add the keys when you add
+the field, not after the first missing label report.
 
 ## Keys
 
@@ -35,6 +39,11 @@ key set, and rejects anything outside the module's namespace.
   `crm.Customer.fields.customer_name.label`, option values as
   `crm.Customer.fields.kind.options.Company`. The compiled source text
   stays the default; catalogs only override.
+- User-facing errors: `<module>.error.<code>`, for example
+  `tax_hu.error.unknown_category`; raise
+  `ValidationError(..., code="tax_hu.error.unknown_category")` (and put
+  the same code on the field error) so the API can localize the detail
+  and the field message while logs keep the English text.
 - Every key must start with `<module>.`. Anything else is ignored at
   load time and fails the check.
 
@@ -79,5 +88,7 @@ modules have absent catalogs, enforced by a test per module.
 
 Translating the next language is one catalog plus one `module.yaml`
 entry — no code change. `erp i18n stats` shows per-language coverage;
-each remaining module's translation lands as its own ticket once the
-kernel catalogs it builds on are stable.
+the Phase 3 finance modules ship English plus Hungarian (beta,
+machine-assisted draft) in this release, and each remaining module's
+translation lands as its own ticket once the kernel catalogs it builds on
+are stable.

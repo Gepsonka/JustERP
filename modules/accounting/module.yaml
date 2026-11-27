@@ -23,6 +23,8 @@ uses:
 # /api/v1/m/accounting so the paths other modules and the web client use
 # never change.
 api_prefix: /api/v1/accounting
+i18n:
+  languages: [hu]
 navigation:
   - label: Chart of Accounts
     icon: ListTree

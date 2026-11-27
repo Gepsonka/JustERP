@@ -179,6 +179,24 @@ def test_format_currency_filter() -> None:
     assert format_currency(10, "XXQ") == "XXQ 10.00"
 
 
+def test_locale_filters_follow_the_document_language() -> None:
+    assert format_currency(1234.56, "HUF", locale="hu") == "1\u00a0235\u00a0Ft"
+    assert format_currency(1234.56, "EUR", locale="hu") == "1\u00a0234,56\u00a0EUR"
+    assert format_number(1234.5, 2, locale="hu") == "1\u00a0234,50"
+    assert format_date("2026-03-04", locale="hu") == "2026. márc. 4."
+    rendered = render_html(
+        "{{ doc.total|format_currency(doc.currency) }}|"
+        "{{ doc.qty|format_number(2) }}|{{ doc.date|format_date }}",
+        {
+            "locale": "hu",
+            "doc": {"total": 1234.56, "currency": "HUF", "qty": 1234.5, "date": "2026-03-04"},
+        },
+    )
+    assert "1\u00a0235\u00a0Ft" in rendered
+    assert "1\u00a0234,50" in rendered
+    assert "2026. márc. 4." in rendered
+
+
 def test_environment_allowlists_are_exact() -> None:
     env = build_environment()
     assert set(env.globals) == {"range", "now"}

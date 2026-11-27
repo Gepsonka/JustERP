@@ -593,6 +593,42 @@ Tags: `config_as_code`
 | `403` | Missing the Tenant Admin role. |
 | `422` | Validation Error |
 
+## `/api/v1/countries`
+
+### `GET /api/v1/countries`
+
+List country packs and the tenant's selected country
+
+Operation ID: `list_countries_api_v1_countries_get`
+
+Tags: `countries`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `401` | Missing or invalid token. |
+
+## `/api/v1/countries/{code}`
+
+### `GET /api/v1/countries/{code}`
+
+Read one country pack
+
+Operation ID: `read_country_api_v1_countries__code__get`
+
+Tags: `countries`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `code` | path | yes | `string` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `401` | Missing or invalid token. |
+| `404` | Unknown country pack in this build. |
+| `422` | Validation Error |
+
 ## `/api/v1/frontend-modules/{module}/{version}/{path}`
 
 ### `GET /api/v1/frontend-modules/{module}/{version}/{path}`

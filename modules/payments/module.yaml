@@ -34,6 +34,8 @@ uses:
 # reconciliation (ARCHITECTURE.md §9.11): the module router mounts here in
 # addition to /api/v1/m/payments.
 api_prefix: /api/v1/payments
+i18n:
+  languages: [hu]
 navigation:
   - label: Payment Entries
     icon: Banknote

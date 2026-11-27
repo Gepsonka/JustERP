@@ -40,6 +40,18 @@ def test_format_currency_per_locale() -> None:
     assert format_currency(1234.56, "USD", locale="en") == "$1,234.56"
 
 
+def test_format_currency_uses_cldr_display_scale() -> None:
+    # HUF is stored with two minor units but CLDR shows whole forint.
+    assert format_currency(1234.56, "HUF", locale="hu") == "1\u00a0235\u00a0Ft"
+    assert "1\u00a0234,56" in format_currency(1234.56, "EUR", locale="hu")
+    assert format_currency(1234.56, "JPY", locale="ja") == "￥1,235"
+
+
+def test_hungarian_dates_and_week_start() -> None:
+    assert format_date("2026-01-02", locale="hu") == "2026. jan. 2."
+    assert first_weekday("hu") == 0
+
+
 def test_format_percent_per_locale() -> None:
     assert format_percent(0.25, locale="en") == "25%"
     assert "25" in format_percent(0.25, locale="de")

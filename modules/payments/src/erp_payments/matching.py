@@ -392,23 +392,51 @@ async def match_statement_line(
     if line["payment_entry"] is not None or str(line["status"]) == "Matched":
         raise errors.ValidationError(
             "Invalid match: the statement line is already matched",
-            field_errors=[{"field": "payment_entry", "message": "un-match the line first"}],
+            field_errors=[
+                {
+                    "field": "payment_entry",
+                    "code": "payments.error.line_already_matched",
+                    "message": "un-match the line first",
+                }
+            ],
+            code="payments.error.line_already_matched",
         )
     if int(payment["docstatus"]) != 1 or str(payment["status"]) != "Submitted":
         raise errors.ValidationError(
             "Invalid match: the payment is not submitted",
-            field_errors=[{"field": "payment_entry", "message": "submit the payment first"}],
+            field_errors=[
+                {
+                    "field": "payment_entry",
+                    "code": "payments.error.payment_not_submitted",
+                    "message": "submit the payment first",
+                }
+            ],
+            code="payments.error.payment_not_submitted",
         )
     amount = to_decimal(line["amount"])
     if amount > 0 and str(payment["payment_type"]) != RECEIVE:
         raise errors.ValidationError(
             "Invalid match: a deposit matches a Receive payment",
-            field_errors=[{"field": "payment_entry", "message": "choose a Receive payment"}],
+            field_errors=[
+                {
+                    "field": "payment_entry",
+                    "code": "payments.error.direction_mismatch",
+                    "message": "choose a Receive payment",
+                }
+            ],
+            code="payments.error.direction_mismatch",
         )
     if amount < 0 and str(payment["payment_type"]) != PAY:
         raise errors.ValidationError(
             "Invalid match: a withdrawal matches a Pay payment",
-            field_errors=[{"field": "payment_entry", "message": "choose a Pay payment"}],
+            field_errors=[
+                {
+                    "field": "payment_entry",
+                    "code": "payments.error.direction_mismatch",
+                    "message": "choose a Pay payment",
+                }
+            ],
+            code="payments.error.direction_mismatch",
         )
     bank = await connection.fetchrow(
         "SELECT account FROM payments.bank_account"
@@ -419,7 +447,14 @@ async def match_statement_line(
     if bank is None:
         raise errors.ValidationError(
             "Invalid match: the statement's bank account is unknown",
-            field_errors=[{"field": "bank_account", "message": "unknown bank account"}],
+            field_errors=[
+                {
+                    "field": "bank_account",
+                    "code": "payments.error.bank_account_unknown",
+                    "message": "unknown bank account",
+                }
+            ],
+            code="payments.error.bank_account_unknown",
         )
     linked = (
         payment["bank_account"] is not None and payment["bank_account"] == line["bank_account"]
@@ -428,20 +463,39 @@ async def match_statement_line(
         raise errors.ValidationError(
             "Invalid match: the payment uses another bank account",
             field_errors=[
-                {"field": "payment_entry", "message": "the payment does not use this bank account"}
+                {
+                    "field": "payment_entry",
+                    "code": "payments.error.bank_mismatch",
+                    "message": "the payment does not use this bank account",
+                }
             ],
+            code="payments.error.bank_mismatch",
         )
     if str(payment["currency_code"]).upper() != str(line["currency_code"]).upper():
         raise errors.ValidationError(
             "Invalid match: the payment and the statement line use different currencies",
-            field_errors=[{"field": "payment_entry", "message": "currencies must match"}],
+            field_errors=[
+                {
+                    "field": "payment_entry",
+                    "code": "payments.error.currency_mismatch",
+                    "message": "currencies must match",
+                }
+            ],
+            code="payments.error.currency_mismatch",
         )
     matched = await _matched_totals(connection, tenant_id=tenant_id, payment_ids=[payment_entry_id])
     already = matched.get(payment_entry_id, Decimal(0))
     if already + abs(amount) > to_decimal(payment["amount"]):
         raise errors.ValidationError(
             "Invalid match: the payment is already fully matched",
-            field_errors=[{"field": "payment_entry", "message": "the payment amount is used up"}],
+            field_errors=[
+                {
+                    "field": "payment_entry",
+                    "code": "payments.error.payment_exhausted",
+                    "message": "the payment amount is used up",
+                }
+            ],
+            code="payments.error.payment_exhausted",
         )
     row = await connection.fetchrow(
         "UPDATE payments.bank_statement_line"

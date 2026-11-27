@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  currencyFractionDigits,
   decimalStringFromValue,
   formatCurrencyDecimal,
   formatDecimalString,
   formatPercentScaled,
+  formatPercentValue,
   getDecimalSeparators,
   parseDecimalInput,
   roundDecimalString,
@@ -92,6 +94,15 @@ describe("formatCurrencyDecimal", () => {
       "$12,345,678,901,234,567,890.12",
     );
   });
+
+  it("uses CLDR's own currency scale when asked (HUF is 0)", () => {
+    expect(currencyFractionDigits("HUF", "hu")).toBe(0);
+    expect(currencyFractionDigits("JPY", "ja")).toBe(0);
+    expect(currencyFractionDigits("KWD", "en")).toBe(3);
+    expect(currencyFractionDigits("EUR", "de")).toBe(2);
+    expect(formatCurrencyDecimal("1234.56", "HUF", "hu", 0)).toBe("1\u00a0235\u00a0Ft");
+    expect(formatCurrencyDecimal("1234.50", "EUR", "hu", 2)).toBe("1\u00a0234,50\u00a0EUR");
+  });
 });
 
 describe("percent helpers", () => {
@@ -103,5 +114,12 @@ describe("percent helpers", () => {
   it("formats engine percents per locale", () => {
     expect(formatPercentScaled("0.25", "en")).toContain("25");
     expect(formatPercentScaled("0.25", "en")).toContain("%");
+  });
+
+  it("formats API 0-100 percents without scaling", () => {
+    expect(formatPercentValue("19", "en")).toBe("19%");
+    expect(formatPercentValue("19", "de")).toBe("19\u00a0%");
+    expect(formatPercentValue("19.5", "hu")).toBe("19,5%");
+    expect(formatPercentValue("-2.5", "en")).toBe("-2.5%");
   });
 });

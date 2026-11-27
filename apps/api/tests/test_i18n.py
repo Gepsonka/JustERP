@@ -123,7 +123,7 @@ async def test_languages_endpoint_lists_registry_and_resolves(
     assert response.status_code == 200, response.text
     body = response.json()
     codes = [entry["code"] for entry in body["languages"]]
-    assert codes == ["en", "es", "fr", "de", "pt-BR", "zh-Hans", "ja", "en-XA", "ar-XB"]
+    assert codes == ["en", "es", "fr", "de", "hu", "pt-BR", "zh-Hans", "ja", "en-XA", "ar-XB"]
     german = next(entry for entry in body["languages"] if entry["code"] == "de")
     assert german["name"] == "Deutsch"
     assert german["direction"] == "ltr"
@@ -131,7 +131,7 @@ async def test_languages_endpoint_lists_registry_and_resolves(
         next(entry for entry in body["languages"] if entry["code"] == "ar-XB")["direction"] == "rtl"
     )
     assert body["default_language"] is None
-    assert body["allowed_languages"] == ["en", "es", "fr", "de", "pt-BR", "zh-Hans", "ja"]
+    assert body["allowed_languages"] == ["en", "es", "fr", "de", "hu", "pt-BR", "zh-Hans", "ja"]
     # No user language and no tenant default: Accept-Language applies.
     assert body["current"] == "en"
     assert response.headers["content-language"] == "en"
@@ -375,3 +375,145 @@ async def test_base_language_falls_back_to_english_profile(seed: dict[str, Any])
     assert variant.status_code == 200, variant.text
     languages = await _request(app, "GET", "/api/v1/meta/languages")
     assert languages.json()["current"] == "de"
+
+
+async def test_hungarian_accept_language_resolves_base_and_unknown_falls_back(
+    seed: dict[str, Any],
+) -> None:
+    app = _app_for(seed["tenant_a"])
+    hungarian = await _request(
+        app, "GET", "/api/v1/meta/languages", headers={"Accept-Language": "hu-HU,hu;q=0.9"}
+    )
+    assert hungarian.status_code == 200, hungarian.text
+    assert hungarian.json()["current"] == "hu"
+    assert hungarian.headers["content-language"] == "hu"
+    unknown = await _request(
+        app, "GET", "/api/v1/meta/languages", headers={"Accept-Language": "xx-YY,zz;q=0.5"}
+    )
+    assert unknown.json()["current"] == "en"
+
+
+async def test_hungarian_metadata_labels_and_per_language_etag(seed: dict[str, Any]) -> None:
+    app = _app_for(seed["tenant_a"])
+    hungarian = await _request(
+        app, "GET", "/api/v1/meta/core.Company", headers={"Accept-Language": "hu"}
+    )
+    assert hungarian.status_code == 200, hungarian.text
+    assert hungarian.headers["content-language"] == "hu"
+    assert hungarian.json()["label"] == "Vállalat"
+    fields = {item["name"]: item["label"] for item in hungarian.json()["fields"]}
+    assert fields["company_name"] == "Vállalat neve"
+    assert fields["country"] == "Ország"
+    english = await _request(app, "GET", "/api/v1/meta/core.Company")
+    assert english.json()["label"] == "Company"
+    assert english.headers["etag"] != hungarian.headers["etag"]
+    cached = await _request(
+        app,
+        "GET",
+        "/api/v1/meta/core.Company",
+        headers={"If-None-Match": hungarian.headers["etag"], "Accept-Language": "hu"},
+    )
+    assert cached.status_code == 304, cached.text
+
+
+async def test_hungarian_navigation_labels(seed: dict[str, Any]) -> None:
+    app = _app_for(seed["tenant_a"])
+    response = await _request(
+        app, "GET", "/api/v1/meta/navigation", headers={"Accept-Language": "hu"}
+    )
+    assert response.status_code == 200, response.text
+    assert response.headers["content-language"] == "hu"
+    entries = {entry["path"]: entry for entry in response.json()["navigation"]}
+    company = entries["/app/core.Company"]
+    assert company["label"] == "Vállalat"
+    assert company["section"] == "Alap"
+    cached = await _request(
+        app,
+        "GET",
+        "/api/v1/meta/navigation",
+        headers={"If-None-Match": response.headers["etag"], "Accept-Language": "hu"},
+    )
+    assert cached.status_code == 304, cached.text
+
+
+def test_module_error_codes_localize_through_their_catalog() -> None:
+    from erp_api.i18n import localize_detail, localize_field_errors
+    from erp_core import errors
+
+    exc = errors.ValidationError(
+        "Unknown tax category.",
+        code="tax_hu.error.unknown_category",
+    )
+    assert localize_detail(exc, language="hu") == "Ismeretlen adókategória."
+    # English source stays available and is the fallback for unknown codes.
+    assert localize_detail(exc, language="en") == "Unknown tax category."
+    unknown = errors.ValidationError("English text", code="tax_hu.error.not_a_key")
+    assert localize_detail(unknown, language="hu") == "English text"
+    entries = localize_field_errors(
+        [
+            {
+                "field": "lines[0].tax_category",
+                "code": "tax_hu.error.unknown_category",
+                "message": "unknown tax category",
+            }
+        ],
+        language="hu",
+    )
+    assert entries is not None
+    assert entries[0]["message"] == "Ismeretlen adókategória."
+    assert entries[0]["field"] == "lines[0].tax_category"
+
+
+FINANCE_MODULES = (
+    "accounting",
+    "invoicing",
+    "payments",
+    "sales",
+    "purchasing",
+    "reporting",
+    "compliance",
+    "tax_hu",
+)
+
+
+def test_finance_module_hungarian_catalogs_match_english_keys_and_placeholders() -> None:
+    import json
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[3]
+    placeholder = re.compile(r"\{([a-zA-Z_][\w]*)[,}]")
+    for module in FINANCE_MODULES:
+        directory = root / "modules" / module / "src" / f"erp_{module}" / "i18n"
+        english = json.loads((directory / "en.json").read_text(encoding="utf-8"))
+        hungarian = json.loads((directory / "hu.json").read_text(encoding="utf-8"))
+        en_keys = {key for key in english if key != "_meta"}
+        hu_keys = {key for key in hungarian if key != "_meta"}
+        assert hu_keys == en_keys, f"{module}: hu keys drifted from en"
+        assert hungarian["_meta"]["language"] == "hu"
+        assert "machine-assisted" in hungarian["_meta"]["provenance"].lower()
+        for key in en_keys:
+            assert hungarian[key], f"{module}: {key} is empty"
+            assert set(placeholder.findall(english[key])) == set(
+                placeholder.findall(hungarian[key])
+            ), f"{module}: {key} changed its ICU placeholders"
+
+
+def test_finance_module_hungarian_metadata_labels_are_complete() -> None:
+    import json
+    from pathlib import Path
+
+    import yaml
+
+    root = Path(__file__).resolve().parents[3]
+    for module in FINANCE_MODULES:
+        directory = root / "modules" / module
+        catalog = json.loads(
+            (directory / "src" / f"erp_{module}" / "i18n" / "hu.json").read_text(encoding="utf-8")
+        )
+        for path in sorted((directory / "metadata" / "entities").glob("*.yaml")):
+            document = yaml.safe_load(path.read_text(encoding="utf-8"))
+            entity = f"{module}.{document['entity']}"
+            assert catalog[f"{entity}.label"]
+            for field in document.get("fields", []):
+                assert catalog[f"{entity}.fields.{field['name']}.label"]

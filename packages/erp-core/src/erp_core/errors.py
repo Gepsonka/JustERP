@@ -8,10 +8,11 @@ from typing import Any
 class DomainError(Exception):
     """Base error with an optional stable localization code (issue #254).
 
-    ``code`` names a catalog template (``error.code.<code>``) the API uses
-    to localize ``detail`` and per-field messages; ``params`` feeds the
-    template (``entity``, ``right``, ``field``, ...). ``str(exc)`` stays
-    the English source text either way.
+    ``code`` names a catalog template (``error.code.<code>``, or a
+    module-namespaced key such as ``tax_hu.error.unknown_category``) the
+    API uses to localize ``detail`` and per-field messages; ``params``
+    feeds the template (``entity``, ``right``, ``field``, ...). ``str(exc)``
+    stays the English source text either way.
     """
 
     def __init__(

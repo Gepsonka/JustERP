@@ -22,3 +22,5 @@ uses:
 # No backend navigation: export jobs and anonymization runs are plain module
 # tables, not metadata entities, so no entity navigation target exists. The
 # frontend module registers the Administration / Compliance section itself.
+i18n:
+  languages: [hu]

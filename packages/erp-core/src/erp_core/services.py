@@ -236,6 +236,14 @@ class ServiceRegistry:
                 return None
         return impl
 
+    def names(self, *, prefix: str = "") -> tuple[str, ...]:
+        """Every provided service name, sorted (optionally by ``prefix``).
+
+        Used by kernel catalogs that enumerate an optional seam without
+        naming the modules behind it (tax providers, country packs).
+        """
+        return tuple(sorted(name for name in self._records if name.startswith(prefix)))
+
     def history(self, name: str) -> tuple[str, ...]:
         """Return the module names behind ``name``: provider first, then overriders.
 

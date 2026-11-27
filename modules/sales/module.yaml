@@ -25,6 +25,8 @@ uses:
 # /api/v1/m/sales so the paths other modules and the web client use
 # never change.
 api_prefix: /api/v1/sales
+i18n:
+  languages: [hu]
 navigation:
   - label: Quotations
     icon: FileText

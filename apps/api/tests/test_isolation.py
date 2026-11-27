@@ -200,6 +200,8 @@ ISOLATION_SCENARIOS: dict[str, tuple[str, ...]] = {
     "GET /api/v1/meta/navigation": ("test_navigation_is_tenant_scoped",),
     "GET /api/v1/meta/features": ("test_features_are_tenant_scoped",),
     "GET /api/v1/tax/providers": ("test_tax_provider_catalog_is_tenant_scoped",),
+    "GET /api/v1/countries": ("test_country_catalog_is_tenant_scoped",),
+    "GET /api/v1/countries/{code}": ("test_country_catalog_is_tenant_scoped",),
     "GET /api/v1/meta/theme": ("test_theme_routes_are_tenant_scoped",),
     "PUT /api/v1/meta/theme": ("test_theme_routes_are_tenant_scoped",),
     "DELETE /api/v1/meta/theme": ("test_theme_routes_are_tenant_scoped",),
@@ -2366,6 +2368,40 @@ async def test_module_enable_disable_are_tenant_scoped(
     reread_b = await _request(app_b, "GET", "/api/v1/modules/crm")
     assert reread_a.json()["enabled"] is True
     assert reread_b.json()["enabled"] is False
+
+
+async def test_country_catalog_is_tenant_scoped(seed: dict[str, Any]) -> None:
+    """The pack list is build-level; the selected country is own-tenant only."""
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        for tenant, country in (
+            (seed["tenant_a"], "HU"),
+            (seed["tenant_b"], "DE"),
+        ):
+            await admin.execute(
+                "INSERT INTO core.company (id, tenant_id, name, company_name, country)"
+                " VALUES ($1, $2, $3, $4, $5)",
+                uuid.uuid4(),
+                tenant["tenant_id"],
+                f"COMP-ISO-{country}",
+                f"Iso {country}",
+                country,
+            )
+        app_a = _app_for(seed["tenant_a"])
+        app_b = _app_for(seed["tenant_b"])
+        read_a = await _request(app_a, "GET", "/api/v1/countries")
+        read_b = await _request(app_b, "GET", "/api/v1/countries")
+        assert read_a.status_code == 200, read_a.text
+        assert read_b.status_code == 200, read_b.text
+        assert read_a.json()["selected"] == "HU"
+        assert read_b.json()["selected"] == "DE"
+        assert str(seed["tenant_a"]["tenant_id"]) not in json.dumps(read_a.json())
+        assert str(seed["tenant_b"]["tenant_id"]) not in json.dumps(read_b.json())
+        one = await _request(app_a, "GET", "/api/v1/countries/hu")
+        assert one.status_code == 200, one.text
+        assert one.json()["selected"] is True
+    finally:
+        await admin.close()
 
 
 async def test_navigation_is_tenant_scoped(seed: dict[str, Any]) -> None:

@@ -16,3 +16,14 @@ fields:
     type: text
     label: Country
     in_list_view: true
+    description: ISO 3166-1 alpha-2 code; selects the country pack defaults
+
+  - name: language
+    type: text
+    label: Language
+    description: Default document/report language; empty follows the country pack
+
+  - name: currency
+    type: text
+    label: Currency
+    description: Default document currency; empty follows the country pack

@@ -2,10 +2,11 @@
 title: "Localization architecture"
 ---
 
-Slice 1 of issue 254: the kernel language mechanism end to end, proven
-on the shell, sign-in, profile and error boundaries plus one module
-(CRM, in German and Japanese). The remaining kernel pages convert family
-by family in later slices; per-module catalogs land per module.
+Issue 254 built the kernel language mechanism end to end; issue 64 adds
+Hungarian (beta, machine-assisted first draft pending native review) for
+the Phase 3 finance application, country pack hooks, module error codes
+and the formatting audit. The remaining kernel pages still convert family
+by family.
 
 ## The pieces
 
@@ -51,7 +52,17 @@ translation pass pending)`, never as `FAIL`. Wave-1 translations are
   day one, logical CSS properties in the shell chrome.
 - **Server formatting**: `RenderContext` (language + time zone) over
   Babel/CLDR; CSV/XLSX exports stay locale-neutral with an explicit
-  opt-in.
+  opt-in. HUF renders without fillér (CLDR display scale) while storage
+  keeps two minor units. Print templates receive the document/company
+  language as `locale`, so their date/number/currency filters match the UI.
+- **Module errors**: a `DomainError.code` may be a module-namespaced
+  catalog key (`tax_hu.error.unknown_category`); the API resolves it
+  through the module catalog per request language and falls back to the
+  English source text.
+- **Country packs** (`erp_core.countries`): a runtime-checkable protocol
+  registered as `country.pack.<code>` plus the matching tenant feature.
+  The kernel Company country selects one; defaults fill only omitted
+  fields. `GET /api/v1/countries` lists them; no kernel code names a pack.
 
 ## Library choices
 
@@ -76,7 +87,8 @@ translation pass pending)`, never as `FAIL`. Wave-1 translations are
 
 ## Not in slice 1
 
-Remaining kernel pages (admin, views, activity), per-module catalogs
-beyond CRM/de/ja, admin UI for label editing, Supabase Auth email
-template translation (configuration only), documentation-site
-translation, collation/sorting, country packs (stays in #64).
+Remaining kernel pages (admin, views, activity), more languages for the
+finance modules, admin UI for label editing, Supabase Auth email template
+translation (configuration only), documentation-site translation and
+collation/sorting. Country packs are now implemented; the Hungarian
+charts/NAV/EKÁER stay separate tickets.

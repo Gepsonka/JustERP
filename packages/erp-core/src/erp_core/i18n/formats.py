@@ -10,6 +10,7 @@ the tenant/user defaults (time zone); nothing here assumes one tenant.
 
 from __future__ import annotations
 
+import re
 from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Any, Final, cast
@@ -29,6 +30,7 @@ from babel.numbers import (
 from babel.numbers import (
     format_percent as _babel_percent,
 )
+from babel.numbers import get_currency_precision
 
 from erp_core.i18n.registry import DEFAULT_LANGUAGE, canonical_tag
 
@@ -171,13 +173,38 @@ def format_integer(value: Any, *, locale: str) -> str:
     return _babel_decimal(int(number), format="#,##0", locale=supported_locale(locale))
 
 
+#: Currencies whose CLDR display scale differs from their ISO minor units.
+#: HUF is stored with two decimals but shown without fillér, like Intl.
+_DISPLAY_PLACES: Final[dict[str, int]] = {"HUF": 0}
+
+
+def _currency_pattern(locale: str, places: int) -> str:
+    """Locale currency pattern with ``places`` fraction digits."""
+    parsed = Locale.parse(supported_locale(locale))
+    pattern = str(parsed.currency_formats["standard"].pattern)
+    replacement = "" if places == 0 else "." + ("0" * places)
+    return re.sub(r"\.0+", replacement, pattern, count=1)
+
+
 def format_currency(value: Any, currency: str, *, locale: str, display: str = "symbol") -> str:
-    """Money amount (``Intl.NumberFormat(locale, {style: "currency"})``)."""
+    """Money amount (``Intl.NumberFormat(locale, {style: "currency"})``).
+
+    Uses CLDR's display scale, not always ISO's storage scale: HUF keeps
+    two minor units in the database but renders as whole forint. ``display``
+    is accepted for call-site compatibility; ``"code"`` uses the ISO code
+    as the currency affix.
+    """
+    code = currency.upper()
+    places = _DISPLAY_PLACES.get(code, get_currency_precision(code))
+    pattern = _currency_pattern(locale, places)
+    if display == "code":
+        pattern = pattern.replace("¤", "¤¤")
     return _babel_currency(
         _number(value, name="value"),
-        currency.upper(),
-        format=None,
+        code,
+        format=pattern,
         locale=supported_locale(locale),
+        currency_digits=False,
     )
 
 

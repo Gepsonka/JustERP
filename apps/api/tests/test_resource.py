@@ -382,7 +382,7 @@ async def test_tenant_isolation(seed: dict[str, Any]) -> None:
 async def test_list_pagination_with_tied_sort_values(seed: dict[str, Any]) -> None:
     app = _app_for(seed["tenant_a"])
     for index in range(5):
-        created = await _create(app, {"company_name": f"Paged {index}", "country": "TIED"})
+        created = await _create(app, {"company_name": f"Paged {index}", "country": "HU"})
         assert created.status_code == 201, created.text
 
     seen: list[str] = []

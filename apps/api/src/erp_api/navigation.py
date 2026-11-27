@@ -43,6 +43,8 @@ from pathlib import Path
 from uuid import UUID
 
 from erp_core.deps import CurrentContext, TransactionContext
+from erp_core.i18n import kernel_translate, translate
+from erp_core.i18n.metadata_labels import label_catalogs, resolve_label
 from erp_core.modules.manifest import ModuleManifest, load_manifest
 from erp_core.permissions import PermissionBundle, PermissionStore
 from fastapi import Depends, Request
@@ -50,6 +52,7 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.routing import APIRouter
 from pydantic import BaseModel, Field
 
+from erp_api.i18n import resolve_request_language
 from erp_api.ratelimit import require_rate_limit
 
 router = APIRouter(prefix="/api/v1/meta", tags=["meta"], dependencies=[Depends(require_rate_limit)])
@@ -134,16 +137,58 @@ async def enabled_modules_for(tx: TransactionContext, tenant_id: UUID) -> list[s
     return sorted({str(row["module"]) for row in rows} - {KERNEL_NAME})
 
 
+def _nav_slug(path: str) -> str:
+    """Stable catalog-path slug for a navigation path (``/app/x/y`` -> ``x.y``)."""
+    cleaned = path.strip("/").lower()
+    if cleaned.startswith("app/"):
+        cleaned = cleaned[len("app/") :]
+    return cleaned.replace("-", "_").replace(" ", "_").replace("/", ".")
+
+
 async def build_navigation(
     tx: TransactionContext,
     *,
     tenant_id: UUID,
     roles: tuple[str, ...],
     user_id: UUID,
+    language: str = "en",
 ) -> NavigationResponse:
-    """Assemble the tenant- and role-scoped menu (no HTTP concerns)."""
+    """Assemble the tenant- and role-scoped menu (no HTTP concerns).
+
+    Labels come from metadata label catalogs (entity paths) and the
+    ``<module>.nav.<slug>`` catalog keys (path entries); sections from
+    ``nav.section.<slug>`` in the kernel catalog. Tenant string overrides
+    do not cover navigation yet; the source text remains the default, so a
+    missing translation never hides a menu entry.
+    """
     from erp_core.kernel import KERNEL_NAME
     from erp_core.kernel.navigation import KERNEL_NAVIGATION
+
+    def nav_label(
+        module: str,
+        fallback: str,
+        *,
+        entity_key: str | None = None,
+        path: str | None = None,
+    ) -> str:
+        if entity_key:
+            return resolve_label(
+                f"{entity_key}.label",
+                fallback,
+                language=language,
+                catalogs=label_catalogs(entity_key, language),
+            )
+        if path:
+            namespace = module if module != KERNEL_NAME else KERNEL_NAME
+            key = f"{namespace}.nav.{_nav_slug(path)}"
+            if namespace == KERNEL_NAME:
+                return kernel_translate(key, language=language, default=fallback)
+            return translate(key, language=language, default=fallback)
+        return fallback
+
+    def nav_section(section: str) -> str:
+        key = f"nav.section.{_nav_slug(section)}"
+        return kernel_translate(key, language=language, default=section)
 
     enabled = await enabled_modules_for(tx, tenant_id)
     entity_rows = await tx.connection.fetch(
@@ -209,7 +254,10 @@ async def build_navigation(
                 (
                     KERNEL_NAME,
                     entity_entry(
-                        section=section, label=entry.label, entity_key=entry.entity, icon=entry.icon
+                        section=nav_section(section),
+                        label=nav_label(KERNEL_NAME, entry.label, entity_key=entry.entity),
+                        entity_key=entry.entity,
+                        icon=entry.icon,
                     ),
                 )
             )
@@ -218,7 +266,10 @@ async def build_navigation(
                 (
                     KERNEL_NAME,
                     NavigationEntryOut(
-                        section=section, label=entry.label, path=entry.path, icon=entry.icon
+                        section=nav_section(section),
+                        label=nav_label(KERNEL_NAME, entry.label, path=entry.path),
+                        path=entry.path,
+                        icon=entry.icon,
                     ),
                 )
             )
@@ -234,10 +285,14 @@ async def build_navigation(
             (
                 KERNEL_NAME,
                 entity_entry(
-                    section=(
+                    section=nav_section(
                         kernel_entry.section if kernel_entry and kernel_entry.section else "Core"
                     ),
-                    label=(kernel_entry.label if kernel_entry else str(by_key[key]["label"])),
+                    label=nav_label(
+                        KERNEL_NAME,
+                        kernel_entry.label if kernel_entry else str(by_key[key]["label"]),
+                        entity_key=key,
+                    ),
                     entity_key=key,
                     icon=(kernel_entry.icon if kernel_entry else None),
                 ),
@@ -261,8 +316,8 @@ async def build_navigation(
                     (
                         module,
                         entity_entry(
-                            section=section,
-                            label=entry.label,
+                            section=nav_section(section),
+                            label=nav_label(module, entry.label, entity_key=entry.entity),
                             entity_key=entry.entity,
                             icon=entry.icon,
                         ),
@@ -273,8 +328,8 @@ async def build_navigation(
                     (
                         module,
                         NavigationEntryOut(
-                            section=section,
-                            label=entry.label,
+                            section=nav_section(section),
+                            label=nav_label(module, entry.label, path=entry.path),
                             path=entry.path,
                             icon=entry.icon,
                         ),
@@ -325,11 +380,12 @@ async def build_navigation(
         for item in navigation_value:
             if not isinstance(item, dict):
                 continue
-            nav_section = item.get("section")
-            nav_label = item.get("label")
+            bundle_section = item.get("section")
+            bundle_label = item.get("label")
             nav_path = item.get("path")
             if not all(
-                isinstance(value, str) and value for value in (nav_section, nav_label, nav_path)
+                isinstance(value, str) and value
+                for value in (bundle_section, bundle_label, nav_path)
             ):
                 continue
             if not str(nav_path).startswith("/"):
@@ -339,8 +395,8 @@ async def build_navigation(
                 (
                     module,
                     NavigationEntryOut(
-                        section=str(nav_section),
-                        label=str(nav_label),
+                        section=nav_section(str(bundle_section)),
+                        label=nav_label(module, str(bundle_label), path=str(nav_path)),
                         path=str(nav_path),
                         icon=nav_icon if isinstance(nav_icon, str) else None,
                     ),
@@ -372,16 +428,31 @@ async def read_navigation(
     request: Request, ctx: CurrentContext, tx: TransactionContext
 ) -> Response:
     """Return the caller's menu: visible entities grouped by module section (§12)."""
+    try:
+        user_id = UUID(ctx.user_id)
+    except ValueError:
+        user_id = None
+    language = await resolve_request_language(
+        tx.connection,
+        tenant_id=UUID(ctx.tenant_id),
+        user_id=user_id,
+        accept_language=request.headers.get("accept-language"),
+    )
     response = await build_navigation(
-        tx, tenant_id=UUID(ctx.tenant_id), roles=tuple(ctx.roles), user_id=UUID(ctx.user_id)
+        tx,
+        tenant_id=UUID(ctx.tenant_id),
+        roles=tuple(ctx.roles),
+        user_id=UUID(ctx.user_id),
+        language=language,
     )
     version = await _metadata_version(tx)
     fingerprint = hashlib.sha256(
         json.dumps(response.model_dump(mode="json", exclude_none=True), sort_keys=True).encode()
     ).hexdigest()[:16]
-    etag = f'"{version}:{fingerprint}"'
+    etag = f'"{version}:{fingerprint}:{language}"'
     if request.headers.get("if-none-match") == etag:
         return Response(status_code=304, headers={"ETag": etag})
     return JSONResponse(
-        content=response.model_dump(mode="json", exclude_none=True), headers={"ETag": etag}
+        content=response.model_dump(mode="json", exclude_none=True),
+        headers={"ETag": etag, "Content-Language": language},
     )

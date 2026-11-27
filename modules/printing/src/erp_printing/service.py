@@ -222,6 +222,7 @@ def build_template_context(
     tenant_name: str,
     document_version: int = 1,
     theme: Mapping[str, Any] | None = None,
+    language: str = "en",
 ) -> dict[str, Any]:
     """Build the exact variable set a template renders with.
 
@@ -244,6 +245,9 @@ def build_template_context(
         "tenant": {"id": str(tenant_id), "name": tenant_name},
         "theme": dict(theme) if theme is not None else {},
         "document_version": document_version,
+        # The render language controls date/number/currency filters in the
+        # sandbox (issue #64), so a PDF follows the document language.
+        "locale": language or "en",
     }
 
 

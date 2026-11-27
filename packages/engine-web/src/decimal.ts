@@ -177,6 +177,20 @@ export function formatCurrencyDecimal(
   return `${negative ? "-" : ""}${prefix}${numberPart}${suffix}`;
 }
 
+/** CLDR's display scale for a currency (`HUF` -> 0, `KWD` -> 3). */
+export function currencyFractionDigits(currency: string, locale?: string): number {
+  try {
+    const resolved = new Intl.NumberFormat(locale, {
+      style: "currency",
+      currency,
+    }).resolvedOptions();
+    const digits = resolved.maximumFractionDigits;
+    return typeof digits === "number" && Number.isInteger(digits) && digits >= 0 ? digits : 2;
+  } catch {
+    return 2;
+  }
+}
+
 function currencyAffixes(
   locale: string | undefined,
   currency: string,
@@ -255,6 +269,26 @@ export function formatPercentScaled(value: string | number, locale?: string): st
   } catch {
     return String(value);
   }
+}
+
+/**
+ * Percent display for a value already expressed in percent units
+ * (the API's 0-100 values): groups exactly and wraps the locale's percent
+ * affixes without scaling (`19` -> `19%` in English, `19 %` in German).
+ */
+export function formatPercentValue(value: string | number, locale?: string): string {
+  const raw = typeof value === "number" ? decimalStringFromValue(value) : value.trim();
+  if (raw === null || raw === "") return "";
+  try {
+    parseDecimal(raw);
+  } catch {
+    return String(value);
+  }
+  const negative = raw.startsWith("-");
+  const magnitude = negative ? raw.slice(1) : raw;
+  const numberPart = formatDecimalString(magnitude, locale);
+  const { prefix, suffix } = percentAffixes(locale);
+  return `${negative ? "-" : ""}${prefix}${numberPart}${suffix}`;
 }
 
 function percentAffixes(locale: string | undefined): { prefix: string; suffix: string } {

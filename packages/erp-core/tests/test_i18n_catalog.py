@@ -59,7 +59,7 @@ def _catalog_completeness(language: str) -> str:
 
 def test_every_wave_one_catalog_covers_every_english_key() -> None:
     english = catalog_keys()
-    for language in ("es", "fr", "de", "pt-BR", "zh-Hans", "ja"):
+    for language in ("es", "fr", "de", "hu", "pt-BR", "zh-Hans", "ja"):
         messages = load_kernel_catalog(language)
         # While the English keys settle, incomplete catalogs fall back per
         # key to English (bulk translation pass pending); only complete
@@ -76,7 +76,7 @@ def test_every_wave_one_catalog_covers_every_english_key() -> None:
 
 def test_available_catalogs_lists_wave_one_and_pseudo() -> None:
     catalogs = available_catalogs()
-    assert catalogs == ["en", "es", "fr", "de", "pt-BR", "zh-Hans", "ja", "en-XA", "ar-XB"]
+    assert catalogs == ["en", "es", "fr", "de", "hu", "pt-BR", "zh-Hans", "ja", "en-XA", "ar-XB"]
 
 
 def test_translate_falls_back_per_key_to_base_then_english() -> None:

@@ -14,7 +14,8 @@ from typing import Any
 from uuid import UUID
 
 from erp_core import errors
-from erp_core.i18n import kernel_translate
+from erp_core.i18n import kernel_translate, translate
+from erp_core.i18n.catalog import is_module_namespace
 from erp_core.i18n.metadata_labels import merge_overrides
 from erp_core.i18n.registry import (
     SUPPORTED_LANGUAGES,
@@ -27,6 +28,7 @@ from erp_core.i18n.registry import (
 )
 
 __all__ = [
+    "error_template_key",
     "fetch_string_overrides",
     "fetch_tenant_language",
     "fetch_user_language",
@@ -73,6 +75,22 @@ def problem_title(problem_type: str, language: str) -> str:
     return kernel_translate(key, language=language, default=english)
 
 
+def error_template_key(code: str) -> str:
+    """Catalog key for a stable error code (module codes stay namespaced).
+
+    Kernel codes (``required``, ``forbidden``) map to ``error.code.<code>``.
+    A module may raise a fully qualified key
+    (``invoicing.error.currency_unknown``); the kernel only routes it when
+    that namespace belongs to an installed module, so a forged code can
+    never read another module's strings or a kernel key.
+    """
+    if "." in code:
+        namespace = code.split(".", 1)[0]
+        if is_module_namespace(namespace):
+            return code
+    return f"error.code.{code}"
+
+
 def localize_field_errors(
     entries: list[dict[str, str]] | None, *, language: str
 ) -> list[dict[str, str]] | None:
@@ -80,6 +98,8 @@ def localize_field_errors(
 
     Entries without a code (or without a template for it) keep their
     English source message; ``field`` and ``code`` are never renamed.
+    Module-namespaced codes resolve through the module catalog, kernel
+    codes through the kernel catalog, with English source fallback.
     """
     if not entries:
         return entries
@@ -89,13 +109,13 @@ def localize_field_errors(
         if not code:
             localized.append(dict(entry))
             continue
-        template_key = f"error.code.{code}"
-        template = kernel_translate(template_key, language="en", default="")
+        template_key = error_template_key(code)
+        template = translate(template_key, language="en", default="")
         if not template:
             localized.append(dict(entry))
             continue
         args = {"field": entry.get("field", ""), **_entry_params(entry)}
-        message = kernel_translate(template_key, language=language, args=args, default="")
+        message = translate(template_key, language=language, args=args, default="")
         localized.append({**entry, "message": message or entry.get("message", "")})
     return localized
 
@@ -110,11 +130,11 @@ def localize_detail(exc: BaseException, *, language: str) -> str:
     params = dict(getattr(exc, "params", None) or {})
     if not code:
         return str(exc)
-    template_key = f"error.code.{code}"
-    if not kernel_translate(template_key, language="en", default=""):
+    template_key = error_template_key(code)
+    if not translate(template_key, language="en", default=""):
         return str(exc)
     try:
-        return kernel_translate(template_key, language=language, args=params, default=str(exc))
+        return translate(template_key, language=language, args=params, default=str(exc))
     except Exception:
         return str(exc)
 

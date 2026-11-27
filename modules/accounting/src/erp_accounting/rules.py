@@ -190,19 +190,38 @@ async def check_postable_account(
         raise errors.ValidationError(
             f"Invalid {voucher}: {where}.account is unknown",
             field_errors=[
-                {"field": f"{where}.account", "message": "account is unknown or deleted"}
+                {
+                    "field": f"{where}.account",
+                    "code": "accounting.error.account_unknown",
+                    "message": "account is unknown or deleted",
+                }
             ],
+            code="accounting.error.account_unknown",
         )
     if not is_reversal:
         if bool(account["is_group"]):
             raise errors.ValidationError(
                 f"Invalid {voucher}: {where}.account is a group",
-                field_errors=[{"field": f"{where}.account", "message": "groups hold no postings"}],
+                field_errors=[
+                    {
+                        "field": f"{where}.account",
+                        "code": "accounting.error.account_group",
+                        "message": "groups hold no postings",
+                    }
+                ],
+                code="accounting.error.account_group",
             )
         if bool(account["disabled"]):
             raise errors.ValidationError(
                 f"Invalid {voucher}: {where}.account is disabled",
-                field_errors=[{"field": f"{where}.account", "message": "account is disabled"}],
+                field_errors=[
+                    {
+                        "field": f"{where}.account",
+                        "code": "accounting.error.account_disabled",
+                        "message": "account is disabled",
+                    }
+                ],
+                code="accounting.error.account_disabled",
             )
     currency = account["currency"]
     return str(currency).strip().upper() if currency else None
@@ -326,7 +345,15 @@ async def check_open_period(
     if shut is not None:
         raise errors.ValidationError(
             f"Invalid {voucher}: posting date {posting_date} falls in a closed period",
-            field_errors=[{"field": field, "message": "falls in a closed period"}],
+            field_errors=[
+                {
+                    "field": field,
+                    "code": "accounting.error.closed_period",
+                    "message": "falls in a closed period",
+                }
+            ],
+            code="accounting.error.closed_period",
+            params={"date": posting_date.isoformat()},
         )
 
 

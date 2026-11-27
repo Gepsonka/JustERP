@@ -191,44 +191,71 @@ def _utcnow() -> datetime:
     return datetime.now(UTC)
 
 
-def format_date(value: Any, fmt: str = "%Y-%m-%d") -> str:
-    """Format a date/datetime/ISO string (``{{ doc.posting_date|format_date }}``)."""
-    if value is None or value is False:
-        return ""
+def _babel_locale(locale: str | None) -> str | None:
+    """A usable Babel locale tag, or ``None`` for the historical C locale."""
+    if not locale:
+        return None
+    try:
+        from babel import Locale
+
+        return str(Locale.parse(locale.replace("-", "_")))
+    except Exception:
+        return None
+
+
+def _as_date(value: Any) -> date | datetime | None:
+    if isinstance(value, (datetime, date)):
+        return value
     if isinstance(value, str):
         text = value.strip()
         if not text:
-            return ""
+            return None
         try:
-            parsed: date | datetime = datetime.fromisoformat(text)
+            return datetime.fromisoformat(text)
         except ValueError:
             try:
-                parsed = date.fromisoformat(text)
+                return date.fromisoformat(text)
             except ValueError:
-                return text
-        value = parsed
-    if isinstance(value, datetime):
-        return value.strftime(fmt)
-    if isinstance(value, date):
-        return value.strftime(fmt)
-    return str(value)
+                return None
+    return None
 
 
-def format_datetime(value: Any, fmt: str = "%Y-%m-%d %H:%M") -> str:
+def format_date(value: Any, fmt: str = "%Y-%m-%d", *, locale: str | None = None) -> str:
+    """Format a date/datetime/ISO string (``{{ doc.posting_date|format_date }}``).
+
+    With a document locale (and the default format) this uses CLDR's medium
+    date style; an explicit ``fmt`` keeps the template's own strftime
+    pattern. The filter is bound to the render language in
+    :func:`build_environment`.
+    """
+    if value is None or value is False:
+        return ""
+    parsed = _as_date(value)
+    if parsed is None:
+        return str(value)
+    babel_locale = _babel_locale(locale)
+    if babel_locale is not None and fmt == "%Y-%m-%d":
+        from babel.dates import format_date as _cldr_date
+
+        return str(_cldr_date(parsed, format="medium", locale=babel_locale))
+    return parsed.strftime(fmt)
+
+
+def format_datetime(value: Any, fmt: str = "%Y-%m-%d %H:%M", *, locale: str | None = None) -> str:
     """Format a datetime/ISO string (``{{ doc.created_at|format_datetime }}``)."""
-    return format_date(value, fmt)
+    return format_date(value, fmt, locale=locale)
 
 
-def format_time(value: Any, fmt: str = "%H:%M") -> str:
+def format_time(value: Any, fmt: str = "%H:%M", *, locale: str | None = None) -> str:
     """Format a time/datetime/ISO string (``{{ doc.slot|format_time }}``)."""
     if value is None or value is False:
         return ""
     if isinstance(value, time):
         return value.strftime(fmt)
-    return format_date(value, fmt)
+    return format_date(value, fmt, locale=locale)
 
 
-def format_number(value: Any, decimals: int = 2) -> str:
+def format_number(value: Any, decimals: int = 2, *, locale: str | None = None) -> str:
     """Format a number with grouping (``{{ line.qty|format_number(0) }}``)."""
     if value is None or value is False:
         return ""
@@ -237,6 +264,12 @@ def format_number(value: Any, decimals: int = 2) -> str:
     except (TypeError, ValueError):
         return str(value)
     places = max(0, int(decimals))
+    babel_locale = _babel_locale(locale)
+    if babel_locale is not None:
+        from babel.numbers import format_decimal
+
+        pattern = "#,##0" + ("" if places == 0 else "." + ("0" * places))
+        return str(format_decimal(number, format=pattern, locale=babel_locale))
     return f"{number:,.{places}f}"
 
 
@@ -252,11 +285,14 @@ _CURRENCY_SYMBOLS: Final[Mapping[str, str]] = {
 }
 
 
-def format_currency(value: Any, currency: str = "USD", decimals: int = 2) -> str:
+def format_currency(
+    value: Any, currency: str = "USD", decimals: int = 2, *, locale: str | None = None
+) -> str:
     """Format money (``{{ doc.total|format_currency(doc.currency) }}``).
 
-    A tiny built-in symbol table covers the common codes; unknown codes
-    fall back to ``"<CODE> 1,234.56"`` so nothing renders bare.
+    With a document locale this uses CLDR patterns (HUF shows no fillér,
+    EUR keeps two places, Japanese dates stay Japanese). Without one, the
+    tiny built-in symbol table keeps the historical output.
     """
     if value is None or value is False:
         return ""
@@ -265,6 +301,28 @@ def format_currency(value: Any, currency: str = "USD", decimals: int = 2) -> str
     except (TypeError, ValueError):
         return str(value)
     code = (currency or "USD").upper()
+    babel_locale = _babel_locale(locale)
+    if babel_locale is not None:
+        from babel import Locale
+        from babel.numbers import format_currency as _babel_currency
+        from babel.numbers import get_currency_precision
+
+        places = 0 if code == "HUF" else get_currency_precision(code)
+        parsed = Locale.parse(babel_locale)
+        pattern = str(parsed.currency_formats["standard"].pattern)
+        replacement = "" if places == 0 else "." + ("0" * places)
+        import re as _re
+
+        pattern = _re.sub(r"\.0+", replacement, pattern, count=1)
+        return str(
+            _babel_currency(
+                value,
+                code,
+                format=pattern,
+                locale=parsed,
+                currency_digits=False,
+            )
+        )
     symbol = _CURRENCY_SYMBOLS.get(code, f"{code} ")
     places = max(0, int(decimals))
     if code == "JPY" and decimals == 2:
@@ -707,8 +765,13 @@ class _HardenedEnvironment(SandboxedEnvironment):
         return value
 
 
-def build_environment() -> SandboxedEnvironment:
-    """Build the hardened template environment (one per render; cheap)."""
+def build_environment(locale: str | None = None) -> SandboxedEnvironment:
+    """Build the hardened template environment (one per render; cheap).
+
+    ``locale`` binds the formatting filters to the document language so a
+    PDF/e-mail renders numbers, money and dates like the UI; templates may
+    still pass an explicit strftime format to override the date style.
+    """
     env = _HardenedEnvironment(
         loader=None,
         autoescape=True,
@@ -719,11 +782,11 @@ def build_environment() -> SandboxedEnvironment:
     for name in list(env.filters.keys()):
         if name not in ALLOWED_FILTERS:
             del env.filters[name]
-    env.filters["format_date"] = format_date
-    env.filters["format_datetime"] = format_datetime
-    env.filters["format_time"] = format_time
-    env.filters["format_number"] = format_number
-    env.filters["format_currency"] = format_currency
+    env.filters["format_date"] = functools.partial(format_date, locale=locale)
+    env.filters["format_datetime"] = functools.partial(format_datetime, locale=locale)
+    env.filters["format_time"] = functools.partial(format_time, locale=locale)
+    env.filters["format_number"] = functools.partial(format_number, locale=locale)
+    env.filters["format_currency"] = functools.partial(format_currency, locale=locale)
     env.filters["barcode"] = barcode_svg
     env.filters["qrcode"] = qrcode_svg
     env.filters["format"] = _checked_format(env.filters["format"])
@@ -762,7 +825,9 @@ def _render_in_process(
     Never call this from the API or worker: use :func:`render_html` or
     :func:`render_html_async`, which run it in the killable child.
     """
-    env = build_environment()
+    raw_locale = context.get("locale")
+    locale = raw_locale if isinstance(raw_locale, str) and raw_locale.strip() else None
+    env = build_environment(locale)
     template = _compile(source, env)
     try:
         rendered = template.render(dict(context))

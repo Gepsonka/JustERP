@@ -27,6 +27,32 @@ describe("createApiClient", () => {
     expect((init.headers as Record<string, string>)["authorization"]).toBe("Bearer token-123");
   });
 
+  it("sends the shell language as Accept-Language (issue #64)", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({ languages: [], current: "hu" }));
+    vi.stubGlobal("fetch", fetchMock);
+    const api = createApiClient({
+      baseUrl: "",
+      getToken: () => "token",
+      getLanguage: () => "hu",
+    });
+
+    await api.getLanguages();
+
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect((init.headers as Record<string, string>)["accept-language"]).toBe("hu");
+  });
+
+  it("omits Accept-Language when the shell has no language yet", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({ languages: [], current: "en" }));
+    vi.stubGlobal("fetch", fetchMock);
+    const api = createApiClient({ baseUrl: "", getToken: () => null, getLanguage: () => null });
+
+    await api.getLanguages();
+
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect((init.headers as Record<string, string>)["accept-language"]).toBeUndefined();
+  });
+
   it("throws a 400 ApiError with field errors", async () => {
     vi.stubGlobal(
       "fetch",

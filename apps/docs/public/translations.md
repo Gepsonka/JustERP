@@ -3,10 +3,28 @@ title: Translating JustERP
 sidebar_position: 6
 ---
 
-JustERP ships in English, Spanish, French, German, Portuguese (Brazil),
-Chinese (Simplified) and Japanese, with more languages arriving as
-community catalogs. Translating is files plus one registry entry — never
+JustERP ships in English, Spanish, French, German, Hungarian, Portuguese
+(Brazil), Chinese (Simplified) and Japanese, with more languages arriving
+as community catalogs. Translating is files plus one registry entry — never
 a code change.
+
+## Hungarian (magyar) status
+
+Hungarian is the second language of the finance application: the kernel,
+the Phase 3 finance modules (`accounting`, `invoicing`, `payments`,
+`sales`, `purchasing`, `reporting`, `compliance`) and the Hungary VAT
+pack ship `hu` catalogs, including metadata labels, statement rows,
+buttons, validation messages and date/number formats.
+
+The Hungarian catalogs are a **machine-assisted first draft**. Their
+`_meta.provenance` says so, the language is marked **beta**, and they are
+pending review by a native speaker. The translation policy below is
+unchanged: a language is listed as fully supported only after native
+review. Until then Hungarian is usable, complete key-for-key, and any
+reviewer correction is a normal catalog change.
+
+Other languages for the finance modules (for example German beyond the
+kernel catalog) remain future work.
 
 ## How translations work
 
@@ -21,16 +39,48 @@ a code change.
 - Each catalog records its provenance in `_meta.provenance`. First drafts
   may be machine-assisted, but a language is only listed as supported
   once a native speaker has reviewed it.
+- Metadata labels (entity titles, field labels, select options and view
+  node labels) are catalog keys by metadata path, for example
+  `accounting.Account.fields.account_code.label`. `erp i18n check`
+  enforces that every metadata label in an installed module with a
+  catalog has an English key and, for a complete language, a translation.
+- Module user-facing errors carry a module-namespaced code such as
+  `tax_hu.error.unknown_category`; the API resolves it through that
+  module's catalog per request language and keeps the English source
+  text as the fallback and in logs.
+
+## Coverage
+
+`erp i18n stats` is the source of the table below; rerun it after adding
+keys. A catalog marked complete has exactly the English key set.
+
+| Namespace  | English | Hungarian | Notes                                             |
+| ---------- | ------: | --------: | ------------------------------------------------- |
+| kernel     |     935 |       935 | shell, auth, profile, errors, metadata labels     |
+| accounting |     184 |       184 | chart, statements, closing, labels                |
+| invoicing  |     145 |       145 | invoice labels, conversions, validation messages  |
+| payments   |     138 |       138 | payments, banks, reconciliation, errors           |
+| tax_hu     |      27 |        27 | VAT labels and provider errors                    |
+| sales      |     104 |       104 | quotation, order, delivery labels                 |
+| purchasing |      62 |        62 | supplier, order, receipt labels                   |
+| reporting  |      97 |        97 | builder, dashboards, runs                         |
+| compliance |      53 |        53 | exports and anonymization                         |
+
+Spanish, French, German, Portuguese (Brazil), Chinese (Simplified) and
+Japanese keep their existing kernel coverage; the finance modules are
+English + Hungarian in this release.
 
 ## Add or improve a language
 
 1. Copy `en.json` to `<lang>.json` (BCP-47: `pt-BR`, `zh-Hans`). Keep the
    `_meta` block and set `language`, `source: "en"` and your provenance.
-2. Translate every value. Watch plurals: Japanese and Chinese use only
-   `other`; French treats 0 as `one`; German groups thousands with `.`.
+2. Translate every value. Watch plurals: Hungarian and English use
+   `one`/`other`; Japanese and Chinese use only `other`; French treats 0
+   as `one`; German groups thousands with `.`, Hungarian with a space and
+   uses a decimal comma.
 3. Run the checks:
    ```bash
-   uv run --no-sync erp i18n check   # completeness, pseudo freshness, lint
+   uv run --no-sync erp i18n check   # completeness, metadata labels, pseudo freshness, lint
    uv run --no-sync erp i18n stats    # per-language coverage
    ```
 4. Run the test suites on both sides — they share one vectors file, so a
@@ -52,7 +102,18 @@ uv run --no-sync erp i18n pseudo --write
 ```
 
 Switch the profile to one of them to find untranslated or overflowing
-chrome before it ships.
+chrome before it ships. Hungarian is also exercised by a hermetic
+end-to-end spec that checks menu, form, statement, payment and Tax
+Settings labels plus HUF/EUR/JPY formatting.
+
+## Country packs and formats
+
+A country pack declares the regional defaults (language, locale,
+currency and display places, date/number overrides, first weekday,
+address/phone/tax-id rules, fiscal-year start and the suggested tax
+provider). The kernel reads them through the opt-in
+`country.pack.<code>` service seam; the tenant selects one with the
+Company **Country** field. See [Writing a country pack](authoring/country-packs.md).
 
 ## Translation policy
 

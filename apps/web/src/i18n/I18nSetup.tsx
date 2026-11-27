@@ -21,7 +21,7 @@ import {
   parseAcceptLanguage,
   type Catalog,
 } from "@justerp/engine";
-import { getApi } from "../app/api.js";
+import { getApi, setApiLanguage } from "../app/api.js";
 import "./kernelCatalogs.js";
 import { useAuth } from "../app/auth.js";
 
@@ -79,6 +79,13 @@ export function I18nSetup({ children }: I18nSetupProps): JSX.Element {
   const [extra, setExtra] = useState<Catalog>({});
   const requestId = useRef(0);
 
+  // Every API call carries the render language, so metadata labels and
+  // problem details follow the user's choice even behind a different
+  // browser locale (issue #64).
+  useEffect(() => {
+    setApiLanguage(language);
+  }, [language]);
+
   // After sign-in the server resolution wins (profile, tenant default,
   // Accept-Language, English); tenant string overrides layer over the
   // static catalogs. Unsigned-in (or offline) keeps the local guess.
@@ -115,6 +122,7 @@ export function I18nSetup({ children }: I18nSetupProps): JSX.Element {
   }, [status, language]);
 
   const onLanguageChange = useCallback((next: string) => {
+    setApiLanguage(next);
     setLanguage(next);
     storeLanguage(next);
     setExtra({});

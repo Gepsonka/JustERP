@@ -143,6 +143,60 @@ def _namespace_of(key: str, modules: set[str]) -> str:
     return namespace if namespace in modules else "kernel"
 
 
+def _humanize_field(name: str) -> str:
+    text = name.replace("_", " ")
+    return text[:1].upper() + text[1:]
+
+
+def metadata_label_keys(metadata_dir: Path, module: str) -> set[str]:
+    """Catalog label paths a metadata directory exposes (issue #64).
+
+    Entity titles, every field label (the compiled default is the source
+    text when YAML omits one), select choices and explicit view-node labels.
+    Used by ``erp i18n check`` so a new field cannot ship without its
+    English source key and, for a complete language, its translation.
+    """
+    import yaml
+
+    keys: set[str] = set()
+
+    def walk(node: Any, entity: str, view_type: str) -> None:
+        if isinstance(node, dict):
+            if isinstance(node.get("id"), str) and isinstance(node.get("label"), str):
+                keys.add(f"{entity}.views.{view_type}.{node['id']}.label")
+            for child in node.values():
+                walk(child, entity, view_type)
+        elif isinstance(node, list):
+            for child in node:
+                walk(child, entity, view_type)
+
+    entities_dir = metadata_dir / "entities"
+    for path in sorted(entities_dir.glob("*.yaml")) if entities_dir.is_dir() else ():
+        document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        entity = f"{module}.{document.get('entity', path.stem)}"
+        if document.get("label"):
+            keys.add(f"{entity}.label")
+        for field_def in document.get("fields", []) or []:
+            if not isinstance(field_def, dict) or not isinstance(field_def.get("name"), str):
+                continue
+            name = field_def["name"]
+            keys.add(f"{entity}.fields.{name}.label")
+            options = field_def.get("options") or {}
+            choices = options.get("choices", options.get("options", []))
+            if isinstance(choices, list):
+                for choice in choices:
+                    if isinstance(choice, str):
+                        keys.add(f"{entity}.fields.{name}.options.{choice}")
+    views_dir = metadata_dir / "views"
+    for path in sorted(views_dir.glob("*.yaml")) if views_dir.is_dir() else ():
+        document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        view_entity = document.get("entity")
+        view_type = document.get("type")
+        if isinstance(view_entity, str) and isinstance(view_type, str):
+            walk(document.get("layout"), view_entity, view_type)
+    return keys
+
+
 def pseudo_from_english(messages: dict[str, str], *, rtl: bool) -> dict[str, str]:
     """Build a pseudo-locale catalog from English (test-only, never hand-edit)."""
     out: dict[str, str] = {}
@@ -385,6 +439,16 @@ def check_catalogs(root: Path) -> list[str]:
     for namespace, directory in namespaces.items():
         en_path = directory / "en.json"
         english = {k: v for k, v in _read_json(en_path).items() if k != "_meta"}
+        # Metadata labels are catalog keys too: a new field, option or view
+        # label missing from en.json would silently stay untranslated.
+        if namespace == "kernel":
+            metadata_dir = root / "packages/erp-core/src/erp_core/kernel/metadata"
+            label_module = "core"
+        else:
+            metadata_dir = root / "modules" / namespace / "metadata"
+            label_module = namespace
+        for key in sorted(metadata_label_keys(metadata_dir, label_module) - set(english)):
+            problems.append(f"{namespace}: metadata label {key!r} is missing from en.json")
         # Used keys must exist in the English authority catalog.
         for key, use in sorted(used.items()):
             if _namespace_of(key, module_names) != namespace:

@@ -3,8 +3,9 @@
 The kernel owns the language list (``ARCHITECTURE.md`` §9.11): every
 module builds on it, and adding a language later is a catalog drop-in
 (files plus one registry entry) with no code change. Wave 1 ships
-English (source), Spanish, French, German, Portuguese (Brazil), Chinese
-(Simplified) and Japanese, plus two pseudo-locales for tests
+English (source), Spanish, French, German, Hungarian (beta,
+machine-assisted first draft pending native review), Portuguese (Brazil),
+Chinese (Simplified) and Japanese, plus two pseudo-locales for tests
 (``en-XA`` accented/expanded, ``ar-XB`` pseudo right-to-left).
 
 Resolution order: the user's ``language`` (profile, issue #215), then
@@ -67,6 +68,13 @@ SUPPORTED_LANGUAGES: Final[tuple[Language, ...]] = (
     Language(code="es", name="español", english_name="Spanish", direction="ltr"),
     Language(code="fr", name="français", english_name="French", direction="ltr"),
     Language(code="de", name="Deutsch", english_name="German", direction="ltr"),
+    Language(
+        code="hu",
+        name="magyar",
+        english_name="Hungarian",
+        direction="ltr",
+        beta=True,
+    ),
     Language(
         code="pt-BR", name="Português (Brasil)", english_name="Portuguese (Brazil)", direction="ltr"
     ),

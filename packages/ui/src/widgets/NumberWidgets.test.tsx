@@ -149,7 +149,7 @@ describe("PercentWidget", () => {
         locale="en-US"
       />,
     );
-    expect(screen.getByLabelText("Amount")).toHaveValue("19.00 %");
+    expect(screen.getByLabelText("Amount")).toHaveValue("19%");
     const input = screen.getByLabelText("Amount");
     await user.click(input);
     await user.clear(input);
@@ -173,5 +173,44 @@ describe("QuantityWidget", () => {
     );
     expect(screen.getByLabelText("Amount")).toHaveValue("1,500");
     expect(screen.getByRole("alert")).toHaveTextContent("No stock");
+  });
+});
+
+
+describe("locale-aware money and percent display", () => {
+  it("uses the currency's CLDR places when no precision is configured", () => {
+    render(
+      <CurrencyWidget
+        def={def({ type: "currency", options: { currency: "HUF" } })}
+        value="1234.50"
+        onChange={() => undefined}
+        locale="hu"
+      />,
+    );
+    expect(screen.getByLabelText("Amount")).toHaveValue("1\u00a0235\u00a0Ft");
+  });
+
+  it("keeps two places for a two-place currency", () => {
+    render(
+      <CurrencyWidget
+        def={def({ type: "currency", options: { currency: "EUR" } })}
+        value="1234.5"
+        onChange={() => undefined}
+        locale="hu"
+      />,
+    );
+    expect(screen.getByLabelText("Amount")).toHaveValue("1\u00a0234,50\u00a0EUR");
+  });
+
+  it("formats percent values with the locale suffix, not a hard-coded space", () => {
+    render(
+      <PercentWidget
+        def={def({ type: "percent" })}
+        value="19"
+        onChange={() => undefined}
+        locale="de"
+      />,
+    );
+    expect(screen.getByLabelText("Amount")).toHaveValue("19\u00a0%");
   });
 });

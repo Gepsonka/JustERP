@@ -27,7 +27,10 @@ provider in Tax Settings instead of silently falling back.
 
 The provider selection is per tenant, not per company or document.
 Switching it affects drafts saved afterwards; submitted documents keep
-the tax rows and voucher they posted.
+the tax rows and voucher they posted. A country pack advertises a
+suggested provider (`hu` for Hungary) through
+`GET /api/v1/countries`; the suggestion is never applied over an explicit
+Tax Settings choice.
 
 ## Hungary VAT settings
 
@@ -92,7 +95,7 @@ across the stored tax rows, so the voucher always balances.
 
 ## Future work
 
-The Hungarian chart of accounts (ticket #64), NAV Online Számla,
+The Hungarian chart of accounts, NAV Online Számla,
 EKÁER, withholding tax and tax returns/reports are not part of this
 pack yet. They are planned as later localization work; the tax engine
 interface already leaves room for them without changing invoice

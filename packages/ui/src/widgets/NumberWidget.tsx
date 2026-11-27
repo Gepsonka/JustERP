@@ -1,9 +1,11 @@
 import type { JSX } from "react";
 import { useState } from "react";
 import {
+  currencyFractionDigits,
   decimalStringFromValue,
   formatCurrencyDecimal,
   formatDecimalString,
+  formatPercentValue,
   parseDecimalInput,
   type WidgetProps,
 } from "@justerp/engine";
@@ -39,13 +41,15 @@ export function formatNumber(
   if (kind === "currency") {
     const currency = currencyOf(def);
     if (currency !== undefined) {
-      return formatCurrencyDecimal(raw, currency, locale, precision ?? 2);
+      const places = precision ?? currencyFractionDigits(currency, locale);
+      return formatCurrencyDecimal(raw, currency, locale, places);
     }
   }
   if (kind === "percent") {
+    if (precision === undefined) return formatPercentValue(raw, locale);
     const formatted = formatDecimalString(raw, locale, {
-      minimumFractionDigits: precision ?? 2,
-      maximumFractionDigits: precision ?? 2,
+      minimumFractionDigits: precision,
+      maximumFractionDigits: precision,
     });
     return `${formatted} %`;
   }

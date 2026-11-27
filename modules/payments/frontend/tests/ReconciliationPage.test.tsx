@@ -133,7 +133,7 @@ describe("ReconciliationPage", () => {
     render(wrap(<ReconciliationPage />));
     expect(await screen.findByText("ACME transfer")).toBeInTheDocument();
     expect(screen.getByText("Main Bank")).toBeInTheDocument();
-    expect(screen.getAllByText("50.00").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("$50.00").length).toBeGreaterThan(0);
     expect(screen.getByText(/PAY-2026-00001/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Match" }));
     await waitFor(() =>

@@ -479,6 +479,267 @@
         "title": "CompiledView",
         "type": "object"
       },
+      "CountryDefaultsOut": {
+        "additionalProperties": false,
+        "description": "One country pack's regional defaults (serialized for clients).",
+        "properties": {
+          "address_format": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Address Format",
+            "type": "array"
+          },
+          "code": {
+            "maxLength": 2,
+            "minLength": 2,
+            "title": "Code",
+            "type": "string"
+          },
+          "currency": {
+            "maxLength": 3,
+            "minLength": 3,
+            "title": "Currency",
+            "type": "string"
+          },
+          "currency_places": {
+            "maximum": 4.0,
+            "minimum": 0.0,
+            "title": "Currency Places",
+            "type": "integer"
+          },
+          "date_format": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date Format"
+          },
+          "default_tax_provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Tax Provider"
+          },
+          "display_currency_places": {
+            "anyOf": [
+              {
+                "maximum": 4.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Currency Places"
+          },
+          "first_weekday": {
+            "maximum": 6.0,
+            "minimum": 0.0,
+            "title": "First Weekday",
+            "type": "integer"
+          },
+          "fiscal_year_start": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Fiscal Year Start",
+            "type": "array"
+          },
+          "language": {
+            "minLength": 2,
+            "title": "Language",
+            "type": "string"
+          },
+          "locale": {
+            "minLength": 2,
+            "title": "Locale",
+            "type": "string"
+          },
+          "name": {
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "number_format": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Number Format"
+          },
+          "phone_pattern": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone Pattern"
+          },
+          "postal_code_pattern": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Postal Code Pattern"
+          },
+          "tax_id_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tax Id Hint"
+          },
+          "tax_id_label": {
+            "minLength": 1,
+            "title": "Tax Id Label",
+            "type": "string"
+          },
+          "tax_id_pattern": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tax Id Pattern"
+          }
+        },
+        "required": [
+          "code",
+          "name",
+          "language",
+          "locale",
+          "currency",
+          "currency_places",
+          "first_weekday",
+          "tax_id_label"
+        ],
+        "title": "CountryDefaultsOut",
+        "type": "object"
+      },
+      "CountryListOut": {
+        "additionalProperties": false,
+        "description": "Registered packs plus the tenant's selected country.",
+        "properties": {
+          "countries": {
+            "items": {
+              "$ref": "#/components/schemas/CountryPackOut"
+            },
+            "title": "Countries",
+            "type": "array"
+          },
+          "selected": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected"
+          },
+          "selected_pack": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CountryPackOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "CountryListOut",
+        "type": "object"
+      },
+      "CountryPackOut": {
+        "additionalProperties": false,
+        "description": "One country pack with the tenant's availability verdict.",
+        "properties": {
+          "available": {
+            "default": false,
+            "title": "Available",
+            "type": "boolean"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "defaults": {
+            "$ref": "#/components/schemas/CountryDefaultsOut"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "code",
+          "label",
+          "defaults"
+        ],
+        "title": "CountryPackOut",
+        "type": "object"
+      },
+      "CountryPackResponse": {
+        "additionalProperties": false,
+        "description": "One country pack (path form).",
+        "properties": {
+          "country": {
+            "$ref": "#/components/schemas/CountryPackOut"
+          },
+          "selected": {
+            "default": false,
+            "title": "Selected",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "country"
+        ],
+        "title": "CountryPackResponse",
+        "type": "object"
+      },
       "CustomFieldCreate": {
         "additionalProperties": false,
         "description": "Body for creating one tenant custom field. Unknown fields rejected.",
@@ -5765,6 +6026,90 @@
         "summary": "List Users",
         "tags": [
           "access"
+        ]
+      }
+    },
+    "/api/v1/countries": {
+      "get": {
+        "description": "Country packs registered in this build with their regional defaults (language, locale, currency and display places, date/number overrides, first weekday, address/phone/tax-id rules, fiscal-year start and the suggested default tax provider). ``available`` is the tenant-scoped feature verdict; ``selected`` comes from the kernel Company country.",
+        "operationId": "list_countries_api_v1_countries_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CountryListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Missing or invalid token."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List country packs and the tenant's selected country",
+        "tags": [
+          "countries"
+        ]
+      }
+    },
+    "/api/v1/countries/{code}": {
+      "get": {
+        "description": "One country pack with its defaults and the tenant availability verdict.",
+        "operationId": "read_country_api_v1_countries__code__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "title": "Code",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CountryPackResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Missing or invalid token."
+          },
+          "404": {
+            "description": "Unknown country pack in this build."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Read one country pack",
+        "tags": [
+          "countries"
         ]
       }
     },

@@ -680,8 +680,23 @@ async def _template_context(
     entity_key: str,
     document: Mapping[str, Any],
 ) -> dict[str, Any]:
-    tenant_name = await engine.tx.connection.fetchval(
-        "SELECT name FROM core.tenant WHERE id = $1", engine.tenant_id
+    row = await engine.tx.connection.fetchrow(
+        "SELECT t.name, t.default_language,"
+        " (SELECT c.language FROM core.company c"
+        "   WHERE c.tenant_id = t.id AND c.deleted_at IS NULL"
+        "   ORDER BY c.created_at, c.id LIMIT 1) AS company_language"
+        " FROM core.tenant t WHERE t.id = $1",
+        engine.tenant_id,
+    )
+    document_language = document.get("language")
+    language = (
+        str(document_language)
+        if isinstance(document_language, str) and document_language.strip()
+        else str(
+            (row["company_language"] if row else None)
+            or (row["default_language"] if row else None)
+            or "en"
+        )
     )
     return build_template_context(
         document,
@@ -689,13 +704,14 @@ async def _template_context(
         entity_key=entity_key,
         template_version=int(format_row.get("template_version") or 1),
         tenant_id=engine.tenant_id,
-        tenant_name=str(tenant_name or ""),
+        tenant_name=str(row["name"] or "") if row else "",
         document_version=int(document.get("version") or 1),
         theme=await load_theme_for_print(
             engine.tx.connection,
             tenant_id=engine.tenant_id,
             company_id=snapshot_company_id(document),
         ),
+        language=language,
     )
 
 

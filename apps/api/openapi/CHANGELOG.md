@@ -15,6 +15,12 @@ the public API conventions page
 
 ## Unreleased (additive, no version bump)
 
+- Country pack catalog (issue #64): `GET /api/v1/countries` lists the
+  registered country packs with the tenant availability verdict and the
+  company's selected country; `GET /api/v1/countries/{code}` returns one
+  pack. Two new paths and their schemas (`CountryDefaultsOut`,
+  `CountryPackOut`, `CountryListOut`, `CountryPackResponse`). Purely
+  additive: no existing path, operation or schema changed.
 - Caller rights in entity metadata (issue #272): `GET /api/v1/meta/{entity}`
   now reports the caller's entity-level rights (`create`, `write`,
   `delete`, `submit`, `cancel`) as `caller_rights`, derived from the same

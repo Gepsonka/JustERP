@@ -324,8 +324,14 @@ async def recalculate(
             raise errors.ValidationError(
                 f"Invalid {kind.entity} document: unknown currency {currency}",
                 field_errors=[
-                    {"field": "currency_code", "message": "no active master data currency"}
+                    {
+                        "field": "currency_code",
+                        "code": "invoicing.error.unknown_currency",
+                        "message": "no active master data currency",
+                    }
                 ],
+                code="invoicing.error.unknown_currency",
+                params={"currency": currency},
             )
         places, rounding = DEFAULT_PLACES, DEFAULT_ROUNDING
     else:
@@ -348,9 +354,12 @@ async def recalculate(
                 field_errors=[
                     {
                         "field": "exchange_rate",
+                        "code": "invoicing.error.missing_exchange_rate",
                         "message": ("provide the rate or add a Currency Rate for the posting date"),
                     }
                 ],
+                code="invoicing.error.missing_exchange_rate",
+                params={"currency": currency, "base": base},
             )
     line_amounts = _validate_and_price_lines(lines, places=places, rounding=rounding)
     for line, amount in zip(lines, line_amounts, strict=True):

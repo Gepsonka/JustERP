@@ -1,6 +1,10 @@
 import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { formatCurrencyDecimal, formatDecimalString } from "@justerp/engine";
+import {
+  formatCurrencyDecimal,
+  formatDecimalString,
+  formatPercentValue,
+} from "@justerp/engine";
 import {
   fetchBalanceSheetStatement,
   fetchDrillDown,
@@ -117,10 +121,7 @@ export function formatStatementMoney(
 
 /** Percentage change display (the API already sends 0-100 values). */
 export function formatStatementPercent(value: string, locale: string): string {
-  return `${formatDecimalString(value, locale, {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}%`;
+  return formatPercentValue(value, locale);
 }
 
 /** How the statement page selected its periods. */
