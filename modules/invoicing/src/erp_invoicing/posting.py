@@ -460,57 +460,16 @@ async def _prepare_tax_entries(
     )
 
 
-async def prepare_invoice(
+async def _build_posting_plan(
     connection: asyncpg.Connection,
     *,
     tenant_id: UUID,
-    entity: str,
-    invoice_id: UUID,
-    features: Any,
-    services: ServiceRegistry | None = None,
+    kind: InvoiceKind,
+    header: dict[str, Any],
+    lines: list[dict[str, Any]],
+    services: ServiceRegistry | None,
 ) -> PostingPlan:
-    """Validate a draft invoice and build its posting plan (submit path).
-
-    Recomputes and persists the draft totals (so the ledger posts exactly
-    what the document shows), validates the source-document links and
-    over-billing, and resolves every posting account. A refusal here
-    happens before anything posts. The hooks build the plan once in
-    ``before_submit`` and reuse it in ``on_submit``.
-    """
-    kind = kind_for(entity)
-    header = await load_invoice(connection, tenant_id=tenant_id, kind=kind, invoice_id=invoice_id)
-    if int(header["docstatus"]) != 0:
-        raise errors.ValidationError(
-            f"{kind.entity} {invoice_id} is not a draft and cannot be posted",
-            field_errors=[{"field": "docstatus", "message": "only drafts can be posted"}],
-        )
-    lines = await load_lines(connection, tenant_id=tenant_id, kind=kind, invoice_id=invoice_id)
-    if not lines:
-        raise errors.ValidationError(
-            f"Invalid {kind.entity} document: at least one line is required",
-            field_errors=[{"field": "lines", "message": "at least one line is required"}],
-        )
-    await _require_sources_enabled(header, lines, kind, features)
-    await recalculate(
-        connection,
-        tenant_id=tenant_id,
-        kind=kind,
-        invoice_id=invoice_id,
-        features=features,
-        services=services,
-    )
-    header = await load_invoice(connection, tenant_id=tenant_id, kind=kind, invoice_id=invoice_id)
-    lines = await load_lines(connection, tenant_id=tenant_id, kind=kind, invoice_id=invoice_id)
-    posting_date = _check_dates(header, kind)
-    source = validation_source(kind)
-    await validate_sources(
-        connection,
-        tenant_id=tenant_id,
-        spec=source,
-        invoice_id=invoice_id,
-        header=header,
-        lines=lines,
-    )
+    """Resolve accounts and build the balanced legs for one validated draft."""
     currency = valid_currency_code(header.get("currency_code"))
     base = valid_currency_code(header.get("base_currency"))
     if currency is None or base is None:
@@ -569,15 +528,76 @@ async def prepare_invoice(
     )
     return PostingPlan(
         kind=kind,
-        invoice_id=invoice_id,
+        invoice_id=UUID(str(header["id"])),
         invoice_name=str(header["name"]),
-        posting_date=posting_date,
+        posting_date=to_date(header.get("posting_date")),
         party=str(header[kind.party_field]),
         currency=currency,
         base_currency=base,
         exchange_rate=rate,
         total=total,
         legs=legs,
+    )
+
+
+async def prepare_invoice(
+    connection: asyncpg.Connection,
+    *,
+    tenant_id: UUID,
+    entity: str,
+    invoice_id: UUID,
+    features: Any,
+    services: ServiceRegistry | None = None,
+) -> PostingPlan:
+    """Validate a draft invoice and build its posting plan (submit path).
+
+    Recomputes and persists the draft totals (so the ledger posts exactly
+    what the document shows), validates the source-document links and
+    over-billing, and resolves every posting account. A refusal here
+    happens before anything posts. The hooks build the plan once in
+    ``before_submit`` and reuse it in ``on_submit``.
+    """
+    kind = kind_for(entity)
+    header = await load_invoice(connection, tenant_id=tenant_id, kind=kind, invoice_id=invoice_id)
+    if int(header["docstatus"]) != 0:
+        raise errors.ValidationError(
+            f"{kind.entity} {invoice_id} is not a draft and cannot be posted",
+            field_errors=[{"field": "docstatus", "message": "only drafts can be posted"}],
+        )
+    lines = await load_lines(connection, tenant_id=tenant_id, kind=kind, invoice_id=invoice_id)
+    if not lines:
+        raise errors.ValidationError(
+            f"Invalid {kind.entity} document: at least one line is required",
+            field_errors=[{"field": "lines", "message": "at least one line is required"}],
+        )
+    await _require_sources_enabled(header, lines, kind, features)
+    await recalculate(
+        connection,
+        tenant_id=tenant_id,
+        kind=kind,
+        invoice_id=invoice_id,
+        features=features,
+        services=services,
+    )
+    header = await load_invoice(connection, tenant_id=tenant_id, kind=kind, invoice_id=invoice_id)
+    lines = await load_lines(connection, tenant_id=tenant_id, kind=kind, invoice_id=invoice_id)
+    _check_dates(header, kind)
+    source = validation_source(kind)
+    await validate_sources(
+        connection,
+        tenant_id=tenant_id,
+        spec=source,
+        invoice_id=invoice_id,
+        header=header,
+        lines=lines,
+    )
+    return await _build_posting_plan(
+        connection,
+        tenant_id=tenant_id,
+        kind=kind,
+        header=header,
+        lines=lines,
+        services=services,
     )
 
 
