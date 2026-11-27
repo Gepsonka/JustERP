@@ -1,0 +1,36 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Hungary Tax Settings (issue #63): the pack's per-tenant singleton. The
+# active provider itself lives in the kernel `core.TaxSettings`; this page
+# holds the default category, whether an explicit line rate may override
+# the stored rates, and the output/input VAT accounts. Empty accounts fall
+# back to Invoice Settings and then the seeded chart.
+entity: TaxSettings
+module: tax_hu
+table: tax_hu.tax_settings
+label: Hungarian VAT Settings
+singleton: true
+fields:
+  - name: default_category
+    type: data
+    label: Default category
+    default: standard
+    required: true
+    description: Category code used when a line does not name one (for example standard)
+
+  - name: allow_line_override
+    type: check
+    label: Allow line rate override
+    default: true
+    description: When false, an explicit line tax rate is refused
+
+  - name: output_tax_account
+    type: link
+    target: accounting.Account
+    label: Output VAT account
+    description: Credited by sales VAT; falls back to Invoice Settings then the chart
+
+  - name: input_tax_account
+    type: link
+    target: accounting.Account
+    label: Input VAT account
+    description: Debited by purchase VAT and reverse charge; falls back to Invoice Settings then the chart

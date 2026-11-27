@@ -61,6 +61,28 @@ fields:
     read_only: true
     in_list_view: true
 
+  - name: party_country
+    type: data
+    label: Party country
+    description: Buyer/supplier country code used by the tax provider (for example HU)
+
+  - name: tax_country
+    type: data
+    label: Tax country
+    description: Seller/buyer establishment country for the tax rules (falls back to the Company country)
+
+  - name: tax_number
+    type: data
+    label: Tax number
+    description: Party VAT/tax registration number shown on the invoice
+
+  - name: tax_status
+    type: select
+    label: Tax status
+    options: { choices: [Business, Consumer, Exempt] }
+    default: Business
+    description: Party status used by the tax provider; an explicit line category wins
+
   - name: status
     type: select
     label: Status
@@ -94,6 +116,13 @@ fields:
     target: accounting.Account
     label: Tax account
     description: Debited by the invoice tax; falls back to the settings tax receivable account
+
+  - name: tax_breakdown
+    type: table
+    target: invoicing.PurchaseInvoiceTax
+    label: Tax breakdown
+    read_only: true
+    description: Server-computed tax rows (one per tax code) posted to the ledger
 
   - name: lines
     type: table

@@ -31,6 +31,12 @@ deleted refuses the submit with the field named — an invoice never
 posts to a guessed account, and it never posts at all when one side has
 neither a setting nor a fallback.
 
+When a tax country pack is active, its output/input VAT accounts take
+precedence over these defaults, then the invoice's own tax account
+override applies to the primary side. See [Tax
+settings](./tax.md) for the provider selection, the Hungary pack's
+accounts and the rate tables.
+
 **Party accounts and currency.** The receivable/payable leg carries the
 invoice currency, so a party account that names a currency only takes
 invoices in that currency (a EUR receivable refuses a JPY invoice with
@@ -49,6 +55,17 @@ ledger's base legs are always kept with two decimals; the transaction
 currency's own places drive the invoice amounts. Change the base
 currency only before the first posting in a new deployment: the ledger
 does not re-value history.
+
+## Historical tax rows
+
+Invoices submitted before the tax engine's child tables existed keep
+their ledger tax, but their document has no per-code breakdown. The
+module's `0004_tax_backfill` migration adds one aggregate `legacy` tax
+row per submitted or cancelled invoice with a positive tax total, using
+the stored subtotal and tax total; it is idempotent and leaves existing
+rows untouched. Drafts are not backfilled because their next save
+recomputes them from the active provider. A cancelled historical invoice
+therefore still reverses against the ledger exactly as before.
 
 ## Exchange rates
 

@@ -20,11 +20,16 @@ provides:
   entities:
     - SalesInvoice
     - SalesInvoiceLine
+    - SalesInvoiceTax
     - PurchaseInvoice
     - PurchaseInvoiceLine
+    - PurchaseInvoiceTax
     - InvoiceSettings
   features: [invoicing.invoices]
 uses:
+  - feature: tax.engine
+    fallback: skip
+    reason: Price invoices through the kernel tax engine and the tenant's country pack; without a provider the built-in simple percentage keeps the previous behaviour
   - feature: masterdata.currency
     fallback: skip
     reason: Round invoice money with the currency's own decimal places and resolve the exchange rate from Currency Rate when master data is enabled (2-decimal half-up rounding and a required document rate otherwise)

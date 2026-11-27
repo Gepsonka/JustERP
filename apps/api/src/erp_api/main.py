@@ -54,6 +54,7 @@ from erp_api.session import router as session_router
 from erp_api.settings import ApiSettings
 from erp_api.settings_api import router as settings_router
 from erp_api.shares import router as shares_router
+from erp_api.tax import router as tax_router
 from erp_api.tenants import router as tenants_router
 from erp_api.theme import router as theme_router
 from erp_api.users import invitation_router as users_invitation_router
@@ -206,6 +207,7 @@ def create_app(
     app.include_router(users_invitation_router)
     app.include_router(shares_router)
     app.include_router(settings_router)
+    app.include_router(tax_router)
     # Optional modules (webhooks, import_export, CRM, ...) mount below: a module that
     # declares `api_prefix` additionally serves its stable paths (issue
     # #222, ARCHITECTURE.md §9.11). The kernel owns no module routes.

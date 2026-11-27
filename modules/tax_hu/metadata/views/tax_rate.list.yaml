@@ -1,0 +1,13 @@
+view: TaxRate.list
+entity: tax_hu.TaxRate
+type: list
+layout:
+  - table:
+      id: tbl_tax_rates
+    children:
+      - column: { id: c_name, field: name }
+      - column: { id: c_code, field: code }
+      - column: { id: c_rate, field: rate }
+      - column: { id: c_valid_from, field: valid_from }
+      - column: { id: c_valid_to, field: valid_to }
+      - column: { id: c_active, field: active }

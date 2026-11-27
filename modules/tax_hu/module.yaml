@@ -1,0 +1,37 @@
+# yaml-language-server: $schema=../../schemas/module.schema.json
+name: tax_hu
+title: Hungary VAT (ÁFA)
+version: 0.1.0
+python_package: erp_tax_hu
+frontend_package: "@justerp/module-tax-hu"
+application: true
+category: Accounting
+summary: Hungarian VAT rates, categories and reverse charge through the kernel tax engine
+icon: Percent
+# The kernel owns the tax interface and the simple fallback. This pack is
+# optional: without invoicing it still registers its provider and settings,
+# and without accounting it still prices documents (it only stores account
+# ids and never posts anything itself, §9.11 to §9.13).
+provides:
+  entities: [TaxCategory, TaxRate, TaxSettings]
+  features: [tax.provider.hu]
+uses:
+  - feature: tax.engine
+    fallback: skip
+    reason: Register a provider through the kernel tax engine; the pack cannot calculate anything without the kernel interface
+  - feature: accounting.posting
+    fallback: skip
+    reason: Store optional output/input VAT account links; without Accounting the pack still prices documents and simply leaves the account ids empty
+navigation:
+  - label: Hungarian VAT
+    icon: Percent
+    entity: tax_hu.TaxSettings
+    section: Accounting
+  - label: Tax Rates
+    icon: BadgePercent
+    entity: tax_hu.TaxRate
+    section: Accounting
+  - label: Tax Categories
+    icon: Tags
+    entity: tax_hu.TaxCategory
+    section: Accounting

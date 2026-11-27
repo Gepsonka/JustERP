@@ -177,6 +177,7 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
             kind=kind,
             invoice_id=document_id,
             features=ctx.features,
+            services=ctx.services,
         )
 
     async def after_update(doc: Any, ctx: Any) -> None:
@@ -201,6 +202,7 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
             kind=kind,
             invoice_id=document_id,
             features=ctx.features,
+            services=ctx.services,
         )
 
     async def before_submit(doc: Any, ctx: Any) -> None:
@@ -214,6 +216,7 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
             entity=entity,
             invoice_id=document_id,
             features=ctx.features,
+            services=ctx.services,
         )
         # The hook context is per-request, so the before_submit and
         # on_submit phases of this submit share it. Stash the plan there
@@ -235,6 +238,7 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
                 entity=entity,
                 invoice_id=document_id,
                 features=ctx.features,
+                services=ctx.services,
             )
         await posting.post_invoice(
             connection, tenant_id=tenant_id, plan=plan, services=ctx.services

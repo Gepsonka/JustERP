@@ -913,5 +913,7 @@
   "theme.scope_dirty_confirm": "⟦D́îs̃c̄a̅r̆ḋ än̉d̊ s̋w̌ȉt̽ćĥ~~~~~~⟧",
   "theme.scope_company_cap": "⟦Śĥõw̄i̅n̆ġ ẗh̉e̊ f̋ǐȑs̽t́ 100 ĉõm̄p̅ăṅïẻs̊~~~~~~~~~~⟧",
   "theme.server_title": "⟦Śêr̃v̄e̅r̆ v̇äl̉i̊d̋ǎt̏i̽ón̂~~~~~⟧",
-  "theme.elevation_title": "⟦Śĥãd̄o̅w̆ṡ~~⟧"
+  "theme.elevation_title": "⟦Śĥãd̄o̅w̆ṡ~~⟧",
+  "tax.provider.simple": "⟦Śîm̃p̄l̅ĕ ṗër̉c̊e̋ňt̏a̽ǵê (b̃ūi̅l̆ṫ ïn̉)~~~~~~~~~⟧",
+  "tax.provider.load_failed": "⟦Ćôũl̄d̅ n̆ȯẗ l̉o̊a̋ď t̏h̽é p̂r̃ōv̅ĭḋër̉ l̊i̋št̏; t̽h́ê c̃ūr̅r̆ėn̈t̉ c̊őďȅ s̽t́âỹs̄ s̅ĕl̇ëc̉t̊a̋b̌l̏e̽.~~~~~~~~~~~~~~~~~~~~~~⟧"
 }

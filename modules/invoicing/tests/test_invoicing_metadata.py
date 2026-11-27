@@ -52,8 +52,10 @@ def test_invoicing_entity_shapes() -> None:
         "invoicing.InvoiceSettings",
         "invoicing.PurchaseInvoice",
         "invoicing.PurchaseInvoiceLine",
+        "invoicing.PurchaseInvoiceTax",
         "invoicing.SalesInvoice",
         "invoicing.SalesInvoiceLine",
+        "invoicing.SalesInvoiceTax",
     ]
     sales = _definition("invoicing.SalesInvoice")
     purchase = _definition("invoicing.PurchaseInvoice")
@@ -74,6 +76,9 @@ def test_invoicing_entity_shapes() -> None:
     line_fields = {item["name"]: item for item in line["fields"]}
     assert line_fields["income_account"]["target"] == "accounting.Account"
     assert line_fields["tax_rate"]["type"] == "percent"
+    assert line_fields["tax_category"]["type"] == "data"
+    assert fields["tax_breakdown"]["type"] == "table"
+    assert fields["tax_breakdown"]["read_only"] is True
     settings = _definition("invoicing.InvoiceSettings")
     assert settings.get("singleton", False) is True
     settings_fields = {item["name"] for item in settings["fields"]}
@@ -114,12 +119,14 @@ def test_invoicing_manifest() -> None:
     assert "accounting" in {entry.split()[0] for entry in manifest.depends}
     assert "invoicing.invoices" in manifest.provides_features
     used = {use.feature for use in manifest.uses}
-    assert {"masterdata.currency", "sales.pricing", "purchasing.orders"} <= used
+    assert {"tax.engine", "masterdata.currency", "sales.pricing", "purchasing.orders"} <= used
     assert {
         "SalesInvoice",
         "SalesInvoiceLine",
         "PurchaseInvoice",
         "PurchaseInvoiceLine",
+        "SalesInvoiceTax",
+        "PurchaseInvoiceTax",
         "InvoiceSettings",
     } <= set(manifest.provides_entities)
     navigation = {entry.entity for entry in manifest.navigation if entry.entity}

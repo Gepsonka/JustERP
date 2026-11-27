@@ -92,11 +92,21 @@ ledger's base legs always carry two.
 
 ## Tax
 
-Each line carries a tax rate; the tax total is the sum of the rounded
-per-line taxes, and the document names the account the tax posts to.
-The rate lives on the public metadata, so a tax engine and country
-packs can replace the calculation later without changing your
-documents or postings.
+Tax is calculated by the tenant's active tax provider. With no country
+pack selected, each line's own **Tax rate %** is used and the tax total
+is the sum of the rounded per-line taxes. Enable the [Hungary VAT
+pack](../modules/tax-hu.md) and choose it under **Accounting → Tax
+Settings** to use Hungarian categories and validity-dated rates
+instead.
+
+The invoice form shows the server-computed **Tax breakdown** table
+(one row per tax code, with the taxable base, tax amount and any
+exemption reason). Submitting posts exactly those rows; a submitted
+invoice keeps them forever. A line with no tax rate uses the provider's
+category rules; a saved `0` on a line without a category (the old
+default from before country packs) is treated as no override, while an
+explicit zero override with a category still stores zero. Choose the
+provider and its accounts in [Tax settings](../administration/tax.md).
 
 ## Settings and roles
 

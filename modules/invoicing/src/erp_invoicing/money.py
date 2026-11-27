@@ -1,12 +1,14 @@
-"""Invoice money math: line amounts, tax and totals (issue #60).
+"""Invoice money math: line amounts, legacy tax parity and allocation (issue #60).
 
 Pure functions over :class:`~decimal.Decimal` — never float. Rounding
 follows the invoice currency's own decimal places and rule (from
 ``masterdata.currency`` when that optional module is enabled, else two
-places half-up); the caller resolves those and passes them in. The tax
-calculation is deliberately a small seam (#63 replaces it with the tax
-engine and country packs): each line carries a rate on its own amount,
-and the document total is the sum of the rounded line taxes.
+places half-up); the caller resolves those and passes them in.
+
+The tax engine (``erp_core.tax``) owns tax calculation. :func:`compute_totals`
+is kept as the legacy parity reference for the built-in simple provider and
+shares its percentage rule with the kernel; the document path prices lines
+with :func:`price_lines` and stores the engine breakdown.
 
 The general-ledger base legs always carry two decimals
 (``erp_accounting.rules.BASE_PLACES``), so :func:`allocate_cents`
@@ -18,8 +20,11 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from decimal import ROUND_DOWN, ROUND_HALF_EVEN, ROUND_HALF_UP, ROUND_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Final
+
+from erp_core.tax import simple_tax_amount
+from erp_core.tax.types import ROUNDINGS
 
 __all__ = [
     "BASE_PLACES",
@@ -30,6 +35,7 @@ __all__ = [
     "InvoiceTotals",
     "allocate_cents",
     "compute_totals",
+    "price_lines",
     "round_money",
     "to_decimal",
 ]
@@ -46,13 +52,7 @@ DEFAULT_ROUNDING: Final = "half_up"
 #: Outer bound on invoice money (mirrors the column CHECK constraints).
 MAX_AMOUNT: Final = Decimal("10000000000000000")
 
-#: Rounding rule names stored on ``masterdata.Currency.rounding``.
-ROUNDINGS: Final = {
-    "half_up": ROUND_HALF_UP,
-    "half_even": ROUND_HALF_EVEN,
-    "up": ROUND_UP,
-    "down": ROUND_DOWN,
-}
+#: Rounding rule names stored on ``masterdata.Currency.rounding`` (shared with the kernel).
 
 
 def to_decimal(value: object) -> Decimal:
@@ -81,42 +81,55 @@ class InvoiceTotals:
     line_amounts: tuple[Decimal, ...]
 
 
+def price_lines(
+    lines: Sequence[Mapping[str, object]],
+    *,
+    places: int,
+    rounding: str = DEFAULT_ROUNDING,
+) -> tuple[Decimal, ...]:
+    """Round every line amount to the invoice currency's places."""
+    return tuple(
+        round_money(
+            to_decimal(line.get("qty")) * to_decimal(line.get("rate")),
+            places=places,
+            rounding=rounding,
+        )
+        for line in lines
+    )
+
+
 def compute_totals(
     lines: Sequence[Mapping[str, object]],
     *,
     places: int,
     rounding: str = DEFAULT_ROUNDING,
 ) -> InvoiceTotals:
-    """Price every line and total the document.
+    """Legacy parity helper: price lines and apply the simple percentage rule.
 
-    ``lines`` entries carry ``qty``, ``rate`` and ``tax_rate`` (stored
-    columns or plain mappings). A line amount is ``round(qty * rate)`` and
-    its tax ``round(amount * tax_rate / 100)``; the subtotal, tax total
-    and grand total are the sums, so every stored number agrees with the
-    ones the ledger posts.
+    ``lines`` entries carry ``qty``, ``rate`` and ``tax_rate``. The tax uses
+    the kernel's one simple-provider formula (an unquantized percentage),
+    so this helper and the engine cannot drift. The document path uses
+    :func:`price_lines` plus the engine breakdown instead.
     """
-    amounts: list[Decimal] = []
-    tax_total = Decimal(0)
-    subtotal = Decimal(0)
-    for line in lines:
-        amount = round_money(
-            to_decimal(line.get("qty")) * to_decimal(line.get("rate")),
-            places=places,
-            rounding=rounding,
-        )
-        tax = round_money(
-            amount * to_decimal(line.get("tax_rate")) / Decimal(100),
-            places=places,
-            rounding=rounding,
-        )
-        amounts.append(amount)
-        subtotal += amount
-        tax_total += tax
+    amounts = price_lines(lines, places=places, rounding=rounding)
+    tax_total = sum(
+        (
+            simple_tax_amount(
+                amount,
+                to_decimal(line.get("tax_rate")),
+                places=places,
+                rounding=rounding,
+            )
+            for line, amount in zip(lines, amounts, strict=True)
+        ),
+        Decimal(0),
+    )
+    subtotal = sum(amounts, Decimal(0))
     return InvoiceTotals(
         subtotal=subtotal,
         tax_total=tax_total,
         grand_total=subtotal + tax_total,
-        line_amounts=tuple(amounts),
+        line_amounts=amounts,
     )
 
 

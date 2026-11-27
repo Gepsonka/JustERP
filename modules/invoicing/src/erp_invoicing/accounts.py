@@ -30,6 +30,7 @@ __all__ = [
     "SalesAccounts",
     "resolve_purchase_accounts",
     "resolve_sales_accounts",
+    "resolve_tax_account",
     "settings_accounts",
     "validate_configured_account",
 ]
@@ -284,3 +285,38 @@ async def resolve_purchase_accounts(
             root_type="Asset",
         )
     return PurchaseAccounts(payable=payable, expense=expense, tax=tax)
+
+
+async def resolve_tax_account(
+    connection: asyncpg.Connection,
+    *,
+    tenant_id: UUID,
+    role: str,
+    configured: UUID | None = None,
+    field: str = "tax_account",
+) -> UUID | None:
+    """Resolve one VAT account role, or ``None`` when the chart has none.
+
+    ``output`` is the sales-side VAT payable (Liability), ``input`` the
+    purchase-side VAT receivable (Asset). A configured account (from the
+    country pack or Invoice Settings) is validated; the fallback is the
+    first seeded tax leaf of the matching root type. A missing fallback is
+    left for the submit path to refuse with the field named, so a draft
+    with no chart yet can still be created.
+    """
+    setting = "tax_payable_account" if role == "output" else "tax_receivable_account"
+    root_type = "Liability" if role == "output" else "Asset"
+    if configured is not None:
+        return await validate_configured_account(
+            connection, tenant_id=tenant_id, account_id=configured, field=field
+        )
+    try:
+        return await _fallback(
+            connection,
+            tenant_id=tenant_id,
+            setting=setting,
+            account_type="tax",
+            root_type=root_type,
+        )
+    except errors.ValidationError:
+        return None

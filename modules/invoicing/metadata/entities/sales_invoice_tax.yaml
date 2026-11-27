@@ -1,0 +1,50 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Sales Invoice Tax: one server-computed tax row per distinct tax code
+# (issue #63). A child table, read only through the invoice's
+# `tax_breakdown` field; the module writes the rows from the validated tax
+# engine breakdown on every draft write and freezes them on submit.
+entity: SalesInvoiceTax
+module: invoicing
+table: invoicing.sales_invoice_tax
+label: Sales Invoice Tax
+is_child: true
+fields:
+  - name: tax_code
+    type: data
+    label: Tax code
+    required: true
+
+  - name: tax_category
+    type: data
+    label: Tax category
+
+  - name: rate
+    type: percent
+    label: Rate %
+    read_only: true
+
+  - name: taxable_base
+    type: currency
+    label: Taxable base
+    read_only: true
+
+  - name: tax_amount
+    type: currency
+    label: Tax amount
+    read_only: true
+
+  - name: tax_account
+    type: link
+    target: accounting.Account
+    label: Tax account
+    read_only: true
+
+  - name: reverse_charge
+    type: check
+    label: Reverse charge
+    read_only: true
+
+  - name: exemption_reason
+    type: data
+    label: Exemption reason
+    read_only: true

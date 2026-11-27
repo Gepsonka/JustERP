@@ -1050,6 +1050,27 @@ Required: `tenant_id`
 | --- | --- |
 | `tenant_id` | `string (uuid)` |
 
+## `TaxProviderOut`
+
+Type: `object`
+
+Required: `code`, `label`
+
+| Property | Type |
+| --- | --- |
+| `available` | `boolean` |
+| `code` | `string` |
+| `label` | `string` |
+| `reason` | `string \| null` |
+
+## `TaxProvidersResponse`
+
+Type: `object`
+
+| Property | Type |
+| --- | --- |
+| `providers` | `array[TaxProviderOut]` |
+
 ## `TenantCreateOut`
 
 Type: `object`

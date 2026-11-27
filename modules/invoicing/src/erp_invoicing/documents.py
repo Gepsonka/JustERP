@@ -26,6 +26,13 @@ from uuid import UUID
 
 import asyncpg
 from erp_core import errors
+from erp_core.tax import (
+    TaxBreakdown,
+    TaxContext,
+    TaxLineInput,
+    calculate_for_tenant,
+    text_or_none,
+)
 
 from erp_invoicing.currency import (
     DEFAULT_CURRENCY,
@@ -40,9 +47,10 @@ from erp_invoicing.money import (
     DEFAULT_ROUNDING,
     MAX_AMOUNT,
     InvoiceTotals,
-    compute_totals,
+    price_lines,
     to_decimal,
 )
+from erp_invoicing.tax import optional_rate, store_tax_lines
 
 __all__ = [
     "INVOICE_KINDS",
@@ -196,13 +204,14 @@ def _line_error(where: str, field: str, message: str) -> errors.ValidationError:
 
 def _validate_and_price_lines(
     lines: Sequence[Mapping[str, Any]], *, places: int, rounding: str
-) -> InvoiceTotals:
-    """Validate stored lines and price them within the database's bounds.
+) -> tuple[Decimal, ...]:
+    """Validate stored lines and round their amounts within database bounds.
 
     The money checks mirror the column CHECK constraints (finite values
     below 1e16) so a hostile quantity or rate is a 400 naming the line
-    instead of a database error surfacing as a 500. Tax per line cannot
-    exceed its net amount because the rate is capped at 100%.
+    instead of a database error surfacing as a 500. Tax is not computed
+    here: the engine's validated breakdown owns it and its total is
+    bounds-checked after the call.
     """
     for index, line in enumerate(lines):
         where = f"lines[{index}]"
@@ -222,21 +231,63 @@ def _validate_and_price_lines(
             raise _line_error(where, "rate", "is too large")
         if tax_rate < 0 or tax_rate > 100:
             raise _line_error(where, "tax_rate", "must be between 0 and 100")
-    totals = compute_totals(lines, places=places, rounding=rounding)
-    for index, amount in enumerate(totals.line_amounts):
+    amounts = price_lines(lines, places=places, rounding=rounding)
+    for index, amount in enumerate(amounts):
         if not amount.is_finite() or amount >= MAX_AMOUNT:
             raise _line_error(f"lines[{index}]", "rate", "the line amount is too large")
-    for field, value in (
-        ("subtotal", totals.subtotal),
-        ("tax_total", totals.tax_total),
-        ("grand_total", totals.grand_total),
-    ):
-        if not value.is_finite() or value >= MAX_AMOUNT:
-            raise errors.ValidationError(
-                f"Invalid invoice: the {field} is too large",
-                field_errors=[{"field": field, "message": "the document total is too large"}],
-            )
-    return totals
+    return amounts
+
+
+async def _tax_context(
+    connection: asyncpg.Connection,
+    *,
+    tenant_id: UUID,
+    kind: InvoiceKind,
+    header: Mapping[str, Any],
+    places: int,
+    rounding: str,
+) -> TaxContext:
+    """Build the provider context from the invoice and its tenant company."""
+    company = await connection.fetchrow(
+        "SELECT id, country FROM core.company"
+        " WHERE tenant_id = $1 AND deleted_at IS NULL ORDER BY created_at, id LIMIT 1",
+        tenant_id,
+    )
+    return TaxContext(
+        tenant_id=tenant_id,
+        transaction_kind="sale" if kind.receivable else "purchase",
+        document_date=to_date(header.get("posting_date")),
+        currency=normalize_currency(header.get("currency_code")),
+        places=places,
+        rounding=rounding,
+        tax_country=text_or_none(header.get("tax_country"))
+        or (str(company["country"]) if company and company["country"] else None),
+        party_country=text_or_none(header.get("party_country")),
+        party_tax_number=text_or_none(header.get("tax_number")),
+        party_tax_status=text_or_none(header.get("tax_status")),
+        company_id=UUID(str(company["id"])) if company is not None else None,
+        connection=connection,
+    )
+
+
+async def _tax_breakdown(
+    connection: asyncpg.Connection,
+    *,
+    tenant_id: UUID,
+    context: TaxContext,
+    inputs: list[TaxLineInput],
+    features: Any,
+    services: Any,
+) -> TaxBreakdown:
+    """Calculate through the tenant's selected kernel provider."""
+    return await calculate_for_tenant(
+        connection,
+        services=services,
+        tenant_id=tenant_id,
+        context=context,
+        lines=inputs,
+        features=features,
+    )
 
 
 async def recalculate(
@@ -246,6 +297,7 @@ async def recalculate(
     kind: InvoiceKind,
     invoice_id: UUID,
     features: Any = None,
+    services: Any = None,
 ) -> InvoiceTotals:
     """Recompute one draft invoice's rates, line amounts and totals.
 
@@ -300,14 +352,74 @@ async def recalculate(
                     }
                 ],
             )
-    totals = _validate_and_price_lines(lines, places=places, rounding=rounding)
-    for line, amount in zip(lines, totals.line_amounts, strict=True):
+    line_amounts = _validate_and_price_lines(lines, places=places, rounding=rounding)
+    for line, amount in zip(lines, line_amounts, strict=True):
         await connection.execute(
             f"UPDATE {kind.line_table} SET amount = $1 WHERE id = $2 AND tenant_id = $3",
             amount,
             line["id"],
             tenant_id,
         )
+    context = await _tax_context(
+        connection,
+        tenant_id=tenant_id,
+        kind=kind,
+        header=header,
+        places=places,
+        rounding=rounding,
+    )
+    inputs = []
+    for line, amount in zip(lines, line_amounts, strict=True):
+        category = (
+            str(line["tax_category"]).strip()
+            if line.get("tax_category") not in (None, "")
+            else None
+        )
+        line_rate = optional_rate(line.get("tax_rate"))
+        # A pre-0003 line stored 0 with no category: the old default, not a
+        # deliberate zero-rate override. Treat it as absent so selecting a
+        # country pack recomputes it; a genuine zero override names a
+        # category (and a new line always stores null when the caller omits
+        # the field).
+        if line_rate == 0 and category is None:
+            line_rate = None
+        inputs.append(
+            TaxLineInput(
+                net_amount=amount,
+                tax_rate=line_rate,
+                tax_category=category,
+                item=str(line.get("item")) if line.get("item") is not None else None,
+            )
+        )
+    breakdown = await _tax_breakdown(
+        connection,
+        tenant_id=tenant_id,
+        context=context,
+        inputs=inputs,
+        features=features,
+        services=services,
+    )
+    subtotal = sum(line_amounts, Decimal(0))
+    grand_total = subtotal + breakdown.tax_total
+    for field, value in (("tax_total", breakdown.tax_total), ("grand_total", grand_total)):
+        if not value.is_finite() or value >= MAX_AMOUNT:
+            raise errors.ValidationError(
+                f"Invalid {kind.entity} document: the {field} is too large",
+                field_errors=[{"field": field, "message": "the document total is too large"}],
+            )
+    await store_tax_lines(
+        connection,
+        tenant_id=tenant_id,
+        kind=kind,
+        invoice_id=invoice_id,
+        totals=breakdown.totals,
+    )
+    result = InvoiceTotals(
+        subtotal=subtotal,
+        tax_total=breakdown.tax_total,
+        grand_total=grand_total,
+        line_amounts=line_amounts,
+    )
     await connection.execute(
         f"UPDATE {kind.parent_table}"
         " SET currency_code = $1, base_currency = $2, exchange_rate = $3,"
@@ -316,10 +428,10 @@ async def recalculate(
         currency,
         base,
         rate,
-        totals.subtotal,
-        totals.tax_total,
-        totals.grand_total,
+        result.subtotal,
+        result.tax_total,
+        result.grand_total,
         invoice_id,
         tenant_id,
     )
-    return totals
+    return result

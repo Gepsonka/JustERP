@@ -30,6 +30,7 @@
     "@justerp/module-purchasing": "workspace:*",
     "@justerp/module-reporting": "workspace:*",
     "@justerp/module-sales": "workspace:*",
+    "@justerp/module-tax-hu": "workspace:*",
     "@justerp/module-webhooks": "workspace:*",
     "@justerp/ui": "workspace:*",
     "@supabase/supabase-js": "^2.118.0",

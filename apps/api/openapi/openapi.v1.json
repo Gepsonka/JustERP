@@ -5114,6 +5114,57 @@
         "title": "SwitchTenantRequest",
         "type": "object"
       },
+      "TaxProviderOut": {
+        "description": "One selectable tax provider.",
+        "properties": {
+          "available": {
+            "default": false,
+            "title": "Available",
+            "type": "boolean"
+          },
+          "code": {
+            "minLength": 1,
+            "title": "Code",
+            "type": "string"
+          },
+          "label": {
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "code",
+          "label"
+        ],
+        "title": "TaxProviderOut",
+        "type": "object"
+      },
+      "TaxProvidersResponse": {
+        "description": "Every provider in this build, with the tenant's verdicts.",
+        "properties": {
+          "providers": {
+            "items": {
+              "$ref": "#/components/schemas/TaxProviderOut"
+            },
+            "title": "Providers",
+            "type": "array"
+          }
+        },
+        "title": "TaxProvidersResponse",
+        "type": "object"
+      },
       "TenantCreateOut": {
         "properties": {
           "admin_email": {
@@ -18653,6 +18704,33 @@
         "summary": "Delete Share",
         "tags": [
           "shares"
+        ]
+      }
+    },
+    "/api/v1/tax/providers": {
+      "get": {
+        "description": "List registered providers and whether this tenant may use them.",
+        "operationId": "list_tax_providers_api_v1_tax_providers_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaxProvidersResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Tax Providers",
+        "tags": [
+          "tax"
         ]
       }
     },

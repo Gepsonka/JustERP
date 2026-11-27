@@ -37,7 +37,10 @@ export function docStatusOf(doc: Document | undefined): DocLifecycleStatus | nul
 export function documentValues(meta: EntityMeta, doc: Document): Record<string, unknown> {
   const values: Record<string, unknown> = {};
   for (const field of meta.fields) {
-    if (!isEditableField(field)) continue;
+    // Read-only fields still render (totals, a server-computed tax
+    // breakdown): they belong in the form state, while submitPayload keeps
+    // them out of the wire body. Computed fields have no storage.
+    if (field.type === "computed") continue;
     const value: unknown = doc[field.name];
     values[field.name] = value === undefined ? (field.default ?? null) : value;
   }

@@ -12,8 +12,8 @@ import/export and configuration as code — notifications joins it as it is
 extracted into a module), `crm` (`standard` plus CRM), and `accounting`
 (the kernel plus reference data and accounting: masterdata, the chart
 of accounts, general ledger, journal entries and fiscal years, the
-sales and purchase invoices that post to them, and payments with bank
-reconciliation).
+sales and purchase invoices that post to them, payments with bank
+reconciliation, and the optional Hungary VAT country pack).
 A deployment's
 `justerp.deploy.yaml` can `extends:` a named distribution and then add
 `modules:`, and every command also accepts an explicit list.

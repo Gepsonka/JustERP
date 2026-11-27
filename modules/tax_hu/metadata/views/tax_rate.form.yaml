@@ -1,0 +1,13 @@
+view: TaxRate.form
+entity: tax_hu.TaxRate
+type: form
+layout:
+  - section: { id: sec_rate, columns: 2 }
+    children:
+      - field: { id: f_code, field: code }
+      - field: { id: f_category, field: category }
+      - field: { id: f_rate, field: rate }
+      - field: { id: f_valid_from, field: valid_from }
+      - field: { id: f_valid_to, field: valid_to }
+      - field: { id: f_active, field: active }
+      - field: { id: f_is_system, field: is_system }

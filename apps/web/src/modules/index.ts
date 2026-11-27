@@ -12,6 +12,7 @@ import printingModule from "@justerp/module-printing";
 import purchasingModule from "@justerp/module-purchasing";
 import reportingModule from "@justerp/module-reporting";
 import salesModule from "@justerp/module-sales";
+import taxHuModule from "@justerp/module-tax-hu";
 import webhooksModule from "@justerp/module-webhooks";
 
 /** Every installed frontend module, in module dependency order. */
@@ -27,6 +28,7 @@ export const frontendModules: FrontendModule[] = [
   purchasingModule,
   reportingModule,
   salesModule,
+  taxHuModule,
   webhooksModule,
 ];
 
@@ -43,6 +45,7 @@ export const frontendModuleVersions: Record<string, string> = {
   "purchasing": "0.2.0",
   "reporting": "0.1.0",
   "sales": "0.1.0",
+  "tax_hu": "0.1.0",
   "webhooks": "0.1.0",
 };
 

@@ -1,0 +1,12 @@
+view: TaxSettings.form
+entity: tax_hu.TaxSettings
+type: form
+layout:
+  - section: { id: sec_defaults, columns: 2 }
+    children:
+      - field: { id: f_default_category, field: default_category }
+      - field: { id: f_allow_line_override, field: allow_line_override }
+  - section: { id: sec_accounts, label: VAT accounts, columns: 2 }
+    children:
+      - field: { id: f_output_tax_account, field: output_tax_account }
+      - field: { id: f_input_tax_account, field: input_tax_account }

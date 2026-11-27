@@ -14,7 +14,14 @@ from erp_core.modules.manifest import NavigationEntry
 
 __all__ = ["KERNEL_NAVIGATION"]
 
-#: Curated kernel menu: Companies (the kernel's reference entity).
+#: Curated kernel menu: Companies (the kernel's reference entity) and
+#: Tax Settings (the active tax provider, issue #63).
 KERNEL_NAVIGATION: tuple[NavigationEntry, ...] = (
     NavigationEntry(label="Companies", icon="Building2", entity="core.Company", section="Core"),
+    NavigationEntry(
+        label="Tax Settings",
+        icon="Percent",
+        entity="core.TaxSettings",
+        section="Accounting",
+    ),
 )

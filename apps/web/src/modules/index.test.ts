@@ -173,6 +173,12 @@ describe("generated modules index", () => {
         depends: ["crm", "inventory"],
       },
       {
+        moduleName: "tax_hu",
+        version: "0.1.0",
+        packageName: "@justerp/module-tax-hu",
+        depends: [],
+      },
+      {
         moduleName: "webhooks",
         version: "0.1.0",
         packageName: "@justerp/module-webhooks",

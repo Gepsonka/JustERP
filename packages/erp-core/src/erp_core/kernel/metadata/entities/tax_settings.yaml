@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Tax Settings: the kernel's per-tenant singleton (issue #63,
+# ARCHITECTURE.md §20) selecting the active tax provider. The code is
+# plain data because the kernel never names a country module: an empty
+# value or `simple` uses the built-in percentage fallback, and a country
+# pack registers `tax.provider.<code>` (for example `hu`).
+entity: TaxSettings
+module: core
+table: core.tax_settings
+label: Tax Settings
+singleton: true
+fields:
+  - name: provider
+    type: data
+    label: Tax provider
+    default: simple
+    description: Provider code (simple is built in; install a country pack for its code)

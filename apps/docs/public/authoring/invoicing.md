@@ -73,13 +73,26 @@ allowed), and a document rate wins when the tenant negotiated one.
 
 ## Tax
 
-Tax is the module's small, replaceable seam until the tax engine and
-country packs arrive: every line carries a percentage on its own net
-amount, each line tax is rounded with the currency's places, and the
-document tax total is their sum, posted to one tax account. The
-calculation is a pure function in `erp_invoicing.money`, so a provider
-can replace it without changing the posting contract or the stored
-documents.
+Every draft write calls the kernel tax engine (`erp_core.tax`) through
+the `tax.engine` feature. The engine resolves the tenant's active
+provider from `core.TaxSettings`, calls it with the line inputs, and
+validates the returned breakdown before anything is stored. Without a
+configured provider the built-in `simple` provider reproduces the old
+behaviour exactly: each line's own percentage on its net amount,
+rounded with the document currency's places.
+
+The module stores one child row per distinct tax code
+(`SalesInvoiceTax` / `PurchaseInvoiceTax`): code, category, rate,
+taxable base, tax amount, account, reverse-charge flag and exemption
+reason. The invoice's read-only `tax_breakdown` field returns those
+rows, and submitting posts the same rows, so the document and the
+ledger cannot disagree. The posting debits/credits one tax leg per
+charged row (one account per role); a reverse-charge purchase posts
+both the input and the output side and leaves the supplier total
+unchanged. A submitted invoice keeps its tax rows forever; rate or
+provider changes never rewrite history. See [Writing a tax country
+pack](./tax-engine.md) for the provider contract and [Hungary
+VAT](../modules/tax-hu.md) for the first pack.
 
 ## Billed quantities
 

@@ -85,6 +85,9 @@ async function installShell(page: Page): Promise<void> {
   await page.route("**/api/v1/session/tenants", async (route) =>
     json(route, 200, [{ id: "tenant-1", name: "Acme", slug: "acme", current: true }]),
   );
+  await page.route("**/api/v1/resource/core.Company?**", async (route) =>
+    json(route, 200, { items: [], next_cursor: null }),
+  );
   await page.route("**/api/v1/meta/**", async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname.endsWith("/meta/navigation")) {

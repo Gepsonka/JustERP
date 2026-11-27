@@ -39,10 +39,15 @@ fields:
     target: accounting.Account
     label: Expense account
 
+  - name: tax_category
+    type: data
+    label: Tax category
+    description: Country-pack category code (for example standard, exempt or reverse_charge)
+
   - name: tax_rate
     type: percent
     label: Tax rate %
-    default: 0
+    description: Optional explicit override; blank uses the tax category/provider rules
 
   - name: purchase_order_line
     type: data

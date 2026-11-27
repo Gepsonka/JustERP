@@ -11,6 +11,7 @@ from uuid import UUID
 import asyncpg
 from erp_core import errors, naming
 from erp_core.hooks import HookContext
+from erp_core.kernel.validation import validate_kernel_document
 from erp_core.metadata.compiler import CompiledEntity, get_compiled_entity
 from erp_core.modules.features import FeaturesView
 from erp_core.permissions import can, forbidden, writable_fields
@@ -315,6 +316,9 @@ async def ensure_settings_document(
     else:
         name = entity_key
     doc: dict[str, Any] = {"docstatus": 0, **columns, **custom}
+    await validate_kernel_document(
+        entity_key, doc, services=engine.services, features=engine.features
+    )
     ctx = RequestHookContext(tenant_id=engine.tenant_id, user_id=engine.user_id, engine=engine)
     controller = _build_controller(
         engine.registries, entity_key, doc, features=engine.features, services=engine.services
@@ -453,6 +457,9 @@ async def create_document(
     }
     child_raw = {key: value for key, value in values.items() if key in spec.writable_child_targets}
     validated = validate_write_values(entity_key, spec, parent_values)
+    await validate_kernel_document(
+        entity_key, validated, services=engine.services, features=engine.features
+    )
     prepared_children = await _prepare_child_rows(
         engine, entity_key=entity_key, parent_spec=spec, raw=child_raw, partial=False
     )
@@ -736,6 +743,9 @@ async def patch_document(
             )
     columns, custom = spec.split_storage(validated)
     doc = {**current, **columns, **custom}
+    await validate_kernel_document(
+        entity_key, doc, services=engine.services, features=engine.features
+    )
     ctx = RequestHookContext(
         tenant_id=engine.tenant_id,
         user_id=engine.user_id,

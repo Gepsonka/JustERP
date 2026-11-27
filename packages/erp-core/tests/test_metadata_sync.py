@@ -41,6 +41,7 @@ def test_load_kernel_company() -> None:
     assert [entity.key for entity in metadata.entities] == [
         "core.Comment",
         "core.Company",
+        "core.TaxSettings",
         "core.UserViewSettings",
     ]
     entity = metadata.entities[1]
@@ -56,9 +57,10 @@ def test_load_kernel_company() -> None:
         "entity_key",
         "user_id",
         "view_type",
+        "provider",
         "settings",
     }
-    assert metadata.views == ()
+    assert [view.key for view in metadata.views] == ["core.TaxSettings.form"]
 
 
 def _make_module(tmp_path: Path, name: str) -> Path:
@@ -104,8 +106,8 @@ async def test_sync_kernel_populates_company() -> None:
     conn = await _connect()
     try:
         result = await sync_kernel_metadata(conn=conn, repo_root=REPO_ROOT)
-        assert result.entities == 3
-        assert result.fields == 10
+        assert result.entities == 4
+        assert result.fields == 11
         row = await conn.fetchrow(
             "select key, table_name, label, is_active from meta.entity where key = $1",
             "core.Company",
@@ -142,7 +144,7 @@ async def test_sync_is_idempotent() -> None:
         assert second.changed is False
         assert second.version == first.version
         count = await conn.fetchval("select count(*) from meta.entity where module = $1", "core")
-        assert count is not None and int(count) == 3
+        assert count is not None and int(count) == 4
     finally:
         await conn.close()
 

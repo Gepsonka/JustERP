@@ -199,6 +199,7 @@ ISOLATION_SCENARIOS: dict[str, tuple[str, ...]] = {
     ),
     "GET /api/v1/meta/navigation": ("test_navigation_is_tenant_scoped",),
     "GET /api/v1/meta/features": ("test_features_are_tenant_scoped",),
+    "GET /api/v1/tax/providers": ("test_tax_provider_catalog_is_tenant_scoped",),
     "GET /api/v1/meta/theme": ("test_theme_routes_are_tenant_scoped",),
     "PUT /api/v1/meta/theme": ("test_theme_routes_are_tenant_scoped",),
     "DELETE /api/v1/meta/theme": ("test_theme_routes_are_tenant_scoped",),
@@ -2508,6 +2509,51 @@ async def test_features_are_tenant_scoped(seed: dict[str, Any]) -> None:
         set_feature_manifests(None)
         set_service_registry(None)
         invalidate_feature_cache()
+
+
+async def test_tax_provider_catalog_is_tenant_scoped(seed: dict[str, Any]) -> None:
+    """Provider availability follows the caller's tenant, without leaking ids."""
+    app_a = _app_for(seed["tenant_a"])
+    app_b = _app_for(seed["tenant_b"])
+    admin = await _admin()
+    try:
+        await admin.execute(
+            "INSERT INTO meta.tenant_module (tenant_id, module, state)"
+            " VALUES ($1, 'tax_hu', 'enabled')"
+            " ON CONFLICT (tenant_id, module) DO UPDATE SET state = 'enabled'",
+            seed["tenant_a"]["tenant_id"],
+        )
+        from erp_core.modules.features import invalidate_feature_cache
+
+        invalidate_feature_cache(str(seed["tenant_a"]["tenant_id"]))
+        invalidate_feature_cache(str(seed["tenant_b"]["tenant_id"]))
+        response_a = await _request(app_a, "GET", "/api/v1/tax/providers")
+        response_b = await _request(app_b, "GET", "/api/v1/tax/providers")
+        assert response_a.status_code == 200, response_a.text
+        assert response_b.status_code == 200, response_b.text
+        providers_a = {row["code"]: row for row in response_a.json()["providers"]}
+        providers_b = {row["code"]: row for row in response_b.json()["providers"]}
+        assert providers_a["simple"]["available"] is True
+        assert providers_b["simple"]["available"] is True
+        assert providers_a["hu"]["available"] is True
+        assert providers_b["hu"]["available"] is False
+        assert "not enabled" in (providers_b["hu"]["reason"] or "")
+        for body in (response_a.json(), response_b.json()):
+            dumped = json.dumps(body)
+            assert str(seed["tenant_a"]["tenant_id"]) not in dumped
+            assert str(seed["tenant_b"]["tenant_id"]) not in dumped
+    finally:
+        try:
+            await admin.execute(
+                "DELETE FROM meta.tenant_module WHERE module = 'tax_hu' AND tenant_id = $1",
+                seed["tenant_a"]["tenant_id"],
+            )
+        finally:
+            await admin.close()
+        from erp_core.modules.features import invalidate_feature_cache
+
+        invalidate_feature_cache(str(seed["tenant_a"]["tenant_id"]))
+        invalidate_feature_cache(str(seed["tenant_b"]["tenant_id"]))
 
 
 async def test_tenant_openapi_never_leaks_custom_fields(seed: dict[str, Any]) -> None:
