@@ -9,7 +9,8 @@ category: Accounting
 summary: Chart of accounts, general ledger, journal entries and fiscal years on the ledger framework
 icon: BookOpen
 provides:
-  entities: [Account, GLEntry, JournalEntry, JournalEntryLine, FiscalYear, FiscalPeriod, AccountBalance]
+  entities:
+    [Account, GLEntry, JournalEntry, JournalEntryLine, FiscalYear, FiscalPeriod, AccountBalance]
   features: [accounting.posting, accounting.trial_balance, accounting.statements]
 uses:
   - feature: masterdata.currency

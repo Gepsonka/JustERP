@@ -58,7 +58,12 @@ export function ReconciliationPage(): JSX.Element {
   const money = (value: string | null, currency: string): string =>
     value === null
       ? ""
-      : formatCurrencyDecimal(value, currency, language, currencyFractionDigits(currency, language));
+      : formatCurrencyDecimal(
+          value,
+          currency,
+          language,
+          currencyFractionDigits(currency, language),
+        );
 
   const accounts = useQuery({
     queryKey: ["payments", "bank-accounts"],

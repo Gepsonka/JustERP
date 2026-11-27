@@ -1,10 +1,6 @@
 import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
-import {
-  formatCurrencyDecimal,
-  formatDecimalString,
-  formatPercentValue,
-} from "@justerp/engine";
+import { formatCurrencyDecimal, formatDecimalString, formatPercentValue } from "@justerp/engine";
 import {
   fetchBalanceSheetStatement,
   fetchDrillDown,

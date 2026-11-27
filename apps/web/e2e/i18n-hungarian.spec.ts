@@ -37,7 +37,11 @@ function json(route: Route, status: number, body: unknown): Promise<void> {
   return route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
 }
 
-const PERIOD = { label: "2026-01-01 - 2026-01-31", start_date: "2026-01-01", end_date: "2026-01-31" };
+const PERIOD = {
+  label: "2026-01-01 - 2026-01-31",
+  start_date: "2026-01-01",
+  end_date: "2026-01-31",
+};
 const TRIAL_BALANCE = {
   kind: "trial_balance",
   currency: "HUF",
@@ -233,7 +237,9 @@ async function installBackend(page: Page, seen: { languageHeader: string | null 
   await page.routeWebSocket("**/realtime/v1/websocket**", (ws) => ws.close());
   await page.route("**/auth/v1/token**", async (route) => json(route, 200, SESSION));
   await page.route("**/auth/v1/user**", async (route) => json(route, 200, { user: USER }));
-  await page.route("**/auth/v1/logout**", async (route) => route.fulfill({ status: 204, body: "" }));
+  await page.route("**/auth/v1/logout**", async (route) =>
+    route.fulfill({ status: 204, body: "" }),
+  );
   await page.route("**/api/v1/me", async (route) =>
     json(route, 200, { user_id: "user-1", tenant_id: "tenant-1", roles: ["Tenant Admin"] }),
   );
@@ -273,7 +279,11 @@ async function installBackend(page: Page, seen: { languageHeader: string | null 
     if (seen.languageHeader === null && header !== null) seen.languageHeader = header;
     return json(route, 200, {
       navigation: [
-        { section: "Könyvelés", label: "Értékesítési számlák", path: "/app/invoicing.SalesInvoice" },
+        {
+          section: "Könyvelés",
+          label: "Értékesítési számlák",
+          path: "/app/invoicing.SalesInvoice",
+        },
         { section: "Könyvelés", label: "Főkönyvi kivonat", path: "/app/accounting/trial-balance" },
         { section: "Könyvelés", label: "Bankegyeztetés", path: "/app/payments/reconciliation" },
         { section: "Könyvelés", label: "Adóbeállítások", path: "/app/settings/core.TaxSettings" },

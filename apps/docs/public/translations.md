@@ -54,17 +54,17 @@ kernel catalog) remain future work.
 `erp i18n stats` is the source of the table below; rerun it after adding
 keys. A catalog marked complete has exactly the English key set.
 
-| Namespace  | English | Hungarian | Notes                                             |
-| ---------- | ------: | --------: | ------------------------------------------------- |
-| kernel     |     935 |       935 | shell, auth, profile, errors, metadata labels     |
-| accounting |     184 |       184 | chart, statements, closing, labels                |
-| invoicing  |     145 |       145 | invoice labels, conversions, validation messages  |
-| payments   |     138 |       138 | payments, banks, reconciliation, errors           |
-| tax_hu     |      27 |        27 | VAT labels and provider errors                    |
-| sales      |     104 |       104 | quotation, order, delivery labels                 |
-| purchasing |      62 |        62 | supplier, order, receipt labels                   |
-| reporting  |      97 |        97 | builder, dashboards, runs                         |
-| compliance |      53 |        53 | exports and anonymization                         |
+| Namespace  | English | Hungarian | Notes                                            |
+| ---------- | ------: | --------: | ------------------------------------------------ |
+| kernel     |     935 |       935 | shell, auth, profile, errors, metadata labels    |
+| accounting |     184 |       184 | chart, statements, closing, labels               |
+| invoicing  |     145 |       145 | invoice labels, conversions, validation messages |
+| payments   |     138 |       138 | payments, banks, reconciliation, errors          |
+| tax_hu     |      27 |        27 | VAT labels and provider errors                   |
+| sales      |     104 |       104 | quotation, order, delivery labels                |
+| purchasing |      62 |        62 | supplier, order, receipt labels                  |
+| reporting  |      97 |        97 | builder, dashboards, runs                        |
+| compliance |      53 |        53 | exports and anonymization                        |
 
 Spanish, French, German, Portuguese (Brazil), Chinese (Simplified) and
 Japanese keep their existing kernel coverage; the finance modules are

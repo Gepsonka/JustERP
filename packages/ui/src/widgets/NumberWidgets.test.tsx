@@ -176,7 +176,6 @@ describe("QuantityWidget", () => {
   });
 });
 
-
 describe("locale-aware money and percent display", () => {
   it("uses the currency's CLDR places when no precision is configured", () => {
     render(
