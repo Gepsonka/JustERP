@@ -1,0 +1,11 @@
+{
+  "_meta": {
+    "language": "hu",
+    "source": "en",
+    "provenance": "Machine-assisted Hungarian first draft (issue #64), pending native-speaker review.",
+    "completeness": "partial",
+    "namespace": "inventory",
+    "cldr": "47"
+  },
+  "inventory.nav.section.inventory": "Készlet"
+}

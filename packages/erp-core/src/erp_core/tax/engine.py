@@ -29,6 +29,7 @@ from uuid import UUID
 import asyncpg
 
 from erp_core import errors
+from erp_core.countries import country_pack_for_tenant
 from erp_core.services import ServiceRegistry
 from erp_core.tax.breakdown import build_breakdown, total_key
 from erp_core.tax.simple import SIMPLE_PROVIDER_CODE, SimpleTaxProvider
@@ -143,10 +144,8 @@ async def configured_provider_code(
             row = await connection.fetchrow(query, tenant_id)
     except asyncpg.UndefinedTableError:
         return SIMPLE_PROVIDER_CODE
-    if row is None:
+    if row is None or not str(row["provider"] or "").strip():
         if services is not None:
-            from erp_core.countries import country_pack_for_tenant
-
             pack = await country_pack_for_tenant(
                 connection, tenant_id=tenant_id, services=services, features=features
             )

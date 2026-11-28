@@ -20,6 +20,7 @@ per-key match.
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 import unicodedata
@@ -61,11 +62,6 @@ _IDENTICAL_ALLOWLIST = frozenset(
     }
 )
 _HTML_RE = re.compile(r"</?[A-Za-z][^>]*>")
-_ARG_RE = re.compile(r"\{([A-Za-z_][\w]*)\s*(?:,|\})")
-_PLURAL_RE = re.compile(
-    r"\{\s*([A-Za-z_][\w]*)\s*,\s*(plural|selectordinal)\s*,\s*(.*?)\}\s*$",
-    re.DOTALL,
-)
 
 
 i18n_app = typer.Typer(
@@ -399,26 +395,16 @@ def _has_letter(text: str) -> bool:
     return any(unicodedata.category(char).startswith("L") for char in text)
 
 
-def _message_arguments(pattern: str) -> set[str]:
-    """Argument names referenced by a pattern (via the shared ICU parser)."""
-    from erp_core.i18n.messageformat import analyze_message
-
-    return analyze_message(pattern)[0]
-
-
-def _plural_categories(pattern: str) -> list[set[str]]:
-    """Every plural/selectordinal block's explicit categories."""
-    from erp_core.i18n.messageformat import analyze_message
-
-    return analyze_message(pattern)[1]
+def _nav_section_slug(section: str) -> str:
+    """Same slug rule as the API's navigation section key (``Master data``)."""
+    cleaned = section.strip().lower()
+    return cleaned.replace("-", "_").replace(" ", "_").replace("/", ".")
 
 
-def _sample_args(pattern: str, language: str) -> dict[str, Any]:
-    """Safe sample values for every arg so the parser/formatter runs."""
+def _sample_args(kinds: dict[str, str]) -> dict[str, Any]:
+    """Safe sample values from the parser's argument kinds."""
     args: dict[str, Any] = {}
-    for name in _message_arguments(pattern):
-        segment = re.search(rf"\{{{re.escape(name)}\s*,([^}}]*)\}}", pattern)
-        kind = segment.group(1).split(",", 1)[0].strip() if segment else ""
+    for name, kind in kinds.items():
         if kind in ("plural", "selectordinal", "number", "integer", "percent"):
             args[name] = 1
         elif kind == "select":
@@ -432,26 +418,38 @@ def _sample_args(pattern: str, language: str) -> dict[str, Any]:
     return args
 
 
+@functools.cache
+def _plural_categories_for(language: str) -> frozenset[str]:
+    from erp_core.i18n.formats import plural_category
+
+    return frozenset(
+        {plural_category(number, locale=language) for number in range(0, 201)} | {"other"}
+    )
+
+
 def _validate_message(
     *, namespace: str, language: str, key: str, pattern: str, english: str
 ) -> list[str]:
     """Parse one translated message and compare its ICU arguments to English."""
-    problems: list[str] = []
+    from erp_core.i18n.messageformat import (
+        MessageFormatError,
+        analyze_message_details,
+        format_message,
+    )
+
     if not isinstance(pattern, str) or not pattern.strip():
         return [f"{namespace}: {language}.json key {key!r} is empty"]
+    problems: list[str] = []
     if _HTML_RE.search(pattern):
         problems.append(f"{namespace}: {language}.json key {key!r} contains HTML")
     try:
-        from erp_core.i18n.formats import plural_category
-        from erp_core.i18n.messageformat import format_message
-
-        if _message_arguments(pattern) != _message_arguments(english):
+        arguments, categories, kinds = analyze_message_details(pattern)
+        english_args, _english_categories, _english_kinds = analyze_message_details(english)
+        if arguments != english_args:
             problems.append(
                 f"{namespace}: {language}.json key {key!r} has different ICU placeholders"
             )
-        categories = _plural_categories(pattern)
-        allowed = {plural_category(number, locale=language) for number in range(0, 201)}
-        allowed.add("other")
+        allowed = _plural_categories_for(language)
         for block in categories:
             if "other" not in block:
                 problems.append(
@@ -467,8 +465,8 @@ def _validate_message(
                     f"{namespace}: {language}.json key {key!r} has invalid plural "
                     f"categor{'y' if len(bad) == 1 else 'ies'} {bad}"
                 )
-        format_message(pattern, language, _sample_args(pattern, language))
-    except Exception as exc:  # parser or formatter error: the message is invalid
+        format_message(pattern, language, _sample_args(kinds))
+    except MessageFormatError as exc:
         problems.append(f"{namespace}: {language}.json key {key!r} is not valid ICU: {exc}")
     return problems
 
@@ -563,9 +561,41 @@ def check_catalogs(root: Path) -> list[str]:
         declared = list(manifest.i18n_languages) if manifest is not None else []
         required[name] = ["en", *[code for code in declared if code != "en"]]
     used = extract_keys(root)
+    kernel_catalog = namespaces.get("kernel")
+    kernel_english = (
+        {k: v for k, v in _read_json(kernel_catalog / "en.json").items() if k != "_meta"}
+        if kernel_catalog is not None
+        else {}
+    )
     for namespace, directory in namespaces.items():
         en_path = directory / "en.json"
         english = {k: v for k, v in _read_json(en_path).items() if k != "_meta"}
+        section_keys: set[str] = set()
+        if namespace != "kernel":
+            manifest = manifests.get(namespace)
+            if manifest is not None:
+                title = manifest.title or namespace
+                for entry in manifest.navigation:
+                    section = entry.section or title
+                    section_key = f"{namespace}.nav.section.{_nav_section_slug(section)}"
+                    kernel_key = f"nav.section.{_nav_section_slug(section)}"
+                    if section_key in english:
+                        section_keys.add(section_key)
+                    elif kernel_key not in kernel_english:
+                        problems.append(
+                            f"{namespace}: navigation section {section!r} needs"
+                            f" {section_key!r} in en.json (or the shared {kernel_key!r})"
+                        )
+        for key, value in sorted(english.items()):
+            problems.extend(
+                _validate_message(
+                    namespace=namespace,
+                    language="en",
+                    key=key,
+                    pattern=value,
+                    english=value,
+                )
+            )
         # Metadata labels are catalog keys too: a new field, option or view
         # label missing from en.json would silently stay untranslated.
         if namespace == "kernel":
@@ -615,6 +645,10 @@ def check_catalogs(root: Path) -> list[str]:
                 problems.append(f"{namespace}: missing catalog {language}.json{hint}")
                 continue
             messages = {k: v for k, v in _read_json(path).items() if k != "_meta"}
+            for key in sorted(section_keys - set(messages)):
+                problems.append(
+                    f"{namespace}: {language}.json is missing navigation section key {key!r}"
+                )
             if _catalog_completeness(path) == "complete":
                 for key in sorted(set(english) - set(messages)):
                     problems.append(f"{namespace}: {language}.json is missing key {key!r}")

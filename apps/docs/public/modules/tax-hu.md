@@ -83,7 +83,9 @@ chooses **Country: HU**, optionally **Language: hu** and **Currency:
 HUF**. The pack fills blanks, never explicit values, and new invoices use
 HUF/HU when the request omitted them — unless the tenant's Invoice
 Settings base currency is explicit (explicit > settings > pack). The
-Company country picker is fed by `GET /api/v1/countries`. The catalog and Tax Settings UI are
+Company country picker is fed by `GET /api/v1/countries`: all ISO
+countries remain selectable, and an available pack is listed first with
+its badge. The catalog and Tax Settings UI are
 also available in Hungarian (beta, machine-assisted first draft pending
 native review); see [Country packs](../authoring/country-packs.md).
 

@@ -40,9 +40,11 @@ async def validate_tax_settings(doc: Any, *, services: Any, features: Any) -> No
     if not isinstance(doc, dict):
         return
     raw = doc.get("provider")
-    code = str(raw or "").strip().lower() or SIMPLE_PROVIDER_CODE
+    code = str(raw or "").strip().lower()
     doc["provider"] = code
-    if code == SIMPLE_PROVIDER_CODE:
+    # Empty means "no explicit choice": country-pack suggestions stay
+    # live until a person saves a concrete provider.
+    if not code or code == SIMPLE_PROVIDER_CODE:
         return
     provider = services.optional(provider_service_name(code)) if services is not None else None
     if provider is None:

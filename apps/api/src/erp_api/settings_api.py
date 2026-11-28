@@ -22,6 +22,7 @@ from typing import Annotated
 from uuid import UUID
 
 from erp_core.deps import CurrentContext, TransactionContext
+from erp_core.tax import configured_provider_code
 from fastapi import Depends, Request
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRouter
@@ -53,6 +54,26 @@ def _engine(
     )
 
 
+async def _show_effective_provider(
+    document: dict[str, object],
+    *,
+    entity: str,
+    engine: EngineHandle,
+    registries: EngineRegistries,
+    features: object,
+) -> dict[str, object]:
+    """Expose the effective tax provider while the row stores no choice."""
+    if entity != "core.TaxSettings" or str(document.get("provider") or "").strip():
+        return document
+    document["provider"] = await configured_provider_code(
+        engine.tx.connection,
+        tenant_id=engine.tenant_id,
+        services=registries.services,
+        features=features,
+    )
+    return document
+
+
 @router.get(
     "/{entity}",
     responses={
@@ -69,7 +90,16 @@ async def read_settings(
     """Read the tenant's singleton document, creating it from defaults on first read."""
     engine = _engine(ctx, tx, registries)
     document_id = await ensure_settings_document(engine, entity, right="read")
-    return JSONResponse(content=await read_document(engine, entity, document_id))
+    document = await read_document(engine, entity, document_id)
+    return JSONResponse(
+        content=await _show_effective_provider(
+            document,
+            entity=entity,
+            engine=engine,
+            registries=registries,
+            features=tx.features,
+        )
+    )
 
 
 @router.patch(
@@ -92,4 +122,12 @@ async def patch_settings(
     engine = _engine(ctx, tx, registries)
     document_id = await ensure_settings_document(engine, entity, right="write")
     document = await patch_document(engine, entity, document_id, body)
-    return JSONResponse(content=document)
+    return JSONResponse(
+        content=await _show_effective_provider(
+            document,
+            entity=entity,
+            engine=engine,
+            registries=registries,
+            features=tx.features,
+        )
+    )

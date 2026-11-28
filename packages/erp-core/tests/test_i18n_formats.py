@@ -7,7 +7,7 @@ weekday) plus locales whose CLDR spellings drift between revisions.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, time
 
 from erp_core.i18n.formats import (
     RenderContext,
@@ -58,6 +58,8 @@ def test_format_currency_never_hides_stored_fillér() -> None:
 def test_hungarian_dates_and_week_start() -> None:
     assert format_date("2026-01-02", locale="hu") == "2026. jan. 2."
     assert first_weekday("hu") == 0
+    assert format_time(time(14, 7), locale="hu") == "14:07"
+    assert format_time("14:07:00", locale="hu") == "14:07"
 
 
 def test_format_percent_per_locale() -> None:

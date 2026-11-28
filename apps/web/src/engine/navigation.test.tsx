@@ -1,9 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import type { JSX, ReactNode } from "react";
 import { describe, expect, it } from "vitest";
-import { useSessionStore } from "@justerp/engine";
+import { I18nProvider, useI18n, useSessionStore } from "@justerp/engine";
 import { legacyEntityEntries, useNavigation } from "./navigation.js";
 import { server } from "../test/msw/server.js";
 import { fakeBackend } from "../test/msw/handlers.js";
@@ -27,6 +27,32 @@ function freshClient(): QueryClient {
   return new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: Infinity } },
   });
+}
+
+let switchLanguage: ((language: string) => void) | undefined;
+
+function LanguageSwitch(): null {
+  switchLanguage = useI18n().setLanguage;
+  return null;
+}
+
+function i18nHookWrapper(queryClient: QueryClient) {
+  useSessionStore.getState().setSession({
+    tenantId: "tenant-1",
+    userId: "user-1",
+    email: "test@example.com",
+    accessToken: "test-token",
+  });
+  return function Wrapper({ children }: { children: ReactNode }): JSX.Element {
+    return (
+      <QueryClientProvider client={queryClient}>
+        <I18nProvider initialLanguage="en" initialMessages={{}}>
+          <LanguageSwitch />
+          {children}
+        </I18nProvider>
+      </QueryClientProvider>
+    );
+  };
 }
 
 describe("legacyEntityEntries", () => {
@@ -98,5 +124,30 @@ describe("useNavigation", () => {
 
     await waitFor(() => expect(result.current.isError).toBe(true));
     expect(String(result.current.error)).toContain("forbidden");
+  });
+});
+
+describe("navigation language scoping", () => {
+  it("refetches navigation when the app language changes", async () => {
+    server.use(
+      ...fakeBackend(ENTITY, {
+        meta: customerMeta,
+        navigation: [{ section: "Sales", label: "Customers", path: "/app/test.Customer" }],
+      }),
+    );
+    const seen: string[] = [];
+    server.events.on("request:start", ({ request }) => {
+      const url = new URL(request.url);
+      if (url.pathname === "/api/v1/meta/navigation") {
+        seen.push(url.pathname);
+      }
+    });
+    const { result } = renderHook(() => useNavigation(), {
+      wrapper: i18nHookWrapper(freshClient()),
+    });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    seen.length = 0;
+    act(() => switchLanguage?.("hu"));
+    await waitFor(() => expect(seen).toContain("/api/v1/meta/navigation"));
   });
 });

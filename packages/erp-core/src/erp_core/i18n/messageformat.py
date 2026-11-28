@@ -18,7 +18,7 @@ from typing import Any, Final
 
 from erp_core.i18n import formats as _formats
 
-__all__ = ["MessageFormatError", "analyze_message", "format_message"]
+__all__ = ["MessageFormatError", "analyze_message", "analyze_message_details", "format_message"]
 
 
 #: Plural/select branches may nest this deep; real messages nest two or three levels. A hostile or
@@ -282,8 +282,10 @@ class _Parser:
         return self.pattern[self.pos] if self.pos < len(self.pattern) else ""
 
 
-def analyze_message(pattern: str) -> tuple[set[str], list[set[str]]]:
-    """Argument names and plural/selectordinal categories in a pattern.
+def analyze_message_details(
+    pattern: str,
+) -> tuple[set[str], list[set[str]], dict[str, str]]:
+    """Arguments, plural categories and argument kinds in one parse.
 
     Used by ``erp i18n check`` so catalog validation shares the exact parser
     the API renders with; raises :class:`MessageFormatError` on bad ICU.
@@ -291,22 +293,32 @@ def analyze_message(pattern: str) -> tuple[set[str], list[set[str]]]:
     nodes = _Parser(pattern).parse()
     arguments: set[str] = set()
     plurals: list[set[str]] = []
+    kinds: dict[str, str] = {}
 
     def walk(items: tuple[_Node, ...]) -> None:
         for node in items:
             if isinstance(node, _Argument):
                 arguments.add(node.name)
+                kinds[node.name] = node.format_type or ""
             elif isinstance(node, _Plural):
                 arguments.add(node.name)
+                kinds[node.name] = "selectordinal" if node.ordinal else "plural"
                 plurals.append(set(node.options))
                 for children in node.options.values():
                     walk(children)
             elif isinstance(node, _Select):
                 arguments.add(node.name)
+                kinds[node.name] = "select"
                 for children in node.options.values():
                     walk(children)
 
     walk(nodes)
+    return arguments, plurals, kinds
+
+
+def analyze_message(pattern: str) -> tuple[set[str], list[set[str]]]:
+    """Argument names and plural/selectordinal categories in a pattern."""
+    arguments, plurals, _kinds = analyze_message_details(pattern)
     return arguments, plurals
 
 

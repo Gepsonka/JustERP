@@ -21,12 +21,8 @@ __all__ = ["HU_DEFAULTS", "HungaryCountryPack", "is_hungarian_tax_id"]
 _WEIGHTS: Final = (9, 7, 3, 1, 9, 7, 3)
 #: Statutory county/group codes attached to a full adószám.
 _COUNTY_CODES: Final = r"0[2-9]|1\d|20|2[2-9]|3\d|4[0-4]|51"
-_TAX_ID_BODY: Final = rf"\d{{8}}(?:-[1-5](?:-(?:{_COUNTY_CODES}))?)?"
-_HU_TAX_ID: Final = re.compile(rf"^(?:HU)?{_TAX_ID_BODY}$")
-_HU_POSTAL: Final = re.compile(r"^[1-9]\d{3}$")
-_HU_PHONE: Final = re.compile(
-    r"^(?:\+36|06)[ -]?(?:1[ -]?\d{3}[ -]?\d{4}|[2-9]\d[ -]?\d{3}[ -]?\d{4})$"
-)
+_TAX_ID_BODY: Final = rf"[0-9]{{8}}(?:-[1-5](?:-(?:{_COUNTY_CODES}))?)?"
+_HU_TAX_ID: Final = re.compile(rf"^(?:[Hh][Uu])?{_TAX_ID_BODY}$")
 
 HU_DEFAULTS: Final = CountryDefaults(
     code="HU",
@@ -36,7 +32,7 @@ HU_DEFAULTS: Final = CountryDefaults(
     currency="HUF",
     tax_id_label="Adószám",
     tax_id_pattern=_HU_TAX_ID.pattern,
-    tax_id_hint="10773381-2-44 or HU10773381",
+    tax_id_hint="10773381-2-44 / HU10773381",
     default_tax_provider="hu",
 )
 
@@ -68,11 +64,3 @@ class HungaryCountryPack:
     def validate_tax_id(self, value: str) -> bool:
         """Adószám: 8 digits + checksum, optional VAT code and county code."""
         return is_hungarian_tax_id(value)
-
-    def validate_postal_code(self, value: str) -> bool:
-        """Hungarian postal codes are four digits and never start with zero."""
-        return bool(_HU_POSTAL.fullmatch(str(value or "").strip()))
-
-    def validate_phone(self, value: str) -> bool:
-        """Accept +36 / 06 forms with a full 7-digit subscriber number."""
-        return bool(_HU_PHONE.fullmatch(str(value or "").strip()))

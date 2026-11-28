@@ -30,6 +30,7 @@ __all__ = [
     "load_kernel_catalog",
     "load_module_catalog",
     "module_translate",
+    "template_for",
     "translate",
 ]
 
@@ -198,6 +199,22 @@ def module_translate(
             except _messageformat.MessageFormatError:
                 return messages[key]
     return default if default is not None else key
+
+
+def template_for(key: str, *, language: str = DEFAULT_LANGUAGE) -> str | None:
+    """Raw ICU pattern for a key with the same fallback as :func:`translate`."""
+    namespace, dot, _ = key.partition(".")
+    if dot and is_module_namespace(namespace):
+        for candidate in fallback_chain(language or DEFAULT_LANGUAGE):
+            messages = load_module_catalog(namespace, candidate)
+            if messages and key in messages:
+                return messages[key]
+        return None
+    for candidate in fallback_chain(language or DEFAULT_LANGUAGE):
+        messages = load_kernel_catalog(candidate)
+        if key in messages:
+            return messages[key]
+    return None
 
 
 def translate(

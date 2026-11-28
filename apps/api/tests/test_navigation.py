@@ -267,3 +267,42 @@ async def test_navigation_etag_round_trip(members: dict[str, Any]) -> None:
     assert first.headers.get("etag")
     cached = await _get(app, headers={"if-none-match": first.headers["etag"]})
     assert cached.status_code == 304
+
+
+async def test_automatic_module_rows_use_the_module_section_and_label_catalogs(
+    members: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from erp_api import navigation as nav
+    from erp_core.modules.manifest import ModuleManifest
+
+    fake = ModuleManifest(name="t99", version="1.0.0", title="Accounting")
+    original_section = nav._nav_section
+    original_label = nav._nav_label
+    monkeypatch.setattr(nav, "_manifest_for", lambda module: fake if module == "t99" else None)
+
+    def section(language: str, module: str, name: str) -> str:
+        return "Localized section" if module == "t99" else original_section(language, module, name)
+
+    def label(
+        language: str,
+        module: str,
+        fallback: str,
+        *,
+        entity_key: str | None = None,
+        path: str | None = None,
+    ) -> str:
+        if entity_key == WIDGET:
+            return "Localized widget"
+        return original_label(language, module, fallback, entity_key=entity_key, path=path)
+
+    monkeypatch.setattr(nav, "_nav_section", section)
+    monkeypatch.setattr(nav, "_nav_label", label)
+    body = (
+        await _get(
+            _app_for(members["users"]["admin"], ("Tenant Admin",)),
+            headers={"Accept-Language": "hu"},
+        )
+    ).json()
+    by_path = {entry["path"]: entry for entry in body["navigation"]}
+    assert by_path[f"/app/{WIDGET}"]["section"] == "Localized section"
+    assert by_path[f"/app/{WIDGET}"]["label"] == "Localized widget"

@@ -319,9 +319,7 @@ test.describe("Hungary VAT on a sales invoice", () => {
     expect(body["customer"]).toBe("Acme Kft");
     expect(body["party_country"]).toBe("HU");
     expect(body["tax_number"]).toBe("12345678-2-42");
-    // Metadata default "Business" is applied by the server, not by the
-    // form: untouched defaults stay off the wire (issue #64).
-    expect(body["tax_status"]).toBeUndefined();
+    expect(body["tax_status"]).toBe("Business");
     const lines = body["lines"] as Record<string, unknown>[];
     expect(lines).toHaveLength(1);
     expect(lines[0]?.["tax_category"]).toBe("standard");

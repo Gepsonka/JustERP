@@ -206,7 +206,7 @@ async def test_post_voucher_account_and_period_rules(
             manager_app, "POST", f"/api/v1/accounting/periods/{january['id']}/close"
         )
         assert shut.status_code == 200, shut.text
-        with pytest.raises(errors.ValidationError, match="closed"):
+        with pytest.raises(errors.ValidationError, match="closed") as closed:
             await _posted(
                 admin,
                 service,
@@ -216,6 +216,8 @@ async def test_post_voucher_account_and_period_rules(
                 posting_date=date(2026, 1, 10),
                 lines=_legs(cash2["id"], income, debit="10", credit="10"),
             )
+        assert closed.value.code == "accounting.error.closed_period"
+        assert closed.value.params == {"date": "2026-01-10"}
         with pytest.raises(errors.ValidationError, match="fiscal year"):
             await _posted(
                 admin,

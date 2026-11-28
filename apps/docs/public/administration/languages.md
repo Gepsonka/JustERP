@@ -72,11 +72,14 @@ tenant-enabled country pack (for example Hungary). Consumed today:
   values win);
 - default document currency when the request omits/blanks it, after the
   tenant's Invoice Settings base currency (explicit > settings > pack);
+  without an Invoice Settings row the pack currency is also the ledger
+  base for that first document, so no phantom USD rate is required;
 - default tax country on new invoices when omitted;
 - the party tax-id label/pattern/hint (invoice tax number is validated
   against the pack, with a field error);
-- the suggested tax provider when no Tax Settings row exists (still
-  tenant-feature-gated);
+- the suggested tax provider while Tax Settings has no explicit choice
+  (an auto-created row stores an empty provider; saving `simple` makes it
+  explicit and wins);
 - the web Company country picker and invoice tax-number hint.
 
 CLDR supplies date/number formats and the first weekday. Address and

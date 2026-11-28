@@ -83,7 +83,9 @@ provides:
 Availability is tenant-gated through the matching feature, exactly like a
 tax provider. `GET /api/v1/countries` lists every registered pack with
 the tenant verdict; `GET /api/v1/countries/{code}` returns one. The web
-Company country picker and the invoice tax-number hint read that catalog.
+Company country picker lists every ISO 3166-1 country with the available
+packs first and flagged, and falls back to free text when no pack exists;
+the invoice tax-number hint reads the same catalog.
 
 ## Selecting a country
 
@@ -97,6 +99,10 @@ Precedence for the default document currency is:
 1. the explicit request value,
 2. the tenant's `InvoiceSettings.base_currency` when that row exists,
 3. the country pack's `currency`.
+
+With no Invoice Settings row at all, the pack currency is also used as the
+ledger base for the first document; it is not treated as a foreign currency
+against a phantom USD default.
 
 So a HU company with a USD ledger gets USD documents (and no spurious
 missing-rate error); a HU company without Invoice Settings gets HUF.

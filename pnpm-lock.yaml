@@ -396,6 +396,9 @@ importers:
       '@justerp/ui':
         specifier: workspace:*
         version: link:../../../packages/ui
+      '@tanstack/react-query':
+        specifier: ^5.59.0
+        version: 5.105.0(@types/react@19.3.0)(react@19.3.1)
       '@testing-library/jest-dom':
         specifier: ^7.0.1
         version: 7.0.1(@testing-library/dom@10.4.2)(vitest@2.1.9(@types/node@26.6.6)(jsdom@25.0.1)(msw@2.15.0(@types/node@26.6.6)(typescript@5.9.3))(terser@5.51.2))

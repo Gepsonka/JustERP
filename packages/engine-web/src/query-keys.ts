@@ -20,14 +20,10 @@ export const navigationKeys = {
 export const metaKeys = {
   all: ["meta"] as const,
   entity: (entity: string) => [...metaKeys.all, entity] as const,
-  detail: (entity: string, language?: string) =>
-    language === undefined
-      ? ([...metaKeys.entity(entity), "detail"] as const)
-      : ([...metaKeys.entity(entity), "detail", "language", language] as const),
-  view: (entity: string, viewType: string, language?: string) =>
-    language === undefined
-      ? ([...metaKeys.entity(entity), "view", viewType] as const)
-      : ([...metaKeys.entity(entity), "view", viewType, "language", language] as const),
+  detail: (entity: string, language: string) =>
+    [...metaKeys.entity(entity), "detail", "language", language] as const,
+  view: (entity: string, viewType: string, language: string) =>
+    [...metaKeys.entity(entity), "view", viewType, "language", language] as const,
 };
 
 /** Singleton settings document cache keys (`GET /api/v1/settings/{entity}`, #180). */

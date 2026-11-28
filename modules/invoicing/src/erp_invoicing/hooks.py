@@ -27,6 +27,12 @@ from uuid import UUID
 
 import asyncpg
 from erp_core import errors
+from erp_core.countries import (
+    country_pack_feature,
+    country_pack_for_tenant,
+    normalize_country_code,
+    resolve_country_pack,
+)
 from erp_core.hooks import HookEvent
 
 from erp_invoicing import posting
@@ -105,8 +111,6 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
             return
         doc["status"] = "Draft"
         engine, tenant_id, _ = _request_state(ctx, entity)
-        from erp_core.countries import country_pack_for_tenant
-
         pack = await country_pack_for_tenant(
             engine.tx.connection,
             tenant_id=tenant_id,
@@ -205,23 +209,12 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
         value = doc.get("tax_number")
         if value is None or str(value).strip() == "":
             return
-        from erp_core.countries import (
-            country_pack_feature,
-            first_company_locale,
-            normalize_country_code,
-            resolve_country_pack,
-        )
-
-        engine, tenant_id, _ = _request_state(ctx, entity)
-        # The number belongs to the party; validate the party's country
-        # pack when it is available, not the seller's tax country.
-        country: str | None = normalize_country_code(str(doc.get("party_country") or ""))
+        # The number belongs to the party: validate it only when the
+        # party country is explicit. Never infer it from the seller or the
+        # company, or a HU tenant would reject every foreign tax number.
+        country = normalize_country_code(str(doc.get("party_country") or ""))
         if not country:
-            country = normalize_country_code(str(doc.get("tax_country") or ""))
-        if not country:
-            country, _language = await first_company_locale(
-                engine.tx.connection, tenant_id=tenant_id
-            )
+            return
         pack = resolve_country_pack(ctx.services, country)
         if pack is None or not await ctx.features.available(country_pack_feature(pack.code)):
             return

@@ -44,12 +44,6 @@ class FakePack:
     def validate_tax_id(self, value: str) -> bool:
         return bool(value.strip())
 
-    def validate_postal_code(self, value: str) -> bool:
-        return value.strip().isdigit() and len(value.strip()) == 4
-
-    def validate_phone(self, value: str) -> bool:
-        return value.strip().startswith("+")
-
 
 def _registry(*packs: CountryPack) -> ServiceRegistry:
     services = ServiceRegistry()
@@ -134,16 +128,21 @@ def test_registry_skips_a_pack_whose_properties_raise() -> None:
             raise RuntimeError("boom")
 
     class BrokenDefaults(FakePack):
+        def __init__(self) -> None:
+            self.code = "CC"
+
         @property
         def defaults(self) -> CountryDefaults:  # type: ignore[override]
             raise RuntimeError("boom defaults")
 
     services = ServiceRegistry()
     services.provide("country.pack.bb", Broken(), module="broken")
+    services.provide("country.pack.cc", BrokenDefaults(), module="broken-defaults")
     services.provide("country.pack.zz", FakePack(), module="good", protocol=CountryPack)
     services.freeze()
     assert [pack.code for pack in registered_country_packs(services)] == ["ZZ"]
     assert resolve_country_pack(services, "BB") is None
+    assert resolve_country_pack(services, "CC") is None
 
 
 def test_country_code_normalization() -> None:
@@ -242,11 +241,12 @@ async def test_country_pack_for_tenant_gates_on_features_for_two_tenants() -> No
     )
 
 
-def test_minimal_boot_registers_no_country_pack_or_hook() -> None:
-    from erp_core.hooks import HookRegistry
+@pytest.mark.asyncio
+async def test_minimal_boot_registers_no_country_pack_or_hook() -> None:
+    from erp_core.modules.registration import register_modules
 
-    services = ServiceRegistry()
-    services.freeze()
-    assert registered_country_packs(services) == []
-    assert HookRegistry().entities == []
-    assert country_pack_for_tenant is not None  # kernel helper, not a module registration
+    result = await register_modules({})
+    assert not [name for name in result.services.names() if name.startswith("country.pack.")]
+    assert not [name for name in result.services.names() if name.startswith("tax.provider.")]
+    assert result.hooks.entities == []
+    assert "country.pack.hu" not in result.features.features()

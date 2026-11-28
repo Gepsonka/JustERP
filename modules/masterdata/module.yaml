@@ -10,6 +10,8 @@ icon: Database
 provides:
   entities: [Currency, CurrencyRate, Uom, UomConversion, Country]
   features: [masterdata.currency, masterdata.uom]
+i18n:
+  languages: [hu]
 navigation:
   - label: Currencies
     icon: Coins

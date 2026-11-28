@@ -190,6 +190,7 @@ def test_locale_filters_follow_the_document_language() -> None:
     assert format_date("2026-03-04") == "2026-03-04"
     assert "2026. márc. 4." in format_datetime("2026-03-04T10:00:00", locale="hu")
     assert "10:00" in format_time("2026-03-04T10:00:00", locale="hu")
+    assert format_time("14:07:00", locale="hu") == "14:07"
     rendered = render_html(
         "{{ doc.total|format_currency(doc.currency) }}|"
         "{{ doc.qty|format_number(2) }}|{{ doc.date|format_date }}",

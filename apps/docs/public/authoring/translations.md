@@ -25,11 +25,15 @@ i18n:
 ```
 
 `erp i18n check` requires exactly those files with exactly the English
-key set, and rejects anything outside the module's namespace. It also
-checks metadata labels: every entity title, field label, select choice
-and explicit view-node label in `metadata/` needs an English catalog key
-(and a translation in every complete language). Add the keys when you add
-the field, not after the first missing label report.
+key set, and rejects anything outside the module's namespace. A catalog
+marked `_meta.completeness: partial` may omit keys while it falls back to
+English. It also checks metadata labels: every entity title, field label,
+select choice and explicit view-node label in `metadata/` needs an English
+catalog key (and a translation in every complete language). Navigation is
+covered too: every `section:` a module declares needs
+`<module>.nav.section.<slug>` in English and in each declared language, or
+a shared `nav.section.<slug>` kernel key. Add the keys when you add the
+field or menu, not after the first missing label report.
 
 ## Keys
 

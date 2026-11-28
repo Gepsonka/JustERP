@@ -935,9 +935,9 @@
   "core.UserViewSettings.fields.settings.label": "Beállítások",
   "nav.section.administration": "Adminisztráció",
   "nav.section.core": "Alap",
-  "nav.section.inventory": "Készlet",
-  "nav.section.master_data": "Törzsadatok",
   "error.code.invalid_company_country": "Az országnak kétbetűs ISO-kódnak kell lennie (például HU).",
   "error.code.invalid_company_language": "A nyelv nem támogatott.",
-  "error.code.invalid_company_currency": "A pénznemnek hárombetűs ISO-kódnak kell lennie (például HUF)."
+  "error.code.invalid_company_currency": "A pénznemnek hárombetűs ISO-kódnak kell lennie (például HUF).",
+  "country.pack_badge": "országcsomag",
+  "nav.section.crm": "Ügyfélkezelés"
 }

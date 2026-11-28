@@ -1,5 +1,6 @@
-import { useEffect, useState, type JSX } from "react";
-import { callModuleRoute, type WidgetProps } from "@justerp/engine";
+import type { JSX } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { callModuleRoute, useI18n, type WidgetProps } from "@justerp/engine";
 import { DataWidget } from "@justerp/ui";
 
 interface CountryPack {
@@ -13,34 +14,23 @@ interface CountryList {
 
 /** Party tax-number input with the active country pack's label and hint. */
 export function TaxNumberField(props: WidgetProps): JSX.Element {
-  const [countries, setCountries] = useState<CountryPack[]>([]);
-  useEffect(() => {
-    let cancelled = false;
-    void callModuleRoute("/api/v1/countries")
-      .then((payload) => {
-        if (!cancelled) setCountries((payload as CountryList).countries ?? []);
-      })
-      .catch(() => {
-        if (!cancelled) setCountries([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-  const country =
-    typeof props.formValues?.["tax_country"] === "string"
-      ? String(props.formValues["tax_country"]).toUpperCase()
-      : "";
-  const pack = countries.find((item) => item.available && item.defaults.code === country);
-  return (
-    <div className="flex flex-col gap-1">
-      <DataWidget
-        {...props}
-        def={{ ...props.def, label: pack?.defaults.tax_id_label ?? props.def.label }}
-      />
-      {pack?.defaults.tax_id_hint ? (
-        <p className="text-xs text-muted-foreground">{pack.defaults.tax_id_hint}</p>
-      ) : null}
-    </div>
+  const { language } = useI18n();
+  const query = useQuery({
+    queryKey: ["countries", language],
+    queryFn: async () => (await callModuleRoute("/api/v1/countries")) as CountryList,
+    retry: false,
+    staleTime: 60_000,
+  });
+  const rawCountry = props.formValues?.["party_country"] ?? props.formValues?.["tax_country"] ?? "";
+  const country = typeof rawCountry === "string" ? rawCountry.toUpperCase() : "";
+  const pack = (query.data?.countries ?? []).find(
+    (item) => item.available && item.defaults.code === country,
   );
+  const hint = pack?.defaults.tax_id_hint ?? undefined;
+  const def = {
+    ...props.def,
+    label: pack?.defaults.tax_id_label ?? props.def.label,
+    options: hint === undefined ? props.def.options : { ...props.def.options, help: hint },
+  };
+  return <DataWidget {...props} def={def} />;
 }

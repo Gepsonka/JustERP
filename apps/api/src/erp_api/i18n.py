@@ -14,8 +14,9 @@ from typing import Any
 from uuid import UUID
 
 from erp_core import errors
-from erp_core.i18n import kernel_translate, translate
+from erp_core.i18n import kernel_translate, template_for, translate
 from erp_core.i18n.catalog import is_module_namespace
+from erp_core.i18n.messageformat import MessageFormatError, analyze_message
 from erp_core.i18n.metadata_labels import merge_overrides
 from erp_core.i18n.registry import (
     SUPPORTED_LANGUAGES,
@@ -91,25 +92,28 @@ def error_template_key(code: str) -> str:
     return f"error.code.{code}"
 
 
+def _missing_template_args(template: str | None, args: dict[str, Any]) -> bool:
+    """Whether a catalog template needs an argument the caller did not pass."""
+    if not template:
+        return False
+    try:
+        required, _categories = analyze_message(template)
+    except MessageFormatError:
+        return False
+    return bool(required - set(args))
+
+
 def _format_message(
     template_key: str, *, language: str, args: dict[str, Any], fallback: str
 ) -> str:
     """Translate with a safe fallback: a missing arg never leaks ``{name}``."""
-    try:
-        rendered = translate(template_key, language=language, args=args, default="")
-    except Exception:
-        rendered = ""
-    if rendered and "{" not in rendered:
-        return rendered
-    # The source entry message is already human text; prefer it over a
-    # half-substituted catalog template.
-    if fallback and "{" not in fallback:
+    if _missing_template_args(template_for(template_key, language=language), args):
         return fallback
     try:
-        english = translate(template_key, language="en", args=args, default="")
-    except Exception:
-        english = ""
-    return english if english and "{" not in english else fallback
+        rendered = translate(template_key, language=language, args=args, default="")
+    except MessageFormatError:
+        rendered = ""
+    return rendered or fallback
 
 
 def localize_field_errors(
@@ -167,12 +171,11 @@ def localize_detail(exc: BaseException, *, language: str) -> str:
     template_key = error_template_key(code)
     if not translate(template_key, language="en", default=""):
         return str(exc)
+    if _missing_template_args(template_for(template_key, language=language), params):
+        return str(exc)
     try:
-        rendered = translate(template_key, language=language, args=params, default=str(exc))
-        # A missing argument must never leak ``{date}`` into the problem
-        # detail; the raised English source is always human text.
-        return str(exc) if "{" in rendered else rendered
-    except Exception:
+        return translate(template_key, language=language, args=params, default=str(exc))
+    except MessageFormatError:
         return str(exc)
 
 

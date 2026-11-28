@@ -61,12 +61,6 @@ class FakePack:
     def validate_tax_id(self, value: str) -> bool:
         return bool(value.strip())
 
-    def validate_postal_code(self, value: str) -> bool:
-        return value.strip().isdigit() and len(value.strip()) == 4
-
-    def validate_phone(self, value: str) -> bool:
-        return value.strip().startswith("+")
-
 
 def _registries(*packs: CountryPack, broken: object | None = None) -> EngineRegistries:
     services = ServiceRegistry()

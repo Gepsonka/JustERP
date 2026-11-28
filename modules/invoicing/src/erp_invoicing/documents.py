@@ -26,6 +26,7 @@ from uuid import UUID
 
 import asyncpg
 from erp_core import errors
+from erp_core.countries import country_pack_for_tenant
 from erp_core.tax import (
     TaxBreakdown,
     TaxContext,
@@ -315,7 +316,13 @@ async def recalculate(
             f"Invalid {kind.entity} document: at least one line is required",
             field_errors=[{"field": "lines", "message": "at least one line is required"}],
         )
-    base = await base_currency(connection, tenant_id=tenant_id)
+    default_base = None
+    if services is not None:
+        pack = await country_pack_for_tenant(
+            connection, tenant_id=tenant_id, services=services, features=features
+        )
+        default_base = pack.defaults.currency if pack is not None else None
+    base = await base_currency(connection, tenant_id=tenant_id, default=default_base)
     currency = normalize_currency(header.get("currency_code"))
     info = await currency_info(connection, tenant_id=tenant_id, features=features, code=currency)
     if info is None:

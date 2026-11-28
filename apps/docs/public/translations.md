@@ -76,13 +76,15 @@ English source text.
 | ---------- | ------: | -------------: | ----------------: | ----------------------------------------------- |
 | kernel     |     934 |            934 |               260 | shell/auth/finance menus; admin screens partial |
 | accounting |     194 |            194 |               192 | chart, statements, closing, labels              |
-| invoicing  |     151 |            151 |               147 | invoice labels, conversions, errors             |
+| invoicing  |     152 |            152 |               148 | invoice labels, conversions, errors             |
 | payments   |     142 |            142 |               142 | payments, banks, reconciliation, errors         |
 | tax_hu     |      27 |             27 |                27 | VAT labels and provider errors                  |
 | sales      |     105 |            105 |               104 | quotation, order, delivery labels               |
 | purchasing |      63 |             63 |                63 | supplier, order, receipt labels                 |
 | reporting  |      98 |             98 |                94 | builder, dashboards, runs                       |
 | compliance |      53 |             53 |                52 | exports and anonymization                       |
+| inventory  |      42 |              1 |                 1 | partial: navigation section only                |
+| masterdata |      45 |              1 |                 1 | partial: navigation section only                |
 
 Spanish, French, German, Portuguese (Brazil), Chinese (Simplified) and
 Japanese keep their existing kernel coverage; the finance modules are

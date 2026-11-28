@@ -76,7 +76,11 @@ Every list has a **New** button in its header; the command palette offers
 the same action as **Section / New …** (for example “Sales / New
 Customer”), and an empty list offers its own **New** button. The header
 button is always shown — without the create right, the server refuses the
-save. A blank form opens with the module's defaults already filled in. Change the fields and choose **Save**. A **Saved** toast confirms the
+save. A blank form opens with the module's defaults already filled in.
+The exception is a small set of server-owned invoice fields (currency and
+tax country): they stay blank so the tenant's country pack and Invoice
+Settings choose the effective value, and the request omits them until you
+type one explicitly. Change the fields and choose **Save**. A **Saved** toast confirms the
 write; if something is wrong the form shows the server message next to the
 offending field.
 

@@ -4,6 +4,7 @@ import {
   metaKeys,
   resourceKeys,
   settingsKeys,
+  useI18nOptional,
   useSessionStore,
   type CompiledView,
   type Document,
@@ -11,7 +12,6 @@ import {
   type ListResponse,
 } from "@justerp/engine";
 import { getApi } from "../app/api.js";
-import { useI18nOptional } from "@justerp/engine";
 
 /** Cached metadata plus the ETag that produced it. */
 export interface CachedMeta {

@@ -33,5 +33,6 @@
   "tax_hu.TaxSettings.fields.input_tax_account.label": "Input VAT account",
   "tax_hu.TaxSettings.views.form.sec_accounts.label": "VAT accounts",
   "tax_hu.error.unknown_category": "Unknown tax category.",
-  "tax_hu.error.no_valid_rate": "No tax rate is valid for this category on the posting date."
+  "tax_hu.error.no_valid_rate": "No tax rate is valid for this category on the posting date.",
+  "tax_hu.nav.section.accounting": "Accounting"
 }

@@ -157,5 +157,6 @@
   "invoicing.error.outstanding_exceeds_total": "The invoice outstanding amount cannot exceed its total.",
   "invoicing.error.allocation_exceeds_outstanding": "Allocated more than the invoice outstanding amount.",
   "invoicing.error.invalid_exchange_rate": "The exchange rate must be greater than zero.",
-  "invoicing.error.total_not_positive": "The document total must be greater than zero."
+  "invoicing.error.total_not_positive": "The document total must be greater than zero.",
+  "invoicing.nav.section.accounting": "Accounting"
 }

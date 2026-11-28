@@ -367,8 +367,13 @@ async def build_navigation(
                 (
                     module,
                     entity_entry(
-                        section=title,
-                        label=str(by_key[key]["label"]),
+                        section=_nav_section(language, module, title),
+                        label=_nav_label(
+                            language,
+                            module,
+                            str(by_key[key]["label"]),
+                            entity_key=key,
+                        ),
                         entity_key=key,
                         icon=None,
                     ),

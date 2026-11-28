@@ -33,5 +33,6 @@
   "tax_hu.TaxSettings.fields.input_tax_account.label": "Bejövő áfa számla",
   "tax_hu.TaxSettings.views.form.sec_accounts.label": "Áfa számlák",
   "tax_hu.error.unknown_category": "Ismeretlen adókategória.",
-  "tax_hu.error.no_valid_rate": "Ehhez a kategóriához nincs érvényes adómérték a könyvelési dátumon."
+  "tax_hu.error.no_valid_rate": "Ehhez a kategóriához nincs érvényes adómérték a könyvelési dátumon.",
+  "tax_hu.nav.section.accounting": "Könyvelés"
 }

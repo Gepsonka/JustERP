@@ -64,7 +64,9 @@ def resolve_country_pack(services: ServiceRegistry | None, code: str | None) -> 
         return None
     try:
         service = services.optional(country_pack_service_name(normalized), protocol=CountryPack)
-        return service if isinstance(service, CountryPack) else None
+        if isinstance(service, CountryPack) and isinstance(service.defaults, CountryDefaults):
+            return service
+        return None
     except Exception:
         logger.warning("country pack %s failed its protocol check", normalized, exc_info=True)
         return None
@@ -155,8 +157,6 @@ def validate_country_pack(pack: object) -> CountryPack:
         raise CountryPackError(
             "pack.code and defaults.code must be the same ISO 3166-1 alpha-2 code"
         )
-    if country_pack_service_name(code) != f"{COUNTRY_PACK_SERVICE_PREFIX}{code.lower()}":
-        raise CountryPackError("pack code and service name disagree")
     for name in ("name", "tax_id_label"):
         value = getattr(defaults, name)
         if not isinstance(value, str) or not value.strip():
@@ -170,12 +170,11 @@ def validate_country_pack(pack: object) -> CountryPack:
         raise CountryPackError(f"defaults.locale {defaults.locale!r} is not a CLDR locale") from exc
     if not re.fullmatch(r"[A-Z]{3}", defaults.currency):
         raise CountryPackError("defaults.currency must be an ISO 4217 code")
-    for pattern in (defaults.tax_id_pattern,):
-        if pattern:
-            try:
-                re.compile(pattern)
-            except re.error as exc:
-                raise CountryPackError(f"invalid pattern {pattern!r}: {exc}") from exc
+    if defaults.tax_id_pattern:
+        try:
+            re.compile(defaults.tax_id_pattern)
+        except re.error as exc:
+            raise CountryPackError(f"invalid pattern {defaults.tax_id_pattern!r}: {exc}") from exc
     if defaults.default_tax_provider is not None and not re.fullmatch(
         r"[a-z0-9_]+", defaults.default_tax_provider
     ):

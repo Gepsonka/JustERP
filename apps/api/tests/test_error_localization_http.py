@@ -41,6 +41,19 @@ def _app() -> FastAPI:
                 ],
                 code="accounting.error.closed_period",
             )
+        if name == "accounting_brace":
+            raise errors.ValidationError(
+                "Invalid voucher: closed period",
+                field_errors=[
+                    {
+                        "field": "posting_date",
+                        "code": "accounting.error.closed_period",
+                        "message": "falls in a closed period",
+                    }
+                ],
+                code="accounting.error.closed_period",
+                params={"date": "{weird}"},
+            )
         if name == "invoicing":
             raise errors.ValidationError(
                 "Invalid invoice: unknown currency",
@@ -83,27 +96,29 @@ def _app() -> FastAPI:
                 "Invalid request shape",
                 field_errors=[
                     {
-                        "field": "due_date",
-                        "code": "invoicing.error.due_before_posting",
-                        "message": "precedes posting",
+                        "field": "posting_date",
+                        "code": "accounting.error.closed_period",
+                        "message": "closed",
                     }
                 ],
-                code="invoicing.error.due_before_posting",
+                code="accounting.error.closed_period",
+                params={"date": "2026-01-31"},
             )
         if name == "conflict":
             raise errors.ConflictError(
                 "Conflict",
                 field_errors=[
                     {
-                        "field": "lines",
-                        "code": "accounting.error.unbalanced",
-                        "message": "unbalanced",
+                        "field": "posting_date",
+                        "code": "accounting.error.closed_period",
+                        "message": "closed",
                     }
                 ],
-                code="accounting.error.unbalanced",
+                code="accounting.error.closed_period",
+                params={"date": "2026-01-31"},
             )
         if name == "forged":
-            raise errors.ValidationError("Source text", code="nope.error.forged")
+            raise errors.ValidationError("Source text", code="shell.nav.home")
         raise errors.ValidationError("unused")
 
     return app
@@ -189,6 +204,8 @@ async def test_missing_params_fall_back_to_the_entry_message() -> None:
 
 
 async def test_forged_namespace_keeps_the_source_text() -> None:
+    # shell.nav.home exists in the kernel catalog; treating it as an error
+    # key would localize "Home" instead of keeping the raised source text.
     body = await _request("forged", "hu")
     assert body["detail"] == "Source text"
     assert body["type"] == "validation_error"
@@ -197,8 +214,12 @@ async def test_forged_namespace_keeps_the_source_text() -> None:
 @pytest.mark.parametrize("name", ["unprocessable", "conflict"])
 async def test_unprocessable_and_conflict_handlers_localize_params(name: str) -> None:
     body = await _request(name, "hu")
-    assert "{" not in body["errors"][0]["message"]
-    assert body["errors"][0]["message"] in (
-        "Az esedékesség dátuma nem lehet korábbi a könyvelési dátumnál.",
-        "A tartozik és követel összegének meg kell egyeznie.",
+    assert body["errors"][0]["message"] == (
+        "A könyvelési dátum (2026-01-31) lezárt időszakra esik."
     )
+
+
+async def test_param_values_containing_braces_are_not_mistaken_for_missing_args() -> None:
+    body = await _request("accounting_brace", "hu")
+    assert "{weird}" in body["detail"]
+    assert "{weird}" in body["errors"][0]["message"]

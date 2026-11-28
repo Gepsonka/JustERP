@@ -10,6 +10,8 @@ the tenant/user defaults (time zone); nothing here assumes one tenant.
 
 from __future__ import annotations
 
+import importlib.resources
+import json
 import re
 from datetime import date, datetime, time
 from decimal import Decimal
@@ -124,13 +126,26 @@ def format_date(value: Any, *, locale: str, style: str = "medium") -> str:
 
 def format_time(value: Any, *, locale: str, style: str = "short") -> str:
     """Format a time of day (``Intl`` ``timeStyle``)."""
-    moment = _coerce_datetime(value)
-    if isinstance(moment, datetime):
-        moment = _in_zone(moment, None)
-    elif isinstance(moment, time):
-        moment = datetime.combine(date.today(), moment)
+    moment: datetime
+    if isinstance(value, time) and not isinstance(value, datetime):
+        moment = datetime.combine(date.today(), value)
+    elif isinstance(value, str) and ":" in value and "T" not in value and "-" not in value:
+        try:
+            moment = datetime.combine(date.today(), time.fromisoformat(value.strip()))
+        except ValueError:
+            coerced = _coerce_datetime(value)
+            moment = (
+                _in_zone(coerced, None)
+                if isinstance(coerced, datetime)
+                else datetime.combine(coerced, time.min)
+            )
     else:
-        moment = datetime.combine(moment, time.min)
+        coerced = _coerce_datetime(value)
+        moment = (
+            _in_zone(coerced, None)
+            if isinstance(coerced, datetime)
+            else datetime.combine(coerced, time.min)
+        )
     return _babel_time(moment, format=style, locale=supported_locale(locale))
 
 
@@ -180,9 +195,29 @@ def format_integer(value: Any, *, locale: str) -> str:
     return _babel_decimal(int(number), format="#,##0", locale=supported_locale(locale))
 
 
-#: Single kernel source for CLDR display scales where they differ from ISO
-#: storage minor units. Web formatting reads the same CLDR data from Intl.
-CURRENCY_DISPLAY_PLACES: Final[dict[str, int]] = {"HUF": 0}
+#: Shared currency-override table (display/storage places), read by Babel
+#: here and by the TypeScript formatters. ISO precision covers all others.
+def _currency_overrides() -> dict[str, dict[str, int]]:
+    text = (
+        importlib.resources.files("erp_core.i18n")
+        .joinpath("currency_places.json")
+        .read_text(encoding="utf-8")
+    )
+    parsed = json.loads(text)
+    return {
+        str(code): {str(key): int(value) for key, value in entry.items()}
+        for code, entry in parsed.items()
+        if isinstance(entry, dict)
+    }
+
+
+CURRENCY_OVERRIDES: Final[dict[str, dict[str, int]]] = _currency_overrides()
+CURRENCY_DISPLAY_PLACES: Final[dict[str, int]] = {
+    code: entry["display"] for code, entry in CURRENCY_OVERRIDES.items() if "display" in entry
+}
+CURRENCY_STORAGE_PLACES: Final[dict[str, int]] = {
+    code: entry["storage"] for code, entry in CURRENCY_OVERRIDES.items() if "storage" in entry
+}
 
 
 def _currency_pattern(locale: str, places: int) -> str:
@@ -203,7 +238,7 @@ def format_currency(value: Any, currency: str, *, locale: str, display: str = "s
     """
     code = currency.upper()
     number = _number(value, name="value")
-    stored_places = get_currency_precision(code)
+    stored_places = CURRENCY_STORAGE_PLACES.get(code, get_currency_precision(code))
     display_places = CURRENCY_DISPLAY_PLACES.get(code, stored_places)
     integral = Decimal(str(number)) == Decimal(str(number)).to_integral_value()
     # Never hide stored fillér: a whole amount may drop trailing zeros, a

@@ -96,6 +96,7 @@ async def tenant() -> AsyncIterator[dict[str, Any]]:
             await admin.execute("DELETE FROM printing.print_job WHERE tenant_id = $1", tenant_id)
             await admin.execute("DELETE FROM printing.print_format WHERE tenant_id = $1", tenant_id)
             await admin.execute("DELETE FROM crm.customer WHERE tenant_id = $1", tenant_id)
+            await admin.execute("DELETE FROM core.company WHERE tenant_id = $1", tenant_id)
             await admin.execute("DELETE FROM core.naming_counter WHERE tenant_id = $1", tenant_id)
             await admin.execute("DELETE FROM events.outbox WHERE tenant_id = $1", tenant_id)
             await admin.execute(
@@ -310,3 +311,55 @@ async def test_event_without_job_id_is_rejected(
         )
         with pytest.raises(RuntimeError, match="no job_id"):
             await render_pdf(bad, ctx)
+
+
+async def test_worker_single_pdf_uses_the_company_language(
+    tenant: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PRINTING_PDF_BACKEND", "test-double")
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        await admin.execute(
+            "INSERT INTO core.company (id, tenant_id, name, company_name, country, language)"
+            " VALUES ($1, $2, 'COMP-PRT-JOB', 'Acme Kft', 'HU', 'hu')",
+            uuid.uuid4(),
+            tenant["tenant_id"],
+        )
+    finally:
+        await admin.close()
+    app = _app_for(tenant)
+    created = await _request(
+        app, "POST", "/api/v1/resource/crm.Customer", json={"customer_name": "Hungarian PDF"}
+    )
+    assert created.status_code == 201, created.text
+    made = await _request(
+        app,
+        "POST",
+        FORMATS,
+        json={
+            "entity": CUSTOMER,
+            "title": "Localized",
+            "template": (
+                '{{ "2026-01-04"|format_date }}|'
+                '{{ 301.5|format_currency("HUF") }}|{{ "14:07:00"|format_time }}'
+            ),
+        },
+    )
+    assert made.status_code == 201, made.text
+    rendered = await _render_request(app, made.json()["id"], created.json()["id"])
+    outcome = await _run_handler(tenant["tenant_id"], rendered["job_id"])
+    assert outcome["pdf_size"] > 0
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        key = await admin.fetchval(
+            "SELECT pdf_key FROM printing.print_job WHERE id = $1", UUID(rendered["job_id"])
+        )
+    finally:
+        await admin.close()
+    from erp_core.storage import get_s3_client, s3_settings_from_env
+
+    settings = s3_settings_from_env()
+    stored = get_s3_client(settings).get_object(Bucket=settings.bucket, Key=key)["Body"].read()
+    assert b"2026. jan. 4." in stored
+    assert b"301,50" in stored
+    assert b"14:07" in stored

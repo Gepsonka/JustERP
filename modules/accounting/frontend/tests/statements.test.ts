@@ -37,6 +37,11 @@ describe("statement column labels", () => {
     expect(statementColumnLabel(column, "hu", t)).toBe("Állapot ekkor 2026. dec. 31.");
     expect(statementColumnLabel(column, "en", t)).toBe("Állapot ekkor Dec 31, 2026");
   });
+  it("prefers the backend label_args over the raw period dates", () => {
+    expect(statementColumnLabel({ ...column, label_args: { date: "2026-11-30" } }, "hu", t)).toBe(
+      "Állapot ekkor 2026. nov. 30.",
+    );
+  });
   it("formats ranges and single dates in the locale", () => {
     expect(
       statementColumnLabel(

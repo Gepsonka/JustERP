@@ -5,12 +5,12 @@ import {
   groupNavigation,
   isSettingsEntry,
   navigationKeys,
+  useI18nOptional,
   useSessionStore,
   type FrontendNavigationEntry,
   type NavigationSection,
 } from "@justerp/engine";
 import { getApi } from "../app/api.js";
-import { useI18nOptional } from "@justerp/engine";
 import { TEMP_ENTITY_LIST } from "./entities.js";
 
 /** Where the sidebar entries came from (shown in the empty state). */

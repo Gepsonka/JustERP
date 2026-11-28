@@ -132,16 +132,18 @@ export function statementColumnLabel(
   language: string,
   t: (key: string, args?: Record<string, unknown>) => string,
 ): string {
+  const args = column.label_args ?? {};
   if (column.label_code === "as_of") {
-    return `${t("accounting.statements.as_of")} ${formatDate(column.end_date, language)}`;
+    const date = args["date"] ?? column.end_date;
+    return `${t("accounting.statements.as_of")} ${formatDate(date, language)}`;
   }
   if (column.label_code === "date") {
-    return formatDate(column.end_date, language);
+    return formatDate(args["date"] ?? column.end_date, language);
   }
   if (column.label_code === "range" && column.start_date !== null) {
     return t("accounting.statements.period_range", {
-      from: formatDate(column.start_date, language),
-      to: formatDate(column.end_date, language),
+      from: formatDate(args["from"] ?? column.start_date, language),
+      to: formatDate(args["to"] ?? column.end_date, language),
     });
   }
   return column.label;

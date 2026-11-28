@@ -196,16 +196,23 @@ function applyPrefill(
 }
 
 /**
- * Blank values for a new document. Metadata defaults are deliberately NOT
- * copied into the form state: the server applies them (plus tenant/country
- * defaults) when the request omits the field. This keeps a metadata default
- * such as USD from hiding a HU company's HUF default (issue #64).
+ * Fields whose effective default is owned by the server (country pack /
+ * tenant settings). They stay unfilled and are omitted from the POST body
+ * until the user types an explicit value; every other field keeps its
+ * metadata default so required selects/checks still render correctly.
  */
+const SERVER_DEFAULTED_FIELDS: Readonly<Record<string, ReadonlySet<string>>> = {
+  "invoicing.SalesInvoice": new Set(["currency_code", "tax_country"]),
+  "invoicing.PurchaseInvoice": new Set(["currency_code", "tax_country"]),
+};
+
+/** Blank values for a new document, keeping metadata defaults except server-owned ones. */
 function blankValues(meta: EntityMeta): Record<string, unknown> {
+  const serverOwned = SERVER_DEFAULTED_FIELDS[meta.key] ?? new Set<string>();
   const values: Record<string, unknown> = {};
   for (const field of meta.fields) {
     if (!isEditable(field)) continue;
-    values[field.name] = null;
+    values[field.name] = serverOwned.has(field.name) ? null : (field.default ?? null);
   }
   return values;
 }
@@ -1178,6 +1185,7 @@ function FieldControlInner({
 }: FieldControlProps): JSX.Element | null {
   const { control, watch, setValue } = useFormContext<Record<string, unknown>>();
   const { lockedFields, lockReason } = useContext(WorkflowLockContext);
+  const { language } = useI18n();
   const locked = lockedFields.has(def.name);
   const Widget = useWidget(entity, def.name, def.type);
   const targetMetaCache = useRef(new Map<string, EntityMeta>());
@@ -1226,6 +1234,7 @@ function FieldControlInner({
                 disabled={saving}
                 error={fieldState.error?.message}
                 formValues={values}
+                locale={language}
                 {...linkExtras(def, targetMetaCache.current, linkLabelCache.current)}
               />
               {lockNote}
@@ -1252,6 +1261,7 @@ function FieldControlInner({
               disabled={saving}
               error={fieldState.error?.message}
               formValues={values}
+              locale={language}
               {...linkExtras(def, targetMetaCache.current, linkLabelCache.current)}
               {...attachmentExtras(def, entity, documentId)}
             />

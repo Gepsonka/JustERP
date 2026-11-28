@@ -9,6 +9,7 @@
  * on digit strings, so `"12345678901234567890.12"` round-trips exactly.
  */
 
+import currencyOverrides from "../../erp-core/src/erp_core/i18n/currency_places.json";
 import { decimalFromNumber, decimalToString, parseDecimal } from "./expressions/decimal.js";
 
 /** True when `text` parses as an exact decimal (no grouping, `.` decimal). */
@@ -200,7 +201,9 @@ export function currencyFractionDigits(currency: string, locale?: string): numbe
  * (2); every other currency uses Intl's own scale.
  */
 export function currencyStorageFractionDigits(currency: string, locale?: string): number {
-  return currency.toUpperCase() === "HUF" ? 2 : currencyFractionDigits(currency, locale);
+  const code = currency.toUpperCase();
+  const override = (currencyOverrides as Record<string, { storage?: number }>)[code]?.storage;
+  return override ?? currencyFractionDigits(code, locale);
 }
 
 /** Digits a money value should show: display for whole amounts, storage for fractions. */

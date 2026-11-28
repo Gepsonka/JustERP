@@ -47,7 +47,10 @@ async def test_provider_settings_are_validated_normalized_and_listed(
 
     fallback = await _patch_settings(app, TAX_SETTINGS, provider="")
     assert fallback.status_code == 200, fallback.text
+    # The API always shows the effective provider (no HU company here, so
+    # the simple fallback) while the row keeps "no explicit choice".
     assert fallback.json()["provider"] == "simple"
+    assert (await _settings(app, TAX_SETTINGS))["provider"] == "simple"
 
     providers = await api_request(app, "GET", "/api/v1/tax/providers")
     assert providers.status_code == 200, providers.text

@@ -548,3 +548,60 @@ def test_every_finance_error_code_has_english_and_hungarian_keys() -> None:
             catalog = json.loads((directory / f"{language}.json").read_text(encoding="utf-8"))
             missing = sorted(code for code in codes if code not in catalog)
             assert missing == [], f"{module} {language} misses codes {missing}"
+
+
+def test_every_module_navigation_section_has_shared_english_and_hungarian_keys() -> None:
+    import json
+    import re
+    from pathlib import Path
+
+    import yaml
+
+    root = Path(__file__).resolve().parents[3]
+    kernel: dict[str, dict[str, str]] = {}
+    for language in ("en", "hu"):
+        raw = json.loads(
+            (root / f"packages/erp-core/src/erp_core/i18n/catalogs/{language}.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        kernel[language] = {str(key): str(value) for key, value in raw.items()}
+
+    def slug(section: str) -> str:
+        return re.sub(r"[^a-z0-9]+", "_", section.strip().lower()).strip("_")
+
+    def catalog(module: str, language: str) -> dict[str, str]:
+        path = root / f"modules/{module}/src/erp_{module}/i18n/{language}.json"
+        if path.is_file():
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            return {str(key): str(value) for key, value in raw.items()}
+        return kernel[language]
+
+    seen: dict[str, str] = {}
+    allow_same = {"CRM"}
+    for manifest_path in sorted((root / "modules").glob("*/module.yaml")):
+        module = manifest_path.parent.name
+        manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+        sections = {
+            str(entry["section"])
+            for entry in manifest.get("navigation") or []
+            if entry.get("section")
+        }
+        for section in sections:
+            key = f"{module}.nav.section.{slug(section)}"
+            en_catalog = catalog(module, "en")
+            hu_catalog = catalog(module, "hu")
+            if key not in en_catalog:
+                key = f"nav.section.{slug(section)}"
+                en_catalog, hu_catalog = kernel["en"], kernel["hu"]
+            assert key in en_catalog, f"{module}: missing English key for section {section!r}"
+            assert key in hu_catalog, f"{module}: missing Hungarian key for section {section!r}"
+            if section not in allow_same:
+                assert hu_catalog[key] != en_catalog[key], (
+                    f"{module}: section {section!r} is still English in hu"
+                )
+            previous = seen.setdefault(slug(section), hu_catalog[key])
+            assert previous == hu_catalog[key], (
+                f"section slug {slug(section)!r} has two Hungarian labels:"
+                f" {previous!r} and {hu_catalog[key]!r}"
+            )

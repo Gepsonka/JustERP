@@ -42,6 +42,10 @@ describe("parseDecimalInput", () => {
 
   it("maps the de decimal separator and grouping", () => {
     expect(parseDecimalInput("1.234,50", "de-DE")).toBe("1234.50");
+    expect(parseDecimalInput("1 234,50", "hu")).toBe("1234.50");
+    expect(parseDecimalInput("1\u00a0234,50", "hu")).toBe("1234.50");
+    // Dot grouping with a comma decimal is ambiguous in hu: refuse it.
+    expect(parseDecimalInput("1.234,56", "hu")).toBeNull();
   });
 
   it("clears on empty and rejects malformed input", () => {
@@ -109,6 +113,7 @@ describe("formatCurrencyDecimal", () => {
     expect(formatCurrencyDecimal("100.50", "HUF", "hu")).toBe("100,50\u00a0Ft");
     expect(formatCurrencyDecimal("0.40", "HUF", "hu")).toBe("0,40\u00a0Ft");
     expect(formatCurrencyDecimal("302", "HUF", "hu")).toBe("302\u00a0Ft");
+    expect(formatCurrencyDecimal("302.00", "HUF", "hu")).toBe("302\u00a0Ft");
     expect(formatCurrencyDecimal("-301.50", "huf", "hu")).toBe("-301,50\u00a0Ft");
     expect(formatCurrencyDecimal("301.50", "HUF", "en")).toBe("HUF\u00a0301.50");
     expect(formatCurrencyDecimal("301.50", "HUF", "ja")).toBe("HUF\u00a0301.50");

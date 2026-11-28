@@ -287,3 +287,25 @@ def test_complete_catalog_with_many_english_values_warns(tmp_path: Path) -> None
     hu_path.write_text(json.dumps(document), encoding="utf-8")
     warnings = catalog_fallback_warnings(tmp_path)
     assert any("identical to English" in warning for warning in warnings)
+
+
+def test_navigation_sections_require_catalog_keys(tmp_path: Path) -> None:
+    i18n_dir = _scratch_complete_module(tmp_path)
+    manifest = tmp_path / "modules" / DUMMY / "module.yaml"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8")
+        + "navigation:\n  - label: Things\n    entity: dummy.Thing\n    section: Warehouse\n",
+        encoding="utf-8",
+    )
+    problems = check_catalogs(tmp_path)
+    assert any(
+        "navigation section 'Warehouse' needs 'dummy.nav.section.warehouse'" in item
+        for item in problems
+    ), problems
+
+    for language, value in (("en", "Warehouse"), ("hu", "Raktár")):
+        path = i18n_dir / f"{language}.json"
+        document = json.loads(path.read_text(encoding="utf-8"))
+        document["dummy.nav.section.warehouse"] = value
+        path.write_text(json.dumps(document), encoding="utf-8")
+    assert check_catalogs(tmp_path) == []

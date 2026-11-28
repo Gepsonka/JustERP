@@ -935,9 +935,9 @@
   "core.UserViewSettings.fields.settings.label": "⟦Śêt̃t̄i̅n̆ġs̈~~⟧",
   "nav.section.administration": "⟦Ád̂m̃īn̅ĭṡẗr̉åt̋ǐȍn̽~~~~⟧",
   "nav.section.core": "⟦Ćôr̃ē~~⟧",
-  "nav.section.inventory": "⟦Ín̂ṽēn̅t̆ȯr̈ỷ~~~⟧",
-  "nav.section.master_data": "⟦Ḿâs̃t̄e̅r̆ ḋät̉å~~~⟧",
   "error.code.invalid_company_country": "⟦T́ĥẽ c̄o̅ŭṅẗr̉ẙ m̋ǔs̏t̽ b́ê ã t̄w̅ŏ-l̇ët̉t̊e̋ř ȈS̽Ó ĉõd̄e̅ (f̆ȯr̈ ẻx̊a̋m̌p̏l̽é ĤŨ).~~~~~~~~~~~~~~~~~~~⟧",
   "error.code.invalid_company_language": "⟦T́ĥẽ l̄a̅n̆ġüảg̊e̋ ǐs̏ n̽ót̂ s̃ūp̅p̆ȯr̈t̉e̊d̋.~~~~~~~~~~⟧",
-  "error.code.invalid_company_currency": "⟦T́ĥẽ c̄u̅r̆ṙën̉c̊y̋ m̌ȕs̽t́ b̂ẽ ā t̅h̆ṙëẻ-l̊e̋ťt̏e̽ŕ ÎS̃Ō c̅ŏḋë (f̉o̊r̋ ěx̏a̽ḿp̂l̃ē H̅ŬḞ).~~~~~~~~~~~~~~~~~~~~~⟧"
+  "error.code.invalid_company_currency": "⟦T́ĥẽ c̄u̅r̆ṙën̉c̊y̋ m̌ȕs̽t́ b̂ẽ ā t̅h̆ṙëẻ-l̊e̋ťt̏e̽ŕ ÎS̃Ō c̅ŏḋë (f̉o̊r̋ ěx̏a̽ḿp̂l̃ē H̅ŬḞ).~~~~~~~~~~~~~~~~~~~~~⟧",
+  "country.pack_badge": "⟦ćôũn̄t̅r̆ẏ p̈ảc̊k̋~~~~⟧",
+  "nav.section.crm": "⟦ĆR̂M̃~~⟧"
 }

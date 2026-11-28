@@ -935,9 +935,9 @@
   "core.UserViewSettings.fields.settings.label": "Settings",
   "nav.section.administration": "Administration",
   "nav.section.core": "Core",
-  "nav.section.inventory": "Inventory",
-  "nav.section.master_data": "Master data",
   "error.code.invalid_company_country": "The country must be a two-letter ISO code (for example HU).",
   "error.code.invalid_company_language": "The language is not supported.",
-  "error.code.invalid_company_currency": "The currency must be a three-letter ISO code (for example HUF)."
+  "error.code.invalid_company_currency": "The currency must be a three-letter ISO code (for example HUF).",
+  "country.pack_badge": "country pack",
+  "nav.section.crm": "CRM"
 }

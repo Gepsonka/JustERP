@@ -54,20 +54,23 @@ def valid_currency_code(value: object) -> str | None:
 RATE_PLACES: Final = 6
 
 
-async def base_currency(connection: asyncpg.Connection, *, tenant_id: UUID) -> str:
-    """The tenant's ledger base currency from Invoice Settings (default USD).
+async def base_currency(
+    connection: asyncpg.Connection, *, tenant_id: UUID, default: str | None = None
+) -> str:
+    """The tenant's ledger base currency from Invoice Settings.
 
-    The settings row is optional (the singleton is created on first
-    read), so a tenant that never saved settings reads the default. The
-    base currency names the currency the ledger's two-decimal legs are
-    kept in; it never changes the ledger's fixed base scale.
+    When no settings row exists, ``default`` (the country pack's currency)
+    wins over the USD fallback, so a HU company without saved settings
+    does not create a HUF invoice against a phantom USD ledger. The base
+    currency names the currency the ledger's two-decimal legs are kept in;
+    it never changes the ledger's fixed base scale.
     """
     code = await connection.fetchval(
         "SELECT base_currency FROM invoicing.invoice_settings"
         " WHERE tenant_id = $1 AND deleted_at IS NULL",
         tenant_id,
     )
-    return valid_currency_code(code) or DEFAULT_BASE_CURRENCY
+    return valid_currency_code(code) or valid_currency_code(default) or DEFAULT_BASE_CURRENCY
 
 
 async def currency_info(

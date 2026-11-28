@@ -12,7 +12,7 @@ service registry under ``country.pack.<code>``.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
 __all__ = ["CountryDefaults", "CountryPack"]
@@ -37,7 +37,6 @@ class CountryDefaults:
     tax_id_pattern: str = ""
     tax_id_hint: str = ""
     default_tax_provider: str | None = None
-    metadata: dict[str, str] = field(default_factory=dict)
 
 
 @runtime_checkable

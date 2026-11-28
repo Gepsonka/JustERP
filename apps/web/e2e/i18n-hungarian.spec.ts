@@ -333,7 +333,7 @@ async function installBackend(page: Page, seen: Seen): Promise<void> {
             {
               section: "Könyvelés",
               label: "Értékesítési számlák",
-              path: "/app/invoicing.SalesInvoice",
+              path: "/app/invoicing.SalesInvoice/new?posting_date=2026-06-01",
             },
             {
               section: "Könyvelés",
@@ -350,12 +350,13 @@ async function installBackend(page: Page, seen: Seen): Promise<void> {
               label: "Adóbeállítások",
               path: "/app/settings/core.TaxSettings",
             },
+            { section: "Core", label: "Profil", path: "/app/profile" },
           ]
         : [
             {
               section: "Accounting",
               label: "Sales Invoices",
-              path: "/app/invoicing.SalesInvoice",
+              path: "/app/invoicing.SalesInvoice/new?posting_date=2026-06-01",
             },
             {
               section: "Accounting",
@@ -372,6 +373,7 @@ async function installBackend(page: Page, seen: Seen): Promise<void> {
               label: "Tax Settings",
               path: "/app/settings/core.TaxSettings",
             },
+            { section: "Core", label: "Profile", path: "/app/profile" },
           ],
       enabled_modules: ["accounting", "invoicing", "payments"],
     });
@@ -392,6 +394,27 @@ async function installBackend(page: Page, seen: Seen): Promise<void> {
     const header = (await route.request().allHeaders())["accept-language"] ?? "";
     return json(route, 200, header.includes("hu") ? TAX_META : englishMeta(TAX_META));
   });
+  await page.route("**/api/v1/countries", async (route) =>
+    json(route, 200, {
+      countries: [
+        {
+          available: true,
+          defaults: {
+            code: "HU",
+            name: "Hungary",
+            language: "hu",
+            locale: "hu-HU",
+            currency: "HUF",
+            tax_id_label: "Adószám",
+            tax_id_hint: "10773381-2-44 / HU10773381",
+            default_tax_provider: "hu",
+          },
+        },
+      ],
+      selected: "HU",
+      selected_pack: null,
+    }),
+  );
   await page.route("**/api/v1/tax/providers", async (route) =>
     json(route, 200, {
       providers: [
@@ -546,7 +569,7 @@ test.describe("Hungarian finance application", () => {
     // EUR keeps two places, JPY (line rate) has none.
     await page.getByLabel("Előleg").fill("1234.5");
     await page.getByLabel("Előleg").blur();
-    await expect(page.getByLabel("Előleg")).toHaveValue("¥1,235");
+    await expect(page.getByLabel("Előleg")).toHaveValue("1\u00a0235\u00a0¥");
     await page.getByLabel("Ügyfél").fill("Acme Kft");
     await page.getByRole("button", { name: "Save" }).click();
     await expect.poll(() => seen.createdBody).not.toBeNull();
@@ -573,6 +596,84 @@ test.describe("Hungarian finance application", () => {
     await expect(page.getByRole("textbox", { name: "Adószolgáltató" })).toHaveValue("hu");
   });
 
+  test("a new Payment Entry shows and posts the Receive default", async ({ page }) => {
+    const seen: Seen = {
+      language: "hu",
+      languageHeader: null,
+      metadataLanguage: null,
+      createdBody: null,
+    };
+    await installBackend(page, seen);
+    await page.route("**/api/v1/meta/payments.PaymentEntry/views/form", async (route) =>
+      json(route, 200, {
+        key: "payments.PaymentEntry.form",
+        view_type: "form",
+        layout: [
+          {
+            section: { id: "sec_main", label: "Fő adatok" },
+            children: [{ field: { id: "f_type", field: "payment_type" } }],
+          },
+        ],
+      }),
+    );
+    await page.route("**/api/v1/meta/payments.PaymentEntry", async (route) =>
+      json(route, 200, {
+        key: "payments.PaymentEntry",
+        module: "payments",
+        table: "payments.payment_entry",
+        label: "Fizetési bejegyzés",
+        title_field: "name",
+        metadata_version: 1,
+        fields: [
+          {
+            name: "payment_type",
+            type: "select",
+            label: "Fizetés típusa",
+            required: true,
+            default: "Receive",
+            options: { choices: ["Receive", "Pay"] },
+          },
+        ],
+        views: {},
+      }),
+    );
+    await page.route(
+      (url) => url.pathname === "/api/v1/resource/payments.PaymentEntry",
+      async (route) => {
+        if (route.request().method() !== "POST") {
+          return json(route, 200, { items: [], next_cursor: null });
+        }
+        const body = route.request().postDataJSON() as Record<string, unknown>;
+        seen.createdBody = body;
+        return json(route, 201, {
+          id: "pay-1",
+          name: "PAY-2026-00001",
+          version: 1,
+          docstatus: 0,
+          status: "Draft",
+          ...body,
+        });
+      },
+    );
+    await page.route(
+      (url) => url.pathname === "/api/v1/resource/payments.PaymentEntry/pay-1",
+      async (route) =>
+        json(route, 200, {
+          id: "pay-1",
+          name: "PAY-2026-00001",
+          version: 1,
+          docstatus: 0,
+          status: "Draft",
+          payment_type: "Receive",
+        }),
+    );
+    await gotoApp(page, "/app/payments.PaymentEntry/new");
+    await expect(page.getByRole("heading", { name: "Fizetési bejegyzés" })).toBeVisible();
+    await page.getByRole("button", { name: "Save" }).click();
+    await expect.poll(() => seen.createdBody).not.toBeNull();
+    expect(seen.createdBody?.["payment_type"]).toBe("Receive");
+  });
+
   test("a live language switch refetches metadata and navigation without reload", async ({
     page,
   }) => {
@@ -584,12 +685,26 @@ test.describe("Hungarian finance application", () => {
     };
     await installBackend(page, seen);
     await gotoApp(page, "/login?next=%2Fapp%2Fprofile");
-    await expect(page.getByRole("link", { name: "Sales Invoices" }).first()).toBeVisible();
+    // The profile route expands the Core section; the Accounting section
+    // link opens the new-invoice form client-side.
+    await page.getByRole("link", { name: "Accounting" }).first().click();
+    await expect(page.getByRole("heading", { name: "Sales Invoice" })).toBeVisible();
+    await expect(page.getByLabel("Customer")).toBeVisible();
+    await page.getByRole("link", { name: "Profile" }).first().click();
     await page.locator("#profile-language").selectOption("hu");
     await expect.poll(() => seen.language).toBe("hu");
-    await expect(page.getByRole("link", { name: "Értékesítési számlák" }).first()).toBeVisible();
+    await expect(page.getByRole("link", { name: "Könyvelés" }).first()).toBeVisible();
+    await page.getByRole("link", { name: "Könyvelés" }).first().click();
+    await expect(page.getByRole("heading", { name: "Értékesítési számla" })).toBeVisible();
+    await expect(page.getByLabel("Ügyfél")).toBeVisible();
+    // Switch back through the in-app profile route, then return using the
+    // sidebar: both metadata and navigation refetch without a full reload.
+    await page.getByRole("link", { name: "Profil" }).first().click();
     await page.locator("#profile-language").selectOption("en");
     await expect.poll(() => seen.language).toBe("en");
-    await expect(page.getByRole("link", { name: "Sales Invoices" }).first()).toBeVisible();
+    await expect(page.getByRole("link", { name: "Accounting" }).first()).toBeVisible();
+    await page.getByRole("link", { name: "Accounting" }).first().click();
+    await expect(page.getByRole("heading", { name: "Sales Invoice" })).toBeVisible();
+    await expect(page.getByLabel("Customer")).toBeVisible();
   });
 });

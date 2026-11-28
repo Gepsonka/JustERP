@@ -26,7 +26,7 @@ import itertools
 import re
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Annotated, Any, Protocol, cast
+from typing import Annotated, Protocol, cast
 from uuid import UUID
 
 import asyncpg
@@ -705,7 +705,7 @@ def _periods_response(
 ) -> list[StatementPeriodResponse]:
     """Serialize statement periods (dates as ISO strings, data not UI copy)."""
 
-    def response(period: Any) -> StatementPeriodResponse:
+    def response(period: gl_statements.StatementPeriod) -> StatementPeriodResponse:
         if period.start_date is None:
             code, args = "as_of", {"date": period.end_date.isoformat()}
         elif period.start_date == period.end_date:
