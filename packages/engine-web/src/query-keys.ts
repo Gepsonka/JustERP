@@ -12,15 +12,18 @@ export const resourceKeys = {
 /** Shell navigation cache key (`GET /api/v1/meta/navigation`). */
 export const navigationKeys = {
   all: ["navigation"] as const,
+  /** One cache per render language: labels come from the server. */
+  forLanguage: (language: string) => [...navigationKeys.all, "language", language] as const,
 };
 
 /** Compiled metadata cache keys (`GET /api/v1/meta/{entity}`). */
 export const metaKeys = {
   all: ["meta"] as const,
   entity: (entity: string) => [...metaKeys.all, entity] as const,
-  detail: (entity: string) => [...metaKeys.entity(entity), "detail"] as const,
-  view: (entity: string, viewType: string) =>
-    [...metaKeys.entity(entity), "view", viewType] as const,
+  detail: (entity: string, language: string) =>
+    [...metaKeys.entity(entity), "detail", "language", language] as const,
+  view: (entity: string, viewType: string, language: string) =>
+    [...metaKeys.entity(entity), "view", viewType, "language", language] as const,
 };
 
 /** Singleton settings document cache keys (`GET /api/v1/settings/{entity}`, #180). */

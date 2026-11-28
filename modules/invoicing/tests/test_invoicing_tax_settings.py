@@ -44,10 +44,17 @@ async def test_provider_settings_are_validated_normalized_and_listed(
     normalized = await _patch_settings(app, TAX_SETTINGS, provider=" HU ")
     assert normalized.status_code == 200, normalized.text
     assert normalized.json()["provider"] == "hu"
+    assert normalized.json()["effective_provider"] == "hu"
 
     fallback = await _patch_settings(app, TAX_SETTINGS, provider="")
     assert fallback.status_code == 200, fallback.text
-    assert fallback.json()["provider"] == "simple"
+    # The stored fact is "no explicit choice"; the effective provider is
+    # a separate response field, never written back as the provider.
+    assert fallback.json()["provider"] == ""
+    assert fallback.json()["effective_provider"] == "simple"
+    reread = await _settings(app, TAX_SETTINGS)
+    assert reread["provider"] == ""
+    assert reread["effective_provider"] == "simple"
 
     providers = await api_request(app, "GET", "/api/v1/tax/providers")
     assert providers.status_code == 200, providers.text
@@ -57,6 +64,48 @@ async def test_provider_settings_are_validated_normalized_and_listed(
     assert listed["simple"]["available"] is True
     assert listed["hu"]["available"] is True
     assert "Hungary" in listed["hu"]["label"]
+
+
+async def test_saving_another_field_does_not_write_the_suggestion(
+    hu_tenant: dict[str, Any],
+) -> None:
+    tenant = hu_tenant
+    app = app_for(tenant["users"]["admin"], ("Tenant Admin",))
+    created = await api_request(
+        app,
+        "POST",
+        f"/api/v1/meta/{TAX_SETTINGS}/custom-fields",
+        json={"name": "note", "type": "data", "label": "Note"},
+    )
+    assert created.status_code == 201, created.text
+    try:
+        settings = await _settings(app, TAX_SETTINGS)
+        assert settings["provider"] == ""
+        effective = settings["effective_provider"]
+        assert effective in {"hu", "simple"}
+        patched = await api_request(
+            app,
+            "PATCH",
+            f"/api/v1/settings/{TAX_SETTINGS}",
+            json={"version": settings["version"], "note": "keep the suggestion"},
+        )
+        assert patched.status_code == 200, patched.text
+        assert patched.json()["provider"] == ""
+        assert patched.json()["effective_provider"] == effective
+        admin = await connect_admin()
+        try:
+            stored = await admin.fetchval(
+                "SELECT provider FROM core.tax_settings WHERE tenant_id = $1",
+                tenant["tenant_id"],
+            )
+            assert stored == ""
+        finally:
+            await admin.close()
+    finally:
+        deleted = await api_request(
+            app, "DELETE", f"/api/v1/meta/{TAX_SETTINGS}/custom-fields/note"
+        )
+        assert deleted.status_code in (200, 204), deleted.text
 
 
 async def test_tax_settings_and_rates_are_permission_scoped(

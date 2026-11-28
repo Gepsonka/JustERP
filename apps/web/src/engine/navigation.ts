@@ -5,6 +5,7 @@ import {
   groupNavigation,
   isSettingsEntry,
   navigationKeys,
+  useI18nOptional,
   useSessionStore,
   type FrontendNavigationEntry,
   type NavigationSection,
@@ -58,8 +59,9 @@ export function splitNavigation(
  */
 export function useNavigation() {
   const tenantId = useSessionStore((state) => state.tenantId);
+  const language = useI18nOptional()?.language ?? "en";
   const query = useQuery({
-    queryKey: navigationKeys.all,
+    queryKey: navigationKeys.forLanguage(language),
     enabled: tenantId !== null,
     staleTime: 30_000,
     queryFn: async ({ signal }): Promise<Navigation> => {

@@ -231,7 +231,13 @@ async def test_trial_balance_has_opening_movement_and_closing(
     body = response.json()
     assert body["kind"] == "trial_balance"
     assert body["columns"] == [
-        {"label": "2026-02-01 - 2026-02-28", "start_date": "2026-02-01", "end_date": "2026-02-28"}
+        {
+            "label": "2026-02-01 - 2026-02-28",
+            "label_code": "range",
+            "label_args": {"from": "2026-02-01", "to": "2026-02-28"},
+            "start_date": "2026-02-01",
+            "end_date": "2026-02-28",
+        }
     ]
     rows = {row["account_code"]: row for row in body["rows"]}
     cash = rows["TB-1100"]
@@ -809,7 +815,13 @@ async def test_fiscal_year_and_period_selection(
     by_year = await api_request(app, "GET", f"{STATEMENTS}/trial_balance?fiscal_year={year['id']}")
     assert by_year.status_code == 200, by_year.text
     assert by_year.json()["columns"] == [
-        {"label": "FY26", "start_date": "2026-01-01", "end_date": "2026-12-31"}
+        {
+            "label": "FY26",
+            "label_code": "range",
+            "label_args": {"from": "2026-01-01", "to": "2026-12-31"},
+            "start_date": "2026-01-01",
+            "end_date": "2026-12-31",
+        }
     ]
     assert by_year.json()["total_period_debit"] == ["150.00"]
 
@@ -818,7 +830,13 @@ async def test_fiscal_year_and_period_selection(
     )
     assert by_period.status_code == 200, by_period.text
     assert by_period.json()["columns"] == [
-        {"label": "2026-01", "start_date": "2026-01-01", "end_date": "2026-01-31"}
+        {
+            "label": "2026-01",
+            "label_code": "range",
+            "label_args": {"from": "2026-01-01", "to": "2026-01-31"},
+            "start_date": "2026-01-01",
+            "end_date": "2026-01-31",
+        }
     ]
     assert by_period.json()["income_total"] == ["100.00"]
 
@@ -827,7 +845,13 @@ async def test_fiscal_year_and_period_selection(
     )
     assert year_sheet.status_code == 200, year_sheet.text
     assert year_sheet.json()["columns"] == [
-        {"label": "As of 2026-12-31", "start_date": None, "end_date": "2026-12-31"}
+        {
+            "label": "As of 2026-12-31",
+            "label_code": "as_of",
+            "label_args": {"date": "2026-12-31"},
+            "start_date": None,
+            "end_date": "2026-12-31",
+        }
     ]
 
     previous = await api_request(
@@ -2161,7 +2185,13 @@ async def test_statement_validation_and_default_selection(
     as_of_trial = await api_request(app, "GET", f"{STATEMENTS}/trial_balance?as_of=2026-01-31")
     assert as_of_trial.status_code == 200, as_of_trial.text
     assert as_of_trial.json()["columns"] == [
-        {"label": "As of 2026-01-31", "start_date": "1900-01-01", "end_date": "2026-01-31"}
+        {
+            "label": "As of 2026-01-31",
+            "label_code": "range",
+            "label_args": {"from": "1900-01-01", "to": "2026-01-31"},
+            "start_date": "1900-01-01",
+            "end_date": "2026-01-31",
+        }
     ]
     assert as_of_trial.json()["total_period_debit"] == ["100.00"]
 

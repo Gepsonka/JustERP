@@ -4,6 +4,7 @@ import {
   metaKeys,
   resourceKeys,
   settingsKeys,
+  useI18nOptional,
   useSessionStore,
   type CompiledView,
   type Document,
@@ -63,16 +64,14 @@ async function fetchCachedView(
 export function useEntityMeta(entity: string) {
   const queryClient = useQueryClient();
   const tenantId = useSessionStore((state) => state.tenantId);
+  const language = useI18nOptional()?.language ?? "en";
+  const key = metaKeys.detail(entity, language);
   return useQuery({
-    queryKey: metaKeys.detail(entity),
+    queryKey: key,
     enabled: tenantId !== null && entity !== "",
     staleTime: 30_000,
     queryFn: ({ signal }): Promise<CachedMeta> =>
-      fetchCachedMeta(
-        entity,
-        queryClient.getQueryData<CachedMeta>(metaKeys.detail(entity)),
-        signal,
-      ),
+      fetchCachedMeta(entity, queryClient.getQueryData<CachedMeta>(key), signal),
   });
 }
 
@@ -80,7 +79,8 @@ export function useEntityMeta(entity: string) {
 export function useEntityView(entity: string, viewType: string) {
   const queryClient = useQueryClient();
   const tenantId = useSessionStore((state) => state.tenantId);
-  const key = metaKeys.view(entity, viewType);
+  const language = useI18nOptional()?.language ?? "en";
+  const key = metaKeys.view(entity, viewType, language);
   return useQuery({
     queryKey: key,
     enabled: tenantId !== null && entity !== "" && viewType !== "",

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { accessKeys } from "../src/query-keys.js";
+import { accessKeys, metaKeys, navigationKeys } from "../src/query-keys.js";
 
 describe("accessKeys", () => {
   it("keeps the share-right boolean apart from the share list", () => {
@@ -14,5 +14,19 @@ describe("accessKeys", () => {
   it("scopes user permissions per member", () => {
     expect(accessKeys.userPermissions("user-1")).not.toEqual(accessKeys.userPermissions("user-2"));
     expect(accessKeys.userPermissions(null)).toContain("all");
+  });
+});
+
+describe("language-scoped metadata keys", () => {
+  it("keeps form metadata and navigation caches apart per language", () => {
+    expect(metaKeys.detail("crm.Customer", "en")).not.toEqual(
+      metaKeys.detail("crm.Customer", "hu"),
+    );
+    expect(metaKeys.view("crm.Customer", "form", "en")).not.toEqual(
+      metaKeys.view("crm.Customer", "form", "hu"),
+    );
+    expect(navigationKeys.forLanguage("en")).not.toEqual(navigationKeys.forLanguage("hu"));
+    expect(metaKeys.detail("crm.Customer", "hu")).toContain("hu");
+    expect(navigationKeys.forLanguage("hu")).toContain("hu");
   });
 });

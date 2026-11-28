@@ -63,6 +63,7 @@ from erp_printing.service import (
     load_format_for_render,
     load_theme_for_print,
     page_options_from_format,
+    resolve_print_language,
     snapshot_company_id,
     snapshot_size_ok,
     watermark_for_snapshot,
@@ -683,6 +684,9 @@ async def _template_context(
     tenant_name = await engine.tx.connection.fetchval(
         "SELECT name FROM core.tenant WHERE id = $1", engine.tenant_id
     )
+    language = await resolve_print_language(
+        engine.tx.connection, tenant_id=engine.tenant_id, document=document
+    )
     return build_template_context(
         document,
         format_title=str(format_row.get("title") or ""),
@@ -696,6 +700,7 @@ async def _template_context(
             tenant_id=engine.tenant_id,
             company_id=snapshot_company_id(document),
         ),
+        language=language,
     )
 
 

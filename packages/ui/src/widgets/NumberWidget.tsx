@@ -1,9 +1,11 @@
 import type { JSX } from "react";
 import { useState } from "react";
 import {
+  currencyValueFractionDigits,
   decimalStringFromValue,
   formatCurrencyDecimal,
   formatDecimalString,
+  formatPercentValue,
   parseDecimalInput,
   type WidgetProps,
 } from "@justerp/engine";
@@ -39,15 +41,18 @@ export function formatNumber(
   if (kind === "currency") {
     const currency = currencyOf(def);
     if (currency !== undefined) {
-      return formatCurrencyDecimal(raw, currency, locale, precision ?? 2);
+      const places = precision ?? currencyValueFractionDigits(raw, currency, locale);
+      return formatCurrencyDecimal(raw, currency, locale, places);
     }
   }
   if (kind === "percent") {
-    const formatted = formatDecimalString(raw, locale, {
-      minimumFractionDigits: precision ?? 2,
-      maximumFractionDigits: precision ?? 2,
-    });
-    return `${formatted} %`;
+    return formatPercentValue(
+      raw,
+      locale,
+      precision === undefined
+        ? undefined
+        : { minimumFractionDigits: precision, maximumFractionDigits: precision },
+    );
   }
   return formatDecimalString(
     raw,
@@ -95,6 +100,14 @@ export function NumberWidget(
       : decimalStringFromValue(value);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<string | null>(null);
+  const documentCurrency =
+    typeof props.formValues?.["currency_code"] === "string"
+      ? String(props.formValues["currency_code"])
+      : undefined;
+  const displayDef =
+    kind === "currency" && currencyOf(def) === undefined && documentCurrency !== undefined
+      ? { ...def, options: { ...def.options, currency: documentCurrency } }
+      : def;
 
   return (
     <FieldShell def={def} error={error}>
@@ -108,7 +121,7 @@ export function NumberWidget(
               ? (draft ?? "")
               : current === null
                 ? ""
-                : formatNumber(current, kind, def, props.locale)
+                : formatNumber(current, kind, displayDef, props.locale)
           }
           placeholder={
             def.options?.placeholder !== undefined ? String(def.options.placeholder) : undefined

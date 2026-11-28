@@ -33,6 +33,9 @@ uses:
   - feature: masterdata.currency
     fallback: skip
     reason: Round invoice money with the currency's own decimal places and resolve the exchange rate from Currency Rate when master data is enabled (2-decimal half-up rounding and a required document rate otherwise)
+  - feature: country.packs
+    fallback: skip
+    reason: Fill omitted currency/tax country from the tenant's enabled country pack and validate its party tax id; without an enabled pack the document keeps its metadata defaults and plain tax data
   - feature: sales.pricing
     fallback: skip
     reason: Create Sales Invoices from Sales Orders and Delivery Notes only when the Sales module is enabled
@@ -43,6 +46,8 @@ uses:
 # §9.11): the module router mounts here in addition to
 # /api/v1/m/invoicing so the paths the web client uses never change.
 api_prefix: /api/v1/invoicing
+i18n:
+  languages: [hu]
 navigation:
   - label: Sales Invoices
     icon: ReceiptText

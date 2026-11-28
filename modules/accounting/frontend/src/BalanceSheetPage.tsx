@@ -13,6 +13,7 @@ import {
 import {
   formatStatementMoney,
   formatStatementPercent,
+  statementColumnLabel,
   isoToday,
   queryFromControl,
   useBalanceSheetStatement,
@@ -123,7 +124,7 @@ export function BalanceSheetPage(): JSX.Element {
     formatStatementMoney(value ?? "0", data.currency, language);
   const columns: StatementColumn<BalanceSheetRow>[] = data.columns.map((column, index) => ({
     key: `amount-${index}`,
-    label: column.label,
+    label: statementColumnLabel(column, language, t),
     render: (row) => money(row.data.amounts[index]),
   }));
   if (data.columns.length > 1) {

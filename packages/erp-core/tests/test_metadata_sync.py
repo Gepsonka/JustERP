@@ -50,6 +50,8 @@ def test_load_kernel_company() -> None:
     assert {item.fieldname for item in metadata.fields} == {
         "company_name",
         "country",
+        "language",
+        "currency",
         "reference_entity",
         "reference_id",
         "body",
@@ -107,7 +109,7 @@ async def test_sync_kernel_populates_company() -> None:
     try:
         result = await sync_kernel_metadata(conn=conn, repo_root=REPO_ROOT)
         assert result.entities == 4
-        assert result.fields == 11
+        assert result.fields == 13
         row = await conn.fetchrow(
             "select key, table_name, label, is_active from meta.entity where key = $1",
             "core.Company",
@@ -124,7 +126,7 @@ async def test_sync_kernel_populates_company() -> None:
                 "select fieldname from meta.field where entity_key = $1", "core.Company"
             )
         }
-        assert names == {"company_name", "country"}
+        assert names == {"company_name", "country", "language", "currency"}
         installed = await conn.fetchrow(
             "select version, state from meta.installed_module where name = $1", "core"
         )

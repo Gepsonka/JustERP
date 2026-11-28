@@ -289,3 +289,42 @@ describe("<FormView> decimals (issue #286)", () => {
     expect(lines[0]?.["rate"]).toBe("19.99");
   });
 });
+
+describe("<FormView> app-locale number parsing", () => {
+  it("parses Hungarian input even when the browser locale is not Hungarian", async () => {
+    useOrderBackend();
+    let body: Record<string, unknown> | null = null;
+    server.use(
+      http.post(`/api/v1/resource/${ENTITY}`, async ({ request }) => {
+        body = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json(
+          { id: "o-2", name: "ORD-00002", version: 1, ...body },
+          { status: 201 },
+        );
+      }),
+    );
+    const user = userEvent.setup();
+    renderWithProviders(<FormView entity={ENTITY} documentId={null} />, { language: "hu" });
+
+    await user.type(await screen.findByLabelText(/Qty/), "2");
+    const subtotal = screen.getByLabelText(/Subtotal/);
+    await user.type(subtotal, "1234,56");
+    await user.tab();
+    expect(subtotal).toHaveValue("1\u00a0234,56");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(body).not.toBeNull());
+    expect(body?.["subtotal"]).toBe("1234.56");
+  });
+
+  it("keeps English parsing when the app language is English", async () => {
+    useOrderBackend();
+    const user = userEvent.setup();
+    renderWithProviders(<FormView entity={ENTITY} documentId={null} />, { language: "en" });
+    await user.type(await screen.findByLabelText(/Qty/), "2");
+    const subtotal = screen.getByLabelText(/Subtotal/);
+    await user.type(subtotal, "1234.56");
+    await user.tab();
+    expect(subtotal).toHaveValue("1,234.56");
+  });
+});

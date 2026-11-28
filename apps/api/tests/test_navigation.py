@@ -267,3 +267,81 @@ async def test_navigation_etag_round_trip(members: dict[str, Any]) -> None:
     assert first.headers.get("etag")
     cached = await _get(app, headers={"if-none-match": first.headers["etag"]})
     assert cached.status_code == 304
+
+
+async def test_automatic_module_rows_use_the_module_section_and_label_catalogs(
+    members: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from erp_api import navigation as nav
+    from erp_core.modules.manifest import ModuleManifest
+
+    fake = ModuleManifest(name="t99", version="1.0.0", title="Accounting")
+    original_section = nav._nav_section
+    original_label = nav._nav_label
+    monkeypatch.setattr(nav, "_manifest_for", lambda module: fake if module == "t99" else None)
+
+    def section(language: str, module: str, name: str) -> str:
+        return "Localized section" if module == "t99" else original_section(language, module, name)
+
+    def label(
+        language: str,
+        module: str,
+        fallback: str,
+        *,
+        entity_key: str | None = None,
+        path: str | None = None,
+    ) -> str:
+        if entity_key == WIDGET:
+            return "Localized widget"
+        return original_label(language, module, fallback, entity_key=entity_key, path=path)
+
+    monkeypatch.setattr(nav, "_nav_section", section)
+    monkeypatch.setattr(nav, "_nav_label", label)
+    body = (
+        await _get(
+            _app_for(members["users"]["admin"], ("Tenant Admin",)),
+            headers={"Accept-Language": "hu"},
+        )
+    ).json()
+    by_path = {entry["path"]: entry for entry in body["navigation"]}
+    assert by_path[f"/app/{WIDGET}"]["section"] == "Localized section"
+    assert by_path[f"/app/{WIDGET}"]["label"] == "Localized widget"
+
+
+def test_every_emitted_navigation_section_has_a_hungarian_label() -> None:
+    from pathlib import Path
+
+    import yaml
+    from erp_api.navigation import _nav_section
+    from erp_core.kernel.navigation import KERNEL_NAVIGATION
+    from erp_core.modules.discovery import load_repo_manifests
+
+    root = Path(__file__).resolve().parents[3]
+    sections: dict[str, set[str]] = {
+        "core": {str(entry.section or "Core") for entry in KERNEL_NAVIGATION}
+    }
+    for name, manifest in load_repo_manifests(root / "modules").items():
+        title = manifest.title or name
+        emitted = sections.setdefault(name, set())
+        listed: set[str] = set()
+        for entry in manifest.navigation:
+            emitted.add(str(entry.section or title))
+            if entry.entity:
+                listed.add(entry.entity)
+        entities = root / "modules" / name / "metadata" / "entities"
+        for path in sorted(entities.glob("*.yaml")):
+            data = yaml.safe_load(path.read_text(encoding="utf-8"))
+            if not isinstance(data, dict) or data.get("is_child"):
+                continue
+            entity = data.get("entity")
+            if isinstance(entity, str) and f"{name}.{entity}" not in listed:
+                emitted.add(title)
+    # CRM is an acronym, identical in Hungarian; every other heading must
+    # differ from its English source text.
+    allow_same = {"CRM"}
+    for module, module_sections in sections.items():
+        for section in module_sections:
+            label = _nav_section("hu", module, section)
+            assert label
+            if section not in allow_same:
+                assert label != section, (module, section)

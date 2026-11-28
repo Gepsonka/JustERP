@@ -7,7 +7,7 @@ weekday) plus locales whose CLDR spellings drift between revisions.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, time
 
 from erp_core.i18n.formats import (
     RenderContext,
@@ -38,6 +38,28 @@ def test_format_currency_per_locale() -> None:
     rendered = format_currency(1234.56, "EUR", locale="de")
     assert "1.234,56" in rendered and "€" in rendered
     assert format_currency(1234.56, "USD", locale="en") == "$1,234.56"
+
+
+def test_format_currency_never_hides_stored_fillér() -> None:
+    assert format_currency(301.50, "HUF", locale="hu") == "301,50\u00a0Ft"
+    assert format_currency(100.50, "HUF", locale="hu") == "100,50\u00a0Ft"
+    assert format_currency(0.40, "HUF", locale="hu") == "0,40\u00a0Ft"
+    assert format_currency(302, "HUF", locale="hu") == "302\u00a0Ft"
+    assert format_currency(-301.50, "huf", locale="hu") == "-301,50\u00a0Ft"
+    assert format_currency(301.50, "HUF", locale="en") == "HUF301.50"
+    assert format_currency(301.50, "HUF", locale="ja") == "HUF301.50"
+    assert "1\u00a0301,50" in format_currency(1301.50, "EUR", locale="hu")
+    assert format_currency(301.5, "JPY", locale="ja") == "￥302"
+    assert format_currency(301.5, "KWD", locale="en") == "KWD301.500"
+    assert format_currency(302, "EUR", locale="hu") == "302,00\u00a0EUR"
+    assert format_currency(302, "HUF", locale="hu", display="code") == "302\u00a0HUF"
+
+
+def test_hungarian_dates_and_week_start() -> None:
+    assert format_date("2026-01-02", locale="hu") == "2026. jan. 2."
+    assert first_weekday("hu") == 0
+    assert format_time(time(14, 7), locale="hu") == "14:07"
+    assert format_time("14:07:00", locale="hu") == "14:07"
 
 
 def test_format_percent_per_locale() -> None:

@@ -413,6 +413,11 @@
             "title": "Required",
             "type": "boolean"
           },
+          "server_default": {
+            "default": false,
+            "title": "Server Default",
+            "type": "boolean"
+          },
           "storage": {
             "title": "Storage",
             "type": "string"
@@ -477,6 +482,172 @@
           "layout"
         ],
         "title": "CompiledView",
+        "type": "object"
+      },
+      "CountryDefaultsOut": {
+        "additionalProperties": false,
+        "description": "One country pack's regional defaults (serialized for clients).",
+        "properties": {
+          "code": {
+            "maxLength": 2,
+            "minLength": 2,
+            "title": "Code",
+            "type": "string"
+          },
+          "currency": {
+            "maxLength": 3,
+            "minLength": 3,
+            "title": "Currency",
+            "type": "string"
+          },
+          "default_tax_provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Tax Provider"
+          },
+          "language": {
+            "minLength": 2,
+            "title": "Language",
+            "type": "string"
+          },
+          "locale": {
+            "minLength": 2,
+            "title": "Locale",
+            "type": "string"
+          },
+          "name": {
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "tax_id_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tax Id Hint"
+          },
+          "tax_id_label": {
+            "minLength": 1,
+            "title": "Tax Id Label",
+            "type": "string"
+          },
+          "tax_id_pattern": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tax Id Pattern"
+          }
+        },
+        "required": [
+          "code",
+          "name",
+          "language",
+          "locale",
+          "currency",
+          "tax_id_label"
+        ],
+        "title": "CountryDefaultsOut",
+        "type": "object"
+      },
+      "CountryListOut": {
+        "additionalProperties": false,
+        "description": "Registered packs plus the tenant's selected country.",
+        "properties": {
+          "countries": {
+            "items": {
+              "$ref": "#/components/schemas/CountryPackOut"
+            },
+            "title": "Countries",
+            "type": "array"
+          },
+          "selected": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected"
+          },
+          "selected_pack": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CountryPackOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "CountryListOut",
+        "type": "object"
+      },
+      "CountryPackOut": {
+        "additionalProperties": false,
+        "description": "One country pack with the tenant's availability verdict.\n\nThe country code and display name live inside ``defaults``; the outer\nobject adds only the tenant verdict.",
+        "properties": {
+          "available": {
+            "default": false,
+            "title": "Available",
+            "type": "boolean"
+          },
+          "defaults": {
+            "$ref": "#/components/schemas/CountryDefaultsOut"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "defaults"
+        ],
+        "title": "CountryPackOut",
+        "type": "object"
+      },
+      "CountryPackResponse": {
+        "additionalProperties": false,
+        "description": "One country pack (path form).",
+        "properties": {
+          "country": {
+            "$ref": "#/components/schemas/CountryPackOut"
+          },
+          "selected": {
+            "default": false,
+            "title": "Selected",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "country"
+        ],
+        "title": "CountryPackResponse",
         "type": "object"
       },
       "CustomFieldCreate": {
@@ -5765,6 +5936,90 @@
         "summary": "List Users",
         "tags": [
           "access"
+        ]
+      }
+    },
+    "/api/v1/countries": {
+      "get": {
+        "description": "Country packs registered in this build with their regional defaults (language, locale, currency, tax-id rules and the suggested default tax provider). ``defaults.name`` is the pack's source-language name; the web picker localizes the code with ``Intl.DisplayNames``. ``available`` is the tenant-scoped feature verdict; ``selected`` comes from the kernel Company country.",
+        "operationId": "list_countries_api_v1_countries_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CountryListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Missing or invalid token."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List country packs and the tenant's selected country",
+        "tags": [
+          "countries"
+        ]
+      }
+    },
+    "/api/v1/countries/{code}": {
+      "get": {
+        "description": "One country pack with its defaults and the tenant availability verdict.",
+        "operationId": "read_country_api_v1_countries__code__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "title": "Code",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CountryPackResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Missing or invalid token."
+          },
+          "404": {
+            "description": "Unknown country pack in this build."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Read one country pack",
+        "tags": [
+          "countries"
         ]
       }
     },

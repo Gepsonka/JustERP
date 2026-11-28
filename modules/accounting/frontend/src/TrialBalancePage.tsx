@@ -13,6 +13,7 @@ import {
 import {
   formatStatementMoney,
   formatStatementPercent,
+  statementColumnLabel,
   isoStartOfYear,
   isoToday,
   queryFromControl,
@@ -120,7 +121,7 @@ export function TrialBalancePage(): JSX.Element {
   };
   const columns: StatementColumn<TrialBalanceStatementRow>[] = [];
   data.columns.forEach((column, index) => {
-    const group = column.label;
+    const group = statementColumnLabel(column, language, t);
     for (const [suffix, label, pick] of [
       ["opening_debit", t("accounting.statements.opening_debit"), "opening_debit"],
       ["opening_credit", t("accounting.statements.opening_credit"), "opening_credit"],

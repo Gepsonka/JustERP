@@ -34,7 +34,7 @@ function renderPalette(): void {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: Infinity } },
   });
-  queryClient.setQueryData(navigationKeys.all, {
+  queryClient.setQueryData(navigationKeys.forLanguage("en"), {
     sections: [
       {
         name: "Sales",

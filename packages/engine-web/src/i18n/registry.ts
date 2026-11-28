@@ -28,6 +28,13 @@ export const SUPPORTED_LANGUAGES: readonly Language[] = [
   { code: "fr", name: "français", englishName: "French", direction: "ltr" },
   { code: "de", name: "Deutsch", englishName: "German", direction: "ltr" },
   {
+    code: "hu",
+    name: "magyar",
+    englishName: "Hungarian",
+    direction: "ltr",
+    beta: true,
+  },
+  {
     code: "pt-BR",
     name: "Português (Brasil)",
     englishName: "Portuguese (Brazil)",

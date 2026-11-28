@@ -80,6 +80,29 @@ describe("<FormView>", () => {
     expect(created?.["email"]).toBe("hello@initech.example");
   });
 
+  it("submits visible metadata defaults", async () => {
+    useBackend();
+    let body: Record<string, unknown> | null = null;
+    server.use(
+      http.post(`/api/v1/resource/${ENTITY}`, async ({ request }) => {
+        body = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json(
+          { id: "new-1", name: "CUST-1", version: 1, ...body },
+          { status: 201 },
+        );
+      }),
+    );
+    const user = userEvent.setup();
+    renderForm();
+
+    await user.type(await screen.findByLabelText(/Customer name/), "Defaultless");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(body).not.toBeNull());
+    // status has default "Lead": the form shows and submits it.
+    expect(body).toMatchObject({ status: "Lead", customer_name: "Defaultless" });
+  });
+
   it("blocks an empty required field with a validation error", async () => {
     useBackend();
     const user = userEvent.setup();
@@ -711,4 +734,122 @@ describe("<FormView> attachments", () => {
       ).not.toBeInTheDocument();
     });
   });
+});
+
+describe("<FormView> metadata defaults versus server-owned defaults", () => {
+  it("shows required/select/check defaults and submits them", async () => {
+    const meta: EntityMeta = {
+      ...customerMeta,
+      fields: [
+        ...customerMeta.fields,
+        {
+          name: "kind",
+          type: "select",
+          label: "Kind",
+          required: true,
+          default: "Standard",
+          options: { choices: ["Standard", "Special"] },
+        },
+        { name: "active", type: "check", label: "Active", default: true },
+      ],
+    };
+    const formView: CompiledView = {
+      key: `${ENTITY}.form`,
+      view_type: "form",
+      layout: [
+        {
+          section: { id: "sec_main", label: "Main" },
+          children: [
+            { field: { id: "f_name", field: "customer_name" } },
+            { field: { id: "f_kind", field: "kind" } },
+            { field: { id: "f_active", field: "active" } },
+          ],
+        },
+      ],
+    };
+    let body: Record<string, unknown> | null = null;
+    server.use(...fakeBackend(ENTITY, { meta, formView, listView: formView, records: [] }));
+    server.use(
+      http.post(`/api/v1/resource/${ENTITY}`, async ({ request }) => {
+        body = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json(
+          { id: "new-2", name: "CUST-2", version: 1, ...body },
+          { status: 201 },
+        );
+      }),
+    );
+    const user = userEvent.setup();
+    renderForm();
+
+    expect(await screen.findByLabelText(/Customer name/)).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Kind" })).toHaveTextContent("Standard");
+    expect(screen.getByLabelText(/Active/)).toBeChecked();
+    await user.type(screen.getByLabelText(/Customer name/), "Defaulted Co");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(body).not.toBeNull());
+    expect(body?.["kind"]).toBe("Standard");
+    expect(body?.["active"]).toBe(true);
+  });
+
+  it.each(["invoicing.SalesInvoice", "invoicing.PurchaseInvoice"])(
+    "leaves %s server-owned defaults unfilled and omits them from POST",
+    async (entityKey) => {
+      const meta: EntityMeta = {
+        ...customerMeta,
+        key: entityKey,
+        fields: [
+          { name: "customer_name", type: "data", label: "Customer name", required: true },
+          {
+            name: "currency_code",
+            type: "data",
+            label: "Currency",
+            default: "USD",
+            server_default: true,
+          },
+          {
+            name: "tax_country",
+            type: "data",
+            label: "Tax country",
+            default: "HU",
+            server_default: true,
+          },
+        ],
+      };
+      const formView: CompiledView = {
+        key: `${entityKey}.form`,
+        view_type: "form",
+        layout: [
+          {
+            section: { id: "sec_main", label: "Main" },
+            children: [
+              { field: { id: "f_name", field: "customer_name" } },
+              { field: { id: "f_currency", field: "currency_code" } },
+              { field: { id: "f_tax", field: "tax_country" } },
+            ],
+          },
+        ],
+      };
+      let body: Record<string, unknown> | null = null;
+      server.use(...fakeBackend(ENTITY, { meta, formView, listView: formView, records: [] }));
+      server.use(
+        http.post(`/api/v1/resource/${ENTITY}`, async ({ request }) => {
+          body = (await request.json()) as Record<string, unknown>;
+          return HttpResponse.json(
+            { id: "new-3", name: "SINV-1", version: 1, ...body },
+            { status: 201 },
+          );
+        }),
+      );
+      const user = userEvent.setup();
+      renderForm();
+
+      expect(await screen.findByLabelText(/Currency/)).toHaveValue("");
+      expect(screen.getByLabelText(/Tax country/)).toHaveValue("");
+      await user.type(screen.getByLabelText(/Customer name/), "Defaulted Co");
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(body).not.toBeNull());
+      expect(body).not.toHaveProperty("currency_code");
+      expect(body).not.toHaveProperty("tax_country");
+    },
+  );
 });

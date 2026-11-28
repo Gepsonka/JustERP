@@ -20,6 +20,7 @@ per-key match.
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 import unicodedata
@@ -30,6 +31,38 @@ from typing import Any
 import typer
 
 from erp_cli.common import repo_root
+
+#: A catalog marked complete may still carry this many legitimately identical
+#: values (codes, brand names, symbols) before check warns about coverage.
+IDENTICAL_WARNING_THRESHOLD = 10
+_IDENTICAL_ALLOWLIST = frozenset(
+    {
+        "—",
+        "— ",
+        "JustERP",
+        "PDF",
+        "CSV",
+        "XLSX",
+        "JSON",
+        "URL",
+        "ID",
+        "API",
+        "HTTP",
+        "HTTPS",
+        "IBAN",
+        "SKU",
+        "UOM",
+        "VAT",
+        "ÁFA",
+        "EUR",
+        "USD",
+        "HUF",
+        "JPY",
+        "KWD",
+    }
+)
+_HTML_RE = re.compile(r"</?[A-Za-z][^>]*>")
+
 
 i18n_app = typer.Typer(
     name="i18n",
@@ -141,6 +174,60 @@ def catalog_namespaces(root: Path) -> dict[str, Path]:
 def _namespace_of(key: str, modules: set[str]) -> str:
     namespace = key.split(".")[0] if "." in key else ""
     return namespace if namespace in modules else "kernel"
+
+
+def _humanize_field(name: str) -> str:
+    text = name.replace("_", " ")
+    return text[:1].upper() + text[1:]
+
+
+def metadata_label_keys(metadata_dir: Path, module: str) -> set[str]:
+    """Catalog label paths a metadata directory exposes (issue #64).
+
+    Entity titles, every field label (the compiled default is the source
+    text when YAML omits one), select choices and explicit view-node labels.
+    Used by ``erp i18n check`` so a new field cannot ship without its
+    English source key and, for a complete language, its translation.
+    """
+    import yaml
+
+    keys: set[str] = set()
+
+    def walk(node: Any, entity: str, view_type: str) -> None:
+        if isinstance(node, dict):
+            if isinstance(node.get("id"), str) and isinstance(node.get("label"), str):
+                keys.add(f"{entity}.views.{view_type}.{node['id']}.label")
+            for child in node.values():
+                walk(child, entity, view_type)
+        elif isinstance(node, list):
+            for child in node:
+                walk(child, entity, view_type)
+
+    entities_dir = metadata_dir / "entities"
+    for path in sorted(entities_dir.glob("*.yaml")) if entities_dir.is_dir() else ():
+        document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        entity = f"{module}.{document.get('entity', path.stem)}"
+        if document.get("label"):
+            keys.add(f"{entity}.label")
+        for field_def in document.get("fields", []) or []:
+            if not isinstance(field_def, dict) or not isinstance(field_def.get("name"), str):
+                continue
+            name = field_def["name"]
+            keys.add(f"{entity}.fields.{name}.label")
+            options = field_def.get("options") or {}
+            choices = options.get("choices", options.get("options", []))
+            if isinstance(choices, list):
+                for choice in choices:
+                    if isinstance(choice, str):
+                        keys.add(f"{entity}.fields.{name}.options.{choice}")
+    views_dir = metadata_dir / "views"
+    for path in sorted(views_dir.glob("*.yaml")) if views_dir.is_dir() else ():
+        document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        view_entity = document.get("entity")
+        view_type = document.get("type")
+        if isinstance(view_entity, str) and isinstance(view_type, str):
+            walk(document.get("layout"), view_entity, view_type)
+    return keys
 
 
 def pseudo_from_english(messages: dict[str, str], *, rtl: bool) -> dict[str, str]:
@@ -308,6 +395,124 @@ def _has_letter(text: str) -> bool:
     return any(unicodedata.category(char).startswith("L") for char in text)
 
 
+def _nav_section_slug(section: str) -> str:
+    """Same slug rule as the API's navigation section key (``Master data``)."""
+    cleaned = section.strip().lower()
+    return cleaned.replace("-", "_").replace(" ", "_").replace("/", ".")
+
+
+def _emitted_navigation_sections(
+    root: Path, module: str, title: str, navigation: object
+) -> set[str]:
+    """Every section the API can emit for one module's navigation.
+
+    Manifest entries use their declared section (or the module title), and
+    non-child entities without a manifest entry fall back to that title.
+    """
+    import yaml
+
+    sections: set[str] = set()
+    listed: set[str] = set()
+    entries = navigation if isinstance(navigation, (list, tuple)) else ()
+    for entry in entries:
+        section = getattr(entry, "section", None) or title
+        sections.add(str(section))
+        entity = getattr(entry, "entity", None)
+        if entity:
+            listed.add(str(entity))
+    entities_dir = root / "modules" / module / "metadata" / "entities"
+    for path in sorted(entities_dir.glob("*.yaml")):
+        try:
+            data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict) or data.get("is_child"):
+            continue
+        entity = data.get("entity")
+        if isinstance(entity, str) and f"{module}.{entity}" not in listed:
+            sections.add(title)
+    return sections
+
+
+def _sample_args(kinds: dict[str, str]) -> dict[str, Any]:
+    """Safe sample values from the parser's argument kinds."""
+    args: dict[str, Any] = {}
+    for name, kind in kinds.items():
+        if kind in ("plural", "selectordinal", "number", "integer", "percent"):
+            args[name] = 1
+        elif kind == "select":
+            args[name] = "other"
+        elif kind == "date":
+            args[name] = "2026-03-04"
+        elif kind == "time":
+            args[name] = "12:30"
+        else:
+            args[name] = f"sample-{name}"
+    return args
+
+
+@functools.cache
+def _plural_categories_for(language: str) -> frozenset[str]:
+    from erp_core.i18n.formats import plural_category
+
+    return frozenset(
+        {plural_category(number, locale=language) for number in range(0, 201)} | {"other"}
+    )
+
+
+def _validate_message(
+    *, namespace: str, language: str, key: str, pattern: str, english: str
+) -> list[str]:
+    """Parse one translated message and compare its ICU arguments to English."""
+    from erp_core.i18n.messageformat import (
+        MessageFormatError,
+        analyze_message_details,
+        format_message,
+    )
+
+    if not isinstance(pattern, str) or not pattern.strip():
+        return [f"{namespace}: {language}.json key {key!r} is empty"]
+    problems: list[str] = []
+    if _HTML_RE.search(pattern):
+        problems.append(f"{namespace}: {language}.json key {key!r} contains HTML")
+    try:
+        arguments, categories, kinds = analyze_message_details(pattern)
+        english_args, _english_categories, _english_kinds = analyze_message_details(english)
+        if arguments != english_args:
+            problems.append(
+                f"{namespace}: {language}.json key {key!r} has different ICU placeholders"
+            )
+        allowed = _plural_categories_for(language)
+        for block in categories:
+            if "other" not in block:
+                problems.append(
+                    f"{namespace}: {language}.json key {key!r} plural is missing 'other'"
+                )
+            bad = sorted(
+                category
+                for category in block
+                if not category.startswith("=") and category not in allowed
+            )
+            if bad:
+                problems.append(
+                    f"{namespace}: {language}.json key {key!r} has invalid plural "
+                    f"categor{'y' if len(bad) == 1 else 'ies'} {bad}"
+                )
+        format_message(pattern, language, _sample_args(kinds))
+    except MessageFormatError as exc:
+        problems.append(f"{namespace}: {language}.json key {key!r} is not valid ICU: {exc}")
+    return problems
+
+
+def _identical_count(english: dict[str, str], messages: dict[str, str]) -> int:
+    """Values byte-identical to English, excluding reviewed brand/technical tokens."""
+    return sum(
+        1
+        for key, value in messages.items()
+        if key in english and value == english[key] and value.strip() not in _IDENTICAL_ALLOWLIST
+    )
+
+
 def _catalog_completeness(path: Path) -> str:
     """The catalog's ``_meta.completeness`` (``"complete"`` when absent).
 
@@ -329,36 +534,43 @@ def _catalog_completeness(path: Path) -> str:
 
 
 def catalog_fallback_warnings(root: Path) -> list[str]:
-    """Missing keys in incomplete catalogs (fallback to English, not an error).
+    """Missing keys (incomplete) and English-copy warnings (complete catalogs).
 
-    One warning with a count per incomplete language, e.g.
-    ``kernel: de.json falls back to English for 12 keys``. Complete
-    catalogs never warn here; their missing keys are hard errors in
-    :func:`check_catalogs`.
+    An incomplete catalog falls back per key to English and reports the
+    missing count. A complete catalog with more than a small threshold of
+    values byte-identical to English warns that it is not really translated
+    (brand codes and symbols are allowlisted).
     """
     warnings: list[str] = []
     namespaces = catalog_namespaces(root)
     for namespace, directory in sorted(namespaces.items()):
         en_path = directory / "en.json"
         try:
-            english = {k for k in _read_json(en_path) if k != "_meta"}
+            english = {k: v for k, v in _read_json(en_path).items() if k != "_meta"}
         except (OSError, ValueError):
             continue
+        english_keys = set(english)
         for catalog_path in sorted(directory.glob("*.json")):
             if catalog_path.name in ("en.json", "en-XA.json", "ar-XB.json"):
                 continue
-            if _catalog_completeness(catalog_path) == "complete":
-                continue
             try:
-                messages = {k for k in _read_json(catalog_path) if k != "_meta"}
+                document = {k: v for k, v in _read_json(catalog_path).items() if k != "_meta"}
             except (OSError, ValueError):
                 continue
-            missing = len(english - messages)
-            if missing:
-                warnings.append(
-                    f"{namespace}: {catalog_path.name} falls back to English"
-                    f" for {missing} keys (bulk translation pass pending)"
-                )
+            if _catalog_completeness(catalog_path) != "complete":
+                missing = len(english_keys - set(document))
+                if missing:
+                    warnings.append(
+                        f"{namespace}: {catalog_path.name} falls back to English"
+                        f" for {missing} keys (bulk translation pass pending)"
+                    )
+            else:
+                identical = _identical_count(english, document)
+                if identical > IDENTICAL_WARNING_THRESHOLD:
+                    warnings.append(
+                        f"{namespace}: {catalog_path.name} has {identical} values "
+                        "identical to English (mark the catalog partial or translate them)"
+                    )
     return warnings
 
 
@@ -382,9 +594,66 @@ def check_catalogs(root: Path) -> list[str]:
         declared = list(manifest.i18n_languages) if manifest is not None else []
         required[name] = ["en", *[code for code in declared if code != "en"]]
     used = extract_keys(root)
+    kernel_catalog = namespaces.get("kernel")
+    kernel_english = (
+        {k: v for k, v in _read_json(kernel_catalog / "en.json").items() if k != "_meta"}
+        if kernel_catalog is not None
+        else {}
+    )
+    try:
+        from erp_core.kernel.navigation import KERNEL_NAVIGATION
+    except Exception:
+        KERNEL_NAVIGATION = ()
+    kernel_sections = {str(entry.section or "Core") for entry in KERNEL_NAVIGATION}
+    for name, manifest in manifests.items():
+        if name in namespaces:
+            continue
+        kernel_sections.update(
+            _emitted_navigation_sections(root, name, manifest.title or name, manifest.navigation)
+        )
+    for section in sorted(kernel_sections):
+        key = f"nav.section.{_nav_section_slug(section)}"
+        if key not in kernel_english:
+            problems.append(f"kernel: navigation section {section!r} needs {key!r} in en.json")
     for namespace, directory in namespaces.items():
         en_path = directory / "en.json"
         english = {k: v for k, v in _read_json(en_path).items() if k != "_meta"}
+        section_keys: set[str] = set()
+        if namespace != "kernel":
+            manifest = manifests.get(namespace)
+            if manifest is not None:
+                title = manifest.title or namespace
+                for section in _emitted_navigation_sections(
+                    root, namespace, title, manifest.navigation
+                ):
+                    section_key = f"{namespace}.nav.section.{_nav_section_slug(section)}"
+                    if section_key not in english:
+                        problems.append(
+                            f"{namespace}: navigation section {section!r} needs"
+                            f" {section_key!r} in en.json"
+                        )
+                    else:
+                        section_keys.add(section_key)
+        for key, value in sorted(english.items()):
+            problems.extend(
+                _validate_message(
+                    namespace=namespace,
+                    language="en",
+                    key=key,
+                    pattern=value,
+                    english=value,
+                )
+            )
+        # Metadata labels are catalog keys too: a new field, option or view
+        # label missing from en.json would silently stay untranslated.
+        if namespace == "kernel":
+            metadata_dir = root / "packages/erp-core/src/erp_core/kernel/metadata"
+            label_module = "core"
+        else:
+            metadata_dir = root / "modules" / namespace / "metadata"
+            label_module = namespace
+        for key in sorted(metadata_label_keys(metadata_dir, label_module) - set(english)):
+            problems.append(f"{namespace}: metadata label {key!r} is missing from en.json")
         # Used keys must exist in the English authority catalog.
         for key, use in sorted(used.items()):
             if _namespace_of(key, module_names) != namespace:
@@ -424,11 +693,25 @@ def check_catalogs(root: Path) -> list[str]:
                 problems.append(f"{namespace}: missing catalog {language}.json{hint}")
                 continue
             messages = {k: v for k, v in _read_json(path).items() if k != "_meta"}
+            for key in sorted(section_keys - set(messages)):
+                problems.append(
+                    f"{namespace}: {language}.json is missing navigation section key {key!r}"
+                )
             if _catalog_completeness(path) == "complete":
                 for key in sorted(set(english) - set(messages)):
                     problems.append(f"{namespace}: {language}.json is missing key {key!r}")
             for key in sorted(set(messages) - set(english)):
                 problems.append(f"{namespace}: {language}.json has stale key {key!r}")
+            for key in sorted(set(messages) & set(english)):
+                problems.extend(
+                    _validate_message(
+                        namespace=namespace,
+                        language=language,
+                        key=key,
+                        pattern=messages[key],
+                        english=english[key],
+                    )
+                )
         # No undeclared catalog files: a shipped language must be declared
         # (module.yaml i18n.languages), so coverage stays intentional.
         declared_files = {f"{code}.json" for code in required.get(namespace, ["en"])}
@@ -452,6 +735,14 @@ def check_catalogs(root: Path) -> list[str]:
             actual = _read_json(pseudo_path)
             if actual != expected:
                 problems.append(f"kernel: {pseudo}.json is stale (run `erp i18n pseudo --write`)")
+    if kernel_catalog is not None:
+        kernel_hu = {
+            k: v for k, v in _read_json(kernel_catalog / "hu.json").items() if k != "_meta"
+        }
+        for section in sorted(kernel_sections):
+            key = f"nav.section.{_nav_section_slug(section)}"
+            if key not in kernel_hu:
+                problems.append(f"kernel: hu.json is missing navigation section key {key!r}")
     return problems
 
 
@@ -537,14 +828,21 @@ def stats_command() -> None:
         for path in sorted(directory.glob("*.json")):
             if path.name == "en.json":
                 continue
-            messages = {k for k in _read_json(path) if k != "_meta"}
+            document = {k: v for k, v in _read_json(path).items() if k != "_meta"}
+            messages = set(document)
             missing = len(english - messages)
             stale = len(messages - english)
+            english_values = {
+                k: v for k, v in _read_json(directory / "en.json").items() if k != "_meta"
+            }
+            identical = _identical_count(english_values, document)
+            translated = len(messages & english) - identical
             fallback = ""
             if missing and _catalog_completeness(path) != "complete":
                 fallback = " (fallback to English)"
             typer.echo(
                 f"[{namespace}] {path.stem}: {len(messages)} keys,"
+                f" translated {translated}, identical {identical},"
                 f" missing {missing}, stale {stale}{fallback}"
             )
 

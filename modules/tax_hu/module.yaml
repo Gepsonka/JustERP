@@ -14,7 +14,7 @@ icon: Percent
 # ids and never posts anything itself, §9.11 to §9.13).
 provides:
   entities: [TaxCategory, TaxRate, TaxSettings]
-  features: [tax.provider.hu]
+  features: [tax.provider.hu, country.pack.hu]
 uses:
   - feature: tax.engine
     fallback: skip
@@ -22,6 +22,8 @@ uses:
   - feature: accounting.posting
     fallback: skip
     reason: Store optional output/input VAT account links; without Accounting the pack still prices documents and simply leaves the account ids empty
+i18n:
+  languages: [hu]
 navigation:
   - label: Hungarian VAT
     icon: Percent

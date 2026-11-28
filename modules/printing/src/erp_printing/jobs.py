@@ -43,6 +43,7 @@ from erp_printing.service import (
     page_options_from_format,
     pdf_storage_key,
     render_job_html,
+    resolve_print_language,
     theme_for_snapshot,
     upload_pdf_bytes,
     watermark_for_snapshot,
@@ -92,6 +93,9 @@ async def _render_claimed(ctx: Any, claimed: Any) -> dict[str, Any]:
         raise RuntimeError(f"print format is gone: {exc}") from exc
     tenant_name = await _tenant_name(ctx.connection, tenant_id)
     theme = await theme_for_snapshot(ctx.connection, tenant_id, claimed.snapshot, {})
+    language = await resolve_print_language(
+        ctx.connection, tenant_id=tenant_id, document=claimed.snapshot
+    )
     html = await render_job_html(
         format_row,
         claimed.snapshot,
@@ -99,6 +103,7 @@ async def _render_claimed(ctx: Any, claimed: Any) -> dict[str, Any]:
         tenant_name=tenant_name,
         document_version=claimed.document_version,
         theme=theme,
+        language=language,
     )
     renderer = get_pdf_renderer()
     try:
@@ -239,6 +244,9 @@ async def _render_batch_claimed(ctx: Any, claimed: Any) -> dict[str, Any]:
                         theme=await theme_for_snapshot(
                             ctx.connection, tenant_id, snapshot, theme_cache
                         ),
+                        language=await resolve_print_language(
+                            ctx.connection, tenant_id=tenant_id, document=snapshot
+                        ),
                     )
                 )
             await update_batch_progress(
@@ -260,6 +268,9 @@ async def _render_batch_claimed(ctx: Any, claimed: Any) -> dict[str, Any]:
             tenant_id=tenant_id,
             tenant_name=tenant_name,
             theme=await theme_for_snapshot(ctx.connection, tenant_id, first_ctx_doc, theme_cache),
+            language=await resolve_print_language(
+                ctx.connection, tenant_id=tenant_id, document=first_ctx_doc
+            ),
         )
         header_html = str(format_row.get("header_html") or "")
         footer_html = str(format_row.get("footer_html") or "")
@@ -364,6 +375,7 @@ async def _render_body(
     tenant_name: str,
     *,
     theme: Mapping[str, Any] | None,
+    language: str | None = None,
 ) -> str:
     context = build_template_context(
         snapshot,
@@ -374,6 +386,7 @@ async def _render_body(
         tenant_name=tenant_name,
         document_version=int(snapshot.get("version") or 1),
         theme=theme,
+        language=language,
     )
     return await render_html_async(str(format_row.get("template") or ""), context)
 

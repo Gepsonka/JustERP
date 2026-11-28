@@ -74,6 +74,7 @@ async function signIn(page: Page): Promise<void> {
   await page.getByLabel(/email/i).fill("admin@example.com");
   await page.getByLabel(/password/i).fill("secret");
   await page.getByRole("button", { name: "Sign in" }).click();
+  await page.waitForURL(/\/app\//);
 }
 
 const KANBAN_OFF: FeatureVerdictStub[] = [

@@ -27,10 +27,16 @@ from uuid import UUID
 
 import asyncpg
 from erp_core import errors
+from erp_core.countries import (
+    country_pack_feature,
+    country_pack_for_tenant,
+    normalize_country_code,
+    resolve_country_pack,
+)
 from erp_core.hooks import HookEvent
 
 from erp_invoicing import posting
-from erp_invoicing.currency import valid_currency_code
+from erp_invoicing.currency import base_currency, valid_currency_code
 from erp_invoicing.documents import InvoiceKind, kind_for, recalculate, to_date
 from erp_invoicing.money import to_decimal
 
@@ -95,10 +101,32 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
     kind = kind_for(entity)
 
     async def reset_status(doc: Any, ctx: Any) -> None:
-        """New invoices always start Draft (amendments copy Cancelled)."""
-        del ctx
-        if isinstance(doc, dict):
-            doc["status"] = "Draft"
+        """New invoices start Draft and take the country pack defaults.
+
+        An explicit request value always wins; only omitted fields are
+        filled, so a Hungarian company creates HUF invoices by default
+        while a clerk can still bill in EUR (issue #64).
+        """
+        if not isinstance(doc, dict):
+            return
+        doc["status"] = "Draft"
+        engine, tenant_id, _ = _request_state(ctx, entity)
+        pack = await country_pack_for_tenant(
+            engine.tx.connection,
+            tenant_id=tenant_id,
+            services=ctx.services,
+            features=ctx.features,
+        )
+        provided = set(getattr(ctx, "provided_fields", frozenset()))
+        if "currency_code" not in provided:
+            doc["currency_code"] = await base_currency(
+                engine.tx.connection,
+                tenant_id=tenant_id,
+                services=ctx.services,
+                features=ctx.features,
+            )
+        if pack is not None and "tax_country" not in provided and not doc.get("tax_country"):
+            doc["tax_country"] = pack.code
 
     async def guard_status(doc: Any, ctx: Any) -> None:
         """Refuse foreign draft edits and client-driven status changes.
@@ -163,8 +191,45 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
             raise errors.ValidationError(
                 f"Invalid {entity} document: the due date precedes the posting date",
                 field_errors=[
-                    {"field": "due_date", "message": "must be on or after the posting date"}
+                    {
+                        "field": "due_date",
+                        "code": "invoicing.error.due_before_posting",
+                        "message": "must be on or after the posting date",
+                    }
                 ],
+                code="invoicing.error.due_before_posting",
+            )
+
+    async def validate_tax_number(doc: Any, ctx: Any) -> None:
+        """Validate the party tax id against the active country pack."""
+        if not isinstance(doc, dict):
+            return
+        value = doc.get("tax_number")
+        if value is None or str(value).strip() == "":
+            return
+        # The number belongs to the party: validate it only when the
+        # party country is explicit. Never infer it from the seller or the
+        # company, or a HU tenant would reject every foreign tax number.
+        country = normalize_country_code(str(doc.get("party_country") or ""))
+        if not country:
+            return
+        pack = resolve_country_pack(ctx.services, country)
+        if pack is None or not await ctx.features.available(country_pack_feature(pack.code)):
+            return
+        if not pack.validate_tax_id(str(value)):
+            label = pack.defaults.tax_id_label
+            message = f"is not a valid {label}"
+            raise errors.ValidationError(
+                f"Invalid {entity} document: tax_number {message}",
+                field_errors=[
+                    {
+                        "field": "tax_number",
+                        "code": "invoicing.error.invalid_tax_id",
+                        "message": message,
+                    }
+                ],
+                code="invoicing.error.invalid_tax_id",
+                params={"label": label},
             )
 
     async def after_insert(doc: Any, ctx: Any) -> None:
@@ -178,6 +243,7 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
             invoice_id=document_id,
             features=ctx.features,
             services=ctx.services,
+            provided_fields=getattr(ctx, "provided_fields", frozenset()),
         )
 
     async def after_update(doc: Any, ctx: Any) -> None:
@@ -203,6 +269,7 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
             invoice_id=document_id,
             features=ctx.features,
             services=ctx.services,
+            provided_fields=getattr(ctx, "provided_fields", frozenset()),
         )
 
     async def before_submit(doc: Any, ctx: Any) -> None:
@@ -307,6 +374,7 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
     return {
         "before_insert": reset_status,
         "validate": validate_dates,
+        "before_validate": validate_tax_number,
         "before_update": guard_status,
         "after_insert": after_insert,
         "after_update": after_update,
@@ -331,7 +399,13 @@ async def validate_settings(doc: Any, ctx: Any) -> None:
     """
     if not isinstance(doc, dict):
         return
-    code = valid_currency_code(doc.get("base_currency"))
+    raw = doc.get("base_currency")
+    if raw is None or str(raw).strip() == "":
+        # Empty is the stored fact "no explicit choice": the effective
+        # base stays the country pack currency (or USD without a pack).
+        doc["base_currency"] = ""
+        return
+    code = valid_currency_code(raw)
     if code is None:
         raise errors.ValidationError(
             "Invalid invoicing.InvoiceSettings document: base_currency is not ISO 4217",

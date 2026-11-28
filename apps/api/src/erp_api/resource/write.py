@@ -158,6 +158,9 @@ class RequestHookContext:
     user_id: UUID | None
     engine: EngineHandle
     document_id: UUID | None = None
+    #: Field names the client sent explicitly on a create (issue #64):
+    #: country-pack defaults may fill omitted fields, never these.
+    provided_fields: frozenset[str] = frozenset()
     staged_events: list[dict[str, Any]] = field(default_factory=list)
     escalations: list[str] = field(default_factory=list)
     settings_cache: dict[str, Any] = field(default_factory=dict)
@@ -512,6 +515,11 @@ async def create_document(
         doc["workflow_state"] = initial_state
     ctx = hook_ctx or RequestHookContext(
         tenant_id=engine.tenant_id, user_id=engine.user_id, engine=engine
+    )
+    # Blank/null is the UI's "untouched" form value: country-pack defaults
+    # may fill it exactly as if the client had omitted the field.
+    ctx.provided_fields = frozenset(
+        name for name, value in values.items() if value is not None and value != ""
     )
     controller = _build_controller(
         engine.registries, entity_key, doc, features=engine.features, services=engine.services

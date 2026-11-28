@@ -238,7 +238,14 @@ async def validate_journal_lines(
         raise errors.ValidationError(
             f"Invalid {JOURNAL_ENTRY} document: debits ({total_debit})"
             f" must equal credits ({total_credit})",
-            field_errors=[{"field": "lines", "message": "debits must equal credits"}],
+            field_errors=[
+                {
+                    "field": "lines",
+                    "code": "accounting.error.unbalanced",
+                    "message": "debits must equal credits",
+                }
+            ],
+            code="accounting.error.unbalanced",
         )
     if total_debit <= 0:
         raise errors.ValidationError(

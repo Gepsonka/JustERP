@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, JSX, KeyboardEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FileSpreadsheet, GitCompareArrows, Link2, Link2Off, Plus } from "lucide-react";
-import { useI18n } from "@justerp/engine";
+import { formatCurrencyDecimal, formatDate, useI18n } from "@justerp/engine";
 import {
   Button,
   Dialog,
@@ -42,7 +42,7 @@ const KEY = ["payments", "reconciliation"] as const;
  * `useI18n().t`.
  */
 export function ReconciliationPage(): JSX.Element {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const queryClient = useQueryClient();
   const [bankAccount, setBankAccount] = useState<string | null>(null);
   const [selectedLine, setSelectedLine] = useState<string | null>(null);
@@ -50,6 +50,8 @@ export function ReconciliationPage(): JSX.Element {
   const [party, setParty] = useState("");
   const [error, setError] = useState<string | null>(null);
   const lineRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const money = (value: string | null, currency: string): string =>
+    value === null ? "" : formatCurrencyDecimal(value, currency, language);
 
   const accounts = useQuery({
     queryKey: ["payments", "bank-accounts"],
@@ -245,22 +247,38 @@ export function ReconciliationPage(): JSX.Element {
             <Summary
               label={t("payments.reconciliation.gl_balance")}
               value={
-                reconciliation.data.summary.gl_balance ?? t("payments.reconciliation.unavailable")
+                reconciliation.data.summary.gl_balance === null
+                  ? t("payments.reconciliation.unavailable")
+                  : money(
+                      reconciliation.data.summary.gl_balance,
+                      reconciliation.data.summary.currency_code,
+                    )
               }
             />
             <Summary
               label={t("payments.reconciliation.statement_balance")}
-              value={reconciliation.data.summary.statement_closing_balance}
+              value={money(
+                reconciliation.data.summary.statement_closing_balance,
+                reconciliation.data.summary.currency_code,
+              )}
             />
             <Summary
               label={t("payments.reconciliation.difference")}
               value={
-                reconciliation.data.summary.difference ?? t("payments.reconciliation.unavailable")
+                reconciliation.data.summary.difference === null
+                  ? t("payments.reconciliation.unavailable")
+                  : money(
+                      reconciliation.data.summary.difference,
+                      reconciliation.data.summary.currency_code,
+                    )
               }
             />
             <Summary
               label={t("payments.reconciliation.unmatched")}
-              value={reconciliation.data.unmatched_amount}
+              value={money(
+                reconciliation.data.unmatched_amount,
+                reconciliation.data.summary.currency_code,
+              )}
             />
           </div>
           <div className="grid gap-4 lg:grid-cols-2">
@@ -295,7 +313,7 @@ export function ReconciliationPage(): JSX.Element {
                       }
                       onClick={() => selectLine(line.id)}
                     >
-                      <span>{line.line_date}</span>
+                      <span>{formatDate(line.line_date, language)}</span>
                       <span>
                         <span className="block">{line.description}</span>
                         <StatusBadge tone={line.payment_entry === null ? "warning" : "success"}>
@@ -304,7 +322,9 @@ export function ReconciliationPage(): JSX.Element {
                             : t("payments.reconciliation.matched")}
                         </StatusBadge>
                       </span>
-                      <span className="text-end tabular-nums">{line.amount}</span>
+                      <span className="text-end tabular-nums">
+                        {money(line.amount, line.currency_code)}
+                      </span>
                     </div>
                   ))}
                 </div>
@@ -352,8 +372,12 @@ export function ReconciliationPage(): JSX.Element {
                           </p>
                           <p className="text-xs text-muted-foreground">
                             {t("payments.reconciliation.payment_date")}:{" "}
-                            {suggestion.payment_entry.posting_date} ·{" "}
-                            {t("payments.reconciliation.remaining")}: {suggestion.remaining_amount}{" "}
+                            {formatDate(suggestion.payment_entry.posting_date, language)} ·{" "}
+                            {t("payments.reconciliation.remaining")}:{" "}
+                            {money(
+                              suggestion.remaining_amount,
+                              suggestion.payment_entry.currency_code,
+                            )}{" "}
                             · {t("payments.reconciliation.score")}: {suggestion.score}
                           </p>
                         </div>

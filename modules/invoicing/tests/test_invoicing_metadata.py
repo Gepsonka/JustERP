@@ -146,3 +146,26 @@ def test_invoicing_catalog_keys_use_the_module_namespace() -> None:
     keys = {key for key in catalog if not key.startswith("_")}
     assert keys
     assert all(key.startswith("invoicing.") for key in keys)
+
+
+def test_invoice_server_default_flags_survive_real_metadata_compilation() -> None:
+    """The shipped YAML flags reach the compiled fields the web form reads."""
+    from dataclasses import asdict
+
+    from erp_core.metadata.compiler import compile_entity_document
+
+    metadata = load_module_metadata("invoicing", REPO_ROOT)
+    for entity_key in ("invoicing.SalesInvoice", "invoicing.PurchaseInvoice"):
+        entity = next(item for item in metadata.entities if item.key == entity_key)
+        fields = [asdict(item) for item in metadata.fields if item.entity_key == entity_key]
+        compiled = compile_entity_document(
+            entity={**asdict(entity), "is_active": True},
+            fields=fields,
+            entity_patches=[],
+            customizations=[],
+            views=[],
+            version=1,
+        )
+        by_name = {field.name: field for field in compiled.fields}
+        assert by_name["currency_code"].server_default is True
+        assert by_name["tax_country"].server_default is True

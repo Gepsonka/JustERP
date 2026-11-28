@@ -25,6 +25,8 @@ uses:
 # mounts here in addition to /api/v1/m/purchasing so the paths other
 # modules and the web client use never change.
 api_prefix: /api/v1/purchasing
+i18n:
+  languages: [hu]
 navigation:
   - label: Suppliers
     icon: Truck

@@ -100,9 +100,18 @@ def invoice_status(grand_total: Decimal, outstanding: Decimal) -> str:
 class InvoiceService:
     """The ``invoicing.invoices`` facade payments consume."""
 
-    async def base_currency(self, connection: asyncpg.Connection, *, tenant_id: UUID) -> str:
-        """The ledger base currency from Invoice Settings (default USD)."""
-        return await base_currency(connection, tenant_id=tenant_id)
+    async def base_currency(
+        self,
+        connection: asyncpg.Connection,
+        *,
+        tenant_id: UUID,
+        services: Any = None,
+        features: Any = None,
+    ) -> str:
+        """The effective ledger base currency (settings > country pack > USD)."""
+        return await base_currency(
+            connection, tenant_id=tenant_id, services=services, features=features
+        )
 
     async def currency_info(
         self,
@@ -252,7 +261,14 @@ class InvoiceService:
             if amount <= 0:
                 raise errors.ValidationError(
                     "Invalid payment: allocated amounts must be greater than zero",
-                    field_errors=[{"field": "allocations", "message": "must be greater than zero"}],
+                    field_errors=[
+                        {
+                            "field": "allocations",
+                            "code": "invoicing.error.allocation_not_positive",
+                            "message": "must be greater than zero",
+                        }
+                    ],
+                    code="invoicing.error.allocation_not_positive",
                 )
             row = rows[key]
             docstatus = int(row["docstatus"])
@@ -276,6 +292,7 @@ class InvoiceService:
                         field_errors=[
                             {
                                 "field": "allocations",
+                                "code": "invoicing.error.outstanding_exceeds_total",
                                 "message": "the invoice outstanding amount cannot exceed its total",
                             }
                         ],
@@ -288,6 +305,7 @@ class InvoiceService:
                         field_errors=[
                             {
                                 "field": "allocations",
+                                "code": "invoicing.error.allocation_exceeds_outstanding",
                                 "message": "allocated more than the invoice outstanding amount",
                             }
                         ],

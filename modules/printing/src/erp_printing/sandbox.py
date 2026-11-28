@@ -34,8 +34,11 @@ Two layers, both mandatory:
 All failures surface as :class:`PrintTemplateError` subclasses, so
 callers (the API preview, the worker job) handle one hierarchy.
 
-``sandbox.py`` itself must stay free of relative and ``erp_*`` imports:
-the render child loads this file by path, outside the package.
+``sandbox.py`` itself must stay free of relative imports and of the
+printing/engine stack: the render child loads this file by path. The only
+``erp_*`` import is the pure ``erp_core.i18n.formats`` CLDR helper (Babel,
+no database/engine), so print output uses the same money/date rules as the
+UI instead of a second copy.
 """
 
 from __future__ import annotations
@@ -55,6 +58,21 @@ from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Any, Final
 
+from erp_core.i18n.formats import (
+    format_currency as _kernel_currency,
+)
+from erp_core.i18n.formats import (
+    format_date as _kernel_date,
+)
+from erp_core.i18n.formats import (
+    format_datetime as _kernel_datetime,
+)
+from erp_core.i18n.formats import (
+    format_number as _kernel_number,
+)
+from erp_core.i18n.formats import (
+    format_time as _kernel_time,
+)
 from jinja2 import StrictUndefined, Undefined
 from jinja2.exceptions import (
     SecurityError as JinjaSecurityError,
@@ -191,44 +209,84 @@ def _utcnow() -> datetime:
     return datetime.now(UTC)
 
 
-def format_date(value: Any, fmt: str = "%Y-%m-%d") -> str:
-    """Format a date/datetime/ISO string (``{{ doc.posting_date|format_date }}``)."""
-    if value is None or value is False:
-        return ""
+def _as_date(value: Any) -> date | datetime | None:
+    if isinstance(value, (datetime, date)):
+        return value
     if isinstance(value, str):
         text = value.strip()
         if not text:
-            return ""
+            return None
         try:
-            parsed: date | datetime = datetime.fromisoformat(text)
+            return datetime.fromisoformat(text)
         except ValueError:
             try:
-                parsed = date.fromisoformat(text)
+                return date.fromisoformat(text)
             except ValueError:
-                return text
-        value = parsed
-    if isinstance(value, datetime):
-        return value.strftime(fmt)
-    if isinstance(value, date):
-        return value.strftime(fmt)
-    return str(value)
+                return None
+    return None
 
 
-def format_datetime(value: Any, fmt: str = "%Y-%m-%d %H:%M") -> str:
+def format_date(value: Any, fmt: str | None = None, *, locale: str | None = None) -> str:
+    """Format a date/datetime/ISO string (``{{ doc.posting_date|format_date }}``).
+
+    Without a document ``locale`` this keeps the historical ISO default and
+    any explicit strftime pattern. With a locale, no pattern means CLDR's
+    medium date style; an explicit pattern still wins.
+    """
+    if value is None or value is False:
+        return ""
+    if locale is None:
+        parsed = _as_date(value)
+        if parsed is None:
+            return str(value)
+        return parsed.strftime(fmt or "%Y-%m-%d")
+    if fmt is not None:
+        parsed = _as_date(value)
+        return str(value) if parsed is None else parsed.strftime(fmt)
+    try:
+        return _kernel_date(value, locale=locale)
+    except (TypeError, ValueError, OverflowError):
+        return str(value)
+
+
+def format_datetime(value: Any, fmt: str | None = None, *, locale: str | None = None) -> str:
     """Format a datetime/ISO string (``{{ doc.created_at|format_datetime }}``)."""
-    return format_date(value, fmt)
+    if value is None or value is False:
+        return ""
+    if locale is None:
+        parsed = _as_date(value)
+        if parsed is None:
+            return str(value)
+        return parsed.strftime(fmt or "%Y-%m-%d %H:%M")
+    if fmt is not None:
+        parsed = _as_date(value)
+        return str(value) if parsed is None else parsed.strftime(fmt)
+    try:
+        return _kernel_datetime(value, locale=locale)
+    except (TypeError, ValueError, OverflowError):
+        return str(value)
 
 
-def format_time(value: Any, fmt: str = "%H:%M") -> str:
+def format_time(value: Any, fmt: str | None = None, *, locale: str | None = None) -> str:
     """Format a time/datetime/ISO string (``{{ doc.slot|format_time }}``)."""
     if value is None or value is False:
         return ""
-    if isinstance(value, time):
-        return value.strftime(fmt)
-    return format_date(value, fmt)
+    if locale is None or fmt is not None:
+        if isinstance(value, time):
+            return value.strftime(fmt or "%H:%M")
+        parsed = _as_date(value)
+        if parsed is None:
+            return str(value)
+        return parsed.strftime(fmt or "%H:%M")
+    try:
+        if isinstance(value, time):
+            value = datetime.combine(date.today(), value)
+        return _kernel_time(value, locale=locale)
+    except (TypeError, ValueError, OverflowError):
+        return str(value)
 
 
-def format_number(value: Any, decimals: int = 2) -> str:
+def format_number(value: Any, decimals: int = 2, *, locale: str | None = None) -> str:
     """Format a number with grouping (``{{ line.qty|format_number(0) }}``)."""
     if value is None or value is False:
         return ""
@@ -237,7 +295,12 @@ def format_number(value: Any, decimals: int = 2) -> str:
     except (TypeError, ValueError):
         return str(value)
     places = max(0, int(decimals))
-    return f"{number:,.{places}f}"
+    if locale is None:
+        return f"{number:,.{places}f}"
+    try:
+        return _kernel_number(value, locale=locale, decimals=places)
+    except (TypeError, ValueError):
+        return str(value)
 
 
 _CURRENCY_SYMBOLS: Final[Mapping[str, str]] = {
@@ -252,11 +315,14 @@ _CURRENCY_SYMBOLS: Final[Mapping[str, str]] = {
 }
 
 
-def format_currency(value: Any, currency: str = "USD", decimals: int = 2) -> str:
+def format_currency(
+    value: Any, currency: str = "USD", decimals: int = 2, *, locale: str | None = None
+) -> str:
     """Format money (``{{ doc.total|format_currency(doc.currency) }}``).
 
-    A tiny built-in symbol table covers the common codes; unknown codes
-    fall back to ``"<CODE> 1,234.56"`` so nothing renders bare.
+    With a document locale the kernel CLDR rule decides (HUF keeps fillér
+    when stored, whole forint without them; EUR two places; JPY none).
+    Without a locale the tiny built-in symbol table keeps the old output.
     """
     if value is None or value is False:
         return ""
@@ -265,6 +331,11 @@ def format_currency(value: Any, currency: str = "USD", decimals: int = 2) -> str
     except (TypeError, ValueError):
         return str(value)
     code = (currency or "USD").upper()
+    if locale is not None:
+        try:
+            return _kernel_currency(value, code, locale=locale)
+        except (TypeError, ValueError, OverflowError):
+            return str(value)
     symbol = _CURRENCY_SYMBOLS.get(code, f"{code} ")
     places = max(0, int(decimals))
     if code == "JPY" and decimals == 2:
@@ -707,8 +778,13 @@ class _HardenedEnvironment(SandboxedEnvironment):
         return value
 
 
-def build_environment() -> SandboxedEnvironment:
-    """Build the hardened template environment (one per render; cheap)."""
+def build_environment(locale: str | None = None) -> SandboxedEnvironment:
+    """Build the hardened template environment (one per render; cheap).
+
+    ``locale`` binds the formatting filters to the document language so a
+    PDF/e-mail renders numbers, money and dates like the UI; templates may
+    still pass an explicit strftime format to override the date style.
+    """
     env = _HardenedEnvironment(
         loader=None,
         autoescape=True,
@@ -719,11 +795,11 @@ def build_environment() -> SandboxedEnvironment:
     for name in list(env.filters.keys()):
         if name not in ALLOWED_FILTERS:
             del env.filters[name]
-    env.filters["format_date"] = format_date
-    env.filters["format_datetime"] = format_datetime
-    env.filters["format_time"] = format_time
-    env.filters["format_number"] = format_number
-    env.filters["format_currency"] = format_currency
+    env.filters["format_date"] = functools.partial(format_date, locale=locale)
+    env.filters["format_datetime"] = functools.partial(format_datetime, locale=locale)
+    env.filters["format_time"] = functools.partial(format_time, locale=locale)
+    env.filters["format_number"] = functools.partial(format_number, locale=locale)
+    env.filters["format_currency"] = functools.partial(format_currency, locale=locale)
     env.filters["barcode"] = barcode_svg
     env.filters["qrcode"] = qrcode_svg
     env.filters["format"] = _checked_format(env.filters["format"])
@@ -762,7 +838,9 @@ def _render_in_process(
     Never call this from the API or worker: use :func:`render_html` or
     :func:`render_html_async`, which run it in the killable child.
     """
-    env = build_environment()
+    raw_locale = context.get("locale")
+    locale = raw_locale if isinstance(raw_locale, str) and raw_locale.strip() else None
+    env = build_environment(locale)
     template = _compile(source, env)
     try:
         rendered = template.render(dict(context))

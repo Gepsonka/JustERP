@@ -7,8 +7,11 @@ The optional **Hungary VAT** pack (`tax_hu`) provides Hungarian VAT
 (ÁFA) rates and categories to the kernel tax engine. It is a country
 pack, not an accounting localization: the rates, the invoice tax lines
 and the ledger posting are included, while the Hungarian chart of
-accounts, NAV Online Számla reporting, EKÁER and Hungarian translations
-are future work (the chart is ticket #64).
+accounts, NAV Online Számla reporting and EKÁER are future work. The pack
+also implements the kernel country pack hook for Hungary (issue #64):
+Hungarian language/locale, HUF with no fillér in display but two stored
+minor units, Monday-first weeks, four-digit postal codes, adószám
+validation and a 1 January fiscal-year default.
 
 Enable **Hungary VAT** in the Apps catalog, then open **Accounting →
 Tax Settings** and choose **Hungary VAT (ÁFA)** as the active provider.
@@ -73,9 +76,22 @@ and the exempt, reverse-charge, intra-EU and export categories on
 install; every seeded row is marked **Seeded** and can be inspected in
 **Accounting → Tax Rates** and **Tax Categories**.
 
+## Country pack defaults
+
+**Accounting → Companies** (the kernel Company) is where the tenant
+chooses **Country: HU**, optionally **Language: hu** and **Currency:
+HUF**. The pack fills blanks, never explicit values, and new invoices use
+HUF/HU when the request omitted them — unless the tenant's Invoice
+Settings base currency is explicit (explicit > settings > pack). The
+Company country picker is fed by `GET /api/v1/countries`: all ISO
+countries remain selectable, and an available pack is listed first with
+its badge. The catalog and Tax Settings UI are
+also available in Hungarian (beta, machine-assisted first draft pending
+native review); see [Country packs](../authoring/country-packs.md).
+
 ## Future work
 
-- Hungarian chart of accounts and account numbering (ticket #64).
+- Hungarian chart of accounts and account numbering.
 - NAV Online Számla real-time invoice reporting.
 - EKÁER transport reporting.
 - Hungarian withholding and other special regimes.

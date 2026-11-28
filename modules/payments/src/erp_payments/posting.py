@@ -219,7 +219,14 @@ async def _validate_header(
     if not amount.is_finite() or amount <= 0 or amount >= MAX_AMOUNT:
         raise errors.ValidationError(
             f"Invalid {PAYMENT_ENTRY} document: the amount is out of range",
-            field_errors=[{"field": "amount", "message": "must be greater than zero"}],
+            field_errors=[
+                {
+                    "field": "amount",
+                    "code": "payments.error.amount_not_positive",
+                    "message": "must be greater than zero",
+                }
+            ],
+            code="payments.error.amount_not_positive",
         )
     currency = valid_currency_code(header["currency_code"])
     if currency is None:
@@ -370,7 +377,11 @@ def _check_allocation_envelope(
         raise errors.ValidationError(
             "Invalid payment: allocations exceed the payment amount",
             field_errors=[
-                {"field": "allocations", "message": "allocated more than the payment amount"}
+                {
+                    "field": "allocations",
+                    "code": "payments.error.allocation_exceeds_payment",
+                    "message": "allocated more than the payment amount",
+                }
             ],
         )
     expected_label = "Sales Invoice" if payment_type == RECEIVE else "Purchase Invoice"
@@ -482,6 +493,7 @@ async def _plan_allocations(
                 field_errors=[
                     {
                         "field": f"allocations[{index}].allocated_amount",
+                        "code": "payments.error.allocation_exceeds_outstanding",
                         "message": "allocated more than the invoice outstanding amount",
                     }
                 ],
@@ -714,7 +726,11 @@ async def prepare_payment(
         currency=currency,
         amount=amount,
     )
-    base = valid_currency_code(await service.base_currency(connection, tenant_id=tenant_id))
+    base = valid_currency_code(
+        await service.base_currency(
+            connection, tenant_id=tenant_id, services=services, features=features
+        )
+    )
     if base is None:
         base = DEFAULT_CURRENCY
     rate = await _resolve_rate(

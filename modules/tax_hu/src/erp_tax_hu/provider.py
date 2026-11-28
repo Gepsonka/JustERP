@@ -93,10 +93,17 @@ class _Settings:
     allow_line_override: bool
 
 
-def _line_error(index: int, field: str, message: str) -> errors.ValidationError:
+def _line_error(
+    index: int, field: str, message: str, *, code: str | None = None
+) -> errors.ValidationError:
+    """One tax-line refusal with an optional module-localized catalog code."""
+    entry = {"field": f"lines[{index}].{field}", "message": message}
+    if code:
+        entry["code"] = code
     return errors.ValidationError(
         f"Invalid tax line {index}: {message}",
-        field_errors=[{"field": f"lines[{index}].{field}", "message": message}],
+        field_errors=[entry],
+        code=code,
     )
 
 
@@ -195,13 +202,19 @@ class HungarianTaxProvider:
         category_code = text_or_none(line.tax_category) or self._default_category(context, settings)
         category = categories.get(category_code.lower())
         if category is None:
-            raise _line_error(index, "tax_category", f"unknown tax category {category_code!r}")
+            raise _line_error(
+                index,
+                "tax_category",
+                f"unknown tax category {category_code!r}",
+                code="tax_hu.error.unknown_category",
+            )
         rate_row = rates.get(category.id)
         if rate_row is None:
             raise _line_error(
                 index,
                 "tax_category",
                 f"no {category.code!r} tax rate is valid on {context.document_date.isoformat()}",
+                code="tax_hu.error.no_valid_rate",
             )
         rate = rate_row.rate
         code = rate_row.code

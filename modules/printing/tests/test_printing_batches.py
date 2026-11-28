@@ -111,6 +111,7 @@ async def tenant() -> AsyncIterator[dict[str, Any]]:
             await admin.execute("DELETE FROM printing.print_job WHERE tenant_id = $1", tenant_id)
             await admin.execute("DELETE FROM printing.print_format WHERE tenant_id = $1", tenant_id)
             await admin.execute("DELETE FROM crm.customer WHERE tenant_id = $1", tenant_id)
+            await admin.execute("DELETE FROM core.company WHERE tenant_id = $1", tenant_id)
             await admin.execute("DELETE FROM core.naming_counter WHERE tenant_id = $1", tenant_id)
             await admin.execute("DELETE FROM events.outbox WHERE tenant_id = $1", tenant_id)
             await admin.execute(
@@ -424,3 +425,57 @@ async def test_batch_500_runs_as_job_without_blocking(
 
     settings = s3_settings_from_env()
     get_s3_client(settings).delete_object(Bucket=settings.bucket, Key=key)
+
+
+async def test_worker_batch_pdf_localizes_body_and_first_page_header(
+    tenant: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PRINTING_PDF_BACKEND", "test-double")
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        await admin.execute(
+            "INSERT INTO core.company (id, tenant_id, name, company_name, country, language)"
+            " VALUES ($1, $2, 'COMP-PRT-BATCH', 'Acme Kft', 'HU', 'hu')",
+            uuid.uuid4(),
+            tenant["tenant_id"],
+        )
+    finally:
+        await admin.close()
+    admin_app = _app_for(tenant, "admin", ("Tenant Admin",))
+    made = await _request(
+        admin_app,
+        "POST",
+        FORMATS,
+        json={
+            "entity": CUSTOMER,
+            "title": "Localized batch",
+            "template": '{{ "2026-01-04"|format_date }}|{{ 301.5|format_currency("HUF") }}',
+            "header_html": '{{ "2026-02-05"|format_date }}',
+        },
+    )
+    assert made.status_code == 201, made.text
+    ids = await _seed_customers_api(admin_app, 1)
+    queued = await _request(
+        admin_app,
+        "POST",
+        BATCHES,
+        json={"entity": CUSTOMER, "document_ids": ids, "mode": "combined"},
+    )
+    assert queued.status_code == 202, queued.text
+    body = queued.json()
+    outcome = await _run_batch(tenant["tenant_id"], body["batch_id"])
+    assert outcome["pdf_size"] > 0
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        key = await admin.fetchval(
+            "SELECT result_key FROM printing.print_batch WHERE id = $1", UUID(body["batch_id"])
+        )
+    finally:
+        await admin.close()
+    from erp_core.storage import get_s3_client, s3_settings_from_env
+
+    settings = s3_settings_from_env()
+    stored = get_s3_client(settings).get_object(Bucket=settings.bucket, Key=key)["Body"].read()
+    assert b"2026. jan. 4." in stored
+    assert b"301,50" in stored
+    assert b"2026. febr. 5." in stored

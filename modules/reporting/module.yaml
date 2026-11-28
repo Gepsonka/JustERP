@@ -22,6 +22,8 @@ uses:
   - feature: printing.render
     fallback: skip
     reason: PDF exports render through the printing feature when it is enabled
+i18n:
+  languages: [hu]
 navigation:
   - label: Reports
     icon: BarChart3

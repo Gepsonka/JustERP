@@ -1,6 +1,7 @@
 import { defineFrontendModule, registerModuleCatalogs, type CatalogLoader } from "@justerp/engine";
 import { INVOICE_ENTITY, makeInvoice } from "./invoicingApi.js";
 import { MakeInvoiceButton } from "./MakeInvoiceButton.js";
+import { TaxNumberField } from "./TaxNumberField.js";
 
 /**
  * Module catalogs (issue 254 §5): own namespace (`invoicing.`), loaded
@@ -24,7 +25,10 @@ export { MakeInvoiceButton } from "./MakeInvoiceButton.js";
 
 export default defineFrontendModule({
   name: "invoicing",
-  widgets: {},
+  widgets: {
+    "invoicing.SalesInvoice.tax_number": TaxNumberField,
+    "invoicing.PurchaseInvoice.tax_number": TaxNumberField,
+  },
   slots: {
     "sales.SalesOrder.form.actions": MakeInvoiceButton,
     "sales.DeliveryNote.form.actions": MakeInvoiceButton,

@@ -24,6 +24,7 @@ describe("language registry", () => {
       "es",
       "fr",
       "de",
+      "hu",
       "pt-BR",
       "zh-Hans",
       "ja",

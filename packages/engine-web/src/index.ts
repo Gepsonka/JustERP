@@ -90,9 +90,13 @@ export {
   toTagged,
 } from "./expressions/index.js";
 export {
+  currencyFractionDigits,
+  currencyStorageFractionDigits,
+  currencyValueFractionDigits,
   formatCurrencyDecimal,
   formatDecimalString,
   formatPercentScaled,
+  formatPercentValue,
   decimalStringFromValue,
   getDecimalSeparators,
   groupIntString,

@@ -95,3 +95,50 @@ describe("TableWidget", () => {
     expect(onChange).toHaveBeenLastCalledWith([{ item: "Bolt", qty: null, rate: "19.99" }]);
   });
 });
+
+describe("TableWidget locale", () => {
+  const decimalDef: FieldDef = {
+    name: "items",
+    type: "table",
+    label: "Items",
+    options: {
+      fields: [
+        { name: "item", type: "data", label: "Item" },
+        { name: "rate", type: "decimal", label: "Rate" },
+      ],
+    },
+  };
+
+  function renderLocale(locale: string) {
+    const onChange = vi.fn();
+    render(
+      <TableWidget
+        def={decimalDef}
+        value={[{ item: "Bolt", rate: "19.99" }]}
+        onChange={onChange}
+        locale={locale}
+      />,
+    );
+    return onChange;
+  }
+
+  it("displays and parses decimal cells in hu even with an en browser", () => {
+    const onChange = renderLocale("hu");
+    const input = screen.getByLabelText("Rate row 1");
+    expect(input).toHaveValue("19,99");
+    fireEvent.change(input, { target: { value: "1234,56" } });
+    expect(onChange).toHaveBeenLastCalledWith([{ item: "Bolt", rate: "1234.56" }]);
+    fireEvent.change(input, { target: { value: "1 234,56" } });
+    expect(onChange).toHaveBeenLastCalledWith([{ item: "Bolt", rate: "1234.56" }]);
+    fireEvent.change(input, { target: { value: "1.234,56" } });
+    expect(onChange).toHaveBeenLastCalledWith([{ item: "Bolt", rate: "1.234,56" }]);
+  });
+
+  it("uses en-US separators in the reverse locale combination", () => {
+    const onChange = renderLocale("en-US");
+    const input = screen.getByLabelText("Rate row 1");
+    expect(input).toHaveValue("19.99");
+    fireEvent.change(input, { target: { value: "1,234.56" } });
+    expect(onChange).toHaveBeenLastCalledWith([{ item: "Bolt", rate: "1234.56" }]);
+  });
+});

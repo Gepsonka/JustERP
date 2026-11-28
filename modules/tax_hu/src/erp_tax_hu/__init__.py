@@ -18,10 +18,12 @@ from typing import Any
 from uuid import UUID
 
 from erp_core import errors
+from erp_core.countries import CountryPack, country_pack_feature, country_pack_service_name
 from erp_core.modules.registration import Module, RegistrationContext, TenantContext
 from erp_core.naming import allocate_name
 from erp_core.tax import TaxProvider, provider_service_name
 
+from erp_tax_hu.country import HungaryCountryPack
 from erp_tax_hu.provider import HungarianTaxProvider
 
 __all__ = ["HungaryTaxModule", "module"]
@@ -215,6 +217,14 @@ class HungaryTaxModule(Module):
             provider_service_name("hu"),
             HungarianTaxProvider(),
             protocol=TaxProvider,
+        )
+        # Country pack hook (issue #64): regional defaults through the same
+        # service registry seam, so the kernel never names this module.
+        ctx.features.provide(country_pack_feature("HU"))
+        ctx.services.provide(
+            country_pack_service_name("HU"),
+            HungaryCountryPack(),
+            protocol=CountryPack,
         )
         ctx.hooks.register(TAX_CATEGORY, "validate", _validate_category)
         ctx.hooks.register(TAX_RATE, "validate", _validate_rate)

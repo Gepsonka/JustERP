@@ -27,7 +27,9 @@ from erp_printing.sandbox import (
     build_environment,
     format_currency,
     format_date,
+    format_datetime,
     format_number,
+    format_time,
     render_html,
     render_html_async,
     validate_templates,
@@ -177,6 +179,29 @@ def test_format_currency_filter() -> None:
     assert format_currency(1234.5, "EUR") == "€1,234.50"
     assert format_currency(1000, "JPY") == "¥1,000"
     assert format_currency(10, "XXQ") == "XXQ 10.00"
+
+
+def test_locale_filters_follow_the_document_language() -> None:
+    assert format_currency(1234.56, "HUF", locale="hu") == "1\u00a0234,56\u00a0Ft"
+    assert format_currency(1234.56, "EUR", locale="hu") == "1\u00a0234,56\u00a0EUR"
+    assert format_number(1234.5, 2, locale="hu") == "1\u00a0234,50"
+    assert format_date("2026-03-04", locale="hu") == "2026. márc. 4."
+    assert format_date("2026-03-04", "%Y-%m-%d", locale="hu") == "2026-03-04"
+    assert format_date("2026-03-04") == "2026-03-04"
+    assert "2026. márc. 4." in format_datetime("2026-03-04T10:00:00", locale="hu")
+    assert "10:00" in format_time("2026-03-04T10:00:00", locale="hu")
+    assert format_time("14:07:00", locale="hu") == "14:07"
+    rendered = render_html(
+        "{{ doc.total|format_currency(doc.currency) }}|"
+        "{{ doc.qty|format_number(2) }}|{{ doc.date|format_date }}",
+        {
+            "locale": "hu",
+            "doc": {"total": 1234.56, "currency": "HUF", "qty": 1234.5, "date": "2026-03-04"},
+        },
+    )
+    assert "1\u00a0234,56\u00a0Ft" in rendered
+    assert "1\u00a0234,50" in rendered
+    assert "2026. márc. 4." in rendered
 
 
 def test_environment_allowlists_are_exact() -> None:
@@ -339,6 +364,9 @@ def test_sandbox_module_has_no_relative_or_package_imports() -> None:
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom):
             assert node.level == 0, f"relative import in sandbox.py: {ast.dump(node)}"
+            # The pure CLDR helper is the one allowed package import.
+            if node.module == "erp_core.i18n.formats":
+                continue
             assert not (node.module or "").startswith("erp_"), f"package import: {node.module}"
         if isinstance(node, ast.Import):
             for alias in node.names:

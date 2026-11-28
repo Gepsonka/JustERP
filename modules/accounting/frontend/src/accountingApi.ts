@@ -235,6 +235,8 @@ export async function reopenYear(
 /** One statement column: a period range or a balance-sheet as-of date. */
 export interface StatementPeriod {
   label: string;
+  label_code?: "as_of" | "date" | "range";
+  label_args?: Record<string, string>;
   start_date: string | null;
   end_date: string;
 }

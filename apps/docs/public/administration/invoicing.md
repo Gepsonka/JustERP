@@ -16,7 +16,7 @@ to pick accounts, fills the posting defaults:
 
 | Setting                | Used by           | Fallback when empty                            |
 | ---------------------- | ----------------- | ---------------------------------------------- |
-| Base currency          | Both              | `USD`                                          |
+| Base currency          | Both              | Country pack currency, then `USD`              |
 | Receivable account     | Sales invoices    | First enabled leaf with type `receivable`      |
 | Income account         | Sales lines       | First enabled leaf with root type `Income`     |
 | Tax payable account    | Sales tax         | First enabled leaf, type `tax`, root Liability |
@@ -47,7 +47,12 @@ and payable per foreign currency you invoice in, and point Invoice
 Settings at the base-currency ones.
 
 The base currency is an ISO-4217 code (three letters, stored uppercase)
-and, with Master data enabled, must be an active currency. The Payments
+and, with Master data enabled, must be an active currency. Leave it
+blank to mean “no explicit choice”: the enabled country pack’s currency
+is used, then USD. A draft keeps its resolved base snapshot until the
+tenant base, its currency or its posting date changes; when the base
+changes, the exchange rate is re-resolved from Currency Rates rather than
+keeping the old rate. The Payments
 module reads it as the ledger base for payment postings; its advance
 account is configured separately in [Payment
 Settings](./payments.md). The general

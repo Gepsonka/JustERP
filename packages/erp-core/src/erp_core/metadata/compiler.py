@@ -272,6 +272,7 @@ class CompiledField(BaseModel):
     permlevel: int = 0
     allow_on_submit: bool = False
     personal_data: bool = False
+    server_default: bool = False
     in_list_view: bool = False
     in_filter: bool = False
 
@@ -416,6 +417,7 @@ def _base_field_mappings(
             or bool(row.get("allow_on_submit", False)),
             "personal_data": bool(row.get("personal_data", False))
             or bool(raw.get("personal_data", False)),
+            "server_default": bool(raw.get("server_default", False)),
             "options": _coerce_json(row.get("options")) or {},
             "in_list_view": bool(row["in_list_view"]),
             "in_filter": bool(row["in_filter"]),
@@ -511,6 +513,8 @@ def _child_column_defs(
         target = raw.get("target")
         if isinstance(target, str) and target:
             entry["target"] = target
+        if bool(raw.get("server_default", False)):
+            entry["server_default"] = True
         defs.append(entry)
     return defs
 
@@ -927,6 +931,7 @@ def compile_entity_document(
             ),
             allow_on_submit=bool(item.get("allow_on_submit", False)),
             personal_data=bool(item.get("personal_data", False)),
+            server_default=bool(item.get("server_default", False)),
             in_list_view=bool(item.get("in_list_view", False)),
             in_filter=bool(item.get("in_filter", False)),
         )

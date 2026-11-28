@@ -20,6 +20,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from erp_api.access import router as access_router
 from erp_api.branding import router as branding_router
+from erp_api.countries import router as countries_router
 from erp_api.customization import router as customization_router
 from erp_api.docs import router as docs_router
 from erp_api.features import router as features_router
@@ -186,6 +187,7 @@ def create_app(
     # ``/meta/{entity}`` route, so they register before ``meta_router``.
     app.include_router(navigation_router)
     app.include_router(languages_router)
+    app.include_router(countries_router)
     app.include_router(tenants_router)
     app.include_router(features_router)
     app.include_router(frontend_modules_meta_router)
@@ -280,7 +282,7 @@ def create_app(
             "validation_error",
             problem_title("validation_error", language),
             detail=localize_detail(exc, language=language),
-            errors=localize_field_errors(exc.field_errors, language=language),
+            errors=localize_field_errors(exc.field_errors, language=language, params=exc.params),
             language=language,
         )
 
@@ -298,7 +300,7 @@ def create_app(
             "validation_error",
             problem_title("validation_error", language),
             detail=localize_detail(exc, language=language),
-            errors=localize_field_errors(exc.field_errors, language=language),
+            errors=localize_field_errors(exc.field_errors, language=language, params=exc.params),
             language=language,
         )
 
@@ -345,7 +347,7 @@ def create_app(
             "conflict",
             problem_title("conflict", language),
             detail=localize_detail(exc, language=language),
-            errors=localize_field_errors(exc.field_errors, language=language),
+            errors=localize_field_errors(exc.field_errors, language=language, params=exc.params),
             details=exc.details or None,
             language=language,
         )

@@ -157,6 +157,7 @@ Required: `name`, `type`, `label`, `storage`, `module`
 | `personal_data` | `boolean` |
 | `read_only` | `boolean` |
 | `required` | `boolean` |
+| `server_default` | `boolean` |
 | `storage` | `string` |
 | `target` | `string \| null` |
 | `type` | `string` |
@@ -173,6 +174,57 @@ Required: `key`, `view_type`, `layout`
 | `key` | `string` |
 | `layout` | `array[object]` |
 | `view_type` | `string` |
+
+## `CountryDefaultsOut`
+
+Type: `object`
+
+Required: `code`, `name`, `language`, `locale`, `currency`, `tax_id_label`
+
+| Property | Type |
+| --- | --- |
+| `code` | `string` |
+| `currency` | `string` |
+| `default_tax_provider` | `string \| null` |
+| `language` | `string` |
+| `locale` | `string` |
+| `name` | `string` |
+| `tax_id_hint` | `string \| null` |
+| `tax_id_label` | `string` |
+| `tax_id_pattern` | `string \| null` |
+
+## `CountryListOut`
+
+Type: `object`
+
+| Property | Type |
+| --- | --- |
+| `countries` | `array[CountryPackOut]` |
+| `selected` | `string \| null` |
+| `selected_pack` | `CountryPackOut \| null` |
+
+## `CountryPackOut`
+
+Type: `object`
+
+Required: `defaults`
+
+| Property | Type |
+| --- | --- |
+| `available` | `boolean` |
+| `defaults` | `CountryDefaultsOut` |
+| `reason` | `string \| null` |
+
+## `CountryPackResponse`
+
+Type: `object`
+
+Required: `country`
+
+| Property | Type |
+| --- | --- |
+| `country` | `CountryPackOut` |
+| `selected` | `boolean` |
 
 ## `CustomFieldCreate`
 

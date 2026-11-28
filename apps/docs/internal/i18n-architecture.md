@@ -2,10 +2,13 @@
 title: "Localization architecture"
 ---
 
-Slice 1 of issue 254: the kernel language mechanism end to end, proven
-on the shell, sign-in, profile and error boundaries plus one module
-(CRM, in German and Japanese). The remaining kernel pages convert family
-by family in later slices; per-module catalogs land per module.
+Issue 254 built the kernel language mechanism end to end; issue 64 adds
+Hungarian (beta, machine-assisted first draft pending native review) for
+the Phase 3 finance application and finance-facing kernel menus, country
+pack hooks, module error codes and the formatting audit. The kernel
+catalog is marked partial: access-role/matrix, user, custom-field and
+theme admin screens still contain English source values, reported honestly
+by `erp i18n stats`.
 
 ## The pieces
 
@@ -51,7 +54,37 @@ translation pass pending)`, never as `FAIL`. Wave-1 translations are
   day one, logical CSS properties in the shell chrome.
 - **Server formatting**: `RenderContext` (language + time zone) over
   Babel/CLDR; CSV/XLSX exports stay locale-neutral with an explicit
-  opt-in.
+  opt-in. Money shows CLDR display digits only for whole amounts and the
+  full storage scale for fractions (`302 Ft`, `301,50 Ft`). The
+  `i18n/currency_places.json` table is the source for those display and
+  storage scales; engine-web ships a package-local copy with a parity test
+  that fails if the two files diverge.
+  Print templates
+  receive the document -> company -> tenant language, call the kernel
+  formatters, and keep the historical ISO/English output when no
+  non-English language is resolved.
+- **Catalog validation**: `erp i18n check` parses every message with the
+  shared ICU parser, compares placeholders with English, validates plural
+  categories per language, rejects empty/HTML values, and warns when a
+  complete catalog still has many English-identical values.
+- **Module errors**: a `DomainError.code` may be a module-namespaced
+  catalog key (`tax_hu.error.unknown_category`); the API resolves it
+  through the module catalog per request language and falls back to the
+  English source text.
+- **Country packs** (`erp_core.countries`): a runtime-checkable protocol
+  registered as `country.pack.<code>` plus the matching tenant feature.
+  The kernel Company country selects one; defaults fill only omitted
+  fields. Tax Settings stores an empty provider until a person chooses,
+  so the pack suggestion survives a settings read; an explicit `simple`
+  wins. `GET /api/v1/countries` lists them; no kernel code names a pack.
+- **Navigation sections**: each module contributes
+  `<module>.nav.section.<slug>`; modules without catalogs fall back to the
+  shared kernel section keys. Shared sections such as Accounting resolve
+  to one label, never an English/Hungarian pair. `erp i18n check` requires
+  the key in every language the module declares, including the title used
+  by automatic entity rows; modules without a catalog and kernel menu
+  entries use shared kernel keys. Navigation's automatic entity rows go
+  through the same label and section helpers as manifest entries.
 
 ## Library choices
 
@@ -76,7 +109,8 @@ translation pass pending)`, never as `FAIL`. Wave-1 translations are
 
 ## Not in slice 1
 
-Remaining kernel pages (admin, views, activity), per-module catalogs
-beyond CRM/de/ja, admin UI for label editing, Supabase Auth email
-template translation (configuration only), documentation-site
-translation, collation/sorting, country packs (stays in #64).
+Remaining kernel pages (admin, views, activity), more languages for the
+finance modules, admin UI for label editing, Supabase Auth email template
+translation (configuration only), documentation-site translation and
+collation/sorting. Country packs are now implemented; the Hungarian
+charts/NAV/EKÁER stay separate tickets.

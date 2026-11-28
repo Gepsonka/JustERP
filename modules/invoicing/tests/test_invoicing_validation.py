@@ -68,7 +68,7 @@ async def test_oversized_amounts_are_a_400(
     assert listed.json()["items"] == []
 
 
-@pytest.mark.parametrize("value", ["", "; drop table x;--", "A" * 200, "US", "US1"])
+@pytest.mark.parametrize("value", ["; drop table x;--", "A" * 200, "US", "US1"])
 async def test_base_currency_shape_is_refused(
     invoicing_tenants: dict[str, Any], value: str
 ) -> None:
@@ -83,6 +83,21 @@ async def test_base_currency_shape_is_refused(
     )
     assert response.status_code == 400, response.text
     assert any(error["field"] == "base_currency" for error in response.json()["errors"])
+
+
+async def test_blank_base_currency_stores_no_explicit_choice(
+    invoicing_tenants: dict[str, Any],
+) -> None:
+    app = app_for(invoicing_tenants["users"]["admin"], ("Tenant Admin",))
+    read = await api_request(app, "GET", f"/api/v1/settings/{SETTINGS}")
+    response = await api_request(
+        app,
+        "PATCH",
+        f"/api/v1/settings/{SETTINGS}",
+        json={"version": read.json()["version"], "base_currency": ""},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["base_currency"] == ""
 
 
 async def test_base_currency_is_uppercased(invoicing_tenants: dict[str, Any]) -> None:

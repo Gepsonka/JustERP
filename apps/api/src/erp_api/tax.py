@@ -14,7 +14,6 @@ from typing import Annotated
 from uuid import UUID
 
 from erp_core.deps import CurrentContext, TransactionContext
-from erp_core.modules.features import FeaturesView
 from erp_core.permissions import require_permission
 from erp_core.tax import (
     PROVIDER_FEATURE_PREFIX,
@@ -27,6 +26,7 @@ from pydantic import BaseModel, Field
 
 from erp_api.ratelimit import require_rate_limit
 from erp_api.registries import EngineRegistries, get_engine_registries
+from erp_api.tenant_scope import feature_view
 
 router = APIRouter(
     prefix="/api/v1/tax",
@@ -64,17 +64,7 @@ async def list_tax_providers(
 ) -> TaxProvidersResponse:
     """List registered providers and whether this tenant may use them."""
     tenant_id = UUID(ctx.tenant_id)
-    rows = await tx.connection.fetch(
-        "SELECT module FROM meta.tenant_module WHERE tenant_id = $1 AND state = 'enabled'",
-        tenant_id,
-    )
-    enabled = {str(row["module"]) for row in rows}
-    view = FeaturesView(
-        tenant_id=str(tenant_id),
-        registry=registries.features,
-        manifests=registries.manifests,
-        enabled=enabled,
-    )
+    view = await feature_view(tx, tenant_id=tenant_id, registries=registries)
     providers = [
         TaxProviderOut(
             code=SIMPLE_PROVIDER_CODE,

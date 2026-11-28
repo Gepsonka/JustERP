@@ -51,6 +51,8 @@ export interface FieldDef {
   permlevel?: number;
   /** Editable on a submitted document (§11); frozen fields stay read-only. */
   allow_on_submit?: boolean;
+  /** Effective default comes from the server (country pack or settings). */
+  server_default?: boolean;
   in_list_view?: boolean;
   in_filter?: boolean;
   options?: FieldOptions;

@@ -71,6 +71,7 @@ const sidebars: SidebarsConfig = {
         "authoring/invoicing",
         "authoring/payments",
         "authoring/tax-engine",
+        "authoring/country-packs",
       ],
     },
     {

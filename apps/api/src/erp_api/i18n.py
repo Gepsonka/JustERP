@@ -14,7 +14,9 @@ from typing import Any
 from uuid import UUID
 
 from erp_core import errors
-from erp_core.i18n import kernel_translate
+from erp_core.i18n import kernel_translate, template_for, translate
+from erp_core.i18n.catalog import is_module_namespace
+from erp_core.i18n.messageformat import MessageFormatError, analyze_message
 from erp_core.i18n.metadata_labels import merge_overrides
 from erp_core.i18n.registry import (
     SUPPORTED_LANGUAGES,
@@ -27,6 +29,7 @@ from erp_core.i18n.registry import (
 )
 
 __all__ = [
+    "error_template_key",
     "fetch_string_overrides",
     "fetch_tenant_language",
     "fetch_user_language",
@@ -73,13 +76,59 @@ def problem_title(problem_type: str, language: str) -> str:
     return kernel_translate(key, language=language, default=english)
 
 
+def error_template_key(code: str) -> str:
+    """Catalog key for a stable error code (module codes stay namespaced).
+
+    Kernel codes (``required``, ``forbidden``) map to ``error.code.<code>``.
+    A module may raise a fully qualified key
+    (``invoicing.error.currency_unknown``); the kernel only routes it when
+    that namespace belongs to an installed module, so a forged code can
+    never read another module's strings or a kernel key.
+    """
+    if "." in code:
+        namespace = code.split(".", 1)[0]
+        if is_module_namespace(namespace):
+            return code
+    return f"error.code.{code}"
+
+
+def _missing_template_args(template: str | None, args: dict[str, Any]) -> bool:
+    """Whether a catalog template needs an argument the caller did not pass."""
+    if not template:
+        return False
+    try:
+        required, _categories = analyze_message(template)
+    except MessageFormatError:
+        return False
+    return bool(required - set(args))
+
+
+def _format_message(
+    template_key: str, *, language: str, args: dict[str, Any], fallback: str
+) -> str:
+    """Translate with a safe fallback: a missing arg never leaks ``{name}``."""
+    if _missing_template_args(template_for(template_key, language=language), args):
+        return fallback
+    try:
+        rendered = translate(template_key, language=language, args=args, default="")
+    except MessageFormatError:
+        rendered = ""
+    return rendered or fallback
+
+
 def localize_field_errors(
-    entries: list[dict[str, str]] | None, *, language: str
+    entries: list[dict[str, str]] | None,
+    *,
+    language: str,
+    params: dict[str, Any] | None = None,
 ) -> list[dict[str, str]] | None:
     """Localize per-field messages carrying a stable ``code``.
 
-    Entries without a code (or without a template for it) keep their
-    English source message; ``field`` and ``code`` are never renamed.
+    Exception-level ``params`` (currency, base, date, ...) are merged into
+    every entry so a coded field message gets the same substitution as the
+    problem detail. When an argument is missing the English entry message
+    stays visible instead of ``{currency}``. Module-namespaced codes resolve
+    through that module's catalog, kernel codes through the kernel catalog.
     """
     if not entries:
         return entries
@@ -89,13 +138,22 @@ def localize_field_errors(
         if not code:
             localized.append(dict(entry))
             continue
-        template_key = f"error.code.{code}"
-        template = kernel_translate(template_key, language="en", default="")
-        if not template:
+        template_key = error_template_key(code)
+        english_template = translate(template_key, language="en", default="")
+        if not english_template:
             localized.append(dict(entry))
             continue
-        args = {"field": entry.get("field", ""), **_entry_params(entry)}
-        message = kernel_translate(template_key, language=language, args=args, default="")
+        args = {
+            **(params or {}),
+            "field": entry.get("field", ""),
+            **_entry_params(entry),
+        }
+        message = _format_message(
+            template_key,
+            language=language,
+            args=args,
+            fallback=entry.get("message", ""),
+        )
         localized.append({**entry, "message": message or entry.get("message", "")})
     return localized
 
@@ -110,12 +168,14 @@ def localize_detail(exc: BaseException, *, language: str) -> str:
     params = dict(getattr(exc, "params", None) or {})
     if not code:
         return str(exc)
-    template_key = f"error.code.{code}"
-    if not kernel_translate(template_key, language="en", default=""):
+    template_key = error_template_key(code)
+    if not translate(template_key, language="en", default=""):
+        return str(exc)
+    if _missing_template_args(template_for(template_key, language=language), params):
         return str(exc)
     try:
-        return kernel_translate(template_key, language=language, args=params, default=str(exc))
-    except Exception:
+        return translate(template_key, language=language, args=params, default=str(exc))
+    except MessageFormatError:
         return str(exc)
 
 

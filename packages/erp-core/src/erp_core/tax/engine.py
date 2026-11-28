@@ -29,6 +29,7 @@ from uuid import UUID
 import asyncpg
 
 from erp_core import errors
+from erp_core.countries import country_pack_for_tenant
 from erp_core.services import ServiceRegistry
 from erp_core.tax.breakdown import build_breakdown, total_key
 from erp_core.tax.simple import SIMPLE_PROVIDER_CODE, SimpleTaxProvider
@@ -119,12 +120,20 @@ async def _maybe_await(value: Any) -> Any:
     return value
 
 
-async def configured_provider_code(connection: Any, *, tenant_id: UUID) -> str:
-    """The tenant's selected provider code, or ``simple`` when unset.
+async def configured_provider_code(
+    connection: Any,
+    *,
+    tenant_id: UUID,
+    services: ServiceRegistry | None = None,
+    features: Any = None,
+) -> str:
+    """The tenant's selected provider code, or a country-pack suggestion.
 
-    Reads the kernel ``core.TaxSettings`` singleton. A database without the
-    table (a scratch database or an older kernel) reads as the fallback
-    rather than failing: the engine stays dormant without its settings.
+    Reads the kernel ``core.TaxSettings`` singleton. When no row exists
+    (the tenant never chose), an enabled country pack's
+    ``default_tax_provider`` is the suggestion; an explicit row always
+    wins. A database without the table (a scratch database or an older
+    kernel) reads as the fallback rather than failing.
     """
     query = "SELECT provider FROM core.tax_settings WHERE tenant_id = $1 AND deleted_at IS NULL"
     try:
@@ -135,7 +144,16 @@ async def configured_provider_code(connection: Any, *, tenant_id: UUID) -> str:
             row = await connection.fetchrow(query, tenant_id)
     except asyncpg.UndefinedTableError:
         return SIMPLE_PROVIDER_CODE
-    if row is None:
+    if row is None or not str(row["provider"] or "").strip():
+        if services is not None:
+            pack = await country_pack_for_tenant(
+                connection, tenant_id=tenant_id, services=services, features=features
+            )
+            suggested = pack.defaults.default_tax_provider if pack is not None else None
+            if suggested and (
+                features is None or await features.available(provider_feature(suggested))
+            ):
+                return _normalize_code(suggested)
         return SIMPLE_PROVIDER_CODE
     return _normalize_code(row["provider"])
 
@@ -345,7 +363,9 @@ async def calculate_for_tenant(
     available for the tenant, so a module that is installed process-wide but
     disabled for this tenant never prices its documents.
     """
-    code = await configured_provider_code(connection, tenant_id=tenant_id)
+    code = await configured_provider_code(
+        connection, tenant_id=tenant_id, services=services, features=features
+    )
     # Resolve first: a code that is not in the build is a clear provider
     # error, not a malformed feature-id error from the tenant gate.
     active = resolve_provider(services, code)

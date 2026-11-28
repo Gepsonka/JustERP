@@ -15,6 +15,7 @@ from erp_core.i18n.catalog import (
     load_kernel_catalog,
     load_module_catalog,
     module_translate,
+    template_for,
     translate,
 )
 from erp_core.i18n.formats import (
@@ -81,6 +82,7 @@ __all__ = [
     "plural_category",
     "resolve_language",
     "supported_locale",
+    "template_for",
     "text_direction",
     "translate",
 ]

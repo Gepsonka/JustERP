@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  currencyFractionDigits,
   decimalStringFromValue,
   formatCurrencyDecimal,
   formatDecimalString,
   formatPercentScaled,
+  formatPercentValue,
   getDecimalSeparators,
   parseDecimalInput,
   roundDecimalString,
@@ -40,6 +42,10 @@ describe("parseDecimalInput", () => {
 
   it("maps the de decimal separator and grouping", () => {
     expect(parseDecimalInput("1.234,50", "de-DE")).toBe("1234.50");
+    expect(parseDecimalInput("1 234,50", "hu")).toBe("1234.50");
+    expect(parseDecimalInput("1\u00a0234,50", "hu")).toBe("1234.50");
+    // Dot grouping with a comma decimal is ambiguous in hu: refuse it.
+    expect(parseDecimalInput("1.234,56", "hu")).toBeNull();
   });
 
   it("clears on empty and rejects malformed input", () => {
@@ -92,6 +98,31 @@ describe("formatCurrencyDecimal", () => {
       "$12,345,678,901,234,567,890.12",
     );
   });
+
+  it("uses CLDR's own currency scale when asked (HUF is 0)", () => {
+    expect(currencyFractionDigits("HUF", "hu")).toBe(0);
+    expect(currencyFractionDigits("JPY", "ja")).toBe(0);
+    expect(currencyFractionDigits("KWD", "en")).toBe(3);
+    expect(currencyFractionDigits("EUR", "de")).toBe(2);
+    expect(formatCurrencyDecimal("1234.56", "HUF", "hu", 0)).toBe("1\u00a0235\u00a0Ft");
+    expect(formatCurrencyDecimal("1234.50", "EUR", "hu", 2)).toBe("1\u00a0234,50\u00a0EUR");
+  });
+
+  it("never hides stored fillér and aligns HUF across locales", () => {
+    expect(formatCurrencyDecimal("301.50", "HUF", "hu")).toBe("301,50\u00a0Ft");
+    expect(formatCurrencyDecimal("100.50", "HUF", "hu")).toBe("100,50\u00a0Ft");
+    expect(formatCurrencyDecimal("0.40", "HUF", "hu")).toBe("0,40\u00a0Ft");
+    expect(formatCurrencyDecimal("302", "HUF", "hu")).toBe("302\u00a0Ft");
+    expect(formatCurrencyDecimal("302.00", "HUF", "hu")).toBe("302\u00a0Ft");
+    expect(formatCurrencyDecimal("-301.50", "huf", "hu")).toBe("-301,50\u00a0Ft");
+    expect(formatCurrencyDecimal("301.50", "HUF", "en")).toBe("HUF\u00a0301.50");
+    expect(formatCurrencyDecimal("301.50", "HUF", "ja")).toBe("HUF\u00a0301.50");
+    expect(formatCurrencyDecimal("302", "JPY", "ja")).toBe("￥302");
+    expect(formatCurrencyDecimal("301.5", "JPY", "ja")).toBe("￥302");
+    expect(formatCurrencyDecimal("301.5", "KWD", "en")).toBe("KWD\u00a0301.500");
+    expect(formatCurrencyDecimal("302", "EUR", "hu")).toBe("302,00\u00a0EUR");
+    expect(formatCurrencyDecimal("-302", "EUR", "hu")).toBe("-302,00\u00a0EUR");
+  });
 });
 
 describe("percent helpers", () => {
@@ -103,5 +134,12 @@ describe("percent helpers", () => {
   it("formats engine percents per locale", () => {
     expect(formatPercentScaled("0.25", "en")).toContain("25");
     expect(formatPercentScaled("0.25", "en")).toContain("%");
+  });
+
+  it("formats API 0-100 percents without scaling", () => {
+    expect(formatPercentValue("19", "en")).toBe("19%");
+    expect(formatPercentValue("19", "de")).toBe("19\u00a0%");
+    expect(formatPercentValue("19.5", "hu")).toBe("19,5%");
+    expect(formatPercentValue("-2.5", "en")).toBe("-2.5%");
   });
 });

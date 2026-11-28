@@ -13,5 +13,5 @@ fields:
   - name: provider
     type: data
     label: Tax provider
-    default: simple
-    description: Provider code (simple is built in; install a country pack for its code)
+    default: ""
+    description: Provider code; empty means no explicit choice (country packs may suggest one)

@@ -2,6 +2,12 @@ import { createApiClient, useSessionStore, type ApiClient } from "@justerp/engin
 import { getSupabase } from "./supabaseClient.js";
 
 let cached: ApiClient | null = null;
+let apiLanguage: string | null = null;
+
+/** Keep API requests in the shell's render language (issue #64). */
+export function setApiLanguage(language: string | null): void {
+  apiLanguage = language;
+}
 
 /** Where `/login` returns after a successful sign-in (same-origin path). */
 export const DEFAULT_AFTER_LOGIN = "/app/core.Company";
@@ -28,6 +34,7 @@ export function getApi(): ApiClient {
   cached = createApiClient({
     baseUrl: "",
     getToken: () => useSessionStore.getState().accessToken,
+    getLanguage: () => apiLanguage,
     onUnauthorized: () => {
       void getSupabase()
         .auth.signOut()

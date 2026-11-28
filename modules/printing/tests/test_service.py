@@ -64,7 +64,8 @@ def test_template_context_shape() -> None:
     assert context["tenant"] == {"id": str(tenant_id), "name": "Acme Tenant"}
     assert context["document_version"] == 2
     assert context["theme"] == {}
-    assert set(context) == {"doc", "format", "tenant", "theme", "document_version"}
+    assert context["locale"] is None
+    assert set(context) == {"doc", "format", "tenant", "theme", "document_version", "locale"}
 
 
 def test_template_context_carries_brand_tokens() -> None:
@@ -270,3 +271,72 @@ async def test_theme_for_snapshot_reads_each_scope_once() -> None:
     assert plain is not first
     # Company scope: tenant + company layer rows; tenant scope: one row.
     assert connection.layer_reads == 3
+
+
+class _LocaleConnection:
+    def __init__(self, company_language: str | None, tenant_default: str | None) -> None:
+        self.company_language = company_language
+        self.tenant_default = tenant_default
+
+    async def fetchrow(self, query: str, tenant_id: object) -> dict[str, str | None] | None:
+        assert "core.company" in query
+        return {"country": "HU", "language": self.company_language}
+
+    async def fetchval(self, query: str, tenant_id: object) -> str | None:
+        assert "core.tenant" in query
+        return self.tenant_default
+
+
+async def test_resolve_print_language_document_company_tenant_order() -> None:
+    import uuid
+
+    from erp_printing.service import resolve_print_language
+
+    tenant_id = uuid.uuid4()
+    assert (
+        await resolve_print_language(
+            _LocaleConnection("de", "fr"), tenant_id=tenant_id, document={"language": "hu"}
+        )
+        == "hu"
+    )
+    assert (
+        await resolve_print_language(
+            _LocaleConnection("de", "fr"), tenant_id=tenant_id, document={}
+        )
+        == "de"
+    )
+    assert (
+        await resolve_print_language(
+            _LocaleConnection(None, "fr"), tenant_id=tenant_id, document={}
+        )
+        == "fr"
+    )
+    assert (
+        await resolve_print_language(
+            _LocaleConnection(None, "en"), tenant_id=tenant_id, document={}
+        )
+        is None
+    )
+
+
+async def test_worker_render_job_html_receives_the_document_language() -> None:
+    import uuid
+
+    from erp_printing.service import render_job_html
+
+    html = await render_job_html(
+        {
+            "title": "Invoice",
+            "entity_key": "crm.Customer",
+            "template": (
+                "{{ doc.date|format_date }}|{{ doc.amount|format_currency(doc.currency) }}"
+            ),
+        },
+        {"date": "2026-03-04", "amount": 301.5, "currency": "HUF"},
+        tenant_id=uuid.uuid4(),
+        tenant_name="Acme",
+        theme=None,
+        language="hu",
+    )
+    assert "2026. márc. 4." in html
+    assert "301,50" in html

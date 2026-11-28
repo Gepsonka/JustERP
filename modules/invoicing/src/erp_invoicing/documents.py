@@ -298,6 +298,7 @@ async def recalculate(
     invoice_id: UUID,
     features: Any = None,
     services: Any = None,
+    provided_fields: set[str] | frozenset[str] | None = None,
 ) -> InvoiceTotals:
     """Recompute one draft invoice's rates, line amounts and totals.
 
@@ -315,7 +316,16 @@ async def recalculate(
             f"Invalid {kind.entity} document: at least one line is required",
             field_errors=[{"field": "lines", "message": "at least one line is required"}],
         )
-    base = await base_currency(connection, tenant_id=tenant_id)
+    effective_base = await base_currency(
+        connection, tenant_id=tenant_id, services=services, features=features
+    )
+    stored_base = valid_currency_code(header.get("base_currency"))
+    provided = set(provided_fields or ())
+    # Drafts keep the base snapshot they were created with. Only a missing
+    # snapshot or a change to the tenant's effective base triggers a
+    # re-base; currency and posting-date edits leave the base alone.
+    rebase = stored_base is None or stored_base != effective_base
+    base = effective_base if rebase else (stored_base or effective_base)
     currency = normalize_currency(header.get("currency_code"))
     info = await currency_info(connection, tenant_id=tenant_id, features=features, code=currency)
     if info is None:
@@ -324,16 +334,26 @@ async def recalculate(
             raise errors.ValidationError(
                 f"Invalid {kind.entity} document: unknown currency {currency}",
                 field_errors=[
-                    {"field": "currency_code", "message": "no active master data currency"}
+                    {
+                        "field": "currency_code",
+                        "code": "invoicing.error.unknown_currency",
+                        "message": "no active master data currency",
+                    }
                 ],
+                code="invoicing.error.unknown_currency",
+                params={"currency": currency},
             )
         places, rounding = DEFAULT_PLACES, DEFAULT_ROUNDING
     else:
         places, rounding = info
     rate = stored_rate(header.get("exchange_rate"))
+    rate_explicit = "exchange_rate" in provided
     if currency == base:
         rate = Decimal(1)
-    elif rate is None:
+    elif rebase and not rate_explicit:
+        # Never keep a rate that was calculated against the previous base.
+        rate = None
+    if rate is None:
         rate = await quote_rate(
             connection,
             tenant_id=tenant_id,
@@ -348,9 +368,12 @@ async def recalculate(
                 field_errors=[
                     {
                         "field": "exchange_rate",
+                        "code": "invoicing.error.missing_exchange_rate",
                         "message": ("provide the rate or add a Currency Rate for the posting date"),
                     }
                 ],
+                code="invoicing.error.missing_exchange_rate",
+                params={"currency": currency, "base": base},
             )
     line_amounts = _validate_and_price_lines(lines, places=places, rounding=rounding)
     for line, amount in zip(lines, line_amounts, strict=True):

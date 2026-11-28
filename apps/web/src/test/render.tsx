@@ -13,6 +13,7 @@ import { registerDefaultWidgets } from "@justerp/ui";
 
 export interface RenderWithProvidersOptions extends Omit<RenderOptions, "wrapper"> {
   route?: string;
+  language?: string;
 }
 
 /**
@@ -40,7 +41,7 @@ export function testI18nMessages(): Catalog {
 
 export function renderWithProviders(
   ui: ReactElement,
-  { route = "/", ...options }: RenderWithProvidersOptions = {},
+  { route = "/", language = "en", ...options }: RenderWithProvidersOptions = {},
 ): ReturnType<typeof render> {
   registerDefaultWidgets(frontendRegistry);
   useSessionStore.getState().setSession({
@@ -56,7 +57,10 @@ export function renderWithProviders(
   function Wrapper({ children }: { children: ReactNode }): JSX.Element {
     return (
       <QueryClientProvider client={queryClient}>
-        <I18nProvider initialLanguage="en" initialMessages={testMessages ?? {}}>
+        <I18nProvider
+          initialLanguage={language}
+          initialMessages={language === "en" ? (testMessages ?? {}) : undefined}
+        >
           <MemoryRouter initialEntries={[route]}>{children}</MemoryRouter>
         </I18nProvider>
       </QueryClientProvider>

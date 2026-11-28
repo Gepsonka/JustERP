@@ -376,3 +376,143 @@ async def test_totals_are_the_exact_grouping_of_line_results() -> None:
     assert sum((total.tax_amount for total in result.totals), Decimal(0)) == result.tax_total
     assert all(isinstance(total, TaxTotal) for total in result.totals)
     assert all(isinstance(item, TaxLineResult) for item in result.lines)
+
+
+class _CountryConnection:
+    """TaxSettings + Company rows for the provider-suggestion tests."""
+
+    def __init__(self, provider: str | None, country: str | None = "HU") -> None:
+        self.provider = provider
+        self.country = country
+
+    async def fetchrow(self, query: str, *args: Any) -> Any:
+        del args
+        if "core.company" in query:
+            if self.country is None:
+                return None
+            return {"country": self.country, "language": None}
+        if "core.tax_settings" in query:
+            if self.provider is None:
+                return None
+            return {"provider": self.provider}
+        raise AssertionError(query)
+
+
+class _CountryPack:
+    code = "HU"
+
+    def __init__(self) -> None:
+        from erp_core.countries import CountryDefaults
+
+        self.defaults = CountryDefaults(
+            code="HU",
+            name="Hungary",
+            language="hu",
+            locale="hu-HU",
+            currency="HUF",
+            default_tax_provider="hu",
+        )
+
+    def validate_tax_id(self, value: str) -> bool:
+        return bool(value)
+
+
+def _suggestion_registry(*, with_provider: bool = True) -> ServiceRegistry:
+    from erp_core.countries import CountryPack, country_pack_service_name
+
+    registry = ServiceRegistry()
+    registry.provide(
+        country_pack_service_name("HU"), _CountryPack(), module="fact", protocol=CountryPack
+    )
+    if with_provider:
+        registry.provide(provider_service_name("hu"), _Provider("hu"), module="fact")
+    registry.freeze()
+    return registry
+
+
+@pytest.mark.asyncio
+async def test_configured_provider_uses_the_pack_suggestion_until_an_explicit_choice() -> None:
+    from erp_core.countries import country_pack_feature
+
+    registry = _suggestion_registry()
+    features = _Features({country_pack_feature("HU"), provider_feature("hu")})
+    assert (
+        await configured_provider_code(
+            _CountryConnection(None), tenant_id=TENANT, services=registry, features=features
+        )
+        == "hu"
+    )
+    # The lazy settings row stores "no explicit choice", not "simple".
+    assert (
+        await configured_provider_code(
+            _CountryConnection(""), tenant_id=TENANT, services=registry, features=features
+        )
+        == "hu"
+    )
+    # Explicit choices win, including explicit simple.
+    assert (
+        await configured_provider_code(
+            _CountryConnection("simple"), tenant_id=TENANT, services=registry, features=features
+        )
+        == "simple"
+    )
+    assert (
+        await configured_provider_code(
+            _CountryConnection("hu"), tenant_id=TENANT, services=registry, features=features
+        )
+        == "hu"
+    )
+
+
+@pytest.mark.asyncio
+async def test_provider_suggestion_requires_services_and_the_provider_feature() -> None:
+    from erp_core.countries import country_pack_feature
+
+    registry = _suggestion_registry()
+    assert await configured_provider_code(_CountryConnection(None), tenant_id=TENANT) == "simple"
+    # Country pack enabled, suggested provider feature disabled.
+    assert (
+        await configured_provider_code(
+            _CountryConnection(None),
+            tenant_id=TENANT,
+            services=registry,
+            features=_Features({country_pack_feature("HU")}),
+        )
+        == "simple"
+    )
+    # Country pack itself disabled.
+    assert (
+        await configured_provider_code(
+            _CountryConnection(None),
+            tenant_id=TENANT,
+            services=registry,
+            features=_Features({provider_feature("hu")}),
+        )
+        == "simple"
+    )
+    # No country configured.
+    assert (
+        await configured_provider_code(
+            _CountryConnection(None, country=None),
+            tenant_id=TENANT,
+            services=registry,
+            features=_Features({country_pack_feature("HU"), provider_feature("hu")}),
+        )
+        == "simple"
+    )
+
+
+@pytest.mark.asyncio
+async def test_calculate_for_tenant_passes_services_and_features_to_the_suggestion() -> None:
+    from erp_core.countries import country_pack_feature
+
+    registry = _suggestion_registry()
+    result = await calculate_for_tenant(
+        _CountryConnection(None),
+        services=registry,
+        tenant_id=TENANT,
+        context=context(),
+        lines=[line("100.00", "27")],
+        features=_Features({country_pack_feature("HU"), provider_feature("hu")}),
+    )
+    assert result.provider == "hu"

@@ -10,6 +10,9 @@ the tenant/user defaults (time zone); nothing here assumes one tenant.
 
 from __future__ import annotations
 
+import importlib.resources
+import json
+import re
 from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Any, Final, cast
@@ -29,6 +32,7 @@ from babel.numbers import (
 from babel.numbers import (
     format_percent as _babel_percent,
 )
+from babel.numbers import get_currency_precision
 
 from erp_core.i18n.registry import DEFAULT_LANGUAGE, canonical_tag
 
@@ -122,13 +126,26 @@ def format_date(value: Any, *, locale: str, style: str = "medium") -> str:
 
 def format_time(value: Any, *, locale: str, style: str = "short") -> str:
     """Format a time of day (``Intl`` ``timeStyle``)."""
-    moment = _coerce_datetime(value)
-    if isinstance(moment, datetime):
-        moment = _in_zone(moment, None)
-    elif isinstance(moment, time):
-        moment = datetime.combine(date.today(), moment)
+    moment: datetime
+    if isinstance(value, time) and not isinstance(value, datetime):
+        moment = datetime.combine(date.today(), value)
+    elif isinstance(value, str) and ":" in value and "T" not in value and "-" not in value:
+        try:
+            moment = datetime.combine(date.today(), time.fromisoformat(value.strip()))
+        except ValueError:
+            coerced = _coerce_datetime(value)
+            moment = (
+                _in_zone(coerced, None)
+                if isinstance(coerced, datetime)
+                else datetime.combine(coerced, time.min)
+            )
     else:
-        moment = datetime.combine(moment, time.min)
+        coerced = _coerce_datetime(value)
+        moment = (
+            _in_zone(coerced, None)
+            if isinstance(coerced, datetime)
+            else datetime.combine(coerced, time.min)
+        )
     return _babel_time(moment, format=style, locale=supported_locale(locale))
 
 
@@ -160,9 +177,16 @@ def _number(value: Any, *, name: str) -> float | Decimal:
     raise ValueError(f"{name} must be a number")
 
 
-def format_number(value: Any, *, locale: str) -> str:
-    """Group-aware decimal, ``Intl.NumberFormat(locale)`` defaults (max 3 fraction digits)."""
-    return _babel_decimal(_number(value, name="value"), locale=supported_locale(locale))
+def format_number(value: Any, *, locale: str, decimals: int | None = None) -> str:
+    """Group-aware decimal (``decimals`` pins the scale when given)."""
+    number = _number(value, name="value")
+    if decimals is None:
+        return _babel_decimal(number, locale=supported_locale(locale))
+    places = max(0, int(decimals))
+    pattern = "#,##0" + ("" if places == 0 else "." + ("0" * places))
+    return _babel_decimal(
+        number, format=pattern, locale=supported_locale(locale), decimal_quantization=False
+    )
 
 
 def format_integer(value: Any, *, locale: str) -> str:
@@ -171,13 +195,64 @@ def format_integer(value: Any, *, locale: str) -> str:
     return _babel_decimal(int(number), format="#,##0", locale=supported_locale(locale))
 
 
+#: Shared currency-override table (display/storage places), read by Babel
+#: here and by the TypeScript formatters. ISO precision covers all others.
+def _currency_overrides() -> dict[str, dict[str, int]]:
+    text = (
+        importlib.resources.files("erp_core.i18n")
+        .joinpath("currency_places.json")
+        .read_text(encoding="utf-8")
+    )
+    parsed = json.loads(text)
+    return {
+        str(code): {str(key): int(value) for key, value in entry.items()}
+        for code, entry in parsed.items()
+        if isinstance(entry, dict)
+    }
+
+
+CURRENCY_OVERRIDES: Final[dict[str, dict[str, int]]] = _currency_overrides()
+CURRENCY_DISPLAY_PLACES: Final[dict[str, int]] = {
+    code: entry["display"] for code, entry in CURRENCY_OVERRIDES.items() if "display" in entry
+}
+CURRENCY_STORAGE_PLACES: Final[dict[str, int]] = {
+    code: entry["storage"] for code, entry in CURRENCY_OVERRIDES.items() if "storage" in entry
+}
+
+
+def _currency_pattern(locale: str, places: int) -> str:
+    """Locale currency pattern with ``places`` fraction digits."""
+    parsed = Locale.parse(supported_locale(locale))
+    pattern = str(parsed.currency_formats["standard"].pattern)
+    replacement = "" if places == 0 else "." + ("0" * places)
+    return re.sub(r"\.0+", replacement, pattern, count=1)
+
+
 def format_currency(value: Any, currency: str, *, locale: str, display: str = "symbol") -> str:
-    """Money amount (``Intl.NumberFormat(locale, {style: "currency"})``)."""
+    """Money amount (``Intl.NumberFormat(locale, {style: "currency"})``).
+
+    Uses CLDR's display scale, not always ISO's storage scale: HUF keeps
+    two minor units in the database but renders as whole forint. ``display``
+    is accepted for call-site compatibility; ``"code"`` uses the ISO code
+    as the currency affix.
+    """
+    code = currency.upper()
+    number = _number(value, name="value")
+    stored_places = CURRENCY_STORAGE_PLACES.get(code, get_currency_precision(code))
+    display_places = CURRENCY_DISPLAY_PLACES.get(code, stored_places)
+    integral = Decimal(str(number)) == Decimal(str(number)).to_integral_value()
+    # Never hide stored fillér: a whole amount may drop trailing zeros, a
+    # fractional one keeps the currency's full storage scale.
+    places = display_places if integral else stored_places
+    pattern = _currency_pattern(locale, places)
+    if display == "code":
+        pattern = pattern.replace("¤", "¤¤")
     return _babel_currency(
-        _number(value, name="value"),
-        currency.upper(),
-        format=None,
+        number,
+        code,
+        format=pattern,
         locale=supported_locale(locale),
+        currency_digits=False,
     )
 
 

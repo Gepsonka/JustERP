@@ -1,8 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import type { JSX, ReactNode } from "react";
 import { describe, expect, it } from "vitest";
-import { metaKeys, useSessionStore } from "@justerp/engine";
+import { I18nProvider, metaKeys, useI18n, useSessionStore } from "@justerp/engine";
 import { useDocument, useDocumentList, useEntityMeta, useEntityView } from "../engine/metadata.js";
 import { server } from "../test/msw/server.js";
 import { fakeBackend } from "../test/msw/handlers.js";
@@ -49,6 +49,32 @@ function seenIfNoneMatch(): string[] {
   return seen;
 }
 
+let switchLanguage: ((language: string) => void) | undefined;
+
+function LanguageSwitch(): null {
+  switchLanguage = useI18n().setLanguage;
+  return null;
+}
+
+function i18nHookWrapper(queryClient: QueryClient) {
+  useSessionStore.getState().setSession({
+    tenantId: "tenant-1",
+    userId: "user-1",
+    email: "test@example.com",
+    accessToken: "test-token",
+  });
+  return function Wrapper({ children }: { children: ReactNode }): JSX.Element {
+    return (
+      <QueryClientProvider client={queryClient}>
+        <I18nProvider initialLanguage="en" initialMessages={{}}>
+          <LanguageSwitch />
+          {children}
+        </I18nProvider>
+      </QueryClientProvider>
+    );
+  };
+}
+
 describe("metadata hooks", () => {
   it("fetches entity metadata and caches the ETag", async () => {
     useBackend();
@@ -62,7 +88,7 @@ describe("metadata hooks", () => {
     await waitFor(() => {
       expect(result.current.data?.data.key).toBe(ENTITY);
     });
-    const cached = queryClient.getQueryData<{ etag: string }>(metaKeys.detail(ENTITY));
+    const cached = queryClient.getQueryData<{ etag: string }>(metaKeys.detail(ENTITY, "en"));
     expect(cached?.etag).toBe('"1:abc"');
   });
 
@@ -80,7 +106,7 @@ describe("metadata hooks", () => {
     });
     // Force a refetch past the 30s hook staleTime: the stored ETag must go
     // out as If-None-Match and the 304 must resolve to the cached copy.
-    await queryClient.invalidateQueries({ queryKey: metaKeys.detail(ENTITY) });
+    await queryClient.invalidateQueries({ queryKey: metaKeys.detail(ENTITY, "en") });
     await waitFor(() => {
       expect(result.current.isFetching).toBe(false);
     });
@@ -141,6 +167,36 @@ describe("metadata hooks", () => {
 
     await waitFor(() => {
       expect(result.current.isError).toBe(true);
+    });
+  });
+});
+
+describe("metadata language scoping", () => {
+  it("refetches entity metadata and the view when the app language changes", async () => {
+    useBackend();
+    const seen: string[] = [];
+    server.events.on("request:start", ({ request }) => {
+      const url = new URL(request.url);
+      if (url.pathname.startsWith(`/api/v1/meta/${ENTITY}`)) {
+        seen.push(url.pathname);
+      }
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+    });
+    const { result } = renderHook(
+      () => ({ meta: useEntityMeta(ENTITY), view: useEntityView(ENTITY, "form") }),
+      { wrapper: i18nHookWrapper(queryClient) },
+    );
+    await waitFor(() => {
+      expect(result.current.meta.data?.data.key).toBe(ENTITY);
+      expect(result.current.view.data?.data.key).toBe(`${ENTITY}.form`);
+    });
+    seen.length = 0;
+    act(() => switchLanguage?.("hu"));
+    await waitFor(() => {
+      expect(seen).toContain(`/api/v1/meta/${ENTITY}`);
+      expect(seen).toContain(`/api/v1/meta/${ENTITY}/views/form`);
     });
   });
 });

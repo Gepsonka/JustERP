@@ -471,6 +471,7 @@ async def _build_posting_plan(
     header: dict[str, Any],
     lines: list[dict[str, Any]],
     services: ServiceRegistry | None,
+    features: Any = None,
 ) -> PostingPlan:
     """Resolve accounts and build the balanced legs for one validated draft."""
     currency = valid_currency_code(header.get("currency_code"))
@@ -484,7 +485,14 @@ async def _build_posting_plan(
     if rate is None:
         raise errors.ValidationError(
             f"Invalid {kind.entity} document: an exchange rate is required",
-            field_errors=[{"field": "exchange_rate", "message": "must be greater than zero"}],
+            field_errors=[
+                {
+                    "field": "exchange_rate",
+                    "code": "invoicing.error.invalid_exchange_rate",
+                    "message": "must be greater than zero",
+                }
+            ],
+            code="invoicing.error.invalid_exchange_rate",
         )
     total = to_decimal(header.get("grand_total"))
     tax_total = to_decimal(header.get("tax_total"))
@@ -494,7 +502,9 @@ async def _build_posting_plan(
         kind=kind,
         currency=currency,
     )
-    provider_code = await configured_provider_code(connection, tenant_id=tenant_id)
+    provider_code = await configured_provider_code(
+        connection, tenant_id=tenant_id, services=services, features=features
+    )
     provider = resolve_provider(services, provider_code)
     tax_lines = await _prepare_tax_entries(
         connection,
@@ -513,7 +523,14 @@ async def _build_posting_plan(
     if not groups:
         raise errors.ValidationError(
             f"Invalid {kind.entity} document: the total is zero",
-            field_errors=[{"field": "grand_total", "message": "must be greater than zero"}],
+            field_errors=[
+                {
+                    "field": "grand_total",
+                    "code": "invoicing.error.total_not_positive",
+                    "message": "must be greater than zero",
+                }
+            ],
+            code="invoicing.error.total_not_positive",
         )
     legs = _build_legs(
         kind=kind,
@@ -601,6 +618,7 @@ async def prepare_invoice(
         header=header,
         lines=lines,
         services=services,
+        features=features,
     )
 
 

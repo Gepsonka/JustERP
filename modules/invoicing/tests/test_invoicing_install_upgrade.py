@@ -91,6 +91,7 @@ async def test_invoicing_install_and_resync_are_idempotent() -> None:
             "0002_payment_tracking.sql",
             "0003_tax_lines.sql",
             "0004_tax_backfill.sql",
+            "0005_invoice_settings_base_choice.sql",
         ]
     finally:
         await admin.close()

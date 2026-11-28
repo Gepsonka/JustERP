@@ -9,6 +9,7 @@
  * on digit strings, so `"12345678901234567890.12"` round-trips exactly.
  */
 
+import currencyOverrides from "./currency_places.json";
 import { decimalFromNumber, decimalToString, parseDecimal } from "./expressions/decimal.js";
 
 /** True when `text` parses as an exact decimal (no grouping, `.` decimal). */
@@ -147,15 +148,17 @@ function incrementDigitString(digits: string): string | null {
 }
 
 /**
- * Exact currency display without float64: groups the integer part,
- * rounds the fraction to `precision` (default 2), and wraps it with the
- * locale currency affixes from `formatToParts(0)` (safe reference).
+ * Exact currency display without float64: groups the integer part and
+ * wraps it with the locale currency affixes from `formatToParts(0)`.
+ * When `precision` is omitted, whole amounts show CLDR display places
+ * (HUF 0) while fractional amounts keep the currency's storage places
+ * (HUF 2), so stored fillér are never hidden.
  */
 export function formatCurrencyDecimal(
   value: string | number,
   currency: string,
   locale?: string,
-  precision = 2,
+  precision?: number,
 ): string {
   const raw = typeof value === "number" ? decimalStringFromValue(value) : value.trim();
   if (raw === null || raw === "") return "";
@@ -168,13 +171,52 @@ export function formatCurrencyDecimal(
   }
   const negative = text.startsWith("-");
   const magnitude = negative ? text.slice(1) : text;
-  const rounded = roundDecimalString(magnitude, precision);
+  const places = precision ?? currencyValueFractionDigits(magnitude, currency, locale);
+  const rounded = roundDecimalString(magnitude, places);
   const numberPart = formatDecimalString(rounded, locale, {
-    minimumFractionDigits: precision,
-    maximumFractionDigits: precision,
+    minimumFractionDigits: places,
+    maximumFractionDigits: places,
   });
-  const { prefix, suffix } = currencyAffixes(locale, currency, precision);
+  const { prefix, suffix } = currencyAffixes(locale, currency, places);
   return `${negative ? "-" : ""}${prefix}${numberPart}${suffix}`;
+}
+
+/** CLDR's display scale for a currency (`HUF` -> 0, `KWD` -> 3). */
+export function currencyFractionDigits(currency: string, locale?: string): number {
+  try {
+    const resolved = new Intl.NumberFormat(locale, {
+      style: "currency",
+      currency: currency.toUpperCase(),
+    }).resolvedOptions();
+    const digits = resolved.maximumFractionDigits;
+    return typeof digits === "number" && Number.isInteger(digits) && digits >= 0 ? digits : 2;
+  } catch {
+    return 2;
+  }
+}
+
+/**
+ * Storage scale used when a value carries fillér/fils. HUF is the one ISO
+ * currency whose CLDR display scale (0) differs from its stored minor units
+ * (2); every other currency uses Intl's own scale.
+ */
+export function currencyStorageFractionDigits(currency: string, locale?: string): number {
+  const code = currency.toUpperCase();
+  const override = (currencyOverrides as Record<string, { storage?: number }>)[code]?.storage;
+  return override ?? currencyFractionDigits(code, locale);
+}
+
+/** Digits a money value should show: display for whole amounts, storage for fractions. */
+export function currencyValueFractionDigits(
+  value: string,
+  currency: string,
+  locale?: string,
+): number {
+  const parsed = parseDecimal(value);
+  const fractional = parsed.frac.replace(/0+$/, "") !== "";
+  return fractional
+    ? currencyStorageFractionDigits(currency, locale)
+    : currencyFractionDigits(currency, locale);
 }
 
 function currencyAffixes(
@@ -255,6 +297,30 @@ export function formatPercentScaled(value: string | number, locale?: string): st
   } catch {
     return String(value);
   }
+}
+
+/**
+ * Percent display for a value already expressed in percent units
+ * (the API's 0-100 values): groups exactly and wraps the locale's percent
+ * affixes without scaling (`19` -> `19%` in English, `19 %` in German).
+ */
+export function formatPercentValue(
+  value: string | number,
+  locale?: string,
+  options?: { minimumFractionDigits?: number; maximumFractionDigits?: number },
+): string {
+  const raw = typeof value === "number" ? decimalStringFromValue(value) : value.trim();
+  if (raw === null || raw === "") return "";
+  try {
+    parseDecimal(raw);
+  } catch {
+    return String(value);
+  }
+  const negative = raw.startsWith("-");
+  const magnitude = negative ? raw.slice(1) : raw;
+  const numberPart = formatDecimalString(magnitude, locale, options);
+  const { prefix, suffix } = percentAffixes(locale);
+  return `${negative ? "-" : ""}${prefix}${numberPart}${suffix}`;
 }
 
 function percentAffixes(locale: string | undefined): { prefix: string; suffix: string } {

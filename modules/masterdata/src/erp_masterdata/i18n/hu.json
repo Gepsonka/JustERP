@@ -1,0 +1,11 @@
+{
+  "_meta": {
+    "language": "hu",
+    "source": "en",
+    "provenance": "Machine-assisted Hungarian first draft (issue #64), pending native-speaker review.",
+    "completeness": "partial",
+    "namespace": "masterdata",
+    "cldr": "47"
+  },
+  "masterdata.nav.section.master_data": "Törzsadatok"
+}
