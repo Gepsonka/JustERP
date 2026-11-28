@@ -321,14 +321,10 @@ async def recalculate(
     )
     stored_base = valid_currency_code(header.get("base_currency"))
     provided = set(provided_fields or ())
-    # Drafts keep their base snapshot until the tenant's effective base,
-    # the document currency or its posting date changes. This is what
-    # stops merely opening Invoice Settings from re-basing a draft.
-    rebase = (
-        stored_base is None
-        or stored_base != effective_base
-        or bool({"currency_code", "posting_date"} & provided)
-    )
+    # Drafts keep the base snapshot they were created with. Only a missing
+    # snapshot or a change to the tenant's effective base triggers a
+    # re-base; currency and posting-date edits leave the base alone.
+    rebase = stored_base is None or stored_base != effective_base
     base = effective_base if rebase else (stored_base or effective_base)
     currency = normalize_currency(header.get("currency_code"))
     info = await currency_info(connection, tenant_id=tenant_id, features=features, code=currency)
