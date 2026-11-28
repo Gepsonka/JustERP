@@ -334,7 +334,9 @@ async def reconciliation_summary(
         return summary
     if as_of is None:
         return summary
-    base = await invoice_service.base_currency(connection, tenant_id=tenant_id)
+    base = await invoice_service.base_currency(
+        connection, tenant_id=tenant_id, services=services, features=features
+    )
     if bank_currency == base:
         gl_bank = await posting_service.get_balance_as_of(
             connection, tenant_id=tenant_id, account=account, as_of=as_of

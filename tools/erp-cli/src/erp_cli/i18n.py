@@ -401,6 +401,39 @@ def _nav_section_slug(section: str) -> str:
     return cleaned.replace("-", "_").replace(" ", "_").replace("/", ".")
 
 
+def _emitted_navigation_sections(
+    root: Path, module: str, title: str, navigation: object
+) -> set[str]:
+    """Every section the API can emit for one module's navigation.
+
+    Manifest entries use their declared section (or the module title), and
+    non-child entities without a manifest entry fall back to that title.
+    """
+    import yaml
+
+    sections: set[str] = set()
+    listed: set[str] = set()
+    entries = navigation if isinstance(navigation, (list, tuple)) else ()
+    for entry in entries:
+        section = getattr(entry, "section", None) or title
+        sections.add(str(section))
+        entity = getattr(entry, "entity", None)
+        if entity:
+            listed.add(str(entity))
+    entities_dir = root / "modules" / module / "metadata" / "entities"
+    for path in sorted(entities_dir.glob("*.yaml")):
+        try:
+            data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict) or data.get("is_child"):
+            continue
+        entity = data.get("entity")
+        if isinstance(entity, str) and f"{module}.{entity}" not in listed:
+            sections.add(title)
+    return sections
+
+
 def _sample_args(kinds: dict[str, str]) -> dict[str, Any]:
     """Safe sample values from the parser's argument kinds."""
     args: dict[str, Any] = {}
@@ -567,6 +600,21 @@ def check_catalogs(root: Path) -> list[str]:
         if kernel_catalog is not None
         else {}
     )
+    try:
+        from erp_core.kernel.navigation import KERNEL_NAVIGATION
+    except Exception:
+        KERNEL_NAVIGATION = ()
+    kernel_sections = {str(entry.section or "Core") for entry in KERNEL_NAVIGATION}
+    for name, manifest in manifests.items():
+        if name in namespaces:
+            continue
+        kernel_sections.update(
+            _emitted_navigation_sections(root, name, manifest.title or name, manifest.navigation)
+        )
+    for section in sorted(kernel_sections):
+        key = f"nav.section.{_nav_section_slug(section)}"
+        if key not in kernel_english:
+            problems.append(f"kernel: navigation section {section!r} needs {key!r} in en.json")
     for namespace, directory in namespaces.items():
         en_path = directory / "en.json"
         english = {k: v for k, v in _read_json(en_path).items() if k != "_meta"}
@@ -575,17 +623,17 @@ def check_catalogs(root: Path) -> list[str]:
             manifest = manifests.get(namespace)
             if manifest is not None:
                 title = manifest.title or namespace
-                for entry in manifest.navigation:
-                    section = entry.section or title
+                for section in _emitted_navigation_sections(
+                    root, namespace, title, manifest.navigation
+                ):
                     section_key = f"{namespace}.nav.section.{_nav_section_slug(section)}"
-                    kernel_key = f"nav.section.{_nav_section_slug(section)}"
-                    if section_key in english:
-                        section_keys.add(section_key)
-                    elif kernel_key not in kernel_english:
+                    if section_key not in english:
                         problems.append(
                             f"{namespace}: navigation section {section!r} needs"
-                            f" {section_key!r} in en.json (or the shared {kernel_key!r})"
+                            f" {section_key!r} in en.json"
                         )
+                    else:
+                        section_keys.add(section_key)
         for key, value in sorted(english.items()):
             problems.extend(
                 _validate_message(
@@ -687,6 +735,14 @@ def check_catalogs(root: Path) -> list[str]:
             actual = _read_json(pseudo_path)
             if actual != expected:
                 problems.append(f"kernel: {pseudo}.json is stale (run `erp i18n pseudo --write`)")
+    if kernel_catalog is not None:
+        kernel_hu = {
+            k: v for k, v in _read_json(kernel_catalog / "hu.json").items() if k != "_meta"
+        }
+        for section in sorted(kernel_sections):
+            key = f"nav.section.{_nav_section_slug(section)}"
+            if key not in kernel_hu:
+                problems.append(f"kernel: hu.json is missing navigation section key {key!r}")
     return problems
 
 

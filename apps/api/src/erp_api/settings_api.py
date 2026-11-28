@@ -54,7 +54,7 @@ def _engine(
     )
 
 
-async def _show_effective_provider(
+async def _with_effective_provider(
     document: dict[str, object],
     *,
     entity: str,
@@ -62,10 +62,10 @@ async def _show_effective_provider(
     registries: EngineRegistries,
     features: object,
 ) -> dict[str, object]:
-    """Expose the effective tax provider while the row stores no choice."""
-    if entity != "core.TaxSettings" or str(document.get("provider") or "").strip():
+    """Add the effective provider without turning it into an explicit choice."""
+    if entity != "core.TaxSettings":
         return document
-    document["provider"] = await configured_provider_code(
+    document["effective_provider"] = await configured_provider_code(
         engine.tx.connection,
         tenant_id=engine.tenant_id,
         services=registries.services,
@@ -92,7 +92,7 @@ async def read_settings(
     document_id = await ensure_settings_document(engine, entity, right="read")
     document = await read_document(engine, entity, document_id)
     return JSONResponse(
-        content=await _show_effective_provider(
+        content=await _with_effective_provider(
             document,
             entity=entity,
             engine=engine,
@@ -123,7 +123,7 @@ async def patch_settings(
     document_id = await ensure_settings_document(engine, entity, right="write")
     document = await patch_document(engine, entity, document_id, body)
     return JSONResponse(
-        content=await _show_effective_provider(
+        content=await _with_effective_provider(
             document,
             entity=entity,
             engine=engine,

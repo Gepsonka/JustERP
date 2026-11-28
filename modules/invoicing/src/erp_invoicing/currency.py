@@ -18,6 +18,7 @@ from typing import Any, Final
 from uuid import UUID
 
 import asyncpg
+from erp_core.countries import country_pack_for_tenant
 
 from erp_invoicing.money import (
     DEFAULT_PLACES,
@@ -55,13 +56,17 @@ RATE_PLACES: Final = 6
 
 
 async def base_currency(
-    connection: asyncpg.Connection, *, tenant_id: UUID, default: str | None = None
+    connection: asyncpg.Connection,
+    *,
+    tenant_id: UUID,
+    services: Any = None,
+    features: Any = None,
 ) -> str:
-    """The tenant's ledger base currency from Invoice Settings.
+    """The tenant's effective ledger base currency.
 
-    When no settings row exists, ``default`` (the country pack's currency)
-    wins over the USD fallback, so a HU company without saved settings
-    does not create a HUF invoice against a phantom USD ledger. The base
+    An explicit Invoice Settings value always wins. While the singleton
+    stores no choice (the lazy row is born empty), the enabled country
+    pack's currency is used, then the documented USD fallback. The base
     currency names the currency the ledger's two-decimal legs are kept in;
     it never changes the ledger's fixed base scale.
     """
@@ -70,7 +75,18 @@ async def base_currency(
         " WHERE tenant_id = $1 AND deleted_at IS NULL",
         tenant_id,
     )
-    return valid_currency_code(code) or valid_currency_code(default) or DEFAULT_BASE_CURRENCY
+    explicit = valid_currency_code(code)
+    if explicit is not None:
+        return explicit
+    if services is not None:
+        pack = await country_pack_for_tenant(
+            connection, tenant_id=tenant_id, services=services, features=features
+        )
+        if pack is not None:
+            pack_code = valid_currency_code(pack.defaults.currency)
+            if pack_code is not None:
+                return pack_code
+    return DEFAULT_BASE_CURRENCY
 
 
 async def currency_info(

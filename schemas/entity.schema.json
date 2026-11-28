@@ -74,6 +74,11 @@
             "type": "boolean",
             "default": false,
             "description": "GDPR flag (ARCHITECTURE.md §19, issue #71): the field holds personal data and is irreversibly replaced by the anonymization service. Module patches may set it; tenant customizations inherit it from the payload. Served on the compiled field."
+          },
+          "server_default": {
+            "type": "boolean",
+            "default": false,
+            "description": "The effective default is owned by the server (country pack or tenant settings). New-document forms leave the field blank and omit it from the POST until the user edits it."
           }
         }
       }

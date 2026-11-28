@@ -158,5 +158,6 @@
   "invoicing.error.allocation_exceeds_outstanding": "A hozzárendelés meghaladja a számla fennálló összegét.",
   "invoicing.error.invalid_exchange_rate": "Az árfolyamnak nullánál nagyobbnak kell lennie.",
   "invoicing.error.total_not_positive": "A dokumentum végösszegének nullánál nagyobbnak kell lennie.",
-  "invoicing.nav.section.accounting": "Könyvelés"
+  "invoicing.nav.section.accounting": "Könyvelés",
+  "invoicing.nav.section.invoicing": "Számlázás"
 }

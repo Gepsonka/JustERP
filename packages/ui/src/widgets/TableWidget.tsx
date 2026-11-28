@@ -1,4 +1,5 @@
 import type { JSX } from "react";
+import { useState } from "react";
 import type { FieldDef, WidgetProps } from "@justerp/engine";
 import { decimalStringFromValue, fieldLabel, parseDecimalInput } from "@justerp/engine";
 import { Plus, X } from "lucide-react";
@@ -21,6 +22,7 @@ import {
   TableRow,
 } from "../components/ui/table.js";
 import { FieldShell, errorClass, isLocked } from "./field.js";
+import { formatNumber, type NumberKind } from "./NumberWidget.js";
 
 type Row = Record<string, unknown>;
 
@@ -47,6 +49,10 @@ export function TableWidget(props: WidgetProps): JSX.Element {
   const locked = isLocked(def, props);
   const columns: FieldDef[] = Array.isArray(def.options?.fields) ? def.options.fields : [];
   const rows = asRows(value);
+  const documentCurrency =
+    typeof props.formValues?.["currency_code"] === "string"
+      ? String(props.formValues["currency_code"])
+      : undefined;
 
   const setCell = (rowIndex: number, column: string, cell: unknown): void => {
     onChange(rows.map((row, index) => (index === rowIndex ? { ...row, [column]: cell } : row)));
@@ -94,6 +100,8 @@ export function TableWidget(props: WidgetProps): JSX.Element {
                             value={row[column.name]}
                             locked={locked}
                             label={`${column.label ?? column.name} row ${rowIndex + 1}`}
+                            locale={props.locale}
+                            documentCurrency={documentCurrency}
                             onChange={(cell) => setCell(rowIndex, column.name, cell)}
                           />
                         </TableCell>
@@ -134,16 +142,50 @@ export function TableWidget(props: WidgetProps): JSX.Element {
 const INT_COLUMN_TYPES = new Set(["int"]);
 const DECIMAL_COLUMN_TYPES = new Set(["decimal", "currency", "percent", "quantity"]);
 
+function decimalKind(type: string): NumberKind | null {
+  if (type === "decimal" || type === "currency" || type === "percent" || type === "quantity") {
+    return type;
+  }
+  return null;
+}
+
+function displayDecimal(
+  column: FieldDef,
+  value: unknown,
+  locale: string | undefined,
+  documentCurrency: string | undefined,
+): string {
+  if (value === null || value === undefined) return "";
+  const kind = decimalKind(column.type);
+  if (kind === null) return cellText(value);
+  const def =
+    kind === "currency" && column.options?.currency === undefined && documentCurrency !== undefined
+      ? { ...column, options: { ...column.options, currency: documentCurrency } }
+      : column;
+  return formatNumber(value as string | number, kind, def, locale);
+}
+
 function CellEditor(props: {
   column: FieldDef;
   value: unknown;
   locked: boolean;
   label: string;
+  locale?: string;
+  documentCurrency?: string;
   onChange: (cell: unknown) => void;
 }): JSX.Element {
-  const { column, value, locked, label, onChange } = props;
+  const { column, value, locked, label, locale, documentCurrency, onChange } = props;
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState<string | null>(null);
   if (locked) {
-    const text = column.type === "check" ? (value === true ? "Yes" : "No") : cellText(value);
+    const text =
+      column.type === "check"
+        ? value === true
+          ? "Yes"
+          : "No"
+        : decimalKind(column.type) !== null
+          ? displayDecimal(column, value, locale, documentCurrency)
+          : cellText(value);
     return (
       <span className="text-sm text-foreground tabular-nums">{text.length > 0 ? text : "—"}</span>
     );
@@ -177,7 +219,11 @@ function CellEditor(props: {
     // Exact decimals (the API wire form for `numeric`, §20): text input
     // with a numeric keyboard keeps `"19.99"` a string end to end —
     // `type="number"` would coerce through float64 and blank string reads.
-    const text = decimalStringFromValue(value) ?? "";
+    const raw = decimalStringFromValue(value) ?? "";
+    const text =
+      editing || draft !== null
+        ? (draft ?? "")
+        : displayDecimal(column, value, locale, documentCurrency);
     return (
       <Input
         type="text"
@@ -186,9 +232,18 @@ function CellEditor(props: {
         value={text}
         required={column.required}
         disabled={locked}
+        onFocus={() => {
+          setEditing(true);
+          setDraft(raw);
+        }}
+        onBlur={() => {
+          setEditing(false);
+          setDraft(null);
+        }}
         onChange={(event) => {
-          const raw = event.target.value;
-          onChange(raw.trim() === "" ? null : (parseDecimalInput(raw) ?? raw));
+          const next = event.target.value;
+          setDraft(next);
+          onChange(next.trim() === "" ? null : (parseDecimalInput(next, locale) ?? next));
         }}
       />
     );

@@ -939,5 +939,7 @@
   "error.code.invalid_company_language": "The language is not supported.",
   "error.code.invalid_company_currency": "The currency must be a three-letter ISO code (for example HUF).",
   "country.pack_badge": "country pack",
-  "nav.section.crm": "CRM"
+  "nav.section.accounting": "Accounting",
+  "nav.section.notifications": "Notifications",
+  "nav.section.print_formats": "Print Formats"
 }

@@ -88,5 +88,6 @@
   "crm.Lead.views.form.sec_notes.label": "Notes",
   "crm.Lead.views.form.tab_conversion.label": "Conversion",
   "crm.Opportunity.views.form.tab_details.label": "Details",
-  "crm.Opportunity.views.form.sec_notes.label": "Notes"
+  "crm.Opportunity.views.form.sec_notes.label": "Notes",
+  "crm.nav.section.crm": "CRM"
 }

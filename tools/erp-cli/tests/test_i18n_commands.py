@@ -309,3 +309,39 @@ def test_navigation_sections_require_catalog_keys(tmp_path: Path) -> None:
         document["dummy.nav.section.warehouse"] = value
         path.write_text(json.dumps(document), encoding="utf-8")
     assert check_catalogs(tmp_path) == []
+
+
+def test_automatic_navigation_titles_require_catalog_keys(tmp_path: Path) -> None:
+    i18n_dir = _scratch_complete_module(tmp_path)
+    entity = tmp_path / "modules" / DUMMY / "metadata" / "entities" / "extra.yaml"
+    entity.write_text(
+        "entity: Extra\nmodule: dummy\nlabel: Extra\nfields:\n"
+        "  - { name: title, type: data, label: Title }\n",
+        encoding="utf-8",
+    )
+    problems = check_catalogs(tmp_path)
+    assert any(
+        "navigation section 'dummy' needs 'dummy.nav.section.dummy' in en.json" in item
+        for item in problems
+    ), problems
+    for language, value in (("en", "Dummy"), ("hu", "Próba")):
+        path = i18n_dir / f"{language}.json"
+        document = json.loads(path.read_text(encoding="utf-8"))
+        document["dummy.nav.section.dummy"] = value
+        document["dummy.Extra.label"] = "Extra"
+        document["dummy.Extra.fields.title.label"] = "Title"
+        path.write_text(json.dumps(document), encoding="utf-8")
+    assert check_catalogs(tmp_path) == []
+
+
+def test_kernel_navigation_sections_require_hungarian_keys(tmp_path: Path) -> None:
+    _scratch_complete_module(tmp_path)
+    hu = tmp_path / "packages/erp-core/src/erp_core/i18n/catalogs/hu.json"
+    document = json.loads(hu.read_text(encoding="utf-8"))
+    document.pop("nav.section.accounting")
+    hu.write_text(json.dumps(document), encoding="utf-8")
+    problems = check_catalogs(tmp_path)
+    assert any(
+        "kernel: hu.json is missing navigation section key 'nav.section.accounting'" in item
+        for item in problems
+    )

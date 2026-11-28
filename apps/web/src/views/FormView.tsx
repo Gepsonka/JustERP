@@ -196,23 +196,16 @@ function applyPrefill(
 }
 
 /**
- * Fields whose effective default is owned by the server (country pack /
- * tenant settings). They stay unfilled and are omitted from the POST body
- * until the user types an explicit value; every other field keeps its
- * metadata default so required selects/checks still render correctly.
+ * Blank values for a new document. Fields with `server_default` stay
+ * unfilled and are omitted from the POST body until the user types an
+ * explicit value; every other field keeps its metadata default so
+ * required selects/checks still render correctly.
  */
-const SERVER_DEFAULTED_FIELDS: Readonly<Record<string, ReadonlySet<string>>> = {
-  "invoicing.SalesInvoice": new Set(["currency_code", "tax_country"]),
-  "invoicing.PurchaseInvoice": new Set(["currency_code", "tax_country"]),
-};
-
-/** Blank values for a new document, keeping metadata defaults except server-owned ones. */
 function blankValues(meta: EntityMeta): Record<string, unknown> {
-  const serverOwned = SERVER_DEFAULTED_FIELDS[meta.key] ?? new Set<string>();
   const values: Record<string, unknown> = {};
   for (const field of meta.fields) {
     if (!isEditable(field)) continue;
-    values[field.name] = serverOwned.has(field.name) ? null : (field.default ?? null);
+    values[field.name] = field.server_default === true ? null : (field.default ?? null);
   }
   return values;
 }

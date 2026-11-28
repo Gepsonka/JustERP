@@ -31,6 +31,29 @@ the [platform API](platform-api.md) (`POST
 `GET /api/v1/platform/jobs/{id}`) — use the CLI when the API is down,
 the API when scripting.
 
+## Localization and base-currency upgrade notes (issue #64)
+
+Upgrading from the version before this release applies two settings-data
+migrations:
+
+- Platform migration `0067` makes Tax Settings store “no explicit
+  provider” as an empty value. Its back-fill clears `simple` rows whose
+  `created_at` equals `modified_at` (the lazy auto-created row). The
+  heuristic cannot recognize an explicit **first** save of `simple` with
+  no later edit, so such a row also becomes empty and starts using its
+  country pack’s suggested provider. This limitation is documented on the
+  column and checked by pgTAP `052`.
+- Invoicing migration `0005` gives Invoice Settings the same meaning for
+  `base_currency`: empty means “no explicit choice”, and the effective
+  base is explicit setting > enabled country pack > USD. The migration
+  clears untouched auto-created `USD` rows. Existing drafts keep their
+  stored base snapshot until their currency/posting date changes or the
+  effective tenant base changes; at that point the exchange rate is
+  re-resolved from Currency Rates instead of keeping a stale rate of 1.
+
+After the upgrade, run `erp modules upgrade --all` so the invoicing
+migration and metadata sync are applied before editing drafts.
+
 ## Verify metadata after an upgrade
 
 Compile every installed entity for every tenant; the command exits non-zero

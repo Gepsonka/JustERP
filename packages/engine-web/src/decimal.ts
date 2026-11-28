@@ -9,7 +9,7 @@
  * on digit strings, so `"12345678901234567890.12"` round-trips exactly.
  */
 
-import currencyOverrides from "../../erp-core/src/erp_core/i18n/currency_places.json";
+import currencyOverrides from "./currency_places.json";
 import { decimalFromNumber, decimalToString, parseDecimal } from "./expressions/decimal.js";
 
 /** True when `text` parses as an exact decimal (no grouping, `.` decimal). */

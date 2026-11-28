@@ -939,5 +939,7 @@
   "error.code.invalid_company_language": "A nyelv nem támogatott.",
   "error.code.invalid_company_currency": "A pénznemnek hárombetűs ISO-kódnak kell lennie (például HUF).",
   "country.pack_badge": "országcsomag",
-  "nav.section.crm": "Ügyfélkezelés"
+  "nav.section.accounting": "Könyvelés",
+  "nav.section.notifications": "Értesítések",
+  "nav.section.print_formats": "Nyomtatási formátumok"
 }

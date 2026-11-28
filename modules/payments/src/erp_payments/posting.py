@@ -726,7 +726,11 @@ async def prepare_payment(
         currency=currency,
         amount=amount,
     )
-    base = valid_currency_code(await service.base_currency(connection, tenant_id=tenant_id))
+    base = valid_currency_code(
+        await service.base_currency(
+            connection, tenant_id=tenant_id, services=services, features=features
+        )
+    )
     if base is None:
         base = DEFAULT_CURRENCY
     rate = await _resolve_rate(

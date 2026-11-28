@@ -71,9 +71,9 @@ tenant-enabled country pack (for example Hungary). Consumed today:
 - default Company language and currency (blank fields only; explicit
   values win);
 - default document currency when the request omits/blanks it, after the
-  tenant's Invoice Settings base currency (explicit > settings > pack);
-  without an Invoice Settings row the pack currency is also the ledger
-  base for that first document, so no phantom USD rate is required;
+  tenant's explicit Invoice Settings base currency (explicit > pack > USD);
+  while Invoice Settings stores no explicit base the pack currency is also
+  the ledger base, so creating the lazy settings row does not change it;
 - default tax country on new invoices when omitted;
 - the party tax-id label/pattern/hint (invoice tax number is validated
   against the pack, with a field error);

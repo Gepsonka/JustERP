@@ -791,50 +791,65 @@ describe("<FormView> metadata defaults versus server-owned defaults", () => {
     expect(body?.["active"]).toBe(true);
   });
 
-  it("leaves server-owned invoice defaults unfilled and omits them from POST", async () => {
-    const meta: EntityMeta = {
-      ...customerMeta,
-      key: "invoicing.SalesInvoice",
-      fields: [
-        { name: "customer_name", type: "data", label: "Customer name", required: true },
-        { name: "currency_code", type: "data", label: "Currency", default: "USD" },
-        { name: "tax_country", type: "data", label: "Tax country", default: "HU" },
-      ],
-    };
-    const formView: CompiledView = {
-      key: "invoicing.SalesInvoice.form",
-      view_type: "form",
-      layout: [
-        {
-          section: { id: "sec_main", label: "Main" },
-          children: [
-            { field: { id: "f_name", field: "customer_name" } },
-            { field: { id: "f_currency", field: "currency_code" } },
-            { field: { id: "f_tax", field: "tax_country" } },
-          ],
-        },
-      ],
-    };
-    let body: Record<string, unknown> | null = null;
-    server.use(...fakeBackend(ENTITY, { meta, formView, listView: formView, records: [] }));
-    server.use(
-      http.post(`/api/v1/resource/${ENTITY}`, async ({ request }) => {
-        body = (await request.json()) as Record<string, unknown>;
-        return HttpResponse.json(
-          { id: "new-3", name: "SINV-1", version: 1, ...body },
-          { status: 201 },
-        );
-      }),
-    );
-    const user = userEvent.setup();
-    renderForm();
+  it.each(["invoicing.SalesInvoice", "invoicing.PurchaseInvoice"])(
+    "leaves %s server-owned defaults unfilled and omits them from POST",
+    async (entityKey) => {
+      const meta: EntityMeta = {
+        ...customerMeta,
+        key: entityKey,
+        fields: [
+          { name: "customer_name", type: "data", label: "Customer name", required: true },
+          {
+            name: "currency_code",
+            type: "data",
+            label: "Currency",
+            default: "USD",
+            server_default: true,
+          },
+          {
+            name: "tax_country",
+            type: "data",
+            label: "Tax country",
+            default: "HU",
+            server_default: true,
+          },
+        ],
+      };
+      const formView: CompiledView = {
+        key: `${entityKey}.form`,
+        view_type: "form",
+        layout: [
+          {
+            section: { id: "sec_main", label: "Main" },
+            children: [
+              { field: { id: "f_name", field: "customer_name" } },
+              { field: { id: "f_currency", field: "currency_code" } },
+              { field: { id: "f_tax", field: "tax_country" } },
+            ],
+          },
+        ],
+      };
+      let body: Record<string, unknown> | null = null;
+      server.use(...fakeBackend(ENTITY, { meta, formView, listView: formView, records: [] }));
+      server.use(
+        http.post(`/api/v1/resource/${ENTITY}`, async ({ request }) => {
+          body = (await request.json()) as Record<string, unknown>;
+          return HttpResponse.json(
+            { id: "new-3", name: "SINV-1", version: 1, ...body },
+            { status: 201 },
+          );
+        }),
+      );
+      const user = userEvent.setup();
+      renderForm();
 
-    expect(await screen.findByLabelText(/Currency/)).toHaveValue("");
-    expect(screen.getByLabelText(/Tax country/)).toHaveValue("");
-    await user.type(screen.getByLabelText(/Customer name/), "Defaulted Co");
-    await user.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(body).not.toBeNull());
-    expect(body).not.toHaveProperty("currency_code");
-    expect(body).not.toHaveProperty("tax_country");
-  });
+      expect(await screen.findByLabelText(/Currency/)).toHaveValue("");
+      expect(screen.getByLabelText(/Tax country/)).toHaveValue("");
+      await user.type(screen.getByLabelText(/Customer name/), "Defaulted Co");
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(body).not.toBeNull());
+      expect(body).not.toHaveProperty("currency_code");
+      expect(body).not.toHaveProperty("tax_country");
+    },
+  );
 });

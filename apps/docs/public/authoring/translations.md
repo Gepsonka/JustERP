@@ -30,10 +30,12 @@ marked `_meta.completeness: partial` may omit keys while it falls back to
 English. It also checks metadata labels: every entity title, field label,
 select choice and explicit view-node label in `metadata/` needs an English
 catalog key (and a translation in every complete language). Navigation is
-covered too: every `section:` a module declares needs
-`<module>.nav.section.<slug>` in English and in each declared language, or
-a shared `nav.section.<slug>` kernel key. Add the keys when you add the
-field or menu, not after the first missing label report.
+covered too: every `section:` a module declares and the title used by
+automatic entity rows needs `<module>.nav.section.<slug>` in English and
+in each declared language. A module without a catalog (such as
+`notifications` or `printing`) uses the shared `nav.section.<slug>` kernel
+key instead, and kernel menu entries use shared keys too. Add the keys when
+you add the field or menu, not after the first missing label report.
 
 ## Keys
 

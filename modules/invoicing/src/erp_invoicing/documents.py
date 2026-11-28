@@ -26,7 +26,6 @@ from uuid import UUID
 
 import asyncpg
 from erp_core import errors
-from erp_core.countries import country_pack_for_tenant
 from erp_core.tax import (
     TaxBreakdown,
     TaxContext,
@@ -299,6 +298,7 @@ async def recalculate(
     invoice_id: UUID,
     features: Any = None,
     services: Any = None,
+    provided_fields: set[str] | frozenset[str] | None = None,
 ) -> InvoiceTotals:
     """Recompute one draft invoice's rates, line amounts and totals.
 
@@ -316,13 +316,20 @@ async def recalculate(
             f"Invalid {kind.entity} document: at least one line is required",
             field_errors=[{"field": "lines", "message": "at least one line is required"}],
         )
-    default_base = None
-    if services is not None:
-        pack = await country_pack_for_tenant(
-            connection, tenant_id=tenant_id, services=services, features=features
-        )
-        default_base = pack.defaults.currency if pack is not None else None
-    base = await base_currency(connection, tenant_id=tenant_id, default=default_base)
+    effective_base = await base_currency(
+        connection, tenant_id=tenant_id, services=services, features=features
+    )
+    stored_base = valid_currency_code(header.get("base_currency"))
+    provided = set(provided_fields or ())
+    # Drafts keep their base snapshot until the tenant's effective base,
+    # the document currency or its posting date changes. This is what
+    # stops merely opening Invoice Settings from re-basing a draft.
+    rebase = (
+        stored_base is None
+        or stored_base != effective_base
+        or bool({"currency_code", "posting_date"} & provided)
+    )
+    base = effective_base if rebase else (stored_base or effective_base)
     currency = normalize_currency(header.get("currency_code"))
     info = await currency_info(connection, tenant_id=tenant_id, features=features, code=currency)
     if info is None:
@@ -344,9 +351,13 @@ async def recalculate(
     else:
         places, rounding = info
     rate = stored_rate(header.get("exchange_rate"))
+    rate_explicit = "exchange_rate" in provided
     if currency == base:
         rate = Decimal(1)
-    elif rate is None:
+    elif rebase and not rate_explicit:
+        # Never keep a rate that was calculated against the previous base.
+        rate = None
+    if rate is None:
         rate = await quote_rate(
             connection,
             tenant_id=tenant_id,

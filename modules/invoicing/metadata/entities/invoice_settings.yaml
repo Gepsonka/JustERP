@@ -14,8 +14,8 @@ fields:
   - name: base_currency
     type: data
     label: Base currency
-    default: USD
-    required: true
+    default: ""
+    description: Leave blank to use the country pack currency (or USD when no pack is enabled)
 
   - name: receivable_account
     type: link

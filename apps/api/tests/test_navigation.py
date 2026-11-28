@@ -306,3 +306,42 @@ async def test_automatic_module_rows_use_the_module_section_and_label_catalogs(
     by_path = {entry["path"]: entry for entry in body["navigation"]}
     assert by_path[f"/app/{WIDGET}"]["section"] == "Localized section"
     assert by_path[f"/app/{WIDGET}"]["label"] == "Localized widget"
+
+
+def test_every_emitted_navigation_section_has_a_hungarian_label() -> None:
+    from pathlib import Path
+
+    import yaml
+    from erp_api.navigation import _nav_section
+    from erp_core.kernel.navigation import KERNEL_NAVIGATION
+    from erp_core.modules.discovery import load_repo_manifests
+
+    root = Path(__file__).resolve().parents[3]
+    sections: dict[str, set[str]] = {
+        "core": {str(entry.section or "Core") for entry in KERNEL_NAVIGATION}
+    }
+    for name, manifest in load_repo_manifests(root / "modules").items():
+        title = manifest.title or name
+        emitted = sections.setdefault(name, set())
+        listed: set[str] = set()
+        for entry in manifest.navigation:
+            emitted.add(str(entry.section or title))
+            if entry.entity:
+                listed.add(entry.entity)
+        entities = root / "modules" / name / "metadata" / "entities"
+        for path in sorted(entities.glob("*.yaml")):
+            data = yaml.safe_load(path.read_text(encoding="utf-8"))
+            if not isinstance(data, dict) or data.get("is_child"):
+                continue
+            entity = data.get("entity")
+            if isinstance(entity, str) and f"{name}.{entity}" not in listed:
+                emitted.add(title)
+    # CRM is an acronym, identical in Hungarian; every other heading must
+    # differ from its English source text.
+    allow_same = {"CRM"}
+    for module, module_sections in sections.items():
+        for section in module_sections:
+            label = _nav_section("hu", module, section)
+            assert label
+            if section not in allow_same:
+                assert label != section, (module, section)

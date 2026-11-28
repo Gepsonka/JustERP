@@ -1417,6 +1417,33 @@ def test_personal_data_flag_falls_back_to_raw_definition() -> None:
     assert document.fields[0].personal_data is True
 
 
+def test_server_default_flag_compiles_from_the_yaml_definition() -> None:
+    """A server-owned default is metadata, not a web entity allowlist."""
+    entity = _entity_row(
+        definition=json.dumps(
+            {
+                "entity": "Widget",
+                "fields": [
+                    {"name": "currency_code", "type": "data", "server_default": True},
+                    {"name": "customer_name", "type": "data"},
+                ],
+            }
+        )
+    )
+    fields = [_field_row("currency_code"), _field_row("customer_name")]
+    document = compile_entity_document(
+        entity=entity,
+        fields=fields,
+        entity_patches=[],
+        customizations=[],
+        views=[],
+        version=8,
+    )
+    by_name = {item.name: item for item in document.fields}
+    assert by_name["currency_code"].server_default is True
+    assert by_name["customer_name"].server_default is False
+
+
 def test_personal_data_flag_flows_through_patches() -> None:
     """Module patches may add and modify the `personal_data` flag (#71)."""
     fields = [_field_row("email"), _field_row("phone")]

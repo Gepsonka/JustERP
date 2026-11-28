@@ -56,8 +56,9 @@ translation pass pending)`, never as `FAIL`. Wave-1 translations are
   Babel/CLDR; CSV/XLSX exports stay locale-neutral with an explicit
   opt-in. Money shows CLDR display digits only for whole amounts and the
   full storage scale for fractions (`302 Ft`, `301,50 Ft`). The
-  `i18n/currency_places.json` table is the single source for those
-  display and storage scales, read by Python and the web formatter.
+  `i18n/currency_places.json` table is the source for those display and
+  storage scales; engine-web ships a package-local copy with a parity test
+  that fails if the two files diverge.
   Print templates
   receive the document -> company -> tenant language, call the kernel
   formatters, and keep the historical ISO/English output when no
@@ -80,9 +81,10 @@ translation pass pending)`, never as `FAIL`. Wave-1 translations are
   `<module>.nav.section.<slug>`; modules without catalogs fall back to the
   shared kernel section keys. Shared sections such as Accounting resolve
   to one label, never an English/Hungarian pair. `erp i18n check` requires
-  the key in every language the module declares (or the shared kernel key),
-  and navigation's automatic entity rows go through the same label and
-  section helpers as manifest entries.
+  the key in every language the module declares, including the title used
+  by automatic entity rows; modules without a catalog and kernel menu
+  entries use shared kernel keys. Navigation's automatic entity rows go
+  through the same label and section helpers as manifest entries.
 
 ## Library choices
 

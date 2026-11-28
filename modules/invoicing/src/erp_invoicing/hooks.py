@@ -36,7 +36,7 @@ from erp_core.countries import (
 from erp_core.hooks import HookEvent
 
 from erp_invoicing import posting
-from erp_invoicing.currency import valid_currency_code
+from erp_invoicing.currency import base_currency, valid_currency_code
 from erp_invoicing.documents import InvoiceKind, kind_for, recalculate, to_date
 from erp_invoicing.money import to_decimal
 
@@ -117,17 +117,15 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
             services=ctx.services,
             features=ctx.features,
         )
-        if pack is None:
-            return
         provided = set(getattr(ctx, "provided_fields", frozenset()))
         if "currency_code" not in provided:
-            settings_currency = await engine.tx.connection.fetchval(
-                "SELECT base_currency FROM invoicing.invoice_settings"
-                " WHERE tenant_id = $1 AND deleted_at IS NULL",
-                tenant_id,
+            doc["currency_code"] = await base_currency(
+                engine.tx.connection,
+                tenant_id=tenant_id,
+                services=ctx.services,
+                features=ctx.features,
             )
-            doc["currency_code"] = valid_currency_code(settings_currency) or pack.defaults.currency
-        if "tax_country" not in provided and not doc.get("tax_country"):
+        if pack is not None and "tax_country" not in provided and not doc.get("tax_country"):
             doc["tax_country"] = pack.code
 
     async def guard_status(doc: Any, ctx: Any) -> None:
@@ -245,6 +243,7 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
             invoice_id=document_id,
             features=ctx.features,
             services=ctx.services,
+            provided_fields=getattr(ctx, "provided_fields", frozenset()),
         )
 
     async def after_update(doc: Any, ctx: Any) -> None:
@@ -270,6 +269,7 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
             invoice_id=document_id,
             features=ctx.features,
             services=ctx.services,
+            provided_fields=getattr(ctx, "provided_fields", frozenset()),
         )
 
     async def before_submit(doc: Any, ctx: Any) -> None:
@@ -399,7 +399,13 @@ async def validate_settings(doc: Any, ctx: Any) -> None:
     """
     if not isinstance(doc, dict):
         return
-    code = valid_currency_code(doc.get("base_currency"))
+    raw = doc.get("base_currency")
+    if raw is None or str(raw).strip() == "":
+        # Empty is the stored fact "no explicit choice": the effective
+        # base stays the country pack currency (or USD without a pack).
+        doc["base_currency"] = ""
+        return
+    code = valid_currency_code(raw)
     if code is None:
         raise errors.ValidationError(
             "Invalid invoicing.InvoiceSettings document: base_currency is not ISO 4217",

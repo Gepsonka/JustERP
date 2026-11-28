@@ -157,6 +157,7 @@ Required: `name`, `type`, `label`, `storage`, `module`
 | `personal_data` | `boolean` |
 | `read_only` | `boolean` |
 | `required` | `boolean` |
+| `server_default` | `boolean` |
 | `storage` | `string` |
 | `target` | `string \| null` |
 | `type` | `string` |

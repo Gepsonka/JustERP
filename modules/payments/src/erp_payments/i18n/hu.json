@@ -148,5 +148,6 @@
   "payments.nav.section.accounting": "Könyvelés",
   "payments.error.amount_not_positive": "A fizetés összegének nullánál nagyobbnak kell lennie.",
   "payments.error.allocation_exceeds_payment": "A hozzárendelés meghaladja a fizetés összegét.",
-  "payments.error.allocation_exceeds_outstanding": "A hozzárendelés meghaladja a számla fennálló összegét."
+  "payments.error.allocation_exceeds_outstanding": "A hozzárendelés meghaladja a számla fennálló összegét.",
+  "payments.nav.section.payments": "Fizetések"
 }

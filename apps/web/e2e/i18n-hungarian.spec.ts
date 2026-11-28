@@ -185,7 +185,8 @@ const INVOICE_META = {
     field("name", "Név", { read_only: true }),
     field("customer", "Ügyfél", { required: true }),
     field("posting_date", "Könyvelési dátum", { type: "date", required: true }),
-    field("currency_code", "Pénznem", { default: "USD" }),
+    field("tax_country", "Adó ország", { default: "HU", server_default: true }),
+    field("currency_code", "Pénznem", { default: "USD", server_default: true }),
     field("advance", "Előleg", { type: "currency", options: { currency: "JPY" } }),
     field("tax_status", "Adózási státusz", {
       type: "select",
@@ -570,10 +571,22 @@ test.describe("Hungarian finance application", () => {
     await page.getByLabel("Előleg").fill("1234.5");
     await page.getByLabel("Előleg").blur();
     await expect(page.getByLabel("Előleg")).toHaveValue("1\u00a0235\u00a0¥");
+    // Child-table cells use the same app locale as the top-level widgets:
+    // a hu app with an en-US browser must parse the comma as decimal.
+    await page.getByRole("button", { name: "Add row" }).click();
+    await page.getByLabel("Cikk row 1").fill("Tanácsadás");
+    await page.getByLabel("Mennyiség row 1").fill("1");
+    const lineRate = page.getByLabel("Egységár row 1");
+    await lineRate.fill("1234,56");
+    await lineRate.blur();
+    await expect(lineRate).not.toHaveValue("123456");
     await page.getByLabel("Ügyfél").fill("Acme Kft");
     await page.getByRole("button", { name: "Save" }).click();
     await expect.poll(() => seen.createdBody).not.toBeNull();
     expect(seen.createdBody).not.toHaveProperty("currency_code");
+    expect(seen.createdBody?.["lines"]).toEqual([
+      expect.objectContaining({ qty: "1", rate: "1234.56" }),
+    ]);
     await expect(page.getByLabel("Pénznem")).toHaveValue("HUF");
 
     // A real server validation message, not a fixture label.

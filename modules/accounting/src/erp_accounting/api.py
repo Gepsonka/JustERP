@@ -26,7 +26,7 @@ import itertools
 import re
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Annotated, Protocol, cast
+from typing import Annotated, Any, Protocol, cast
 from uuid import UUID
 
 import asyncpg
@@ -748,7 +748,14 @@ def _change_entries(values: tuple[Decimal, ...]) -> list[StatementChangeResponse
 class _BaseCurrencyProvider(Protocol):
     """The optional invoicing service surface this module calls."""
 
-    async def base_currency(self, connection: asyncpg.Connection, *, tenant_id: UUID) -> str: ...
+    async def base_currency(
+        self,
+        connection: asyncpg.Connection,
+        *,
+        tenant_id: UUID,
+        services: Any = None,
+        features: Any = None,
+    ) -> str: ...
 
 
 async def _statement_currency(
@@ -783,7 +790,9 @@ async def _statement_currency(
     service = cast(_BaseCurrencyProvider, provided)
     try:
         async with tx.connection.transaction():
-            code = await service.base_currency(tx.connection, tenant_id=tenant_id)
+            code = await service.base_currency(
+                tx.connection, tenant_id=tenant_id, services=registries.services, features=view
+            )
     except (asyncpg.UndefinedTableError, asyncpg.UndefinedColumnError):
         return None
     return str(code) if code else None

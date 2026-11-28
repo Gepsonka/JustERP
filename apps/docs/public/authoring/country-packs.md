@@ -44,7 +44,7 @@ Consumption today:
 | `language`                                      | Company blanks are filled from the pack; new documents/print fall back to it |
 | `currency`                                      | Company blanks and omitted invoice currency (after tenant Invoice Settings)  |
 | `tax_id_label`, `tax_id_pattern`, `tax_id_hint` | Invoice party tax-number validation and the web hint/label                   |
-| `default_tax_provider`                          | Suggested when no Tax Settings row exists (still tenant-feature-gated)       |
+| `default_tax_provider`                          | Suggested while Tax Settings stores no explicit provider (feature-gated)     |
 | `code`, `name`, `locale`                        | Catalog listing, selection and validation                                    |
 
 Date/number formats come from CLDR (Babel/Intl), first weekday from CLDR,
@@ -84,8 +84,10 @@ Availability is tenant-gated through the matching feature, exactly like a
 tax provider. `GET /api/v1/countries` lists every registered pack with
 the tenant verdict; `GET /api/v1/countries/{code}` returns one. The web
 Company country picker lists every ISO 3166-1 country with the available
-packs first and flagged, and falls back to free text when no pack exists;
-the invoice tax-number hint reads the same catalog.
+packs first and flagged, and falls back to free text when no pack exists.
+The API's `defaults.name` is the pack's source-language name; the picker
+localizes the ISO code itself with `Intl.DisplayNames`. The invoice
+tax-number hint reads the same catalog.
 
 ## Selecting a country
 
@@ -97,12 +99,13 @@ currency and tax country only when the client omitted or blanked them.
 Precedence for the default document currency is:
 
 1. the explicit request value,
-2. the tenant's `InvoiceSettings.base_currency` when that row exists,
+2. the tenant's explicit `InvoiceSettings.base_currency` value,
 3. the country pack's `currency`.
 
-With no Invoice Settings row at all, the pack currency is also used as the
-ledger base for the first document; it is not treated as a foreign currency
-against a phantom USD default.
+The lazy Invoice Settings row stores "no explicit base choice" as empty,
+so creating it does not change the effective base. The pack currency is
+also used as the ledger base when no explicit choice exists; it is not
+treated as a foreign currency against a phantom USD default.
 
 So a HU company with a USD ledger gets USD documents (and no spurious
 missing-rate error); a HU company without Invoice Settings gets HUF.

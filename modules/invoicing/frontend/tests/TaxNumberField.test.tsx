@@ -53,15 +53,16 @@ function renderField(formValues: Record<string, unknown>): void {
 
 describe("TaxNumberField", () => {
   it("uses the pack label and ties the hint to the input", async () => {
-    renderField({ tax_country: "HU" });
+    renderField({ party_country: "HU" });
     const input = await screen.findByLabelText("Adószám");
     const hint = await screen.findByText("10773381-2-44 / HU10773381");
     await waitFor(() => expect(input).toHaveAttribute("aria-describedby", hint.id));
   });
 
-  it("prefers the party country over the tax country", async () => {
-    renderField({ party_country: "HU", tax_country: "DE" });
-    expect(await screen.findByLabelText("Adószám")).toBeInTheDocument();
+  it("ignores the seller tax country when the party country is absent", async () => {
+    renderField({ tax_country: "HU" });
+    expect(await screen.findByLabelText("Tax number")).toBeInTheDocument();
+    expect(screen.queryByText("10773381-2-44 / HU10773381")).not.toBeInTheDocument();
   });
 
   it("does not apply the HU pack to another explicit country", async () => {

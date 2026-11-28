@@ -74,10 +74,10 @@ English source text.
 
 | Namespace  | English | Hungarian keys | Translated values | Notes                                           |
 | ---------- | ------: | -------------: | ----------------: | ----------------------------------------------- |
-| kernel     |     934 |            934 |               260 | shell/auth/finance menus; admin screens partial |
+| kernel     |     936 |            936 |               262 | shell/auth/finance menus; admin screens partial |
 | accounting |     194 |            194 |               192 | chart, statements, closing, labels              |
-| invoicing  |     152 |            152 |               148 | invoice labels, conversions, errors             |
-| payments   |     142 |            142 |               142 | payments, banks, reconciliation, errors         |
+| invoicing  |     153 |            153 |               149 | invoice labels, conversions, errors             |
+| payments   |     143 |            143 |               143 | payments, banks, reconciliation, errors         |
 | tax_hu     |      27 |             27 |                27 | VAT labels and provider errors                  |
 | sales      |     105 |            105 |               104 | quotation, order, delivery labels               |
 | purchasing |      63 |             63 |                63 | supplier, order, receipt labels                 |

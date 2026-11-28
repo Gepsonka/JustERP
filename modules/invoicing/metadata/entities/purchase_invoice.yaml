@@ -48,6 +48,7 @@ fields:
     type: data
     label: Currency
     default: USD
+    server_default: true
     in_list_view: true
 
   - name: exchange_rate
@@ -69,6 +70,7 @@ fields:
   - name: tax_country
     type: data
     label: Tax country
+    server_default: true
     description: Seller/buyer establishment country for the tax rules (falls back to the Company country)
 
   - name: tax_number

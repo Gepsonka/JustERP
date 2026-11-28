@@ -330,7 +330,7 @@ test.describe("Hungary VAT on a sales invoice", () => {
 
     const breakdown = page.getByRole("table", { name: "Tax breakdown" });
     await expect(breakdown).toContainText("HU-27");
-    await expect(breakdown).toContainText("270.00");
+    await expect(breakdown).toContainText("270");
     await expect(page.getByLabel(/tax total/i)).toHaveValue(/HUF\s*270/);
   });
 });

@@ -21,7 +21,9 @@ export function TaxNumberField(props: WidgetProps): JSX.Element {
     retry: false,
     staleTime: 60_000,
   });
-  const rawCountry = props.formValues?.["party_country"] ?? props.formValues?.["tax_country"] ?? "";
+  // The server validates only an explicit party country: attach the pack
+  // label/hint to that field's value, never to the seller's tax country.
+  const rawCountry = props.formValues?.["party_country"] ?? "";
   const country = typeof rawCountry === "string" ? rawCountry.toUpperCase() : "";
   const pack = (query.data?.countries ?? []).find(
     (item) => item.available && item.defaults.code === country,

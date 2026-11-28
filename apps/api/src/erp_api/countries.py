@@ -126,10 +126,11 @@ async def _selected_country(tx: TransactionContext, tenant_id: UUID) -> str | No
     summary="List country packs and the tenant's selected country",
     description=(
         "Country packs registered in this build with their regional defaults "
-        "(language, locale, currency and display places, date/number overrides, "
-        "first weekday, address/phone/tax-id rules, fiscal-year start and the "
-        "suggested default tax provider). ``available`` is the tenant-scoped "
-        "feature verdict; ``selected`` comes from the kernel Company country."
+        "(language, locale, currency, tax-id rules and the suggested default "
+        "tax provider). ``defaults.name`` is the pack's source-language name; "
+        "the web picker localizes the code with ``Intl.DisplayNames``. "
+        "``available`` is the tenant-scoped feature verdict; ``selected`` "
+        "comes from the kernel Company country."
     ),
     responses={401: {"description": "Missing or invalid token."}},
 )

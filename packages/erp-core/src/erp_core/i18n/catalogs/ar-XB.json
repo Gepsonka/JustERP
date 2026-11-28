@@ -939,5 +939,7 @@
   "error.code.invalid_company_language": "‫T́ĥẽ l̄a̅n̆ġüảg̊e̋ ǐs̏ n̽ót̂ s̃ūp̅p̆ȯr̈t̉e̊d̋.‬",
   "error.code.invalid_company_currency": "‫T́ĥẽ c̄u̅r̆ṙën̉c̊y̋ m̌ȕs̽t́ b̂ẽ ā t̅h̆ṙëẻ-l̊e̋ťt̏e̽ŕ ÎS̃Ō c̅ŏḋë )f̉o̊r̋ ěx̏a̽ḿp̂l̃ē H̅ŬḞ(.‬",
   "country.pack_badge": "‫ćôũn̄t̅r̆ẏ p̈ảc̊k̋‬",
-  "nav.section.crm": "‫ĆR̂M̃‬"
+  "nav.section.accounting": "‫Áĉc̃ōu̅n̆ṫïn̉g̊‬",
+  "nav.section.notifications": "‫Ńôt̃īf̅ĭċät̉i̊őňs̏‬",
+  "nav.section.print_formats": "‫Ṕr̂ĩn̄t̅ F̆ȯr̈m̉åt̋š‬"
 }

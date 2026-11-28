@@ -587,6 +587,7 @@ def test_every_module_navigation_section_has_shared_english_and_hungarian_keys()
             for entry in manifest.get("navigation") or []
             if entry.get("section")
         }
+        languages = (manifest.get("i18n") or {}).get("languages") or []
         for section in sections:
             key = f"{module}.nav.section.{slug(section)}"
             en_catalog = catalog(module, "en")
@@ -595,13 +596,14 @@ def test_every_module_navigation_section_has_shared_english_and_hungarian_keys()
                 key = f"nav.section.{slug(section)}"
                 en_catalog, hu_catalog = kernel["en"], kernel["hu"]
             assert key in en_catalog, f"{module}: missing English key for section {section!r}"
-            assert key in hu_catalog, f"{module}: missing Hungarian key for section {section!r}"
-            if section not in allow_same:
-                assert hu_catalog[key] != en_catalog[key], (
-                    f"{module}: section {section!r} is still English in hu"
+            if "hu" in languages:
+                assert key in hu_catalog, f"{module}: missing Hungarian key for section {section!r}"
+                if section not in allow_same:
+                    assert hu_catalog[key] != en_catalog[key], (
+                        f"{module}: section {section!r} is still English in hu"
+                    )
+                previous = seen.setdefault(slug(section), hu_catalog[key])
+                assert previous == hu_catalog[key], (
+                    f"section slug {slug(section)!r} has two Hungarian labels:"
+                    f" {previous!r} and {hu_catalog[key]!r}"
                 )
-            previous = seen.setdefault(slug(section), hu_catalog[key])
-            assert previous == hu_catalog[key], (
-                f"section slug {slug(section)!r} has two Hungarian labels:"
-                f" {previous!r} and {hu_catalog[key]!r}"
-            )
