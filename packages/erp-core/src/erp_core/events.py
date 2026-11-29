@@ -2,7 +2,7 @@
 
 Handlers run **after commit, in the worker**, with retries — for emails,
 webhooks, and recalculations. The request path only writes the outbox row;
-the dispatcher moves it to pgmq; the runner calls every handler registered
+the dispatcher moves it to a queue; the runner calls every handler registered
 for the event type::
 
     from erp_core.events import on_event
@@ -49,7 +49,7 @@ HANDLER_SPEC_ATTRIBUTE: Final[str] = "__event_handler_spec__"
 
 @dataclass(frozen=True, slots=True)
 class WorkerEvent:
-    """One pgmq message on the ``events`` / ``default`` queue, parsed."""
+    """One queue message on the ``events`` / ``default`` queue, parsed."""
 
     event_id: UUID
     tenant_id: UUID

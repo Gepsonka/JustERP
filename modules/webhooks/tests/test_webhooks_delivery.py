@@ -140,11 +140,11 @@ async def seed(
         for tenant_id in state["tenants"]:
             await admin.execute("DELETE FROM webhooks.delivery_log WHERE tenant_id = $1", tenant_id)
             await admin.execute(
-                "DELETE FROM pgmq.q_webhooks WHERE message->>'tenant_id' = $1",
+                "DELETE FROM queue.q_webhooks WHERE message->>'tenant_id' = $1",
                 str(tenant_id),
             )
             await admin.execute(
-                "DELETE FROM pgmq.q_events WHERE message->>'tenant_id' = $1",
+                "DELETE FROM queue.q_events WHERE message->>'tenant_id' = $1",
                 str(tenant_id),
             )
             await admin.execute(
@@ -204,7 +204,7 @@ async def _queue_messages(
     admin: asyncpg.Connection, tenant_id: UUID
 ) -> list[tuple[int, dict[str, Any]]]:
     rows = await admin.fetch(
-        "SELECT msg_id, message FROM pgmq.q_webhooks WHERE message->>'tenant_id' = $1",
+        "SELECT msg_id, message FROM queue.q_webhooks WHERE message->>'tenant_id' = $1",
         str(tenant_id),
     )
     return [(int(row["msg_id"]), json.loads(row["message"])) for row in rows]
@@ -237,13 +237,13 @@ async def test_success_marks_delivery_and_signs(
         "document_id": str(document_id),
         "payload": {"title": "Acme"},
     }
-    msg_id = await worker.fetchval("SELECT pgmq.send('events', $1::jsonb)", json.dumps(body))
+    msg_id = await worker.fetchval("SELECT queue.send('events', $1::jsonb)", json.dumps(body))
     assert msg_id is not None
     await process_message(
         worker,
         engine_pool,
         queue="events",
-        pgmq_msg_id=int(msg_id),
+        queue_msg_id=int(msg_id),
         body=body,
         handlers=webhooks.handlers,
         jobs=webhooks.jobs,
@@ -255,7 +255,7 @@ async def test_success_marks_delivery_and_signs(
         worker,
         engine_pool,
         queue="webhooks",
-        pgmq_msg_id=deliver_id,
+        queue_msg_id=deliver_id,
         body=deliver_body,
         handlers=webhooks.handlers,
         jobs=webhooks.jobs,
@@ -287,13 +287,13 @@ async def test_receiver_sample_verifies_worker_delivery(
         "document_id": str(uuid.uuid4()),
         "payload": {},
     }
-    msg_id = await worker.fetchval("SELECT pgmq.send('events', $1::jsonb)", json.dumps(body))
+    msg_id = await worker.fetchval("SELECT queue.send('events', $1::jsonb)", json.dumps(body))
     assert msg_id is not None
     await process_message(
         worker,
         engine_pool,
         queue="events",
-        pgmq_msg_id=int(msg_id),
+        queue_msg_id=int(msg_id),
         body=body,
         handlers=webhooks.handlers,
         jobs=webhooks.jobs,
@@ -303,7 +303,7 @@ async def test_receiver_sample_verifies_worker_delivery(
         worker,
         engine_pool,
         queue="webhooks",
-        pgmq_msg_id=deliver_id,
+        queue_msg_id=deliver_id,
         body=deliver_body,
         handlers=webhooks.handlers,
         jobs=webhooks.jobs,
@@ -336,13 +336,13 @@ async def test_retry_then_success(
         "document_id": str(uuid.uuid4()),
         "payload": {},
     }
-    msg_id = await worker.fetchval("SELECT pgmq.send('events', $1::jsonb)", json.dumps(body))
+    msg_id = await worker.fetchval("SELECT queue.send('events', $1::jsonb)", json.dumps(body))
     assert msg_id is not None
     await process_message(
         worker,
         engine_pool,
         queue="events",
-        pgmq_msg_id=int(msg_id),
+        queue_msg_id=int(msg_id),
         body=body,
         handlers=webhooks.handlers,
         jobs=webhooks.jobs,
@@ -352,7 +352,7 @@ async def test_retry_then_success(
         worker,
         engine_pool,
         queue="webhooks",
-        pgmq_msg_id=first_id,
+        queue_msg_id=first_id,
         body=first_body,
         handlers=webhooks.handlers,
         jobs=webhooks.jobs,
@@ -364,7 +364,7 @@ async def test_retry_then_success(
         worker,
         engine_pool,
         queue="webhooks",
-        pgmq_msg_id=second_id,
+        queue_msg_id=second_id,
         body=second_body,
         handlers=webhooks.handlers,
         jobs=webhooks.jobs,
@@ -393,13 +393,13 @@ async def test_dead_after_max_attempts(
         "document_id": str(uuid.uuid4()),
         "payload": {},
     }
-    msg_id = await worker.fetchval("SELECT pgmq.send('events', $1::jsonb)", json.dumps(body))
+    msg_id = await worker.fetchval("SELECT queue.send('events', $1::jsonb)", json.dumps(body))
     assert msg_id is not None
     await process_message(
         worker,
         engine_pool,
         queue="events",
-        pgmq_msg_id=int(msg_id),
+        queue_msg_id=int(msg_id),
         body=body,
         handlers=webhooks.handlers,
         jobs=webhooks.jobs,
@@ -413,7 +413,7 @@ async def test_dead_after_max_attempts(
             worker,
             engine_pool,
             queue="webhooks",
-            pgmq_msg_id=queued_id,
+            queue_msg_id=queued_id,
             body=job_body,
             handlers=webhooks.handlers,
             jobs=webhooks.jobs,
