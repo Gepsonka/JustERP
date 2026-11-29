@@ -93,6 +93,30 @@ async def test_hub_ignores_malformed_notifies() -> None:
         await hub.reset_for_tests()
 
 
+@pytest.mark.db
+async def test_hub_listening_tracks_attach_stop_and_restart() -> None:
+    await hub.reset_for_tests()
+    try:
+        await hub.start()
+        await hub.wait_until_listening(timeout=10.0)
+        assert hub._listening.is_set()
+        await hub.stop()
+        assert not hub._listening.is_set()
+        # A waiter started while detached blocks until the new LISTEN
+        # lands — it must not resolve on the stale pre-stop signal.
+        waiter = asyncio.create_task(hub.wait_until_listening(timeout=10.0))
+        await asyncio.sleep(0.2)
+        assert not waiter.done()
+        await hub.start()
+        await asyncio.wait_for(waiter, timeout=10.0)
+        assert hub._listening.is_set()
+    finally:
+        await hub.stop()
+        await hub.start()
+        await hub.wait_until_listening(timeout=10.0)
+        await hub.reset_for_tests()
+
+
 async def test_hub_unsubscribe_cleans_up() -> None:
     await hub.reset_for_tests()
     try:

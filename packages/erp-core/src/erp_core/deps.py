@@ -124,11 +124,11 @@ def request_context_from_claims(claims: Mapping[str, Any]) -> RequestContext:
     # never a truthy string like "true".
     platform_admin = claims.get("platform_admin") is True
     exp_claim = claims.get("exp")
-    exp: float | None = None
-    if isinstance(exp_claim, bool):
-        pass
-    elif isinstance(exp_claim, (int, float)):
-        exp = float(exp_claim)
+    exp: float | None = (
+        float(exp_claim)
+        if isinstance(exp_claim, (int, float)) and not isinstance(exp_claim, bool)
+        else None
+    )
     return RequestContext(
         user_id=subject,
         tenant_id=tenant_id,

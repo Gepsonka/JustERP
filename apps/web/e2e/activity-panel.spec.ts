@@ -42,9 +42,6 @@ function installBackend(page: Page): { posted: { body: string; mentions: string[
   const posted: { body: string; mentions: string[] }[] = [];
   let sequence = 1;
 
-  void page.routeWebSocket("**/realtime/v1/websocket**", (ws) => {
-    ws.close();
-  });
   void page.route("**/auth/v1/token**", async (route) => json(route, 200, SESSION));
   void page.route("**/auth/v1/user**", async (route) => json(route, 200, { user: SUPABASE_USER }));
   void page.route("**/auth/v1/logout**", async (route) => route.fulfill({ status: 204, body: "" }));

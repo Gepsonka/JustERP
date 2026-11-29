@@ -17,6 +17,7 @@ from typing import Any
 
 import uvicorn
 from erp_api.main import create_app
+from erp_api.realtime import hub
 from erp_api.settings import ApiSettings
 from erp_core.deps import RequestContext, get_request_context
 from erp_worker.dispatcher import dispatch_batch
@@ -40,8 +41,6 @@ async def live_server(
             return ctx
 
         app.dependency_overrides[get_request_context] = _override
-    from erp_api.realtime import hub
-
     config = uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning")
     server = uvicorn.Server(config)
     task = asyncio.create_task(server.serve())

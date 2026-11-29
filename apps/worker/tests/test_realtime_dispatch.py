@@ -146,18 +146,36 @@ async def test_dispatch_batch_notifies_once_per_document(
         dispatched = await dispatch_batch(worker, batch_size=10, tenant_ids=[tenant_id])
 
         assert len(dispatched) == 5
+        # Wait for the batch, then settle: every notify is already in
+        # flight at commit, so anything beyond these three afterwards is
+        # a duplicate the dedup failed to collapse (a dict keyed by id
+        # would hide them).
         await _wait_for(received, 3)
-        by_id = {str(item["id"]): item for item in received}
-        assert set(by_id) == {str(doc_a), str(doc_b), str(doc_w)}
-        assert by_id[str(doc_a)] == {
-            "tenant_id": str(tenant_id),
-            "entity": "t99.Widget",
-            "id": str(doc_a),
-            "version": 1,
-            "event": "created",
-        }
-        assert by_id[str(doc_w)]["event"] == "submitted"
-        assert by_id[str(doc_w)]["version"] == 2
+        await asyncio.sleep(0.5)
+        ours = [item for item in received if item.get("tenant_id") == str(tenant_id)]
+        assert ours == [
+            {
+                "tenant_id": str(tenant_id),
+                "entity": "t99.Widget",
+                "id": str(doc_a),
+                "version": 1,
+                "event": "created",
+            },
+            {
+                "tenant_id": str(tenant_id),
+                "entity": "t99.Widget",
+                "id": str(doc_b),
+                "version": 2,
+                "event": "updated",
+            },
+            {
+                "tenant_id": str(tenant_id),
+                "entity": "t99.Widget",
+                "id": str(doc_w),
+                "version": 2,
+                "event": "submitted",
+            },
+        ]
     finally:
         await _cleanup(admin, tenant_id)
 

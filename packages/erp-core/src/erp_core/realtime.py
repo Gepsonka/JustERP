@@ -45,6 +45,7 @@ async def supervise_channel_listener(
     *,
     application_name: str,
     on_connected: Callable[[], None] | None = None,
+    on_disconnected: Callable[[], None] | None = None,
     seed: asyncpg.Connection | None = None,
     is_stopping: Callable[[], bool] | None = None,
 ) -> None:
@@ -55,12 +56,15 @@ async def supervise_channel_listener(
     instead of connecting twice. ``on_connected`` runs after every
     successful (re)subscribe — use it for work that must repeat because
     notifications may have been missed during an outage (e.g. evicting a
-    cache). Cancellation closes the connection and returns silently; the
-    lifespan owns the task.
+    cache). ``on_disconnected`` runs when an established subscription is
+    lost and a reconnect follows (not on the initial connect failures
+    and not on shutdown). Cancellation closes the connection and returns
+    silently; the lifespan owns the task.
     """
     stopping = is_stopping if is_stopping is not None else (lambda: False)
     connection = seed
     backoff = LISTENER_BACKOFF_INITIAL
+    subscribed = False
     try:
         while not stopping():
             if connection is None:
@@ -95,6 +99,9 @@ async def supervise_channel_listener(
                 connection.add_termination_listener(_on_terminate)
                 await connection.add_listener(channel, on_notification)
             except Exception:
+                if subscribed and on_disconnected is not None:
+                    on_disconnected()
+                subscribed = False
                 logger.warning(
                     "%s listener: subscribe failed; reconnecting",
                     channel,
@@ -107,9 +114,13 @@ async def supervise_channel_listener(
                 backoff = min(backoff * 2, LISTENER_BACKOFF_MAX)
                 continue
             backoff = LISTENER_BACKOFF_INITIAL
+            subscribed = True
             if on_connected is not None:
                 on_connected()
             await terminated
+            subscribed = False
+            if on_disconnected is not None and not stopping():
+                on_disconnected()
             with contextlib.suppress(Exception):
                 await connection.close()
             connection = None

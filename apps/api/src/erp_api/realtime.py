@@ -119,7 +119,7 @@ class RealtimeHub:
     async def try_acquire_slot(
         self, *, principal_key: str, tenant_key: str, per_user: int, per_tenant: int
     ) -> int | None:
-        """Take one concurrent-stream slot; ``None`` when taken.
+        """Take one concurrent-stream slot; ``None`` when a slot was acquired.
 
         Returns the tripped cap (per-user first, like the rate limiter)
         when no slot is free, so the endpoint can report it in the 429.
@@ -188,6 +188,7 @@ class RealtimeHub:
         self._stopping = True
         task = self._listener_task
         self._listener_task = None
+        self._listening.clear()
         if task is not None:
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
@@ -198,6 +199,9 @@ class RealtimeHub:
         task = self._listener_task
         if task is not None and not task.done():
             return
+        # A fresh supervisor re-attaches from scratch: drop the stale
+        # signal first so waiters block until the new LISTEN lands.
+        self._listening.clear()
         self._listener_task = asyncio.create_task(self._supervise(), name="realtime-hints-listener")
 
     async def _supervise(self) -> None:
@@ -213,6 +217,7 @@ class RealtimeHub:
             self._on_notify,
             application_name="justerp-realtime-listener",
             on_connected=_on_connected,
+            on_disconnected=self._listening.clear,
             is_stopping=lambda: self._stopping,
         )
 

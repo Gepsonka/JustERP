@@ -412,6 +412,23 @@ async def test_double_delete_is_404_not_500(comment_seed: dict[str, Any]) -> Non
     assert second.status_code == 404, second.text
 
 
+async def test_concurrent_delete_is_single_204_rest_404(comment_seed: dict[str, Any]) -> None:
+    """Concurrent deletes serialize on the comment row lock.
+
+    Exactly one wins with 204; the losers read the deleted row as 404.
+    Without the lock the losers raced past the existence check into a
+    failed UPDATE and came back 500 (or, worse, two 204s).
+    """
+    app = _member_app(comment_seed)
+    doc = await _make_doc(app, ALPHA, "Race doc")
+    created = await _post_comment(app, ALPHA, doc["id"], "race")
+    path = f"/api/v1/resource/{ALPHA}/{doc['id']}/comments/{created.json()['id']}"
+    responses = await asyncio.gather(
+        *[_request(app, "DELETE", path) for _ in range(4)],
+    )
+    assert sorted(response.status_code for response in responses) == [204, 404, 404, 404]
+
+
 async def test_cross_tenant_comments_are_404(comment_seed: dict[str, Any]) -> None:
     """Another tenant's documents (and comments) read as 404, never 403."""
     app = _member_app(comment_seed)

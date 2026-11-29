@@ -24,8 +24,13 @@ the public API conventions page
   only the caller's tenant hints are sent; heartbeat comments keep
   proxies from closing idle streams; open streams count against new
   `RATE_LIMIT_STREAMS_PER_USER` (10) / `RATE_LIMIT_STREAMS_PER_TENANT`
-  (100) caps (429 past either). Purely additive: one new path, no
-  existing operation or schema changed.
+  (100) caps (429 past either). Generic submit/cancel now emit the
+  standard `<Entity>.submitted` / `<Entity>.cancelled` outbox types
+  (ARCHITECTURE.md §13.2) instead of the action names `.submit` /
+  `.cancel`, so the webhooks catalog and the events queue see the names
+  they promise: a custom subscription to the literal old names stops
+  firing. Purely additive: one new path, no existing operation or
+  schema changed.
 - Country pack catalog (issue #64): `GET /api/v1/countries` lists the
   registered country packs with the tenant availability verdict and the
   company's selected country; `GET /api/v1/countries/{code}` returns one

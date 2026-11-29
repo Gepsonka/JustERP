@@ -57,6 +57,45 @@ describe("sseChannelFactory", () => {
     channel.unsubscribe();
   });
 
+  it("drops valid JSON that is not a hint and hints outside the subscription", async () => {
+    const seen: unknown[] = [];
+    const fetchImpl = vi.fn(async () =>
+      okResponse([
+        // Well-formed JSON but missing hint fields.
+        'data: {"ATTENTION": "all units"}\n\n',
+        // Well-formed hint for an entity this stream never asked for.
+        'data: {"entity":"sales.Order","id":"o-9","version":1,"event":"created"}\n\n',
+        // The one hint this subscription owns.
+        'data: {"entity":"test.Customer","id":"rec-1","version":1,"event":"created"}\n\n',
+      ]),
+    );
+    const channel = createSseChannelFactory({
+      fetchImpl,
+      getToken: () => "token-1",
+      refreshToken: async () => null,
+      initialBackoffMs: 5,
+      maxBackoffMs: 5,
+    })(["test.Customer"]);
+    channel.onHint((hint) => {
+      seen.push(hint);
+    });
+    channel.subscribe();
+    await vi.waitFor(() => expect(seen.length).toBeGreaterThanOrEqual(1));
+    // Reconnects keep streaming the same three lines; only the owned
+    // hint is ever delivered, so every delivered payload matches it.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(seen.length).toBeGreaterThanOrEqual(1);
+    for (const payload of seen) {
+      expect(payload).toEqual({
+        entity: "test.Customer",
+        id: "rec-1",
+        version: 1,
+        event: "created",
+      });
+    }
+    channel.unsubscribe();
+  });
+
   it("reconnects with backoff after a network failure", async () => {
     const seen: unknown[] = [];
     let calls = 0;
