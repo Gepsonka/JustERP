@@ -50,6 +50,8 @@ from erp_api.ratelimit import (
     require_rate_limit,
     retry_wait,
 )
+from erp_api.realtime import hub as realtime_hub
+from erp_api.realtime import router as realtime_router
 from erp_api.resource import router as resource_router
 from erp_api.session import router as session_router
 from erp_api.settings import ApiSettings
@@ -71,6 +73,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await db.get_pool()
     await _ensure_storage_bucket()
     listener = await start_meta_invalidation_listener()
+    # Best-effort shared LISTEN for realtime hints (§17.3): without a
+    # database the API still boots and streams stay empty until local
+    # publishes (tests, offline work).
+    with suppress(Exception):
+        await realtime_hub.start()
     try:
         yield
     finally:
@@ -78,6 +85,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             listener.cancel()
             with suppress(asyncio.CancelledError):
                 await listener
+        with suppress(Exception):
+            await realtime_hub.stop()
         await db.close_pool()
 
 
@@ -210,6 +219,7 @@ def create_app(
     app.include_router(shares_router)
     app.include_router(settings_router)
     app.include_router(tax_router)
+    app.include_router(realtime_router)
     # Optional modules (webhooks, import_export, CRM, ...) mount below: a module that
     # declares `api_prefix` additionally serves its stable paths (issue
     # #222, ARCHITECTURE.md §9.11). The kernel owns no module routes.

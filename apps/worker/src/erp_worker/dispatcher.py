@@ -25,6 +25,8 @@ from erp_core.outbox import is_standard_event_type
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from erp_worker.realtime_hints import publish_hint_for_row
+
 __all__ = [
     "DEFAULT_QUEUE",
     "DISPATCH_QUEUES",
@@ -144,6 +146,9 @@ async def dispatch_batch(
             )
             if pgmq_msg_id is None:
                 raise RuntimeError(f"pgmq.send returned no message id for event {row['id']}")
+            # Live invalidation hint in the same transaction (§17.3): a
+            # failed notify never blocks the outbox move (it logs inside).
+            await publish_hint_for_row(connection, row)
             dispatched.append(
                 DispatchedEvent(
                     queue=queue,
