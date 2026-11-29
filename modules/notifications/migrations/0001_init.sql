@@ -131,8 +131,13 @@ grant execute on function notifications.recipient_email(uuid, uuid) to erp_engin
 -- The email job re-enqueues itself with a delay after a transient SMTP
 -- failure (`notifications.send_email` → `enqueue_email_job` on
 -- `default`). Like the webhook fanout, the engine connection needs table
--- rights: `pgmq.send` runs as the caller, so EXECUTE alone is not
+-- rights: `queue.send` runs as the caller, so EXECUTE alone is not
 -- enough. The engine only ever enqueues job rows, so this grants exactly
--- that: INSERT/SELECT on the `default` queue table. Reads/archives
--- stay worker-only.
-grant insert, select on table pgmq.q_default to erp_engine;
+-- that: EXECUTE on send (plus the validate_queue_name helper it calls)
+-- and INSERT/SELECT on the `default` queue table with USAGE on its
+-- message id sequence. Reads/archives stay worker-only.
+grant usage on schema queue to erp_engine;
+grant execute on function queue.send(text, jsonb, integer) to erp_engine;
+grant execute on function queue.validate_queue_name(text) to erp_engine;
+grant insert, select on table queue.q_default to erp_engine;
+grant usage, select on sequence queue.q_default_msg_id_seq to erp_engine;

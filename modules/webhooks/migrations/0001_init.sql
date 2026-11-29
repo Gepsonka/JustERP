@@ -15,12 +15,14 @@
 -- truncated response bodies.
 --
 -- The fan-out handler and the deliver job run inside engine transactions
--- (erp_engine role) and enqueue through pgmq.send, so they need EXECUTE
--- on the send overloads plus INSERT/SELECT on the `webhooks` queue table
--- (pgmq.send runs as the caller and builds a dynamic INSERT). Reads and
--- archives stay worker-only. The queue itself is kernel transport
--- (platform migration 0008 creates it); the guarded block below keeps
--- this migration self-sufficient when the module installs on its own.
+-- (erp_engine role) and enqueue through queue.send, so they need EXECUTE
+-- on send (plus the validate_queue_name helper it calls) and
+-- INSERT/SELECT on the `webhooks` queue table plus USAGE on its message
+-- id sequence (queue.send runs as the caller and builds a dynamic
+-- INSERT). Reads and archives stay worker-only. The queue itself is
+-- kernel transport (platform migration 0008 creates it); the guarded
+-- block below keeps this migration self-sufficient when the module
+-- installs on its own.
 
 create schema if not exists webhooks;
 
@@ -135,18 +137,14 @@ create trigger trg_webhook_subscription_cleanup
 -- before the engine grants below that reference its table.
 do $$
 begin
-  if not exists (select 1 from pgmq.meta where queue_name = 'webhooks') then
-    perform pgmq.create_non_partitioned('webhooks');
+  if not exists (select 1 from queue.queues where name = 'webhooks') then
+    perform queue.create('webhooks');
   end if;
 end $$;
 
 -- Engine-side enqueue for webhook jobs (fan-out + retry scheduling).
-grant usage on schema pgmq to erp_engine;
-grant execute on function pgmq.send(text, jsonb) to erp_engine;
-grant execute on function pgmq.send(text, jsonb, integer) to erp_engine;
-grant execute on function pgmq.send(text, jsonb, timestamp with time zone) to erp_engine;
-grant execute on function pgmq.send(text, jsonb, jsonb) to erp_engine;
-grant execute on function pgmq.send(text, jsonb, jsonb, integer) to erp_engine;
-grant execute on function pgmq.send(text, jsonb, jsonb, timestamp with time zone) to erp_engine;
-grant execute on function pgmq.format_table_name(text, text) to erp_engine;
-grant insert, select on table pgmq.q_webhooks to erp_engine;
+grant usage on schema queue to erp_engine;
+grant execute on function queue.send(text, jsonb, integer) to erp_engine;
+grant execute on function queue.validate_queue_name(text) to erp_engine;
+grant insert, select on table queue.q_webhooks to erp_engine;
+grant usage, select on sequence queue.q_webhooks_msg_id_seq to erp_engine;

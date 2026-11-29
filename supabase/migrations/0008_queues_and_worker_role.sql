@@ -1,37 +1,29 @@
--- Queues (pgmq) and the worker role (ARCHITECTURE.md §13.1, §13.3).
+-- Queue transport and the worker role (ARCHITECTURE.md §13.1, §13.3).
 -- Forward-only (never edit 0001–0007).
+--
+-- Plain-Postgres queues, no extensions: the platform needs no extension
+-- beyond pgcrypto (epic #329). One table pair per queue
+-- (``queue.q_<name>`` messages, ``queue.a_<name>`` archive) behind a
+-- small ``queue.*`` function API, instead of one table keyed by queue
+-- name: per-queue tables keep the grants exactly as narrow as before
+-- (table privileges alone restrict ``erp_engine`` to the queues it sends
+-- to, with no RLS and no in-function role checks), keep raw-table queries
+-- in tests and tooling nearly identical, and avoid a hot shared table.
+-- Column names mirror pgmq (``msg_id``, ``read_ct``, ``enqueued_at``,
+-- ``vt``, ``message``) so the worker change is mostly renames; the
+-- archive tables add ``archived_at``.
+--
+-- Historical note (epic #329, no release yet so no data migration): this
+-- file used the pgmq extension (``pgmq.create_non_partitioned`` and the
+-- ``pgmq.q_*`` / ``pgmq.a_*`` / ``pgmq.meta`` objects). Fresh databases
+-- are recreated (developer and agent databases alike); nothing here is
+-- compatible with pgmq-named objects on purpose.
 set lock_timeout = '5s';
-
--- pgmq 1.5.1 ships with the Supabase Postgres image. It lives in its own
--- schema so no queue object leaks into the Data API (api.schemas stays
--- ["public"] in supabase/config.toml).
-create schema if not exists pgmq;
-create extension if not exists pgmq with schema pgmq;
-
--- One queue per consumer type (§13.3). Non-partitioned (logged) tables:
--- messages survive a crash, with no pg_partman dependency. The
--- meta-guarded block keeps the migration re-runnable: existing queues
--- (and their messages) are never dropped or recreated.
-do $$
-begin
-  if not exists (select 1 from pgmq.meta where queue_name = 'default') then
-    perform pgmq.create_non_partitioned('default');
-  end if;
-  if not exists (select 1 from pgmq.meta where queue_name = 'long') then
-    perform pgmq.create_non_partitioned('long');
-  end if;
-  if not exists (select 1 from pgmq.meta where queue_name = 'events') then
-    perform pgmq.create_non_partitioned('events');
-  end if;
-  if not exists (select 1 from pgmq.meta where queue_name = 'webhooks') then
-    perform pgmq.create_non_partitioned('webhooks');
-  end if;
-end $$;
 
 -- Worker role: a platform login with no BYPASSRLS (the attribute is never
 -- granted below), used only by the outbox dispatcher. The dispatcher reads
 -- events.outbox across tenants but must NOT be able to read any business
--- table, so it gets no grants outside the pgmq schema and events.outbox.
+-- table, so it gets no grants outside the queue schema and events.outbox.
 do $$ begin
   if not exists (select 1 from pg_roles where rolname = 'erp_worker') then
     create role erp_worker with login password 'postgres';
@@ -59,47 +51,271 @@ create policy worker_dispatch_update on events.outbox
 -- erp_engine in 0003). No inheritance.
 grant erp_worker to postgres with set true, inherit false;
 
--- pgmq lockdown: extension functions default to PUBLIC execute, and the
--- queue tables to owner-only. The Data API never exposes the pgmq schema,
--- but a client holding any database credential must still not be able to
--- send, read, or inspect queues directly.
-revoke all on schema pgmq from public, anon, authenticated;
-revoke all on all tables in schema pgmq from public, anon, authenticated;
-revoke all on all functions in schema pgmq from public, anon, authenticated;
-alter default privileges for role postgres in schema pgmq
+-- Scheduler fan-out (per-tenant enqueue) needs the tenant list. The worker
+-- role reads id + status only: no names, no slugs, no writes. The engine
+-- policy on core.tenant is untouched.
+grant usage on schema core to erp_worker;
+grant select (id, status) on core.tenant to erp_worker;
+drop policy if exists worker_tenant_list on core.tenant;
+create policy worker_tenant_list on core.tenant
+  for select to erp_worker using (true);
+
+-- Queue transport: one table pair per consumer type (§13.3).
+-- Non-partitioned (logged) tables: messages survive a crash.
+create schema if not exists queue;
+
+-- Registry of known queues (doubles as the queue-name allowlist for the
+-- dynamic SQL below): ``queue.create`` inserts here, the other functions
+-- reject names missing here instead of failing on a missing relation.
+create table if not exists queue.queues (
+  name text primary key
+    constraint ck_queues_name_format check (name ~ '^[a-zA-Z_][a-zA-Z0-9_]*$'),
+  created_at timestamptz not null default now()
+);
+
+-- Reject unknown or malformed queue names before any dynamic SQL runs.
+-- Every queue function below calls this first, so a typo fails fast with
+-- 22023 instead of leaking a "relation does not exist" error. Runs as the
+-- owner (security definer, fixed search_path): senders only need EXECUTE
+-- on it, never row access on the registry itself, so the engine grant
+-- stays limited to the queues it sends to (see the module migrations).
+create or replace function queue.validate_queue_name(p_queue text)
+returns void
+language plpgsql stable security definer
+set search_path = pg_catalog, public
+as $$
+begin
+  if p_queue is null or p_queue !~ '^[a-zA-Z_][a-zA-Z0-9_]*$' then
+    raise exception 'invalid queue name: %', p_queue using errcode = '22023';
+  end if;
+  if not exists (select 1 from queue.queues where name = p_queue) then
+    raise exception 'unknown queue: %', p_queue using errcode = '22023';
+  end if;
+end $$;
+
+-- Create a queue (message + archive tables) and register it. Re-runnable:
+-- existing queues (and their messages) are never dropped or recreated.
+-- DDL needs CREATE on the schema, so only the owner can call it; module
+-- migrations run as the owner.
+create or replace function queue.create(p_queue text)
+returns void
+language plpgsql
+set search_path = pg_catalog, public
+as $$
+begin
+  if p_queue is null or p_queue !~ '^[a-zA-Z_][a-zA-Z0-9_]*$' then
+    raise exception 'invalid queue name: %', p_queue using errcode = '22023';
+  end if;
+  insert into queue.queues (name) values (p_queue)
+  on conflict (name) do nothing;
+  execute format(
+    'create table if not exists queue.%I ('
+    '  msg_id bigint generated always as identity primary key,'
+    '  read_ct integer not null default 0,'
+    '  enqueued_at timestamptz not null default now(),'
+    '  vt timestamptz not null,'
+    '  message jsonb)',
+    'q_' || p_queue);
+  execute format(
+    'create table if not exists queue.%I ('
+    '  msg_id bigint primary key,'
+    '  read_ct integer not null default 0,'
+    '  enqueued_at timestamptz not null default now(),'
+    '  archived_at timestamptz not null default now(),'
+    '  vt timestamptz not null,'
+    '  message jsonb)',
+    'a_' || p_queue);
+end $$;
+
+-- Enqueue a message, visible after ``p_delay_seconds`` (0: immediately).
+-- Returns the message id. A negative delay is treated like 0 (visible at
+-- once), matching plain ``clock_timestamp() + delay`` arithmetic.
+create or replace function queue.send(
+  p_queue text, p_message jsonb, p_delay_seconds integer default 0)
+returns bigint
+language plpgsql
+set search_path = pg_catalog, public
+as $$
+declare
+  v_msg_id bigint;
+  v_delay integer := coalesce(p_delay_seconds, 0);
+begin
+  perform queue.validate_queue_name(p_queue);
+  execute format(
+    'insert into queue.%I (vt, message)'
+    ' values (clock_timestamp() + make_interval(secs => $1::double precision), $2)'
+    ' returning msg_id',
+    'q_' || p_queue)
+    using v_delay, p_message into v_msg_id;
+  return v_msg_id;
+end $$;
+
+-- Read up to ``p_qty`` visible messages (``vt`` past), oldest first.
+-- Claimed rows are locked with ``FOR UPDATE SKIP LOCKED`` (concurrent
+-- readers never get the same message), ``read_ct`` is incremented and
+-- ``vt`` is pushed ``p_vt`` seconds forward, so the message reappears if
+-- the consumer dies before archiving it. Returns the new ``read_ct`` /
+-- ``vt`` alongside the message.
+--
+-- Wall clock (``clock_timestamp()``), not ``now()``: a visibility lease is
+-- a wall-clock lease, so it expires even inside a long transaction (the
+-- runner holds messages across handler runs) and redelivery never depends
+-- on transaction boundaries.
+create or replace function queue.read(p_queue text, p_vt integer, p_qty integer)
+returns table (
+  msg_id bigint, read_ct integer, enqueued_at timestamptz,
+  vt timestamptz, message jsonb)
+language plpgsql
+set search_path = pg_catalog, public
+as $$
+begin
+  perform queue.validate_queue_name(p_queue);
+  if p_qty is null or p_qty < 1 then
+    raise exception 'qty must be positive, got %', p_qty using errcode = '22023';
+  end if;
+  if p_vt is null or p_vt < 0 then
+    raise exception 'visibility timeout must not be negative, got %', p_vt
+      using errcode = '22023';
+  end if;
+  return query execute format(
+    'with claimed as ('
+    '  select q.msg_id from queue.%I as q'
+    '   where q.vt <= clock_timestamp()'
+    '   order by q.msg_id asc limit $1'
+    '   for update skip locked'
+    ' )'
+    ' update queue.%I as q'
+    '    set vt = clock_timestamp() + make_interval(secs => $2::double precision),'
+    '        read_ct = q.read_ct + 1'
+    '   from claimed'
+    '  where q.msg_id = claimed.msg_id'
+    '  returning q.msg_id, q.read_ct, q.enqueued_at, q.vt, q.message',
+    'q_' || p_queue, 'q_' || p_queue)
+    using p_qty, p_vt;
+end $$;
+
+-- Move a message to the archive table (traceability over silent drops).
+-- Returns true when a message was archived, false for an unknown id.
+create or replace function queue.archive(p_queue text, p_msg_id bigint)
+returns boolean
+language plpgsql
+set search_path = pg_catalog, public
+as $$
+declare
+  v_archived integer;
+begin
+  perform queue.validate_queue_name(p_queue);
+  execute format(
+    'with moved as ('
+    '  delete from queue.%I where msg_id = $1'
+    '  returning msg_id, read_ct, enqueued_at, vt, message'
+    ' )'
+    ' insert into queue.%I (msg_id, read_ct, enqueued_at, vt, message)'
+    ' select msg_id, read_ct, enqueued_at, vt, message from moved',
+    'q_' || p_queue, 'a_' || p_queue)
+    using p_msg_id;
+  get diagnostics v_archived = row_count;
+  return v_archived > 0;
+end $$;
+
+-- Delete a message without archiving. Returns true when a message was
+-- deleted, false for an unknown id. Only the owner and the worker role
+-- may call it (grants below); nothing in the normal consume path uses it.
+create or replace function queue.delete(p_queue text, p_msg_id bigint)
+returns boolean
+language plpgsql
+set search_path = pg_catalog, public
+as $$
+declare
+  v_deleted integer;
+begin
+  perform queue.validate_queue_name(p_queue);
+  execute format('delete from queue.%I where msg_id = $1', 'q_' || p_queue)
+    using p_msg_id;
+  get diagnostics v_deleted = row_count;
+  return v_deleted > 0;
+end $$;
+
+-- Read and delete a single visible message (oldest first), for ops
+-- tooling. Unlike ``read`` this takes no visibility lease and does not
+-- bump ``read_ct``: the row is gone. Returns no row when empty.
+create or replace function queue.pop(p_queue text)
+returns table (
+  msg_id bigint, read_ct integer, enqueued_at timestamptz,
+  vt timestamptz, message jsonb)
+language plpgsql
+set search_path = pg_catalog, public
+as $$
+begin
+  perform queue.validate_queue_name(p_queue);
+  return query execute format(
+    'with candidate as ('
+    '  select q.msg_id from queue.%I as q'
+    '   where q.vt <= clock_timestamp()'
+    '   order by q.msg_id asc limit 1'
+    '   for update skip locked'
+    ' )'
+    ' delete from queue.%I as q'
+    '  using candidate'
+    '  where q.msg_id = candidate.msg_id'
+    '  returning q.msg_id, q.read_ct, q.enqueued_at, q.vt, q.message',
+    'q_' || p_queue, 'q_' || p_queue);
+end $$;
+
+-- One queue per consumer type (§13.3). The guarded block keeps the
+-- migration re-runnable: existing queues (and their messages) are never
+-- dropped or recreated.
+do $$
+begin
+  perform queue.create('default');
+  perform queue.create('long');
+  perform queue.create('events');
+  perform queue.create('webhooks');
+end $$;
+
+-- Queue lockdown: extension-style default-public function rights must not
+-- leak, and the Data API never exposes the queue schema, but a client
+-- holding any database credential must still not be able to send, read,
+-- or inspect queues directly.
+revoke all on schema queue from public, anon, authenticated;
+revoke all on all tables in schema queue from public, anon, authenticated;
+revoke all on all sequences in schema queue from public, anon, authenticated;
+revoke all on all functions in schema queue from public, anon, authenticated;
+alter default privileges for role postgres in schema queue
   revoke all on tables from public, anon, authenticated;
-alter default privileges for role postgres in schema pgmq
+alter default privileges for role postgres in schema queue
+  revoke all on sequences from public, anon, authenticated;
+alter default privileges for role postgres in schema queue
   revoke all on functions from public, anon, authenticated;
 
-grant usage on schema pgmq to erp_worker;
+grant usage on schema queue to erp_worker;
 
--- pgmq functions run as the caller (security invoker), so the worker
--- also needs row access on the queue tables themselves. No grants go to
--- anon/authenticated (revoked above), and the Data API never exposes
--- this schema, so only the worker and the table owner can touch queues.
-grant select, insert, update, delete on all tables in schema pgmq to erp_worker;
-alter default privileges for role postgres in schema pgmq
+-- The queue functions run as the caller (security invoker), so the worker
+-- also needs row access on the queue tables themselves (plus USAGE on the
+-- ``msg_id`` identity sequences, which table grants do not cover). No
+-- grants go to anon/authenticated (revoked above), and the Data API never
+-- exposes this schema, so only the worker and the table owner can touch
+-- queues. Engine rights on the queues it sends to live in the optional
+-- modules that enqueue from engine transactions (notifications on
+-- ``q_default``, webhooks on ``q_webhooks``): the kernel grants the
+-- engine nothing here.
+grant select, insert, update, delete on all tables in schema queue to erp_worker;
+grant usage, select on all sequences in schema queue to erp_worker;
+alter default privileges for role postgres in schema queue
   grant select, insert, update, delete on tables to erp_worker;
+alter default privileges for role postgres in schema queue
+  grant usage, select on sequences to erp_worker;
 
--- The dispatcher sends; read/archive on the same platform role cover
--- redelivery inspection and cleanup tooling. pop/delete stay revoked so
--- queued messages cannot be silently dropped. format_table_name and
--- validate_queue_name are pure helpers the granted functions call
--- internally, so they must be executable too.
-do $$
-declare
-  r record;
-begin
-  for r in
-    select p.oid
-      from pg_proc p
-      join pg_namespace n on n.oid = p.pronamespace
-     where n.nspname = 'pgmq'
-       and p.proname in ('send', 'read', 'archive', 'format_table_name', 'validate_queue_name')
-  loop
-    execute format('grant execute on function %s to erp_worker', r.oid::regprocedure);
-  end loop;
-end $$;
+-- The dispatcher sends; the runner reads, archives and deletes. ``pop``
+-- and ``create`` stay owner-only so queued messages cannot be silently
+-- dropped and queues cannot be renamed out from under the consumers.
+-- ``validate_queue_name`` is called internally by the granted functions,
+-- so it must be executable too.
+grant execute on function queue.send(text, jsonb, integer) to erp_worker;
+grant execute on function queue.read(text, integer, integer) to erp_worker;
+grant execute on function queue.archive(text, bigint) to erp_worker;
+grant execute on function queue.delete(text, bigint) to erp_worker;
+grant execute on function queue.validate_queue_name(text) to erp_worker;
 
 -- Wake-up for the dispatcher loop: a zero-payload notify per outbox row.
 -- The dispatcher also polls, so a missed notify only delays delivery.
