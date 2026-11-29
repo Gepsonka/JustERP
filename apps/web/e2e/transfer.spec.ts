@@ -95,9 +95,6 @@ function json(route: Route, status: number, body: unknown): Promise<void> {
 
 /** Hermetic backend: Supabase Auth + compiled metadata + list + transfer. */
 async function installBackend(page: Page): Promise<void> {
-  void page.routeWebSocket("**/realtime/v1/websocket**", (ws) => {
-    ws.close();
-  });
   await page.route("**/auth/v1/token**", async (route) => json(route, 200, SESSION));
   await page.route("**/auth/v1/user**", async (route) => json(route, 200, { user: SUPABASE_USER }));
   await page.route("**/auth/v1/logout**", async (route) =>
@@ -178,7 +175,7 @@ test.describe("import and export", () => {
       await page.setViewportSize({ width: flow.width, height: 800 });
       const errors: string[] = [];
       page.on("console", (message) => {
-        if (message.type() === "error" && !message.text().includes("/realtime/v1/websocket")) {
+        if (message.type() === "error") {
           errors.push(message.text());
         }
       });
@@ -213,7 +210,7 @@ test.describe("import and export", () => {
       await page.setViewportSize({ width: flow.width, height: 800 });
       const errors: string[] = [];
       page.on("console", (message) => {
-        if (message.type() === "error" && !message.text().includes("/realtime/v1/websocket")) {
+        if (message.type() === "error") {
           errors.push(message.text());
         }
       });

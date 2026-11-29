@@ -480,12 +480,21 @@ async def _flush_hook_side_effects(
     changed: dict[str, Any],
     docstatus: int = 0,
     extra: Mapping[str, Any] | None = None,
+    version: int,
 ) -> None:
-    """Write the lifecycle outbox row plus staged hook events (§11, §13.1)."""
-    payload = {
+    """Write the lifecycle outbox row plus staged hook events (§11, §13.1).
+
+    ``version`` is the post-write document version (from the write's
+    ``RETURNING``; the pre-delete version for a hard delete, whose row is
+    gone). It lands in the payload so the realtime hint names the
+    record's real version — required, so a future write site cannot
+    silently drop the hint by forgetting it.
+    """
+    payload: dict[str, Any] = {
         "values": {key: _jsonable(value) for key, value in changed.items()},
         "docstatus": docstatus,
         "actor": str(engine.user_id),
+        "version": version,
     }
     if extra:
         payload.update(dict(extra))

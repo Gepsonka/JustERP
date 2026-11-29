@@ -44,9 +44,6 @@ interface HomeGroups {
  * no Supabase stack.
  */
 async function installHomeBackend(page: Page, groups: HomeGroups[]): Promise<void> {
-  await page.routeWebSocket("**/realtime/v1/websocket**", (ws) => {
-    ws.close();
-  });
   await page.route("**/auth/v1/token**", async (route) => json(route, 200, SESSION));
   await page.route("**/auth/v1/user**", async (route) => json(route, 200, { user: SUPABASE_USER }));
   await page.route("**/auth/v1/logout**", async (route) =>
@@ -112,7 +109,7 @@ async function runHomeCharts(
   await page.setViewportSize({ width, height: 800 });
   const errors: string[] = [];
   page.on("console", (message) => {
-    if (message.type() === "error" && !message.text().includes("/realtime/v1/websocket")) {
+    if (message.type() === "error") {
       errors.push(message.text());
     }
   });

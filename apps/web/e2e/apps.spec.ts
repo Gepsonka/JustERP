@@ -106,9 +106,6 @@ async function installAppsBackend(page: Page, backend: AppsBackend): Promise<voi
   const modules: StubModule[] = BASE_MODULES.map((module) => ({ ...module }));
   const posted: { url: string; body: unknown }[] = [];
 
-  await page.routeWebSocket("**/realtime/v1/websocket**", (ws) => {
-    ws.close();
-  });
   await page.route("**/auth/v1/token**", async (route) => json(route, 200, SESSION));
   await page.route("**/auth/v1/user**", async (route) => json(route, 200, { user: SUPABASE_USER }));
   await page.route("**/auth/v1/logout**", async (route) =>
@@ -326,7 +323,7 @@ async function signIn(page: Page): Promise<void> {
 async function collectConsoleErrors(page: Page, ignore?: RegExp): Promise<string[]> {
   const errors: string[] = [];
   page.on("console", (message) => {
-    if (message.type() === "error" && !message.text().includes("/realtime/v1/websocket")) {
+    if (message.type() === "error") {
       if (ignore !== undefined && ignore.test(message.text())) return;
       errors.push(message.text());
     }
@@ -446,9 +443,7 @@ test("a 403 preview explains the missing role", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-test("platform operator upgrades an app with job progress (desktop, light)", async ({
-  page,
-}) => {
+test("platform operator upgrades an app with job progress (desktop, light)", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   const errors = await collectConsoleErrors(page);
   await installAppsBackend(page, { forbidPreview: false, platformAdmin: true });
@@ -536,9 +531,7 @@ test("uninstall needs acknowledgement and blocks on dependents (desktop, dark)",
   await page.getByRole("button", { name: "Uninstall", exact: true }).click();
   const blocked = page.getByRole("dialog", { name: "Uninstall Inventory?" });
   await expect(blocked.getByText("crm", { exact: true })).toBeVisible();
-  await expect(
-    blocked.getByRole("button", { name: "Uninstall", exact: true }),
-  ).toBeDisabled();
+  await expect(blocked.getByRole("button", { name: "Uninstall", exact: true })).toBeDisabled();
   await blocked.getByRole("button", { name: "Cancel", exact: true }).click();
 
   // CRM has no dependents: acknowledge, confirm, and the job succeeds.

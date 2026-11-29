@@ -47,11 +47,6 @@ function json(
 
 /** Fully mocked backend: Supabase Auth + compiled metadata + resource API. */
 async function installBackend(page: Page, state: FakeState): Promise<void> {
-  // No Supabase stack in CI: stub the realtime channel so the client
-  // never attempts a real connection.
-  await page.routeWebSocket("**/realtime/v1/websocket**", (ws) => {
-    ws.close();
-  });
   await page.route("**/auth/v1/token**", async (route) => {
     const posted = route.request().postDataJSON() as { password?: string } | null;
     if (posted?.password === "secret") {

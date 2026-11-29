@@ -255,9 +255,6 @@ async function installBackend(page: Page, state: FakeState): Promise<void> {
     }
     return route.fulfill({ status: 405, body: "" });
   });
-  // The realtime socket has no hermetic server: close it instead of
-  // letting the shell dial the dummy Supabase URL.
-  await page.routeWebSocket("**/realtime/v1/websocket", (socket) => socket.close());
   // The Activity panel mounts on every record form; feed it empty shapes
   // (later registrations win over the resource catch-all).
   await stubEmptyActivity(page);

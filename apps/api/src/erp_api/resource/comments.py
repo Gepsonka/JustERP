@@ -432,12 +432,17 @@ _COMMENT_COLUMNS = "id, created_by, created_at, edited_at, body, mentions::text 
 async def _load_comment(
     engine: EngineHandle, *, entity_key: str, document_id: UUID, comment_id: UUID
 ) -> Any:
-    """Load one live comment of the target document; 404 when missing."""
+    """Load one live comment of the target document; 404 when missing.
+
+    Takes a row lock: the only callers patch or delete the row, so
+    concurrent writers serialize here instead of racing the later UPDATE
+    (two simultaneous deletes used to turn the loser into a 500).
+    """
     row = await engine.tx.connection.fetchrow(
         "SELECT id, created_by, created_at, edited_at, body, mentions::text AS mentions"
         " FROM core.comment"
         " WHERE id = $1 AND tenant_id = $2 AND reference_entity = $3"
-        " AND reference_id = $4 AND deleted_at IS NULL",
+        " AND reference_id = $4 AND deleted_at IS NULL FOR UPDATE",
         comment_id,
         engine.tenant_id,
         entity_key,
@@ -528,7 +533,7 @@ async def create_comment(
         " (tenant_id, name, owner_id, created_by, modified_by,"
         "  reference_entity, reference_id, body, mentions, custom)"
         " VALUES ($1, $2, $3, $3, $3, $4, $5, $6, $7::jsonb, '{}')"
-        f" RETURNING {_COMMENT_COLUMNS}",
+        f" RETURNING {_COMMENT_COLUMNS}, version",
         engine.tenant_id,
         name,
         engine.user_id,
@@ -549,6 +554,7 @@ async def create_comment(
             "reference_id": str(document_id),
             "author": str(engine.user_id),
             "mentions": mentions,
+            "version": int(row["version"]),
         },
         entity_key="core.Comment",
         document_id=comment_id,
@@ -620,7 +626,7 @@ async def patch_comment(
         "UPDATE core.comment SET body = $1, mentions = $2::jsonb, edited_at = now(),"
         " modified_at = now(), modified_by = $3, version = version + 1"
         " WHERE id = $4 AND deleted_at IS NULL"
-        f" RETURNING {_COMMENT_COLUMNS}",
+        f" RETURNING {_COMMENT_COLUMNS}, version",
         body,
         json.dumps(mentions),
         engine.user_id,
@@ -636,6 +642,7 @@ async def patch_comment(
             "reference_entity": entity_key,
             "reference_id": str(document_id),
             "author": str(engine.user_id),
+            "version": int(row["version"]),
         },
         entity_key="core.Comment",
         document_id=comment_id,
@@ -654,13 +661,18 @@ async def delete_comment(
     )
     if stored["created_by"] != engine.user_id and _ADMIN_ROLE not in engine.roles:
         raise errors.PermissionDenied(f"Requires 'delete' on {entity_key}")
-    await engine.tx.connection.execute(
+    stamped = await engine.tx.connection.fetchrow(
         "UPDATE core.comment SET deleted_at = now(), modified_at = now(),"
         " modified_by = $1, version = version + 1"
-        " WHERE id = $2 AND deleted_at IS NULL",
+        " WHERE id = $2 AND deleted_at IS NULL RETURNING version",
         engine.user_id,
         comment_id,
     )
+    if stamped is None:
+        # Unreachable through the API (the locked _load_comment above sees
+        # the same snapshot), but a disappearing row must read as 404,
+        # never as a 500 or a TypeError under `python -O`.
+        raise errors.NotFound(f"Unknown comment {comment_id} on {entity_key} {document_id}")
     await emit_event(
         engine.tx.connection,
         tenant_id=engine.tenant_id,
@@ -670,6 +682,7 @@ async def delete_comment(
             "reference_entity": entity_key,
             "reference_id": str(document_id),
             "author": str(engine.user_id),
+            "version": int(stamped["version"]),
         },
         entity_key="core.Comment",
         document_id=comment_id,

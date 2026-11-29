@@ -47,9 +47,6 @@ interface SliceBackend {
 
 /** Minimal shell backend plus per-family data stubs. */
 async function installBackend(page: Page, { language }: SliceBackend): Promise<void> {
-  await page.routeWebSocket("**/realtime/v1/websocket**", (ws) => {
-    ws.close();
-  });
   await page.route("**/auth/v1/token**", async (route) => json(route, 200, SESSION));
   await page.route("**/auth/v1/user**", async (route) => json(route, 200, { user: SUPABASE_USER }));
   await page.route("**/api/v1/me", async (route) =>

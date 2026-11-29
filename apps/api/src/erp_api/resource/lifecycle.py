@@ -257,14 +257,18 @@ async def _transition_docstatus(
         raise conflict
     if ctx.document_id is None:
         ctx.document_id = document_id
+    # The outbox carries the standard event type (``submitted``/``cancelled``
+    # per ARCHITECTURE.md §13.2), not the route action name: routes, rights
+    # and hooks use ``action`` (``submit``), the event log uses ``event``.
     await _flush_hook_side_effects(
         engine,
         ctx,
         entity_key=entity_key,
         document_id=document_id,
-        action=action,
+        action=event,
         changed={"docstatus": docstatus},
         docstatus=docstatus,
+        version=int(updated["version"]),
     )
     return await read_document(engine, entity_key, document_id)
 
@@ -478,6 +482,7 @@ async def amend_document(
         document_id=amended_id,
         action="amended",
         changed=changed,
+        version=int(row["version"]),
         extra={
             "amended_from": {"id": str(document_id), "name": base_name},
         },
@@ -556,6 +561,7 @@ async def delete_document(
             document_id=document_id,
             action="deleted",
             changed={"name": current["name"]},
+            version=expected,
         )
         return None
     try:
@@ -601,6 +607,7 @@ async def delete_document(
         action="deleted",
         changed={"name": current["name"]},
         docstatus=status,
+        version=int(stamped["version"]),
     )
     stamped_doc = dict(current)
     stamped_doc["deleted_at"] = stamped["deleted_at"].isoformat()
@@ -805,6 +812,7 @@ async def run_workflow_transition(
             "to_state": transition.get("to"),
             "transition": action,
         },
+        version=int(updated["version"]),
     )
     await _insert_outbox(
         engine.tx,
@@ -818,6 +826,7 @@ async def run_workflow_transition(
             "actor": str(engine.user_id),
             "from_state": current_state,
             "transition": action,
+            "version": int(updated["version"]),
         },
     )
     if old_docstatus != new_docstatus:
@@ -833,6 +842,7 @@ async def run_workflow_transition(
                 "docstatus": new_docstatus,
                 "actor": str(engine.user_id),
                 "transition": action,
+                "version": int(updated["version"]),
             },
         )
     on_success = transition.get("on_success")
@@ -848,6 +858,7 @@ async def run_workflow_transition(
                 "docstatus": new_docstatus,
                 "actor": str(engine.user_id),
                 "transition": action,
+                "version": int(updated["version"]),
             },
         )
     return await read_document(engine, entity_key, document_id)
