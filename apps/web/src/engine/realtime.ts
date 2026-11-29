@@ -17,6 +17,13 @@ export interface RealtimeChannel {
     filter: Record<string, string>,
     callback: (payload: { payload: unknown }) => void,
   ) => RealtimeChannel;
+  /**
+   * Registers a callback fired after every reconnect that follows a
+   * successful connection (hints may have been lost while either side
+   * reconnected). Optional: test doubles and non-SSE factories omit it
+   * and the hook skips revalidation.
+   */
+  onReconnect?: (callback: () => void) => RealtimeChannel;
   subscribe: () => RealtimeChannel;
   unsubscribe: () => void;
 }
@@ -42,10 +49,13 @@ export interface SseChannelOptions {
   maxBackoffMs?: number;
 }
 
-function channelEntity(name: string): string {
+function channelEntities(name: string): string[] {
   const parts = name.split(":");
-  const entity = parts.length >= 3 ? parts.slice(2).join(":") : name;
-  return entity === "" ? name : entity;
+  const tail = parts.length >= 3 ? parts.slice(2).join(":") : name;
+  return tail
+    .split(",")
+    .map((entity) => entity.trim())
+    .filter((entity) => entity !== "");
 }
 
 function sleep(ms: number): Promise<void> {
@@ -67,13 +77,18 @@ async function defaultRefreshToken(): Promise<string | null> {
 /**
  * Server-sent events channel factory (`ARCHITECTURE.md` §17.3).
  *
- * Reads `GET /api/v1/realtime/stream?entity=<key>` with `fetch` streaming
- * so the `Authorization` header can be sent (`EventSource` cannot set
- * headers; the token never goes in the URL). SSE comments (heartbeats)
- * are ignored, `data:` lines are parsed as hint JSON, and anything that
- * is not a valid hint is dropped. Network failures reconnect with
- * exponential backoff; a 401 refreshes the token once before backing off;
- * 403/404 stop (the caller cannot read the entity).
+ * Reads `GET /api/v1/realtime/stream?entity=<key>&entity=<key>...` with
+ * `fetch` streaming so the `Authorization` header can be sent (`EventSource`
+ * cannot set headers; the token never goes in the URL). SSE comments
+ * (heartbeats) are ignored, `data:` lines are parsed as hint JSON, and
+ * anything that is not a valid hint is dropped. Network failures reconnect
+ * with exponential backoff; a 401 refreshes the token at most once per
+ * failing round (a second consecutive 401 backs off with the attempt
+ * counter kept, so a token the API keeps rejecting never becomes a tight
+ * fetch + refresh loop); 403/404 stop (the caller cannot read the entity).
+ * Every reconnect that follows a successful connection fires the
+ * `onReconnect` callbacks so the hook can revalidate what hints may have
+ * missed.
  */
 export function createSseChannelFactory(options?: SseChannelOptions): ChannelFactory {
   const fetchImpl =
@@ -85,12 +100,16 @@ export function createSseChannelFactory(options?: SseChannelOptions): ChannelFac
   const maxBackoffMs = options?.maxBackoffMs ?? 30000;
 
   return (name: string): RealtimeChannel => {
-    const entity = channelEntity(name);
-    const url = `${baseUrl}/api/v1/realtime/stream?entity=${encodeURIComponent(entity)}`;
+    const params = new URLSearchParams();
+    for (const entity of channelEntities(name)) params.append("entity", entity);
+    const url = `${baseUrl}/api/v1/realtime/stream?${params.toString()}`;
     let handler: ((payload: { payload: unknown }) => void) | null = null;
+    const reconnectHandlers: Array<() => void> = [];
     let stopped = false;
     let controller: AbortController | null = null;
     let attempt = 0;
+    let hasConnected = false;
+    let refreshedSinceBackoff = false;
 
     async function backoff(): Promise<void> {
       const delay = Math.min(initialBackoffMs * 2 ** attempt, maxBackoffMs);
@@ -149,26 +168,35 @@ export function createSseChannelFactory(options?: SseChannelOptions): ChannelFac
             signal: controller.signal,
           });
           if (response.status === 401) {
-            overrideToken = await refreshToken();
-            if (overrideToken !== null && overrideToken !== "") {
-              attempt = 0;
-              continue;
+            if (!refreshedSinceBackoff) {
+              overrideToken = await refreshToken();
+              refreshedSinceBackoff = true;
+              if (overrideToken !== null && overrideToken !== "") continue;
             }
             await backoff();
+            refreshedSinceBackoff = false;
             continue;
           }
           if (response.status === 403 || response.status === 404) return;
           if (!response.ok) {
             await backoff();
+            refreshedSinceBackoff = false;
             continue;
           }
           attempt = 0;
+          refreshedSinceBackoff = false;
+          if (hasConnected) {
+            for (const fire of [...reconnectHandlers]) fire();
+          }
+          hasConnected = true;
           await readBody(response.body);
           if (stopped) return;
           await backoff();
+          refreshedSinceBackoff = false;
         } catch {
           if (stopped) return;
           await backoff();
+          refreshedSinceBackoff = false;
         }
       }
     }
@@ -176,6 +204,10 @@ export function createSseChannelFactory(options?: SseChannelOptions): ChannelFac
     const channel: RealtimeChannel = {
       on: (_type, _filter, callback) => {
         handler = callback;
+        return channel;
+      },
+      onReconnect: (callback) => {
+        reconnectHandlers.push(callback);
         return channel;
       },
       subscribe: () => {
@@ -228,9 +260,14 @@ export interface RealtimeInvalidationOptions {
 
 /**
  * Subscribe to tenant-scoped live-hint channels for the entities on screen
- * and treat messages as invalidation hints (`ARCHITECTURE.md` §17.3). Each
- * hint refetches through the API — never applied to the cache directly —
- * so role, field-level, record-rule and tenant filtering all still apply.
+ * and treat messages as invalidation hints (`ARCHITECTURE.md` §17.3). One
+ * stream per tab carries every subscribed entity (HTTP/1.1 allows six
+ * connections per origin, so one stream per entity would starve tabs);
+ * the stream re-opens when the entity set changes. Each hint refetches
+ * through the API — never applied to the cache directly — so role,
+ * field-level, record-rule and tenant filtering all still apply. After a
+ * reconnect the subscribed lists revalidate, since hints may have been
+ * lost while either side reconnected.
  */
 export function useRealtimeInvalidation({
   entities,
@@ -250,24 +287,27 @@ export function useRealtimeInvalidation({
 
   useEffect(() => {
     if (tenantId === null || watched.length === 0) return;
-    const channels: RealtimeChannel[] = [];
-    for (const entity of watched) {
-      const name = realtimeChannelName(tenantId, entity);
-      const channel = channelFactory(name)
-        .on("broadcast", { event: "change" }, ({ payload }) => {
-          const hint = parseRealtimeHint(payload);
-          if (hint === null || hint.entity !== entity) return;
-          applyRealtimeHint(
-            (key) => void queryClient.invalidateQueries({ queryKey: key }),
-            hint,
-            documentId,
-          );
-        })
-        .subscribe();
-      channels.push(channel);
-    }
-    return () => {
-      for (const channel of channels) channel.unsubscribe();
+    const invalidateEntity = (entity: string): void => {
+      void queryClient.invalidateQueries({ queryKey: resourceKeys.lists(entity) });
+      void queryClient.invalidateQueries({ queryKey: settingsKeys.document(entity) });
     };
+    // One stream per tab for the whole watched set; the SSE factory fans
+    // the `entity` query params out to `?entity=a&entity=b...`.
+    const name = realtimeChannelName(tenantId, watched.join(","));
+    const channel = channelFactory(name);
+    channel.on("broadcast", { event: "change" }, ({ payload }) => {
+      const hint = parseRealtimeHint(payload);
+      if (hint === null || !watched.includes(hint.entity)) return;
+      applyRealtimeHint(
+        (key) => void queryClient.invalidateQueries({ queryKey: key }),
+        hint,
+        documentId,
+      );
+    });
+    channel.onReconnect?.(() => {
+      for (const entity of watched) invalidateEntity(entity);
+    });
+    channel.subscribe();
+    return () => channel.unsubscribe();
   }, [tenantId, watched, documentId, channelFactory, queryClient]);
 }

@@ -59,11 +59,6 @@ function json(route: Route, status: number, body: unknown): Promise<void> {
  * form/list layouts pick the field up at once.
  */
 async function installBackend(page: Page, state: FakeState): Promise<void> {
-  // No Supabase stack in CI: stub the realtime channel so the client never
-  // attempts a real connection (see icon-shell.spec.ts).
-  await page.routeWebSocket("**/realtime/v1/websocket**", (ws) => {
-    ws.close();
-  });
   await page.route("**/auth/v1/token**", async (route) => json(route, 200, SESSION));
   await page.route("**/auth/v1/user**", async (route) => json(route, 200, { user: SUPABASE_USER }));
   await page.route("**/auth/v1/logout**", async (route) =>
@@ -245,11 +240,11 @@ async function signIn(page: Page): Promise<void> {
   await page.waitForURL(/\/app\//);
 }
 
-/** Fail on any console error except a refused realtime connection (no stack). */
+/** Fail on any console error. */
 function watchConsoleErrors(page: Page): string[] {
   const errors: string[] = [];
   page.on("console", (message) => {
-    if (message.type() === "error" && !message.text().includes("/realtime/v1/websocket")) {
+    if (message.type() === "error") {
       errors.push(message.text());
     }
   });

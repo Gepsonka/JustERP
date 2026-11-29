@@ -207,7 +207,7 @@ async function runActivityFlow(page: Page, width: number, scheme: "light" | "dar
   await page.setViewportSize({ width, height: 800 });
   const errors: string[] = [];
   page.on("console", (message) => {
-    if (message.type() === "error" && !message.text().includes("/realtime/v1/websocket")) {
+    if (message.type() === "error") {
       errors.push(message.text());
     }
   });

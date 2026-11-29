@@ -211,4 +211,89 @@ describe("useRealtimeInvalidation", () => {
     await waitFor(() => expect(result.current.isFetching).toBe(false));
     expect(JSON.stringify(result.current.data)).not.toContain("should-never-appear");
   });
+
+  it("opens one stream for several entities and routes each hint", () => {
+    signedIn();
+    const captured = { handlers: [], names: [], unsubscribed: 0 } as {
+      handlers: Array<(payload: { payload: unknown }) => void>;
+      names: string[];
+      unsubscribed: number;
+    };
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+    });
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    function Wrapper({ children }: { children: ReactNode }): JSX.Element {
+      return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+    }
+    renderHook(
+      () => {
+        useRealtimeInvalidation({
+          entities: [ENTITY, "sales.Order"],
+          channelFactory: fakeFactory(captured),
+        });
+      },
+      { wrapper: Wrapper },
+    );
+
+    // One factory call carries both entities (one stream per tab).
+    expect(captured.names).toEqual(["tenant:tenant-1:test.Customer,sales.Order"]);
+    expect(captured.handlers).toHaveLength(1);
+    captured.handlers[0]?.({
+      payload: { entity: "sales.Order", id: "o-1", version: 1, event: "created" },
+    });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: resourceKeys.lists("sales.Order") });
+  });
+
+  it("revalidates the subscribed lists after a reconnect", () => {
+    signedIn();
+    const captured = {
+      handlers: [],
+      names: [],
+      unsubscribed: 0,
+      reconnects: [],
+    } as {
+      handlers: Array<(payload: { payload: unknown }) => void>;
+      names: string[];
+      unsubscribed: number;
+      reconnects: Array<() => void>;
+    };
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+    });
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    function Wrapper({ children }: { children: ReactNode }): JSX.Element {
+      return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+    }
+    const factory: ChannelFactory = (name: string) => {
+      captured.names.push(name);
+      const channel: RealtimeChannel = {
+        on: (_type, _filter, callback) => {
+          captured.handlers.push(callback);
+          return channel;
+        },
+        onReconnect: (callback) => {
+          captured.reconnects.push(callback);
+          return channel;
+        },
+        subscribe: () => channel,
+        unsubscribe: () => {
+          captured.unsubscribed += 1;
+        },
+      };
+      return channel;
+    };
+    renderHook(
+      () => {
+        useRealtimeInvalidation({ entities: [ENTITY], channelFactory: factory });
+      },
+      { wrapper: Wrapper },
+    );
+
+    expect(captured.reconnects).toHaveLength(1);
+    invalidate.mockClear();
+    captured.reconnects[0]?.();
+    // Lost hints are recovered by refetching the subscribed lists.
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: resourceKeys.lists(ENTITY) });
+  });
 });
