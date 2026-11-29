@@ -16312,7 +16312,7 @@
     },
     "/api/v1/realtime/stream": {
       "get": {
-        "description": "Subscribe to live invalidation hints for ``entity`` (SSE, §17.3).\n\nThe ``Authorization: Bearer`` header carries the normal API token\n(never a token in the URL). Every ``entity`` needs ``read``: without it\nthe subscribe fails with ``403`` problem+json and nothing streams.\nHints are ``{entity, id, version, event}`` (no field values) scoped to\nthe caller's tenant; heartbeat comments keep proxies from closing idle\nstreams.",
+        "description": "Subscribe to live invalidation hints for ``entity`` (SSE, §17.3).\n\nThe ``Authorization: Bearer`` header carries the normal API token\n(never a token in the URL). Every ``entity`` needs ``read``: without it\nthe subscribe fails with ``403`` problem+json and nothing streams.\nHints are ``{entity, id, version, event}`` (no field values) scoped to\nthe caller's tenant; heartbeat comments keep proxies from closing idle\nstreams, and the stream ends when the token expires.",
         "operationId": "stream_realtime_api_v1_realtime_stream_get",
         "parameters": [
           {
@@ -16333,14 +16333,13 @@
         "responses": {
           "200": {
             "content": {
-              "application/json": {
-                "schema": {}
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
               }
             },
-            "description": "Successful Response"
-          },
-          "400": {
-            "description": "Missing entity parameter"
+            "description": "SSE hint stream"
           },
           "401": {
             "description": "Missing or invalid bearer token"
@@ -16362,7 +16361,7 @@
             "description": "Validation Error"
           },
           "429": {
-            "description": "Rate limit exceeded"
+            "description": "Rate limit or concurrent-stream cap exceeded"
           }
         },
         "security": [

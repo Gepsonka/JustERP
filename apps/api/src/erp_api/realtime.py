@@ -402,6 +402,10 @@ async def _subscribe_stream(
     "/stream",
     response_class=StreamingResponse,
     responses={
+        200: {
+            "description": "SSE hint stream",
+            "content": {"text/event-stream": {"schema": {"type": "string"}}},
+        },
         401: {"description": "Missing or invalid bearer token"},
         403: {"description": "No read permission on a requested entity"},
         404: {"description": "Unknown entity"},

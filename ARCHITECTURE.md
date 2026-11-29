@@ -1,6 +1,6 @@
 # ERP Platform: Architecture and Extensibility System
 
-**Stack:** Supabase (PostgreSQL, Auth, Realtime, Queues) + RustFS (S3 files) + FastAPI (core engine and modules) + React with shadcn/ui
+**Stack:** Supabase (PostgreSQL, Auth, Queues) + RustFS (S3 files) + FastAPI (core engine and modules, incl. the SSE realtime stream) + React with shadcn/ui
 **Goal:** A fully fledged ERP that is as customizable and extensible as Odoo or ERPNext.
 **Status:** Design proposal, version 0.1
 
@@ -103,7 +103,7 @@ A modern ERP where **every business object is described by metadata**, rendered 
 |  Auth middleware (JWT verify)     |
 |  Metadata compiler + cache        |
 |  Realtime SSE stream (LISTEN fan- |
-|   out, tenant-scoped by token)     |
+|   out, tenant-scoped by token)    |
 |  Permission engine                |
 |  Generic resource API             |
 |  Controller chain (hooks)         |
@@ -1569,7 +1569,8 @@ function FieldNode({ field, meta }: FieldNodeProps) {
 - Live updates use the API's **server-sent events stream** (`GET /api/v1/realtime/stream`), not Postgres Changes and not Supabase Realtime. Postgres Changes would need `select` on business tables for `authenticated` and would send whole rows, skipping field permissions and record rules.
 - The worker's outbox dispatcher publishes a minimal message per change over `LISTEN/NOTIFY` (`realtime_hints`): `{ tenant_id, entity, id, version, event }`, with no field values.
 - Subscriptions are **private** and tenant-scoped: the stream verifies the caller's bearer token (`Authorization` header, never a token in the URL), checks `read` on every requested entity (403 otherwise, like the resource API), and only sends hints whose `tenant_id` equals the caller's tenant, so a hint can never leak across tenants. Each API replica holds one `LISTEN realtime_hints` connection and fans hints out in memory; heartbeat comments keep proxies from closing idle streams.
-- Clients subscribe to the entities they have on screen and treat messages as **invalidation hints**: they refetch through the API, so all four permission layers apply. A hint for a record the user cannot see costs one refetch that returns nothing new.
+- Clients subscribe to the entities they have on screen and treat messages as **invalidation hints**: they refetch through the API, so all four permission layers apply. A hint for a record the user cannot see costs one refetch that returns nothing new. Hints are filtered per entity, not per record rule: like the old Broadcast design, a user limited by record rules can observe the ids and timing of records they cannot open — never their contents.
+- One stream per tab carries every subscribed entity (HTTP/1.1 allows six connections per origin, so one stream per entity would starve tabs with several views open); the stream re-opens when the entity set changes. Same-origin deployments should terminate HTTP/2 at the ingress so the stream multiplexes with page traffic instead of holding an HTTP/1.1 connection.
 
 ### 17.4 Frontend module API
 

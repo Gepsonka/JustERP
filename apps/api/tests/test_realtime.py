@@ -292,6 +292,42 @@ def _ctx_for(tenant_id: UUID, user_id: UUID, roles: tuple[str, ...]) -> RequestC
     )
 
 
+WORKFLOW: dict[str, Any] = {
+    "workflow": "Widget Review",
+    "entity": WIDGET,
+    "states": [
+        {"name": "Draft", "docstatus": 0, "edit_roles": ["Tenant Admin"]},
+        {"name": "Review", "docstatus": 0, "edit_roles": ["Tenant Admin"]},
+    ],
+    "transitions": [
+        {
+            "name": "Send for Review",
+            "from": "Draft",
+            "to": "Review",
+            "roles": ["Tenant Admin"],
+        },
+    ],
+}
+
+
+async def _install_workflow(admin: asyncpg.Connection) -> None:
+    await admin.execute(
+        "INSERT INTO meta.workflow (entity_key, module, name, definition)"
+        " VALUES ($1, 't99', $2, $3::jsonb)"
+        " ON CONFLICT (entity_key) DO UPDATE SET module = 't99', name = $2,"
+        "  definition = $3::jsonb, is_active = true, updated_at = now()",
+        WIDGET,
+        WORKFLOW["workflow"],
+        json.dumps(WORKFLOW),
+    )
+    invalidate_all_cached()
+
+
+async def _drop_workflow(admin: asyncpg.Connection) -> None:
+    await admin.execute("DELETE FROM meta.workflow WHERE entity_key = $1", WIDGET)
+    invalidate_all_cached()
+
+
 def _expiring_bearer(expires_in_seconds: int) -> str:
     """An unverified JWT-shaped token carrying only ``exp`` (auth is stubbed)."""
 
@@ -356,6 +392,80 @@ async def test_stream_hint_reaches_subscriber_after_commit(
         "version": document["version"],
         "event": "created",
     }
+
+
+@pytest.mark.db
+async def test_stream_hint_versions_match_record_versions(
+    members: dict[str, Any], worker: asyncpg.Connection
+) -> None:
+    tenant_id: UUID = members["tenant_id"]
+    admin = members["admin"]
+    ctx = _ctx_for(tenant_id, admin["user_id"], ("Tenant Admin",))
+    setup = await asyncpg.connect(ADMIN_DSN)
+    try:
+        await _install_workflow(setup)
+    finally:
+        await setup.close()
+    try:
+        stream_url = f"/api/v1/realtime/stream?entity={WIDGET}"
+        async with (
+            live_server(ctx) as base_url,
+            httpx.AsyncClient(base_url=base_url) as client,
+            client.stream("GET", stream_url) as stream,
+        ):
+            assert stream.status_code == 200
+            lines = stream.aiter_lines()
+            assert await next_line(lines) == ": connected"
+            created = await client.post(
+                f"/api/v1/resource/{WIDGET}", json={"widget_name": "Versioned"}
+            )
+            assert created.status_code == 201, created.text
+            assert created.json()["version"] == 1
+            await dispatch_batch(worker, batch_size=10, tenant_ids=[tenant_id])
+            assert await next_data_payload(lines) == {
+                "entity": WIDGET,
+                "id": created.json()["id"],
+                "version": 1,
+                "event": "created",
+            }
+            patched = await client.patch(
+                f"/api/v1/resource/{WIDGET}/{created.json()['id']}",
+                json={"phone": "+31-20-1234567", "version": 1},
+            )
+            assert patched.status_code == 200, patched.text
+            assert patched.json()["version"] == 2
+            await dispatch_batch(worker, batch_size=10, tenant_ids=[tenant_id])
+            assert await next_data_payload(lines) == {
+                "entity": WIDGET,
+                "id": created.json()["id"],
+                "version": 2,
+                "event": "updated",
+            }
+            # A transition that leaves docstatus alone emits workflow
+            # rows only: the stream still notifies exactly once, as an
+            # `updated` hint at the post-transition version.
+            moved = await client.post(
+                f"/api/v1/resource/{WIDGET}/{created.json()['id']}/actions/Send for Review",
+                json={"version": 2},
+            )
+            assert moved.status_code == 200, moved.text
+            assert moved.json()["version"] == 3
+            assert moved.json()["workflow_state"] == "Review"
+            await dispatch_batch(worker, batch_size=100, tenant_ids=[tenant_id])
+            assert await next_data_payload(lines) == {
+                "entity": WIDGET,
+                "id": created.json()["id"],
+                "version": 3,
+                "event": "updated",
+            }
+            with pytest.raises(TimeoutError):
+                await next_data_payload(lines, timeout=1.0)
+    finally:
+        teardown = await asyncpg.connect(ADMIN_DSN)
+        try:
+            await _drop_workflow(teardown)
+        finally:
+            await teardown.close()
 
 
 @pytest.mark.db

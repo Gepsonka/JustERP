@@ -15,6 +15,17 @@ the public API conventions page
 
 ## Unreleased (additive, no version bump)
 
+- Realtime hints over server-sent events (issue #326): `GET
+  /api/v1/realtime/stream?entity=<key>&entity=<key>...` streams live
+  invalidation hints (`{entity, id, version, event}`, no field values)
+  as `text/event-stream`, replacing Supabase Realtime Broadcast. The
+  bearer token travels in the `Authorization` header (never the URL);
+  every entity needs `read` (403 otherwise, 404 for unknown entities);
+  only the caller's tenant hints are sent; heartbeat comments keep
+  proxies from closing idle streams; open streams count against new
+  `RATE_LIMIT_STREAMS_PER_USER` (10) / `RATE_LIMIT_STREAMS_PER_TENANT`
+  (100) caps (429 past either). Purely additive: one new path, no
+  existing operation or schema changed.
 - Country pack catalog (issue #64): `GET /api/v1/countries` lists the
   registered country packs with the tenant availability verdict and the
   company's selected country; `GET /api/v1/countries/{code}` returns one
