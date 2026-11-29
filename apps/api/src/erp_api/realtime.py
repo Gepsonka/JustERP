@@ -99,11 +99,35 @@ class RealtimeHub:
     _user_streams: dict[str, int] = field(default_factory=dict, init=False)
     _tenant_streams: dict[str, int] = field(default_factory=dict, init=False)
     _listening: asyncio.Event = field(default_factory=asyncio.Event, init=False)
+    _loop: asyncio.AbstractEventLoop | None = field(default=None, init=False)
+
+    def _sync_loop(self) -> None:
+        """Recreate loop-bound primitives when the event loop changed.
+
+        The hub is process-global but asyncio primitives (locks, events,
+        tasks) bind to the loop that first uses them — and tests run each
+        coroutine on a fresh loop, which otherwise surfaces as
+        ``is bound to a different event loop``. Plain state
+        (subscribers, slot counts) survives the switch; the listener task
+        does not, so the next ``_ensure_listener`` spawns a fresh one.
+        """
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        if loop is self._loop:
+            return
+        self._loop = loop
+        self._lock = asyncio.Lock()
+        self._listening = asyncio.Event()
+        self._listener_task = None
+        self._stopping = False
 
     async def subscribe(
         self, *, tenant_id: str, entities: frozenset[str]
     ) -> tuple[asyncio.Queue[dict[str, Any]], Callable[[], Awaitable[None]]]:
         """Register one stream; returns its queue and an unsubscribe callable."""
+        self._sync_loop()
         queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=SUBSCRIBER_QUEUE_SIZE)
         subscriber = _Subscriber(tenant_id=tenant_id, entities=entities, queue=queue)
         async with self._lock:
@@ -124,6 +148,7 @@ class RealtimeHub:
         Returns the tripped cap (per-user first, like the rate limiter)
         when no slot is free, so the endpoint can report it in the 429.
         """
+        self._sync_loop()
         async with self._lock:
             if self._user_streams.get(principal_key, 0) >= per_user:
                 return per_user
@@ -135,6 +160,7 @@ class RealtimeHub:
 
     async def release_slot(self, *, principal_key: str, tenant_key: str) -> None:
         """Return a slot taken by :meth:`try_acquire_slot`."""
+        self._sync_loop()
         async with self._lock:
             remaining_user = self._user_streams.get(principal_key, 0) - 1
             if remaining_user <= 0:
@@ -174,6 +200,7 @@ class RealtimeHub:
 
     async def reset_for_tests(self) -> None:
         """Drop every subscriber and slot (tests)."""
+        self._sync_loop()
         async with self._lock:
             self._subscribers.clear()
             self._user_streams.clear()
@@ -181,10 +208,12 @@ class RealtimeHub:
 
     async def start(self) -> None:
         """Begin the shared listener; the lifespan calls this at startup."""
+        self._sync_loop()
         await self._ensure_listener()
 
     async def stop(self) -> None:
         """Cancel the shared listener (lifespan shutdown)."""
+        self._sync_loop()
         self._stopping = True
         task = self._listener_task
         self._listener_task = None
@@ -224,11 +253,15 @@ class RealtimeHub:
     async def wait_until_listening(self, timeout: float = 10.0) -> None:
         """Wait until the shared LISTEN subscription is established.
 
+        Resyncs loop-bound primitives first (see above), so waiting on a
+        fresh event loop never touches a previous loop's ``Event``.
+
         Tests await this after server startup so a dispatched NOTIFY
         cannot slip through before the listener is attached (NOTIFY has
         no redelivery for unattached listeners). Stays set afterwards:
         reconnects re-fire ``on_connected`` and remain established.
         """
+        self._sync_loop()
         await asyncio.wait_for(self._listening.wait(), timeout=timeout)
 
     def _on_notify(
