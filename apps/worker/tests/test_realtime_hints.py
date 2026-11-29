@@ -16,7 +16,7 @@ from erp_worker.realtime_hints import (
     REALTIME_CHANNEL,
     build_realtime_hint,
     hint_event_kind,
-    publish_hint_for_row,
+    publish_hints_for_batch,
     select_batch_hints,
 )
 
@@ -189,18 +189,20 @@ def test_select_batch_hints_keeps_highest_version() -> None:
     assert hints[0]["version"] == 2
 
 
-async def test_publish_hint_for_row_notifies_once_per_entity_event() -> None:
+async def test_publish_hints_for_batch_notifies_once_per_entity_event() -> None:
     connection = FakeConnection()
     tenant_id = uuid.uuid4()
     document_id = uuid.uuid4()
-    await publish_hint_for_row(
+    await publish_hints_for_batch(
         connection,
-        _row(
-            "t99.Widget.submitted",
-            tenant_id=tenant_id,
-            document_id=document_id,
-            payload={"version": 2},
-        ),
+        [
+            _row(
+                "t99.Widget.submitted",
+                tenant_id=tenant_id,
+                document_id=document_id,
+                payload={"version": 2},
+            )
+        ],
     )
     assert len(connection.notifies) == 1
     channel, hint = connection.notifies[0]
@@ -215,17 +217,22 @@ async def test_publish_hint_for_row_notifies_once_per_entity_event() -> None:
     assert connection.savepoints == 1
 
 
-async def test_publish_hint_skips_versionless_custom_and_workflow_rows() -> None:
+async def test_publish_hints_for_batch_skips_versionless_rows() -> None:
     connection = FakeConnection()
-    await publish_hint_for_row(connection, _row("inventory.stock.below_reorder"))
-    await publish_hint_for_row(connection, _row("t99.Widget.created", entity_key=None))
-    await publish_hint_for_row(connection, _row("t99.Widget.created", payload={}))
+    await publish_hints_for_batch(
+        connection,
+        [
+            _row("inventory.stock.below_reorder"),
+            _row("t99.Widget.created", entity_key=None),
+            _row("t99.Widget.created", payload={}),
+        ],
+    )
     assert connection.notifies == []
 
 
 async def test_failed_notify_never_blocks_the_outbox() -> None:
     connection = FakeConnection(fail_notify=True)
     # Must not raise: the dispatcher still marks the row dispatched.
-    await publish_hint_for_row(connection, _row("t99.Widget.created"))
+    await publish_hints_for_batch(connection, [_row("t99.Widget.created")])
     assert connection.notifies == []
     assert connection.savepoints == 1

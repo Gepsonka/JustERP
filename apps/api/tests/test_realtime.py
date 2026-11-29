@@ -13,7 +13,6 @@ malformed payloads) need no database and run everywhere.
 from __future__ import annotations
 
 import asyncio
-import base64
 import json
 import os
 import time
@@ -31,8 +30,7 @@ from erp_api.settings import ApiSettings
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext
 from erp_core.metadata.compiler import invalidate_all_cached
-from erp_worker.dispatcher import dispatch_batch
-from live_server import live_server, next_data_payload, next_line
+from live_server import dispatch_until_drained, live_server, next_data_payload, next_line
 from scratch import disable_modules, drop_widget, enable_modules, ensure_widget
 
 ADMIN_DSN = os.environ.get(
@@ -109,24 +107,43 @@ async def test_hub_unsubscribe_cleans_up() -> None:
 async def test_hub_stream_caps_are_per_user_and_per_tenant() -> None:
     await hub.reset_for_tests()
     try:
-        assert await hub.try_acquire_slot(
-            principal_key="t:u1", tenant_key="t", per_user=1, per_tenant=10
+        assert (
+            await hub.try_acquire_slot(
+                principal_key="t:u1", tenant_key="t", per_user=1, per_tenant=10
+            )
+            is None
         )
-        assert not await hub.try_acquire_slot(
-            principal_key="t:u1", tenant_key="t", per_user=1, per_tenant=10
+        # The tripped limit is reported: per-user first.
+        assert (
+            await hub.try_acquire_slot(
+                principal_key="t:u1", tenant_key="t", per_user=1, per_tenant=10
+            )
+            == 1
         )
-        assert await hub.try_acquire_slot(
-            principal_key="t:u2", tenant_key="t", per_user=1, per_tenant=10
+        assert (
+            await hub.try_acquire_slot(
+                principal_key="t:u2", tenant_key="t", per_user=1, per_tenant=10
+            )
+            is None
         )
-        assert await hub.try_acquire_slot(
-            principal_key="t2:u3", tenant_key="t2", per_user=1, per_tenant=1
+        assert (
+            await hub.try_acquire_slot(
+                principal_key="t2:u3", tenant_key="t2", per_user=1, per_tenant=1
+            )
+            is None
         )
-        assert not await hub.try_acquire_slot(
-            principal_key="t2:u4", tenant_key="t2", per_user=10, per_tenant=1
+        assert (
+            await hub.try_acquire_slot(
+                principal_key="t2:u4", tenant_key="t2", per_user=10, per_tenant=1
+            )
+            == 1
         )
         await hub.release_slot(principal_key="t:u1", tenant_key="t")
-        assert await hub.try_acquire_slot(
-            principal_key="t:u1", tenant_key="t", per_user=1, per_tenant=10
+        assert (
+            await hub.try_acquire_slot(
+                principal_key="t:u1", tenant_key="t", per_user=1, per_tenant=10
+            )
+            is None
         )
     finally:
         await hub.reset_for_tests()
@@ -235,6 +252,10 @@ async def _add_user_to_role(
 @pytest_asyncio.fixture
 async def members() -> AsyncIterator[dict[str, Any]]:
     admin = await asyncpg.connect(ADMIN_DSN)
+    # Clean slate first: a failed setup skips teardown (it runs only after
+    # yield), so partial tables/catalog rows from an aborted run are
+    # dropped here rather than leaking into the next test.
+    await drop_widget(admin)
     await ensure_widget(admin)
     tenant = await _make_member(admin, "shop", ["Tenant Admin"])
     tenant_id: UUID = tenant["tenant_id"]
@@ -249,8 +270,15 @@ async def members() -> AsyncIterator[dict[str, Any]]:
         yield {"tenant_id": tenant_id, "admin": tenant, "visitor": visitor, "second": second}
     finally:
         try:
-            for target in ("t99.widget", "core.naming_counter", "events.outbox"):
-                await admin.execute(f"DELETE FROM {target} WHERE tenant_id = $1", tenant_id)
+            # The lifecycle trigger blocks hard deletes of submitted and
+            # cancelled rows, so teardown bypasses triggers (superuser
+            # connection, tenant-scoped deletes only).
+            await admin.execute("SET session_replication_role = 'replica'")
+            try:
+                for target in ("t99.widget", "core.naming_counter", "events.outbox"):
+                    await admin.execute(f"DELETE FROM {target} WHERE tenant_id = $1", tenant_id)
+            finally:
+                await admin.execute("RESET session_replication_role")
             for table in ("core.user_role", "core.role", "audit.change_log"):
                 await admin.execute(f"DELETE FROM {table} WHERE tenant_id = $1", tenant_id)
             for uid in (tenant["user_id"], visitor["user_id"], second["user_id"]):
@@ -281,7 +309,12 @@ async def _close_engine_pool() -> AsyncIterator[None]:
     await close_pool()
 
 
-def _ctx_for(tenant_id: UUID, user_id: UUID, roles: tuple[str, ...]) -> RequestContext:
+def _ctx_for(
+    tenant_id: UUID,
+    user_id: UUID,
+    roles: tuple[str, ...],
+    exp: float | None = None,
+) -> RequestContext:
     return RequestContext(
         user_id=str(user_id),
         tenant_id=str(tenant_id),
@@ -289,6 +322,7 @@ def _ctx_for(tenant_id: UUID, user_id: UUID, roles: tuple[str, ...]) -> RequestC
         platform_admin=False,
         principal_type="user",
         scopes=(),
+        exp=exp,
     )
 
 
@@ -326,17 +360,6 @@ async def _install_workflow(admin: asyncpg.Connection) -> None:
 async def _drop_workflow(admin: asyncpg.Connection) -> None:
     await admin.execute("DELETE FROM meta.workflow WHERE entity_key = $1", WIDGET)
     invalidate_all_cached()
-
-
-def _expiring_bearer(expires_in_seconds: int) -> str:
-    """An unverified JWT-shaped token carrying only ``exp`` (auth is stubbed)."""
-
-    def _b64(raw: bytes) -> str:
-        return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
-
-    header = _b64(b'{"alg":"none"}')
-    payload = _b64(json.dumps({"exp": int(time.time()) + expires_in_seconds}).encode())
-    return f"{header}.{payload}.sig"
 
 
 @pytest.mark.db
@@ -383,7 +406,9 @@ async def test_stream_hint_reaches_subscriber_after_commit(
         assert await next_line(lines) == ": connected"
         # The real path: move the committed outbox row; its
         # pg_notify travels over the replica's LISTEN connection.
-        dispatched = await dispatch_batch(worker, batch_size=10, tenant_ids=[tenant_id])
+        # (The commit lands just after the 200, so drain with a deadline
+        # instead of dispatching once and racing it.)
+        dispatched = await dispatch_until_drained(worker, tenant_id)
         assert len(dispatched) == 1
         hint = await next_data_payload(lines)
     assert hint == {
@@ -421,7 +446,8 @@ async def test_stream_hint_versions_match_record_versions(
             )
             assert created.status_code == 201, created.text
             assert created.json()["version"] == 1
-            await dispatch_batch(worker, batch_size=10, tenant_ids=[tenant_id])
+            moved = await dispatch_until_drained(worker, tenant_id, min_rows=1)
+            assert len(moved) == 1
             assert await next_data_payload(lines) == {
                 "entity": WIDGET,
                 "id": created.json()["id"],
@@ -434,7 +460,8 @@ async def test_stream_hint_versions_match_record_versions(
             )
             assert patched.status_code == 200, patched.text
             assert patched.json()["version"] == 2
-            await dispatch_batch(worker, batch_size=10, tenant_ids=[tenant_id])
+            moved = await dispatch_until_drained(worker, tenant_id, min_rows=1)
+            assert len(moved) == 1
             assert await next_data_payload(lines) == {
                 "entity": WIDGET,
                 "id": created.json()["id"],
@@ -444,14 +471,15 @@ async def test_stream_hint_versions_match_record_versions(
             # A transition that leaves docstatus alone emits workflow
             # rows only: the stream still notifies exactly once, as an
             # `updated` hint at the post-transition version.
-            moved = await client.post(
+            transitioned = await client.post(
                 f"/api/v1/resource/{WIDGET}/{created.json()['id']}/actions/Send for Review",
                 json={"version": 2},
             )
-            assert moved.status_code == 200, moved.text
-            assert moved.json()["version"] == 3
-            assert moved.json()["workflow_state"] == "Review"
-            await dispatch_batch(worker, batch_size=100, tenant_ids=[tenant_id])
+            assert transitioned.status_code == 200, transitioned.text
+            assert transitioned.json()["version"] == 3
+            assert transitioned.json()["workflow_state"] == "Review"
+            moved_rows = await dispatch_until_drained(worker, tenant_id, min_rows=2)
+            assert len(moved_rows) == 2
             assert await next_data_payload(lines) == {
                 "entity": WIDGET,
                 "id": created.json()["id"],
@@ -469,29 +497,154 @@ async def test_stream_hint_versions_match_record_versions(
 
 
 @pytest.mark.db
-async def test_stream_never_sends_other_tenant_hints(members: dict[str, Any]) -> None:
+async def test_stream_hint_versions_after_submit_cancel_and_delete(
+    members: dict[str, Any], worker: asyncpg.Connection
+) -> None:
     tenant_id: UUID = members["tenant_id"]
     admin = members["admin"]
     ctx = _ctx_for(tenant_id, admin["user_id"], ("Tenant Admin",))
-    async with (
-        live_server(ctx) as base_url,
-        httpx.AsyncClient(base_url=base_url) as client,
-        client.stream("GET", f"/api/v1/realtime/stream?entity={WIDGET}") as stream,
-    ):
-        assert stream.status_code == 200
-        lines = stream.aiter_lines()
-        assert await next_line(lines) == ": connected"
-        hub.publish_local(
-            {
-                "tenant_id": str(uuid.uuid4()),
+    setup = await asyncpg.connect(ADMIN_DSN)
+    try:
+        await setup.execute("UPDATE meta.entity SET is_submittable = TRUE WHERE key = $1", WIDGET)
+        invalidate_all_cached()
+    finally:
+        await setup.close()
+    try:
+        stream_url = f"/api/v1/realtime/stream?entity={WIDGET}"
+        async with (
+            live_server(ctx) as base_url,
+            httpx.AsyncClient(base_url=base_url) as client,
+            client.stream("GET", stream_url) as stream,
+        ):
+            assert stream.status_code == 200
+            lines = stream.aiter_lines()
+            assert await next_line(lines) == ": connected"
+
+            async def _dispatch_and_read() -> dict[str, Any]:
+                await dispatch_until_drained(worker, tenant_id)
+                return await next_data_payload(lines)
+
+            created = await client.post(
+                f"/api/v1/resource/{WIDGET}", json={"widget_name": "Lifecycle"}
+            )
+            assert created.status_code == 201, created.text
+            doc_id = created.json()["id"]
+            assert await _dispatch_and_read() == {
                 "entity": WIDGET,
-                "id": str(uuid.uuid4()),
+                "id": doc_id,
                 "version": 1,
                 "event": "created",
             }
+            submitted = await client.post(
+                f"/api/v1/resource/{WIDGET}/{doc_id}/actions/submit", json={"version": 1}
+            )
+            assert submitted.status_code == 200, submitted.text
+            assert await _dispatch_and_read() == {
+                "entity": WIDGET,
+                "id": doc_id,
+                "version": 2,
+                "event": "submitted",
+            }
+            cancelled = await client.post(
+                f"/api/v1/resource/{WIDGET}/{doc_id}/actions/cancel", json={"version": 2}
+            )
+            assert cancelled.status_code == 200, cancelled.text
+            assert await _dispatch_and_read() == {
+                "entity": WIDGET,
+                "id": doc_id,
+                "version": 3,
+                "event": "cancelled",
+            }
+            # A draft deletes outright: the hint names the pre-delete version.
+            draft = await client.post(f"/api/v1/resource/{WIDGET}", json={"widget_name": "Scrap"})
+            assert draft.status_code == 201, draft.text
+            draft_id = draft.json()["id"]
+            assert await _dispatch_and_read() == {
+                "entity": WIDGET,
+                "id": draft_id,
+                "version": 1,
+                "event": "created",
+            }
+            deleted = await client.request(
+                "DELETE",
+                f"/api/v1/resource/{WIDGET}/{draft_id}",
+                json={"version": 1},
+            )
+            assert deleted.status_code == 204, deleted.text
+            assert await _dispatch_and_read() == {
+                "entity": WIDGET,
+                "id": draft_id,
+                "version": 1,
+                "event": "deleted",
+            }
+    finally:
+        teardown = await asyncpg.connect(ADMIN_DSN)
+        try:
+            await teardown.execute(
+                "UPDATE meta.entity SET is_submittable = FALSE WHERE key = $1", WIDGET
+            )
+            invalidate_all_cached()
+        finally:
+            await teardown.close()
+
+
+@pytest.mark.db
+async def test_stream_never_sends_other_tenant_hints(
+    members: dict[str, Any], worker: asyncpg.Connection
+) -> None:
+    tenant_id: UUID = members["tenant_id"]
+    admin = members["admin"]
+    ctx = _ctx_for(tenant_id, admin["user_id"], ("Tenant Admin",))
+    foreign_id = uuid.uuid4()
+    foreign_doc = uuid.uuid4()
+    setup = await asyncpg.connect(ADMIN_DSN)
+    try:
+        await setup.execute(
+            "INSERT INTO events.outbox (tenant_id, event_type, entity_key, document_id, payload)"
+            " VALUES ($1, $2, $3, $4, $5::jsonb)",
+            foreign_id,
+            "t99.Widget.created",
+            "t99.Widget",
+            foreign_doc,
+            json.dumps({"version": 7}),
         )
-        with pytest.raises(TimeoutError):
-            await next_data_payload(lines, timeout=1.0)
+    finally:
+        await setup.close()
+    try:
+        async with (
+            live_server(ctx) as base_url,
+            httpx.AsyncClient(base_url=base_url) as client,
+            client.stream("GET", f"/api/v1/realtime/stream?entity={WIDGET}") as stream,
+        ):
+            assert stream.status_code == 200
+            lines = stream.aiter_lines()
+            assert await next_line(lines) == ": connected"
+            # A real foreign-tenant NOTIFY over the replica's LISTEN
+            # connection must never reach this tenant's stream. Sleep
+            # instead of a timed read: cancelling httpx's pending
+            # next-line poll would break the stream, while anything queued
+            # here surfaces as the next payload and fails the id assert.
+            moved = await dispatch_until_drained(worker, foreign_id, min_rows=1)
+            assert len(moved) == 1
+            await asyncio.sleep(1.0)
+            # ...while the tenant's own hints still arrive afterwards.
+            own_id = uuid.uuid4()
+            hub.publish_local(
+                {
+                    "tenant_id": str(tenant_id),
+                    "entity": WIDGET,
+                    "id": str(own_id),
+                    "version": 1,
+                    "event": "created",
+                }
+            )
+            assert (await next_data_payload(lines))["id"] == str(own_id)
+    finally:
+        cleanup = await asyncpg.connect(ADMIN_DSN)
+        try:
+            await cleanup.execute("DELETE FROM events.outbox WHERE tenant_id = $1", foreign_id)
+        finally:
+            await cleanup.close()
 
 
 @pytest.mark.db
@@ -509,24 +662,29 @@ async def test_stream_disconnect_cleans_up(members: dict[str, Any]) -> None:
         assert await next_line(lines) == ": connected"
         await asyncio.sleep(0.2)
         assert len(hub._subscribers) == 1
+    principal_key = f"{tenant_id}:user:{admin['user_id']}"
     for _ in range(100):
-        if not hub._subscribers:
+        if not hub._subscribers and not hub._user_streams and not hub._tenant_streams:
             break
         await asyncio.sleep(0.05)
     assert not hub._subscribers
+    # The disconnect returned the per-user and per-tenant slots too.
+    assert hub._user_streams.get(principal_key, 0) == 0
+    assert hub._tenant_streams.get(str(tenant_id), 0) == 0
 
 
 @pytest.mark.db
 async def test_stream_closes_when_token_expires(members: dict[str, Any]) -> None:
     tenant_id: UUID = members["tenant_id"]
     admin = members["admin"]
-    ctx = _ctx_for(tenant_id, admin["user_id"], ("Tenant Admin",))
+    # The verified token's expiry ends the stream (auth itself is stubbed,
+    # so the expiry travels on the context, as it would on a real token).
+    ctx = _ctx_for(tenant_id, admin["user_id"], ("Tenant Admin",), exp=time.time() + 2)
     stream_url = f"/api/v1/realtime/stream?entity={WIDGET}"
-    stream_headers = {"Authorization": f"Bearer {_expiring_bearer(2)}"}
     async with (
         live_server(ctx) as base_url,
         httpx.AsyncClient(base_url=base_url) as client,
-        client.stream("GET", stream_url, headers=stream_headers) as stream,
+        client.stream("GET", stream_url) as stream,
     ):
         assert stream.status_code == 200
         lines = stream.aiter_lines()

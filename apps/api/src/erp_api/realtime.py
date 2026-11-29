@@ -30,8 +30,6 @@ all still apply.
 from __future__ import annotations
 
 import asyncio
-import base64
-import binascii
 import contextlib
 import json
 import logging
@@ -119,16 +117,20 @@ class RealtimeHub:
 
     async def try_acquire_slot(
         self, *, principal_key: str, tenant_key: str, per_user: int, per_tenant: int
-    ) -> bool:
-        """Take one concurrent-stream slot per principal and per tenant."""
+    ) -> int | None:
+        """Take one concurrent-stream slot; ``None`` when taken.
+
+        Returns the tripped cap (per-user first, like the rate limiter)
+        when no slot is free, so the endpoint can report it in the 429.
+        """
         async with self._lock:
             if self._user_streams.get(principal_key, 0) >= per_user:
-                return False
+                return per_user
             if self._tenant_streams.get(tenant_key, 0) >= per_tenant:
-                return False
+                return per_tenant
             self._user_streams[principal_key] = self._user_streams.get(principal_key, 0) + 1
             self._tenant_streams[tenant_key] = self._tenant_streams.get(tenant_key, 0) + 1
-            return True
+            return None
 
     async def release_slot(self, *, principal_key: str, tenant_key: str) -> None:
         """Return a slot taken by :meth:`try_acquire_slot`."""
@@ -145,7 +147,12 @@ class RealtimeHub:
                 self._tenant_streams[tenant_key] = remaining_tenant
 
     def publish_local(self, hint: dict[str, Any]) -> None:
-        """Fan one hint out without a database (tests and offline use)."""
+        """Fan one validated hint out to the matching subscribers.
+
+        This is the production fan-out entry point: the ``LISTEN``
+        callback parses and validates every notify, then delivers it here.
+        Tests call it directly to inject hints without a database.
+        """
         tenant_id = hint.get("tenant_id")
         entity = hint.get("entity")
         if not isinstance(tenant_id, str) or not isinstance(entity, str):
@@ -274,34 +281,6 @@ async def _check_subscribe_permissions(
         )
 
 
-def _stream_expires_at(request: Request) -> float | None:
-    """Unverified ``exp`` of the subscribe-time bearer token, if parseable.
-
-    The token was verified when the context was built; ``exp`` only
-    schedules the stream's end so a revoked user stops receiving hints and
-    the client reconnects (where the token is verified again). A missing
-    or unparseable ``exp`` leaves the stream open (heartbeats only).
-    """
-    authorization = request.headers.get("authorization")
-    if authorization is None:
-        return None
-    scheme, _, token = authorization.partition(" ")
-    if scheme.lower() != "bearer" or not token.strip():
-        return None
-    try:
-        _header, payload, _signature = token.split(".")
-        padded = payload + "=" * (-len(payload) % 4)
-        claims = json.loads(base64.urlsafe_b64decode(padded))
-    except (ValueError, binascii.Error):
-        return None
-    if not isinstance(claims, dict):
-        return None
-    exp = claims.get("exp")
-    if isinstance(exp, bool) or not isinstance(exp, (int, float)):
-        return None
-    return float(exp)
-
-
 def _stream_limit_exceeded(limit: int) -> HTTPException:
     """429 for a tripped concurrent-stream cap (same shape as rate limits)."""
     wait = 1
@@ -336,23 +315,25 @@ async def _subscribe_stream(
     settings = request.app.state.rate_limit_settings
     principal_key = f"{ctx.tenant_id}:{ctx.principal_type}:{ctx.user_id}"
     tenant_key = ctx.tenant_id
-    slots = await hub.try_acquire_slot(
+    tripped = await hub.try_acquire_slot(
         principal_key=principal_key,
         tenant_key=tenant_key,
         per_user=settings.rate_limit_streams_per_user,
         per_tenant=settings.rate_limit_streams_per_tenant,
     )
-    if not slots:
-        # Report the cap that tripped, per-user first like require_rate_limit.
-        async with hub._lock:
-            user_count = hub._user_streams.get(principal_key, 0)
-        if user_count >= settings.rate_limit_streams_per_user:
-            raise _stream_limit_exceeded(settings.rate_limit_streams_per_user)
-        raise _stream_limit_exceeded(settings.rate_limit_streams_per_tenant)
+    if tripped is not None:
+        raise _stream_limit_exceeded(tripped)
 
     wanted = frozenset(deduped)
     queue, unsubscribe = await hub.subscribe(tenant_id=ctx.tenant_id, entities=wanted)
-    expires_at = _stream_expires_at(request)
+    # The verified token's expiry ends the stream: a revoked user stops
+    # receiving hints and the client reconnects with a fresh token.
+    expires_at = ctx.exp
+
+    async def _done() -> bool:
+        if await request.is_disconnected():
+            return True
+        return expires_at is not None and time.time() >= expires_at
 
     async def _events() -> AsyncIterator[str]:
         try:
@@ -363,20 +344,15 @@ async def _subscribe_stream(
             # client goes away, leaking its subscriber and slot.
             last_beat = time.monotonic()
             while True:
-                if await request.is_disconnected():
+                if await _done():
                     break
                 timeout = 1.0
                 if expires_at is not None:
-                    remaining = expires_at - time.time()
-                    if remaining <= 0:
-                        break
-                    timeout = min(timeout, remaining)
+                    timeout = min(timeout, max(0.0, expires_at - time.time()))
                 try:
                     hint = await asyncio.wait_for(queue.get(), timeout=timeout)
                 except TimeoutError:
-                    if await request.is_disconnected():
-                        break
-                    if expires_at is not None and time.time() >= expires_at:
+                    if await _done():
                         break
                     if time.monotonic() - last_beat >= HEARTBEAT_INTERVAL_SECONDS:
                         last_beat = time.monotonic()

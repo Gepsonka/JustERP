@@ -113,8 +113,6 @@ async def supervise_channel_listener(
             with contextlib.suppress(Exception):
                 await connection.close()
             connection = None
-    except asyncio.CancelledError:
-        raise
     finally:
         if connection is not None:
             with contextlib.suppress(Exception):

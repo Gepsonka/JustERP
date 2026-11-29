@@ -432,12 +432,17 @@ _COMMENT_COLUMNS = "id, created_by, created_at, edited_at, body, mentions::text 
 async def _load_comment(
     engine: EngineHandle, *, entity_key: str, document_id: UUID, comment_id: UUID
 ) -> Any:
-    """Load one live comment of the target document; 404 when missing."""
+    """Load one live comment of the target document; 404 when missing.
+
+    Takes a row lock: the only callers patch or delete the row, so
+    concurrent writers serialize here instead of racing the later UPDATE
+    (two simultaneous deletes used to turn the loser into a 500).
+    """
     row = await engine.tx.connection.fetchrow(
         "SELECT id, created_by, created_at, edited_at, body, mentions::text AS mentions"
         " FROM core.comment"
         " WHERE id = $1 AND tenant_id = $2 AND reference_entity = $3"
-        " AND reference_id = $4 AND deleted_at IS NULL",
+        " AND reference_id = $4 AND deleted_at IS NULL FOR UPDATE",
         comment_id,
         engine.tenant_id,
         entity_key,
@@ -663,7 +668,11 @@ async def delete_comment(
         engine.user_id,
         comment_id,
     )
-    assert stamped is not None
+    if stamped is None:
+        # Unreachable through the API (the locked _load_comment above sees
+        # the same snapshot), but a disappearing row must read as 404,
+        # never as a 500 or a TypeError under `python -O`.
+        raise errors.NotFound(f"Unknown comment {comment_id} on {entity_key} {document_id}")
     await emit_event(
         engine.tx.connection,
         tenant_id=engine.tenant_id,

@@ -34,8 +34,8 @@ __all__ = [
     "REALTIME_EVENT_KINDS",
     "build_realtime_hint",
     "hint_event_kind",
-    "publish_hint_for_row",
     "publish_hints_for_batch",
+    "select_batch_hints",
 ]
 
 #: Outbox suffixes that produce a hint with their own kind. Workflow state
@@ -199,14 +199,3 @@ async def publish_hints_for_batch(connection: EngineConnection, rows: Sequence[A
         await _notify_hint(connection, hint)
 
 
-async def publish_hint_for_row(connection: EngineConnection, row: Any) -> None:
-    """Notify ``realtime_hints`` for one claimed outbox row (same transaction).
-
-    Kept for single-row callers; batch dispatch prefers
-    :func:`publish_hints_for_batch` so one document notifies once. Never
-    raises — see :func:`_notify_hint`.
-    """
-    hint = _row_hint(row)
-    if hint is None:
-        return
-    await _notify_hint(connection, hint)

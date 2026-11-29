@@ -83,11 +83,7 @@ from erp_core.metadata.patches import (
     apply_view_patch,
 )
 from erp_core.naming import NamingRule, is_fixed_series, validate_naming_rule
-from erp_core.realtime import (
-    LISTENER_BACKOFF_INITIAL,
-    LISTENER_BACKOFF_MAX,
-    supervise_channel_listener,
-)
+from erp_core.realtime import supervise_channel_listener
 
 __all__ = [
     "CompiledEntity",
@@ -138,12 +134,6 @@ _OVERRIDABLE_FIELD_PROPERTIES: Final = OVERRIDABLE_FIELD_PROPERTIES
 
 #: Coalescing cap for pending invalidation scopes (proof: burst test).
 _PENDING_SCOPE_CAP: Final = 1024
-
-#: Reconnect backoff for the ``meta_changed`` supervisor (seconds, shared
-#: with every ``LISTEN`` supervisor in :mod:`erp_core.realtime`).
-_LISTENER_BACKOFF_INITIAL: Final = LISTENER_BACKOFF_INITIAL
-_LISTENER_BACKOFF_MAX: Final = LISTENER_BACKOFF_MAX
-
 
 class MetadataCompileError(errors.ValidationError):
     """A layer failure with the entity and layer that broke compilation.

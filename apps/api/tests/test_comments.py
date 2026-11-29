@@ -396,6 +396,22 @@ async def test_comment_edit_delete_rules(comment_seed: dict[str, Any]) -> None:
     assert (await _request(app, "PATCH", path, json={"body": "x"})).status_code == 404
 
 
+async def test_double_delete_is_404_not_500(comment_seed: dict[str, Any]) -> None:
+    """Deleting an already-deleted comment reads as 404, never a 500.
+
+    The delete holds the comment row lock from ``_load_comment``, so two
+    simultaneous deletes serialize and the loser sees the same 404 as a
+    plain second delete (previously an ``assert`` turned it into a 500).
+    """
+    app = _member_app(comment_seed)
+    doc = await _make_doc(app, ALPHA, "Twice doc")
+    created = await _post_comment(app, ALPHA, doc["id"], "gone")
+    path = f"/api/v1/resource/{ALPHA}/{doc['id']}/comments/{created.json()['id']}"
+    assert (await _request(app, "DELETE", path)).status_code == 204
+    second = await _request(app, "DELETE", path)
+    assert second.status_code == 404, second.text
+
+
 async def test_cross_tenant_comments_are_404(comment_seed: dict[str, Any]) -> None:
     """Another tenant's documents (and comments) read as 404, never 403."""
     app = _member_app(comment_seed)

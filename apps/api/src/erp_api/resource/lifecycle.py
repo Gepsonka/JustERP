@@ -257,12 +257,15 @@ async def _transition_docstatus(
         raise conflict
     if ctx.document_id is None:
         ctx.document_id = document_id
+    # The outbox carries the standard event type (``submitted``/``cancelled``
+    # per ARCHITECTURE.md §13.2), not the route action name: routes, rights
+    # and hooks use ``action`` (``submit``), the event log uses ``event``.
     await _flush_hook_side_effects(
         engine,
         ctx,
         entity_key=entity_key,
         document_id=document_id,
-        action=action,
+        action=event,
         changed={"docstatus": docstatus},
         docstatus=docstatus,
         version=int(updated["version"]),
