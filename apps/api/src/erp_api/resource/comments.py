@@ -528,7 +528,7 @@ async def create_comment(
         " (tenant_id, name, owner_id, created_by, modified_by,"
         "  reference_entity, reference_id, body, mentions, custom)"
         " VALUES ($1, $2, $3, $3, $3, $4, $5, $6, $7::jsonb, '{}')"
-        f" RETURNING {_COMMENT_COLUMNS}",
+        f" RETURNING {_COMMENT_COLUMNS}, version",
         engine.tenant_id,
         name,
         engine.user_id,
@@ -549,6 +549,7 @@ async def create_comment(
             "reference_id": str(document_id),
             "author": str(engine.user_id),
             "mentions": mentions,
+            "version": int(row["version"]),
         },
         entity_key="core.Comment",
         document_id=comment_id,
@@ -620,7 +621,7 @@ async def patch_comment(
         "UPDATE core.comment SET body = $1, mentions = $2::jsonb, edited_at = now(),"
         " modified_at = now(), modified_by = $3, version = version + 1"
         " WHERE id = $4 AND deleted_at IS NULL"
-        f" RETURNING {_COMMENT_COLUMNS}",
+        f" RETURNING {_COMMENT_COLUMNS}, version",
         body,
         json.dumps(mentions),
         engine.user_id,
@@ -636,6 +637,7 @@ async def patch_comment(
             "reference_entity": entity_key,
             "reference_id": str(document_id),
             "author": str(engine.user_id),
+            "version": int(row["version"]),
         },
         entity_key="core.Comment",
         document_id=comment_id,
@@ -654,13 +656,14 @@ async def delete_comment(
     )
     if stored["created_by"] != engine.user_id and _ADMIN_ROLE not in engine.roles:
         raise errors.PermissionDenied(f"Requires 'delete' on {entity_key}")
-    await engine.tx.connection.execute(
+    stamped = await engine.tx.connection.fetchrow(
         "UPDATE core.comment SET deleted_at = now(), modified_at = now(),"
         " modified_by = $1, version = version + 1"
-        " WHERE id = $2 AND deleted_at IS NULL",
+        " WHERE id = $2 AND deleted_at IS NULL RETURNING version",
         engine.user_id,
         comment_id,
     )
+    assert stamped is not None
     await emit_event(
         engine.tx.connection,
         tenant_id=engine.tenant_id,
@@ -670,6 +673,7 @@ async def delete_comment(
             "reference_entity": entity_key,
             "reference_id": str(document_id),
             "author": str(engine.user_id),
+            "version": int(stamped["version"]),
         },
         entity_key="core.Comment",
         document_id=comment_id,

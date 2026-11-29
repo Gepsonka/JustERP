@@ -1,17 +1,22 @@
 """Tests for the realtime SSE stream (``ARCHITECTURE.md`` §17.3).
 
-DB tests (``pytest.mark.db``) run against the shared local database with
-per-test tenants: permission refusal, unknown entities, a hint reaching a
-subscriber after a real commit, and disconnect cleanup. Pure hub tests
-(tenant/entity fan-out, malformed payloads) need no database and run
-everywhere.
+DB tests (``pytest.mark.db``) run against the test database with per-test
+tenants: permission refusal, unknown entities, a hint reaching a
+subscriber after a real commit through the real dispatch path, tenant
+isolation, disconnect cleanup, token-expiry close, and the
+concurrent-stream caps. Streams run over a live uvicorn server (see
+:mod:`live_server`): ``httpx.ASGITransport`` buffers the whole body, so it
+can never read an SSE stream. Pure hub tests (tenant/entity fan-out,
+malformed payloads) need no database and run everywhere.
 """
 
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import os
+import time
 import uuid
 from collections.abc import AsyncIterator
 from typing import Any
@@ -21,16 +26,21 @@ import asyncpg
 import httpx
 import pytest
 import pytest_asyncio
-from erp_api.main import create_app
 from erp_api.realtime import hub
+from erp_api.settings import ApiSettings
 from erp_core.db import close_pool
-from erp_core.deps import RequestContext, get_request_context
+from erp_core.deps import RequestContext
 from erp_core.metadata.compiler import invalidate_all_cached
-from fastapi import FastAPI
+from erp_worker.dispatcher import dispatch_batch
+from live_server import live_server, next_data_payload, next_line
 from scratch import disable_modules, drop_widget, enable_modules, ensure_widget
 
 ADMIN_DSN = os.environ.get(
     "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+)
+WORKER_DSN = os.environ.get(
+    "WORKER_DATABASE_URL",
+    "postgresql://erp_worker:postgres@127.0.0.1:54322/postgres",
 )
 
 WIDGET = "t99.Widget"
@@ -92,6 +102,32 @@ async def test_hub_unsubscribe_cleans_up() -> None:
         assert len(hub._subscribers) == 1
         await unsubscribe()
         assert len(hub._subscribers) == 0
+    finally:
+        await hub.reset_for_tests()
+
+
+async def test_hub_stream_caps_are_per_user_and_per_tenant() -> None:
+    await hub.reset_for_tests()
+    try:
+        assert await hub.try_acquire_slot(
+            principal_key="t:u1", tenant_key="t", per_user=1, per_tenant=10
+        )
+        assert not await hub.try_acquire_slot(
+            principal_key="t:u1", tenant_key="t", per_user=1, per_tenant=10
+        )
+        assert await hub.try_acquire_slot(
+            principal_key="t:u2", tenant_key="t", per_user=1, per_tenant=10
+        )
+        assert await hub.try_acquire_slot(
+            principal_key="t2:u3", tenant_key="t2", per_user=1, per_tenant=1
+        )
+        assert not await hub.try_acquire_slot(
+            principal_key="t2:u4", tenant_key="t2", per_user=10, per_tenant=1
+        )
+        await hub.release_slot(principal_key="t:u1", tenant_key="t")
+        assert await hub.try_acquire_slot(
+            principal_key="t:u1", tenant_key="t", per_user=1, per_tenant=10
+        )
     finally:
         await hub.reset_for_tests()
 
@@ -168,6 +204,34 @@ async def _add_user(
     return {"tenant_id": tenant_id, "user_id": user_id}
 
 
+async def _add_user_to_role(
+    admin: asyncpg.Connection, tenant_id: UUID, tag: str, role: str
+) -> dict[str, UUID]:
+    """Add a user to an existing role (``core.role`` is unique per tenant+name)."""
+    user_id = uuid.uuid4()
+    await admin.execute(
+        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
+        user_id,
+        f"resrt-{tag}-{user_id.hex}@test.example",
+    )
+    await admin.execute(
+        'INSERT INTO core."user" (id, active_tenant_id) VALUES ($1, $2)',
+        user_id,
+        tenant_id,
+    )
+    role_id = await admin.fetchval(
+        "SELECT id FROM core.role WHERE tenant_id = $1 AND name = $2", tenant_id, role
+    )
+    assert role_id is not None
+    await admin.execute(
+        "INSERT INTO core.user_role (tenant_id, user_id, role_id) VALUES ($1, $2, $3)",
+        tenant_id,
+        user_id,
+        role_id,
+    )
+    return {"tenant_id": tenant_id, "user_id": user_id}
+
+
 @pytest_asyncio.fixture
 async def members() -> AsyncIterator[dict[str, Any]]:
     admin = await asyncpg.connect(ADMIN_DSN)
@@ -175,22 +239,24 @@ async def members() -> AsyncIterator[dict[str, Any]]:
     tenant = await _make_member(admin, "shop", ["Tenant Admin"])
     tenant_id: UUID = tenant["tenant_id"]
     # A grant-less role in the same tenant: membership passes, the read
-    # gate refuses (mirrors test_permissions.py).
+    # gate refuses (mirrors test_permissions.py). A second Tenant Admin
+    # exercises the per-tenant stream cap.
     visitor = await _add_user(admin, tenant_id, "visitor", "Visitor")
+    second = await _add_user_to_role(admin, tenant_id, "second", "Tenant Admin")
     await enable_modules(admin, tenant_id)
     await hub.reset_for_tests()
     try:
-        yield {"tenant_id": tenant_id, "admin": tenant, "visitor": visitor}
+        yield {"tenant_id": tenant_id, "admin": tenant, "visitor": visitor, "second": second}
     finally:
         try:
             for target in ("t99.widget", "core.naming_counter", "events.outbox"):
                 await admin.execute(f"DELETE FROM {target} WHERE tenant_id = $1", tenant_id)
             for table in ("core.user_role", "core.role", "audit.change_log"):
                 await admin.execute(f"DELETE FROM {table} WHERE tenant_id = $1", tenant_id)
-            for uid in (tenant["user_id"], visitor["user_id"]):
+            for uid in (tenant["user_id"], visitor["user_id"], second["user_id"]):
                 await admin.execute('DELETE FROM core."user" WHERE id = $1', uid)
             await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant_id)
-            for uid in (tenant["user_id"], visitor["user_id"]):
+            for uid in (tenant["user_id"], visitor["user_id"], second["user_id"]):
                 await admin.execute("DELETE FROM auth.users WHERE id = $1", uid)
             await disable_modules(admin, tenant_id)
         finally:
@@ -198,6 +264,15 @@ async def members() -> AsyncIterator[dict[str, Any]]:
             await drop_widget(admin)
             invalidate_all_cached()
             await admin.close()
+
+
+@pytest_asyncio.fixture
+async def worker() -> AsyncIterator[asyncpg.Connection]:
+    connection = await asyncpg.connect(WORKER_DSN)
+    try:
+        yield connection
+    finally:
+        await connection.close()
 
 
 @pytest_asyncio.fixture(autouse=True)
@@ -217,43 +292,22 @@ def _ctx_for(tenant_id: UUID, user_id: UUID, roles: tuple[str, ...]) -> RequestC
     )
 
 
-def _app_for(tenant_id: UUID, user_id: UUID, roles: tuple[str, ...]) -> FastAPI:
-    app = create_app()
+def _expiring_bearer(expires_in_seconds: int) -> str:
+    """An unverified JWT-shaped token carrying only ``exp`` (auth is stubbed)."""
 
-    def _override() -> RequestContext:
-        return _ctx_for(tenant_id, user_id, roles)
+    def _b64(raw: bytes) -> str:
+        return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
 
-    app.dependency_overrides[get_request_context] = _override
-    return app
-
-
-async def _get(app: FastAPI, path: str) -> httpx.Response:
-    transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-        return await client.get(path)
-
-
-async def _read_data_events(
-    response: httpx.Response, *, count: int, timeout: float = 5.0
-) -> list[dict[str, Any]]:
-    """Collect ``count`` SSE ``data:`` payloads from an open stream."""
-    found: list[dict[str, Any]] = []
-
-    async def _collect() -> list[dict[str, Any]]:
-        async for line in response.aiter_lines():
-            if line.startswith("data:"):
-                found.append(json.loads(line[len("data:") :].strip()))
-                if len(found) >= count:
-                    return found
-        return found
-
-    return await asyncio.wait_for(_collect(), timeout=timeout)
+    header = _b64(b'{"alg":"none"}')
+    payload = _b64(json.dumps({"exp": int(time.time()) + expires_in_seconds}).encode())
+    return f"{header}.{payload}.sig"
 
 
 @pytest.mark.db
 async def test_stream_refuses_without_read_permission(members: dict[str, Any]) -> None:
-    app = _app_for(members["tenant_id"], members["visitor"]["user_id"], ("Visitor",))
-    response = await _get(app, f"/api/v1/realtime/stream?entity={WIDGET}")
+    ctx = _ctx_for(members["tenant_id"], members["visitor"]["user_id"], ("Visitor",))
+    async with live_server(ctx) as base_url, httpx.AsyncClient(base_url=base_url) as client:
+        response = await client.get(f"/api/v1/realtime/stream?entity={WIDGET}")
     assert response.status_code == 403
     body = response.json()
     assert body["type"] == "forbidden"
@@ -262,63 +316,61 @@ async def test_stream_refuses_without_read_permission(members: dict[str, Any]) -
 
 @pytest.mark.db
 async def test_stream_unknown_entity_is_404(members: dict[str, Any]) -> None:
-    app = _app_for(members["tenant_id"], members["admin"]["user_id"], ("Tenant Admin",))
-    response = await _get(app, "/api/v1/realtime/stream?entity=nope.Bad")
+    ctx = _ctx_for(members["tenant_id"], members["admin"]["user_id"], ("Tenant Admin",))
+    async with live_server(ctx) as base_url, httpx.AsyncClient(base_url=base_url) as client:
+        response = await client.get("/api/v1/realtime/stream?entity=nope.Bad")
     assert response.status_code == 404
 
 
 @pytest.mark.db
-async def test_stream_hint_reaches_subscriber_after_commit(members: dict[str, Any]) -> None:
+async def test_stream_hint_reaches_subscriber_after_commit(
+    members: dict[str, Any], worker: asyncpg.Connection
+) -> None:
     tenant_id: UUID = members["tenant_id"]
     admin = members["admin"]
-    app = _app_for(tenant_id, admin["user_id"], ("Tenant Admin",))
-    transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+    ctx = _ctx_for(tenant_id, admin["user_id"], ("Tenant Admin",))
+    async with live_server(ctx) as base_url, httpx.AsyncClient(base_url=base_url) as client:
         created = await client.post(
             f"/api/v1/resource/{WIDGET}", json={"widget_name": "Live Widget"}
         )
         assert created.status_code == 201, created.text
         document = created.json()
-
+    stream_url = f"/api/v1/realtime/stream?entity={WIDGET}"
     async with (
-        httpx.AsyncClient(transport=transport, base_url="http://test") as stream_client,
-        stream_client.stream("GET", f"/api/v1/realtime/stream?entity={WIDGET}") as stream,
+        live_server(ctx) as base_url,
+        httpx.AsyncClient(base_url=base_url) as client,
+        client.stream("GET", stream_url) as stream,
     ):
         assert stream.status_code == 200
-        assert stream.headers["content-type"] == "text/event-stream"
-        # The dispatcher would notify after moving this committed row;
-        # publish the same hint the worker would send.
-        hub.publish_local(
-            {
-                "tenant_id": str(tenant_id),
-                "entity": WIDGET,
-                "id": document["id"],
-                "version": document["version"],
-                "event": "created",
-            }
-        )
-        events = await _read_data_events(stream, count=1)
-    assert events == [
-        {
-            "entity": WIDGET,
-            "id": document["id"],
-            "version": document["version"],
-            "event": "created",
-        }
-    ]
+        assert stream.headers["content-type"].startswith("text/event-stream")
+        lines = stream.aiter_lines()
+        assert await next_line(lines) == ": connected"
+        # The real path: move the committed outbox row; its
+        # pg_notify travels over the replica's LISTEN connection.
+        dispatched = await dispatch_batch(worker, batch_size=10, tenant_ids=[tenant_id])
+        assert len(dispatched) == 1
+        hint = await next_data_payload(lines)
+    assert hint == {
+        "entity": WIDGET,
+        "id": document["id"],
+        "version": document["version"],
+        "event": "created",
+    }
 
 
 @pytest.mark.db
 async def test_stream_never_sends_other_tenant_hints(members: dict[str, Any]) -> None:
     tenant_id: UUID = members["tenant_id"]
     admin = members["admin"]
-    app = _app_for(tenant_id, admin["user_id"], ("Tenant Admin",))
-    transport = httpx.ASGITransport(app=app)
+    ctx = _ctx_for(tenant_id, admin["user_id"], ("Tenant Admin",))
     async with (
-        httpx.AsyncClient(transport=transport, base_url="http://test") as stream_client,
-        stream_client.stream("GET", f"/api/v1/realtime/stream?entity={WIDGET}") as stream,
+        live_server(ctx) as base_url,
+        httpx.AsyncClient(base_url=base_url) as client,
+        client.stream("GET", f"/api/v1/realtime/stream?entity={WIDGET}") as stream,
     ):
         assert stream.status_code == 200
+        lines = stream.aiter_lines()
+        assert await next_line(lines) == ": connected"
         hub.publish_local(
             {
                 "tenant_id": str(uuid.uuid4()),
@@ -329,21 +381,97 @@ async def test_stream_never_sends_other_tenant_hints(members: dict[str, Any]) ->
             }
         )
         with pytest.raises(TimeoutError):
-            await _read_data_events(stream, count=1, timeout=0.3)
+            await next_data_payload(lines, timeout=1.0)
 
 
 @pytest.mark.db
 async def test_stream_disconnect_cleans_up(members: dict[str, Any]) -> None:
     tenant_id: UUID = members["tenant_id"]
     admin = members["admin"]
-    app = _app_for(tenant_id, admin["user_id"], ("Tenant Admin",))
-    transport = httpx.ASGITransport(app=app)
+    ctx = _ctx_for(tenant_id, admin["user_id"], ("Tenant Admin",))
     async with (
-        httpx.AsyncClient(transport=transport, base_url="http://test") as stream_client,
-        stream_client.stream("GET", f"/api/v1/realtime/stream?entity={WIDGET}") as stream,
+        live_server(ctx) as base_url,
+        httpx.AsyncClient(base_url=base_url) as client,
+        client.stream("GET", f"/api/v1/realtime/stream?entity={WIDGET}") as stream,
     ):
         assert stream.status_code == 200
-        await asyncio.sleep(0.05)
+        lines = stream.aiter_lines()
+        assert await next_line(lines) == ": connected"
+        await asyncio.sleep(0.2)
         assert len(hub._subscribers) == 1
-    await asyncio.sleep(0.05)
-    assert len(hub._subscribers) == 0
+    for _ in range(100):
+        if not hub._subscribers:
+            break
+        await asyncio.sleep(0.05)
+    assert not hub._subscribers
+
+
+@pytest.mark.db
+async def test_stream_closes_when_token_expires(members: dict[str, Any]) -> None:
+    tenant_id: UUID = members["tenant_id"]
+    admin = members["admin"]
+    ctx = _ctx_for(tenant_id, admin["user_id"], ("Tenant Admin",))
+    stream_url = f"/api/v1/realtime/stream?entity={WIDGET}"
+    stream_headers = {"Authorization": f"Bearer {_expiring_bearer(2)}"}
+    async with (
+        live_server(ctx) as base_url,
+        httpx.AsyncClient(base_url=base_url) as client,
+        client.stream("GET", stream_url, headers=stream_headers) as stream,
+    ):
+        assert stream.status_code == 200
+        lines = stream.aiter_lines()
+        assert await asyncio.wait_for(lines.__anext__(), timeout=10.0) == ": connected"
+        # The blank line terminating the SSE comment, then EOF: the
+        # server ends the stream at exp, so reading past the end
+        # raises instead of hanging.
+        assert await asyncio.wait_for(lines.__anext__(), timeout=10.0) == ""
+        with pytest.raises(StopAsyncIteration):
+            await asyncio.wait_for(lines.__anext__(), timeout=10.0)
+
+
+@pytest.mark.db
+async def test_stream_caps_connections_per_user(members: dict[str, Any]) -> None:
+    tenant_id: UUID = members["tenant_id"]
+    admin = members["admin"]
+    ctx = _ctx_for(tenant_id, admin["user_id"], ("Tenant Admin",))
+    settings = ApiSettings(rate_limit_streams_per_user=1, rate_limit_streams_per_tenant=100)
+    stream_url = f"/api/v1/realtime/stream?entity={WIDGET}"
+    async with (
+        live_server(ctx, settings) as base_url,
+        httpx.AsyncClient(base_url=base_url) as client,
+        client.stream("GET", stream_url) as first,
+    ):
+        assert first.status_code == 200
+        refused = await client.get(stream_url)
+        assert refused.status_code == 429
+        assert refused.json()["type"] == "rate_limited"
+        assert "retry-after" in refused.headers
+    # The closed stream returned its slot: subscribing works again.
+    async with (
+        live_server(ctx, settings) as base_url,
+        httpx.AsyncClient(base_url=base_url) as client,
+        client.stream("GET", stream_url) as reopened,
+    ):
+        assert reopened.status_code == 200
+        assert await next_line(reopened.aiter_lines()) == ": connected"
+
+
+@pytest.mark.db
+async def test_stream_caps_connections_per_tenant(members: dict[str, Any]) -> None:
+    tenant_id: UUID = members["tenant_id"]
+    admin = members["admin"]
+    ctx_a = _ctx_for(tenant_id, admin["user_id"], ("Tenant Admin",))
+    ctx_b = _ctx_for(tenant_id, members["second"]["user_id"], ("Tenant Admin",))
+    settings = ApiSettings(rate_limit_streams_per_user=10, rate_limit_streams_per_tenant=1)
+    stream_url = f"/api/v1/realtime/stream?entity={WIDGET}"
+    async with (
+        live_server(ctx_a, settings) as base_a,
+        live_server(ctx_b, settings) as base_b,
+        httpx.AsyncClient(base_url=base_a) as client_a,
+        httpx.AsyncClient(base_url=base_b) as client_b,
+        client_a.stream("GET", stream_url) as first,
+    ):
+        assert first.status_code == 200
+        refused = await client_b.get(stream_url)
+        assert refused.status_code == 429
+        assert refused.json()["type"] == "rate_limited"

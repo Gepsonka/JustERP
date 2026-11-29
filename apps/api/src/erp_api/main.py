@@ -73,11 +73,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await db.get_pool()
     await _ensure_storage_bucket()
     listener = await start_meta_invalidation_listener()
-    # Best-effort shared LISTEN for realtime hints (§17.3): without a
-    # database the API still boots and streams stay empty until local
-    # publishes (tests, offline work).
-    with suppress(Exception):
-        await realtime_hub.start()
+    # Shared LISTEN for realtime hints (§17.3): starting it only spawns
+    # the supervisor task — connecting (and its retries) happens inside,
+    # so this never blocks boot.
+    await realtime_hub.start()
     try:
         yield
     finally:

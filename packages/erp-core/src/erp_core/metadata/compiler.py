@@ -56,7 +56,6 @@ listener is down (see the ``meta-changed-listener`` task logs).
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import hashlib
 import json
 import logging
@@ -84,6 +83,11 @@ from erp_core.metadata.patches import (
     apply_view_patch,
 )
 from erp_core.naming import NamingRule, is_fixed_series, validate_naming_rule
+from erp_core.realtime import (
+    LISTENER_BACKOFF_INITIAL,
+    LISTENER_BACKOFF_MAX,
+    supervise_channel_listener,
+)
 
 __all__ = [
     "CompiledEntity",
@@ -135,9 +139,10 @@ _OVERRIDABLE_FIELD_PROPERTIES: Final = OVERRIDABLE_FIELD_PROPERTIES
 #: Coalescing cap for pending invalidation scopes (proof: burst test).
 _PENDING_SCOPE_CAP: Final = 1024
 
-#: Reconnect backoff for the ``meta_changed`` supervisor (seconds).
-_LISTENER_BACKOFF_INITIAL: Final = 0.5
-_LISTENER_BACKOFF_MAX: Final = 30.0
+#: Reconnect backoff for the ``meta_changed`` supervisor (seconds, shared
+#: with every ``LISTEN`` supervisor in :mod:`erp_core.realtime`).
+_LISTENER_BACKOFF_INITIAL: Final = LISTENER_BACKOFF_INITIAL
+_LISTENER_BACKOFF_MAX: Final = LISTENER_BACKOFF_MAX
 
 
 class MetadataCompileError(errors.ValidationError):
@@ -1835,72 +1840,29 @@ async def _supervise_meta_listener(url: str, seed: asyncpg.Connection | None = N
 
     The cache is cleared after every (re)connect because notifications may
     have been missed during the outage. Cancellation closes the connection
-    and returns silently — the lifespan owns the task.
+    and returns silently — the lifespan owns the task. The reconnect loop
+    itself lives in :mod:`erp_core.realtime` and is shared with the
+    realtime-hints listener.
     """
-    global _listener_connects
-    connection = seed
-    backoff = _LISTENER_BACKOFF_INITIAL
-    try:
-        while True:
-            if connection is None:
-                try:
-                    connection = await asyncpg.connect(
-                        url,
-                        timeout=5,
-                        server_settings={"application_name": "justerp-meta-listener"},
-                    )
-                except Exception:
-                    logger.warning(
-                        "meta_changed listener: connect failed; retrying in %.1fs",
-                        backoff,
-                        exc_info=True,
-                    )
-                    await asyncio.sleep(backoff)
-                    backoff = min(backoff * 2, _LISTENER_BACKOFF_MAX)
-                    continue
-            loop = asyncio.get_running_loop()
-            terminated = loop.create_future()
 
-            def _on_terminate(
-                _conn: object,
-                _loop: asyncio.AbstractEventLoop = loop,
-                _terminated: asyncio.Future[bool] = terminated,
-            ) -> None:
-                if not _terminated.done():
-                    _loop.call_soon_threadsafe(_terminated.set_result, True)
+    def _on_connected() -> None:
+        global _listener_connects
+        _listener_connects += 1
+        invalidate_all_cached()
+        logger.info(
+            "listening for %s to evict compiled metadata (connection #%d)",
+            _NOTIFY_CHANNEL,
+            _listener_connects,
+        )
 
-            try:
-                connection.add_termination_listener(_on_terminate)
-                await connection.add_listener(_NOTIFY_CHANNEL, _handle_notification)
-            except Exception:
-                logger.warning(
-                    "meta_changed listener: subscribe failed; reconnecting",
-                    exc_info=True,
-                )
-                with contextlib.suppress(Exception):
-                    await connection.close()
-                connection = None
-                await asyncio.sleep(backoff)
-                backoff = min(backoff * 2, _LISTENER_BACKOFF_MAX)
-                continue
-            _listener_connects += 1
-            backoff = _LISTENER_BACKOFF_INITIAL
-            invalidate_all_cached()
-            logger.info(
-                "listening for %s to evict compiled metadata (connection #%d)",
-                _NOTIFY_CHANNEL,
-                _listener_connects,
-            )
-            await terminated
-            with contextlib.suppress(Exception):
-                await connection.close()
-            connection = None
-    except asyncio.CancelledError:
-        raise
-    finally:
-        if connection is not None:
-            with contextlib.suppress(Exception):
-                await connection.close()
+    await supervise_channel_listener(
+        url,
+        _NOTIFY_CHANNEL,
+        _handle_notification,
+        application_name="justerp-meta-listener",
+        on_connected=_on_connected,
+        seed=seed,
+    )
 
 
 async def start_meta_invalidation_listener(

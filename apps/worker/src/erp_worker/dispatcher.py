@@ -25,7 +25,7 @@ from erp_core.outbox import is_standard_event_type
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from erp_worker.realtime_hints import publish_hint_for_row
+from erp_worker.realtime_hints import publish_hints_for_batch
 
 __all__ = [
     "DEFAULT_QUEUE",
@@ -146,9 +146,6 @@ async def dispatch_batch(
             )
             if pgmq_msg_id is None:
                 raise RuntimeError(f"pgmq.send returned no message id for event {row['id']}")
-            # Live invalidation hint in the same transaction (§17.3): a
-            # failed notify never blocks the outbox move (it logs inside).
-            await publish_hint_for_row(connection, row)
             dispatched.append(
                 DispatchedEvent(
                     queue=queue,
@@ -158,6 +155,10 @@ async def dispatch_batch(
                     event_type=row["event_type"],
                 )
             )
+        # Live invalidation hints in the same transaction (§17.3): one
+        # notify per document, each in its own savepoint, so a failed
+        # notify never blocks the outbox move (it logs inside).
+        await publish_hints_for_batch(connection, rows)
         await connection.execute(
             "UPDATE events.outbox SET dispatched_at = now() WHERE id = ANY($1::uuid[])",
             [row["id"] for row in rows],

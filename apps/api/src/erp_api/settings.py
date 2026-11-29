@@ -42,6 +42,17 @@ class ApiSettings(BaseSettings):
     rate_limit_ip_window_seconds: float = Field(
         default=60.0, validation_alias="RATE_LIMIT_IP_WINDOW_SECONDS"
     )
+    # Concurrent realtime SSE streams (``ARCHITECTURE.md`` §17.3): one tab
+    # opens one stream, but tabs, devices and automation add up, and every
+    # open stream holds a queue the shared listener fans out to. Past the
+    # per-user or per-tenant cap the subscribe fails with 429 problem+json
+    # (``Retry-After`` + ``RateLimit-*`` headers, like the rate limiter).
+    rate_limit_streams_per_user: int = Field(
+        default=10, validation_alias="RATE_LIMIT_STREAMS_PER_USER"
+    )
+    rate_limit_streams_per_tenant: int = Field(
+        default=100, validation_alias="RATE_LIMIT_STREAMS_PER_TENANT"
+    )
     # Global-decorator orphan check (issue #192): modules must register
     # hooks/controllers from ``Module.register`` (``ctx.hooks.register`` /
     # ``ctx.controllers``); the global ``@hook`` / ``@controller`` /

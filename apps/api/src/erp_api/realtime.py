@@ -16,39 +16,45 @@ all still apply.
 * Each API replica holds **one** ``LISTEN realtime_hints`` connection no
   matter how many clients subscribe; hints fan out in memory.
 * Connection attempts run through the existing rate-limit buckets
-  (:func:`require_rate_limit`, per principal and per tenant), so floods of
-  stream opens trip the same ``429`` as any other endpoint.
+  (:func:`require_rate_limit`, per principal and per tenant), and open
+  streams count against the concurrent-stream caps
+  (``RATE_LIMIT_STREAMS_PER_USER`` / ``RATE_LIMIT_STREAMS_PER_TENANT``):
+  past either cap the subscribe fails with ``429`` problem+json.
+* The stream closes when the caller's token expires (``exp``), so a
+  revoked user stops receiving hints; the client reconnects with a fresh
+  token. After any reconnect that follows a successful connection the
+  client re-invalidates the subscribed entities (hints may have been lost
+  while either listener reconnected).
 """
 
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import contextlib
 import json
 import logging
-from collections.abc import AsyncIterator
+import time
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Annotated, Any, Final
 from uuid import UUID
 
-import asyncpg
-from erp_core import errors
 from erp_core.db import EngineSettings, EngineTransaction, engine_transaction_for
 from erp_core.deps import CurrentContext
 from erp_core.metadata.compiler import get_compiled_entity
-from fastapi import Depends, Query, Request
+from erp_core.realtime import REALTIME_CHANNEL, supervise_channel_listener
+from fastapi import Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from fastapi.routing import APIRouter
 
-from erp_api.ratelimit import require_rate_limit
+from erp_api.ratelimit import rate_limit_headers, require_rate_limit
 from erp_api.registries import EngineRegistries, get_engine_registries
 from erp_api.resource.common import _check_entity_key
 from erp_api.resource.compiled import EngineHandle, _ensure_any_grant
 
 logger = logging.getLogger(__name__)
-
-#: Postgres channel the worker notifies per entity event.
-REALTIME_CHANNEL: Final[str] = "realtime_hints"
 
 #: Heartbeat comment interval so proxies keep the stream open.
 HEARTBEAT_INTERVAL_SECONDS: Final[float] = 15.0
@@ -83,16 +89,21 @@ class RealtimeHub:
     connection parses every ``realtime_hints`` notify and queues a client
     hint (``{entity, id, version, event}``, no tenant) to each matching
     subscriber. ``publish_local`` injects hints without a database (tests).
+    Open streams also hold a slot per principal and per tenant
+    (:meth:`try_acquire_slot` / :meth:`release_slot`); past either cap the
+    subscribe is refused with 429.
     """
 
     _subscribers: set[_Subscriber] = field(default_factory=set, init=False)
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock, init=False)
     _listener_task: asyncio.Task[None] | None = field(default=None, init=False)
     _stopping: bool = field(default=False, init=False)
+    _user_streams: dict[str, int] = field(default_factory=dict, init=False)
+    _tenant_streams: dict[str, int] = field(default_factory=dict, init=False)
 
     async def subscribe(
         self, *, tenant_id: str, entities: frozenset[str]
-    ) -> tuple[asyncio.Queue[dict[str, Any]], Any]:
+    ) -> tuple[asyncio.Queue[dict[str, Any]], Callable[[], Awaitable[None]]]:
         """Register one stream; returns its queue and an unsubscribe callable."""
         queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=SUBSCRIBER_QUEUE_SIZE)
         subscriber = _Subscriber(tenant_id=tenant_id, entities=entities, queue=queue)
@@ -106,6 +117,33 @@ class RealtimeHub:
 
         return queue, _unsubscribe
 
+    async def try_acquire_slot(
+        self, *, principal_key: str, tenant_key: str, per_user: int, per_tenant: int
+    ) -> bool:
+        """Take one concurrent-stream slot per principal and per tenant."""
+        async with self._lock:
+            if self._user_streams.get(principal_key, 0) >= per_user:
+                return False
+            if self._tenant_streams.get(tenant_key, 0) >= per_tenant:
+                return False
+            self._user_streams[principal_key] = self._user_streams.get(principal_key, 0) + 1
+            self._tenant_streams[tenant_key] = self._tenant_streams.get(tenant_key, 0) + 1
+            return True
+
+    async def release_slot(self, *, principal_key: str, tenant_key: str) -> None:
+        """Return a slot taken by :meth:`try_acquire_slot`."""
+        async with self._lock:
+            remaining_user = self._user_streams.get(principal_key, 0) - 1
+            if remaining_user <= 0:
+                self._user_streams.pop(principal_key, None)
+            else:
+                self._user_streams[principal_key] = remaining_user
+            remaining_tenant = self._tenant_streams.get(tenant_key, 0) - 1
+            if remaining_tenant <= 0:
+                self._tenant_streams.pop(tenant_key, None)
+            else:
+                self._tenant_streams[tenant_key] = remaining_tenant
+
     def publish_local(self, hint: dict[str, Any]) -> None:
         """Fan one hint out without a database (tests and offline use)."""
         tenant_id = hint.get("tenant_id")
@@ -113,7 +151,7 @@ class RealtimeHub:
         if not isinstance(tenant_id, str) or not isinstance(entity, str):
             return
         client_hint = {
-            "entity": hint.get("entity"),
+            "entity": entity,
             "id": hint.get("id"),
             "version": hint.get("version"),
             "event": hint.get("event"),
@@ -127,12 +165,14 @@ class RealtimeHub:
                 continue
 
     async def reset_for_tests(self) -> None:
-        """Drop every subscriber (tests); the listener task is left running."""
+        """Drop every subscriber and slot (tests)."""
         async with self._lock:
             self._subscribers.clear()
+            self._user_streams.clear()
+            self._tenant_streams.clear()
 
     async def start(self) -> None:
-        """Begin the shared listener (best-effort; lifespan calls this)."""
+        """Begin the shared listener; the lifespan calls this at startup."""
         await self._ensure_listener()
 
     async def stop(self) -> None:
@@ -153,57 +193,15 @@ class RealtimeHub:
         self._listener_task = asyncio.create_task(self._supervise(), name="realtime-hints-listener")
 
     async def _supervise(self) -> None:
-        backoff = 0.5
-        while not self._stopping:
-            try:
-                url = EngineSettings().database_url.get_secret_value()
-                connection = await asyncpg.connect(
-                    url,
-                    timeout=5,
-                    server_settings={"application_name": "justerp-realtime-listener"},
-                )
-            except Exception:
-                logger.warning(
-                    "realtime_hints listener: connect failed; retrying",
-                    exc_info=True,
-                )
-                await asyncio.sleep(backoff)
-                backoff = min(backoff * 2, 30.0)
-                continue
-            backoff = 0.5
-            try:
-                await connection.add_listener(REALTIME_CHANNEL, self._on_notify)
-                logger.info("listening for %s", REALTIME_CHANNEL)
-                loop = asyncio.get_running_loop()
-                terminated = loop.create_future()
-
-                def _on_terminate(
-                    _conn: object,
-                    _terminated: asyncio.Future[bool] = terminated,
-                    _loop: asyncio.AbstractEventLoop = loop,
-                ) -> None:
-                    if not _terminated.done():
-                        _loop.call_soon_threadsafe(_terminated.set_result, True)
-
-                connection.add_termination_listener(_on_terminate)
-                await terminated
-            except asyncio.CancelledError:
-                with contextlib.suppress(Exception):
-                    await connection.close()
-                raise
-            except Exception:
-                logger.warning(
-                    "realtime_hints listener: error; reconnecting",
-                    exc_info=True,
-                )
-                with contextlib.suppress(Exception):
-                    await connection.close()
-                await asyncio.sleep(backoff)
-                backoff = min(backoff * 2, 30.0)
-                continue
-            else:
-                with contextlib.suppress(Exception):
-                    await connection.close()
+        url = EngineSettings().database_url.get_secret_value()
+        await supervise_channel_listener(
+            url,
+            REALTIME_CHANNEL,
+            self._on_notify,
+            application_name="justerp-realtime-listener",
+            on_connected=lambda: logger.info("listening for %s", REALTIME_CHANNEL),
+            is_stopping=lambda: self._stopping,
+        )
 
     def _on_notify(
         self,
@@ -263,10 +261,7 @@ async def _check_subscribe_permissions(
     )
     for entity_key in entities:
         _check_entity_key(entity_key)
-        try:
-            await get_compiled_entity(tx, tenant_id=engine.tenant_id, entity_key=entity_key)
-        except errors.NotFound:
-            raise
+        await get_compiled_entity(tx, tenant_id=engine.tenant_id, entity_key=entity_key)
         bundle = await engine.permissions.for_entity(
             tx.connection, tenant_id=engine.tenant_id, entity_key=entity_key
         )
@@ -279,6 +274,47 @@ async def _check_subscribe_permissions(
         )
 
 
+def _stream_expires_at(request: Request) -> float | None:
+    """Unverified ``exp`` of the subscribe-time bearer token, if parseable.
+
+    The token was verified when the context was built; ``exp`` only
+    schedules the stream's end so a revoked user stops receiving hints and
+    the client reconnects (where the token is verified again). A missing
+    or unparseable ``exp`` leaves the stream open (heartbeats only).
+    """
+    authorization = request.headers.get("authorization")
+    if authorization is None:
+        return None
+    scheme, _, token = authorization.partition(" ")
+    if scheme.lower() != "bearer" or not token.strip():
+        return None
+    try:
+        _header, payload, _signature = token.split(".")
+        padded = payload + "=" * (-len(payload) % 4)
+        claims = json.loads(base64.urlsafe_b64decode(padded))
+    except (ValueError, binascii.Error):
+        return None
+    if not isinstance(claims, dict):
+        return None
+    exp = claims.get("exp")
+    if isinstance(exp, bool) or not isinstance(exp, (int, float)):
+        return None
+    return float(exp)
+
+
+def _stream_limit_exceeded(limit: int) -> HTTPException:
+    """429 for a tripped concurrent-stream cap (same shape as rate limits)."""
+    wait = 1
+    return HTTPException(
+        status_code=429,
+        detail="Too many realtime streams open, retry shortly",
+        headers={
+            "Retry-After": str(wait),
+            **rate_limit_headers(limit=limit, remaining=0, reset=wait),
+        },
+    )
+
+
 async def _subscribe_stream(
     request: Request,
     ctx: CurrentContext,
@@ -286,11 +322,6 @@ async def _subscribe_stream(
     entities: list[str],
 ) -> StreamingResponse:
     deduped = list(dict.fromkeys(entities))
-    if not deduped:
-        raise errors.ValidationError(
-            "At least one 'entity' query parameter is required",
-            field_errors=[{"field": "entity", "message": "at least one entity is required"}],
-        )
     # Short-lived permission check: reuse the resource gate so the stream
     # refuses exactly what a list would refuse (403 names only entity +
     # right). The transaction commits before streaming starts, so no pool
@@ -302,23 +333,59 @@ async def _subscribe_stream(
     ) as tx:
         await _check_subscribe_permissions(tx, registries, ctx, deduped)
 
+    settings = request.app.state.rate_limit_settings
+    principal_key = f"{ctx.tenant_id}:{ctx.principal_type}:{ctx.user_id}"
+    tenant_key = ctx.tenant_id
+    slots = await hub.try_acquire_slot(
+        principal_key=principal_key,
+        tenant_key=tenant_key,
+        per_user=settings.rate_limit_streams_per_user,
+        per_tenant=settings.rate_limit_streams_per_tenant,
+    )
+    if not slots:
+        # Report the cap that tripped, per-user first like require_rate_limit.
+        async with hub._lock:
+            user_count = hub._user_streams.get(principal_key, 0)
+        if user_count >= settings.rate_limit_streams_per_user:
+            raise _stream_limit_exceeded(settings.rate_limit_streams_per_user)
+        raise _stream_limit_exceeded(settings.rate_limit_streams_per_tenant)
+
     wanted = frozenset(deduped)
     queue, unsubscribe = await hub.subscribe(tenant_id=ctx.tenant_id, entities=wanted)
+    expires_at = _stream_expires_at(request)
 
     async def _events() -> AsyncIterator[str]:
         try:
             yield ": connected\n\n"
+            # Poll for disconnects every second: a bare
+            # ``wait_for(queue.get(), HEARTBEAT_INTERVAL_SECONDS)`` would
+            # otherwise hold a dead stream open for up to 15s after the
+            # client goes away, leaking its subscriber and slot.
+            last_beat = time.monotonic()
             while True:
                 if await request.is_disconnected():
                     break
+                timeout = 1.0
+                if expires_at is not None:
+                    remaining = expires_at - time.time()
+                    if remaining <= 0:
+                        break
+                    timeout = min(timeout, remaining)
                 try:
-                    hint = await asyncio.wait_for(queue.get(), timeout=HEARTBEAT_INTERVAL_SECONDS)
+                    hint = await asyncio.wait_for(queue.get(), timeout=timeout)
                 except TimeoutError:
-                    yield ": heartbeat\n\n"
+                    if await request.is_disconnected():
+                        break
+                    if expires_at is not None and time.time() >= expires_at:
+                        break
+                    if time.monotonic() - last_beat >= HEARTBEAT_INTERVAL_SECONDS:
+                        last_beat = time.monotonic()
+                        yield ": heartbeat\n\n"
                     continue
                 yield f"data: {json.dumps(hint)}\n\n"
         finally:
             await unsubscribe()
+            await hub.release_slot(principal_key=principal_key, tenant_key=tenant_key)
 
     return StreamingResponse(
         _events(),
@@ -333,12 +400,12 @@ async def _subscribe_stream(
 
 @router.get(
     "/stream",
+    response_class=StreamingResponse,
     responses={
-        400: {"description": "Missing entity parameter"},
         401: {"description": "Missing or invalid bearer token"},
         403: {"description": "No read permission on a requested entity"},
         404: {"description": "Unknown entity"},
-        429: {"description": "Rate limit exceeded"},
+        429: {"description": "Rate limit or concurrent-stream cap exceeded"},
     },
 )
 async def stream_realtime(
@@ -361,6 +428,6 @@ async def stream_realtime(
     the subscribe fails with ``403`` problem+json and nothing streams.
     Hints are ``{entity, id, version, event}`` (no field values) scoped to
     the caller's tenant; heartbeat comments keep proxies from closing idle
-    streams.
+    streams, and the stream ends when the token expires.
     """
     return await _subscribe_stream(request, ctx, registries, list(entity))

@@ -2762,15 +2762,18 @@ async def test_settings_patch_never_leaks_across_tenants(
 
 async def test_realtime_stream_is_tenant_isolated(seed: dict[str, Any]) -> None:
     """A subscriber in tenant A never receives tenant B hints (and vice versa)."""
+    from live_server import live_server, next_data_payload, next_line
+
     await hub.reset_for_tests()
     try:
-        app_a = _app_for(seed["tenant_a"])
-        transport = httpx.ASGITransport(app=app_a)
         async with (
-            httpx.AsyncClient(transport=transport, base_url="http://test") as stream_client,
-            stream_client.stream("GET", f"/api/v1/realtime/stream?entity={WIDGET}") as stream,
+            live_server(_ctx_for(seed["tenant_a"])) as base_url,
+            httpx.AsyncClient(base_url=base_url) as client,
+            client.stream("GET", f"/api/v1/realtime/stream?entity={WIDGET}") as stream,
         ):
             assert stream.status_code == 200
+            lines = stream.aiter_lines()
+            assert await next_line(lines) == ": connected"
             tenant_b = seed["tenant_b"]["tenant_id"]
             hub.publish_local(
                 {
@@ -2781,20 +2784,10 @@ async def test_realtime_stream_is_tenant_isolated(seed: dict[str, Any]) -> None:
                     "event": "created",
                 }
             )
-            # No data within a short window: only the initial comment and
-            # heartbeats (15s) arrive, so the foreign hint stays invisible.
-            got: list[str] = []
-
-            async def _collect() -> None:
-                async for line in stream.aiter_lines():
-                    if line.startswith("data:"):
-                        got.append(line)
-                        return
-
-            with pytest.raises(TimeoutError):
-                await asyncio.wait_for(_collect(), timeout=0.3)
-            assert got == []
-
+            # Give a foreign hint every chance to arrive (a timed read
+            # would cancel httpx's pending next-line poll and break the
+            # stream, so sleep instead): anything queued must be ours.
+            await asyncio.sleep(1.0)
             own_id = uuid.uuid4()
             hub.publish_local(
                 {
@@ -2805,9 +2798,8 @@ async def test_realtime_stream_is_tenant_isolated(seed: dict[str, Any]) -> None:
                     "event": "created",
                 }
             )
-            await asyncio.wait_for(_collect(), timeout=5.0)
-            assert len(got) == 1
-            assert json.loads(got[0][len("data:") :].strip())["id"] == str(own_id)
+            hint = await next_data_payload(lines, timeout=5.0)
+            assert hint["id"] == str(own_id)
     finally:
         await hub.reset_for_tests()
 
