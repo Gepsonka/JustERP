@@ -59,31 +59,31 @@ A modern ERP where **every business object is described by metadata**, rendered 
 
 ## 2. Technology Stack
 
-| Layer          | Technology                                | Purpose                                                      |
-| -------------- | ----------------------------------------- | ------------------------------------------------------------ |
-| Database       | **Supabase PostgreSQL**                   | Business data, metadata, audit, outbox                       |
-| Auth           | **Supabase Auth**                         | Login, SSO, MFA, JWT issuance                                |
-| Files          | **RustFS (S3)**                           | Attachments, generated PDFs, imports                         |
-| Realtime       | **Supabase Realtime**                     | Live list and form updates                                   |
-| Queues         | **Supabase Queues (pgmq)**                | Background jobs, event delivery                              |
-| Scheduling     | **pg_cron**                               | Recurring jobs (reorder checks, recurring invoices)          |
-| Core engine    | **FastAPI** (Python 3.12+)                | Generic API, metadata compiler, hooks, permissions           |
-| ORM / SQL      | **SQLAlchemy 2.0 (async) + asyncpg**      | Dynamic queries built from metadata                          |
-| Validation     | **Pydantic v2**                           | Dynamic models generated from metadata (`create_model`)      |
-| Workers        | **Python worker process** (same codebase) | Async event handlers, PDFs, imports, heavy jobs              |
-| Modules        | **Python packages + FastAPI routers**     | In-process extensions                                        |
-| Remote modules | **Standalone FastAPI services**           | Isolated or third-party extensions                           |
-| AI access      | **MCP server** (Python, FastMCP, stdio)   | Structured tools for agents: metadata, module status, docs   |
-| Frontend       | **React + TypeScript + Vite**             | Single-page app                                              |
-| UI kit         | **shadcn/ui + Tailwind**                  | Component library                                            |
-| Icons          | **lucide-react**                          | The only icon set; modules name icons by their Lucide name   |
-| Charts         | **Recharts**                              | The only plotting library; series use the theme chart tokens |
-| Data fetching  | **TanStack Query**                        | Caching, mutations                                           |
-| Client state   | **Zustand**                               | Session/tenant, toasts, palette, presence (no server data)   |
-| Tables         | **TanStack Table**                        | List views, grids, child tables                              |
-| Routing        | **TanStack Router** (or React Router)     | Typed routes, module routes                                  |
-| Forms          | **React Hook Form + Zod**                 | Zod schemas generated at runtime from metadata               |
-| PDFs           | **WeasyPrint** (in worker)                | Print formats (invoices, delivery notes)                     |
+| Layer          | Technology                                         | Purpose                                                      |
+| -------------- | -------------------------------------------------- | ------------------------------------------------------------ |
+| Database       | **Supabase PostgreSQL**                            | Business data, metadata, audit, outbox                       |
+| Auth           | **Supabase Auth**                                  | Login, SSO, MFA, JWT issuance                                |
+| Files          | **RustFS (S3)**                                    | Attachments, generated PDFs, imports                         |
+| Realtime       | **API SSE stream** (`GET /api/v1/realtime/stream`) | Live list and form updates                                   |
+| Queues         | **Supabase Queues (pgmq)**                         | Background jobs, event delivery                              |
+| Scheduling     | **pg_cron**                                        | Recurring jobs (reorder checks, recurring invoices)          |
+| Core engine    | **FastAPI** (Python 3.12+)                         | Generic API, metadata compiler, hooks, permissions           |
+| ORM / SQL      | **SQLAlchemy 2.0 (async) + asyncpg**               | Dynamic queries built from metadata                          |
+| Validation     | **Pydantic v2**                                    | Dynamic models generated from metadata (`create_model`)      |
+| Workers        | **Python worker process** (same codebase)          | Async event handlers, PDFs, imports, heavy jobs              |
+| Modules        | **Python packages + FastAPI routers**              | In-process extensions                                        |
+| Remote modules | **Standalone FastAPI services**                    | Isolated or third-party extensions                           |
+| AI access      | **MCP server** (Python, FastMCP, stdio)            | Structured tools for agents: metadata, module status, docs   |
+| Frontend       | **React + TypeScript + Vite**                      | Single-page app                                              |
+| UI kit         | **shadcn/ui + Tailwind**                           | Component library                                            |
+| Icons          | **lucide-react**                                   | The only icon set; modules name icons by their Lucide name   |
+| Charts         | **Recharts**                                       | The only plotting library; series use the theme chart tokens |
+| Data fetching  | **TanStack Query**                                 | Caching, mutations                                           |
+| Client state   | **Zustand**                                        | Session/tenant, toasts, palette, presence (no server data)   |
+| Tables         | **TanStack Table**                                 | List views, grids, child tables                              |
+| Routing        | **TanStack Router** (or React Router)              | Typed routes, module routes                                  |
+| Forms          | **React Hook Form + Zod**                          | Zod schemas generated at runtime from metadata               |
+| PDFs           | **WeasyPrint** (in worker)                         | Print formats (invoices, delivery notes)                     |
 
 ---
 
@@ -95,13 +95,15 @@ A modern ERP where **every business object is described by metadata**, rendered 
 |  Metadata renderer (Form / List / Kanban / Report views)           |
 |  Widget registry  |  Slot registry  |  Module routes  |  Actions   |
 +-----------+-----------------------------------------+--------------+
-            | HTTPS (JWT)                             | WebSocket
-            v                                         v
-+-----------------------------------+     +--------------------------+
-|        FastAPI Core Engine        |     |   Supabase Realtime      |
-|                                   |     |   (read-only change feed,|
-|  Auth middleware (JWT verify)     |     |    tenant-scoped by RLS) |
-|  Metadata compiler + cache        |     +--------------------------+
+            | HTTPS (JWT, incl. realtime SSE stream)
+            v
++-----------------------------------+
+|        FastAPI Core Engine        |
+|                                   |
+|  Auth middleware (JWT verify)     |
+|  Metadata compiler + cache        |
+|  Realtime SSE stream (LISTEN fan- |
+|   out, tenant-scoped by token)     |
 |  Permission engine                |
 |  Generic resource API             |
 |  Controller chain (hooks)         |
@@ -257,7 +259,7 @@ grant select, insert, update, delete on sales.sales_order to erp_engine;
 
 - **Engine connections** get isolation from `app.tenant_id`. A connection that has not set it sees no rows.
 - **Only the engine reads or writes business tables.** The `anon` and `authenticated` roles get **no grants at all** (not even `select`) on module schemas, and module schemas are not exposed through PostgREST (`supabase/config.toml` `api.schemas` stays `["public"]`). A grant to `authenticated` would let clients read every column of their tenant's rows directly, skipping field permissions and record rules (Section 15.4).
-- **Realtime does not read business tables** either. Live updates use Realtime Broadcast on private, tenant-scoped channels, published by the worker from the outbox (Section 17.3).
+- **Realtime does not read business tables** either. Live updates use the API's server-sent events stream on private, tenant-scoped subscriptions, published by the worker from the outbox (Section 17.3).
 
 ### 6.5 Custom field storage and indexing
 
@@ -1564,9 +1566,9 @@ function FieldNode({ field, meta }: FieldNodeProps) {
 
 ### 17.3 Live updates
 
-- Live updates use **Supabase Realtime Broadcast**, not Postgres Changes. Postgres Changes would need `select` on business tables for `authenticated` and would send whole rows, skipping field permissions and record rules.
-- The worker's outbox dispatcher publishes a minimal message per change: `{ entity, id, version, event }`, with no field values.
-- Channels are **private** and tenant-scoped: `tenant:<tenant_id>:<entity>`. An RLS policy on `realtime.messages` only lets a user join channels whose `tenant_id` matches the `tenant_id` claim in their JWT.
+- Live updates use the API's **server-sent events stream** (`GET /api/v1/realtime/stream`), not Postgres Changes and not Supabase Realtime. Postgres Changes would need `select` on business tables for `authenticated` and would send whole rows, skipping field permissions and record rules.
+- The worker's outbox dispatcher publishes a minimal message per change over `LISTEN/NOTIFY` (`realtime_hints`): `{ tenant_id, entity, id, version, event }`, with no field values.
+- Subscriptions are **private** and tenant-scoped: the stream verifies the caller's bearer token (`Authorization` header, never a token in the URL), checks `read` on every requested entity (403 otherwise, like the resource API), and only sends hints whose `tenant_id` equals the caller's tenant, so a hint can never leak across tenants. Each API replica holds one `LISTEN realtime_hints` connection and fans hints out in memory; heartbeat comments keep proxies from closing idle streams.
 - Clients subscribe to the entities they have on screen and treat messages as **invalidation hints**: they refetch through the API, so all four permission layers apply. A hint for a record the user cannot see costs one refetch that returns nothing new.
 
 ### 17.4 Frontend module API
@@ -1810,7 +1812,7 @@ Standalone module repositories run the same levels with `erp test` (9.10), inclu
 
 ## 23. Security Considerations
 
-- **Single data path:** the `anon` and `authenticated` database roles get no grants on business tables (no reads either); module schemas are not exposed through PostgREST; Realtime uses Broadcast hints only.
+- **Single data path:** the `anon` and `authenticated` database roles get no grants on business tables (no reads either); module schemas are not exposed through PostgREST; live updates are hint-only SSE (no row data, refetch through the API).
 - **RLS forced** on all tenant tables, including for the table owner.
 - **No raw SQL from users:** filters and reports compile from whitelisted metadata.
 - **Expressions are parsed,** never `eval`'d (frontend and backend).
