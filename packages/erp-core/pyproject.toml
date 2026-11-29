@@ -42,17 +42,18 @@ dev = [
 ]
 
 [tool.pyright]
-venvPath = "/Users/macbook/Documents/GitHub/JustERP"
+venvPath = "../.."
 venv = ".venv"
 extraPaths = ["src"]
 
 [tool.basedpyright]
-venvPath = "/Users/macbook/Documents/GitHub/JustERP"
+venvPath = "../.."
 venv = ".venv"
 extraPaths = ["src"]
 
 [tool.mypy]
 python_version = "3.12"
+platform = "linux"
 strict = true
 warn_return_any = true
 warn_unused_ignores = true

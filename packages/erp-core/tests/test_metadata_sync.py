@@ -146,7 +146,8 @@ async def test_sync_is_idempotent() -> None:
         assert second.changed is False
         assert second.version == first.version
         count = await conn.fetchval("select count(*) from meta.entity where module = $1", "core")
-        assert count is not None and int(count) == 4
+        assert count is not None
+        assert int(count) == 4
     finally:
         await conn.close()
 

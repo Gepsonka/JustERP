@@ -1,6 +1,6 @@
 import type { Page, Route } from "@playwright/test";
-import { expect, test } from "./hermetic.js";
 import { customerFormView, customerListView, customerMeta } from "../src/test/fixtures.js";
+import { expect, test } from "./hermetic.js";
 
 const SUPABASE_USER = {
   id: "user-1",
@@ -43,7 +43,7 @@ function installBackend(page: Page): { posted: { body: string; mentions: string[
   let sequence = 1;
 
   void page.routeWebSocket("**/realtime/v1/websocket**", (ws) => {
-    ws.close();
+    void ws.close();
   });
   void page.route("**/auth/v1/token**", async (route) => json(route, 200, SESSION));
   void page.route("**/auth/v1/user**", async (route) => json(route, 200, { user: SUPABASE_USER }));

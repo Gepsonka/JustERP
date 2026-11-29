@@ -166,4 +166,4 @@ jobs:
         if: always()
         run: helm uninstall justerp --wait || true
 
-  # Publish moved to helm-publish.yml (tag trigger, no paths filter).
+# Publish moved to helm-publish.yml (tag trigger, no paths filter).

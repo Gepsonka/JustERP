@@ -152,7 +152,8 @@ def test_create_provisions_login(
                 tenant_id,
                 role["id"],
             )
-            assert user is not None and str(user["active_tenant_id"]) == str(tenant_id)
+            assert user is not None
+            assert str(user["active_tenant_id"]) == str(tenant_id)
             modules = {
                 record["module"]
                 for record in await conn.fetch(
@@ -267,8 +268,10 @@ def test_enable_disable_flow(
     shown = runner.invoke(app, ["tenant", "show", slug], env=cli_env)
     assert shown.exit_code == 0, shown.output
     body = shown.output or ""
-    assert "crm: enabled" in body and "masterdata: disabled" in body
-    assert "Tenant Admin" in body and email in body
+    assert "crm: enabled" in body
+    assert "masterdata: disabled" in body
+    assert "Tenant Admin" in body
+    assert email in body
 
     listed = runner.invoke(app, ["tenant", "list"], env=cli_env)
     assert listed.exit_code == 0, listed.output
@@ -309,7 +312,8 @@ def test_sample_data_loaded_once(
             await owner.close()
 
     customers, seeds = asyncio.run(counts())
-    assert customers == 8 and seeds == 1
+    assert customers == 8
+    assert seeds == 1
 
     async def reload() -> tuple[int, list[str]]:
         tenant_id = await _tenant_id(admin_dsn, slug)
@@ -347,7 +351,8 @@ def test_sample_data_uses_naming_series(
     engine_dsn: str,
 ) -> None:
     """Sample names come from the naming allocator: 8 rows take CUST-00001..08
-    and the next allocated name (as the API would allocate it) is CUST-00009."""
+    and the next allocated name (as the API would allocate it) is CUST-00009.
+    """
     slug, email = _slug(), f"{_slug()}@example.com"
     janitor.append(slug)
     _create(runner, cli_env, slug, email, "--modules", "crm", "--with-sample-data")

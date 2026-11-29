@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
+import { I18nProvider, type FieldDef } from "@justerp/engine";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi, afterEach } from "vitest";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { I18nProvider, type FieldDef } from "@justerp/engine";
 import { CountryField } from "./CountryField.js";
 
 const def: FieldDef = { name: "country", type: "data", label: "Country" };

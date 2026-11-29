@@ -1,7 +1,5 @@
+import { type WidgetProps, fieldLabel } from "@justerp/engine";
 import type { JSX } from "react";
-import type { WidgetProps } from "@justerp/engine";
-import { fieldLabel } from "@justerp/engine";
-import { FieldShell, errorClass, isLocked } from "./field.js";
 import {
   Select,
   SelectContent,
@@ -9,8 +7,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "../components/ui/select.js";
-import type { LinkOption } from "./LinkWidget.js";
-import { LinkCombobox } from "./LinkWidget.js";
+import { FieldShell, errorClass, isLocked } from "./field.js";
+import { type LinkOption, LinkCombobox } from "./LinkWidget.js";
 
 /** One selectable target entity of a `dynamic_link` field. */
 export interface DynamicLinkTarget {
@@ -45,8 +43,8 @@ export interface DynamicLinkWidgetExtra {
 function asValue(value: unknown): DynamicLinkValue | null {
   if (typeof value !== "object" || value === null) return null;
   const record = value as Record<string, unknown>;
-  if (typeof record["target"] !== "string" || typeof record["id"] !== "string") return null;
-  return { target: record["target"], id: record["id"] };
+  if (typeof record.target !== "string" || typeof record.id !== "string") return null;
+  return { target: record.target, id: record.id };
 }
 
 function targetList(def: WidgetProps["def"], extra: DynamicLinkWidgetExtra): DynamicLinkTarget[] {
@@ -119,9 +117,7 @@ export function DynamicLinkWidget(props: WidgetProps & DynamicLinkWidgetExtra): 
             readOnly={props.readOnly}
             disabled={props.disabled}
             error={error}
-            placeholder={
-              def.options?.placeholder !== undefined ? String(def.options.placeholder) : "Search…"
-            }
+            placeholder={def.options?.placeholder ?? "Search…"}
             value={current?.id ?? null}
             onChange={(id) =>
               onChange(

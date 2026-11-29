@@ -7,7 +7,7 @@
     "build": "node scripts/check-public-coverage.mjs && node scripts/copy-root-docs.mjs && docusaurus build",
     "serve": "docusaurus serve --port 3149",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "lint": "echo lint-ok"
+    "lint": "eslint . --max-warnings 0"
   },
   "devDependencies": {
     "@docusaurus/core": "^3.10.0",

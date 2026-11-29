@@ -1,30 +1,30 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
+import { useUiStore } from "@justerp/engine";
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
 import { axe } from "vitest-axe";
 import "vitest-axe/extend-expect";
-
-/** Fail on any axe violation; `violations` carries the rule-by-rule detail. */
-async function expectNoViolations(target: Element): Promise<void> {
-  const results = await axe(target);
-  expect(results.violations).toEqual([]);
-}
-import { describe, expect, it, vi } from "vitest";
-import { useUiStore } from "@justerp/engine";
-import { server } from "./test/msw/server.js";
-import { fakeBackend } from "./test/msw/handlers.js";
+import { CommandPalette } from "./app/CommandPalette.js";
+import { WidgetGallery } from "./gallery.js";
 import {
   customerFormView,
   customerListView,
   customerMeta,
   customerRecords,
 } from "./test/fixtures.js";
+import { fakeBackend } from "./test/msw/handlers.js";
+import { server } from "./test/msw/server.js";
 import { renderWithProviders } from "./test/render.js";
-import { CommandPalette } from "./app/CommandPalette.js";
-import { WidgetGallery } from "./gallery.js";
 import { FormView } from "./views/FormView.js";
 import { ListView } from "./views/ListView.js";
+
+/** Fail on any axe violation; `violations` carries the rule-by-rule detail. */
+async function expectNoViolations(target: Element): Promise<void> {
+  const results = await axe(target);
+  expect(results.violations).toEqual([]);
+}
 
 // Views subscribe to realtime hints; stub the channel surface so view tests
 // stay on the unit side (the hook itself is covered in engine/realtime.test).

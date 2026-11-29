@@ -1,4 +1,3 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ApiError,
   metaKeys,
@@ -9,6 +8,7 @@ import {
   type CustomFieldCreate,
   type CustomFieldPatch,
 } from "@justerp/engine";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getApi } from "../app/api.js";
 
 /** This tenant's custom fields for one entity, for the Customize dialog (#13). */
@@ -18,8 +18,7 @@ export function useCustomFields(entity: string) {
     queryKey: [...metaKeys.entity(entity), "custom-fields"],
     enabled: tenantId !== null && entity !== "",
     staleTime: 30_000,
-    queryFn: ({ signal }): Promise<CustomField[]> => {
-      void signal;
+    queryFn: (): Promise<CustomField[]> => {
       return getApi().listCustomFields(entity);
     },
   });

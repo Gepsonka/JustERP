@@ -4,9 +4,6 @@
  * through the list's permission checks on the server; a 403 surfaces here
  * as an inline error because the client carries no rights signal.
  */
-import { useEffect, useMemo, useState } from "react";
-import type { JSX } from "react";
-import { Download, Loader2 } from "lucide-react";
 import { ApiError } from "@justerp/engine";
 import {
   Button,
@@ -21,6 +18,8 @@ import {
   RadioGroup,
   RadioGroupItem,
 } from "@justerp/ui";
+import { Download, Loader2 } from "lucide-react";
+import { useEffect, useMemo, useState, type JSX } from "react";
 import { downloadExport, useStartExport, useTransferJob, saveDownloadedFile } from "./transfer.js";
 
 export interface ExportColumn {
@@ -70,6 +69,7 @@ export function ExportDialog({
   // A fresh selection per opening: the list columns may have changed.
   useEffect(() => {
     if (open) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- pre-existing state sync from loaded data; deriving it during render changes when the draft resets
       setSelected(null);
       setFormat("csv");
       setJobId(null);
@@ -119,6 +119,8 @@ export function ExportDialog({
   }
 
   const filterCount = filters === undefined ? 0 : Object.keys(filters).length;
+  // The explicit check lets TypeScript narrow `start.data` through the `done` alias below.
+  // eslint-disable-next-line @typescript-eslint/prefer-optional-chain
   const done = start.data !== undefined && start.data.status === "done";
   const liveJob = jobQuery.data;
 

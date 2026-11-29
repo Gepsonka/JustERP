@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import type { Page, Route } from "@playwright/test";
-import { expect, test } from "./hermetic.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
+import { expect, test } from "./hermetic.js";
 
 const ENTITY = "test.Order";
 const SUPABASE_USER = {
@@ -161,7 +161,7 @@ async function installBackend(page: Page, state: FakeState): Promise<void> {
   );
   await page.route("**/api/v1/meta/**", async (route) => {
     const url = new URL(route.request().url());
-    const match = url.pathname.match(/\/api\/v1\/meta\/(.+?)(?:\/views\/(.+))?$/);
+    const match = /\/api\/v1\/meta\/(.+?)(?:\/views\/(.+))?$/.exec(url.pathname);
     const entity = match?.[1] ?? "";
     const viewType = match?.[2] ?? null;
     if (entity !== ENTITY) return json(route, 404, { title: "not found" });
@@ -173,8 +173,8 @@ async function installBackend(page: Page, state: FakeState): Promise<void> {
 
   await page.route("**/api/v1/resource/**", async (route) => {
     const url = new URL(route.request().url());
-    const match = url.pathname.match(
-      /\/api\/v1\/resource\/(.+?)(?:\/([^/]+)(?:\/([^/]+)(?:\/([^/]+))?)?)?$/,
+    const match = /\/api\/v1\/resource\/(.+?)(?:\/([^/]+)(?:\/([^/]+)(?:\/([^/]+))?)?)?$/.exec(
+      url.pathname,
     );
     const entity = match?.[1] ?? "";
     const id = match?.[2] ?? null;
@@ -186,22 +186,22 @@ async function installBackend(page: Page, state: FakeState): Promise<void> {
       return json(route, 200, { items: state.records, next_cursor: null });
     }
     if (method === "GET" && id !== null && sub === null) {
-      const found = state.records.find((record) => record["id"] === id);
+      const found = state.records.find((record) => record.id === id);
       if (found === undefined) return json(route, 404, { title: "not found" });
       return json(route, 200, found);
     }
     if (method === "PATCH" && id !== null && sub === null) {
-      const index = state.records.findIndex((record) => record["id"] === id);
+      const index = state.records.findIndex((record) => record.id === id);
       if (index === -1) return json(route, 404, { title: "not found" });
       const body = route.request().postDataJSON() as Record<string, unknown>;
       const current = state.records[index] as Record<string, unknown>;
-      if (body["version"] !== current["version"]) {
+      if (body.version !== current.version) {
         return json(route, 409, {
           title: "modified concurrently",
-          details: { current_version: current["version"] },
+          details: { current_version: current.version },
         });
       }
-      const next = { ...current, ...body, version: (current["version"] as number) + 1 };
+      const next = { ...current, ...body, version: (current.version as number) + 1 };
       state.records[index] = next;
       return json(route, 200, next);
     }
@@ -209,37 +209,37 @@ async function installBackend(page: Page, state: FakeState): Promise<void> {
       const action = match?.[4] ?? "";
       const key = await route.request().headerValue("idempotency-key");
       const body = route.request().postDataJSON() as Record<string, unknown>;
-      const record = state.records.find((item) => item["id"] === id);
+      const record = state.records.find((item) => item.id === id);
       if (record === undefined) return json(route, 404, { title: "not found" });
       state.actions.push({ action, key });
       if (state.conflictOnce) {
         state.conflictOnce = false;
-        record["version"] = (record["version"] as number) + 1;
+        record.version = (record.version as number) + 1;
         return json(route, 409, {
           title: "modified concurrently",
-          details: { current_version: record["version"] },
+          details: { current_version: record.version },
         });
       }
-      if (body["version"] !== record["version"]) {
+      if (body.version !== record.version) {
         return json(route, 409, {
           title: "modified concurrently",
-          details: { current_version: record["version"] },
+          details: { current_version: record.version },
         });
       }
-      const status = record["docstatus"] as number;
+      const status = record.docstatus as number;
       if (action === "submit" && status === 0) {
-        Object.assign(record, { docstatus: 1, version: (record["version"] as number) + 1 });
+        Object.assign(record, { docstatus: 1, version: (record.version as number) + 1 });
         return json(route, 200, record);
       }
       if (action === "cancel" && status === 1) {
-        Object.assign(record, { docstatus: 2, version: (record["version"] as number) + 1 });
+        Object.assign(record, { docstatus: 2, version: (record.version as number) + 1 });
         return json(route, 200, record);
       }
       if (action === "amend" && status === 2) {
         const amended = {
           ...record,
           id: "rec-amended",
-          name: `${record["name"]}-1`,
+          name: `${String(record.name)}-1`,
           docstatus: 0,
           version: 1,
         };

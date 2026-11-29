@@ -2,16 +2,16 @@
  * Dashboard aggregation hook (issue #178): thin react-query wrapper over
  * `GET /api/v1/resource/{entity}/aggregate`.
  */
-import { useQuery } from "@tanstack/react-query";
 import {
   resourceKeys,
   useSessionStore,
   type AggregateParams,
   type AggregateResponse,
 } from "@justerp/engine";
+import { useQuery } from "@tanstack/react-query";
 import { getApi } from "../app/api.js";
 
-export interface UseAggregateParams extends Omit<AggregateParams, "signal"> {}
+export type UseAggregateParams = Omit<AggregateParams, "signal">;
 
 /**
  * Grouped counts for one entity's readable groupable field, cached by the

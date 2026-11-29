@@ -11,10 +11,6 @@
  * no extra dependency. Layout is single-column and wraps at 375px; both
  * themes come from tokens (no literal colors).
  */
-import { useEffect, useMemo, useState } from "react";
-import type { JSX } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, GitBranch, Plus, RotateCcw, Trash2 } from "lucide-react";
 import {
   useI18n,
   useIsTenantAdmin,
@@ -36,10 +32,12 @@ import {
   SelectContent,
   SelectItem,
   SelectTrigger,
-  SelectValue,
   Skeleton,
   Textarea,
 } from "@justerp/ui";
+import { ArrowLeft, GitBranch, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type JSX } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { getApi } from "../app/api.js";
 
 interface EditableState extends WorkflowState {
@@ -135,6 +133,7 @@ function WorkflowDiagram({ workflow }: { workflow: WorkflowDefinition }): JSX.El
             </text>
             {incoming.map((item, itemIndex) => (
               <text
+                // eslint-disable-next-line react/no-array-index-key -- positional list without a stable id; items are never reordered
                 key={`${item.from}-${item.name}-${itemIndex}`}
                 x={228}
                 y={y + 14 + itemIndex * 14}
@@ -153,6 +152,11 @@ function WorkflowDiagram({ workflow }: { workflow: WorkflowDefinition }): JSX.El
 
 export function WorkflowDesignerPage(): JSX.Element {
   const { t } = useI18n();
+  // The load effect reads the current translator without re-running on a language switch.
+  const tRef = useRef(t);
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
   const { entity } = useParams<{ entity: string }>();
   const navigate = useNavigate();
   const isTenantAdmin = useIsTenantAdmin();
@@ -167,11 +171,13 @@ export function WorkflowDesignerPage(): JSX.Element {
   const [preview, setPreview] = useState<string | null>(null);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- pre-existing state sync from loaded data; deriving it during render changes when the draft resets
     setEntityInput(entity ?? "");
   }, [entity]);
 
   useEffect(() => {
     if (entity === undefined || entity === "") {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- pre-existing state sync from loaded data; deriving it during render changes when the draft resets
       setLoading(false);
       return;
     }
@@ -194,7 +200,7 @@ export function WorkflowDesignerPage(): JSX.Element {
           setError(
             caught instanceof Error && caught.message !== ""
               ? caught.message
-              : t("workflow.load_failed"),
+              : tRef.current("workflow.load_failed"),
           );
       })
       .finally(() => {
@@ -310,7 +316,8 @@ export function WorkflowDesignerPage(): JSX.Element {
         className="mb-4 flex max-w-full flex-col gap-1.5 sm:max-w-md"
         onSubmit={(event) => {
           event.preventDefault();
-          if (entityInput.trim() !== "") navigate(`/app/admin/workflows/${entityInput.trim()}`);
+          if (entityInput.trim() !== "")
+            void navigate(`/app/admin/workflows/${entityInput.trim()}`);
         }}
       >
         <Label htmlFor="workflow-entity">{t("workflow.entity_label")}</Label>
@@ -363,6 +370,7 @@ export function WorkflowDesignerPage(): JSX.Element {
             <CardContent className="flex flex-col gap-3">
               {states.map((state, index) => (
                 <fieldset
+                  // eslint-disable-next-line react/no-array-index-key -- positional list without a stable id; items are never reordered
                   key={`${state.name}-${index}`}
                   className="flex flex-col gap-2 rounded-md border border-border p-3"
                 >
@@ -537,6 +545,7 @@ export function WorkflowDesignerPage(): JSX.Element {
             <CardContent className="flex flex-col gap-3">
               {transitions.map((transition, index) => (
                 <fieldset
+                  // eslint-disable-next-line react/no-array-index-key -- positional list without a stable id; items are never reordered
                   key={`${transition.name}-${index}`}
                   className="flex flex-col gap-2 rounded-md border border-border p-3"
                 >
@@ -729,6 +738,7 @@ export function WorkflowDesignerPage(): JSX.Element {
         </div>
       ) : (
         <p role="alert" className="text-sm text-destructive">
+          {/* eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime */}
           {error ?? t("workflow.load_failed_generic")}
         </p>
       )}

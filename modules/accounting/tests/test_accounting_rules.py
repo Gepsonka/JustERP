@@ -28,9 +28,9 @@ def test_scale_and_magnitude_gates() -> None:
     rules.check_scale(Decimal("1.00"), 2, where="w", field="f", voucher="V")
     with pytest.raises(errors.ValidationError, match="decimal places"):
         rules.check_scale(Decimal("1.001"), 2, where="w", field="f", voucher="V")
-    rules.check_magnitude(Decimal("9999999999999999"), where="w", field="f", voucher="V")
+    rules.check_magnitude(Decimal(9999999999999999), where="w", field="f", voucher="V")
     with pytest.raises(errors.ValidationError, match="too large"):
-        rules.check_magnitude(Decimal("10000000000000000"), where="w", field="f", voucher="V")
+        rules.check_magnitude(Decimal(10000000000000000), where="w", field="f", voucher="V")
     with pytest.raises(errors.ValidationError, match="finite"):
         rules.require_finite(Decimal("NaN"), where="w", field="f", voucher="V")
 

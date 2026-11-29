@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { EntityMeta } from "../src/types.js";
 import { buildZodSchema } from "../src/schema.js";
+import type { EntityMeta } from "../src/types.js";
 
 function metaWith(fields: EntityMeta["fields"]): EntityMeta {
   return {
@@ -61,7 +61,7 @@ describe("buildZodSchema", () => {
     });
     expect(good.success).toBe(true);
     // Exact strings survive unchanged (the API wire form for `numeric`).
-    if (good.success) expect(good.data["total"]).toBe("1.5");
+    if (good.success) expect(good.data.total).toBe("1.5");
     // Numbers still parse for older fixtures, normalizing to strings.
     const coerced = schema.safeParse({
       age: 3,
@@ -70,7 +70,7 @@ describe("buildZodSchema", () => {
       total: 1.5,
     });
     expect(coerced.success).toBe(true);
-    if (coerced.success) expect(coerced.data["total"]).toBe("1.5");
+    if (coerced.success) expect(coerced.data.total).toBe("1.5");
     expect(schema.safeParse({ age: 1.5, active: true, status: "Open" }).success).toBe(false);
     expect(schema.safeParse({ age: 1, active: "yes", status: "Open" }).success).toBe(false);
   });
@@ -93,8 +93,8 @@ describe("buildZodSchema", () => {
     });
     expect(good.success).toBe(true);
     if (good.success) {
-      expect(good.data["subtotal"]).toBe("39.98");
-      expect(good.data["grand_total"]).toBe("42.98");
+      expect(good.data.subtotal).toBe("39.98");
+      expect(good.data.grand_total).toBe("42.98");
     }
     // Large values beyond float64 stay exact.
     const big = schema.safeParse({
@@ -102,7 +102,7 @@ describe("buildZodSchema", () => {
       qty: "1",
     });
     expect(big.success).toBe(true);
-    if (big.success) expect(big.data["grand_total"]).toBe("12345678901234567890.12");
+    if (big.success) expect(big.data.grand_total).toBe("12345678901234567890.12");
     // Malformed strings fail; cleared optional decimals read as null.
     expect(schema.safeParse({ grand_total: "abc", qty: "1" }).success).toBe(false);
     expect(schema.safeParse({ grand_total: "42.98", qty: "1", subtotal: null }).success).toBe(true);

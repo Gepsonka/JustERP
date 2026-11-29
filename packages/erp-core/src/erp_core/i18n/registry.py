@@ -89,7 +89,7 @@ SUPPORTED_LANGUAGES: Final[tuple[Language, ...]] = (
     ),
     Language(
         code="ar-XB",
-        name="‮ⴷⵄ𐌀ⵔⴷⵄ (pšèûďö RTL)",
+        name="\u202eⴷⵄ𐌀ⵔⴷⵄ (pšèûďö RTL)",  # noqa: RUF001 the RTL pseudo-locale name is deliberately non-Latin
         english_name="Pseudo (right-to-left)",
         direction="rtl",
         pseudo=True,

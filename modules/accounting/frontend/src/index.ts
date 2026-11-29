@@ -4,35 +4,6 @@ import { ChartOfAccountsPage } from "./ChartOfAccountsPage.js";
 import { FiscalClosePanel } from "./FiscalClosePanel.js";
 import { ProfitLossPage } from "./ProfitLossPage.js";
 import { TrialBalancePage } from "./TrialBalancePage.js";
-import {
-  closePeriod,
-  closeYear,
-  downloadStatementCsv,
-  fetchBalance,
-  fetchBalanceSheetStatement,
-  fetchDrillDown,
-  fetchProfitLossStatement,
-  fetchTrialBalance,
-  fetchTrialBalanceStatement,
-  fetchYearStatus,
-  generatePeriods,
-  listAccounts,
-  reopenPeriod,
-  reopenYear,
-  statementSearch,
-} from "./accountingApi.js";
-import { accountKeys, buildAccountTree, useAccountBalance, useAccounts } from "./accounts.js";
-import {
-  formatStatementMoney,
-  formatStatementPercent,
-  isoStartOfYear,
-  isoToday,
-  statementKeys,
-  useBalanceSheetStatement,
-  useDrillDown,
-  useProfitLossStatement,
-  useTrialBalanceStatement,
-} from "./statements.js";
 
 /**
  * Module catalogs (issue 254 §5): own namespace (`accounting.`), loaded

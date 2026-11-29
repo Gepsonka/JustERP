@@ -1,15 +1,15 @@
-import { http, HttpResponse } from "msw";
-import { screen, waitFor } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
-import type { Session as SupabaseSession, User as SupabaseUser } from "@supabase/supabase-js";
-import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useUiStore } from "@justerp/engine";
 import { clearLinkLabelCache } from "@justerp/ui";
-import { TenantSwitcher } from "./TenantSwitcher.js";
-import { renderWithProviders } from "../test/render.js";
-import { server } from "../test/msw/server.js";
-import { fakeBackend } from "../test/msw/handlers.js";
+import type { Session as SupabaseSession, User as SupabaseUser } from "@supabase/supabase-js";
+import { screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { customerMeta } from "../test/fixtures.js";
+import { fakeBackend } from "../test/msw/handlers.js";
+import { server } from "../test/msw/server.js";
+import { renderWithProviders } from "../test/render.js";
+import { TenantSwitcher } from "./TenantSwitcher.js";
 
 const ENTITY = "test.Customer";
 
@@ -44,7 +44,7 @@ beforeEach(() => {
 describe("TenantSwitcher", () => {
   it("lists memberships and switches to the picked tenant", async () => {
     const user = userEvent.setup();
-    let switches: string[] = [];
+    const switches: string[] = [];
     // First match wins: overrides go before the fake backend. After the
     // switch the refreshed session resolves `/me` to the new tenant.
     server.resetHandlers();

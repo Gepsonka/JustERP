@@ -93,6 +93,8 @@ _PSEUDO_ACCENTS = "́̂̃̄̅̆̇̈̉̊̋̌̏̽"
 
 @dataclass
 class KeyUse:
+    """One use of a catalog key in the source."""
+
     key: str
     files: list[str] = field(default_factory=list)
 
@@ -172,7 +174,7 @@ def catalog_namespaces(root: Path) -> dict[str, Path]:
 
 
 def _namespace_of(key: str, modules: set[str]) -> str:
-    namespace = key.split(".")[0] if "." in key else ""
+    namespace = key.split(".", maxsplit=1)[0] if "." in key else ""
     return namespace if namespace in modules else "kernel"
 
 
@@ -312,6 +314,7 @@ def _pseudo_text(text: str, *, rtl: bool) -> str:
 
 
 def pseudo_catalog(language: str, english: dict[str, str]) -> dict[str, Any]:
+    """The pseudo-locale catalog derived from the English one."""
     rtl = language == "ar-XB"
     meta = {
         "language": language,
@@ -456,7 +459,7 @@ def _plural_categories_for(language: str) -> frozenset[str]:
     from erp_core.i18n.formats import plural_category
 
     return frozenset(
-        {plural_category(number, locale=language) for number in range(0, 201)} | {"other"}
+        {plural_category(number, locale=language) for number in range(201)} | {"other"}
     )
 
 

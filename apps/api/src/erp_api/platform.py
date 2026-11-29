@@ -185,7 +185,7 @@ def _load_manifests(modules_dir: Path | None = None) -> dict[str, ModuleManifest
     for candidate in sorted(directory.glob("*/module.yaml")):
         try:
             manifest = load_manifest(candidate)
-        except Exception:
+        except Exception:  # noqa: S112 one unreadable item is skipped; the rest still load
             continue
         if manifest.name == KERNEL_NAME:
             continue

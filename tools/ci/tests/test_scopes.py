@@ -9,7 +9,8 @@ def _load_script(name: str) -> ModuleType:
     """Load a stdlib-only script from tools/ci by file path (no install needed)."""
     path = Path(__file__).resolve().parents[1] / f"{name}.py"
     spec = importlib.util.spec_from_file_location(name, path)
-    assert spec is not None and spec.loader is not None
+    assert spec is not None
+    assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module  # dataclasses resolve their module via sys.modules
     spec.loader.exec_module(module)
@@ -74,8 +75,8 @@ def test_core_change_retests_dependents() -> None:
 
 
 def test_frontend_package_change_retests_web_and_e2e() -> None:
-    assert run("packages/ui/src/theme/css.ts") == {"ui", "web", "e2e", "pilot"}
-    assert run("packages/engine-web/src/schema.ts") == {"engine", "web", "e2e", "pilot"}
+    assert run("packages/ui/src/theme/css.ts") == {"ui", "web", "e2e", "pilot", "lint"}
+    assert run("packages/engine-web/src/schema.ts") == {"engine", "web", "e2e", "pilot", "lint"}
 
 
 def test_lockfiles_run_their_kind_and_licenses() -> None:
@@ -90,7 +91,7 @@ def test_lockfiles_run_their_kind_and_licenses() -> None:
 def test_migrations_and_modules_run_db() -> None:
     # Platform migrations also reselect the upgrade suite (issue #42)
     # and the pilot flows (issue #58, via the db scope).
-    assert run("supabase/migrations/0004_x.sql") == {"db", "pilot", "upgrade"}
+    assert run("supabase/migrations/0004_x.sql") == {"db", "pilot", "upgrade", "lint"}
     selected = run("modules/crm/migrations/0003_x.sql")
     assert {"module-crm", "db", "upgrade"} <= selected
     assert "mcp" not in selected
@@ -102,11 +103,21 @@ def test_ci_changes_run_everything() -> None:
 
 
 def test_docs_only_change_runs_only_the_docs_check() -> None:
-    assert run("README.md", "ARCHITECTURE.md") == {"docs"}
-    assert run("apps/docs/internal/contributing/index.md") == {"docs"}
-    assert run("skills/REACT.md") == {"docs"}
+    # ...plus the repository-wide lint job (Prettier formats Markdown).
+    assert run("README.md", "ARCHITECTURE.md") == {"docs", "lint"}
+    assert run("apps/docs/internal/contributing/index.md") == {"docs", "lint"}
+    assert run("skills/REACT.md") == {"docs", "lint"}
     # The lockfile feeds every frontend build, the docs build and the license check.
-    assert run("pnpm-lock.yaml") == {"docs", "e2e", "engine", "licenses", "pilot", "ui", "web"}
+    assert run("pnpm-lock.yaml") == {
+        "docs",
+        "e2e",
+        "engine",
+        "licenses",
+        "lint",
+        "pilot",
+        "ui",
+        "web",
+    }
     # Docs plus code: both run (bench, api-reference and openapi-contract
     # follow the API change; licenses follows the Python change for the
     # platform-dependency gate).
@@ -118,6 +129,7 @@ def test_docs_only_change_runs_only_the_docs_check() -> None:
         "db",
         "docs",
         "licenses",
+        "lint",
         "openapi-contract",
         "pilot",
     }
@@ -139,7 +151,7 @@ def test_api_reference_scope_selection() -> None:
         "api-reference",
         "docs",
     }
-    assert run("apps/docs/public/api-reference/paths.md") == {"api-reference", "docs"}
+    assert run("apps/docs/public/api-reference/paths.md") == {"api-reference", "docs", "lint"}
     assert "api-reference" in run("apps/api/src/erp_api/main.py")
     # erp-core changes retest bench (it imports erp_core).
     assert "bench" in run("packages/erp-core/src/erp_core/db.py")
@@ -256,7 +268,7 @@ def test_business_module_change_skips_platform_scopes() -> None:
 
 
 def test_minimal_scope_selection() -> None:
-    assert run("examples/minimal/justerp.deploy.yaml") == {"minimal"}
+    assert run("examples/minimal/justerp.deploy.yaml") == {"minimal", "lint"}
     selected = run("tools/erp-cli/src/erp_cli/build.py")
     assert {"erp-cli", "minimal", "standard"} <= selected
     # A pure business-module change never triggers the core-only gate.
@@ -332,3 +344,22 @@ def test_outputs_include_i18n_flag() -> None:
     assert out["i18n"] == "true"
     out = ci.outputs({"api"}, SCOPES)
     assert out["i18n"] == "false"
+
+
+def test_lint_scope_selection() -> None:
+    # Non-code files and the lint configs run the repository-wide lint job...
+    for path in (
+        "supabase/migrations/0004_x.sql",
+        ".github/workflows/tests.yml",
+        "modules/crm/metadata/entities/customer.yaml",
+        "schemas/module.schema.json",
+        "deploy/helm/justerp/ci/entrypoint-stub.sh",
+        ".sqlfluff",
+        ".yamllint.yaml",
+        ".prettierignore",
+    ):
+        assert "lint" in run(path), path
+    # ...Python is linted by its own scope job (ruff, mypy), not by this one.
+    assert "lint" not in run("apps/api/src/erp_api/main.py")
+    assert ci.outputs(run(".sqlfluff"), SCOPES)["lint"] == "true"
+    assert ci.outputs(run("apps/api/src/erp_api/main.py"), SCOPES)["lint"] == "false"

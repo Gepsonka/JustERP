@@ -22,7 +22,7 @@
     "vitest": "^2.1.0"
   },
   "scripts": {
-    "lint": "echo lint-ok",
+    "lint": "eslint . --max-warnings 0",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test:unit": "vitest run",
     "test": "vitest run"

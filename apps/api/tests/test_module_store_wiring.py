@@ -93,6 +93,7 @@ def test_api_import_puts_store_on_sys_path(tmp_path: Path) -> None:
         text=True,
         timeout=300,
         env=env,
+        check=False,
     )
     assert proc.returncode == 0, f"stdout={proc.stdout[-2000:]}\nstderr={proc.stderr[-2000:]}"
     assert "STORE_WIRING_OK" in proc.stdout

@@ -59,7 +59,7 @@ def test_to_decimal_coerces_without_float() -> None:
 
 
 def test_line_amount_is_rounded_net_and_rounds_half_up() -> None:
-    line = OrderLineInput(qty=Decimal("3"), rate=Decimal("19.995"), tax_rate=Decimal("7.5"))
+    line = OrderLineInput(qty=Decimal(3), rate=Decimal("19.995"), tax_rate=Decimal("7.5"))
     assert compute_line_amount(line) == Decimal("59.99")
 
 

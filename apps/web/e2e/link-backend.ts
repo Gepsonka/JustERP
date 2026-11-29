@@ -79,7 +79,7 @@ export const ACME = { id: "c1", name: "CUST-00001", customer_name: "Acme" };
 export async function installBackend(page: Page): Promise<void> {
   // No Supabase stack in CI: stub the realtime channel (see icon-shell.spec.ts).
   await page.routeWebSocket("**/realtime/v1/websocket**", (ws) => {
-    ws.close();
+    void ws.close();
   });
   await page.route("**/auth/v1/token**", async (route) => json(route, 200, SESSION));
   await page.route("**/auth/v1/user**", async (route) => json(route, 200, { user: SUPABASE_USER }));

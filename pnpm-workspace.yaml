@@ -1,5 +1,5 @@
 packages:
-  - 'apps/*'
-  - 'packages/*'
-  - 'modules/*/frontend'
-  - 'tools/*'
+  - "apps/*"
+  - "packages/*"
+  - "modules/*/frontend"
+  - "tools/*"

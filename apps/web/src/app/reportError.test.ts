@@ -8,7 +8,7 @@ import { reportError, sanitizeErrorContext, setErrorReporter } from "./reportErr
  */
 describe("reportError", () => {
   it("forwards only route, entity and boundary to the reporter", () => {
-    const seen: Array<{ error: unknown; context: unknown }> = [];
+    const seen: { error: unknown; context: unknown }[] = [];
     setErrorReporter((error, context) => {
       seen.push({ error, context });
     });

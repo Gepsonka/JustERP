@@ -80,6 +80,7 @@ async def run() -> None:
 
 
 def main() -> None:
+    """Run the worker until it is stopped."""
     asyncio.run(run())
 
 

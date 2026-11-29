@@ -1,6 +1,6 @@
 import type { Page, Route } from "@playwright/test";
-import { expect, test } from "./hermetic.js";
 import { customerListView, customerMeta } from "../src/test/fixtures.js";
+import { expect, test } from "./hermetic.js";
 
 const SUPABASE_USER = {
   id: "user-1",
@@ -90,9 +90,6 @@ interface AppsBackend {
 
 function summaryOf(module: StubModule): Record<string, unknown> {
   const { version, depends, description, ...summary } = module;
-  void version;
-  void depends;
-  void description;
   return { ...summary, dependents: module.name === "stock" ? ["crm"] : [] };
 }
 
@@ -107,7 +104,7 @@ async function installAppsBackend(page: Page, backend: AppsBackend): Promise<voi
   const posted: { url: string; body: unknown }[] = [];
 
   await page.routeWebSocket("**/realtime/v1/websocket**", (ws) => {
-    ws.close();
+    void ws.close();
   });
   await page.route("**/auth/v1/token**", async (route) => json(route, 200, SESSION));
   await page.route("**/auth/v1/user**", async (route) => json(route, 200, { user: SUPABASE_USER }));
@@ -327,7 +324,7 @@ async function collectConsoleErrors(page: Page, ignore?: RegExp): Promise<string
   const errors: string[] = [];
   page.on("console", (message) => {
     if (message.type() === "error" && !message.text().includes("/realtime/v1/websocket")) {
-      if (ignore !== undefined && ignore.test(message.text())) return;
+      if (ignore?.test(message.text())) return;
       errors.push(message.text());
     }
   });
@@ -446,9 +443,7 @@ test("a 403 preview explains the missing role", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-test("platform operator upgrades an app with job progress (desktop, light)", async ({
-  page,
-}) => {
+test("platform operator upgrades an app with job progress (desktop, light)", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   const errors = await collectConsoleErrors(page);
   await installAppsBackend(page, { forbidPreview: false, platformAdmin: true });
@@ -536,9 +531,7 @@ test("uninstall needs acknowledgement and blocks on dependents (desktop, dark)",
   await page.getByRole("button", { name: "Uninstall", exact: true }).click();
   const blocked = page.getByRole("dialog", { name: "Uninstall Inventory?" });
   await expect(blocked.getByText("crm", { exact: true })).toBeVisible();
-  await expect(
-    blocked.getByRole("button", { name: "Uninstall", exact: true }),
-  ).toBeDisabled();
+  await expect(blocked.getByRole("button", { name: "Uninstall", exact: true })).toBeDisabled();
   await blocked.getByRole("button", { name: "Cancel", exact: true }).click();
 
   // CRM has no dependents: acknowledge, confirm, and the job succeeds.

@@ -84,7 +84,7 @@ def show_distribution(
                 f"cannot read module manifest for '{source.name}': {exc}"
             ) from exc
     # Also consider every repo module as a bridge candidate (ARCH 9.11).
-    import erp_core.modules.discovery as discovery
+    from erp_core.modules import discovery
 
     try:
         all_manifests = dict(discovery.load_repo_manifests(root / "modules"))

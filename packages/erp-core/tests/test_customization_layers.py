@@ -132,7 +132,7 @@ def test_registry_rejects_unknown_kind() -> None:
 
 
 @pytest.mark.parametrize(
-    "kind,payload,match",
+    ("kind", "payload", "match"),
     [
         ("custom_field", {"type": "data"}, "valid field name"),
         ("custom_field", {"name": "x", "type": "nope"}, "unknown type"),
@@ -250,7 +250,7 @@ def _is_hidden(layout: list[dict[str, Any]], element_id: str) -> bool:
 
 
 @pytest.mark.parametrize(
-    "prop,tight,loose,pattern",
+    ("prop", "tight", "loose", "pattern"),
     [
         ("required", True, False, "required"),
         ("read_only", True, False, "read-only"),
@@ -329,7 +329,9 @@ def test_tighten_only_max_length_falls_but_never_rises() -> None:
         )
 
 
-@pytest.mark.parametrize("prop,new", [("type", "int"), ("target", "x.Y"), ("storage", "custom")])
+@pytest.mark.parametrize(
+    ("prop", "new"), [("type", "int"), ("target", "x.Y"), ("storage", "custom")]
+)
 def test_tighten_only_structural_properties_are_immutable(prop: str, new: Any) -> None:
     with pytest.raises(PatchError, match="structural"):
         check_tightening(prop, "column" if prop == "storage" else "data", new, source="w")
@@ -348,7 +350,7 @@ def test_tighten_only_structural_properties_are_immutable(prop: str, new: Any) -
     )
 
 
-@pytest.mark.parametrize("prop,value", [("label", "Renamed"), ("in_list_view", False)])
+@pytest.mark.parametrize(("prop", "value"), [("label", "Renamed"), ("in_list_view", False)])
 def test_tighten_only_free_properties_accept_anything(prop: str, value: Any) -> None:
     check_tightening(prop, "Title", value, source="write:test")
     compiled = apply_entity_patch(

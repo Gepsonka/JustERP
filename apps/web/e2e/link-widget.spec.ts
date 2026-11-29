@@ -1,4 +1,4 @@
-import { type Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { expect, test } from "./hermetic.js";
 import { installBackend, signIn } from "./link-backend.js";
 

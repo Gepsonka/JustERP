@@ -7,9 +7,9 @@
  * (catalogs lazy-load per language); persistence failures keep the local
  * choice and reconcile on the next sign-in.
  */
-import type { JSX } from "react";
 import { useI18n } from "@justerp/engine";
 import { Label } from "@justerp/ui";
+import type { JSX } from "react";
 
 interface LanguageSwitcherProps {
   /** Form control id (the label points at it). */

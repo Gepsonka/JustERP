@@ -5,8 +5,7 @@
  * never stands alone as the encoding because every point is labelled.
  */
 import * as React from "react";
-import { Area, AreaChart, CartesianGrid, LabelList, XAxis, YAxis } from "recharts";
-import { Legend, Tooltip } from "recharts";
+import { Area, AreaChart, CartesianGrid, LabelList, XAxis, YAxis, Legend, Tooltip } from "recharts";
 import {
   ChartContainer,
   ChartLegendContent,

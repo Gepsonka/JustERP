@@ -1,8 +1,8 @@
-import { type Page, type Route } from "@playwright/test";
-import { expect, test } from "./hermetic.js";
+import type { Page, Route } from "@playwright/test";
 import { settingsFormView, settingsMeta, settingsRecord } from "../src/test/fixtures.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
 import { stubShellBoot, stubThemeMode } from "./fixtures.js";
+import { expect, test } from "./hermetic.js";
 
 const ENTITY = "test.Settings";
 const SETTINGS_PATH = `/app/settings/${ENTITY}`;
@@ -43,7 +43,7 @@ async function installBackend(page: Page, state: SettingsState): Promise<void> {
   // Realtime has no hermetic server: close the socket so subscription
   // retries never touch the network (issue #180 follows the crud specs).
   await page.routeWebSocket("**/realtime/v1/websocket**", (ws) => {
-    ws.close();
+    void ws.close();
   });
   await page.route("**/auth/v1/token**", async (route) => json(route, 200, SESSION));
   await page.route("**/auth/v1/user**", async (route) => json(route, 200, { user: SUPABASE_USER }));
@@ -81,13 +81,13 @@ async function installBackend(page: Page, state: SettingsState): Promise<void> {
     if (method === "PATCH") {
       const body = route.request().postDataJSON() as Record<string, unknown>;
       const current = state.record;
-      if (body["version"] !== current["version"]) {
+      if (body.version !== current.version) {
         return json(route, 409, {
           title: "modified concurrently",
-          details: { current_version: current["version"] },
+          details: { current_version: current.version },
         });
       }
-      state.record = { ...current, ...body, version: (current["version"] as number) + 1 };
+      state.record = { ...current, ...body, version: (current.version as number) + 1 };
       return json(route, 200, state.record);
     }
     return route.fulfill({ status: 405, body: "" });

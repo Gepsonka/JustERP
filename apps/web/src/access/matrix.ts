@@ -52,7 +52,7 @@ export function aboveCeiling(
   draft: Record<string, boolean>,
 ): string[] {
   const base = module ?? {};
-  return ACCESS_RIGHTS.filter((right) => Boolean(draft[right]) && !Boolean(base[right]));
+  return ACCESS_RIGHTS.filter((right) => Boolean(draft[right]) && !base[right]);
 }
 
 /** One-line explanation when the ceiling forbids a change. */

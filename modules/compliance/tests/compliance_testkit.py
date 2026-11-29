@@ -68,12 +68,12 @@ class FakeS3:
 
     def head_object(self, Bucket: str, Key: str) -> dict[str, Any]:
         if Key not in self.objects:
-            raise FakeMissing()
+            raise FakeMissing
         return {"ContentLength": len(self.objects[Key]), "ETag": '"fake"'}
 
     def get_object(self, Bucket: str, Key: str, Range: str | None = None) -> dict[str, Any]:
         if Key not in self.objects:
-            raise FakeMissing()
+            raise FakeMissing
         return {"Body": io.BytesIO(self.objects[Key])}
 
     def put_object(self, Bucket: str, Key: str, Body: Any, ContentType: str = "") -> dict[str, Any]:

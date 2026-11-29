@@ -1,8 +1,8 @@
-import { type Page, type Route } from "@playwright/test";
-import { expect, test } from "./hermetic.js";
+import type { Page, Route } from "@playwright/test";
 import { customerFormView, customerListView, customerMeta } from "../src/test/fixtures.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
 import { stubShellBoot, stubThemeMode } from "./fixtures.js";
+import { expect, test } from "./hermetic.js";
 
 const SUPABASE_USER = {
   id: "user-1",
@@ -83,7 +83,7 @@ async function installBackend(page: Page): Promise<void> {
     const url = new URL(route.request().url());
     const tail = url.pathname.replace(/^\/api\/v1\/resource\//, "").split("/");
     if (tail.length === 2 && route.request().method() === "GET") {
-      const record = records.find((item) => String(item["id"]) === tail[1]);
+      const record = records.find((item) => String(item.id) === tail[1]);
       if (record !== undefined) return json(route, 200, record);
       return json(route, 404, { title: "not found" });
     }

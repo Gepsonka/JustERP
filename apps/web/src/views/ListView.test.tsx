@@ -1,12 +1,12 @@
-import { http, HttpResponse } from "msw";
-import { screen, waitFor } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
 import { FrontendRegistry, type CompiledView, type EntityMeta } from "@justerp/engine";
 import importExportModule from "@justerp/module-import-export";
-import { server } from "../test/msw/server.js";
-import { fakeBackend } from "../test/msw/handlers.js";
+import { screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+import { describe, expect, it, vi } from "vitest";
 import { customerListView, customerMeta, customerRecords } from "../test/fixtures.js";
+import { fakeBackend } from "../test/msw/handlers.js";
+import { server } from "../test/msw/server.js";
 import { renderWithProviders } from "../test/render.js";
 import { ListView } from "./ListView.js";
 
@@ -159,16 +159,18 @@ describe("<ListView>", () => {
   it("renders record cards instead of the table on small screens", async () => {
     useBackend();
     const originalMatchMedia = window.matchMedia;
-    window.matchMedia = ((query: string) => ({
+    window.matchMedia = (query: string) => ({
       matches: true,
       media: query,
       addEventListener: () => undefined,
       removeEventListener: () => undefined,
+      // eslint-disable-next-line @typescript-eslint/no-deprecated -- the matchMedia stub implements the legacy listener API that some libraries still call
       addListener: () => undefined,
+      // eslint-disable-next-line @typescript-eslint/no-deprecated -- the matchMedia stub implements the legacy listener API that some libraries still call
       removeListener: () => undefined,
       onchange: null,
       dispatchEvent: () => false,
-    })) as unknown as typeof window.matchMedia;
+    });
     try {
       renderWithProviders(<ListView entity={ENTITY} />);
       expect(await screen.findByText("Acme")).toBeInTheDocument();

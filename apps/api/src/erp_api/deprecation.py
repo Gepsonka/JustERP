@@ -1,4 +1,4 @@
-"""Opt-in endpoint deprecation headers (issue #104, slice 1).
+r"""Opt-in endpoint deprecation headers (issue #104, slice 1).
 
 An endpoint opts in with the ``deprecated_endpoint`` dependency factory::
 

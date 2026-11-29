@@ -1,5 +1,4 @@
 import type { Page, Route } from "@playwright/test";
-import { expect, test } from "./hermetic.js";
 import {
   customerFormView,
   customerListView,
@@ -7,6 +6,7 @@ import {
   customerRecords,
 } from "../src/test/fixtures.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
+import { expect, test } from "./hermetic.js";
 
 const ENTITY = "test.Customer";
 const SUPABASE_USER = {
@@ -78,7 +78,7 @@ function clone<T>(value: T): T {
 }
 
 function stateOf(record: Record<string, unknown>): string {
-  const value = record["workflow_state"];
+  const value = record.workflow_state;
   return typeof value === "string" ? value : "Draft";
 }
 
@@ -90,7 +90,7 @@ function stateOf(record: Record<string, unknown>): string {
  */
 async function installBackend(page: Page, state: FakeState): Promise<void> {
   await page.routeWebSocket("**/realtime/v1/websocket**", (ws) => {
-    ws.close();
+    void ws.close();
   });
   await page.route("**/auth/v1/token**", async (route) => json(route, 200, SESSION));
   await page.route("**/auth/v1/user**", async (route) => json(route, 200, { user: SUPABASE_USER }));
@@ -141,10 +141,7 @@ async function installBackend(page: Page, state: FakeState): Promise<void> {
       }
       if (method === "PUT") {
         const body = route.request().postDataJSON() as Record<string, unknown>;
-        state.workflow = { workflow: "Customer Approval", entity: ENTITY, ...body } as Record<
-          string,
-          unknown
-        >;
+        state.workflow = { workflow: "Customer Approval", entity: ENTITY, ...body };
         state.workflowCustomized = true;
         state.puts += 1;
         return json(route, 200, {
@@ -162,7 +159,7 @@ async function installBackend(page: Page, state: FakeState): Promise<void> {
         return route.fulfill({ status: 204, body: "" });
       }
     }
-    const match = path.match(/\/api\/v1\/meta\/(.+?)(?:\/views\/(.+))?$/);
+    const match = /\/api\/v1\/meta\/(.+?)(?:\/views\/(.+))?$/.exec(path);
     const viewType = match?.[2] ?? null;
     const etag = state.workflowCustomized ? '"2:wf"' : '"1:abc"';
     if (viewType === null) {
@@ -179,8 +176,8 @@ async function installBackend(page: Page, state: FakeState): Promise<void> {
 
   await page.route("**/api/v1/resource/**", async (route) => {
     const url = new URL(route.request().url());
-    const match = url.pathname.match(
-      /\/api\/v1\/resource\/(.+?)(?:\/([^/]+)(?:\/actions\/(.+))?)?$/,
+    const match = /\/api\/v1\/resource\/(.+?)(?:\/([^/]+)(?:\/actions\/(.+))?)?$/.exec(
+      url.pathname,
     );
     const id = match?.[2] !== undefined ? decodeURIComponent(match[2]) : null;
     const action = match?.[3] !== undefined ? decodeURIComponent(match[3]) : null;
@@ -189,30 +186,30 @@ async function installBackend(page: Page, state: FakeState): Promise<void> {
       return json(route, 200, { items: state.records, next_cursor: null });
     }
     if (id !== null) {
-      const record = state.records.find((item) => item["id"] === id);
+      const record = state.records.find((item) => item.id === id);
       if (record === undefined) return json(route, 404, { title: "not found" });
       if (method === "GET") return json(route, 200, record);
       if (method === "POST" && action !== null) {
         const body = route.request().postDataJSON() as { version?: unknown; comment?: unknown };
-        if (body.version !== record["version"]) {
+        if (body.version !== record.version) {
           return json(route, 409, {
             title: "modified concurrently",
-            details: { current_version: record["version"] },
+            details: { current_version: record.version },
           });
         }
-        const transitions = (state.workflow?.["transitions"] ?? []) as Record<string, unknown>[];
-        const transition = transitions.find((item) => item["name"] === action);
-        if (transition === undefined || transition["from"] !== stateOf(record)) {
+        const transitions = (state.workflow?.transitions ?? []) as Record<string, unknown>[];
+        const transition = transitions.find((item) => item.name === action);
+        if (transition?.from !== stateOf(record)) {
           return json(route, 404, { title: "unknown action" });
         }
-        if (transition["require_comment"] === true && body.comment === undefined) {
+        if (transition.require_comment === true && body.comment === undefined) {
           return json(route, 400, {
             title: "needs a comment",
             errors: [{ field: "comment", message: "required" }],
           });
         }
-        record["workflow_state"] = transition["to"];
-        record["version"] = Number(record["version"]) + 1;
+        record.workflow_state = transition.to;
+        record.version = Number(record.version) + 1;
         return json(route, 200, record);
       }
     }

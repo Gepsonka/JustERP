@@ -1,14 +1,14 @@
+import { useUiStore } from "@justerp/engine";
+import { useIsFetching } from "@tanstack/react-query";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
 import { useEffect } from "react";
-import { useIsFetching } from "@tanstack/react-query";
 import { Route, Routes, useLocation } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
-import { http, HttpResponse } from "msw";
-import { useUiStore } from "@justerp/engine";
-import { server } from "../test/msw/server.js";
-import { fakeBackend } from "../test/msw/handlers.js";
 import { settingsFormView, settingsMeta, settingsRecord } from "../test/fixtures.js";
+import { fakeBackend } from "../test/msw/handlers.js";
+import { server } from "../test/msw/server.js";
 import { renderWithProviders } from "../test/render.js";
 import { FormPage, ListPage, SettingsPage } from "./pages.js";
 

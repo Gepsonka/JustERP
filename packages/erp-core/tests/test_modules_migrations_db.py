@@ -126,7 +126,8 @@ async def test_tampered_file_fails_before_applying_anything(
         message = str(excinfo.value)
         assert module in message
         assert "0001_init.sql" in message
-        assert str(recorded) in message and current in message
+        assert str(recorded) in message
+        assert current in message
 
         total = await conn.fetchval(
             "select count(*) from meta.module_migrations where module = $1", module

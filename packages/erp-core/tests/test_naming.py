@@ -50,7 +50,8 @@ def test_two_digit_year_month_and_day_tokens() -> None:
 
 def test_month_and_day_default_to_current_utc_date() -> None:
     rendered = render_series("SO-.YYYY.MM.DD.-.#####", 1, year=2026)
-    assert rendered.startswith("SO-2026") and rendered.endswith("-00001")
+    assert rendered.startswith("SO-2026")
+    assert rendered.endswith("-00001")
 
 
 def test_date_tokens_must_be_whole_parts() -> None:

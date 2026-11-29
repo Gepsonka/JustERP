@@ -39,7 +39,7 @@ async def test_period_state_changes_only_through_routes(
     periods = await api_request(
         admin_app, "GET", f"/api/v1/resource/{PERIOD}?limit=100&order_by=start_date"
     )
-    first = sorted(periods.json()["items"], key=lambda row: row["start_date"])[0]
+    first = min(periods.json()["items"], key=lambda row: row["start_date"])
 
     patched = await api_request(
         manager_app,

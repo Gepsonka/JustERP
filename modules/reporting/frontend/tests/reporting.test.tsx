@@ -3,14 +3,14 @@
  * smoke rendering for the chart and number cards (Recharts through the
  * shared ui cards, jsdom-safe) and the result table.
  */
-import { describe, expect, it } from "vitest";
-import { render, screen } from "@testing-library/react";
 import { I18nProvider } from "@justerp/engine";
-import { toChartData, toNumberFigure, type ReportPayload } from "../src/reportingApi.js";
+import { render, screen } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
 // Side-effect import: registers the module catalog loaders, so these
 // tests prove the real load path, not a stubbed one.
 import "../src/index.js";
 import { NumberCard, ReportChart } from "../src/ReportChart.js";
+import { toChartData, toNumberFigure, type ReportPayload } from "../src/reportingApi.js";
 import { ReportResultTable } from "../src/ReportResultTable.js";
 
 const GROUPED: ReportPayload = {

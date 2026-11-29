@@ -37,7 +37,7 @@ async def _create(app: Any, entity: str, values: dict[str, Any]) -> dict[str, An
 async def _seed_order(app: Any) -> dict[str, Any]:
     customer = await _create(app, CUSTOMER, {"customer_name": "Print Co", "status": "Active"})
     item = await _create(app, ITEM, {"item_code": "PRT-001", "item_name": "Print widget"})
-    order = await _create(
+    return await _create(
         app,
         ORDER,
         {
@@ -46,7 +46,6 @@ async def _seed_order(app: Any) -> dict[str, Any]:
             "lines": [{"item": item["id"], "qty": "2", "rate": "25"}],
         },
     )
-    return order
 
 
 async def test_default_formats_seed_idempotently(sales_tenants: dict[str, Any]) -> None:

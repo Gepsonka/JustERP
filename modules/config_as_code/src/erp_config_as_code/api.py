@@ -80,8 +80,7 @@ def _schema_path() -> Path:
     module_schemas = Path(__file__).resolve().parents[2] / "schemas" / "config.schema.json"
     if module_schemas.is_file():
         return module_schemas
-    image_path = Path("/app/modules/config_as_code/schemas/config.schema.json")
-    return image_path
+    return Path("/app/modules/config_as_code/schemas/config.schema.json")
 
 
 def _validate_against_schema(document: Any) -> None:

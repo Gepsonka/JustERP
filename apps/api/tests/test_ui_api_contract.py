@@ -1,4 +1,4 @@
-"""UI-to-API contract test (issue #104, slice 1): nothing is UI-only.
+r"""UI-to-API contract test (issue #104, slice 1): nothing is UI-only.
 
 Extracts every ``/api/v1/...`` URL the web client uses —
 ``packages/engine-web/src/api-client.ts`` (the typed client every view goes
@@ -64,7 +64,7 @@ def _normalize(raw: str) -> str:
 
 
 def _method_after(text: str, at: int) -> str:
-    """Method of the call holding the literal at ``at`` (default GET).
+    r"""Method of the call holding the literal at ``at`` (default GET).
 
     Reads the nearest ``method: \"X\"`` before the next ``request<`` /
     ``fetch(`` call starts, within a small window: api-client calls declare
@@ -106,7 +106,7 @@ def _matches(snapshot_path: str, ui_path: str) -> bool:
     expected = _snapshot_segments(snapshot_path)
     actual = ui_path.split("/")
     return len(expected) == len(actual) and all(
-        want == "{}" or want == got for want, got in zip(expected, actual, strict=True)
+        want in ("{}", got) for want, got in zip(expected, actual, strict=True)
     )
 
 

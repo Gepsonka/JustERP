@@ -1,7 +1,7 @@
-import type { JSX } from "react";
-import { NavLink, Outlet } from "react-router-dom";
 import { useI18n, useIsTenantAdmin } from "@justerp/engine";
 import { cn } from "@justerp/ui";
+import type { JSX } from "react";
+import { NavLink, Outlet } from "react-router-dom";
 
 /**
  * Admin area shell for role and access management (issue #92, slice 2):

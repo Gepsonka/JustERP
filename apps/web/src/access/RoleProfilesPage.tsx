@@ -1,5 +1,3 @@
-import { useState } from "react";
-import type { FormEvent, JSX } from "react";
 import { ApiError, useI18n, type AccessRole, type RoleProfile } from "@justerp/engine";
 import {
   Badge,
@@ -21,7 +19,7 @@ import {
   Label,
 } from "@justerp/ui";
 import { Pencil, Plus, Trash2, UserMinus, UserPlus } from "lucide-react";
-import { UserPicker } from "./UserPicker.js";
+import { useState, type SyntheticEvent, type JSX } from "react";
 import {
   useAccessRoles,
   useAssignRoleProfile,
@@ -32,6 +30,7 @@ import {
   useUnassignRoleProfile,
   useUpdateRoleProfile,
 } from "./useAccess.js";
+import { UserPicker } from "./UserPicker.js";
 
 function ProfileDialog({
   profile,
@@ -59,7 +58,7 @@ function ProfileDialog({
     );
   }
 
-  async function onSubmit(event: FormEvent): Promise<void> {
+  async function onSubmit(event: SyntheticEvent): Promise<void> {
     event.preventDefault();
     setError(null);
     try {
@@ -185,6 +184,7 @@ function ProfileDetail({ profileId }: { profileId: string }): JSX.Element {
       </p>
     );
   }
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
   if (detailQuery.isError || detailQuery.data === undefined) {
     return (
       <p role="alert" className="text-sm text-destructive">

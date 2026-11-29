@@ -6,9 +6,6 @@
  * through the generic list/aggregate path, so previews show exactly
  * what the caller may read.
  */
-import { useState, type JSX } from "react";
-import { useNavigate } from "react-router-dom";
-import { Play, Plus, Save, Trash2 } from "lucide-react";
 import { useI18n } from "@justerp/engine";
 import {
   Button,
@@ -20,6 +17,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@justerp/ui";
+import { Play, Plus, Save, Trash2 } from "lucide-react";
+import { useState, type JSX } from "react";
+import { useNavigate } from "react-router-dom";
 import { apiFetch, measureLabelsOf, runBuilder, type ReportPayload } from "./reportingApi.js";
 import { ReportResultTable } from "./ReportResultTable.js";
 
@@ -122,7 +122,7 @@ export function ReportBuilderPage(): JSX.Element {
         throw new Error(`${t("reporting.builder.save_failed")}: HTTP ${response.status}`);
       const created = (await response.json()) as { id?: string };
       if (typeof created.id === "string")
-        navigate(`/reporting/view/${encodeURIComponent(created.id)}`);
+        void navigate(`/reporting/view/${encodeURIComponent(created.id)}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : t("reporting.builder.save_failed"));
     } finally {
@@ -164,6 +164,7 @@ export function ReportBuilderPage(): JSX.Element {
       <fieldset className="space-y-2">
         <legend className="text-sm font-medium">{t("reporting.builder.filters")}</legend>
         {rows.map((row, index) => (
+          // eslint-disable-next-line react/no-array-index-key -- positional list without a stable id; items are never reordered
           <div key={index} className="flex gap-2">
             <Input
               value={row.field}

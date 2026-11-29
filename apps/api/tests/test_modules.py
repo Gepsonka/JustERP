@@ -36,21 +36,29 @@ MODULES = ("shop", "stock", "shop_stock")
 
 _MANIFESTS = {
     "shop": (
-        "name: shop\ntitle: Shop\nversion: 1.0.0\napplication: true\ncategory: Shop\n"
-        "summary: Quotes and orders\nicon: ShoppingCart\n"
-        "provides:\n  entities: [shop.Order]\n  roles: [Shop User]\n",
+        (
+            "name: shop\ntitle: Shop\nversion: 1.0.0\napplication: true\ncategory: Shop\n"
+            "summary: Quotes and orders\nicon: ShoppingCart\n"
+            "provides:\n  entities: [shop.Order]\n  roles: [Shop User]\n"
+        ),
     ),
     "stock": (
-        "name: stock\ntitle: Stock\nversion: 1.0.0\napplication: true\n"
-        "category: Inventory\nsummary: Stock on hand\nicon: Boxes\n",
+        (
+            "name: stock\ntitle: Stock\nversion: 1.0.0\napplication: true\n"
+            "category: Inventory\nsummary: Stock on hand\nicon: Boxes\n"
+        ),
     ),
     "shop_stock": (
-        "name: shop_stock\ntitle: Shop Stock Bridge\nversion: 1.0.0\n"
-        "application: false\ndepends: [shop, stock]\nauto_install: true\n",
+        (
+            "name: shop_stock\ntitle: Shop Stock Bridge\nversion: 1.0.0\n"
+            "application: false\ndepends: [shop, stock]\nauto_install: true\n"
+        ),
     ),
     "spare": (
-        "name: spare\ntitle: Spare\nversion: 1.0.0\napplication: true\n"
-        "provides:\n  entities: [spare.Part]\n  roles: [Spare Keeper]\n",
+        (
+            "name: spare\ntitle: Spare\nversion: 1.0.0\napplication: true\n"
+            "provides:\n  entities: [spare.Part]\n  roles: [Spare Keeper]\n"
+        ),
     ),
 }
 

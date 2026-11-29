@@ -1,7 +1,3 @@
-import { useState } from "react";
-import type { JSX } from "react";
-import { useNavigate } from "react-router-dom";
-import { HandCoins } from "lucide-react";
 import { recordDocField, useI18n, type RecordActionSlotProps } from "@justerp/engine";
 import {
   Button,
@@ -16,6 +12,9 @@ import {
   LinkWidget,
   type LinkOption,
 } from "@justerp/ui";
+import { HandCoins } from "lucide-react";
+import { useState, type JSX } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   loadAccountLabel,
   registerPayment,
@@ -126,7 +125,7 @@ function PaymentDialog({
       const result = await registerPayment(entity, documentId, input);
       reload?.();
       onClose();
-      navigate(`/app/payments.PaymentEntry/${result.payment.id}`);
+      void navigate(`/app/payments.PaymentEntry/${result.payment.id}`);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : t("payments.invoice.failed"));
     } finally {

@@ -1,0 +1,7 @@
+# sqlfluff 4.5 cannot parse PostgreSQL 16 `grant ... with set true, inherit
+# false` or a bare `savepoint` inside a pgTAP script; Postgres accepts both.
+supabase/migrations/0003_entity_standards.sql
+supabase/migrations/0008_queues_and_worker_role.sql
+supabase/tests/045_accounting_test.sql
+# Orchestrator tooling is managed outside this repository's lint setup.
+.claude/

@@ -27,6 +27,7 @@ class NotificationsModule(Module):
     name = "notifications"
 
     def register(self, ctx: RegistrationContext) -> None:
+        """Register the module's routes, jobs and services."""
         from erp_notifications import api as notifications_api
         from erp_notifications import delivery as notifications_delivery
         from erp_notifications import hooks as notifications_hooks

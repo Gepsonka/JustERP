@@ -7,7 +7,7 @@
     "dev": "vite-node scripts/build-shared.ts && vite",
     "build": "vite-node scripts/build-shared.ts && tsc --noEmit -p tsconfig.json && vite build",
     "preview": "vite preview",
-    "lint": "eslint src --max-warnings 0",
+    "lint": "eslint . --max-warnings 0",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test:unit": "vitest run",
     "test": "vitest run",

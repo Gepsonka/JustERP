@@ -5,7 +5,8 @@
     python3 tools/ci/scopes.py --files a.py b.ts           # scopes affected by these paths
 
 Prints `key=value` lines for $GITHUB_OUTPUT: JSON matrices `python`, `node`, `modules`, and
-`db`, `e2e`, `licenses`, `minimal`, `upgrade` as true/false, plus a human-readable `summary`.
+`db`, `e2e`, `licenses`, `lint`, `minimal`, `upgrade` as true/false, plus a human-readable
+`summary`.
 Standard library only, so it runs before any dependency is installed.
 """
 
@@ -26,6 +27,8 @@ CONFIG = Path(__file__).with_name("scopes.toml")
 
 @dataclass
 class Scope:
+    """One CI scope and the files that trigger it."""
+
     name: str
     kind: str
     paths: list[str]
@@ -61,6 +64,7 @@ def module_depends(manifest: Path) -> list[str]:
 
 
 def discover_modules(root: Path) -> list[Scope]:
+    """Scopes for the business modules found under ``root``."""
     scopes = []
     for manifest in sorted(root.glob("modules/*/module.yaml")):
         name = manifest.parent.name
@@ -91,6 +95,7 @@ def discover_modules(root: Path) -> list[Scope]:
 def load(
     root: Path = ROOT, config: Path = CONFIG
 ) -> tuple[dict[str, Scope], dict[str, list[str]], list[str]]:
+    """Read every scope from ``scopes.toml`` plus the discovered modules."""
     data = tomllib.loads(config.read_text())
     scopes = {name: Scope(name=name, **spec) for name, spec in data["scopes"].items()}
     for module in discover_modules(root):
@@ -112,6 +117,7 @@ def affected(
     kind_paths: dict[str, list[str]],
     global_all: list[str],
 ) -> set[str]:
+    """Scopes the changed files select, plus their dependents."""
     if any(matches(f, p) for f in changed for p in global_all):
         return set(scopes)
     hit = {
@@ -131,6 +137,7 @@ def affected(
 
 
 def outputs(selected: set[str], scopes: dict[str, Scope]) -> dict[str, str]:
+    """The workflow outputs (JSON matrices and flags) for the selected scopes."""
     chosen = [scopes[n] for n in sorted(selected)]
     python = [
         {"name": s.name, "src": s.src, "tests": s.tests or ""} for s in chosen if s.kind == "python"
@@ -163,6 +170,7 @@ def outputs(selected: set[str], scopes: dict[str, Scope]) -> dict[str, str]:
         "openapi": flag("openapi"),
         "licenses": flag("licenses"),
         "docs": flag("docs"),
+        "lint": flag("lint"),
         "i18n": flag("i18n"),
         "minimal": flag("minimal"),
         "standard": flag("standard"),
@@ -172,8 +180,9 @@ def outputs(selected: set[str], scopes: dict[str, Scope]) -> dict[str, str]:
 
 
 def changed_files(base: str, head: str) -> list[str]:
-    out = subprocess.run(
-        ["git", "diff", "--name-only", f"{base}...{head}"],
+    """Files changed between ``base`` and ``head``."""
+    out = subprocess.run(  # noqa: S603 fixed argv built from trusted settings, no shell
+        ["git", "diff", "--name-only", f"{base}...{head}"],  # noqa: S607 developer tool resolved from PATH like every other CI step
         cwd=ROOT,
         capture_output=True,
         text=True,
@@ -183,6 +192,7 @@ def changed_files(base: str, head: str) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Print the scope outputs for a change; return the exit code."""
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )

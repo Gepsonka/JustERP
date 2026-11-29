@@ -9,8 +9,7 @@
  * navigation, theme mode and features are stubbed per language; the
  * catalogs under test are the real bundled JSON files.
  */
-import { type Page, type Route } from "@playwright/test";
-import { expect, test } from "./hermetic.js";
+import type { Page, Route } from "@playwright/test";
 import { companyMeta, companyRecords } from "../src/test/fixtures.js";
 import {
   stubFeatureVerdicts,
@@ -18,6 +17,7 @@ import {
   stubBrandingEmpty,
   stubTenantThemeDefault,
 } from "./fixtures.js";
+import { expect, test } from "./hermetic.js";
 
 const SUPABASE_USER = {
   id: "user-1",
@@ -49,7 +49,7 @@ interface LanguageBackend {
 /** Backend with a fixed resolved language for `/meta/languages`. */
 async function installBackend(page: Page, { language, themeMode = "light" }: LanguageBackend) {
   await page.routeWebSocket("**/realtime/v1/websocket**", (ws) => {
-    ws.close();
+    void ws.close();
   });
   await page.route("**/auth/v1/token**", async (route) => json(route, 200, SESSION));
   await page.route("**/auth/v1/user**", async (route) => json(route, 200, { user: SUPABASE_USER }));

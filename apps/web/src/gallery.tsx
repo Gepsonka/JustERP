@@ -1,7 +1,4 @@
-import { useMemo, useState } from "react";
-import type { JSX } from "react";
-import type { FieldDef } from "@justerp/engine";
-import { shouldShowField, useI18n } from "@justerp/engine";
+import { type FieldDef, shouldShowField, useI18n } from "@justerp/engine";
 import {
   AttachmentWidget,
   CheckWidget,
@@ -24,8 +21,10 @@ import {
   TableWidget,
   TextWidget,
   TimeWidget,
+  type AttachmentRef,
+  type LinkOption,
 } from "@justerp/ui";
-import type { AttachmentRef, DynamicLinkValue, LinkOption } from "@justerp/ui";
+import { useMemo, useState, type JSX } from "react";
 
 type Doc = Record<string, unknown>;
 
@@ -97,7 +96,7 @@ export function WidgetGallery(): JSX.Element {
   const [doc, setDoc] = useState<Doc>({
     name: "Acme Corp",
     notes: "Line one\nLine two",
-    rich: `${"<b>"}Bold terms${"</b>"} apply.`,
+    rich: `<b>Bold terms</b> apply.`,
     age: 41,
     price: 1999.5,
     total: 2399.4,
@@ -112,13 +111,14 @@ export function WidgetGallery(): JSX.Element {
     reason: "",
     tags: ["vip"],
     customer: "c1",
-    party: { target: "test.Customer", id: "c1" } as DynamicLinkValue,
+    party: { target: "test.Customer", id: "c1" },
     lines: [{ item: "Widget", qty: 2 }],
     files: [],
     photo: null,
     meta: { priority: "high" },
   });
   const set = (name: string) => (value: unknown) => setDoc((prev) => ({ ...prev, [name]: value }));
+  // eslint-disable-next-line @typescript-eslint/no-base-to-string -- the value is a JSON scalar at runtime; String() is the intended conversion
   const computedTotal = useMemo(() => `Total: ${String(doc.total ?? "—")}`, [doc.total]);
 
   return (
@@ -224,7 +224,7 @@ export function WidgetGallery(): JSX.Element {
           value={doc.customer}
           onChange={set("customer")}
           onSearch={searchCustomers}
-          loadLabel={async (id) => CUSTOMERS.find((c) => c.id === id)?.label ?? null}
+          loadLabel={(id) => Promise.resolve(CUSTOMERS.find((c) => c.id === id)?.label ?? null)}
           searchDelay={0}
         />
         <DynamicLinkWidget
@@ -233,9 +233,11 @@ export function WidgetGallery(): JSX.Element {
           onChange={set("party")}
           targets={TARGETS}
           onSearchTarget={searchTarget}
-          loadLabelTarget={async (target, id) =>
-            (target === "test.Customer" ? CUSTOMERS : SUPPLIERS).find((c) => c.id === id)?.label ??
-            null
+          loadLabelTarget={(target, id) =>
+            Promise.resolve(
+              (target === "test.Customer" ? CUSTOMERS : SUPPLIERS).find((c) => c.id === id)
+                ?.label ?? null,
+            )
           }
           searchDelay={0}
         />

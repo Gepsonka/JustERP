@@ -75,6 +75,8 @@ class EngineHandle:
 
 @dataclass(frozen=True, slots=True)
 class CompiledRequest:
+    """A resource request resolved against the compiled entity metadata."""
+
     entity: CompiledEntity
     etag: str
     spec: WriteSpec

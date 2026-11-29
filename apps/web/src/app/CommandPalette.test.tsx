@@ -1,10 +1,10 @@
+import { I18nProvider, navigationKeys, useSessionStore, useUiStore } from "@justerp/engine";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import type { JSX, ReactNode } from "react";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it } from "vitest";
-import { I18nProvider, navigationKeys, useSessionStore, useUiStore } from "@justerp/engine";
 import { testI18nMessages } from "../test/render.js";
 import { CommandPalette, catalogPaletteItems, paletteItems } from "./CommandPalette.js";
 

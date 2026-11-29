@@ -1,7 +1,7 @@
-import { type Page, type Route } from "@playwright/test";
-import { expect, test } from "./hermetic.js";
-import { stubFeatureVerdicts } from "./fixtures.js";
+import type { Page, Route } from "@playwright/test";
 import { stubEmptyActivity } from "./activity-stubs.js";
+import { stubFeatureVerdicts } from "./fixtures.js";
+import { expect, test } from "./hermetic.js";
 
 const SUPABASE_USER = {
   id: "user-1",
@@ -248,7 +248,7 @@ const DRILL_DOWN = {
 /** Stubbed shell + accounting backend (issue #59): every request stubbed. */
 async function installBackend(page: Page): Promise<void> {
   await page.routeWebSocket("**/realtime/v1/websocket**", (ws) => {
-    ws.close();
+    void ws.close();
   });
   await page.route("**/auth/v1/token**", async (route) => json(route, 200, SESSION));
   await page.route("**/auth/v1/user**", async (route) => json(route, 200, { user: SUPABASE_USER }));

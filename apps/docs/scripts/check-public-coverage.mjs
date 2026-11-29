@@ -31,7 +31,11 @@ function listMarkdown(dir) {
 
 // Doc id for a file under public/, e.g. public/modules/crm.md -> modules/crm.
 function docIdOf(file) {
-  return file.slice(publicDir.length + 1).replace(/\.md$/, "").split(sep).join("/");
+  return file
+    .slice(publicDir.length + 1)
+    .replace(/\.md$/, "")
+    .split(sep)
+    .join("/");
 }
 
 function fileOfDocId(id) {
@@ -62,7 +66,12 @@ function linkedDocIds(file) {
   const ids = new Set();
   for (const match of text.matchAll(/\[[^\]]*\]\(([^)\s]+)\)/g)) {
     let target = match[1].split("#")[0];
-    if (!target || target.startsWith("http:") || target.startsWith("https:") || target.startsWith("mailto:")) {
+    if (
+      !target ||
+      target.startsWith("http:") ||
+      target.startsWith("https:") ||
+      target.startsWith("mailto:")
+    ) {
       continue;
     }
     let resolved = null;

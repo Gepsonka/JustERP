@@ -1,6 +1,6 @@
+import type { WidgetProps } from "@justerp/engine";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { WidgetProps } from "@justerp/engine";
 import { EventTypesWidget } from "../src/EventTypesWidget.js";
 
 function widgetProps(value: unknown): WidgetProps {

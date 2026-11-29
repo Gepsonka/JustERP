@@ -6,13 +6,13 @@
  * data` toggle that renders the underlying values as a real table — the
  * keyboard path wherever recharts point focus falls short.
  */
-import * as React from "react";
 import { ChartColumn } from "lucide-react";
+import * as React from "react";
+import { cn } from "../../cn.js";
 import { Button } from "../ui/button.js";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../ui/card.js";
 import { Skeleton } from "../ui/skeleton.js";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ui/table.js";
-import { cn } from "../../cn.js";
 import {
   formatChartValue,
   summarizeChartData,
@@ -42,7 +42,7 @@ export function ChartCardShell({
   const [showData, setShowData] = React.useState(false);
   const summaryId = React.useId();
   const summaryText = summary ?? summarizeChartData(title, data ?? [], format, formatOptions);
-  const empty = data !== undefined && data.length === 0;
+  const empty = data?.length === 0;
 
   return (
     <Card className={cn(className)}>
@@ -59,7 +59,8 @@ export function ChartCardShell({
             <Skeleton className="h-40 w-full" />
             <Skeleton className="h-4 w-2/3" />
           </div>
-        ) : error !== null && error !== undefined ? (
+        ) : // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
+        error !== null && error !== undefined ? (
           <div role="alert" className="space-y-2 py-6 text-center">
             <p className="text-sm text-muted-foreground">{error}</p>
             {onRetry === undefined ? null : (

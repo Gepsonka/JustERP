@@ -797,7 +797,7 @@ async def test_concurrent_tax_submit_and_cancel_after_cancel(
     first, second = await asyncio.gather(
         submit_doc(app, SALES, invoice), submit_doc(app, SALES, invoice)
     )
-    assert sorted([first.status_code, second.status_code])[0] == 200
+    assert min([first.status_code, second.status_code]) == 200
     assert sorted([first.status_code, second.status_code])[1] in {400, 409}
     winner = first if first.status_code == 200 else second
     cancelled = await cancel_doc(app, SALES, winner.json())

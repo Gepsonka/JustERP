@@ -177,7 +177,8 @@ async def test_seller_submits_but_never_cancels(sales_tenants: dict[str, Any]) -
 async def test_stock_user_delivers_but_never_cancels(sales_tenants: dict[str, Any]) -> None:
     """Stock Users create and submit delivery notes (stock posts through
     their Stock Entry grants) and edit only owned notes; cancelling a
-    submitted note needs a stock manager's entry grant."""
+    submitted note needs a stock manager's entry grant.
+    """
     admin = app_for(sales_tenants["users"]["admin"], ("Tenant Admin",))
     # The warehouse composition: Stock User posts the stock, Sales User
     # reads the customers and orders the notes link to.
@@ -274,7 +275,8 @@ async def test_pure_sales_role_cannot_reach_inventory_masters(
 
     No module widens another module's grants, so quoting needs the stock
     role alongside the sales role. The failure names the link field (400),
-    never the missing grant."""
+    never the missing grant.
+    """
     admin = app_for(sales_tenants["users"]["admin"], ("Tenant Admin",))
     pure_seller = app_for(sales_tenants["users"]["seller"], ("Sales User",))
     customer = await _seed_customer(admin)

@@ -6,8 +6,7 @@
  * ever a redundant cue.
  */
 import * as React from "react";
-import { Cell, Pie, PieChart } from "recharts";
-import { Legend, Tooltip } from "recharts";
+import { Cell, Pie, PieChart, Legend, Tooltip } from "recharts";
 import {
   ChartContainer,
   ChartLegendContent,
@@ -38,12 +37,12 @@ export function DonutChartCard({
       {({ data, summaryId }) => {
         const config: ChartConfig = Object.fromEntries(
           data.map((item, index) => [
-            String(item.key ?? item.label),
+            item.key ?? item.label,
             { label: item.label, color: chartToken(index) },
           ]),
         );
         const valuesByKey = new Map(
-          data.map((item) => [String(item.key ?? item.label), formatValue(item.value)]),
+          data.map((item) => [item.key ?? item.label, formatValue(item.value)]),
         );
         return (
           <ChartContainer
@@ -71,8 +70,9 @@ export function DonutChartCard({
                 strokeWidth={0}
               >
                 {data.map((item, index) => (
+                  // eslint-disable-next-line @typescript-eslint/no-deprecated -- recharts 3 still renders <Cell>; moving the colours into the data is a separate change
                   <Cell
-                    key={String(item.key ?? item.label)}
+                    key={item.key ?? item.label}
                     fill={theme.series[index % theme.series.length]}
                   />
                 ))}

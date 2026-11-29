@@ -1,5 +1,4 @@
 import type { Page, Route } from "@playwright/test";
-import { expect, test } from "./hermetic.js";
 import {
   customerFormView,
   customerListView,
@@ -7,6 +6,7 @@ import {
   customerRecords,
 } from "../src/test/fixtures.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
+import { expect, test } from "./hermetic.js";
 
 const ENTITY = "test.Customer";
 const SUPABASE_USER = {
@@ -34,7 +34,11 @@ interface FakeState {
 }
 
 type LayoutNode = Record<string, unknown>;
-type ElementNode = { id: string; label?: string; hidden?: boolean };
+interface ElementNode {
+  id: string;
+  label?: string;
+  hidden?: boolean;
+}
 
 function json(route: Route, status: number, body: unknown): Promise<void> {
   return route.fulfill({
@@ -55,8 +59,8 @@ function elementNodes(
   const found: { holder: LayoutNode[]; index: number; element: ElementNode }[] = [];
   const walk = (nodes: LayoutNode[]): void => {
     for (const [index, node] of nodes.entries()) {
-      if (typeof node["field"] === "object" && node["field"] !== null) {
-        found.push({ holder: nodes, index, element: node["field"] as ElementNode });
+      if (typeof node.field === "object" && node.field !== null) {
+        found.push({ holder: nodes, index, element: node.field as ElementNode });
       }
       for (const child of Object.values(node)) {
         if (Array.isArray(child)) walk(child as LayoutNode[]);
@@ -80,7 +84,6 @@ function applyOps(layout: LayoutNode[], ops: Record<string, unknown>[]): LayoutN
   ): { holder: LayoutNode[]; index: number } | null => {
     const elements = new Map<string, unknown>();
     for (const entry of elementNodes(nodes)) elements.set(entry.element.id, entry.element);
-    void elements;
     const walk = (candidates: LayoutNode[]): { holder: LayoutNode[]; index: number } | null => {
       for (const [index, node] of candidates.entries()) {
         for (const value of Object.values(node)) {
@@ -101,17 +104,17 @@ function applyOps(layout: LayoutNode[], ops: Record<string, unknown>[]): LayoutN
   };
   const nodeAt = (holder: LayoutNode[], index: number): LayoutNode => holder[index] as LayoutNode;
   for (const op of ops) {
-    const kind = op["op"];
-    const ref = op["ref"] as string;
+    const kind = op.op;
+    const ref = op.ref as string;
     if (kind === "hide") {
       const entry = elementNodes(next).find((candidate) => candidate.element.id === ref);
       if (entry !== undefined) entry.element.hidden = true;
     } else if (kind === "set_props") {
       const entry = elementNodes(next).find((candidate) => candidate.element.id === ref);
-      if (entry !== undefined) Object.assign(entry.element, op["props"]);
+      if (entry !== undefined) Object.assign(entry.element, op.props);
     } else if (kind === "move") {
-      const target = op["target"] as string;
-      const position = op["position"] as number | string;
+      const target = op.target as string;
+      const position = op.position as number | string;
       const from = findElement(next, ref);
       const anchor = findElement(next, target);
       if (from === null || anchor === null) continue;
@@ -123,7 +126,7 @@ function applyOps(layout: LayoutNode[], ops: Record<string, unknown>[]): LayoutN
         fresh.holder.splice(position === "before" ? fresh.index : fresh.index + 1, 0, node);
       } else if (typeof position === "number") {
         const targetNode = nodeAt(anchor.holder, anchor.index);
-        const children = targetNode["children"] as LayoutNode[] | undefined;
+        const children = targetNode.children as LayoutNode[] | undefined;
         if (children === undefined) continue;
         from.holder.splice(from.index, 1);
         children.splice(Math.min(position, children.length), 0, node);
@@ -144,7 +147,7 @@ async function installBackend(page: Page, state: FakeState): Promise<void> {
   // No Supabase stack in CI: stub the realtime channel so the client never
   // attempts a real connection (see icon-shell.spec.ts).
   await page.routeWebSocket("**/realtime/v1/websocket**", (ws) => {
-    ws.close();
+    void ws.close();
   });
   await page.route("**/auth/v1/token**", async (route) => json(route, 200, SESSION));
   await page.route("**/auth/v1/user**", async (route) => json(route, 200, { user: SUPABASE_USER }));
@@ -218,10 +221,7 @@ async function installBackend(page: Page, state: FakeState): Promise<void> {
         operations?: Record<string, unknown>[];
       };
       if (body.kind !== "view_patch") return json(route, 400, { title: "unsupported" });
-      const layout = applyOps(
-        clone(customerFormView.layout) as LayoutNode[],
-        body.operations ?? [],
-      );
+      const layout = applyOps(clone(customerFormView.layout), body.operations ?? []);
       return json(route, 200, {
         kind: "view_patch",
         view: "form",
@@ -270,15 +270,17 @@ async function installBackend(page: Page, state: FakeState): Promise<void> {
       });
     }
     {
-      const overrideMatch = path.match(/property-overrides\/(.+?)\/(.+)$/);
+      const overrideMatch = /property-overrides\/(.+?)\/(.+)$/.exec(path);
       if (overrideMatch !== null && method === "DELETE") {
         const current = state.overrides[overrideMatch[1] ?? ""] ?? {};
+        // eslint-disable-next-line @typescript-eslint/no-dynamic-delete -- removes a key from a local copy of a string-keyed record
         delete current[overrideMatch[2] ?? ""];
+        // eslint-disable-next-line @typescript-eslint/no-dynamic-delete -- removes a key from a local copy of a string-keyed record
         if (Object.keys(current).length === 0) delete state.overrides[overrideMatch[1] ?? ""];
         return route.fulfill({ status: 204, body: "" });
       }
     }
-    const match = path.match(/\/api\/v1\/meta\/(.+?)(?:\/views\/(.+))?$/);
+    const match = /\/api\/v1\/meta\/(.+?)(?:\/views\/(.+))?$/.exec(path);
     const viewType = match?.[2] ?? null;
     const fields = customerMeta.fields.map((field) => ({
       ...field,
@@ -294,7 +296,7 @@ async function installBackend(page: Page, state: FakeState): Promise<void> {
       });
     }
     if (viewType === "form") {
-      const layout = applyOps(clone(customerFormView.layout) as LayoutNode[], state.patchOps ?? []);
+      const layout = applyOps(clone(customerFormView.layout), state.patchOps ?? []);
       return json(route, 200, { ...customerFormView, layout });
     }
     return json(route, 200, customerListView);
@@ -302,13 +304,13 @@ async function installBackend(page: Page, state: FakeState): Promise<void> {
 
   await page.route("**/api/v1/resource/**", async (route) => {
     const url = new URL(route.request().url());
-    const match = url.pathname.match(/\/api\/v1\/resource\/(.+?)(?:\/([^/]+))?$/);
+    const match = /\/api\/v1\/resource\/(.+?)(?:\/([^/]+))?$/.exec(url.pathname);
     const id = match?.[2] ?? null;
     if (route.request().method() === "GET" && id === null) {
       return json(route, 200, { items: state.records, next_cursor: null });
     }
     if (route.request().method() === "GET" && id !== null) {
-      const found = state.records.find((record) => record["id"] === id);
+      const found = state.records.find((record) => record.id === id);
       if (found === undefined) return json(route, 404, { title: "not found" });
       return json(route, 200, found);
     }
@@ -443,7 +445,7 @@ test.describe("form layout editor end to end (#41)", () => {
     // Tightening the rules: optional fields can become required…
     await dialog.getByRole("checkbox", { name: "required for Email" }).check();
     await expect(dialog.getByText("Overridden").first()).toBeVisible();
-    expect(state.overrides["email"]).toMatchObject({ required: true });
+    expect(state.overrides.email).toMatchObject({ required: true });
 
     // …but module-required fields render locked with the reason (`.first()`:
     // the string matches both the <p> and its wrapping row).

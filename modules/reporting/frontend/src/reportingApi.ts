@@ -6,6 +6,9 @@
  */
 import { useSessionStore } from "@justerp/engine";
 
+/** Plain-object headers only: they are spread into the merged header object. */
+type ApiRequestInit = Omit<RequestInit, "headers"> & { headers?: Record<string, string> };
+
 export class ReportingApiError extends Error {
   readonly status: number;
   constructor(status: number, message: string) {
@@ -21,16 +24,15 @@ export class ReportingApiError extends Error {
   }
 }
 
-export async function apiFetch(path: string, init?: RequestInit): Promise<Response> {
+export async function apiFetch(path: string, init?: ApiRequestInit): Promise<Response> {
   const token = useSessionStore.getState().accessToken;
   return fetch(path, {
     ...init,
     headers: {
       "content-type": "application/json",
       ...(init?.headers ?? {}),
-      ...(token !== null && token !== undefined && token.length > 0
-        ? { authorization: `Bearer ${token}` }
-        : {}),
+
+      ...(token !== null && token.length > 0 ? { authorization: `Bearer ${token}` } : {}),
     },
   });
 }
@@ -73,7 +75,7 @@ export interface ReportGroup {
   key: string | null;
   label: string;
   value: number | string | null;
-  values?: Array<number | string | null>;
+  values?: (number | string | null)[];
   other?: boolean;
 }
 
@@ -228,6 +230,6 @@ export function toNumberFigure(payload: ReportPayload): number | string | null {
 export function measureLabelsOf(payload: ReportPayload): string[] | undefined {
   if (!payload.measures || payload.measures.length === 0) return undefined;
   return payload.measures.map((item) =>
-    item.field ? `${item.measure}(${item.field})` : String(item.measure),
+    item.field ? `${item.measure}(${item.field})` : item.measure,
   );
 }

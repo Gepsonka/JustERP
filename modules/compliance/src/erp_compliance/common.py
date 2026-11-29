@@ -78,9 +78,14 @@ Placeholder = str | int | float | bool | None | list[Any] | date | datetime | ti
 class S3Client(Protocol):
     """Structural S3 surface the services use (boto3 or the test double)."""
 
-    def get_object(self, Bucket: str, Key: str, Range: str | None = ...) -> dict[str, Any]: ...
-    def put_object(self, Bucket: str, Key: str, Body: Any, ContentType: str = ...) -> Any: ...
-    def delete_object(self, Bucket: str, Key: str) -> Any: ...
+    def get_object(self, Bucket: str, Key: str, Range: str | None = ...) -> dict[str, Any]:
+        """S3 ``get_object`` (boto3 signature)."""
+
+    def put_object(self, Bucket: str, Key: str, Body: Any, ContentType: str = ...) -> Any:
+        """S3 ``put_object`` (boto3 signature)."""
+
+    def delete_object(self, Bucket: str, Key: str) -> Any:
+        """S3 ``delete_object`` (boto3 signature)."""
 
 
 @dataclass(frozen=True)
@@ -357,8 +362,7 @@ async def write_job(tenant_id: UUID, op: str, **kwargs: Any) -> Any:
         raise errors.IntegrationError(f"Unknown compliance job operation {op!r}")
     helper = getattr(compliance_tables, op)
     async with side_connection(tenant_id) as conn:
-        result = await helper(conn, tenant_id=tenant_id, **kwargs)
-        return result
+        return await helper(conn, tenant_id=tenant_id, **kwargs)
 
 
 async def paged_list(

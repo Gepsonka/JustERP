@@ -148,10 +148,14 @@ async def _request(name: str, language: str) -> dict[str, Any]:
         ),
         (
             "payments",
-            "Invalid match: a deposit matches a Receive payment"
-            " and a withdrawal matches a Pay payment.",
-            "Invalid match: a deposit matches a Receive payment"
-            " and a withdrawal matches a Pay payment.",
+            (
+                "Invalid match: a deposit matches a Receive payment"
+                " and a withdrawal matches a Pay payment."
+            ),
+            (
+                "Invalid match: a deposit matches a Receive payment"
+                " and a withdrawal matches a Pay payment."
+            ),
         ),
         ("tax", "Unknown tax category.", "Unknown tax category."),
     ],
@@ -179,10 +183,14 @@ async def test_coded_errors_fill_placeholders_in_english(
         ),
         (
             "payments",
-            "Érvénytelen egyeztetés: a befizetés beérkező (Receive),"
-            " a kifizetés kimenő (Pay) fizetéshez tartozik.",
-            "Érvénytelen egyeztetés: a befizetés beérkező (Receive),"
-            " a kifizetés kimenő (Pay) fizetéshez tartozik.",
+            (
+                "Érvénytelen egyeztetés: a befizetés beérkező (Receive),"
+                " a kifizetés kimenő (Pay) fizetéshez tartozik."
+            ),
+            (
+                "Érvénytelen egyeztetés: a befizetés beérkező (Receive),"
+                " a kifizetés kimenő (Pay) fizetéshez tartozik."
+            ),
         ),
         ("tax", "Ismeretlen adókategória.", "Ismeretlen adókategória."),
     ],

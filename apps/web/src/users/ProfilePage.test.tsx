@@ -1,12 +1,12 @@
-import userEvent from "@testing-library/user-event";
-import { render, screen, waitFor, within } from "@testing-library/react";
-import { http, HttpResponse } from "msw";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter } from "react-router-dom";
 import { I18nProvider, useSessionStore } from "@justerp/engine";
-import { testI18nMessages } from "../test/render.js";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+import { MemoryRouter } from "react-router-dom";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { server } from "../test/msw/server.js";
+import { testI18nMessages } from "../test/render.js";
 import { ProfilePage } from "./ProfilePage.js";
 
 const { mockUpdateUser, mockSignOut } = vi.hoisted(() => ({
@@ -84,7 +84,7 @@ describe("ProfilePage", () => {
     await user.click(screen.getByRole("button", { name: "Save profile" }));
 
     await waitFor(() => {
-      expect(seen.body?.["display_name"]).toBe("Renamed");
+      expect(seen.body?.display_name).toBe("Renamed");
     });
   });
 
@@ -98,9 +98,7 @@ describe("ProfilePage", () => {
     await user.type(screen.getByLabelText("New password"), "new-secret-1");
     const passwordForm = screen.getByLabelText("New password").closest("form");
     expect(passwordForm).not.toBeNull();
-    await user.click(
-      within(passwordForm as HTMLFormElement).getByRole("button", { name: "Change" }),
-    );
+    await user.click(within(passwordForm!).getByRole("button", { name: "Change" }));
 
     await waitFor(() => {
       expect(screen.getByText("Password changed.")).toBeInTheDocument();

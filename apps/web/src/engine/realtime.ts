@@ -1,5 +1,3 @@
-import { useEffect, useMemo } from "react";
-import { useQueryClient } from "@tanstack/react-query";
 import {
   parseRealtimeHint,
   realtimeChannelName,
@@ -8,6 +6,8 @@ import {
   useSessionStore,
   type RealtimeHint,
 } from "@justerp/engine";
+import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo } from "react";
 import { getSupabase } from "../app/supabaseClient.js";
 
 /** Minimal Broadcast channel surface used by the invalidation hook. */
@@ -106,7 +106,7 @@ export function useRealtimeInvalidation({
       const channel = channelFactory(name)
         .on("broadcast", { event: "change" }, ({ payload }) => {
           const hint = parseRealtimeHint(payload);
-          if (hint === null || hint.entity !== entity) return;
+          if (hint?.entity !== entity) return;
           applyRealtimeHint(
             (key) => void queryClient.invalidateQueries({ queryKey: key }),
             hint,

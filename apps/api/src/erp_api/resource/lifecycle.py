@@ -514,7 +514,7 @@ async def delete_document(
             ],
         )
     if status == 0:
-        for _, child_key in bundle.spec.child_targets.items():
+        for child_key in bundle.spec.child_targets.values():
             child_bundle = await _child_request(engine, child_key)
             await _delete_child_rows(engine, bundle=child_bundle, parent_id=document_id)
         try:

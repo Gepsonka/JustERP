@@ -31,9 +31,9 @@ from erp_core.controllers import (
 class OrderDoc:
     """Minimal stand-in for an engine document in registry tests."""
 
-    lines_total: Decimal = Decimal("100")
-    discount_pct: Decimal = Decimal("10")
-    grand_total: Decimal = Decimal("0")
+    lines_total: Decimal = Decimal(100)
+    discount_pct: Decimal = Decimal(10)
+    grand_total: Decimal = Decimal(0)
     log: list[str] = field(default_factory=list)
     status: str = "Draft"
 
@@ -53,9 +53,7 @@ class DiscountMixin(SalesOrderOwner):
         self.doc.log.append("discount-before")
         super().compute_totals()
         if self.doc.discount_pct:
-            self.doc.grand_total = self.doc.grand_total * (
-                1 - self.doc.discount_pct / Decimal("100")
-            )
+            self.doc.grand_total = self.doc.grand_total * (1 - self.doc.discount_pct / Decimal(100))
         self.doc.log.append("discount-after")
 
 
@@ -82,7 +80,7 @@ def test_module_overrides_computation_in_another_module() -> None:
 
     doc = OrderDoc()
     composed(doc).compute_totals()
-    assert doc.grand_total == Decimal("90")
+    assert doc.grand_total == Decimal(90)
     assert doc.log == ["discount-before", "owner", "discount-after"]
 
 
@@ -101,7 +99,7 @@ def test_three_module_super_chain_runs_last_loaded_first() -> None:
         dependencies={"discounts": ["sales"], "loyalty": ["sales", "discounts"]},
     )
 
-    doc = OrderDoc(discount_pct=Decimal("0"))
+    doc = OrderDoc(discount_pct=Decimal(0))
     composed(doc).compute_totals()
     assert doc.log == [
         "loyalty-before",
@@ -110,7 +108,7 @@ def test_three_module_super_chain_runs_last_loaded_first() -> None:
         "discount-after",
         "loyalty-after",
     ]
-    assert doc.grand_total == Decimal("100")
+    assert doc.grand_total == Decimal(100)
 
 
 def test_mixin_order_follows_module_order_not_registration_order() -> None:
@@ -126,7 +124,7 @@ def test_mixin_order_follows_module_order_not_registration_order() -> None:
             module_order=order,
             dependencies={"discounts": ["sales"], "loyalty": ["sales"]},
         )
-        doc = OrderDoc(discount_pct=Decimal("0"))
+        doc = OrderDoc(discount_pct=Decimal(0))
         composed(doc).compute_totals()
         return doc.log
 
@@ -256,7 +254,7 @@ def test_same_module_mixin_needs_no_declared_dependency() -> None:
 
 
 def test_transitive_dependency_satisfies_check() -> None:
-    """loyalty -> discounts -> sales may extend sales controllers."""
+    """Loyalty -> discounts -> sales may extend sales controllers."""
     registry = ControllerRegistry()
     registry.register_owner("sales.SalesOrder", SalesOrderOwner, module="sales")
     registry.register_mixin("sales.SalesOrder", LoyaltyMixin, module="loyalty")
@@ -307,7 +305,7 @@ def test_mixin_adding_new_method_does_not_warn() -> None:
             return self._points_for(self.doc.grand_total)
 
         def _points_for(self, total: Decimal) -> int:
-            return int(total // Decimal("100"))
+            return int(total // Decimal(100))
 
     registry = ControllerRegistry()
     registry.register_owner("sales.SalesOrder", SalesOrderOwner, module="sales")
@@ -379,7 +377,7 @@ def test_registries_are_isolated() -> None:
 
     class OtherOwner(Controller):
         def compute_totals(self) -> None:
-            self.doc.grand_total = Decimal("7")
+            self.doc.grand_total = Decimal(7)
 
     first = ControllerRegistry()
     first.register_owner("sales.SalesOrder", SalesOrderOwner, module="sales")
@@ -389,8 +387,8 @@ def test_registries_are_isolated() -> None:
     first_doc, second_doc = OrderDoc(), OrderDoc()
     first.build("sales.SalesOrder", module_order=["sales"])(first_doc).compute_totals()
     second.build("sales.SalesOrder", module_order=["sales"])(second_doc).compute_totals()
-    assert first_doc.grand_total == Decimal("100")
-    assert second_doc.grand_total == Decimal("7")
+    assert first_doc.grand_total == Decimal(100)
+    assert second_doc.grand_total == Decimal(7)
 
 
 def test_global_decorators_compose_by_dependency_order() -> None:
@@ -399,7 +397,7 @@ def test_global_decorators_compose_by_dependency_order() -> None:
     @controller("glob21.SalesOrder", module="glob21")
     class GlobOwner(Controller):
         def compute_totals(self) -> None:
-            self.doc.grand_total = Decimal("100")
+            self.doc.grand_total = Decimal(100)
 
     @extends("glob21.SalesOrder", module="glob21x")
     class GlobMixin(GlobOwner):
@@ -414,7 +412,7 @@ def test_global_decorators_compose_by_dependency_order() -> None:
     )
     doc = OrderDoc()
     composed(doc).compute_totals()
-    assert doc.grand_total == Decimal("200")
+    assert doc.grand_total == Decimal(200)
 
 
 def test_plain_mixin_without_owner_base_composes() -> None:
@@ -427,7 +425,7 @@ def test_plain_mixin_without_owner_base_composes() -> None:
     class PlainDiscount:
         def compute_totals(self) -> None:
             super().compute_totals()  # type: ignore[misc]  # provided by composed MRO
-            self.doc.grand_total = self.doc.grand_total - Decimal("10")  # type: ignore[attr-defined]  # provided by composed MRO
+            self.doc.grand_total = self.doc.grand_total - Decimal(10)  # type: ignore[attr-defined]  # provided by composed MRO
 
     registry = ControllerRegistry()
     registry.register_owner("sales.SalesOrder", PlainOwner, module="sales")
@@ -440,4 +438,4 @@ def test_plain_mixin_without_owner_base_composes() -> None:
     )
     doc = OrderDoc()
     composed(doc).compute_totals()
-    assert doc.grand_total == Decimal("90")
+    assert doc.grand_total == Decimal(90)

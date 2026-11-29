@@ -1,6 +1,3 @@
-import { useState } from "react";
-import type { JSX } from "react";
-import { useNavigate } from "react-router-dom";
 import {
   useIsTenantAdmin,
   useI18n,
@@ -17,6 +14,8 @@ import {
   DialogTitle,
   Icon,
 } from "@justerp/ui";
+import { useState, type JSX } from "react";
+import { useNavigate } from "react-router-dom";
 import { useNavigation } from "../engine/navigation.js";
 
 interface PaletteItem {
@@ -202,7 +201,7 @@ export function CommandPalette(): JSX.Element {
 
   function choose(path: string): void {
     onOpenChange(false);
-    navigate(path);
+    void navigate(path);
   }
 
   return (

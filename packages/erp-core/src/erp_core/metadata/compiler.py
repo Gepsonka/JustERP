@@ -1238,7 +1238,8 @@ def _compile_ledger(
                 entity_key=entity_key,
                 layer=layer,
             )
-    assert isinstance(dimensions, list) and isinstance(amounts, list)
+    assert isinstance(dimensions, list)
+    assert isinstance(amounts, list)
     personal = sorted(
         {str(name) for name in (*dimensions, *amounts)}
         & {fld.name for fld in fields if fld.personal_data}

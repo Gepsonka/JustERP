@@ -1,5 +1,4 @@
 import { defineFrontendModule, registerModuleCatalogs, type CatalogLoader } from "@justerp/engine";
-import { INVOICE_ENTITY, makeInvoice } from "./invoicingApi.js";
 import { MakeInvoiceButton } from "./MakeInvoiceButton.js";
 import { TaxNumberField } from "./TaxNumberField.js";
 

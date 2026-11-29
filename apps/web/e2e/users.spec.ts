@@ -1,5 +1,4 @@
-import { type Page, type Route } from "@playwright/test";
-import { expect, test } from "./hermetic.js";
+import type { Page, Route } from "@playwright/test";
 import {
   stubBrandingEmpty,
   stubFeatureVerdicts,
@@ -8,6 +7,7 @@ import {
   stubStringsEmpty,
   stubTenantThemeDefault,
 } from "./fixtures.js";
+import { expect, test } from "./hermetic.js";
 
 /** Hermetic user-management flows (issue 215): admin directory, invite, profile, accept. */
 
@@ -78,7 +78,7 @@ async function installBackend(
 ): Promise<void> {
   // No Supabase stack in CI: stub the realtime channel (see icon-shell.spec.ts).
   await page.routeWebSocket("**/realtime/v1/websocket**", (ws) => {
-    ws.close();
+    void ws.close();
   });
   await page.route("**/auth/v1/token**", async (route) => json(route, 200, SESSION));
   await page.route("**/auth/v1/user**", async (route) => json(route, 200, { user: SUPABASE_USER }));
@@ -153,11 +153,11 @@ async function installBackend(
       return json(route, 200, {
         id: "user-1",
         email: "admin@test.example",
-        display_name: (body["display_name"] as string | null) ?? "Admin",
+        display_name: (body.display_name as string | null) ?? "Admin",
         user_type: "system",
         roles: ["Tenant Admin"],
-        language: (body["language"] as string | null) ?? null,
-        time_zone: (body["time_zone"] as string | null) ?? null,
+        language: (body.language as string | null) ?? null,
+        time_zone: (body.time_zone as string | null) ?? null,
         default_company_id: null,
         last_sign_in_at: null,
       });

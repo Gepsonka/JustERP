@@ -451,7 +451,8 @@ def test_module_routes_mount_with_shared_dependencies() -> None:
     assert candidates, "probe module router is mounted"
     candidate: Any = candidates[0]
     include = candidate.include_context
-    assert include.tags and include.tags[0] == "probe"
+    assert include.tags
+    assert include.tags[0] == "probe"
     assert include.include_in_schema is False
     mounted = {getattr(dep, "dependency", None) for dep in include.dependencies}
     assert require_rate_limit in mounted

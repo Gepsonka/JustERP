@@ -34,18 +34,22 @@ METADATA_LABEL_SUFFIX: str = ".label"
 
 
 def label_path_for_entity(entity_key: str) -> str:
+    """Catalog key of an entity's label."""
     return f"{entity_key}{METADATA_LABEL_SUFFIX}"
 
 
 def label_path_for_field(entity_key: str, field_name: str) -> str:
+    """Catalog key of a field's label."""
     return f"{entity_key}.fields.{field_name}{METADATA_LABEL_SUFFIX}"
 
 
 def label_path_for_view_node(entity_key: str, view_type: str, node_id: str) -> str:
+    """Catalog key of a view node's label."""
     return f"{entity_key}.views.{view_type}.{node_id}{METADATA_LABEL_SUFFIX}"
 
 
 def label_path_for_option(entity_key: str, field_name: str, value: str) -> str:
+    """Catalog key of a select option's label."""
     return f"{entity_key}.fields.{field_name}.options.{value}"
 
 

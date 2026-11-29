@@ -1,4 +1,4 @@
-"""Workflow hygiene pins (issues #58, #290).
+r"""Workflow hygiene pins (issues #58, #290).
 
 No folded line continuations in `run:` steps: a plain YAML scalar folds
 ``\\`` + newline into ``\\ `` (backslash + space), which the shell

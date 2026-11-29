@@ -406,7 +406,7 @@ async def test_removal_orphans_and_tenant_keeps_working(
     that survive, so they keep applying and the tenant keeps working on a
     valid compiled entity.
     """
-    v2_fields: list[dict[str, Any]] = [f for f in V1_FIELDS if f["name"] not in ("title",)]
+    v2_fields: list[dict[str, Any]] = [f for f in V1_FIELDS if f["name"] != "title"]
     report = await _upgrade_to(
         admin, scratch_upgrade, v2_fields, with_kanban=False, extra_migration=True
     )

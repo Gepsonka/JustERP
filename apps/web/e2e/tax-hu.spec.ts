@@ -1,7 +1,7 @@
-import { type Page, type Route } from "@playwright/test";
-import { expect, test } from "./hermetic.js";
+import type { Page, Route } from "@playwright/test";
 import { stubEmptyActivity } from "./activity-stubs.js";
 import { stubShellBoot, stubThemeMode } from "./fixtures.js";
+import { expect, test } from "./hermetic.js";
 
 const ENTITY = "invoicing.SalesInvoice";
 const INVOICE_ID = "inv-hu-1";
@@ -316,17 +316,17 @@ test.describe("Hungary VAT on a sales invoice", () => {
 
     expect(posts).toHaveLength(1);
     const body = posts[0] as Record<string, unknown>;
-    expect(body["customer"]).toBe("Acme Kft");
-    expect(body["party_country"]).toBe("HU");
-    expect(body["tax_number"]).toBe("12345678-2-42");
-    expect(body["tax_status"]).toBe("Business");
-    const lines = body["lines"] as Record<string, unknown>[];
+    expect(body.customer).toBe("Acme Kft");
+    expect(body.party_country).toBe("HU");
+    expect(body.tax_number).toBe("12345678-2-42");
+    expect(body.tax_status).toBe("Business");
+    const lines = body.lines as Record<string, unknown>[];
     expect(lines).toHaveLength(1);
-    expect(lines[0]?.["tax_category"]).toBe("standard");
+    expect(lines[0]?.tax_category).toBe("standard");
     // An empty override is omitted instead of sent as null: the server uses
     // the country pack's rate for the category.
-    expect(lines[0]?.["tax_rate"]).toBeUndefined();
-    expect(body["tax_breakdown"]).toBeUndefined();
+    expect(lines[0]?.tax_rate).toBeUndefined();
+    expect(body.tax_breakdown).toBeUndefined();
 
     const breakdown = page.getByRole("table", { name: "Tax breakdown" });
     await expect(breakdown).toContainText("HU-27");
@@ -353,6 +353,6 @@ test.describe("Tax provider settings", () => {
     await page.getByRole("button", { name: "Save" }).click();
     await expect(page.getByText("Saved", { exact: true })).toBeVisible();
     expect(patches).toHaveLength(1);
-    expect(patches[0]?.["provider"]).toBe("hu");
+    expect(patches[0]?.provider).toBe("hu");
   });
 });

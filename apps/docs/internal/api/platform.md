@@ -79,7 +79,7 @@ and the audit trail (`requested_by`, timestamps, operation, result):
 - `log` (text): safe one-line entries, never secrets. `error`: the failure
   reason (truncated), also safe.
 - RLS is forced with an explicit fail-closed engine policy (`USING
-  (false)`, migration `0039`): tenant-scoped engine sessions see no
+(false)`, migration `0039`): tenant-scoped engine sessions see no
   rows — engine reads fail denied — so tenant admins cannot read
   platform jobs. Only owner-level platform paths touch the table.
 

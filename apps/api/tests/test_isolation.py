@@ -796,12 +796,12 @@ class _FakeS3:
 
     def head_object(self, Bucket: str, Key: str) -> dict[str, Any]:
         if Key not in self.objects:
-            raise _FakeMissing()
+            raise _FakeMissing
         return {"ContentLength": len(self.objects[Key])}
 
     def get_object(self, Bucket: str, Key: str, Range: str | None = None) -> dict[str, Any]:
         if Key not in self.objects:
-            raise _FakeMissing()
+            raise _FakeMissing
         return {"Body": io.BytesIO(self.objects[Key])}
 
     def delete_object(self, Bucket: str, Key: str) -> dict[str, Any]:
@@ -1973,7 +1973,8 @@ async def test_access_routes_are_tenant_scoped(seed: dict[str, Any]) -> None:
     profiles, restrictions and matrix overrides, and every foreign id 404s
     (foreign users are a 400 on the user-scoped routes, like the
     inspector). Own-tenant rows created here are deleted again, since the
-    fixture teardown only covers roles and customizations."""
+    fixture teardown only covers roles and customizations.
+    """
     app_a = _app_for(seed["tenant_a"])
     app_b = _app_for(seed["tenant_b"])
     user_a = str(seed["tenant_a"]["user_id"])
@@ -2637,7 +2638,8 @@ async def test_tenant_openapi_never_leaks_custom_fields(seed: dict[str, Any]) ->
 async def test_tenant_openapi_reflects_custom_field_lifecycle(seed: dict[str, Any]) -> None:
     """A field created through the custom-fields endpoint appears in the
     caller's per-tenant OpenAPI document, and deactivating it removes it
-    again (issues #13, #33)."""
+    again (issues #13, #33).
+    """
     app_a = _app_for(seed["tenant_a"])
     app_b = _app_for(seed["tenant_b"])
 

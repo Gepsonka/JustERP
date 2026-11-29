@@ -1,7 +1,7 @@
 import type { Page, Route } from "@playwright/test";
-import { expect, test } from "./hermetic.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
 import { stubFeatureVerdicts } from "./fixtures.js";
+import { expect, test } from "./hermetic.js";
 
 /**
  * Print format editor e2e (issue #51): the module frontend edits a
@@ -65,7 +65,7 @@ function freshState(): EditorState {
 
 async function installBackend(page: Page, state: EditorState): Promise<void> {
   await page.routeWebSocket("**/realtime/v1/websocket**", (ws) => {
-    ws.close();
+    void ws.close();
   });
   await page.route("**/auth/v1/token**", async (route) => json(route, 200, SESSION));
   await page.route("**/auth/v1/user**", async (route) => json(route, 200, { user: SUPABASE_USER }));
@@ -176,9 +176,7 @@ async function editorFlow(page: Page, state: EditorState): Promise<void> {
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByText(/Saved at/)).toBeVisible();
   expect(state.patched.length).toBeGreaterThanOrEqual(1);
-  expect(state.patched[state.patched.length - 1]?.["template"]).toContain(
-    "{{ doc.customer_name }}",
-  );
+  expect(state.patched[state.patched.length - 1]?.template).toContain("{{ doc.customer_name }}");
 }
 
 test.describe("print format editor, desktop 1280", () => {

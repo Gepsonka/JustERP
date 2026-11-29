@@ -46,7 +46,7 @@ bearer_scheme = HTTPBearer(auto_error=False)
 
 #: Detail returned for every verification failure. The specific reason is
 #: logged, never sent to the client.
-INVALID_TOKEN_DETAIL = "Invalid or expired token"
+INVALID_TOKEN_DETAIL = "Invalid or expired token"  # noqa: S105 not a secret: a constant label
 
 
 @dataclass(frozen=True, slots=True)

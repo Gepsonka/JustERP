@@ -1,7 +1,3 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { useQueryClient } from "@tanstack/react-query";
-import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
   activityKeys,
@@ -22,6 +18,10 @@ import {
   type WorkflowTransition,
 } from "@justerp/engine";
 import { clearLinkLabelCache } from "@justerp/ui";
+import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useForm } from "react-hook-form";
+import { useNavigate } from "react-router-dom";
 import { getApi } from "../app/api.js";
 
 /** Lifecycle states (§11): 0 Draft, 1 Submitted, 2 Cancelled. */
@@ -29,7 +29,7 @@ export type DocLifecycleStatus = 0 | 1 | 2;
 
 /** Read the engine-managed `docstatus` (null for new/unknown documents). */
 export function docStatusOf(doc: Document | undefined): DocLifecycleStatus | null {
-  const raw: unknown = doc?.["docstatus"];
+  const raw: unknown = doc?.docstatus;
   return raw === 0 || raw === 1 || raw === 2 ? raw : null;
 }
 
@@ -208,6 +208,7 @@ export function useDocumentActions({
   // Bumped on every clean server adopt so attachment widgets rehydrate.
   const [refreshNonce, setRefreshNonce] = useState(0);
   const userId = useSessionStore((state) => state.userId);
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
   const roles = useSessionStore((state) => state.roles ?? []);
 
   const schema = useMemo(() => buildZodSchema(meta), [meta]);
@@ -334,7 +335,7 @@ export function useDocumentActions({
     if (isSubmittable && documentId !== null && lifecycleStatus !== null) {
       if (lifecycleStatus === 1) {
         for (const field of meta.fields) {
-          if (field.read_only !== true && allowOnSubmit.has(field.name) !== true) {
+          if (field.read_only !== true && !allowOnSubmit.has(field.name)) {
             locked.add(field.name);
           }
         }
@@ -353,18 +354,18 @@ export function useDocumentActions({
       (workflow === null ||
         documentId === null ||
         canEditInState(workflow, workflowState ?? undefined, roles)) &&
-      (isSubmittable !== true || documentId === null || lifecycleStatus !== 2),
+      (!isSubmittable || documentId === null || lifecycleStatus !== 2),
     [workflow, documentId, workflowState, roles, isSubmittable, lifecycleStatus],
   );
   // Caller rights from entity metadata (issue #272): absent on older
   // backends and unstubbed fixtures, which keep today's behavior.
   const callerRights = meta.caller_rights ?? null;
-  const canSubmit = callerRights?.["submit"] ?? true;
-  const canCancel = callerRights?.["cancel"] ?? true;
-  const canAmend = callerRights?.["create"] ?? true;
+  const canSubmit = callerRights?.submit ?? true;
+  const canCancel = callerRights?.cancel ?? true;
+  const canAmend = callerRights?.create ?? true;
 
   function adoptSaved(saved: Document, fallbackVersion: number): void {
-    const nextVersion: unknown = saved["version"];
+    const nextVersion: unknown = saved.version;
     const resolved = typeof nextVersion === "number" ? nextVersion : fallbackVersion;
     syncedVersion.current = resolved;
     // NOTE: lastServerDoc intentionally still tracks the *cache* identity
@@ -553,9 +554,9 @@ export function useDocumentActions({
     const saved = await saveDocument(values);
     if (saved === null) return;
     if (!settingsMode && documentId === null) {
-      const id: unknown = saved["id"];
+      const id: unknown = saved.id;
       if (typeof id === "string" && id !== "") {
-        navigate(`/app/${entity}/${encodeURIComponent(id)}`, { replace: true });
+        void navigate(`/app/${entity}/${encodeURIComponent(id)}`, { replace: true });
       }
     }
   }
@@ -589,7 +590,7 @@ export function useDocumentActions({
         if (isDirty) {
           const savedDoc = await saveDocument(savedValues);
           if (savedDoc === null) return;
-          const nextVersion: unknown = savedDoc["version"];
+          const nextVersion: unknown = savedDoc.version;
           submitVersion = typeof nextVersion === "number" ? nextVersion : currentVersion;
         }
         const attempt = attemptFor("submit", {
@@ -634,11 +635,12 @@ export function useDocumentActions({
       const attempt = attemptFor("amend", {
         successMessage: t("form.lifecycle.amended"),
         adopt: false,
-        afterSuccess: async (saved) => {
-          const nextId: unknown = saved["id"];
+        afterSuccess: (saved) => {
+          const nextId: unknown = saved.id;
           if (typeof nextId === "string" && nextId !== "") {
-            navigate(`/app/${entity}/${encodeURIComponent(nextId)}`, { replace: false });
+            void navigate(`/app/${entity}/${encodeURIComponent(nextId)}`, { replace: false });
           }
+          return Promise.resolve();
         },
       });
       if (attempt === null) return;
@@ -654,7 +656,7 @@ export function useDocumentActions({
     setRetryAction(null);
     const { data } = await reloadDocument();
     if (data !== undefined) {
-      adoptSaved(data, data["version"] as number);
+      adoptSaved(data, data.version as number);
     }
   }
 

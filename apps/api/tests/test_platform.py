@@ -550,7 +550,8 @@ async def test_platform_install_job_installs_python_requirements(
     assert posted.status_code == 202, posted.text
     final = await _wait_job(app, posted.json()["id"])
     assert final["state"] == "succeeded", final
-    assert calls and calls[0][0] == "plat_pydep"
+    assert calls
+    assert calls[0][0] == "plat_pydep"
     assert any("definitely-not-installed-xyz" in name for name in calls[0][1])
 
 

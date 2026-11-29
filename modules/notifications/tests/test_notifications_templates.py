@@ -68,14 +68,16 @@ def test_render_text_keeps_values_verbatim() -> None:
 def test_render_injection_payloads_pass_through_literally(payload: str) -> None:
     """Adversarial template text never executes: dunder access,
     statements, expressions and nested evaluation are not part of the
-    token grammar, so they pass through as plain text."""
+    token grammar, so they pass through as plain text.
+    """
     assert templates.render_text(payload, {"name": "Ada"}) == payload
 
 
 def test_render_names_resolve_data_only() -> None:
     """Names that match the grammar resolve against plain mappings —
     never against object attributes, so there is no attribute path to
-    a class, loader or file."""
+    a class, loader or file.
+    """
 
     class _Box:
         items = "SECRET"

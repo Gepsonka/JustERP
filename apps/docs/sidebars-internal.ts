@@ -1,3 +1,7 @@
+/* eslint-disable @typescript-eslint/no-deprecated --
+ * False positive: Docusaurus sidebar items are a union with `string`, so the
+ * category `link` key resolves against the deprecated `String.prototype.link`.
+ */
 import type { SidebarsConfig } from "@docusaurus/plugin-content-docs";
 
 const sidebars: SidebarsConfig = {

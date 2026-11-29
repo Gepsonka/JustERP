@@ -1,7 +1,7 @@
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
 import { http, HttpResponse } from "msw";
+import { describe, expect, it, vi } from "vitest";
 import { server } from "../test/msw/server.js";
 import { renderWithProviders, testI18nMessages } from "../test/render.js";
 import { TaxProviderField } from "./TaxProviderField.js";

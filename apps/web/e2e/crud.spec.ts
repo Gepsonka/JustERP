@@ -1,5 +1,4 @@
-import { type Page, type Route } from "@playwright/test";
-import { expect, test } from "./hermetic.js";
+import type { Page, Route } from "@playwright/test";
 import {
   customerFormView,
   customerListView,
@@ -8,8 +7,8 @@ import {
 } from "../src/test/fixtures.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
 import { stubShellBoot, stubThemeMode } from "./fixtures.js";
+import { expect, test } from "./hermetic.js";
 
-const ENTITY = "test.Customer";
 const SUPABASE_USER = {
   id: "user-1",
   email: "test@example.com",
@@ -50,7 +49,7 @@ async function installBackend(page: Page, state: FakeState): Promise<void> {
   // No Supabase stack in CI: stub the realtime channel so the client
   // never attempts a real connection.
   await page.routeWebSocket("**/realtime/v1/websocket**", (ws) => {
-    ws.close();
+    void ws.close();
   });
   await page.route("**/auth/v1/token**", async (route) => {
     const posted = route.request().postDataJSON() as { password?: string } | null;
@@ -85,7 +84,7 @@ async function installBackend(page: Page, state: FakeState): Promise<void> {
         navigation: [{ section: "Entities", label: "Customer", path: "/app/test.Customer" }],
       });
     }
-    const match = url.pathname.match(/\/api\/v1\/meta\/(.+?)(?:\/views\/(.+))?$/);
+    const match = /\/api\/v1\/meta\/(.+?)(?:\/views\/(.+))?$/.exec(url.pathname);
     const viewType = match?.[2] ?? null;
     if (viewType === null) {
       return json(route, 200, customerMeta, { ETag: '"1:abc"' });
@@ -96,13 +95,14 @@ async function installBackend(page: Page, state: FakeState): Promise<void> {
       return json(route, 404, { title: "not found" });
     }
     const view = viewType === "form" ? customerFormView : customerListView;
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
     if (view === undefined) return json(route, 404, { title: "not found" });
     return json(route, 200, view, { ETag: '"1:abc"' });
   });
 
   await page.route("**/api/v1/resource/**", async (route) => {
     const url = new URL(route.request().url());
-    const match = url.pathname.match(/\/api\/v1\/resource\/(.+?)(?:\/([^/]+))?$/);
+    const match = /\/api\/v1\/resource\/(.+?)(?:\/([^/]+))?$/.exec(url.pathname);
     const id = match?.[2] ?? null;
     const method = route.request().method();
 
@@ -150,7 +150,7 @@ async function installBackend(page: Page, state: FakeState): Promise<void> {
       return json(route, 200, { items: page, next_cursor: next });
     }
     if (method === "GET" && id !== null) {
-      const found = state.records.find((record) => record["id"] === id);
+      const found = state.records.find((record) => record.id === id);
       if (found === undefined) return json(route, 404, { title: "not found" });
       return json(route, 200, found);
     }
@@ -162,7 +162,7 @@ async function installBackend(page: Page, state: FakeState): Promise<void> {
       return json(route, 201, created);
     }
     if ((method === "PATCH" || method === "PUT") && id !== null) {
-      const index = state.records.findIndex((record) => record["id"] === id);
+      const index = state.records.findIndex((record) => record.id === id);
       if (index === -1) return json(route, 404, { title: "not found" });
       const body = route.request().postDataJSON() as Record<string, unknown>;
       const current = state.records[index] as Record<string, unknown>;
@@ -174,13 +174,13 @@ async function installBackend(page: Page, state: FakeState): Promise<void> {
           details: { current_version: 2 },
         });
       }
-      if (body["version"] !== current["version"]) {
+      if (body.version !== current.version) {
         return json(route, 409, {
           title: "modified concurrently",
-          details: { current_version: current["version"] },
+          details: { current_version: current.version },
         });
       }
-      const next = { ...current, ...body, version: (current["version"] as number) + 1 };
+      const next = { ...current, ...body, version: (current.version as number) + 1 };
       state.records[index] = next;
       return json(route, 200, next);
     }

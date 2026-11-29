@@ -884,7 +884,7 @@ async def test_fiscal_year_and_period_selection(
     assert malformed.status_code == 400, malformed.text
 
 
-@pytest.fixture()
+@pytest.fixture
 async def document_tenant(accounting_tenants: dict[str, Any]):
     """The bookkeeping tenant with invoicing and payments enabled, cleaned up."""
     import asyncpg
@@ -1265,8 +1265,8 @@ async def test_statement_query_count_does_not_grow_with_accounts(
                         f"GLE-PERF-{index}-D",
                         debit_account,
                         date(2026, 1, 10),
-                        Decimal("1"),
-                        Decimal("0"),
+                        Decimal(1),
+                        Decimal(0),
                         "accounting.JournalEntry",
                         voucher,
                         tenant_id,
@@ -1278,8 +1278,8 @@ async def test_statement_query_count_does_not_grow_with_accounts(
                         f"GLE-PERF-{index}-C",
                         credit_account,
                         date(2026, 1, 10),
-                        Decimal("0"),
-                        Decimal("1"),
+                        Decimal(0),
+                        Decimal(1),
                         "accounting.JournalEntry",
                         voucher,
                         tenant_id,

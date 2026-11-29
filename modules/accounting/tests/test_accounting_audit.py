@@ -60,7 +60,7 @@ async def test_reopen_is_audit_logged_with_actor_and_diff(
     periods = await api_request(
         admin_app, "GET", f"/api/v1/resource/{PERIOD}?limit=100&order_by=start_date"
     )
-    first = sorted(periods.json()["items"], key=lambda row: row["start_date"])[0]
+    first = min(periods.json()["items"], key=lambda row: row["start_date"])
     closed = await api_request(
         manager_app, "POST", f"/api/v1/accounting/periods/{first['id']}/close"
     )
@@ -130,7 +130,7 @@ async def test_accounts_user_cannot_close_or_reopen(
     periods = await api_request(
         admin_app, "GET", f"/api/v1/resource/{PERIOD}?limit=100&order_by=start_date"
     )
-    first = sorted(periods.json()["items"], key=lambda row: row["start_date"])[0]
+    first = min(periods.json()["items"], key=lambda row: row["start_date"])
     await api_request(manager_app, "POST", f"/api/v1/accounting/periods/{first['id']}/close")
 
     reopen = await api_request(user_app, "POST", f"/api/v1/accounting/periods/{first['id']}/reopen")

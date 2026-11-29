@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { WorkflowDefinition } from "./types.js";
 import {
   availableTransitions,
   canEditInState,
@@ -7,7 +8,6 @@ import {
   stateStyleTone,
   workflowStateDef,
 } from "./workflows.js";
-import type { WorkflowDefinition } from "./types.js";
 
 const WORKFLOW: WorkflowDefinition = {
   workflow: "PO Approval",

@@ -39,16 +39,16 @@ describe("shared import map", () => {
 
   it("ignores the pnpm virtual hoist (NODE_PATH) when resolving", () => {
     const repoRoot = resolve(webDir, "..", "..");
-    const before = process.env["NODE_PATH"];
+    const before = process.env.NODE_PATH;
     // `.pnpm/node_modules` hoists docs' react-router@5; the shell must
     // still resolve the app's react-router@7 from its parent.
-    process.env["NODE_PATH"] = resolve(repoRoot, "node_modules", ".pnpm", "node_modules");
+    process.env.NODE_PATH = resolve(repoRoot, "node_modules", ".pnpm", "node_modules");
     try {
       expect(installedVersion("react-router")).toBe(installedVersion("react-router-dom"));
       expect(installedVersion("react")).toBe(installedVersion("react-dom"));
     } finally {
-      if (before === undefined) delete process.env["NODE_PATH"];
-      else process.env["NODE_PATH"] = before;
+      if (before === undefined) delete process.env.NODE_PATH;
+      else process.env.NODE_PATH = before;
     }
   });
 });

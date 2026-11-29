@@ -421,7 +421,7 @@ def barcode_svg(value: Any) -> Any:
         '<rect x="0" y="0" width="100%" height="100%" fill="white"/>'
         '<g fill="black">' + "".join(bars) + "</g></svg>"
     )
-    return Markup(svg)
+    return Markup(svg)  # noqa: S704 SVG built here; the only text is escaped by _escape_svg_text
 
 
 def qrcode_svg(value: Any, ec: str = "M") -> Any:
@@ -473,7 +473,7 @@ def qrcode_svg(value: Any, ec: str = "M") -> Any:
         '<rect x="0" y="0" width="100%" height="100%" fill="white"/>'
         '<g fill="black">' + "".join(cells) + "</g></svg>"
     )
-    return Markup(svg)
+    return Markup(svg)  # noqa: S704 SVG built here; the only text is escaped by _escape_svg_text
 
 
 #: Filters a template may use. Everything else Jinja ships is removed
@@ -603,7 +603,7 @@ def _checked_format(do_format: Any) -> Any:
     @functools.wraps(do_format)
     def wrapper(value: Any, *args: Any, **kwargs: Any) -> Any:
         if isinstance(value, str):
-            _check_printf_widths(value, args if args else kwargs)
+            _check_printf_widths(value, args or kwargs)
         return do_format(value, *args, **kwargs)
 
     return wrapper
@@ -1002,7 +1002,7 @@ def _untrack_child(pid: int | None) -> None:
 
 def _spawn_child() -> Any:
     """Start the render child in its own process group (killed as one)."""
-    return subprocess.Popen(
+    return subprocess.Popen(  # noqa: S603 fixed argv built from trusted settings, no shell
         [sys.executable, "-I", _CHILD_SCRIPT],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,

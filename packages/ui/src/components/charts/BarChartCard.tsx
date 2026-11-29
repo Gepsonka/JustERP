@@ -6,8 +6,7 @@
  * off so server-rendered and tested output is deterministic.
  */
 import * as React from "react";
-import { Bar, BarChart, CartesianGrid, LabelList, XAxis, YAxis } from "recharts";
-import { Legend, Tooltip } from "recharts";
+import { Bar, BarChart, CartesianGrid, LabelList, XAxis, YAxis, Legend, Tooltip } from "recharts";
 import {
   ChartContainer,
   ChartLegendContent,

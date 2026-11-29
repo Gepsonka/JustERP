@@ -1,8 +1,11 @@
+import { resourceKeys, settingsKeys, useSessionStore } from "@justerp/engine";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderHook, waitFor } from "@testing-library/react";
 import type { JSX, ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { resourceKeys, settingsKeys, useSessionStore } from "@justerp/engine";
+import { customerMeta, customerRecords } from "../test/fixtures.js";
+import { fakeBackend } from "../test/msw/handlers.js";
+import { server } from "../test/msw/server.js";
 import { useDocumentList } from "./metadata.js";
 import {
   applyRealtimeHint,
@@ -10,9 +13,6 @@ import {
   type ChannelFactory,
   type RealtimeChannel,
 } from "./realtime.js";
-import { server } from "../test/msw/server.js";
-import { fakeBackend } from "../test/msw/handlers.js";
-import { customerMeta, customerRecords } from "../test/fixtures.js";
 
 const ENTITY = "test.Customer";
 
@@ -27,7 +27,7 @@ function signedIn(): void {
 
 /** Fake Broadcast channel: captures the change handler, tracks subscribe. */
 function fakeFactory(captured: {
-  handlers: Array<(payload: { payload: unknown }) => void>;
+  handlers: ((payload: { payload: unknown }) => void)[];
   names: string[];
   unsubscribed: number;
 }): ChannelFactory {
@@ -101,7 +101,7 @@ describe("useRealtimeInvalidation", () => {
     server.use(...fakeBackend(ENTITY, { meta: customerMeta, records: customerRecords }));
     signedIn();
     const captured = { handlers: [], names: [], unsubscribed: 0 } as {
-      handlers: Array<(payload: { payload: unknown }) => void>;
+      handlers: ((payload: { payload: unknown }) => void)[];
       names: string[];
       unsubscribed: number;
     };
@@ -140,7 +140,7 @@ describe("useRealtimeInvalidation", () => {
     server.use(...fakeBackend(ENTITY, { meta: customerMeta, records: customerRecords }));
     signedIn();
     const captured = { handlers: [], names: [], unsubscribed: 0 } as {
-      handlers: Array<(payload: { payload: unknown }) => void>;
+      handlers: ((payload: { payload: unknown }) => void)[];
       names: string[];
       unsubscribed: number;
     };
@@ -174,7 +174,7 @@ describe("useRealtimeInvalidation", () => {
     server.use(...fakeBackend(ENTITY, { meta: customerMeta, records: customerRecords }));
     signedIn();
     const captured = { handlers: [], names: [], unsubscribed: 0 } as {
-      handlers: Array<(payload: { payload: unknown }) => void>;
+      handlers: ((payload: { payload: unknown }) => void)[];
       names: string[];
       unsubscribed: number;
     };

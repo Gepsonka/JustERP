@@ -9,8 +9,8 @@
  * Unicode spaces before comparing.
  */
 import { describe, expect, it } from "vitest";
-import { formatMessage } from "../src/i18n/format.js";
 import vectorsJson from "../../erp-core/src/erp_core/i18n/vectors.json";
+import { formatMessage } from "../src/i18n/format.js";
 
 interface CaseVector {
   id: string;
@@ -28,7 +28,7 @@ interface ErrorVector {
   reason: string;
 }
 
-const SPACE_RE = /[   ]+/g;
+const SPACE_RE = /[\u00a0\u202f\u2009]+/g;
 
 function normalize(text: string): string {
   return text.replace(SPACE_RE, " ").trim();

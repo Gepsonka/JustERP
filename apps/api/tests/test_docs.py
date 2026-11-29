@@ -15,7 +15,7 @@ from erp_api.main import create_app
 from fastapi import FastAPI
 
 
-@pytest.fixture()
+@pytest.fixture
 def app() -> FastAPI:
     return create_app()
 
@@ -52,7 +52,8 @@ async def test_docs_renders_self_hosted_redoc(app: FastAPI) -> None:
     assert 'src="/docs/redoc.standalone.js"' in body
     assert "<script>" not in body, "no inline script on the reference page"
     assert _external_refs(body) == []
-    assert "http://" not in body and "https://" not in body
+    assert "http://" not in body
+    assert "https://" not in body
 
 
 async def test_docs_security_headers_allow_only_self_hosted_script(app: FastAPI) -> None:

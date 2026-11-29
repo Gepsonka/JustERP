@@ -12,8 +12,8 @@ import { jwtEnv, loadStackFile, stackEnv } from "./e2e-live/stack-env.js";
  * `skipped` flag from the global setup (a missing stack under `CI` is
  * a hard failure there, never a silent pass).
  */
-const webPort = Number(process.env["PLAYWRIGHT_PORT"] ?? "5258");
-const apiPort = Number(process.env["PLAYWRIGHT_API_PORT"] ?? "8158");
+const webPort = Number(process.env.PLAYWRIGHT_PORT ?? "5258");
+const apiPort = Number(process.env.PLAYWRIGHT_API_PORT ?? "8158");
 const baseURL = `http://127.0.0.1:${webPort}`;
 const apiURL = `http://127.0.0.1:${apiPort}`;
 
@@ -22,9 +22,8 @@ const supabaseUrl = stackEnv("SUPABASE_URL");
 const anonKey = stackEnv("SUPABASE_ANON_KEY");
 const databaseUrl = stackEnv("DATABASE_URL");
 const stackPresent = databaseUrl !== "" && supabaseUrl !== "";
-const viteSupabaseUrl =
-  process.env["VITE_SUPABASE_URL"] ?? stackFile["VITE_SUPABASE_URL"] ?? supabaseUrl;
-const viteAnonKey = process.env["VITE_SUPABASE_ANON_KEY"] ?? anonKey;
+const viteSupabaseUrl = process.env.VITE_SUPABASE_URL ?? stackFile.VITE_SUPABASE_URL ?? supabaseUrl;
+const viteAnonKey = process.env.VITE_SUPABASE_ANON_KEY ?? anonKey;
 const jwt = jwtEnv(supabaseUrl);
 
 export default defineConfig({

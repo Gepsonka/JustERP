@@ -182,6 +182,7 @@ class RequestHookContext:
         return self.engine.registries.services
 
     async def get(self, entity: str, document_id: Any) -> Any:
+        """Read one document of ``entity``; an unparsable id is NotFound."""
         try:
             wanted = UUID(str(document_id))
         except ValueError as exc:
@@ -193,6 +194,7 @@ class RequestHookContext:
         return await read_document(self.engine, entity, wanted)
 
     async def insert(self, entity: str, values: Mapping[str, Any]) -> Any:
+        """Create a nested document through the write path, staging its events here."""
         child = RequestHookContext(
             tenant_id=self.tenant_id,
             user_id=self.user_id,
@@ -208,13 +210,15 @@ class RequestHookContext:
         return document
 
     def emit(self, event_type: str, payload: Mapping[str, Any] | None = None) -> None:
+        """Stage an outbox event that commits with this request."""
         self.staged_events.append({"event_type": event_type, "payload": dict(payload or {})})
 
     def sudo(self, *, reason: str) -> HookContext:
+        """Return a context that bypasses permission checks; ``reason`` is audited."""
         if not reason.strip():
             raise ValueError("sudo() requires a non-blank reason so the escalation is auditable")
         self.escalations.append(reason)
-        return cast(HookContext, self)
+        return cast("HookContext", self)
 
     async def settings(self, entity: str) -> Any:
         """Load the tenant's frozen settings snapshot for ``entity`` (issue #37).

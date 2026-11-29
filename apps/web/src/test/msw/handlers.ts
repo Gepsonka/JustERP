@@ -1,5 +1,5 @@
-import { http, HttpResponse, type HttpHandler } from "msw";
 import type { CompiledView, EntityMeta, TenantMembership } from "@justerp/engine";
+import { http, HttpResponse, type HttpHandler } from "msw";
 
 export interface FakeBackendOptions {
   meta: EntityMeta;
@@ -43,8 +43,7 @@ function treeAnchor(
 ): Record<string, unknown> | undefined {
   if (typeof value !== "string" || value === "") return undefined;
   return (
-    records.find((record) => record["id"] === value) ??
-    records.find((record) => record["name"] === value)
+    records.find((record) => record.id === value) ?? records.find((record) => record.name === value)
   );
 }
 
@@ -54,29 +53,29 @@ function treeMatchIds(records: Record<string, unknown>[], condition: Condition):
   const anchor = treeAnchor(records, condition.value);
   if (anchor === undefined) return matched;
   const descendants = condition.op === "descendant_of";
-  if (condition.include_self === true) matched.add(anchor["id"]);
+  if (condition.include_self === true) matched.add(anchor.id);
   if (descendants) {
-    let frontier: unknown[] = [anchor["id"]];
+    let frontier: unknown[] = [anchor.id];
     const seen = new Set<unknown>(frontier);
     while (frontier.length > 0) {
       const next: unknown[] = [];
       for (const record of records) {
-        if (frontier.includes(record["parent"]) && !seen.has(record["id"])) {
-          seen.add(record["id"]);
-          matched.add(record["id"]);
-          next.push(record["id"]);
+        if (frontier.includes(record.parent) && !seen.has(record.id)) {
+          seen.add(record.id);
+          matched.add(record.id);
+          next.push(record.id);
         }
       }
       frontier = next;
     }
     return matched;
   }
-  let current = anchor["parent"];
-  const seen = new Set<unknown>([anchor["id"]]);
+  let current = anchor.parent;
+  const seen = new Set<unknown>([anchor.id]);
   while (current !== null && current !== undefined && !seen.has(current)) {
     seen.add(current);
     matched.add(current);
-    current = records.find((record) => record["id"] === current)?.["parent"];
+    current = records.find((record) => record.id === current)?.parent;
   }
   return matched;
 }
@@ -93,7 +92,7 @@ function matchesCondition(
   if (condition.op === "descendant_of" || condition.op === "ancestor_of") {
     // The mock filters one entity's records, so the walk anchors against
     // the same in-memory list (ids are unique across the mock).
-    return treeMatchIds(records, condition).has(record["id"]);
+    return treeMatchIds(records, condition).has(record.id);
   }
   const actual = record[condition.field];
   switch (condition.op) {
@@ -115,7 +114,7 @@ function parseFilters(raw: string | null): Condition | null {
   if (raw === null || raw === "") return null;
   try {
     const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed === "object" && parsed !== null) return parsed as Condition;
+    if (typeof parsed === "object" && parsed !== null) return parsed;
     return null;
   } catch {
     return null;
@@ -140,7 +139,7 @@ export function fakeBackend(entity: string, options: FakeBackendOptions): HttpHa
       return HttpResponse.json(options.meta, { headers: { ETag: etag } });
     }),
     http.get(`/api/v1/meta/${entity}/views/:viewType`, ({ params, request }) => {
-      const viewType = params["viewType"];
+      const viewType = params.viewType;
       const view =
         viewType === "form"
           ? options.formView
@@ -185,7 +184,7 @@ export function fakeBackend(entity: string, options: FakeBackendOptions): HttpHa
       return HttpResponse.json({ items: page, next_cursor: next });
     }),
     http.get(`/api/v1/resource/${entity}/:id`, ({ params }) => {
-      const found = records.find((record) => record["id"] === params["id"]);
+      const found = records.find((record) => record.id === params.id);
       if (found === undefined) {
         return HttpResponse.json({ title: "not found" }, { status: 404 });
       }
@@ -199,19 +198,19 @@ export function fakeBackend(entity: string, options: FakeBackendOptions): HttpHa
       return HttpResponse.json(created, { status: 201 });
     }),
     http.patch(`/api/v1/resource/${entity}/:id`, async ({ params, request }) => {
-      const index = records.findIndex((record) => record["id"] === params["id"]);
+      const index = records.findIndex((record) => record.id === params.id);
       if (index === -1) {
         return HttpResponse.json({ title: "not found" }, { status: 404 });
       }
       const body = (await request.json()) as Record<string, unknown>;
       const current = records[index] as Record<string, unknown>;
-      if (body["version"] !== current["version"]) {
+      if (body.version !== current.version) {
         return HttpResponse.json(
-          { title: "modified concurrently", details: { current_version: current["version"] } },
+          { title: "modified concurrently", details: { current_version: current.version } },
           { status: 409 },
         );
       }
-      const next = { ...current, ...body, version: (current["version"] as number) + 1 };
+      const next = { ...current, ...body, version: (current.version as number) + 1 };
       records[index] = next;
       return HttpResponse.json(next);
     }),
@@ -234,16 +233,16 @@ export function fakeBackend(entity: string, options: FakeBackendOptions): HttpHa
                 { status: 409 },
               );
             }
-            if (body["version"] !== current["version"]) {
+            if (body.version !== current.version) {
               return HttpResponse.json(
                 {
                   title: "modified concurrently",
-                  details: { current_version: current["version"] },
+                  details: { current_version: current.version },
                 },
                 { status: 409 },
               );
             }
-            const next = { ...current, ...body, version: (current["version"] as number) + 1 };
+            const next = { ...current, ...body, version: (current.version as number) + 1 };
             if (options.settings !== undefined) options.settings.record = next;
             return HttpResponse.json(next);
           }),

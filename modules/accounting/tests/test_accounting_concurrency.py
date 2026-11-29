@@ -232,7 +232,8 @@ async def test_concurrent_year_reopen_cancels_once(
         year = await admin.fetchrow(
             "SELECT is_closed FROM accounting.fiscal_year WHERE id = $1", uuid.UUID(year_id)
         )
-        assert year is not None and not bool(year["is_closed"])
+        assert year is not None
+        assert not bool(year["is_closed"])
     finally:
         await admin.close()
 
@@ -252,7 +253,7 @@ async def test_concurrent_period_close_and_reopen(
     periods = await api_request(
         admin_app, "GET", f"/api/v1/resource/{PERIOD}?limit=100&order_by=start_date"
     )
-    first_id = sorted(periods.json()["items"], key=lambda item: item["start_date"])[0]["id"]
+    first_id = min(periods.json()["items"], key=lambda item: item["start_date"])["id"]
 
     async def close_once() -> Any:
         app = app_for(accounting_tenants["users"]["manager"], ("Accounts Manager",))

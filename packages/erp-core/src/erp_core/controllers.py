@@ -82,11 +82,11 @@ class Controller:
 
     async def validate(self) -> None:
         """Check the document before writing. Owners and mixins chain via ``super()``."""
-        return None
+        return
 
     async def on_submit(self) -> None:
         """React to document submission. Owners and mixins chain via ``super()``."""
-        return None
+        return
 
 
 class ControllerRegistryError(Exception):
@@ -440,6 +440,8 @@ def global_controller_registrations() -> tuple[
 
 
 def computed(field: str, **kwargs: Any) -> Callable[[F], F]:
+    """Mark a controller method as the computation of ``field``."""
+
     def deco(fn: F) -> F:
         fn._computed_field = field  # type: ignore[attr-defined]  # registry marker set by decorator
         fn._computed_kwargs = kwargs  # type: ignore[attr-defined]  # registry marker set by decorator

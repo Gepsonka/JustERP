@@ -1,4 +1,3 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   isPlatformJobActive,
   isPlatformJobSucceeded,
@@ -14,6 +13,7 @@ import {
   type PlatformJob,
   type UninstallPreview,
 } from "@justerp/engine";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getApi } from "../app/api.js";
 
 /**
@@ -26,8 +26,7 @@ export function useModuleCatalog() {
   return useQuery({
     queryKey: moduleKeys.list(),
     enabled: tenantId !== null,
-    queryFn: async ({ signal }): Promise<ModuleSummary[]> =>
-      getApi().listModules({ signal }),
+    queryFn: async ({ signal }): Promise<ModuleSummary[]> => getApi().listModules({ signal }),
   });
 }
 
@@ -37,8 +36,7 @@ export function useModuleDetail(name: string) {
   return useQuery({
     queryKey: moduleKeys.detail(name),
     enabled: tenantId !== null && name.length > 0,
-    queryFn: async ({ signal }): Promise<ModuleDetail> =>
-      getApi().getModule(name, { signal }),
+    queryFn: async ({ signal }): Promise<ModuleDetail> => getApi().getModule(name, { signal }),
   });
 }
 
@@ -53,10 +51,7 @@ export function useEnableModule() {
   return useMutation({
     mutationFn: (name: string): Promise<EnableResult> => getApi().enableModule(name),
     onSuccess: (result) => {
-      const extra =
-        result.to_enable.length > 1
-          ? ` (${result.to_enable.length} modules)`
-          : "";
+      const extra = result.to_enable.length > 1 ? ` (${result.to_enable.length} modules)` : "";
       pushToast({ variant: "success", title: `${result.requested} enabled${extra}.` });
       void queryClient.invalidateQueries({ queryKey: moduleKeys.all });
       void queryClient.invalidateQueries({ queryKey: navigationKeys.all });
@@ -82,10 +77,7 @@ export function useDisableModule() {
     mutationFn: (input: { name: string; force: boolean }): Promise<DisableResult> =>
       getApi().disableModule(input.name, { force: input.force }),
     onSuccess: (result) => {
-      const extra =
-        result.to_disable.length > 1
-          ? ` (${result.to_disable.length} modules)`
-          : "";
+      const extra = result.to_disable.length > 1 ? ` (${result.to_disable.length} modules)` : "";
       pushToast({ variant: "success", title: `${result.target} disabled${extra}.` });
       void queryClient.invalidateQueries({ queryKey: moduleKeys.all });
       void queryClient.invalidateQueries({ queryKey: navigationKeys.all });

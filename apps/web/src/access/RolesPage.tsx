@@ -1,5 +1,3 @@
-import { useState } from "react";
-import type { FormEvent, JSX } from "react";
 import { ApiError, formatNumber, useI18n, type AccessRole } from "@justerp/engine";
 import {
   Badge,
@@ -27,6 +25,7 @@ import {
   TableRow,
 } from "@justerp/ui";
 import { Pencil, Plus, ShieldCheck, Trash2 } from "lucide-react";
+import { useState, type SyntheticEvent, type JSX } from "react";
 import { useAccessRoles, useCreateRole, useDeleteRole, useUpdateRole } from "./useAccess.js";
 
 /** One row's edit dialog (create and rename share it). */
@@ -48,7 +47,7 @@ function RoleDialog({
   const [error, setError] = useState<string | null>(null);
   const pending = createRole.isPending || updateRole.isPending;
 
-  async function onSubmit(event: FormEvent): Promise<void> {
+  async function onSubmit(event: SyntheticEvent): Promise<void> {
     event.preventDefault();
     setError(null);
     try {

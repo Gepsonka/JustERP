@@ -1,7 +1,3 @@
-import { useEffect, useState } from "react";
-import type { JSX } from "react";
-import { useForm } from "react-hook-form";
-import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { ApiError, useI18n, type CustomField } from "@justerp/engine";
 import {
@@ -16,6 +12,9 @@ import {
   Switch,
   Textarea,
 } from "@justerp/ui";
+import { useEffect, useState, type JSX } from "react";
+import { useForm } from "react-hook-form";
+import { z } from "zod";
 
 /** Custom field types the API accepts for this ticket (#13). */
 export const CUSTOM_FIELD_TYPES = [
@@ -32,7 +31,7 @@ export type CustomFieldType = (typeof CUSTOM_FIELD_TYPES)[number];
 
 const NAME_PATTERN = /^[a-z][a-z0-9_]{1,40}$/;
 
-type FormValues = {
+interface FormValues {
   label: string;
   name: string;
   type: CustomFieldType;
@@ -40,7 +39,7 @@ type FormValues = {
   required: boolean;
   inListView: boolean;
   helpText: string;
-};
+}
 
 export interface CustomFieldSubmit {
   label: string;
@@ -75,7 +74,9 @@ export interface CustomFieldFormProps {
   /** Field being edited, or null when adding. Type and name are immutable. */
   editing: CustomField | null;
   pending: boolean;
-  onSubmit(values: CustomFieldSubmit): void | Promise<unknown>;
+  // Sync and async submit handlers are both accepted; the form awaits neither.
+  // eslint-disable-next-line @typescript-eslint/no-invalid-void-type
+  onSubmit: (values: CustomFieldSubmit) => void | Promise<unknown>;
 }
 
 /**
@@ -164,7 +165,7 @@ export function CustomFieldForm({ editing, pending, onSubmit }: CustomFieldFormP
   }
 
   /** Map API `errors: [{ field, message }]` onto the matching control. */
-  function submitWithServerErrors(event: React.FormEvent): void {
+  function submitWithServerErrors(event: React.SyntheticEvent): void {
     event.preventDefault();
     void handleSubmit(submit)().catch((caught: unknown) => {
       if (!(caught instanceof ApiError)) {

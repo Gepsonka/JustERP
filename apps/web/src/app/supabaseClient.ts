@@ -9,8 +9,8 @@ let cached: SupabaseClient | null = null;
  */
 export function getSupabase(): SupabaseClient {
   if (cached !== null) return cached;
-  const url = import.meta.env["VITE_SUPABASE_URL"] as string | undefined;
-  const anonKey = import.meta.env["VITE_SUPABASE_ANON_KEY"] as string | undefined;
+  const url = import.meta.env.VITE_SUPABASE_URL as string | undefined;
+  const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
   if (url === undefined || url === "" || anonKey === undefined || anonKey === "") {
     throw new Error(
       "Missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY. Copy them from .env.example.",

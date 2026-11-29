@@ -11,7 +11,7 @@ import {
   type ThemeOverride,
 } from "../src/theme/index.js";
 
-const read = (p: string) => JSON.parse(readFileSync(resolve(__dirname, "..", p), "utf8"));
+const read = (p: string): unknown => JSON.parse(readFileSync(resolve(__dirname, "..", p), "utf8"));
 const base = read("themes/justerp.theme.json") as ThemeConfig;
 const harbor = read("themes/examples/harbor.theme.json") as ThemeOverride;
 const override = (o: Partial<ThemeOverride>): ThemeOverride => ({
@@ -43,8 +43,8 @@ describe("default theme", () => {
     for (const mode of ["light", "dark"] as const) {
       // Chart and card tokens are required theme keys; the cast only
       // satisfies `noUncheckedIndexedAccess` for the record lookup.
-      const mark = theme.colors[mode][`chart-${series}`] as string;
-      const card = theme.colors[mode].card as string;
+      const mark = theme.colors[mode][`chart-${series}`]!;
+      const card = theme.colors[mode].card!;
       expect(
         contrastRatio(mark, card),
         `chart-${series} on card (${mode}): ${mark} vs ${card}`,

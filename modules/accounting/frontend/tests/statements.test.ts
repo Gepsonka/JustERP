@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { formatStatementMoney, formatStatementPercent } from "../src/statements.js";
+import {
+  formatStatementMoney,
+  formatStatementPercent,
+  statementColumnLabel,
+} from "../src/statements.js";
 
 describe("statement formatting", () => {
   it("formats percent values per locale without hard-coded spacing", () => {
@@ -18,12 +22,12 @@ describe("statement formatting", () => {
     expect(formatStatementMoney("1234.5", null, "de")).toBe("1.234,50");
   });
 });
-import { statementColumnLabel } from "../src/statements.js";
 
 describe("statement column labels", () => {
   const t = (key: string, args?: Record<string, unknown>): string => {
     if (key === "accounting.statements.as_of") return "Állapot ekkor";
-    if (key === "accounting.statements.period_range") return `${args?.["from"]} – ${args?.["to"]}`;
+    if (key === "accounting.statements.period_range")
+      return `${String(args?.from)} – ${String(args?.to)}`;
     return key;
   };
   const column = {

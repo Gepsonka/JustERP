@@ -4,8 +4,8 @@
  * Results download through `saveDownloadedFile`, which anchors a blob
  * URL click so the browser keeps its own download UX (filename, folder).
  */
-import { useMutation, useQuery } from "@tanstack/react-query";
 import { useSessionStore } from "@justerp/engine";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import {
   downloadExport,
   downloadImportErrors,
@@ -70,7 +70,7 @@ export function useTransferJob(
   });
 }
 
-export interface StartExportVariables extends StartExportOptions {}
+export type StartExportVariables = StartExportOptions;
 
 /** Start an export of the list's current view (finished-file job). */
 export function useStartExport(entity: string) {

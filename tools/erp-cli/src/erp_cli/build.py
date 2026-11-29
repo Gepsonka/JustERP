@@ -39,16 +39,16 @@ from packaging.specifiers import SpecifierSet
 from packaging.version import Version
 
 from erp_cli.build_deps import (
-    collect_module_python_requirements as collect_module_python_requirements,
+    collect_module_python_requirements as collect_module_python_requirements,  # noqa: PLC0414 explicit re-export (mypy no_implicit_reexport)
 )
 from erp_cli.build_deps import (
-    render_backend_package_requirements as render_backend_package_requirements,
+    render_backend_package_requirements as render_backend_package_requirements,  # noqa: PLC0414 explicit re-export (mypy no_implicit_reexport)
 )
 from erp_cli.build_deps import (
     render_backend_requirements,
 )
 from erp_cli.build_deps import (
-    render_backend_thirdparty_requirements as render_backend_thirdparty_requirements,
+    render_backend_thirdparty_requirements as render_backend_thirdparty_requirements,  # noqa: PLC0414 explicit re-export (mypy no_implicit_reexport)
 )
 from erp_cli.common import repo_root as default_repo_root
 
@@ -370,7 +370,7 @@ def check_platform(what: str, specifier: str, current: str, *, origin: Path | No
 
 def _run(cmd: list[str], *, cwd: Path | None = None) -> str:
     try:
-        completed = subprocess.run(cmd, check=True, capture_output=True, text=True, cwd=cwd)
+        completed = subprocess.run(cmd, check=True, capture_output=True, text=True, cwd=cwd)  # noqa: S603 fixed argv built from trusted settings, no shell
     except FileNotFoundError as exc:
         raise BuildError(f"Cannot run '{cmd[0]}': executable not found on PATH.") from exc
     except subprocess.CalledProcessError as exc:
@@ -395,7 +395,8 @@ def _fetch_git(
     source: ModuleSource, *, cache_dir: Path, locked_commit: str | None
 ) -> tuple[Path, str]:
     """Clone or reuse the cached clone; return (directory, commit)."""
-    assert source.git is not None and source.ref is not None
+    assert source.git is not None
+    assert source.ref is not None
     digest = hashlib.sha256(source.git.encode("utf-8")).hexdigest()[:16]
     dest = cache_dir / f"{source.name}-{digest}"
     if dest.is_dir() and locked_commit is not None:
@@ -526,7 +527,8 @@ def fetch_modules(
             source_dir = (manifest_dir / source.path).resolve()
             pin = {"path": source.path}
         elif source.kind == "git":
-            assert source.git is not None and source.ref is not None
+            assert source.git is not None
+            assert source.ref is not None
             if frozen and locked is None:
                 raise BuildError(
                     f"Module '{source.name}': --frozen needs a lockfile entry "
@@ -937,7 +939,7 @@ def apply_module_selection(
     local_origins: dict[str, str] = origins if origins is not None else {}
     overlap = set(wanted) & set(excluded)
     if overlap:
-        name = sorted(overlap)[0]
+        name = min(overlap)
         raise BuildError(
             f"module '{name}' is both included (--modules) and excluded (--without): remove one."
         )
@@ -1072,7 +1074,7 @@ def apply_module_selection(
                 candidate_dir = Path(repo_root) / "modules" / candidate
                 try:
                     candidate_manifest = load_manifest(candidate_dir / "module.yaml")
-                except Exception:
+                except Exception:  # noqa: S112 one unreadable item is skipped; the rest still load
                     continue
                 triggers = candidate_manifest.auto_install_triggers()
                 if not triggers:
@@ -1108,7 +1110,7 @@ def apply_module_selection(
                 changed = True
     pulled_back = closure & set(excluded)
     if pulled_back:
-        missing = sorted(pulled_back)[0]
+        missing = min(pulled_back)
         chain: list[str] | None = None
         # Name both sides: the kept module that needs it and the excluded one.
         keeper: str | None = None
@@ -1925,7 +1927,7 @@ def _docker_build(
     cmd.append("--push" if push else "--load")
     cmd.append(str(context))
     try:
-        subprocess.run(cmd, check=True, cwd=context)
+        subprocess.run(cmd, check=True, cwd=context)  # noqa: S603 fixed argv built from trusted settings, no shell
     except FileNotFoundError as exc:
         raise BuildError("Cannot run 'docker': executable not found on PATH.") from exc
     except subprocess.CalledProcessError as exc:
@@ -2052,9 +2054,9 @@ def run_build(
     out.mkdir(parents=True, exist_ok=True)
     try:
         out_rel = out.resolve().relative_to(repo_root.resolve())
-        out_prefix = "" if out_rel == Path(".") else out_rel.as_posix()
+        out_prefix = "" if out_rel == Path() else out_rel.as_posix()
         build_context: str | None = (
-            "." if out_rel == Path(".") else "/".join([".."] * len(out_rel.parts))
+            "." if out_rel == Path() else "/".join([".."] * len(out_rel.parts))
         )
     except ValueError:
         typer.echo(
@@ -2105,7 +2107,7 @@ def run_build(
     for key, target in written.items():
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(contents[key], encoding="utf-8", newline="\n")
-    os.chmod(written["entrypoint"], 0o755)
+    os.chmod(written["entrypoint"], 0o755)  # noqa: S103 the written entrypoint must be executable
     if push:
         _docker_build(
             context=repo_root,

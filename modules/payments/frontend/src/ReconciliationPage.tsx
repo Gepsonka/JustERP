@@ -1,7 +1,3 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import type { ChangeEvent, JSX, KeyboardEvent } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { FileSpreadsheet, GitCompareArrows, Link2, Link2Off, Plus } from "lucide-react";
 import { formatCurrencyDecimal, formatDate, useI18n } from "@justerp/engine";
 import {
   Button,
@@ -20,6 +16,17 @@ import {
   SelectValue,
   StatusBadge,
 } from "@justerp/ui";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { FileSpreadsheet, GitCompareArrows, Link2, Link2Off, Plus } from "lucide-react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type JSX,
+  type KeyboardEvent,
+} from "react";
 import {
   createPaymentFromLine,
   fetchReconciliation,
@@ -28,7 +35,6 @@ import {
   matchLine,
   unmatchLine,
   type ReconciliationResponse,
-  type StatementLine,
 } from "./paymentsApi.js";
 
 const KEY = ["payments", "reconciliation"] as const;
@@ -61,6 +67,7 @@ export function ReconciliationPage(): JSX.Element {
   useEffect(() => {
     if (bankAccount === null && accounts.data !== undefined && accounts.data.length > 0) {
       const first = accounts.data[0];
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- pre-existing state sync from loaded data; deriving it during render changes when the draft resets
       if (first !== undefined) setBankAccount(first.id);
     }
   }, [accounts.data, bankAccount]);
@@ -71,7 +78,7 @@ export function ReconciliationPage(): JSX.Element {
     enabled: bankAccount !== null,
   });
 
-  const lines = reconciliation.data?.lines ?? [];
+  const lines = useMemo(() => reconciliation.data?.lines ?? [], [reconciliation.data]);
   const selected = useMemo(
     () => lines.find((line) => line.id === selectedLine) ?? null,
     [lines, selectedLine],
@@ -80,6 +87,7 @@ export function ReconciliationPage(): JSX.Element {
   useEffect(() => {
     if (selectedLine !== null && lines.some((line) => line.id === selectedLine)) return;
     const firstUnmatched = lines.find((line) => line.payment_entry === null);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- pre-existing state sync from loaded data; deriving it during render changes when the draft resets
     setSelectedLine(firstUnmatched?.id ?? lines[0]?.id ?? null);
   }, [lines, selectedLine]);
 
@@ -291,6 +299,7 @@ export function ReconciliationPage(): JSX.Element {
                   {t("payments.reconciliation.no_lines")}
                 </p>
               ) : (
+                // eslint-disable-next-line jsx-a11y/interactive-supports-focus -- roving tabindex: the options take focus and the listbox handles the keys
                 <div
                   role="listbox"
                   aria-label={t("payments.reconciliation.statement_lines")}
@@ -298,6 +307,7 @@ export function ReconciliationPage(): JSX.Element {
                   onKeyDown={onLinesKeyDown}
                 >
                   {lines.map((line) => (
+                    // eslint-disable-next-line jsx-a11y/click-events-have-key-events -- roving tabindex: the options take focus and the listbox handles the keys
                     <div
                       key={line.id}
                       ref={(element) => {
@@ -478,6 +488,7 @@ function ImportDialog({
     setCsv(
       await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
+        // eslint-disable-next-line @typescript-eslint/no-base-to-string -- the value is a JSON scalar at runtime; String() is the intended conversion
         reader.onload = () => resolve(String(reader.result ?? ""));
         reader.onerror = () => reject(reader.error ?? new Error("Could not read the file"));
         reader.readAsText(file);

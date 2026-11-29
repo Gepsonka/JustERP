@@ -60,6 +60,7 @@ class CountryDefaultsOut(BaseModel):
 
     @classmethod
     def from_defaults(cls, defaults: CountryDefaults) -> CountryDefaultsOut:
+        """Build the response model from a country pack's defaults."""
         return cls(
             code=defaults.code,
             name=defaults.name,

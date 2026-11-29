@@ -60,9 +60,7 @@ describe("useModuleRoutes", () => {
       routes: [
         {
           path: "/printing/formats/:formatId",
-          component: (() => null) as unknown as import("react").ComponentType<
-            Record<string, unknown>
-          >,
+          component: () => null,
           permission: "printing.PrintFormat:read",
         },
       ],

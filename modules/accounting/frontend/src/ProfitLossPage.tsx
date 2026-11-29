@@ -1,15 +1,10 @@
-import { useState, type JSX } from "react";
 import { ApiError, useI18n } from "@justerp/engine";
 import { Button, Card, CardContent, CardHeader, CardTitle } from "@justerp/ui";
 import { Download, Printer, TrendingUp } from "lucide-react";
+import { useState, type JSX } from "react";
 import { downloadStatementCsv, type ProfitAndLossRow } from "./accountingApi.js";
 import { DrillDownDialog, type DrillDownTarget } from "./DrillDownDialog.js";
 import { StatementPeriodControls } from "./StatementPeriodControls.js";
-import {
-  StatementTreeGrid,
-  type StatementColumn,
-  type StatementTreeRow,
-} from "./StatementTreeGrid.js";
 import {
   formatStatementMoney,
   formatStatementPercent,
@@ -23,6 +18,11 @@ import {
   useStatementDefaults,
   type StatementControlValue,
 } from "./statements.js";
+import {
+  StatementTreeGrid,
+  type StatementColumn,
+  type StatementTreeRow,
+} from "./StatementTreeGrid.js";
 
 function treeRows(rows: ProfitAndLossRow[]): StatementTreeRow<ProfitAndLossRow>[] {
   return rows.map((row) => ({
@@ -105,6 +105,7 @@ export function ProfitLossPage(): JSX.Element {
       </section>
     );
   }
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
   if (statement.isError || statement.data === undefined) {
     const forbidden = statement.error instanceof ApiError && statement.error.status === 403;
     return (
@@ -139,7 +140,7 @@ export function ProfitLossPage(): JSX.Element {
       label: t("accounting.statements.change_percent"),
       render: (row) => {
         const change = row.data.changes[lastColumn];
-        return change === null || change === undefined || change.percent === null
+        return change?.percent === null || change?.percent === undefined
           ? "—"
           : formatStatementPercent(change.percent, language);
       },
@@ -193,6 +194,7 @@ export function ProfitLossPage(): JSX.Element {
         <CardContent>
           <dl className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {data.columns.map((column, index) => (
+              // eslint-disable-next-line react/no-array-index-key -- positional list without a stable id; items are never reordered
               <div key={`${column.label}-${index}`} className="flex flex-col">
                 <dt className="text-xs text-muted-foreground">{column.label}</dt>
                 <dd className="text-lg font-semibold tabular-nums">

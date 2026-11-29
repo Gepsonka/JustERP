@@ -302,7 +302,8 @@ async def test_submit_cancel_need_the_matching_right(members: dict[str, Any]) ->
         json={"version": doc["version"]},
     )
     assert refused.status_code == 403
-    assert WIDGET in refused.json()["detail"] and "submit" in refused.json()["detail"]
+    assert WIDGET in refused.json()["detail"]
+    assert "submit" in refused.json()["detail"]
 
     stranger = await _request(
         visitor_app,

@@ -188,7 +188,6 @@ def _encrypt_webhook_secret(plaintext: str) -> str:
 
 def _validate_webhook_data(data: Mapping[str, Any]) -> dict[str, Any]:
     """Shape checks mirroring the subscription endpoints (no network, no secrets)."""
-
     name = data.get("name")
     if not isinstance(name, str) or not name or len(name) > 200:
         raise errors.ValidationError(

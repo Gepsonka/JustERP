@@ -241,7 +241,7 @@ async def _validate_mentions(
 
 
 async def _actor_labels(engine: EngineHandle, user_ids: Sequence[UUID]) -> dict[str, str | None]:
-    """Display names for timeline actors (issue #168), one query.
+    r"""Display names for timeline actors (issue #168), one query.
 
     Returns ``{str(id): display_name or None}``; unknown ids are absent so
     callers fall back to ``"Someone"`` instead of showing a raw UUID.
@@ -406,7 +406,7 @@ async def _notify_mentioned(
     targets = [user_id for user_id in mentions if user_id != str(engine.user_id)]
     if not targets:
         return
-    commenter = author_label if author_label else "Someone"
+    commenter = author_label or "Someone"
     excerpt = body if len(body) <= 280 else body[:277] + "..."
     await engine.features.call(
         "notifications.send",

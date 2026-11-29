@@ -81,7 +81,7 @@ function cjsEntrySource(specifier: string): string {
   const keys = new Set([...Object.keys(namespace)]);
   const fallback = (namespace as { default?: unknown }).default;
   if (typeof fallback === "object" && fallback !== null) {
-    for (const key of Object.keys(fallback as Record<string, unknown>)) keys.add(key);
+    for (const key of Object.keys(fallback)) keys.add(key);
   }
   const names = [...keys]
     .filter((name) => /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name))

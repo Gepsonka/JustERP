@@ -392,7 +392,7 @@ def _available_when(value: object, source: Path) -> tuple[AvailableWhen, ...]:
         if not isinstance(name, str) or not name:
             raise ManifestError(f"{where} '{kind}' must be a non-empty string.")
         # `set(raw)` above already proved `kind` is one of the four keys.
-        checks.append(AvailableWhen(kind=cast(AvailableWhenKind, kind), name=name))
+        checks.append(AvailableWhen(kind=cast("AvailableWhenKind", kind), name=name))
     return tuple(checks)
 
 

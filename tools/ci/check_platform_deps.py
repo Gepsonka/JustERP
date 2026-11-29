@@ -226,6 +226,7 @@ def _metadata_available() -> bool:
 
 
 def main() -> int:
+    """Check platform package dependencies; return the exit code."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", default=".", help="Repository root")
     args = parser.parse_args()

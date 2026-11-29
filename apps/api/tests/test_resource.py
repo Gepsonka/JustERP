@@ -644,7 +644,8 @@ async def test_concurrent_creates_never_duplicate_names(seed: dict[str, Any]) ->
 
     Each request holds a request-pool connection while allocating its name;
     the dedicated naming pool keeps this from deadlocking (10 request-pool
-    connections would otherwise starve 30 concurrent creates)."""
+    connections would otherwise starve 30 concurrent creates).
+    """
     app = _app_for(seed["tenant_a"])
 
     async def _create_one(index: int) -> str:

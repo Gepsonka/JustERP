@@ -16,7 +16,7 @@ import json
 import os
 import uuid
 from collections.abc import AsyncIterator
-from typing import Any
+from typing import Any, Self
 from uuid import UUID
 
 import asyncpg
@@ -258,7 +258,7 @@ class _EngineScope:
         self.conn = conn
         return conn
 
-    async def __aexit__(self, *exc: Any) -> None:
+    async def __aexit__(self, *exc: object) -> None:
         assert self.conn is not None
         await self.conn.close()
 
@@ -323,11 +323,11 @@ class _FakeSmtpServer:
         raw: Any = sockets[0].getsockname()
         return int(raw[1])
 
-    async def __aenter__(self) -> _FakeSmtpServer:
+    async def __aenter__(self) -> Self:
         self._server = await asyncio.start_server(self._handle, "127.0.0.1", 0)
         return self
 
-    async def __aexit__(self, *exc: Any) -> None:
+    async def __aexit__(self, *exc: object) -> None:
         assert self._server is not None
         self._server.close()
         await self._server.wait_closed()
@@ -366,7 +366,7 @@ class _FakeSmtpServer:
                         data_lines.append(line)
                     continue
                 upper = line.upper()
-                if upper.startswith("EHLO") or upper.startswith("HELO"):
+                if upper.startswith(("EHLO", "HELO")):
                     await _write("250-fake\r\n250 HELP")
                 elif upper.startswith("MAIL FROM:"):
                     mail_from = line[len("MAIL FROM:") :].strip()
@@ -560,7 +560,8 @@ async def test_notify_rolls_back_with_caller_transaction(
     notify_seed: dict[str, Any],
 ) -> None:
     """In-app rows are created inside the caller's transaction: a caller
-    rollback removes the notification (and any queued email) with it."""
+    rollback removes the notification (and any queued email) with it.
+    """
     tenant_id = notify_seed["member"]["tenant_id"]
     seller_id = notify_seed["seller_id"]
     conn = await asyncpg.connect(ENGINE_DSN)
@@ -615,7 +616,8 @@ async def test_notify_email_channel_queues_outbox(notify_seed: dict[str, Any]) -
 
 async def test_notify_templates_see_theme_tokens(notify_seed: dict[str, Any]) -> None:
     """Notification templates render the tenant brand (issue #109): the
-    caller context wins, otherwise the theme layer fills ``theme`` in."""
+    caller context wins, otherwise the theme layer fills ``theme`` in.
+    """
     admin: asyncpg.Connection = notify_seed["admin"]
     tenant_id = notify_seed["member"]["tenant_id"]
     await admin.execute(
@@ -798,7 +800,8 @@ async def test_inbox_list_count_and_read_flow(notify_seed: dict[str, Any]) -> No
     items = listed.json()["items"]
     assert len(items) == 2
     assert listed.json()["next_cursor"] is None
-    assert items[0]["subject"] != "" and items[0]["created_at"] >= items[1]["created_at"]
+    assert items[0]["subject"] != ""
+    assert items[0]["created_at"] >= items[1]["created_at"]
 
     count = await _request(app, "GET", "/api/v1/notifications/unread-count")
     assert count.json() == {"count": 2}
@@ -837,9 +840,7 @@ async def test_inbox_keyset_paging(notify_seed: dict[str, Any]) -> None:
     second = await _request(
         app, "GET", "/api/v1/notifications", params={"limit": 2, "cursor": body["next_cursor"]}
     )
-    assert [item["id"] for item in second.json()["items"]] not in (
-        [item["id"] for item in body["items"]],
-    )
+    assert [item["id"] for item in second.json()["items"]] != [item["id"] for item in body["items"]]
     assert len(second.json()["items"]) == 1
     assert second.json()["next_cursor"] is None
 
@@ -961,7 +962,8 @@ async def test_mention_creates_inapp_notification_for_mentioned_user(
     notify_seed: dict[str, Any],
 ) -> None:
     """Posting a comment that mentions the seller notifies the seller
-    (linked to the document) but not the author; the mention event still flows."""
+    (linked to the document) but not the author; the mention event still flows.
+    """
     app = _member_app(notify_seed)
     tenant_id = notify_seed["member"]["tenant_id"]
     seller_id = notify_seed["seller_id"]
@@ -1131,7 +1133,8 @@ async def test_send_email_dead_after_max_attempts(
         notify_config.get_smtp_settings.cache_clear()
     assert row["status"] == "dead"
     assert row["attempts"] == MAX_ATTEMPTS
-    assert row["last_error"] is not None and "attacker" not in row["last_error"].lower()
+    assert row["last_error"] is not None
+    assert "attacker" not in row["last_error"].lower()
 
 
 async def test_send_email_opt_out_goes_dead_without_sending(

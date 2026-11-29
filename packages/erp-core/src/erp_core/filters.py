@@ -294,7 +294,7 @@ def _compile_node(
     if not isinstance(node, Mapping):
         raise FilterError(f"{path}: filter must be a JSON object", path=path)
     keys = set(node.keys())
-    if keys == {"and"} or keys == {"or"}:
+    if keys in ({"and"}, {"or"}):
         keyword = "and" if "and" in node else "or"
         children = node[keyword]
         if not isinstance(children, list) or not children:

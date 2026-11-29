@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
+import { I18nProvider } from "@justerp/engine";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
-import { I18nProvider } from "@justerp/engine";
-import { testI18nMessages } from "./test/render.js";
 import { WidgetGallery } from "./gallery.js";
+import { testI18nMessages } from "./test/render.js";
 
 function renderGallery(): void {
   render(

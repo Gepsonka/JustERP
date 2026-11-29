@@ -54,6 +54,7 @@ def _run_worker_probe(store: Path, body: str) -> subprocess.CompletedProcess[str
         text=True,
         timeout=300,
         env=env,
+        check=False,
     )
 
 

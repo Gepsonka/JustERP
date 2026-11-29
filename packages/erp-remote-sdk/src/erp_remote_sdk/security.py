@@ -10,6 +10,7 @@ import time
 def verify_signature(
     secret: str, body: bytes, signature: str, timestamp: str, tolerance_s: int = 300
 ) -> bool:
+    """Whether ``signature`` is a fresh, valid HMAC of ``timestamp.body``."""
     try:
         ts = int(timestamp)
     except ValueError:

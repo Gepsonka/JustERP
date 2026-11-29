@@ -1,8 +1,8 @@
 import type { Page, Route } from "@playwright/test";
-import { expect, test } from "./hermetic.js";
 import { customerKanbanView, customerListView, customerMeta } from "../src/test/fixtures.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
 import { stubFeatureVerdicts, type FeatureVerdictStub } from "./fixtures.js";
+import { expect, test } from "./hermetic.js";
 
 const CUSTOMER = "test.Customer";
 const SUPABASE_USER = {
@@ -35,7 +35,7 @@ function json(route: Route, status: number, body: unknown): Promise<void> {
  */
 async function installFeaturesBackend(page: Page, verdicts: FeatureVerdictStub[]): Promise<void> {
   await page.routeWebSocket("**/realtime/v1/websocket**", (ws) => {
-    ws.close();
+    void ws.close();
   });
   await page.route("**/auth/v1/token**", async (route) => json(route, 200, SESSION));
   await page.route("**/auth/v1/user**", async (route) => json(route, 200, { user: SUPABASE_USER }));

@@ -129,7 +129,8 @@ def test_sales_entity_shapes() -> None:
 def test_sales_totals_stay_visible() -> None:
     """Totals and links are writable metadata (reads, lists and prints see
     them); the module recomputes them post-write instead of hiding them
-    behind ``read_only`` (which the engine excludes from SELECTs)."""
+    behind ``read_only`` (which the engine excludes from SELECTs).
+    """
     for entity_key in (
         "sales.Quotation",
         "sales.SalesOrder",
@@ -144,7 +145,8 @@ def test_sales_totals_stay_visible() -> None:
 
 def test_sales_links_never_target_masterdata_or_children() -> None:
     """Optional modules stay optional: no field targets masterdata, and no
-    link targets a child table (the engine refuses child links)."""
+    link targets a child table (the engine refuses child links).
+    """
     for entity_key in (
         "sales.Quotation",
         "sales.QuotationLine",

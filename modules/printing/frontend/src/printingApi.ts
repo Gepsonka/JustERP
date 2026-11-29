@@ -6,6 +6,8 @@
  * Errors surface as {@link PrintingApiError} with the HTTP status, so
  * the editor can tell 403 (not an admin) from 404 and 409 apart.
  */
+/** Plain-object headers only: they are spread into the merged header object. */
+type ApiRequestInit = Omit<RequestInit, "headers"> & { headers?: Record<string, string> };
 export class PrintingApiError extends Error {
   readonly status: number;
 
@@ -128,7 +130,7 @@ async function request(
   fetchImpl: typeof fetch,
   token: string | null,
   path: string,
-  init?: RequestInit,
+  init?: ApiRequestInit,
 ): Promise<unknown> {
   const response = await fetchImpl(path, {
     ...init,
@@ -148,7 +150,7 @@ async function request(
   if (!response.ok) {
     const message =
       typeof body === "object" && body !== null && "title" in body
-        ? String((body as { title: unknown }).title)
+        ? String(body.title)
         : `printing API: HTTP ${response.status}`;
     throw new PrintingApiError(response.status, message);
   }

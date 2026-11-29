@@ -458,7 +458,7 @@ async def test_patch_date_only_value_for_timestamp_matches_create(
 
 
 @pytest.mark.parametrize(
-    "field,value",
+    ("field", "value"),
     [
         ("due_date", "not-a-date"),
         ("due_date", ""),
@@ -504,7 +504,7 @@ async def test_patch_null_for_plain_column_is_400(seed: dict[str, Any], field: s
 
 
 @pytest.mark.parametrize(
-    "field,value",
+    ("field", "value"),
     [
         ("due_date", "not-a-date"),
         ("due_date", ""),
@@ -546,7 +546,7 @@ _ABUSE_CASES = [
 ]
 
 
-@pytest.mark.parametrize("field,value", _ABUSE_CASES)
+@pytest.mark.parametrize(("field", "value"), _ABUSE_CASES)
 async def test_range_and_encoding_limits_are_400_on_create(
     seed: dict[str, Any], field: str, value: Any
 ) -> None:
@@ -557,7 +557,7 @@ async def test_range_and_encoding_limits_are_400_on_create(
     assert any(error["field"] == field for error in response.json()["errors"]), response.text
 
 
-@pytest.mark.parametrize("field,value", _ABUSE_CASES)
+@pytest.mark.parametrize(("field", "value"), _ABUSE_CASES)
 async def test_range_and_encoding_limits_are_400_on_patch(
     seed: dict[str, Any], field: str, value: Any
 ) -> None:
@@ -657,7 +657,7 @@ def _nested_payload(depth: int) -> bytes:
     return b"[" * depth + b"]" * depth
 
 
-@pytest.mark.parametrize("depth,ok", [(900, True), (1001, False), (5000, False)])
+@pytest.mark.parametrize(("depth", "ok"), [(900, True), (1001, False), (5000, False)])
 async def test_json_nesting_depth_cap_create(seed: dict[str, Any], depth: int, ok: bool) -> None:
     """Nesting around the 1000-level cap: 900 succeeds, deeper is a 400.
 
@@ -701,7 +701,7 @@ async def test_json_nesting_15000_is_400(seed: dict[str, Any]) -> None:
     assert created.status_code == 400, created.text
 
 
-@pytest.mark.parametrize("depth,ok", [(900, True), (1001, False), (5000, False)])
+@pytest.mark.parametrize(("depth", "ok"), [(900, True), (1001, False), (5000, False)])
 async def test_json_nesting_depth_cap_patch(seed: dict[str, Any], depth: int, ok: bool) -> None:
     """PATCH honours the same depth cap as create (issue #285)."""
     app = _app_for(seed["member"])
@@ -726,7 +726,7 @@ async def test_json_nesting_depth_cap_patch(seed: dict[str, Any], depth: int, ok
 
 
 @pytest.mark.parametrize(
-    "depth,ok",
+    ("depth", "ok"),
     [(900, True), (1001, False), (5000, False), (15000, False)],
 )
 def test_check_text_safe_depth_cap(depth: int, ok: bool) -> None:
@@ -934,7 +934,7 @@ def test_coerce_naive_datetimes_normalise_to_utc() -> None:
 
 
 @pytest.mark.parametrize(
-    "field,value",
+    ("field", "value"),
     [
         ("due_date", "not-a-date"),
         ("due_date", ""),

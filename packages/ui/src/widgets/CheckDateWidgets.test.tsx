@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
+import type { FieldDef } from "@justerp/engine";
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import type { FieldDef } from "@justerp/engine";
 import { CheckWidget } from "./CheckWidget.js";
 import { DateTimeWidget, DateWidget, TimeWidget } from "./DateWidgets.js";
 

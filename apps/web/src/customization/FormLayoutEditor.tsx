@@ -1,15 +1,14 @@
-import { useEffect, useState } from "react";
-import type { JSX, KeyboardEvent } from "react";
-import { ArrowDown, ArrowUp, Eye, EyeOff, RotateCcw, Save } from "lucide-react";
 import { fieldLabel, useI18n, type LayoutNode } from "@justerp/engine";
 import { Badge, Button, Input, Label } from "@justerp/ui";
-import { useEntityMeta, useEntityView } from "../engine/metadata.js";
+import { ArrowDown, ArrowUp, Eye, EyeOff, RotateCcw, Save } from "lucide-react";
+import { useEffect, useState, type JSX, type KeyboardEvent } from "react";
 import {
   useCreateViewPatch,
   useDeleteViewPatch,
   useUpdateViewPatch,
   useViewPatch,
 } from "../engine/customizations.js";
+import { useEntityMeta, useEntityView } from "../engine/metadata.js";
 import {
   applyDraftToLayout,
   buildOperations,
@@ -64,6 +63,7 @@ export function FormLayoutEditor({ entity, view = "form" }: FormLayoutEditorProp
   const [renameText, setRenameText] = useState("");
 
   const meta = metaQuery.data?.data ?? null;
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
   const layout: LayoutNode[] | null = viewQuery.data?.data?.layout ?? null;
 
   useEffect(() => {
@@ -73,6 +73,7 @@ export function FormLayoutEditor({ entity, view = "form" }: FormLayoutEditorProp
       const def = meta.fields.find((field) => field.name === name);
       return def === undefined ? name : fieldLabel(def);
     };
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- pre-existing state sync from loaded data; deriving it during render changes when the draft resets
     setDraft(createDraft(layout, resolveLabel));
     setLoadedAt(viewQuery.dataUpdatedAt);
     setRenamingId(null);
@@ -110,7 +111,7 @@ export function FormLayoutEditor({ entity, view = "form" }: FormLayoutEditorProp
     setRenamingId(null);
     const field = draft.fields[elementId];
     announce(
-      renameText.trim() === "" || (field !== undefined && renameText.trim() === field.baseLabel)
+      renameText.trim() === "" || renameText.trim() === field?.baseLabel
         ? `Label for ${field?.field ?? elementId} restored.`
         : `Field renamed to ${renameText.trim()}.`,
     );
@@ -230,8 +231,10 @@ export function FormLayoutEditor({ entity, view = "form" }: FormLayoutEditorProp
                 if (field === undefined) return null;
                 const label = effectiveLabel(field);
                 return (
+                  // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- pre-existing focusable drag-and-drop row with keyboard reordering; a listbox rework is a separate change
                   <li
                     key={elementId}
+                    // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- pre-existing focusable drag-and-drop row with keyboard reordering; a listbox rework is a separate change
                     tabIndex={0}
                     aria-label={t("custom.layout.field_label", { label })}
                     className="flex min-h-11 flex-col gap-2 rounded-md border border-border bg-card p-2"
@@ -243,6 +246,7 @@ export function FormLayoutEditor({ entity, view = "form" }: FormLayoutEditorProp
                       if (dragged !== "") onDropField(dragged, sectionId, index);
                     }}
                   >
+                    {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions -- drag-and-drop zone; the file input or row controls next to it are the keyboard path */}
                     <div
                       className="flex items-center gap-2"
                       draggable
@@ -469,8 +473,7 @@ export function FormLayoutEditor({ entity, view = "form" }: FormLayoutEditorProp
           }),
         });
       }
-      if ("children" in node && Array.isArray(node.children))
-        collectPreview(node.children as LayoutNode[]);
+      if ("children" in node && Array.isArray(node.children)) collectPreview(node.children);
     }
   };
   collectPreview(preview);

@@ -26,7 +26,9 @@ async function probeButton(
   return page.evaluate(
     ([cls, text]) => {
       const button = document.createElement("button");
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
       button.className = cls ?? "";
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- jsdom and older browsers can lack this API although lib.dom types it as always present
       button.textContent = text ?? "";
       document.body.append(button);
       const style = getComputedStyle(button);
@@ -78,13 +80,13 @@ test.describe("theme tokens", () => {
     await page.emulateMedia({ colorScheme: "light" });
     await page.goto("/");
     await page.evaluate(() => {
-      document.documentElement.dataset["theme"] = "dark";
+      document.documentElement.dataset.theme = "dark";
     });
     expect((await bodyStyle(page)).background).toBe("rgb(0, 0, 0)");
 
     await page.emulateMedia({ colorScheme: "dark" });
     await page.evaluate(() => {
-      document.documentElement.dataset["theme"] = "light";
+      document.documentElement.dataset.theme = "light";
     });
     expect(await bodyStyle(page)).toEqual({
       background: "rgb(244, 244, 244)",
@@ -178,7 +180,7 @@ test.describe("theme tokens", () => {
     await page.goto("/");
     await page.addStyleTag({ path: harborCss });
     await page.evaluate(() => {
-      document.documentElement.dataset["brand"] = "harbor";
+      document.documentElement.dataset.brand = "harbor";
     });
 
     const tokens = await page.evaluate(() => {

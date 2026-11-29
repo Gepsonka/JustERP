@@ -181,7 +181,9 @@ def _assert_engine_shape(body: dict[str, Any]) -> None:
     assert isinstance(body["navigation"], list)
     assert isinstance(body["enabled_modules"], list)
     for entry in body["navigation"]:
-        assert entry["section"] and entry["label"] and entry["path"]
+        assert entry["section"]
+        assert entry["label"]
+        assert entry["path"]
         assert entry["path"].startswith("/")
         assert "icon" not in entry or isinstance(entry["icon"], str)
 

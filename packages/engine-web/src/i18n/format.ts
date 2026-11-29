@@ -93,6 +93,7 @@ function normalizeDateDefaults(pattern: string): string {
   let out = "";
   let index = 0;
   while (index < pattern.length) {
+    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion -- index is in bounds (loop bound or a successful regex match)
     const char = pattern[index]!;
     if (char === "'") {
       const quoted = readQuoted(pattern, index);
@@ -153,6 +154,7 @@ function dateArgumentNames(pattern: string): string[] {
   const re = /\{(\w[\w$.]*)\s*,\s*(date|time)\b/g;
   let match: RegExpExecArray | null;
   while ((match = re.exec(pattern)) !== null) {
+    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion -- index is in bounds (loop bound or a successful regex match)
     if (!names.includes(match[1]!)) names.push(match[1]!);
   }
   return names;
@@ -223,7 +225,7 @@ export function formatList(items: readonly string[], locale: string): string {
   return new Intl.ListFormat(locale, { style: "long", type: "conjunction" }).format([...items]);
 }
 
-const RELATIVE_UNITS: ReadonlyArray<{ unit: Intl.RelativeTimeFormatUnit; seconds: number }> = [
+const RELATIVE_UNITS: readonly { unit: Intl.RelativeTimeFormatUnit; seconds: number }[] = [
   { unit: "year", seconds: 365 * 86400 },
   { unit: "month", seconds: 30 * 86400 },
   { unit: "week", seconds: 7 * 86400 },

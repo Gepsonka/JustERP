@@ -138,8 +138,7 @@ async def enabled_modules_for(tx: TransactionContext, tenant_id: UUID) -> list[s
 def _nav_slug(path: str) -> str:
     """Stable catalog-path slug for a navigation path (``/app/x/y`` -> ``x.y``)."""
     cleaned = path.strip("/").lower()
-    if cleaned.startswith("app/"):
-        cleaned = cleaned[len("app/") :]
+    cleaned = cleaned.removeprefix("app/")
     return cleaned.replace("-", "_").replace(" ", "_").replace("/", ".")
 
 

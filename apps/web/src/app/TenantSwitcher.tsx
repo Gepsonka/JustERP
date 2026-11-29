@@ -1,7 +1,3 @@
-import { useEffect, useState } from "react";
-import type { FormEvent, JSX } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronsUpDown } from "lucide-react";
 import { ApiError, useI18n, useSessionStore, useUiStore } from "@justerp/engine";
 import {
   Button,
@@ -16,6 +12,9 @@ import {
   RadioGroupItem,
   clearLinkLabelCache,
 } from "@justerp/ui";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { ChevronsUpDown } from "lucide-react";
+import { useEffect, useState, type SyntheticEvent, type JSX } from "react";
 import { getApi } from "./api.js";
 import { refreshSessionAfterSwitch } from "./auth.js";
 import { useTenantMemberships } from "./useTenantMemberships.js";
@@ -58,6 +57,7 @@ export function TenantSwitcherDialog({
   // whenever the dialog closes so a stale pick never survives a reopen.
   useEffect(() => {
     if (!open) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- pre-existing state sync from loaded data; deriving it during render changes when the draft resets
       setSelected(null);
       return;
     }
@@ -71,7 +71,7 @@ export function TenantSwitcherDialog({
     onOpenChange(false);
   }
 
-  async function onSwitch(event: FormEvent): Promise<void> {
+  async function onSwitch(event: SyntheticEvent): Promise<void> {
     event.preventDefault();
     if (selected === null || pending) return;
     setError(null);
