@@ -1,9 +1,10 @@
 """Transport-level tests for the built-in Postgres queue (issue #325).
 
-``supabase/tests/053_queue_functions_test.sql`` covers the same behaviour
-in pgTAP; these tests exercise the transport the way the worker uses it
-(worker/engine connections, ``asyncio.gather`` concurrency) and guard the
-exact SQL the worker sends. A dedicated ``tq_transport`` queue keeps global
+``supabase/tests/053_queue_functions_test.sql`` covers send/read/vt/archive
+and crash-replay in pgTAP; two-session concurrency lives here: these tests
+exercise the transport the way the worker uses it (worker/engine connections,
+``asyncio.gather`` concurrency) and guard the exact SQL the worker sends.
+A dedicated ``tq_transport`` queue keeps global
 reads off the shared queues: ``queue.read`` bumps ``vt`` on everything it
 touches, so tests never read other suites' messages.
 """
@@ -188,17 +189,36 @@ async def test_concurrent_readers_split_messages(seed: ProbeSeed) -> None:
     second = await asyncpg.connect(WORKER_DSN)
     first = await asyncpg.connect(WORKER_DSN)
     try:
-        sent: set[int] = set()
-        for _ in range(6):
-            sent.add(await seed.send(first, {"n": len(sent)}))
+        sent = [await seed.send(first, {"n": n}) for n in range(6)]
 
+        # Non-blocking skip: A holds 3 claimed rows in an open transaction;
+        # B must return exactly the other 3 at once instead of blocking on
+        # A's locks (a blocking FOR UPDATE would hit the statement timeout
+        # and fail this test). B reads with vt 0 so its probe leaves every
+        # row visible for the split below.
+        await second.execute("SET statement_timeout = '2s'")
+        tx = first.transaction()
+        await tx.start()
+        try:
+            held = await first.fetch("SELECT msg_id FROM queue.read($1, $2, $3)", QUEUE, 60, 3)
+            assert len(held) == 3
+            peer_rows = await second.fetch(
+                "SELECT msg_id FROM queue.read($1, $2, $3)", QUEUE, 0, 50
+            )
+            assert sorted(row["msg_id"] for row in peer_rows) == sorted(
+                set(sent) - {row["msg_id"] for row in held}
+            )
+        finally:
+            await tx.rollback()
+
+        # Disjoint and complete: concurrent readers split everything.
         first_rows, second_rows = await asyncio.gather(
             _read_mine(first, seed.marker),
             _read_mine(second, seed.marker),
         )
         got = [row["msg_id"] for row in (*first_rows, *second_rows)]
         assert len(got) == 6
-        assert set(got) == sent
+        assert set(got) == set(sent)
         # Everything is claimed: a third read finds nothing of mine.
         assert await _read_mine(first, seed.marker) == []
     finally:

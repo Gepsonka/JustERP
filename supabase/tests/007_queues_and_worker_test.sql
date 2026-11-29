@@ -10,7 +10,7 @@
 -- migrations — every pgTAP flow installs all modules before running);
 -- anon/authenticated touch nothing.
 begin;
-select plan(58);
+select plan(60);
 
 -- Queues: one table pair per consumer type, logged tables that survive a
 -- crash, registered in queue.queues. No extension beyond pgcrypto.
@@ -190,6 +190,10 @@ select table_privs_are('queue', 'q_long', 'erp_engine',
   array[]::text[], 'engine has no privileges on the long queue');
 select table_privs_are('queue', 'a_events', 'erp_engine',
   array[]::text[], 'engine has no privileges on archive tables');
+select table_privs_are('queue', 'q_webhooks', 'erp_engine',
+  array['INSERT'],
+  'engine holds only INSERT on the webhooks queue table (plus a'
+  ' column-scoped SELECT on msg_id for insert ... returning)');
 select table_privs_are('queue', 'q_events', 'erp_worker',
   array['SELECT', 'INSERT', 'UPDATE', 'DELETE'],
   'worker owns the queue-table lifecycle');
@@ -216,6 +220,9 @@ select throws_ok(
 select throws_ok(
   $$select message from queue.q_default$$,
   '42501', null, 'engine cannot read queued payloads');
+select throws_ok(
+  $$select message from queue.q_webhooks$$,
+  '42501', null, 'engine cannot read webhook payloads');
 select throws_ok(
   $$select * from queue.read('default', 60, 10)$$,
   '42501', null, 'engine cannot read queues');

@@ -64,8 +64,9 @@ worker relied on.
   to read queued payloads. The grants still live in the notifications /
   webhooks module migrations.
 - pgTAP `007_queues_and_worker_test.sql` covers the grant matrix and
-  `053_queue_functions_test.sql` covers the function semantics, including
-  concurrent readers and visibility timeouts.
+  `053_queue_functions_test.sql` covers send/read/vt/archive and
+  crash-replay; two-session concurrency lives in
+  `apps/worker/tests/test_queue_transport.py`.
 - Swapping backends later is still contained behind the `queue.*` API:
   its users are the dispatcher and runner, the engine send helpers
   (`erp_notifications/queue.py`, `erp_webhooks/delivery.py`), both

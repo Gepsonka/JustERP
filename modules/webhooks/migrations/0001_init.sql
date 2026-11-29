@@ -16,10 +16,11 @@
 --
 -- The fan-out handler and the deliver job run inside engine transactions
 -- (erp_engine role) and enqueue through queue.send, so they need EXECUTE
--- on send (plus the validate_queue_name helper it calls) and
--- INSERT/SELECT on the `webhooks` queue table plus USAGE on its message
--- id sequence (queue.send runs as the caller and builds a dynamic
--- INSERT). Reads and archives stay worker-only. The queue itself is
+-- on send (plus the validate_queue_name helper it calls) and INSERT plus
+-- a column-scoped SELECT on just `msg_id` of the `webhooks` queue table
+-- (enough for `insert ... returning msg_id`; queue.send runs as the caller
+-- and builds a dynamic INSERT). Reads and archives stay worker-only.
+-- The queue itself is
 -- kernel transport (platform migration 0008 creates it); the guarded
 -- block below keeps this migration self-sufficient when the module
 -- installs on its own.

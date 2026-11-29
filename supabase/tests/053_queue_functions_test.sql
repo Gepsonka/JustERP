@@ -183,7 +183,7 @@ rollback to savepoint crash;
 select ok((
   select r.read_ct = 1 from queue.read('pgtap_probe', 60, 10) as r
    where r.message = '{"blk": "crash"}'::jsonb
-), 'rolled-back claim replays the message with its original read_ct');
+), 'rolled-back claim replays the message; read_ct counts only the replayed read');
 select queue.archive('pgtap_probe',
   (select msg_id from queue.q_pgtap_probe where message = '{"blk": "crash"}'::jsonb));
 
