@@ -66,7 +66,7 @@ router = APIRouter(
 RegistriesContext = Annotated[EngineRegistries, Depends(get_engine_registries)]
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class _Subscriber:
     """One open SSE stream: tenant scope plus the entities on screen."""
 

@@ -19,6 +19,7 @@ into this suite.
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import os
@@ -34,6 +35,7 @@ import httpx
 import pytest
 import pytest_asyncio
 from erp_api.main import create_app
+from erp_api.realtime import hub
 from erp_api.resource.attachments import attachment_store
 from erp_api.supabase_admin import AuthSettings, AuthUserInfo, set_admin_client
 from erp_api.users import VerifiedClaims, get_verified_claims
@@ -240,6 +242,7 @@ ISOLATION_SCENARIOS: dict[str, tuple[str, ...]] = {
     ),
     "GET /api/v1/settings/{entity}": ("test_settings_get_never_leaks_across_tenants",),
     "PATCH /api/v1/settings/{entity}": ("test_settings_patch_never_leaks_across_tenants",),
+    "GET /api/v1/realtime/stream": ("test_realtime_stream_is_tenant_isolated",),
     "GET /api/v1/modules": (
         "test_module_catalog_is_tenant_scoped",
         "test_module_enable_disable_are_tenant_scoped",
@@ -2755,6 +2758,58 @@ async def test_settings_patch_never_leaks_across_tenants(
         assert (mode_a, mode_b) == ("auto", "manual")
     finally:
         await _drop_settings_scratch(admin, seed)
+
+
+async def test_realtime_stream_is_tenant_isolated(seed: dict[str, Any]) -> None:
+    """A subscriber in tenant A never receives tenant B hints (and vice versa)."""
+    await hub.reset_for_tests()
+    try:
+        app_a = _app_for(seed["tenant_a"])
+        transport = httpx.ASGITransport(app=app_a)
+        async with (
+            httpx.AsyncClient(transport=transport, base_url="http://test") as stream_client,
+            stream_client.stream("GET", f"/api/v1/realtime/stream?entity={WIDGET}") as stream,
+        ):
+            assert stream.status_code == 200
+            tenant_b = seed["tenant_b"]["tenant_id"]
+            hub.publish_local(
+                {
+                    "tenant_id": str(tenant_b),
+                    "entity": WIDGET,
+                    "id": str(uuid.uuid4()),
+                    "version": 1,
+                    "event": "created",
+                }
+            )
+            # No data within a short window: only the initial comment and
+            # heartbeats (15s) arrive, so the foreign hint stays invisible.
+            got: list[str] = []
+
+            async def _collect() -> None:
+                async for line in stream.aiter_lines():
+                    if line.startswith("data:"):
+                        got.append(line)
+                        return
+
+            with pytest.raises(TimeoutError):
+                await asyncio.wait_for(_collect(), timeout=0.3)
+            assert got == []
+
+            own_id = uuid.uuid4()
+            hub.publish_local(
+                {
+                    "tenant_id": str(seed["tenant_a"]["tenant_id"]),
+                    "entity": WIDGET,
+                    "id": str(own_id),
+                    "version": 1,
+                    "event": "created",
+                }
+            )
+            await asyncio.wait_for(_collect(), timeout=5.0)
+            assert len(got) == 1
+            assert json.loads(got[0][len("data:") :].strip())["id"] == str(own_id)
+    finally:
+        await hub.reset_for_tests()
 
 
 class _FakeAdminClient:
