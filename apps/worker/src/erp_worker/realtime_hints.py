@@ -197,5 +197,3 @@ async def publish_hints_for_batch(connection: EngineConnection, rows: Sequence[A
     """
     for hint in select_batch_hints(rows):
         await _notify_hint(connection, hint)
-
-

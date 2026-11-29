@@ -135,6 +135,7 @@ _OVERRIDABLE_FIELD_PROPERTIES: Final = OVERRIDABLE_FIELD_PROPERTIES
 #: Coalescing cap for pending invalidation scopes (proof: burst test).
 _PENDING_SCOPE_CAP: Final = 1024
 
+
 class MetadataCompileError(errors.ValidationError):
     """A layer failure with the entity and layer that broke compilation.
 
