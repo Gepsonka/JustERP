@@ -1,15 +1,15 @@
 /**
- * Supabase Realtime Broadcast helpers (`ARCHITECTURE.md` §17.3).
+ * Live hint helpers (`ARCHITECTURE.md` §17.3).
  *
  * Live updates are **invalidation hints, not data**: the worker publishes a
  * minimal `{ entity, id, version, event }` message per change with no field
  * values, and the shell refetches through the API so all four permission
  * layers apply. These helpers are pure (channel naming, hint validation);
  * the subscription itself lives in `apps/web/src/engine/realtime.ts`,
- * which owns the Supabase client.
+ * which streams them over the API's server-sent events endpoint.
  */
 
-/** A validated invalidation hint from a Broadcast message. */
+/** A validated invalidation hint from a live hint message. */
 export interface RealtimeHint {
   entity: string;
   id: string;
@@ -22,17 +22,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * Private, tenant-scoped Broadcast channel for one entity
- * (`tenant:<tenant_id>:<entity>`). An RLS policy on `realtime.messages`
- * only lets a user join channels whose `tenant_id` matches the claim in
- * their JWT, so a hint channel can never leak across tenants.
+ * Private, tenant-scoped live channel for one entity
+ * (`tenant:<tenant_id>:<entity>`). The SSE stream enforces the tenant
+ * scope server-side from the caller's bearer token, so a hint channel
+ * can never leak across tenants.
  */
 export function realtimeChannelName(tenantId: string, entity: string): string {
   return `tenant:${tenantId}:${entity}`;
 }
 
 /**
- * Validate an unknown Broadcast payload as an invalidation hint. Returns
+ * Validate an unknown live payload as an invalidation hint. Returns
  * the hint, or `null` when the payload is not a hint (wrong shape, missing
  * fields). Extra keys are ignored — but never forwarded: callers pass only
  * the four hint fields to the invalidator, so field values can never leak

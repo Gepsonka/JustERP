@@ -10,7 +10,7 @@ import {
 } from "@justerp/engine";
 import { getSupabase } from "../app/supabaseClient.js";
 
-/** Minimal Broadcast channel surface used by the invalidation hook. */
+/** Minimal live-hint channel surface used by the invalidation hook. */
 export interface RealtimeChannel {
   on: (
     type: string,
@@ -21,29 +21,179 @@ export interface RealtimeChannel {
   unsubscribe: () => void;
 }
 
-/** Builds a Broadcast channel for a raw channel name. Injected in tests. */
+/** Builds a live-hint channel for a raw channel name. Injected in tests. */
 export type ChannelFactory = (name: string) => RealtimeChannel;
 
-/** Default factory over the shared Supabase client. */
-export function supabaseChannelFactory(name: string): RealtimeChannel {
-  const raw = getSupabase().channel(name);
-  // Adapt the Supabase channel to the narrow surface the hook needs: the
-  // client types carry overloads this file never uses, so delegate the
-  // three methods explicitly instead of casting the whole object.
-  const adapted: RealtimeChannel = {
-    on: (type, filter, callback) => {
-      raw.on(type as "broadcast", filter as { event: string }, callback);
-      return adapted;
-    },
-    subscribe: () => {
-      void raw.subscribe();
-      return adapted;
-    },
-    unsubscribe: () => {
-      void raw.unsubscribe();
-    },
+export interface SseChannelOptions {
+  /** Defaults to the global `fetch` (streaming read with an auth header). */
+  fetchImpl?: (input: string, init?: RequestInit) => Promise<Response>;
+  /** Defaults to the mirrored session token. */
+  getToken?: () => string | null;
+  /**
+   * Refresh the session after a 401 and return the new access token.
+   * Defaults to the Supabase session refresh (auth only, not realtime).
+   */
+  refreshToken?: () => Promise<string | null>;
+  /** Same-origin API base (the app proxies `/api`). Defaults to `""`. */
+  baseUrl?: string;
+  /** First reconnect delay. Defaults to 1000ms. */
+  initialBackoffMs?: number;
+  /** Reconnect delay cap. Defaults to 30000ms. */
+  maxBackoffMs?: number;
+}
+
+function channelEntity(name: string): string {
+  const parts = name.split(":");
+  const entity = parts.length >= 3 ? parts.slice(2).join(":") : name;
+  return entity === "" ? name : entity;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+async function defaultRefreshToken(): Promise<string | null> {
+  try {
+    const { data, error } = await getSupabase().auth.refreshSession();
+    if (error !== null) return null;
+    return data.session?.access_token ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Server-sent events channel factory (`ARCHITECTURE.md` §17.3).
+ *
+ * Reads `GET /api/v1/realtime/stream?entity=<key>` with `fetch` streaming
+ * so the `Authorization` header can be sent (`EventSource` cannot set
+ * headers; the token never goes in the URL). SSE comments (heartbeats)
+ * are ignored, `data:` lines are parsed as hint JSON, and anything that
+ * is not a valid hint is dropped. Network failures reconnect with
+ * exponential backoff; a 401 refreshes the token once before backing off;
+ * 403/404 stop (the caller cannot read the entity).
+ */
+export function createSseChannelFactory(options?: SseChannelOptions): ChannelFactory {
+  const fetchImpl =
+    options?.fetchImpl ?? ((input: string, init?: RequestInit) => fetch(input, init));
+  const getToken = options?.getToken ?? (() => useSessionStore.getState().accessToken);
+  const refreshToken = options?.refreshToken ?? defaultRefreshToken;
+  const baseUrl = options?.baseUrl ?? "";
+  const initialBackoffMs = options?.initialBackoffMs ?? 1000;
+  const maxBackoffMs = options?.maxBackoffMs ?? 30000;
+
+  return (name: string): RealtimeChannel => {
+    const entity = channelEntity(name);
+    const url = `${baseUrl}/api/v1/realtime/stream?entity=${encodeURIComponent(entity)}`;
+    let handler: ((payload: { payload: unknown }) => void) | null = null;
+    let stopped = false;
+    let controller: AbortController | null = null;
+    let attempt = 0;
+
+    async function backoff(): Promise<void> {
+      const delay = Math.min(initialBackoffMs * 2 ** attempt, maxBackoffMs);
+      attempt += 1;
+      await sleep(delay);
+    }
+
+    function emitPayload(raw: string): void {
+      if (handler === null) return;
+      let parsed: unknown = null;
+      try {
+        parsed = JSON.parse(raw) as unknown;
+      } catch {
+        return;
+      }
+      handler({ payload: parsed });
+    }
+
+    async function readBody(body: ReadableStream<Uint8Array> | null): Promise<void> {
+      if (body === null) return;
+      const reader = body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          let boundary = buffer.indexOf("\n\n");
+          while (boundary !== -1) {
+            const block = buffer.slice(0, boundary);
+            buffer = buffer.slice(boundary + 2);
+            for (const line of block.split("\n")) {
+              if (line.startsWith("data:")) emitPayload(line.slice("data:".length).trim());
+            }
+            boundary = buffer.indexOf("\n\n");
+          }
+        }
+      } finally {
+        reader.releaseLock();
+      }
+    }
+
+    async function run(): Promise<void> {
+      let overrideToken: string | null = null;
+      while (!stopped) {
+        const token = overrideToken ?? getToken();
+        overrideToken = null;
+        controller = new AbortController();
+        try {
+          const response = await fetchImpl(url, {
+            headers: {
+              Accept: "text/event-stream",
+              ...(token !== null && token !== "" ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            signal: controller.signal,
+          });
+          if (response.status === 401) {
+            overrideToken = await refreshToken();
+            if (overrideToken !== null && overrideToken !== "") {
+              attempt = 0;
+              continue;
+            }
+            await backoff();
+            continue;
+          }
+          if (response.status === 403 || response.status === 404) return;
+          if (!response.ok) {
+            await backoff();
+            continue;
+          }
+          attempt = 0;
+          await readBody(response.body);
+          if (stopped) return;
+          await backoff();
+        } catch {
+          if (stopped) return;
+          await backoff();
+        }
+      }
+    }
+
+    const channel: RealtimeChannel = {
+      on: (_type, _filter, callback) => {
+        handler = callback;
+        return channel;
+      },
+      subscribe: () => {
+        void run();
+        return channel;
+      },
+      unsubscribe: () => {
+        stopped = true;
+        controller?.abort();
+      },
+    };
+    return channel;
   };
-  return adapted;
+}
+
+/** Default factory over the API SSE stream. */
+export function sseChannelFactory(name: string): RealtimeChannel {
+  return createSseChannelFactory()(name);
 }
 
 /**
@@ -77,7 +227,7 @@ export interface RealtimeInvalidationOptions {
 }
 
 /**
- * Subscribe to tenant-scoped Broadcast channels for the entities on screen
+ * Subscribe to tenant-scoped live-hint channels for the entities on screen
  * and treat messages as invalidation hints (`ARCHITECTURE.md` §17.3). Each
  * hint refetches through the API — never applied to the cache directly —
  * so role, field-level, record-rule and tenant filtering all still apply.
@@ -85,7 +235,7 @@ export interface RealtimeInvalidationOptions {
 export function useRealtimeInvalidation({
   entities,
   documentId = null,
-  channelFactory = supabaseChannelFactory,
+  channelFactory = sseChannelFactory,
 }: RealtimeInvalidationOptions): void {
   const queryClient = useQueryClient();
   const tenantId = useSessionStore((state) => state.tenantId);

@@ -33,13 +33,21 @@ async function guardUnmockedApi(page: Page, unmocked: string[]): Promise<void> {
 
 /**
  * Realtime is not part of the `/api` guard: specs that never exercise
- * subscriptions would otherwise open a WebSocket to whatever Supabase URL
- * the shell was built with. Close it by default; a spec that tests realtime
- * registers its own handler afterwards and wins.
+ * subscriptions would otherwise open a live-hint stream (and, before
+ * issue #326, a WebSocket to whatever Supabase URL the shell was built
+ * with). Refuse new streams by default so subscribers stay quiet; a spec
+ * that tests realtime registers its own handler afterwards and wins.
  */
 async function guardRealtime(page: Page): Promise<void> {
   await page.routeWebSocket("**/realtime/v1/websocket**", (ws) => {
     ws.close();
+  });
+  await page.route("**/api/v1/realtime/stream**", async (route) => {
+    await route.fulfill({
+      status: 403,
+      contentType: "application/json",
+      body: JSON.stringify({ title: "hermetic realtime stub" }),
+    });
   });
 }
 

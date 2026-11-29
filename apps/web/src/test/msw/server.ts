@@ -13,4 +13,19 @@ export const server = setupServer(
   http.get("/api/v1/shares", () =>
     HttpResponse.json({ title: "share not allowed" }, { status: 403 }),
   ),
+  // Live hints stream behind every view test: views subscribe through
+  // the SSE factory, which would otherwise hit `onUnhandledRequest`.
+  // The stream stays open (one comment, then silence) so subscribers
+  // never reconnect mid-test; hook behavior itself is covered in
+  // `engine/realtime.test` and `engine/realtime.sse.test`.
+  http.get("/api/v1/realtime/stream", () => {
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(": connected\n\n"));
+      },
+    });
+    return new HttpResponse(stream, {
+      headers: { "Content-Type": "text/event-stream" },
+    });
+  }),
 );
