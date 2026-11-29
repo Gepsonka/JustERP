@@ -18,6 +18,8 @@ dependencies = [
   "pyyaml>=6",
   "jsonschema>=4.26.0",
   "babel>=2.14",
+  # zoneinfo has no IANA database on Windows without it (Linux reads /usr/share/zoneinfo).
+  "tzdata>=2024.1; sys_platform == 'win32'",
 ]
 
 [tool.pytest.ini_options]

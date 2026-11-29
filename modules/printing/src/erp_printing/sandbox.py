@@ -937,6 +937,15 @@ def _budget_exceeded_message(returncode: int | None, stderr_tail: str) -> str:
     return base
 
 
+# Exit codes of a child the kernel stopped for its budget (CPU rlimit, the
+# parent's kill, an allocation abort). Windows has no SIGXCPU/SIGKILL.
+_BUDGET_SIGNAL_EXITS = frozenset(
+    -number
+    for number in (getattr(signal, name, None) for name in ("SIGXCPU", "SIGKILL", "SIGABRT"))
+    if number is not None
+)
+
+
 def _decode_child_result(
     proc: Any,
     stdout: bytes,
@@ -948,7 +957,7 @@ def _decode_child_result(
     returncode = proc.returncode
     if returncode != 0:
         tail = stderr.decode("utf-8", errors="replace")[-300:].strip()
-        if returncode in (-signal.SIGXCPU, -signal.SIGKILL, -signal.SIGABRT):
+        if returncode in _BUDGET_SIGNAL_EXITS:
             raise TemplateRenderError(_budget_exceeded_message(returncode, tail))
         raise TemplateRenderError(
             f"render worker failed (exit {returncode})"
@@ -982,10 +991,17 @@ def _decode_child_result(
 
 
 def _kill_process_group(proc: Any) -> None:
-    """SIGKILL the child's process group (best effort: it may be gone)."""
+    """SIGKILL the child's process group (best effort: it may be gone).
+
+    Windows has no process groups or SIGKILL: the child is terminated on its
+    own there (it renders in-process and starts no children of its own).
+    """
     with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
         if proc.returncode is None and proc.pid is not None:
-            os.killpg(proc.pid, signal.SIGKILL)
+            if hasattr(os, "killpg"):
+                os.killpg(proc.pid, signal.SIGKILL)
+            else:
+                proc.kill()
 
 
 def _track_child(pid: int | None) -> None:

@@ -578,6 +578,7 @@ describe("statement controls", () => {
       .filter((url) => url.includes("/api/v1/accounting/statements/"));
   }
 
+  // A long multi-step flow (about 4 s on a loaded machine): give it room past the 5 s default.
   it("builds requests from dates, comparison, fiscal year/period and custom columns", async () => {
     const user = userEvent.setup();
     const fetchMock = stubFetch((url) => {
@@ -628,7 +629,7 @@ describe("statement controls", () => {
       ),
     );
     expect(screen.queryByRole("combobox", { name: "accounting.statements.compare" })).toBeNull();
-  });
+  }, 20_000);
 
   it("shows a specific permission message on 403 and keeps the controls", async () => {
     stubFetch(() => ({ status: 403, ok: false, body: { title: "forbidden" } }));

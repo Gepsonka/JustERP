@@ -22,7 +22,13 @@ paths = [
   "tsconfig.base.json",
   ".npmrc",
   "eslint.config.js",
+  # The shared `justerp-jsdom` Vitest environment.
+  "tools/vitest-env/**",
 ]
+
+[kinds.module]
+# Module frontends run their tests in the shared `justerp-jsdom` Vitest environment.
+paths = ["tools/vitest-env/**"]
 
 # --- Python packages and apps -------------------------------------------------------------
 
@@ -174,6 +180,11 @@ kind = "node"
 paths = ["packages/ui/**", "schemas/theme.schema.json"]
 package = "@justerp/ui"
 extra = ["pnpm --filter @justerp/ui build:theme --check"]
+
+[scopes.vitest-env]
+kind = "node"
+paths = ["tools/vitest-env/**"]
+package = "vitest-environment-justerp-jsdom"
 
 [scopes.web]
 kind = "node"

@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment justerp-jsdom
 import "@testing-library/jest-dom/vitest";
 import { I18nProvider, type FieldDef } from "@justerp/engine";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";

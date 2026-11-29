@@ -237,6 +237,7 @@ async def test_tampered_token_detail_does_not_leak_internals(
     assert any("rejected bearer token" in record.message for record in caplog.records)
 
 
+@pytest.mark.db  # reads core.user_role through the engine pool
 async def test_valid_token_builds_context() -> None:
     stub = StubJwks()
     stub.document = {"keys": [RSA_JWK]}
@@ -292,6 +293,7 @@ async def test_valid_service_token_builds_service_context() -> None:
     assert ctx.scopes == ("stock.read",)
 
 
+@pytest.mark.db  # reads core.user_role through the engine pool
 async def test_stale_role_hint_is_refreshed_from_database() -> None:
     """A stale JWT roles claim does not survive contact with the database.
 

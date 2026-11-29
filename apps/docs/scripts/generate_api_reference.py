@@ -473,7 +473,7 @@ def check(pages: dict[str, str], out_dir: Path) -> list[str]:
     """Diff rendered pages against the committed ones; return drift lines."""
     drift: list[str] = []
     committed = (
-        {str(path.relative_to(out_dir)) for path in out_dir.rglob("*.md")}
+        {path.relative_to(out_dir).as_posix() for path in out_dir.rglob("*.md")}
         if out_dir.is_dir()
         else set()
     )

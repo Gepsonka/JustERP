@@ -32,6 +32,10 @@ from erp_core.modules.runtime import (
 )
 from packaging.requirements import Requirement
 
+# The store trust checks read POSIX owners and mode bits; the fake installers are
+# shell scripts. Windows hosts never trust a store, so these only run on POSIX.
+posix_only = pytest.mark.skipif(sys.platform == "win32", reason="POSIX owners, modes and sh")
+
 
 def _module_dir(tmp_path: Path, name: str, dependencies: list[str]) -> Path:
     base = tmp_path / name
@@ -242,7 +246,9 @@ def test_install_python_requirements_failure_branch(
     """With no index and no wheels, the real installer fails loudly."""
     monkeypatch.setenv("JUSTERP_MODULE_STORE", str(tmp_path / "store"))
     lock = {
-        "probelib": LockPackage(name="probelib", version="0.1", hashes=("sha256:aaa",), deps=())
+        "probelib": LockPackage(
+            name="probelib", version="0.1", hashes=("sha256:" + "a" * 64,), deps=()
+        )
     }
     with pytest.raises(RuntimeError, match="probelib"):
         install_python_requirements(
@@ -254,6 +260,7 @@ def test_install_python_requirements_failure_branch(
         )
 
 
+@posix_only
 def test_install_passes_safety_flags_to_uv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A recording fake uv proves the child gets every safety flag, minus secrets."""
     import json as _json
@@ -579,6 +586,7 @@ def test_direct_shared_library_is_installed_per_module(
         importlib.invalidate_caches()
 
 
+@posix_only
 def test_ensure_module_store_on_sys_path_adds_libs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -617,6 +625,7 @@ def test_ensure_module_store_rejects_untrusted_root(
     assert str(lib) not in sys.path
 
 
+@posix_only
 def test_debian_package_installed_branches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A fake dpkg-query covers the installed/missing parse (no dpkg needed)."""
     from erp_core.modules import runtime as runtime_module
@@ -653,6 +662,7 @@ def test_python_import_available_catches_oserror(
         sys.modules.pop("broken_native", None)
 
 
+@posix_only
 def test_ensure_module_store_skips_foreign_owned(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

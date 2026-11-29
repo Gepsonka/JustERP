@@ -126,7 +126,7 @@ def extract_keys(root: Path) -> dict[str, KeyUse]:
         if not key or key.startswith("_meta"):
             return
         use = found.setdefault(key, KeyUse(key=key))
-        rel = str(path.relative_to(root))
+        rel = path.relative_to(root).as_posix()
         if rel not in use.files:
             use.files.append(rel)
 
@@ -767,7 +767,7 @@ def check_hardcoded(root: Path) -> list[str]:
         for path in sorted(base.rglob("*.tsx")) + sorted(base.rglob("*.ts")):
             if ".test." in path.name or path.name.endswith(".d.ts"):
                 continue
-            rel = str(path.relative_to(root))
+            rel = path.relative_to(root).as_posix()
             if rel in allowlisted:
                 # A converted file must leave the allowlist (it only shrinks).
                 findings = hardcoded_strings(path)

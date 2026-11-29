@@ -18,6 +18,9 @@ from pathlib import Path
 
 import pytest
 
+# Windows hosts never trust a module store (no POSIX owners or mode bits).
+posix_only = pytest.mark.skipif(sys.platform == "win32", reason="store trust is POSIX-only")
+
 
 def _write_probed_module(lib: Path, name: str = "probeorder") -> None:
     """A fake installed module exposing an ``erp.modules`` entry point."""
@@ -43,6 +46,7 @@ def _write_probed_module(lib: Path, name: str = "probeorder") -> None:
     )
 
 
+@posix_only
 def test_discover_modules_sees_store_entry_points(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -66,6 +70,7 @@ def test_discover_modules_sees_store_entry_points(
         importlib.invalidate_caches()
 
 
+@posix_only
 def test_api_import_puts_store_on_sys_path(tmp_path: Path) -> None:
     """Importing the API makes a store-installed module discoverable.
 

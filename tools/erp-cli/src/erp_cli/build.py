@@ -1471,7 +1471,7 @@ def _workspace_builder_copies(repo_root: Path) -> tuple[list[str], list[str]]:
             continue
         if member.endswith("/*"):
             candidates = sorted(
-                str(p.relative_to(repo_root))
+                p.relative_to(repo_root).as_posix()
                 for p in (repo_root / member[:-2]).glob("*")
                 if p.is_dir() and (p / "pyproject.toml").is_file()
             )
@@ -1497,7 +1497,7 @@ def _workspace_builder_copies(repo_root: Path) -> tuple[list[str], list[str]]:
         for path in sorted(repo_root.glob(pattern)):
             if not path.is_dir() or not (path / "package.json").is_file():
                 continue
-            candidate = str(path.relative_to(repo_root))
+            candidate = path.relative_to(repo_root).as_posix()
             if _covered(candidate, pnpm_covered):
                 continue
             pnpm_copies.append(f"COPY {candidate}/package.json ./{candidate}/package.json")

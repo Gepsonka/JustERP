@@ -10,6 +10,7 @@ provider, proving the user module installs, runs, and passes either way.
 from __future__ import annotations
 
 import logging
+import sys
 from typing import Any
 
 import pytest
@@ -35,6 +36,8 @@ from erp_core.modules.features import (
 from erp_core.modules.manifest import AvailableWhen, FeatureUse, ModuleManifest
 from erp_core.modules.registration import Module, ModuleEntry, register_modules
 from erp_core.services import ServiceRegistry
+
+_C_RUNTIME = "msvcrt" if sys.platform == "win32" else "c"
 
 
 @pytest.fixture(autouse=True)
@@ -301,8 +304,8 @@ async def test_status_system_library_checks() -> None:
     present_registry.provide(
         "printing.render",
         module="printing",
-        # The C library every CPython links against is always findable.
-        available_when=(AvailableWhen(kind="system_library", name="c"),),
+        # The C runtime every CPython links against is always findable.
+        available_when=(AvailableWhen(kind="system_library", name=_C_RUNTIME),),
     )
     present = await resolve_feature_status(
         "printing.render", tenant_id="t1", registry=present_registry, enabled={"printing"}

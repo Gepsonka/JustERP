@@ -252,12 +252,21 @@ export function formatRelativeTime(value: Date, locale: string, now: Date = new 
   return "";
 }
 
-/** First day of the week (0 = Monday … 6 = Sunday, like the Python helper). */
+/**
+ * First day of the week (0 = Monday … 6 = Sunday, like the Python helper).
+ *
+ * A bare language tag (`en`, `ar`) takes the CLDR world default (Monday), as
+ * Babel does on the server; only a tag with a region (`en-US`) reads the
+ * regional week. Engines with `Intl.Locale#getWeekInfo` would otherwise
+ * expand `en` to `en-US` and disagree with the server.
+ */
 export function firstWeekday(locale: string): number {
   try {
     const withWeek = new Intl.Locale(locale) as unknown as {
+      region?: string;
       getWeekInfo?: () => { firstDay?: number } | undefined;
     };
+    if (withWeek.region === undefined) return 0;
     const info = withWeek.getWeekInfo?.();
     return ((info?.firstDay ?? 1) + 6) % 7;
   } catch {

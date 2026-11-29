@@ -103,7 +103,10 @@ def _is_trusted_dir(path: Path) -> bool:
         stat = path.stat()
     except OSError:
         return False
-    if stat.st_uid != os.geteuid():
+    # Windows has no POSIX owner model (no os.geteuid, st_uid is always 0) and
+    # reports every directory as writable by all, so the writer check below
+    # never trusts a store there: Windows hosts skip the runtime libs.
+    if hasattr(os, "geteuid") and stat.st_uid != os.geteuid():
         return False
     return not stat.st_mode & 0o022
 

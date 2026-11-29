@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment justerp-jsdom
 import "@testing-library/jest-dom/vitest";
 import { useUiStore } from "@justerp/engine";
 import { screen } from "@testing-library/react";

@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import stat
+import sys
 import zipfile
 from collections.abc import Callable
 from pathlib import Path
@@ -491,7 +492,8 @@ def test_build_outputs_content(tmp_path: Path) -> None:
     entrypoint = (out / "entrypoint.sh").read_text(encoding="utf-8")
     assert "ERP_ROLE" in entrypoint
     assert "uvicorn" in entrypoint
-    assert os.stat(out / "entrypoint.sh").st_mode & stat.S_IXUSR
+    if sys.platform != "win32":  # Windows has no POSIX exec bit
+        assert os.stat(out / "entrypoint.sh").st_mode & stat.S_IXUSR
     index = (out / "frontend-modules" / "index.ts").read_text(encoding="utf-8")
     assert 'from "@example/module-gamma"' in index
     web = (out / "Dockerfile.web").read_text(encoding="utf-8")

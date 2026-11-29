@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import shutil
 import time
 import uuid
 from collections.abc import AsyncIterator
@@ -32,6 +33,14 @@ from erp_core.filters import (
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+def _link_dir(link: Path, target: Path) -> None:
+    """Symlink ``target`` at ``link``, or copy it where symlinks need privileges (Windows)."""
+    try:
+        link.symlink_to(target, target_is_directory=True)
+    except OSError:
+        shutil.copytree(target, link)
 
 
 def _database_url() -> str:
@@ -65,7 +74,7 @@ fields:
 def _make_module(tmp_path: Path, name: str) -> Path:
     module_dir = tmp_path / "modules" / name
     (module_dir / "metadata" / "entities").mkdir(parents=True)
-    (tmp_path / "schemas").symlink_to(REPO_ROOT / "schemas", target_is_directory=True)
+    _link_dir(tmp_path / "schemas", REPO_ROOT / "schemas")
     (module_dir / "module.yaml").write_text(f"name: {name}\nversion: 0.1.0\n")
     return module_dir
 

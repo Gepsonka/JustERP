@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment justerp-jsdom
 import "@testing-library/jest-dom/vitest";
 import { I18nProvider } from "@justerp/engine";
 import { render, screen } from "@testing-library/react";

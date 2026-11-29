@@ -116,6 +116,7 @@ def test_docs_only_change_runs_only_the_docs_check() -> None:
         "lint",
         "pilot",
         "ui",
+        "vitest-env",
         "web",
     }
     # Docs plus code: both run (bench, api-reference and openapi-contract
