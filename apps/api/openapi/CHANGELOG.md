@@ -16,7 +16,7 @@ the public API conventions page
 ## Unreleased (additive, no version bump)
 
 - Realtime hints over server-sent events (issue #326): `GET
-  /api/v1/realtime/stream?entity=<key>&entity=<key>...` streams live
+/api/v1/realtime/stream?entity=<key>&entity=<key>...` streams live
   invalidation hints (`{entity, id, version, event}`, no field values)
   as `text/event-stream`, replacing Supabase Realtime Broadcast. The
   bearer token travels in the `Authorization` header (never the URL);
