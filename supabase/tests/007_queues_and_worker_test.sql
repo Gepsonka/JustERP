@@ -4,13 +4,13 @@
 -- exception is core.tenant (id, status): the @scheduled fan-out needs the
 -- tenant list (issue #30), so the worker reads exactly those two columns.
 --
--- Queue isolation: the worker sends, reads,
--- archives and deletes; the engine may only send to the queues it sends to
--- now (``default`` and ``webhooks``, granted by the notifications and
--- webhooks module migrations — every pgTAP flow installs all modules
--- before running); anon/authenticated touch nothing.
+-- Queue isolation: the worker sends, reads, archives and deletes; the
+-- engine may only send to the queues it sends to now (``default`` and
+-- ``webhooks``, granted by the notifications and webhooks module
+-- migrations — every pgTAP flow installs all modules before running);
+-- anon/authenticated touch nothing.
 begin;
-select plan(57);
+select plan(58);
 
 -- Queues: one table pair per consumer type, logged tables that survive a
 -- crash, registered in queue.queues. No extension beyond pgcrypto.
@@ -21,19 +21,18 @@ select is(
 select has_table('queue', 'q_events', 'events queue table exists');
 select has_table('queue', 'a_events', 'events archive table exists');
 select is(
-  (select count(*)::int from pg_class c join pg_namespace n on n.oid = c.relnamespace
-    where n.nspname = 'queue' and c.relname like 'q\_%' and c.relkind = 'r'),
-  4, 'four queue tables exist (one per queue)');
-select is(
-  (select count(*)::int from pg_class c join pg_namespace n on n.oid = c.relnamespace
-    where n.nspname = 'queue' and c.relname like 'a\_%' and c.relkind = 'r'),
-  4, 'four archive tables exist (one per queue)');
+  (select count(*)::int from queue.queues),
+  4, 'exactly four queues are registered');
+select results_eq(
+  $$select name from queue.queues order by 1$$,
+  $$values ('default'), ('events'), ('long'), ('webhooks')$$,
+  'the four platform queues are registered by name');
 select is(
   (select count(*)::int from pg_proc p
     join pg_namespace n on n.oid = p.pronamespace
     join pg_language l on l.oid = p.prolang
-   where n.nspname = 'queue' and l.lanname <> 'plpgsql'),
-  0, 'queue functions are plain plpgsql: no extension needed');
+   where n.nspname = 'queue' and l.lanname not in ('plpgsql', 'sql')),
+  0, 'queue functions are plain SQL: no extension needed');
 
 -- Worker role: login, never bypassrls.
 select is(
@@ -194,18 +193,19 @@ select table_privs_are('queue', 'a_events', 'erp_engine',
 select table_privs_are('queue', 'q_events', 'erp_worker',
   array['SELECT', 'INSERT', 'UPDATE', 'DELETE'],
   'worker owns the queue-table lifecycle');
+select table_privs_are('queue', 'queues', 'erp_worker',
+  array[]::text[], 'worker has no privileges on the queue registry');
 
 -- Identity sequences need USAGE on top of the table grants: the send path
 -- runs as the caller (security invoker), so nextval must be permitted.
 select ok(
   has_sequence_privilege('erp_worker', 'queue.q_events_msg_id_seq', 'USAGE'),
   'worker can advance the events message id sequence');
-select ok(
-  has_sequence_privilege('erp_engine', 'queue.q_default_msg_id_seq', 'USAGE'),
-  'engine can advance the default message id sequence (module grant)');
 
 -- The engine sends only to its own queues (module grants on default and
 -- webhooks); any other queue fails closed on the missing table privilege.
+-- pgTAP helpers run as the current role; rolled back with the test.
+grant usage on schema extensions to erp_engine;
 set local role erp_engine;
 select lives_ok(
   $$select queue.send('default', '{"t": 1}'::jsonb)$$,
@@ -213,6 +213,9 @@ select lives_ok(
 select throws_ok(
   $$select queue.send('events', '{"t": 1}'::jsonb)$$,
   '42501', null, 'engine cannot send to the events queue');
+select throws_ok(
+  $$select message from queue.q_default$$,
+  '42501', null, 'engine cannot read queued payloads');
 select throws_ok(
   $$select * from queue.read('default', 60, 10)$$,
   '42501', null, 'engine cannot read queues');

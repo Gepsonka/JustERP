@@ -1,6 +1,6 @@
 """Transactional outbox dispatcher: ``events.outbox`` -> queue (§13.1, §13.3).
 
-Each loop iteration moves pending rows into ``queue`` queues in **one**
+Each loop iteration moves pending rows into the queue transport in **one**
 transaction: rows are locked with ``SELECT ... FOR UPDATE SKIP LOCKED``,
 one message is sent per row, ``dispatched_at`` is set, and the transaction
 commits. At-least-once semantics: a crash between ``queue.send`` and the
@@ -71,7 +71,7 @@ class DispatcherSettings(BaseSettings):
 
 @dataclass(frozen=True, slots=True)
 class DispatchedEvent:
-    """One outbox row moved to a ``queue`` queue."""
+    """One outbox row moved to the queue transport."""
 
     queue: str
     queue_msg_id: int
@@ -81,7 +81,7 @@ class DispatchedEvent:
 
 
 def route_queue(event_type: str) -> str:
-    """Pick the ``queue`` queue for ``event_type`` (§13.3).
+    """Pick the queue for ``event_type`` (§13.3).
 
     Standard document events go to the ``events`` queue; custom events
     (``ctx.emit``) go to ``default``. ``webhooks`` stays reserved for the
@@ -98,7 +98,7 @@ async def dispatch_batch(
     batch_size: int = 100,
     tenant_ids: Collection[UUID] | None = None,
 ) -> list[DispatchedEvent]:
-    """Move up to ``batch_size`` pending rows to ``queue`` in one transaction.
+    """Move up to ``batch_size`` pending rows to the queue transport in one transaction.
 
     ``connection`` must not already be inside a transaction. Concurrent
     dispatchers never take the same row: claimed rows stay locked until

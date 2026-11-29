@@ -58,9 +58,23 @@ create schema if not exists queue;
 -- Registry of known queues (doubles as the queue-name allowlist for the
 -- dynamic SQL below): ``queue.create`` inserts here, the other functions
 -- reject names missing here instead of failing on a missing relation.
+-- Single source of truth for the queue-name rule: names are capped at 47
+-- characters so the `q_`/`a_` table names never hit the 63-byte identifier
+-- cap and silently collide. The registry CHECK, `create` and
+-- `validate_queue_name` all use this; nothing else copies the rule.
+create or replace function queue.valid_name_format(p_name text)
+returns boolean
+language sql immutable
+set search_path = pg_catalog
+as $$
+  select p_name is not null
+     and p_name ~ '^[a-zA-Z_][a-zA-Z0-9_]*$'
+     and char_length(p_name) <= 47
+$$;
+
 create table if not exists queue.queues (
   name text primary key
-    constraint ck_queues_name_format check (name ~ '^[a-zA-Z_][a-zA-Z0-9_]*$'),
+    constraint ck_queues_name_format check (queue.valid_name_format(name)),
   created_at timestamptz not null default now()
 );
 
@@ -73,10 +87,10 @@ create table if not exists queue.queues (
 create or replace function queue.validate_queue_name(p_queue text)
 returns void
 language plpgsql stable security definer
-set search_path = pg_catalog, public
+set search_path = pg_catalog
 as $$
 begin
-  if p_queue is null or p_queue !~ '^[a-zA-Z_][a-zA-Z0-9_]*$' then
+  if not queue.valid_name_format(p_queue) then
     raise exception 'invalid queue name: %', p_queue using errcode = '22023';
   end if;
   if not exists (select 1 from queue.queues where name = p_queue) then
@@ -84,8 +98,9 @@ begin
   end if;
 end $$;
 
--- Create a queue (message + archive tables) and register it. Re-runnable:
--- existing queues (and their messages) are never dropped or recreated.
+-- Create a queue (registry row plus message + archive tables), creating
+-- only what is missing: re-running never touches existing tables or their
+-- messages, but a missing table pair for a registered name is recreated.
 -- DDL needs CREATE on the schema, so only the owner can call it; module
 -- migrations run as the owner.
 create or replace function queue.create(p_queue text)
@@ -94,7 +109,7 @@ language plpgsql
 set search_path = pg_catalog, public
 as $$
 begin
-  if p_queue is null or p_queue !~ '^[a-zA-Z_][a-zA-Z0-9_]*$' then
+  if not queue.valid_name_format(p_queue) then
     raise exception 'invalid queue name: %', p_queue using errcode = '22023';
   end if;
   insert into queue.queues (name) values (p_queue)
@@ -291,6 +306,12 @@ grant usage on schema queue to erp_worker;
 -- ``q_default``, webhooks on ``q_webhooks``): the kernel grants the
 -- engine nothing here.
 grant select, insert, update, delete on all tables in schema queue to erp_worker;
+-- The registry is owner-managed (`create` is owner-only and
+-- `validate_queue_name` runs as the owner): the worker resolves names
+-- through the definer check, so it needs no row access here. Without this
+-- revoke the schema-wide grant above would let the worker delete a queue
+-- row and break every later send to that queue.
+revoke all on table queue.queues from erp_worker;
 grant usage, select on all sequences in schema queue to erp_worker;
 alter default privileges for role postgres in schema queue
   grant select, insert, update, delete on tables to erp_worker;

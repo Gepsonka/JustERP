@@ -584,6 +584,7 @@ inventory = "erp_inventory:module"
 # core: discovery
 from importlib.metadata import entry_points
 
+
 def discover_modules() -> dict[str, "Module"]:
     return {ep.name: ep.load() for ep in entry_points(group="erp.modules")}
 ```
@@ -598,20 +599,21 @@ from erp_core.modules import Module
 from . import api, hooks, jobs
 from .controllers import item, stock_entry  # importing registers controllers
 
+
 class InventoryModule(Module):
     name = "inventory"
 
     def register(self, ctx):
         ctx.routers.add(api.router, prefix="/inventory")
-        ctx.hooks.load(hooks)                         # @hook decorators
-        ctx.jobs.load(jobs)                           # @job / @scheduled decorators
+        ctx.hooks.load(hooks)  # @hook decorators
+        ctx.jobs.load(jobs)  # @job / @scheduled decorators
         ctx.services.provide("inventory.stock", stock_entry.StockService)
 
     async def on_install(self, tenant_ctx):
         await tenant_ctx.load_fixtures("fixtures/uom.yaml")
 
-    async def on_upgrade(self, tenant_ctx, from_version: str):
-        ...
+    async def on_upgrade(self, tenant_ctx, from_version: str): ...
+
 
 module = InventoryModule()
 ```
@@ -1024,18 +1026,25 @@ before_delete -> [DELETE] -> after_delete
 from erp_core.hooks import hook
 from erp_core.errors import ValidationError
 
+
 @hook("sales.SalesOrder", "validate")
 async def block_low_tier_large_orders(doc, ctx):
     customer = await ctx.get("crm.Customer", doc.customer)
     if customer.loyalty_tier == "Bronze" and doc.grand_total > 50_000:
         raise ValidationError("Bronze customers need approval above 50,000.")
 
+
 @hook("sales.SalesInvoice", "on_submit", priority=50)
 async def award_points(doc, ctx):
     points = int(doc.grand_total // 100)
-    await ctx.insert("loyalty.PointEntry", {
-        "customer": doc.customer, "points": points, "source": doc.name,
-    })
+    await ctx.insert(
+        "loyalty.PointEntry",
+        {
+            "customer": doc.customer,
+            "points": points,
+            "source": doc.name,
+        },
+    )
 ```
 
 **Rules:**
@@ -1052,6 +1061,7 @@ Each entity has one **controller class** built at startup by composing mixins fr
 ```python
 # erp_sales/controllers/sales_order.py  (owning module)
 from erp_core.controllers import Controller, controller
+
 
 @controller("sales.SalesOrder")
 class SalesOrder(Controller):
@@ -1071,6 +1081,7 @@ class SalesOrder(Controller):
 # erp_discounts/controllers/sales_order.py  (extending module)
 from erp_core.controllers import extends
 
+
 @extends("sales.SalesOrder")
 class SalesOrderDiscount:
     def compute_totals(self):
@@ -1084,8 +1095,8 @@ class SalesOrderDiscount:
 ```python
 # erp_core/controllers/registry.py (simplified)
 def build_controller(entity_key: str) -> type:
-    base = _owners[entity_key]                       # SalesOrder
-    mixins = _extensions[entity_key]                 # ordered by module dependency
+    base = _owners[entity_key]  # SalesOrder
+    mixins = _extensions[entity_key]  # ordered by module dependency
     # Last-loaded mixin first in the MRO, so it wraps everything below it.
     bases = tuple(reversed(mixins)) + (base,)
     return type(f"{entity_key}Controller", bases, {})
@@ -1099,6 +1110,7 @@ Run after commit, in a worker, with retries. Use for emails, webhooks, syncing t
 
 ```python
 from erp_core.events import on_event
+
 
 @on_event("sales.SalesOrder.submitted", retries=5, backoff="exponential")
 async def notify_warehouse(event, ctx):
@@ -1119,6 +1131,7 @@ from erp_core.deps import RequestContext, require_permission
 
 router = APIRouter(tags=["inventory"])
 
+
 @router.get("/stock-balance/{item_id}")
 async def stock_balance(
     item_id: str,
@@ -1134,8 +1147,8 @@ Mounted at `/api/v1/m/inventory/stock-balance/{item_id}`. The context dependency
 Modules expose public Python services and may **replace** another module's service (for example, a custom pricing engine).
 
 ```python
-ctx.services.provide("sales.pricing", DefaultPricing)            # in sales
-ctx.services.override("sales.pricing", ContractPricing)          # in contracts module
+ctx.services.provide("sales.pricing", DefaultPricing)  # in sales
+ctx.services.override("sales.pricing", ContractPricing)  # in contracts module
 ```
 
 `override` requires a declared dependency on the module that provides the service, and the replacement must subclass or implement the same protocol (checked at startup).
@@ -1257,7 +1270,7 @@ create table events.outbox (
 );
 ```
 
-A **dispatcher** in the worker moves outbox rows into `queue` queues (one per consumer type) using `SELECT ... FOR UPDATE SKIP LOCKED`, then marks them dispatched.
+A **dispatcher** in the worker moves outbox rows into the queue transport (one queue per consumer type) using `SELECT ... FOR UPDATE SKIP LOCKED`, then marks them dispatched.
 
 ### 13.2 Standard event types
 
@@ -1268,10 +1281,12 @@ A **dispatcher** in the worker moves outbox rows into `queue` queues (one per co
 ```python
 from erp_core.jobs import job, scheduled
 
+
 @job(queue="default", timeout=600)
 async def rebuild_stock_balances(ctx, warehouse_id: str): ...
 
-@scheduled(cron="0 2 * * *")          # registered with pg_cron, executed by worker
+
+@scheduled(cron="0 2 * * *")  # registered with pg_cron, executed by worker
 async def nightly_reorder_check(ctx): ...
 ```
 
@@ -1379,10 +1394,15 @@ from erp_remote_sdk import ErpModule, ValidationResult
 app = FastAPI()
 erp = ErpModule(app, manifest="module.json")
 
+
 @erp.on_event("sales.SalesInvoice.submitted")
 async def award_points(event, client):
     inv = await client.get("sales.SalesInvoice", event.document_id)
-    await client.create("loyalty.PointEntry", {"customer": inv["customer"], "points": int(inv["grand_total"] // 100)})
+    await client.create(
+        "loyalty.PointEntry",
+        {"customer": inv["customer"], "points": int(inv["grand_total"] // 100)},
+    )
+
 
 @erp.validation_hook("sales.SalesOrder", "validate")
 async def check_order(doc) -> ValidationResult:
@@ -1941,6 +1961,7 @@ alter table inventory.item add column inspection_required boolean not null defau
 from erp_core.hooks import hook
 from erp_core.errors import ValidationError
 
+
 @hook("inventory.StockEntry", "before_submit")
 async def require_accepted_inspection(doc, ctx):
     if doc.purpose != "Material Receipt":
@@ -1951,15 +1972,19 @@ async def require_accepted_inspection(doc, ctx):
             continue
         accepted = await ctx.exists(
             "quality.QualityInspection",
-            filters={"and": [
-                {"field": "reference", "op": "=", "value": doc.id},
-                {"field": "item", "op": "=", "value": row.item},
-                {"field": "result", "op": "=", "value": "Accepted"},
-                {"field": "docstatus", "op": "=", "value": 1},
-            ]},
+            filters={
+                "and": [
+                    {"field": "reference", "op": "=", "value": doc.id},
+                    {"field": "item", "op": "=", "value": row.item},
+                    {"field": "result", "op": "=", "value": "Accepted"},
+                    {"field": "docstatus", "op": "=", "value": 1},
+                ]
+            },
         )
         if not accepted:
-            raise ValidationError(f"Row {row.idx}: {item.name} needs an accepted Quality Inspection.")
+            raise ValidationError(
+                f"Row {row.idx}: {item.name} needs an accepted Quality Inspection."
+            )
 ```
 
 ### Step 6: Computed field via controller mixin
@@ -1968,14 +1993,20 @@ async def require_accepted_inspection(doc, ctx):
 # erp_quality/controllers/stock_entry.py
 from erp_core.controllers import extends, computed
 
+
 @extends("inventory.StockEntry")
 class StockEntryQuality:
     @computed("quality_status", fieldtype="data", label="Quality Status")
     async def quality_status(self):
-        pending = await self.ctx.count("quality.QualityInspection", filters={"and": [
-            {"field": "reference", "op": "=", "value": self.doc.id},
-            {"field": "result", "op": "=", "value": "Pending"},
-        ]})
+        pending = await self.ctx.count(
+            "quality.QualityInspection",
+            filters={
+                "and": [
+                    {"field": "reference", "op": "=", "value": self.doc.id},
+                    {"field": "result", "op": "=", "value": "Pending"},
+                ]
+            },
+        )
         return "Inspections pending" if pending else "OK"
 ```
 
@@ -1988,6 +2019,7 @@ from erp_core.deps import RequestContext, require_permission
 
 router = APIRouter(tags=["quality"])
 
+
 @router.post("/stock-entry/{entry_id}/create-inspections")
 async def create_inspections(
     entry_id: str,
@@ -1998,7 +2030,9 @@ async def create_inspections(
     for row in entry.items:
         item = await ctx.get("inventory.Item", row.item)
         if item.inspection_required:
-            qi = await ctx.insert("quality.QualityInspection", {"item": row.item, "reference": entry.id})
+            qi = await ctx.insert(
+                "quality.QualityInspection", {"item": row.item, "reference": entry.id}
+            )
             created.append(qi.name)
     return {"created": created}
 ```
@@ -2040,11 +2074,14 @@ from erp_core.modules import Module
 from . import api, hooks
 from .controllers import stock_entry  # registers the mixin
 
+
 class QualityModule(Module):
     name = "quality"
+
     def register(self, ctx):
         ctx.routers.add(api.router, prefix="/quality")
         ctx.hooks.load(hooks)
+
 
 module = QualityModule()
 ```

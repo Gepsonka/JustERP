@@ -134,10 +134,10 @@ grant execute on function notifications.recipient_email(uuid, uuid) to erp_engin
 -- rights: `queue.send` runs as the caller, so EXECUTE alone is not
 -- enough. The engine only ever enqueues job rows, so this grants exactly
 -- that: EXECUTE on send (plus the validate_queue_name helper it calls)
--- and INSERT/SELECT on the `default` queue table with USAGE on its
--- message id sequence. Reads/archives stay worker-only.
+-- and INSERT plus a column-scoped SELECT on just `msg_id` (enough for
+-- `insert ... returning msg_id`; the engine cannot read queued payloads).
+-- Reads/archives stay worker-only.
 grant usage on schema queue to erp_engine;
 grant execute on function queue.send(text, jsonb, integer) to erp_engine;
 grant execute on function queue.validate_queue_name(text) to erp_engine;
-grant insert, select on table queue.q_default to erp_engine;
-grant usage, select on sequence queue.q_default_msg_id_seq to erp_engine;
+grant insert, select (msg_id) on table queue.q_default to erp_engine;

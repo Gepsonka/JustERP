@@ -57,14 +57,19 @@ worker relied on.
 - Handlers stay idempotent via `events.handler_deliveries` and
   `events.dead_letters` (migrations 0008, 0017); "runs exactly once" is
   still never promised.
-- Engine enqueue grants keep their shape (table rights on `q_default` /
-  `q_webhooks` in the notifications / webhooks module migrations); only
-  the function names change.
+- Engine enqueue grants changed shape along with the function names:
+  `erp_engine` holds EXECUTE on `queue.send`/`validate_queue_name` plus
+  INSERT and a column-scoped SELECT on just `msg_id` of `q_default` /
+  `q_webhooks` — enough for `insert ... returning msg_id`, never enough
+  to read queued payloads. The grants still live in the notifications /
+  webhooks module migrations.
 - pgTAP `007_queues_and_worker_test.sql` covers the grant matrix and
   `053_queue_functions_test.sql` covers the function semantics, including
   concurrent readers and visibility timeouts.
-- Swapping backends later is still contained: only the dispatcher, the
-  send helper and these tests know `queue.*` exists.
+- Swapping backends later is still contained behind the `queue.*` API:
+  its users are the dispatcher and runner, the engine send helpers
+  (`erp_notifications/queue.py`, `erp_webhooks/delivery.py`), both
+  module migrations, and the pgTAP/Python suites.
 
 ## Open questions
 

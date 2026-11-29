@@ -15,6 +15,7 @@ import json
 import os
 import uuid
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from typing import Any
 
 import asyncpg
@@ -37,14 +38,18 @@ QUEUE = "tq_transport"
 
 
 @pytest_asyncio.fixture(scope="module", autouse=True)
-async def queue_name() -> AsyncIterator[str]:
-    """Create the dedicated queue once (idempotent across runs)."""
+async def transport_queue() -> AsyncIterator[None]:
+    """Create the dedicated queue once; drop it and its registry row after."""
     admin = await asyncpg.connect(ADMIN_DSN)
     try:
         await admin.execute("SELECT queue.create($1)", QUEUE)
-        yield QUEUE
+        yield
     finally:
-        await admin.execute("DELETE FROM queue.q_tq_transport WHERE message->>'t' LIKE 'tq-%'")
+        # Tables and the registry row must go: 007 asserts exactly the
+        # four platform queues, so no trace may survive the suite.
+        await admin.execute(f"DROP TABLE IF EXISTS queue.q_{QUEUE}")
+        await admin.execute(f"DROP TABLE IF EXISTS queue.a_{QUEUE}")
+        await admin.execute("DELETE FROM queue.queues WHERE name = $1", QUEUE)
         await admin.close()
 
 
@@ -104,9 +109,15 @@ class ProbeSeed:
         )
         return rows
 
+    async def queued_vt(self, msg_id: int) -> datetime:
+        vt = await self._admin.fetchval(f"SELECT vt FROM queue.q_{QUEUE} WHERE msg_id = $1", msg_id)
+        assert isinstance(vt, datetime)
+        return vt
+
     async def cleanup(self) -> None:
+        # Delete, not archive: the archive table would grow on every run.
         for msg_id in self.msg_ids:
-            await self._admin.execute("SELECT queue.archive($1, $2::bigint)", QUEUE, msg_id)
+            await self._admin.execute("SELECT queue.delete($1, $2::bigint)", QUEUE, msg_id)
 
 
 @pytest_asyncio.fixture
@@ -168,8 +179,7 @@ async def test_delayed_send_stays_invisible(worker: asyncpg.Connection, seed: Pr
     msg_id = await seed.send(worker, delay=120)
 
     assert await _read_mine(worker, seed.marker) == []
-    vt = await seed._admin.fetchval(f"SELECT vt FROM queue.q_{QUEUE} WHERE msg_id = $1", msg_id)
-    assert vt is not None
+    assert await seed.queued_vt(msg_id) > datetime.now(UTC)
 
     assert await worker.fetchval("SELECT queue.delete($1, $2::bigint)", QUEUE, msg_id) is True
 
@@ -189,6 +199,8 @@ async def test_concurrent_readers_split_messages(seed: ProbeSeed) -> None:
         got = [row["msg_id"] for row in (*first_rows, *second_rows)]
         assert len(got) == 6
         assert set(got) == sent
+        # Everything is claimed: a third read finds nothing of mine.
+        assert await _read_mine(first, seed.marker) == []
     finally:
         await first.close()
         await second.close()

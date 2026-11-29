@@ -2,15 +2,15 @@
 --
 -- Covers the plain-Postgres transport behind the worker: send/read with a
 -- visibility timeout, delayed sends, archive/delete/pop, create, unknown
--- queues, concurrent readers (two sessions: the second connection goes
--- through dblink, so SKIP LOCKED is exercised for real) and the grant
--- edges (the engine cannot read queues, anon/authenticated cannot touch
--- the schema). Everything runs in one rolled-back transaction, except the
--- dblink session: its sends commit over there, so the concurrency probe
--- deletes its own message again before the end.
+-- queues, claim crash-replay, and the grant edges (the engine cannot read
+-- queues, anon/authenticated cannot touch the schema). Everything runs in
+-- one rolled-back transaction. True two-session concurrency (two readers
+-- never get the same message via SKIP LOCKED) lives in the Python suite
+-- (`test_concurrent_readers_split_messages` opens two real connections):
+-- pgTAP flows may run as a non-superuser, where dblink cannot authenticate
+-- a second session, so it is not used here.
 begin;
-create extension if not exists dblink;
-select plan(38);
+select plan(39);
 
 -- A fresh queue is usable end to end, and creating it twice is safe.
 select lives_ok(
@@ -24,6 +24,8 @@ select lives_ok(
 
 -- Default privileges cover queues created later: the worker sends without
 -- any extra grant round-trip.
+-- pgTAP helpers run as the current role; rolled back with the test.
+grant usage on schema extensions to erp_worker;
 set local role erp_worker;
 select lives_ok(
   $$select queue.send('pgtap_probe', '{"blk": "w"}'::jsonb)$$,
@@ -156,39 +158,38 @@ select throws_ok(
   $$select queue.create('not a queue!')$$,
   '22023', null, 'create rejects malformed names');
 select throws_ok(
+  $$select queue.create(repeat('a', 48))$$,
+  '22023', null, 'create rejects names over 47 characters');
+select lives_ok(
+  $$select queue.create(repeat('b', 47))$$,
+  'create accepts a 47-character name');
+select throws_ok(
   $$select * from queue.read('pgtap_probe', 60, 0)$$,
   '22023', null, 'read rejects a non-positive qty');
 select throws_ok(
   $$select * from queue.read('pgtap_probe', -1, 10)$$,
   '22023', null, 'read rejects a negative visibility timeout');
 
--- Two sessions never get the same message: this session claims the row
--- (locked in this transaction) while the dblink session probes the same
--- queue with SKIP LOCKED and sees nothing. The probe read uses vt 0 so it
--- leaves no visibility debt behind on any other message it might see.
-select dblink_connect('qconc', 'dbname=' || current_database());
-savepoint conc;
-select * from dblink('qconc',
-  $q$select queue.send('events', '{"conc": 1}'::jsonb)$q$) as t(msg_id bigint);
+-- A crash between read and archive replays the message: rolling back the
+-- claim releases the lock and undoes the vt bump, so the message is
+-- visible again with its original read_ct (at-least-once delivery).
+select queue.send('pgtap_probe', '{"blk": "crash"}');
+savepoint crash;
 select is(
-  (select count(*)::int from queue.read('events', 60, 10) as r
-    where r.message = '{"conc": 1}'::jsonb),
-  1, 'first session claims the message');
-select is(
-  (select c::integer from dblink('qconc',
-    'select count(*) from queue.read(''events'', 0, 10)') as t(c bigint)),
-  0, 'second session never gets the same message');
-rollback to savepoint conc;
-select * from dblink('qconc',
-  $q$select queue.delete('events',
-    (select msg_id from queue.q_events where message = '{"conc": 1}'::jsonb))$q$) as t(deleted boolean);
-select is(
-  (select count(*)::int from queue.q_events where message = '{"conc": 1}'::jsonb),
-  0, 'concurrency probe leaves no message behind');
-release savepoint conc;
-select dblink_disconnect('qconc');
+  (select count(*)::int from queue.read('pgtap_probe', 60, 10) as r
+    where r.message = '{"blk": "crash"}'::jsonb),
+  1, 'claim takes the message');
+rollback to savepoint crash;
+select ok((
+  select r.read_ct = 1 from queue.read('pgtap_probe', 60, 10) as r
+   where r.message = '{"blk": "crash"}'::jsonb
+), 'rolled-back claim replays the message with its original read_ct');
+select queue.archive('pgtap_probe',
+  (select msg_id from queue.q_pgtap_probe where message = '{"blk": "crash"}'::jsonb));
 
 -- The engine cannot read queues; clients cannot touch the schema at all.
+-- pgTAP helpers run as the current role; rolled back with the test.
+grant usage on schema extensions to erp_engine;
 set local role erp_engine;
 select throws_ok(
   $$select * from queue.read('default', 60, 10)$$,

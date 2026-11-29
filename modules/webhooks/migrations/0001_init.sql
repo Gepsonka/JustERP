@@ -143,8 +143,9 @@ begin
 end $$;
 
 -- Engine-side enqueue for webhook jobs (fan-out + retry scheduling).
+-- INSERT plus a column-scoped SELECT on just `msg_id` (enough for
+-- `insert ... returning msg_id`; the engine cannot read queued payloads).
 grant usage on schema queue to erp_engine;
 grant execute on function queue.send(text, jsonb, integer) to erp_engine;
 grant execute on function queue.validate_queue_name(text) to erp_engine;
-grant insert, select on table queue.q_webhooks to erp_engine;
-grant usage, select on sequence queue.q_webhooks_msg_id_seq to erp_engine;
+grant insert, select (msg_id) on table queue.q_webhooks to erp_engine;

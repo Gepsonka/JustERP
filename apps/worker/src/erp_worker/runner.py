@@ -1,6 +1,6 @@
 """Job and event-handler runtime (issue #30, ``ARCHITECTURE.md`` §10.5, §13.3).
 
-The dispatcher moves outbox rows to ``queue`` queues; this module runs the other half:
+The dispatcher moves outbox rows to the queue transport; this module runs the other half:
 per-queue consumer pools read messages and execute handlers inside engine
 transactions (``erp_engine`` role, ``app.tenant_id`` set, forced RLS), so
 the worker role itself never touches business tables.
