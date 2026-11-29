@@ -37,7 +37,7 @@ select table_privs_are('notifications', 'notification_email', 'anon',
   array[]::text[], 'anon has no outbox privileges');
 select table_privs_are('notifications', 'notification_email', 'authenticated',
   array[]::text[], 'authenticated has no outbox privileges');
-select table_privs_are('pgmq', 'q_default', 'erp_engine',
+select table_privs_are('queue', 'q_default', 'erp_engine',
   array['SELECT', 'INSERT'],
   'engine can enqueue email retry jobs on the default queue');
 select ok(

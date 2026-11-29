@@ -21,11 +21,11 @@ select plan(13);
 
 -- Supabase platform schemas: infrastructure with no tenant business data
 -- (auth identities, storage objects, realtime internals, extension helpers,
--- vault secrets, migration bookkeeping). pgmq queue/client isolation is
+-- vault secrets, migration bookkeeping). queue transport/client isolation is
 -- covered by 007_queues_and_worker_test.sql.
 create temporary view iso_excluded_schema(name) as
 values ('_realtime'), ('auth'), ('auth_hooks'), ('extensions'), ('graphql'),
-       ('net'), ('pgbouncer'), ('pgmq'), ('realtime'), ('storage'),
+       ('net'), ('pgbouncer'), ('queue'), ('realtime'), ('storage'),
        ('supabase_functions'), ('supabase_migrations'), ('vault');
 
 create temporary view iso_scope_class(relid, schema_name, object_name, kind) as

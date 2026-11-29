@@ -9,15 +9,15 @@
 -- (table privileges alone restrict ``erp_engine`` to the queues it sends
 -- to, with no RLS and no in-function role checks), keep raw-table queries
 -- in tests and tooling nearly identical, and avoid a hot shared table.
--- Column names mirror pgmq (``msg_id``, ``read_ct``, ``enqueued_at``,
--- ``vt``, ``message``) so the worker change is mostly renames; the
--- archive tables add ``archived_at``.
+-- Column names (``msg_id``, ``read_ct``, ``enqueued_at``, ``vt``,
+-- ``message``) mirror the queue extension this transport replaces, so the
+-- worker change is mostly renames; the archive tables add
+-- ``archived_at``.
 --
 -- Historical note (epic #329, no release yet so no data migration): this
--- file used the pgmq extension (``pgmq.create_non_partitioned`` and the
--- ``pgmq.q_*`` / ``pgmq.a_*`` / ``pgmq.meta`` objects). Fresh databases
--- are recreated (developer and agent databases alike); nothing here is
--- compatible with pgmq-named objects on purpose.
+-- file used a queue extension for the same queues. Fresh databases are
+-- recreated (developer and agent databases alike); nothing here keeps
+-- compatibility with the extension-named objects on purpose.
 set lock_timeout = '5s';
 
 -- Worker role: a platform login with no BYPASSRLS (the attribute is never
@@ -50,15 +50,6 @@ create policy worker_dispatch_update on events.outbox
 -- Let the migration/test role act as the worker (same pattern as
 -- erp_engine in 0003). No inheritance.
 grant erp_worker to postgres with set true, inherit false;
-
--- Scheduler fan-out (per-tenant enqueue) needs the tenant list. The worker
--- role reads id + status only: no names, no slugs, no writes. The engine
--- policy on core.tenant is untouched.
-grant usage on schema core to erp_worker;
-grant select (id, status) on core.tenant to erp_worker;
-drop policy if exists worker_tenant_list on core.tenant;
-create policy worker_tenant_list on core.tenant
-  for select to erp_worker using (true);
 
 -- Queue transport: one table pair per consumer type (§13.3).
 -- Non-partitioned (logged) tables: messages survive a crash.

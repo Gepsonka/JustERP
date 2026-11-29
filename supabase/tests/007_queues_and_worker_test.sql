@@ -4,7 +4,7 @@
 -- exception is core.tenant (id, status): the @scheduled fan-out needs the
 -- tenant list (issue #30), so the worker reads exactly those two columns.
 --
--- Queue isolation (replacing the old pgmq checks): the worker sends, reads,
+-- Queue isolation: the worker sends, reads,
 -- archives and deletes; the engine may only send to the queues it sends to
 -- now (``default`` and ``webhooks``, granted by the notifications and
 -- webhooks module migrations — every pgTAP flow installs all modules
@@ -29,8 +29,11 @@ select is(
     where n.nspname = 'queue' and c.relname like 'a\_%' and c.relkind = 'r'),
   4, 'four archive tables exist (one per queue)');
 select is(
-  (select count(*)::int from pg_extension where extname = 'pgmq'),
-  0, 'no pgmq extension: plain-Postgres queues only');
+  (select count(*)::int from pg_proc p
+    join pg_namespace n on n.oid = p.pronamespace
+    join pg_language l on l.oid = p.prolang
+   where n.nspname = 'queue' and l.lanname <> 'plpgsql'),
+  0, 'queue functions are plain plpgsql: no extension needed');
 
 -- Worker role: login, never bypassrls.
 select is(

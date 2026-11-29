@@ -84,6 +84,7 @@ const sidebars: SidebarsConfig = {
         "adr/distribution-manifest",
         "adr/build-time-frontend-loading",
         "adr/pgmq-queue-backend",
+        "adr/plain-postgres-queue",
         "adr/separate-child-tables",
         "adr/uuidv7-primary-keys",
       ],

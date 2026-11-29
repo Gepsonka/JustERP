@@ -11,18 +11,18 @@ and the [module guide](/modules/notifications).
 
 ## Pieces
 
-| Piece                                                        | Location                                                              |
-| ------------------------------------------------------------ | --------------------------------------------------------------------- |
-| Template rendering, service, SMTP settings, delivery job     | `modules/notifications/src/erp_notifications/`                        |
-| Module default templates                                     | same package, `default_templates/*.yaml`, loaded by `defaults.py`     |
-| Template validation hooks                                    | same package, `hooks.py`, registered by `NotificationsModule`         |
-| Feature wiring (`notifications.send/inbox/email`)            | same package, `__init__.py` (`ctx.features.provide`)                  |
-| Inbox REST endpoints                                         | same package, `api.py` (relative paths; mounted at the stable `api_prefix` `/api/v1/notifications`) |
-| Mention wiring (optional feature call)                       | `apps/api/src/erp_api/resource/comments.py` (`_notify_mentioned`)     |
-| Metadata entity + permissions + navigation                   | `modules/notifications/metadata/`, `modules/notifications/module.yaml` |
-| Tables + `recipient_email` lookup                             | `modules/notifications/migrations/0001_init.sql` (schema `notifications`) |
-| Bell, history page                                           | `modules/notifications/frontend/src/` (`app.header.actions` slot, `/app/notifications` route) |
-| pgTAP                                                        | `supabase/tests/037_notifications_test.sql`                           |
+| Piece                                                    | Location                                                                                            |
+| -------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| Template rendering, service, SMTP settings, delivery job | `modules/notifications/src/erp_notifications/`                                                      |
+| Module default templates                                 | same package, `default_templates/*.yaml`, loaded by `defaults.py`                                   |
+| Template validation hooks                                | same package, `hooks.py`, registered by `NotificationsModule`                                       |
+| Feature wiring (`notifications.send/inbox/email`)        | same package, `__init__.py` (`ctx.features.provide`)                                                |
+| Inbox REST endpoints                                     | same package, `api.py` (relative paths; mounted at the stable `api_prefix` `/api/v1/notifications`) |
+| Mention wiring (optional feature call)                   | `apps/api/src/erp_api/resource/comments.py` (`_notify_mentioned`)                                   |
+| Metadata entity + permissions + navigation               | `modules/notifications/metadata/`, `modules/notifications/module.yaml`                              |
+| Tables + `recipient_email` lookup                        | `modules/notifications/migrations/0001_init.sql` (schema `notifications`)                           |
+| Bell, history page                                       | `modules/notifications/frontend/src/` (`app.header.actions` slot, `/app/notifications` route)       |
+| pgTAP                                                    | `supabase/tests/037_notifications_test.sql`                                                         |
 
 ## Flow
 
@@ -50,7 +50,7 @@ subject and body, never credentials). The recipient address is read
 at send time through the `notifications.recipient_email(tenant, user)`
 `SECURITY DEFINER` function, which returns `auth.users.email` only
 for members of that tenant and is granted to `erp_engine` alone.
-`erp_engine` also holds `INSERT, SELECT` on the pgmq `q_default`
+`erp_engine` also holds `INSERT, SELECT` on the queue `q_default`
 queue so in-transaction enqueueing works.
 
 ## Idempotency and isolation notes

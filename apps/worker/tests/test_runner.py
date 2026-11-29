@@ -283,7 +283,9 @@ async def test_retry_then_succeed_runs_side_effect_once(
     assert len(requeued) == 1
     assert requeued[0]["attempts"] == {handler_name: 1}
     assert (
-        int(await worker.fetchval("SELECT count(*) FROM queue.q_events WHERE msg_id = $1", first_id))
+        int(
+            await worker.fetchval("SELECT count(*) FROM queue.q_events WHERE msg_id = $1", first_id)
+        )
         == 0
     )
 

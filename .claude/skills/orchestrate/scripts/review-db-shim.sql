@@ -1,5 +1,5 @@
 create schema if not exists extensions;
-create schema if not exists pgmq;
+create schema if not exists queue;
 create schema if not exists auth;
 -- The columns of GoTrue's auth.users that the platform reads (all optional, so a bare
 -- INSERT (id, email, encrypted_password) still works).

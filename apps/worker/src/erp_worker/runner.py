@@ -503,7 +503,9 @@ async def _process_event_message(
             json.dumps(new_body),
             int(delay),
         )
-    await worker_connection.execute("SELECT queue.archive($1::text, $2::bigint)", queue, queue_msg_id)
+    await worker_connection.execute(
+        "SELECT queue.archive($1::text, $2::bigint)", queue, queue_msg_id
+    )
 
 
 async def _process_job_message(
@@ -560,7 +562,9 @@ async def _process_job_message(
             last_error=outcome.last_error
             or f"job {handler_name} exhausted {policy.max_attempts} attempts",
         )
-    await worker_connection.execute("SELECT queue.archive($1::text, $2::bigint)", queue, queue_msg_id)
+    await worker_connection.execute(
+        "SELECT queue.archive($1::text, $2::bigint)", queue, queue_msg_id
+    )
 
 
 async def consume_queue(
