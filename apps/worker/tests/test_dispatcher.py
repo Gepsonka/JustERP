@@ -44,7 +44,7 @@ MANAGED_QUEUES = (EVENTS_QUEUE, DEFAULT_QUEUE)
 
 #: Queue tables the tests may read. Queue names are identifiers and cannot
 #: be bound parameters, so dynamic SQL is restricted to this map.
-QUEUE_TABLES = {EVENTS_QUEUE: "pgmq.q_events", DEFAULT_QUEUE: "pgmq.q_default"}
+QUEUE_TABLES = {EVENTS_QUEUE: "queue.q_events", DEFAULT_QUEUE: "queue.q_default"}
 
 
 def test_route_queue_sends_standard_events_to_events_queue() -> None:
@@ -146,11 +146,11 @@ class OutboxSeed:
                     " WHERE message->>'tenant_id' = ANY($1)",
                     [str(t) for t in self.tenant_ids],
                 )
-                if msg_ids:
+                for row in msg_ids:
                     await self._admin.execute(
-                        "SELECT pgmq.archive($1, $2::bigint[])",
+                        "SELECT queue.archive($1, $2::bigint)",
                         queue,
-                        [row["msg_id"] for row in msg_ids],
+                        row["msg_id"],
                     )
         finally:
             # Row deletion must run even if queue cleanup fails, so a
@@ -219,7 +219,7 @@ async def test_dispatch_batch_routes_custom_events_to_default_queue(
 async def test_crash_between_send_and_commit_redelivers_same_event_id(
     admin: asyncpg.Connection, worker: asyncpg.Connection, seed: OutboxSeed
 ) -> None:
-    """Rollback after pgmq.send keeps the row pending; redelivery reuses the event_id."""
+    """Rollback after queue.send keeps the row pending; redelivery reuses the event_id."""
     tenant_id = seed.new_tenant()
     event_id = await seed.emit(tenant_id, "test.Widget.updated", entity_key="test.Widget")
 
@@ -233,7 +233,7 @@ async def test_crash_between_send_and_commit_redelivers_same_event_id(
         )
         assert [row["id"] for row in rows] == [event_id]
         await worker.execute(
-            "SELECT pgmq.send('events', $1::jsonb)",
+            "SELECT queue.send('events', $1::jsonb)",
             json.dumps({"event_id": str(event_id)}),
         )
     finally:

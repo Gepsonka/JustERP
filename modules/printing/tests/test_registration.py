@@ -36,7 +36,7 @@ def test_worker_handler_is_discoverable() -> None:
     ]
     spec = handlers[0][0]
     assert spec.timeout_seconds == 300.0
-    # Jobs are events here (the API cannot pgmq.send as erp_engine): no
+    # Jobs are events here (the API cannot queue.send as erp_engine): no
     # bare @job functions should exist in the module.
     assert discover_jobs(jobs) == []
 

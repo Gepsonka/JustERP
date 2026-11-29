@@ -93,26 +93,12 @@ async def _emit(
 
 
 async def _cleanup(admin: asyncpg.Connection, tenant_id: UUID) -> None:
-    msg_ids = await admin.fetch(
-        "SELECT msg_id FROM pgmq.q_events WHERE message->>'tenant_id' = $1",
-        str(tenant_id),
+    await admin.execute(
+        "DELETE FROM queue.q_events WHERE message->>'tenant_id' = $1", str(tenant_id)
     )
-    if msg_ids:
-        await admin.execute(
-            "SELECT pgmq.archive($1, $2::bigint[])",
-            "events",
-            [row["msg_id"] for row in msg_ids],
-        )
-    default_ids = await admin.fetch(
-        "SELECT msg_id FROM pgmq.q_default WHERE message->>'tenant_id' = $1",
-        str(tenant_id),
+    await admin.execute(
+        "DELETE FROM queue.q_default WHERE message->>'tenant_id' = $1", str(tenant_id)
     )
-    if default_ids:
-        await admin.execute(
-            "SELECT pgmq.archive($1, $2::bigint[])",
-            "default",
-            [row["msg_id"] for row in default_ids],
-        )
     await admin.execute("DELETE FROM events.outbox WHERE tenant_id = $1", tenant_id)
 
 

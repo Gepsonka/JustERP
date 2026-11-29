@@ -12,7 +12,7 @@ Delivery is best-effort: each notify runs in its own savepoint, so a
 failed notify (for example an over-long payload) rolls back only the
 savepoint and the outbox move still commits. A notify-queue-full error at
 commit time cannot be caught here — the whole dispatch transaction then
-fails and retries, which is accepted: ``pgmq.send`` rolls back with it,
+fails and retries, which is accepted: ``queue.send`` rolls back with it,
 so redelivery stays at-least-once and nothing is ever lost.
 """
 

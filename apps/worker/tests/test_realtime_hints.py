@@ -1,6 +1,6 @@
 """Tests for the realtime hint publisher (``ARCHITECTURE.md`` §17.3).
 
-Unit tests only: the dispatcher integration (pgmq + ``dispatched_at``)
+Unit tests only: the dispatcher integration (queue transport + ``dispatched_at``)
 stays in ``test_dispatcher.py`` (owned by ticket #325). The savepoint and
 end-to-end dispatch proofs run against the test database in
 ``test_realtime_dispatch.py``.

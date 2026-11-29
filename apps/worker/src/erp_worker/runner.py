@@ -1,6 +1,6 @@
 """Job and event-handler runtime (issue #30, ``ARCHITECTURE.md`` §10.5, §13.3).
 
-The dispatcher moves outbox rows to pgmq; this module runs the other half:
+The dispatcher moves outbox rows to the queue transport; this module runs the other half:
 per-queue consumer pools read messages and execute handlers inside engine
 transactions (``erp_engine`` role, ``app.tenant_id`` set, forced RLS), so
 the worker role itself never touches business tables.
@@ -58,8 +58,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 logger = logging.getLogger(__name__)
 
-#: pgmq visibility timeout for a consumed batch: the handler must finish
-#: (or the message be requeued) inside this window, or pgmq redelivers.
+#: Queue visibility timeout for a consumed batch: the handler must finish
+#: (or the message be requeued) inside this window, or the queue redelivers.
 VISIBILITY_TIMEOUT_SECONDS: Final[int] = 60
 
 #: Advisory lock key for scheduler leadership (``pg_try_advisory_lock``).
@@ -175,13 +175,13 @@ async def enqueue_job(
     if event_id is not None:
         body["event_id"] = str(event_id)
     msg_id = await connection.fetchval(
-        "SELECT pgmq.send($1::text, $2::jsonb, $3::integer)",
+        "SELECT queue.send($1::text, $2::jsonb, $3::integer)",
         queue,
         json.dumps(body),
         delay_seconds,
     )
     if msg_id is None:
-        raise RuntimeError(f"pgmq.send returned no message id for job {handler}")
+        raise RuntimeError(f"queue.send returned no message id for job {handler}")
     return int(msg_id)
 
 
@@ -390,12 +390,12 @@ async def process_message(
     engine_pool: asyncpg.Pool,
     *,
     queue: str,
-    pgmq_msg_id: int,
+    queue_msg_id: int,
     body: Mapping[str, Any],
     handlers: EventHandlerRegistry,
     jobs: JobRegistry,
 ) -> None:
-    """Execute one pgmq message: archive, requeue with backoff, or dead-letter.
+    """Execute one queue message: archive, requeue with backoff, or dead-letter.
 
     Requeues send the new message before archiving the old one: a crash in
     between redelivers both copies, and the delivery row keeps that safe.
@@ -409,7 +409,7 @@ async def process_message(
     except (KeyError, ValueError) as exc:
         logger.warning("malformed body on %s; archiving: %s", queue, exc)
         await worker_connection.execute(
-            "SELECT pgmq.archive($1::text, $2::bigint)", queue, pgmq_msg_id
+            "SELECT queue.archive($1::text, $2::bigint)", queue, queue_msg_id
         )
         return
     if is_job:
@@ -417,7 +417,7 @@ async def process_message(
             worker_connection,
             engine_pool,
             queue=queue,
-            pgmq_msg_id=pgmq_msg_id,
+            queue_msg_id=queue_msg_id,
             body=body,
             jobs=jobs,
         )
@@ -426,7 +426,7 @@ async def process_message(
         worker_connection,
         engine_pool,
         queue=queue,
-        pgmq_msg_id=pgmq_msg_id,
+        queue_msg_id=queue_msg_id,
         body=body,
         handlers=handlers,
     )
@@ -437,7 +437,7 @@ async def _process_event_message(
     engine_pool: asyncpg.Pool,
     *,
     queue: str,
-    pgmq_msg_id: int,
+    queue_msg_id: int,
     body: Mapping[str, Any],
     handlers: EventHandlerRegistry,
 ) -> None:
@@ -447,7 +447,7 @@ async def _process_event_message(
     if not entries:
         logger.info("no handlers for %s; archiving", event.event_type)
         await worker_connection.execute(
-            "SELECT pgmq.archive($1::text, $2::bigint)", queue, pgmq_msg_id
+            "SELECT queue.archive($1::text, $2::bigint)", queue, queue_msg_id
         )
         return
     retry_bodies: list[tuple[str, float]] = []
@@ -498,12 +498,14 @@ async def _process_event_message(
         new_body = dict(body)
         new_body["attempts"] = attempts_map
         await worker_connection.fetchval(
-            "SELECT pgmq.send($1::text, $2::jsonb, $3::integer)",
+            "SELECT queue.send($1::text, $2::jsonb, $3::integer)",
             queue,
             json.dumps(new_body),
             int(delay),
         )
-    await worker_connection.execute("SELECT pgmq.archive($1::text, $2::bigint)", queue, pgmq_msg_id)
+    await worker_connection.execute(
+        "SELECT queue.archive($1::text, $2::bigint)", queue, queue_msg_id
+    )
 
 
 async def _process_job_message(
@@ -511,7 +513,7 @@ async def _process_job_message(
     engine_pool: asyncpg.Pool,
     *,
     queue: str,
-    pgmq_msg_id: int,
+    queue_msg_id: int,
     body: Mapping[str, Any],
     jobs: JobRegistry,
 ) -> None:
@@ -521,7 +523,7 @@ async def _process_job_message(
     except UnknownJobError:
         logger.warning("unknown job %s; archiving", handler_name)
         await worker_connection.execute(
-            "SELECT pgmq.archive($1::text, $2::bigint)", queue, pgmq_msg_id
+            "SELECT queue.archive($1::text, $2::bigint)", queue, queue_msg_id
         )
         return
     attempts_made = int(body.get("attempts", 0))
@@ -543,7 +545,7 @@ async def _process_job_message(
         new_body = dict(body)
         new_body["attempts"] = attempts_made + 1
         await worker_connection.fetchval(
-            "SELECT pgmq.send($1::text, $2::jsonb, $3::integer)",
+            "SELECT queue.send($1::text, $2::jsonb, $3::integer)",
             queue,
             json.dumps(new_body),
             int(outcome.delay_seconds),
@@ -560,7 +562,9 @@ async def _process_job_message(
             last_error=outcome.last_error
             or f"job {handler_name} exhausted {policy.max_attempts} attempts",
         )
-    await worker_connection.execute("SELECT pgmq.archive($1::text, $2::bigint)", queue, pgmq_msg_id)
+    await worker_connection.execute(
+        "SELECT queue.archive($1::text, $2::bigint)", queue, queue_msg_id
+    )
 
 
 async def consume_queue(
@@ -581,7 +585,7 @@ async def consume_queue(
     while not stop.is_set():
         async with worker_pool.acquire() as connection:
             rows = await connection.fetch(
-                "SELECT msg_id, message FROM pgmq.read($1, $2, $3)",
+                "SELECT msg_id, message FROM queue.read($1, $2, $3)",
                 queue,
                 visibility_timeout_seconds,
                 batch_size,
@@ -592,7 +596,7 @@ async def consume_queue(
                 except (TypeError, ValueError):
                     logger.warning("unparseable body on %s; archiving", queue)
                     await connection.execute(
-                        "SELECT pgmq.archive($1::text, $2::bigint)", queue, int(row["msg_id"])
+                        "SELECT queue.archive($1::text, $2::bigint)", queue, int(row["msg_id"])
                     )
                     continue
                 try:
@@ -600,7 +604,7 @@ async def consume_queue(
                         connection,
                         engine_pool,
                         queue=queue,
-                        pgmq_msg_id=int(row["msg_id"]),
+                        queue_msg_id=int(row["msg_id"]),
                         body=body,
                         handlers=handlers,
                         jobs=jobs,

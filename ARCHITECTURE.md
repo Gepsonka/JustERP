@@ -1,6 +1,6 @@
 # ERP Platform: Architecture and Extensibility System
 
-**Stack:** Supabase (PostgreSQL, Auth, Queues) + RustFS (S3 files) + FastAPI (core engine and modules, incl. the SSE realtime stream) + React with shadcn/ui
+**Stack:** Supabase (PostgreSQL, Auth) + RustFS (S3 files) + FastAPI (core engine and modules, incl. the SSE realtime stream) + React with shadcn/ui
 **Goal:** A fully fledged ERP that is as customizable and extensible as Odoo or ERPNext.
 **Status:** Design proposal, version 0.1
 
@@ -65,7 +65,7 @@ A modern ERP where **every business object is described by metadata**, rendered 
 | Auth           | **Supabase Auth**                                  | Login, SSO, MFA, JWT issuance                                |
 | Files          | **RustFS (S3)**                                    | Attachments, generated PDFs, imports                         |
 | Realtime       | **API SSE stream** (`GET /api/v1/realtime/stream`) | Live list and form updates                                   |
-| Queues         | **Supabase Queues (pgmq)**                         | Background jobs, event delivery                              |
+| Queues         | **Postgres queue (`queue.*`)**                     | Background jobs, event delivery                              |
 | Scheduling     | **pg_cron**                                        | Recurring jobs (reorder checks, recurring invoices)          |
 | Core engine    | **FastAPI** (Python 3.12+)                         | Generic API, metadata compiler, hooks, permissions           |
 | ORM / SQL      | **SQLAlchemy 2.0 (async) + asyncpg**               | Dynamic queries built from metadata                          |
@@ -122,9 +122,9 @@ A modern ERP where **every business object is described by metadata**, rendered 
 +--------------------------------------------------------------------+
 |                       Supabase PostgreSQL                          |
 |  meta.*   core.*   <module schemas>   audit.*   events.*           |
-|  RLS (tenant isolation safety net)   triggers   pgmq   pg_cron     |
+|  RLS (tenant isolation safety net)   triggers   queue  pg_cron     |
 +----------------+---------------------------------------------------+
-                 | pgmq / outbox
+                 | queue / outbox
                  v
 +-----------------------------------+     +--------------------------+
 |        Python Worker(s)           |---->|   RustFS (S3)              |
@@ -1259,7 +1259,7 @@ create table events.outbox (
 );
 ```
 
-A **dispatcher** in the worker moves outbox rows into pgmq queues (one per consumer type) using `SELECT ... FOR UPDATE SKIP LOCKED`, then marks them dispatched.
+A **dispatcher** in the worker moves outbox rows into the queue transport (one queue per consumer type) using `SELECT ... FOR UPDATE SKIP LOCKED`, then marks them dispatched.
 
 ### 13.2 Standard event types
 
@@ -1279,7 +1279,7 @@ async def nightly_reorder_check(ctx): ...
 
 - **Queues:** `default`, `long` (imports, PDFs, month-end), `events`, `webhooks`.
 - **Tenant context** is serialized with the job, so jobs run with the same isolation as requests.
-- **Scaling path:** if pgmq throughput becomes a limit, swap the queue backend (for example, Redis) behind the same `@job` interface.
+- **Scaling path:** if the queue transport's throughput becomes a limit, swap the queue backend (for example, Redis) behind the same `@job` interface.
 
 ### 13.4 Outbound webhooks
 
@@ -2116,7 +2116,7 @@ erp tenant enable acme quality
 | Frontend module loading | Build-time vs runtime                                    | Build-time for self-hosted builds; runtime loading is required for the hosted service (9.15)                     |
 | Runtime module install  | Module artifact format and store (wheel + OCI, signed)   | Signed wheel plus a built frontend bundle in a module store; decide before the hosted service opens (9.15)       |
 | Hosted-service modules  | Vetted first-party only vs a reviewed third-party tier   | First-party and vetted modules in-process; everything else as remote modules (9.15)                              |
-| Queue backend           | pgmq vs Redis-based                                      | pgmq first, swap behind `@job` if needed                                                                         |
+| Queue backend           | Postgres queue vs Redis-based                            | Postgres queue first, swap behind `@job` if needed                                                               |
 | Script sandbox runtime  | JS isolate service vs WebAssembly                        | Decide in Phase 4; automation rules first                                                                        |
 | Child table storage     | Separate tables vs JSONB arrays                          | Separate tables (queryable, reportable)                                                                          |
 | Report engine           | Query builder only vs add an OLAP store later            | Postgres + replicas first                                                                                        |
@@ -2127,4 +2127,4 @@ erp tenant enable acme quality
 
 ---
 
-_Note: Supabase-specific details (JWKS signing keys, Custom Access Token Hook, Queues/pgmq, pooler behavior, plan limits) reflect knowledge as of mid-2026 and should be checked against the current Supabase documentation before implementation._
+_Note: Supabase-specific details (JWKS signing keys, Custom Access Token Hook, pooler behavior, plan limits) reflect knowledge as of mid-2026 and should be checked against the current Supabase documentation before implementation._

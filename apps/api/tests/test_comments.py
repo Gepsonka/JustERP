@@ -262,14 +262,14 @@ async def comment_seed() -> AsyncIterator[dict[str, Any]]:
 
 
 async def _archive_tenant_messages(admin: asyncpg.Connection, tenant_ids: list[str]) -> None:
-    """Archive pgmq messages one test created (queues have no tenant index)."""
-    for queue_table, queue in (("pgmq.q_events", "events"), ("pgmq.q_default", "default")):
+    """Archive queue messages one test created (queues have no tenant index)."""
+    for queue_table, queue in (("queue.q_events", "events"), ("queue.q_default", "default")):
         msg_ids = await admin.fetch(
             f"SELECT msg_id FROM {queue_table} WHERE message->>'tenant_id' = ANY($1)",
             tenant_ids,
         )
         for row in msg_ids:
-            await admin.execute("SELECT pgmq.archive($1::text, $2::bigint)", queue, row["msg_id"])
+            await admin.execute("SELECT queue.archive($1::text, $2::bigint)", queue, row["msg_id"])
 
 
 @pytest_asyncio.fixture(autouse=True)
@@ -596,11 +596,11 @@ async def test_mention_events_reach_dispatcher_and_handler(
     finally:
         await worker.close()
     created_msgs = await admin.fetch(
-        "SELECT msg_id, message FROM pgmq.q_events WHERE message->>'event_id' = ANY($1)",
+        "SELECT msg_id, message FROM queue.q_events WHERE message->>'event_id' = ANY($1)",
         [str(my_id) for my_id in my_ids],
     )
     default_msgs = await admin.fetch(
-        "SELECT msg_id, message FROM pgmq.q_default WHERE message->>'event_id' = ANY($1)",
+        "SELECT msg_id, message FROM queue.q_default WHERE message->>'event_id' = ANY($1)",
         [str(my_id) for my_id in my_ids],
     )
     created_queues = {json.loads(row["message"])["event_type"]: "events" for row in created_msgs}
