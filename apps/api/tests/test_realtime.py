@@ -688,11 +688,11 @@ async def test_stream_closes_when_token_expires(members: dict[str, Any]) -> None
     ):
         assert stream.status_code == 200
         lines = stream.aiter_lines()
-        assert await asyncio.wait_for(lines.__anext__(), timeout=10.0) == ": connected"
+        assert await next_line(lines) == ": connected"
         # The blank line terminating the SSE comment, then EOF: the
         # server ends the stream at exp, so reading past the end
         # raises instead of hanging.
-        assert await asyncio.wait_for(lines.__anext__(), timeout=10.0) == ""
+        assert await next_line(lines) == ""
         with pytest.raises(StopAsyncIteration):
             await asyncio.wait_for(lines.__anext__(), timeout=10.0)
 

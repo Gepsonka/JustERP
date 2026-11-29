@@ -39,9 +39,9 @@ describe("sseChannelFactory", () => {
       refreshToken: async () => null,
       initialBackoffMs: 5,
       maxBackoffMs: 5,
-    })("tenant:tenant-1:test.Customer");
-    channel.on("broadcast", { event: "change" }, ({ payload }) => {
-      seen.push(payload);
+    })(["test.Customer"]);
+    channel.onHint((hint) => {
+      seen.push(hint);
     });
     channel.subscribe();
     await vi.waitFor(() => expect(seen.length).toBeGreaterThanOrEqual(1));
@@ -73,9 +73,9 @@ describe("sseChannelFactory", () => {
       refreshToken: async () => null,
       initialBackoffMs: 5,
       maxBackoffMs: 5,
-    })("tenant:tenant-1:test.Customer");
-    channel.on("broadcast", { event: "change" }, ({ payload }) => {
-      seen.push(payload);
+    })(["test.Customer"]);
+    channel.onHint((hint) => {
+      seen.push(hint);
     });
     channel.subscribe();
     await vi.waitFor(() => expect(seen.length).toBeGreaterThanOrEqual(1));
@@ -107,9 +107,9 @@ describe("sseChannelFactory", () => {
       },
       initialBackoffMs: 5,
       maxBackoffMs: 5,
-    })("tenant:tenant-1:test.Customer");
-    channel.on("broadcast", { event: "change" }, ({ payload }) => {
-      seen.push(payload);
+    })(["test.Customer"]);
+    channel.onHint((hint) => {
+      seen.push(hint);
     });
     channel.subscribe();
     await vi.waitFor(() => expect(seen.length).toBeGreaterThanOrEqual(1));
@@ -135,9 +135,9 @@ describe("sseChannelFactory", () => {
       refreshToken: async () => null,
       initialBackoffMs: 5,
       maxBackoffMs: 5,
-    })("tenant:tenant-1:test.A,test.B");
-    channel.on("broadcast", { event: "change" }, ({ payload }) => {
-      seen.push(payload);
+    })(["test.A", "test.B"]);
+    channel.onHint((hint) => {
+      seen.push(hint);
     });
     channel.subscribe();
     await vi.waitFor(() => expect(seen.length).toBeGreaterThanOrEqual(2));
@@ -177,8 +177,8 @@ describe("sseChannelFactory", () => {
       refreshToken: async () => null,
       initialBackoffMs: 5,
       maxBackoffMs: 5,
-    })("tenant:tenant-1:test.Customer");
-    channel.on("broadcast", { event: "change" }, () => undefined);
+    })(["test.Customer"]);
+    channel.onHint(() => undefined);
     channel.onReconnect?.(() => {
       reconnected.push(calls);
     });
@@ -207,8 +207,8 @@ describe("sseChannelFactory", () => {
       },
       initialBackoffMs: 1000,
       maxBackoffMs: 1000,
-    })("tenant:tenant-1:test.Customer");
-    channel.on("broadcast", { event: "change" }, () => undefined);
+    })(["test.Customer"]);
+    channel.onHint(() => undefined);
     channel.subscribe();
     // First 401 refreshes and retries immediately; the second 401 with
     // the fresh token backs off instead of refreshing again.

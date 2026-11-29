@@ -40,6 +40,8 @@ async def live_server(
             return ctx
 
         app.dependency_overrides[get_request_context] = _override
+    from erp_api.realtime import hub
+
     config = uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning")
     server = uvicorn.Server(config)
     task = asyncio.create_task(server.serve())
@@ -50,6 +52,9 @@ async def live_server(
             await asyncio.sleep(0.05)
         assert server.started, "uvicorn did not start"
         port = server.servers[0].sockets[0].getsockname()[1]
+        # The lifespan started the shared LISTEN; wait until it is
+        # attached before tests dispatch, or the NOTIFY is silently lost.
+        await hub.wait_until_listening()
         yield f"http://127.0.0.1:{port}"
     finally:
         server.should_exit = True

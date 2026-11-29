@@ -8,11 +8,7 @@ async function expectLinkFlow(page: Page, width: number): Promise<void> {
   page.on("console", (message) => {
     // The mocked 400 on save logs a resource-level error; the app handles
     // it and renders the field error, so only app errors count here.
-    if (
-      message.type() === "error" &&
-      !message.text().includes("/realtime/v1/websocket") &&
-      !message.text().startsWith("Failed to load resource")
-    ) {
+    if (message.type() === "error" && !message.text().startsWith("Failed to load resource")) {
       errors.push(message.text());
     }
   });

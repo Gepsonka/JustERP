@@ -1,17 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseRealtimeHint, realtimeChannelName } from "../src/realtime.js";
-
-describe("realtimeChannelName", () => {
-  it("scopes the channel to the tenant and entity", () => {
-    expect(realtimeChannelName("tenant-1", "crm.Customer")).toBe("tenant:tenant-1:crm.Customer");
-  });
-
-  it("uses different channels per tenant", () => {
-    expect(realtimeChannelName("tenant-a", "crm.Customer")).not.toBe(
-      realtimeChannelName("tenant-b", "crm.Customer"),
-    );
-  });
-});
+import { parseRealtimeHint } from "../src/realtime.js";
 
 describe("parseRealtimeHint", () => {
   const hint = { entity: "crm.Customer", id: "rec-1", version: 3, event: "updated" };

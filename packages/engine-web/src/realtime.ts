@@ -4,9 +4,9 @@
  * Live updates are **invalidation hints, not data**: the worker publishes a
  * minimal `{ entity, id, version, event }` message per change with no field
  * values, and the shell refetches through the API so all four permission
- * layers apply. These helpers are pure (channel naming, hint validation);
- * the subscription itself lives in `apps/web/src/engine/realtime.ts`,
- * which streams them over the API's server-sent events endpoint.
+ * layers apply. This helper is pure (hint validation); the subscription
+ * itself lives in `apps/web/src/engine/realtime.ts`, which streams hints
+ * over the API's server-sent events endpoint.
  */
 
 /** A validated invalidation hint from a live hint message. */
@@ -19,16 +19,6 @@ export interface RealtimeHint {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
-}
-
-/**
- * Private, tenant-scoped live channel for one entity
- * (`tenant:<tenant_id>:<entity>`). The SSE stream enforces the tenant
- * scope server-side from the caller's bearer token, so a hint channel
- * can never leak across tenants.
- */
-export function realtimeChannelName(tenantId: string, entity: string): string {
-  return `tenant:${tenantId}:${entity}`;
 }
 
 /**

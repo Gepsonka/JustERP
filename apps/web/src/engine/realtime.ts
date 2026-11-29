@@ -2,7 +2,6 @@ import { useEffect, useMemo } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   parseRealtimeHint,
-  realtimeChannelName,
   resourceKeys,
   settingsKeys,
   useSessionStore,
@@ -12,24 +11,21 @@ import { getSupabase } from "../app/supabaseClient.js";
 
 /** Minimal live-hint channel surface used by the invalidation hook. */
 export interface RealtimeChannel {
-  on: (
-    type: string,
-    filter: Record<string, string>,
-    callback: (payload: { payload: unknown }) => void,
-  ) => RealtimeChannel;
+  /** Registers the callback invoked with each validated hint. */
+  onHint: (callback: (hint: RealtimeHint) => void) => RealtimeChannel;
   /**
    * Registers a callback fired after every reconnect that follows a
    * successful connection (hints may have been lost while either side
-   * reconnected). Optional: test doubles and non-SSE factories omit it
-   * and the hook skips revalidation.
+   * reconnected). Optional: test doubles omit it and the hook skips
+   * revalidation.
    */
   onReconnect?: (callback: () => void) => RealtimeChannel;
   subscribe: () => RealtimeChannel;
   unsubscribe: () => void;
 }
 
-/** Builds a live-hint channel for a raw channel name. Injected in tests. */
-export type ChannelFactory = (name: string) => RealtimeChannel;
+/** Builds a live-hint channel for the subscribed entities. Injected in tests. */
+export type ChannelFactory = (entities: readonly string[]) => RealtimeChannel;
 
 export interface SseChannelOptions {
   /** Defaults to the global `fetch` (streaming read with an auth header). */
@@ -47,15 +43,6 @@ export interface SseChannelOptions {
   initialBackoffMs?: number;
   /** Reconnect delay cap. Defaults to 30000ms. */
   maxBackoffMs?: number;
-}
-
-function channelEntities(name: string): string[] {
-  const parts = name.split(":");
-  const tail = parts.length >= 3 ? parts.slice(2).join(":") : name;
-  return tail
-    .split(",")
-    .map((entity) => entity.trim())
-    .filter((entity) => entity !== "");
 }
 
 function sleep(ms: number): Promise<void> {
@@ -79,16 +66,16 @@ async function defaultRefreshToken(): Promise<string | null> {
  *
  * Reads `GET /api/v1/realtime/stream?entity=<key>&entity=<key>...` with
  * `fetch` streaming so the `Authorization` header can be sent (`EventSource`
- * cannot set headers; the token never goes in the URL). SSE comments
- * (heartbeats) are ignored, `data:` lines are parsed as hint JSON, and
- * anything that is not a valid hint is dropped. Network failures reconnect
- * with exponential backoff; a 401 refreshes the token at most once per
- * failing round (a second consecutive 401 backs off with the attempt
- * counter kept, so a token the API keeps rejecting never becomes a tight
- * fetch + refresh loop); 403/404 stop (the caller cannot read the entity).
- * Every reconnect that follows a successful connection fires the
- * `onReconnect` callbacks so the hook can revalidate what hints may have
- * missed.
+ * cannot set headers; the token never goes in the URL). Payloads are
+ * validated as hints before delivery: SSE comments (heartbeats) and
+ * malformed `data:` lines are dropped, as are hints for entities outside
+ * the subscription. Network failures reconnect with exponential backoff;
+ * a 401 refreshes the token at most once per failing round (a second
+ * consecutive 401 backs off with the attempt counter kept, so a token the
+ * API keeps rejecting never becomes a tight fetch + refresh loop);
+ * 403/404 stop (the caller cannot read the entity). Every reconnect that
+ * follows a successful connection fires the `onReconnect` callbacks so
+ * the hook can revalidate what hints may have missed.
  */
 export function createSseChannelFactory(options?: SseChannelOptions): ChannelFactory {
   const fetchImpl =
@@ -99,11 +86,12 @@ export function createSseChannelFactory(options?: SseChannelOptions): ChannelFac
   const initialBackoffMs = options?.initialBackoffMs ?? 1000;
   const maxBackoffMs = options?.maxBackoffMs ?? 30000;
 
-  return (name: string): RealtimeChannel => {
+  return (entities: readonly string[]): RealtimeChannel => {
+    const watched = [...new Set(entities.filter((entity) => entity !== ""))];
     const params = new URLSearchParams();
-    for (const entity of channelEntities(name)) params.append("entity", entity);
+    for (const entity of watched) params.append("entity", entity);
     const url = `${baseUrl}/api/v1/realtime/stream?${params.toString()}`;
-    let handler: ((payload: { payload: unknown }) => void) | null = null;
+    let handler: ((hint: RealtimeHint) => void) | null = null;
     const reconnectHandlers: Array<() => void> = [];
     let stopped = false;
     let controller: AbortController | null = null;
@@ -114,6 +102,7 @@ export function createSseChannelFactory(options?: SseChannelOptions): ChannelFac
     async function backoff(): Promise<void> {
       const delay = Math.min(initialBackoffMs * 2 ** attempt, maxBackoffMs);
       attempt += 1;
+      refreshedSinceBackoff = false;
       await sleep(delay);
     }
 
@@ -125,7 +114,9 @@ export function createSseChannelFactory(options?: SseChannelOptions): ChannelFac
       } catch {
         return;
       }
-      handler({ payload: parsed });
+      const hint = parseRealtimeHint(parsed);
+      if (hint === null || !watched.includes(hint.entity)) return;
+      handler(hint);
     }
 
     async function readBody(body: ReadableStream<Uint8Array> | null): Promise<void> {
@@ -174,13 +165,11 @@ export function createSseChannelFactory(options?: SseChannelOptions): ChannelFac
               if (overrideToken !== null && overrideToken !== "") continue;
             }
             await backoff();
-            refreshedSinceBackoff = false;
             continue;
           }
           if (response.status === 403 || response.status === 404) return;
           if (!response.ok) {
             await backoff();
-            refreshedSinceBackoff = false;
             continue;
           }
           attempt = 0;
@@ -192,17 +181,15 @@ export function createSseChannelFactory(options?: SseChannelOptions): ChannelFac
           await readBody(response.body);
           if (stopped) return;
           await backoff();
-          refreshedSinceBackoff = false;
         } catch {
           if (stopped) return;
           await backoff();
-          refreshedSinceBackoff = false;
         }
       }
     }
 
     const channel: RealtimeChannel = {
-      on: (_type, _filter, callback) => {
+      onHint: (callback) => {
         handler = callback;
         return channel;
       },
@@ -224,8 +211,8 @@ export function createSseChannelFactory(options?: SseChannelOptions): ChannelFac
 }
 
 /** Default factory over the API SSE stream. */
-export function sseChannelFactory(name: string): RealtimeChannel {
-  return createSseChannelFactory()(name);
+export function sseChannelFactory(entities: readonly string[]): RealtimeChannel {
+  return createSseChannelFactory()(entities);
 }
 
 /**
@@ -291,13 +278,11 @@ export function useRealtimeInvalidation({
       void queryClient.invalidateQueries({ queryKey: resourceKeys.lists(entity) });
       void queryClient.invalidateQueries({ queryKey: settingsKeys.document(entity) });
     };
-    // One stream per tab for the whole watched set; the SSE factory fans
-    // the `entity` query params out to `?entity=a&entity=b...`.
-    const name = realtimeChannelName(tenantId, watched.join(","));
-    const channel = channelFactory(name);
-    channel.on("broadcast", { event: "change" }, ({ payload }) => {
-      const hint = parseRealtimeHint(payload);
-      if (hint === null || !watched.includes(hint.entity)) return;
+    const channel = channelFactory(watched);
+    channel.onHint((hint) => {
+      // The stream filters by subscription; this stays as a second gate
+      // so a misbehaving factory can never invalidate other entities.
+      if (!watched.includes(hint.entity)) return;
       applyRealtimeHint(
         (key) => void queryClient.invalidateQueries({ queryKey: key }),
         hint,

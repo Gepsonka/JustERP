@@ -98,6 +98,7 @@ class RealtimeHub:
     _stopping: bool = field(default=False, init=False)
     _user_streams: dict[str, int] = field(default_factory=dict, init=False)
     _tenant_streams: dict[str, int] = field(default_factory=dict, init=False)
+    _listening: asyncio.Event = field(default_factory=asyncio.Event, init=False)
 
     async def subscribe(
         self, *, tenant_id: str, entities: frozenset[str]
@@ -201,14 +202,29 @@ class RealtimeHub:
 
     async def _supervise(self) -> None:
         url = EngineSettings().database_url.get_secret_value()
+
+        def _on_connected() -> None:
+            self._listening.set()
+            logger.info("listening for %s", REALTIME_CHANNEL)
+
         await supervise_channel_listener(
             url,
             REALTIME_CHANNEL,
             self._on_notify,
             application_name="justerp-realtime-listener",
-            on_connected=lambda: logger.info("listening for %s", REALTIME_CHANNEL),
+            on_connected=_on_connected,
             is_stopping=lambda: self._stopping,
         )
+
+    async def wait_until_listening(self, timeout: float = 10.0) -> None:
+        """Wait until the shared LISTEN subscription is established.
+
+        Tests await this after server startup so a dispatched NOTIFY
+        cannot slip through before the listener is attached (NOTIFY has
+        no redelivery for unattached listeners). Stays set afterwards:
+        reconnects re-fire ``on_connected`` and remain established.
+        """
+        await asyncio.wait_for(self._listening.wait(), timeout=timeout)
 
     def _on_notify(
         self,
