@@ -119,4 +119,3 @@ async def supervise_channel_listener(
         if connection is not None:
             with contextlib.suppress(Exception):
                 await connection.close()
-
