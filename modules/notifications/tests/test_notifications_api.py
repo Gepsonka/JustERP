@@ -230,13 +230,13 @@ async def notify_seed() -> AsyncIterator[dict[str, Any]]:
 
 
 async def _archive_tenant_messages(admin: asyncpg.Connection, tenant_ids: list[str]) -> None:
-    """Archive pgmq messages a test enqueued (queues have no tenant index)."""
+    """Archive queue messages a test enqueued (queues have no tenant index)."""
     msg_ids = await admin.fetch(
-        "SELECT msg_id FROM pgmq.q_default WHERE message->>'tenant_id' = ANY($1)",
+        "SELECT msg_id FROM queue.q_default WHERE message->>'tenant_id' = ANY($1)",
         tenant_ids,
     )
     for row in msg_ids:
-        await admin.execute("SELECT pgmq.archive('default', $1::bigint)", row["msg_id"])
+        await admin.execute("SELECT queue.archive('default', $1::bigint)", row["msg_id"])
 
 
 @pytest_asyncio.fixture(autouse=True)

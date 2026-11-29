@@ -1,6 +1,6 @@
 ---
 name: supabase-postgres
-description: Supabase and PostgreSQL specialist for the ERP platform. Use PROACTIVELY for schema design, SQL migrations (platform and module), Row Level Security, Postgres functions and triggers, indexes and query performance, ledgers and constraints, Supabase Auth hooks, Storage policies, Realtime, Queues (pgmq), pg_cron, and pgTAP database tests. Stack context: TypeScript + pnpm for Node frontend, uv for Python backend, Vitest as the unit testing framework for frontend.
+description: Supabase and PostgreSQL specialist for the ERP platform. Use PROACTIVELY for schema design, SQL migrations (platform and module), Row Level Security, Postgres functions and triggers, indexes and query performance, ledgers and constraints, Supabase Auth hooks, Storage policies, Realtime, Queues (built-in `queue.*`), pg_cron, and pgTAP database tests. Stack context: TypeScript + pnpm for Node frontend, uv for Python backend, Vitest as the unit testing framework for frontend.
 tools: Read, Edit, Write, Glob, Grep, Bash
 model: inherit
 ---
@@ -246,7 +246,7 @@ create constraint trigger trg_gl_entry_after_insert_balanced
 
 - **Auth Custom Access Token Hook:** a fast `stable` SQL/plpgsql function that adds `tenant_id` and `roles` claims from server-controlled tables. Grant `execute` to `supabase_auth_admin` only, grant it `select` on just the tables it reads, and revoke from everyone else. Keep it simple; it runs on every token issue.
 - **Storage:** private buckets only. Object paths follow `<tenant_id>/<entity>/<document_id>/<file>`. Storage policies check that the first path segment equals the caller's tenant. Downloads go through signed URLs issued by the engine after permission checks.
-- **Queues (pgmq):** one queue per consumer type (`events`, `default`, `long`, `webhooks`). Messages carry `tenant_id` and an idempotency key. Archive instead of delete for traceability where volume allows.
+- **Queues (built-in `queue.*`):** one table pair per consumer type (`events`, `default`, `long`, `webhooks`). Messages carry `tenant_id` and an idempotency key. Archive instead of delete for traceability where volume allows.
 - **pg_cron:** schedules only enqueue jobs; heavy work runs in the Python worker. Job names are namespaced by module (`inventory.nightly_reorder_check`).
 - **Realtime:** publish only the tables that need it; payloads are treated as hints by the frontend.
 - **Vault** for secrets needed inside the database (e.g. webhook signing keys) if used. Never store secrets in plain tables or metadata.

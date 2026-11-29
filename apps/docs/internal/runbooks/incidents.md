@@ -36,7 +36,7 @@ API deployment in production) and check its logs for startup errors
 ## Is it the worker?
 
 The worker dispatches `events.outbox` rows, runs `@on_event` handlers and
-`@job` payloads through pgmq queues (`default`, `long`, `events`,
+`@job` payloads through the queue transport (`default`, `long`, `events`,
 `webhooks`), and writes failures to `events.dead_letters`. Triage with SQL
 (engine role, tenant context set):
 

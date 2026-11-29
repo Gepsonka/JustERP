@@ -50,8 +50,9 @@ subject and body, never credentials). The recipient address is read
 at send time through the `notifications.recipient_email(tenant, user)`
 `SECURITY DEFINER` function, which returns `auth.users.email` only
 for members of that tenant and is granted to `erp_engine` alone.
-`erp_engine` also holds `INSERT, SELECT` on the pgmq `q_default`
-queue so in-transaction enqueueing works.
+`erp_engine` also holds `INSERT` plus a column-scoped `SELECT (msg_id)`
+on the queue `q_default` table so in-transaction enqueueing works
+without letting the engine read queued payloads.
 
 ## Idempotency and isolation notes
 
