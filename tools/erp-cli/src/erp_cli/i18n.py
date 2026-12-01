@@ -362,6 +362,8 @@ def hardcoded_strings(path: Path) -> list[str]:
         if is_tsx:
             # Keyboard shortcuts (`<kbd>⌘K</kbd>`) are symbols, not prose.
             line = re.sub(r"<kbd[^>]*>.*?</kbd>", "", line)
+            # Arrow tokens (`=> Promise<void>`) are not tag closers.
+            line = line.replace("=>", "= ")
             for match in _JSX_TEXT_RE.finditer(line):
                 snippet = match.group(1).strip()
                 if snippet and not snippet.startswith("{") and _has_letter(snippet):
