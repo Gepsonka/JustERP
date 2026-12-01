@@ -763,11 +763,12 @@ uv run erp metadata compile --check
 `metadata compile --check` recompiles every module's YAML and fails on
 drift — run it after every metadata edit.
 
-Create a tenant first if you do not have one (local Supabase):
+Create a tenant first if you do not have one (local stack, with the auth
+sidecar running; the CLI creates the admin user through it):
 
 ```bash
-export SUPABASE_URL=http://127.0.0.1:54321
-export SUPABASE_SERVICE_ROLE_KEY=<service-role-key>
+export AUTH_URL=http://127.0.0.1:8001
+export AUTH_INTERNAL_SECRET=<auth-internal-secret>
 export DATABASE_URL=<owner-database-url>
 export ENGINE_DATABASE_URL=<engine-database-url>
 uv run erp tenant create <tenant-slug> --admin-email admin@example.com \
@@ -778,9 +779,17 @@ Without `--password-stdin` the CLI generates a password and prints it
 once. `metadata compile --check` below reads `ENGINE_DATABASE_URL`
 (the engine connection string), not `DATABASE_URL`.
 
-Then call the API with a Supabase Auth JWT for a member of that tenant
-(the `Authorization: Bearer <jwt>` header; the tenant comes from the
-session, switch with `POST /api/v1/session/switch-tenant`):
+Then call the API with a JWT from the auth sidecar for a member of that
+tenant (the `Authorization: Bearer <jwt>` header; the tenant comes from
+the session, switch with `POST /api/v1/session/switch-tenant` and fetch a
+new token). Sign in through the web origin and ask for a token:
+
+```bash
+curl -c jar -H "Origin: http://127.0.0.1:5173" -H 'Content-Type: application/json' \
+  -d '{"email":"admin@example.com","password":"<admin-password>"}' \
+  http://127.0.0.1:5173/auth/sign-in/email
+curl -b jar http://127.0.0.1:5173/auth/token   # {"token":"<jwt>"}
+```
 
 ```bash
 curl -H "Authorization: Bearer <jwt>" \

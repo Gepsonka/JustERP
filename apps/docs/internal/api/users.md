@@ -11,27 +11,28 @@ self-service profile (`apps/api/src/erp_api/users.py`, migration `0041`).
 ## Threat model: the email claim proves nothing
 
 A verified JWT email proves the token signature, not that the address
-belongs to the holder. With open sign-up and email auto-confirm (`[auth]
-`enable_signup = true`` with the default `mailer_autoconfirm = true`),
-anyone can register anyone else's address, receive a session for it, and
+belongs to the holder. With open sign-up and no email verification on
+the auth sidecar (`AUTH_SIGNUP_ENABLED=true` with
+`AUTH_REQUIRE_EMAIL_VERIFICATION=false`), anyone can register anyone else's address, receive a session for it, and
 — before this fix — accept an invitation issued to that address and join
 the tenant with its roles.
 
 Two layers, both fail-closed:
 
 1. **Configuration gate** (`_require_safe_invitations`, cached 60 s
-   reads of `GET /auth/v1/settings`): invitation creation, resend,
-   pending listing, and acceptance all refuse with `409
+   reads of the sidecar's `GET /internal/v1/config`): invitation
+   creation, resend, pending listing, and acceptance all refuse with `409
 invitations_unsafe_auth_configuration` unless sign-up is disabled
-   (`disable_signup`) or auto-confirm is off (`mailer_autoconfirm`).
-   Unreadable settings refuse too. The shipped `supabase/config.toml`
-   disables sign-up and requires confirmations.
+   (`AUTH_SIGNUP_ENABLED=false`) or email verification is required
+   (`AUTH_REQUIRE_EMAIL_VERIFICATION=true`). Unreadable configuration
+   refuses too. Both defaults are safe.
 2. **Per-invitation ownership** (`preexisting_auth_user` + the confirmed
    check in `core.accept_invitation`): when the invited address already
-   had a Supabase user at creation, acceptance additionally requires that
-   account's `email_confirmed_at`. Accounts provisioned by the invite
-   itself postdate it and skip the check (this keeps local development
-   without a mailer working).
+   had an identity user at creation, acceptance additionally requires
+   that account's `identity.user.email_verified` (migration `0042`).
+   Accounts provisioned by the invite itself postdate it and skip the
+   check; their owner proves the address on the accept-invitation page by
+   choosing a password, which also marks it verified.
 
 ## Data model
 
@@ -54,17 +55,20 @@ invitations_unsafe_auth_configuration` unless sign-up is disabled
 
 ## Privileged helpers (all `SECURITY DEFINER`, fixed `search_path`)
 
-The engine role has no grants on `auth.*`, so directory reads and session
-management go through helpers that scope themselves:
+The engine role has no grants on `identity.*` (the auth sidecar's
+tables), so directory reads and session management go through helpers
+that scope themselves:
 
 - `core.list_tenant_users()` — directory rows for the caller's tenant
-  (`app.tenant_id`), with email and `last_sign_in_at` from `auth.users`.
-- `core.find_auth_user_id_by_email(text)` — resolve an auth id by email.
-- `core.list_user_sessions(uuid)` — active rows from `auth.sessions`
-  (the Admin API cannot list them in GoTrue v2.188).
-- `core.revoke_user_sessions(uuid)` — delete sessions (refresh tokens
-  cascade) plus orphan refresh rows; returns the revoked count. Short JWTs
-  stay valid until expiry but fail the per-request check immediately.
+  (`app.tenant_id`), with email and last sign-in from `identity.user` and
+  `identity.session`.
+- `core.find_auth_user_id_by_email(text)` — resolve an identity user id
+  by email.
+- `core.list_user_sessions(uuid)` — active rows from `identity.session`.
+- `core.revoke_user_sessions(uuid)` — delete every `identity.session` row
+  of the user; returns the revoked count. Access tokens stay
+  cryptographically valid until expiry (1 h) but fail the per-request
+  check immediately after deactivation.
 - `core.accept_invitation(uuid, uuid, text)` — validates status, expiry,
   and email match, then creates the user row, reactivates the membership,
   grants roles/profiles (missing roles are skipped; zero effective grants
@@ -73,10 +77,10 @@ management go through helpers that scope themselves:
 - `core.my_pending_invitations(text)` — pending rows for one email,
   whatever tenant the caller belongs to.
 
-The SQL-bodied helpers are written in plpgsql on purpose: SQL-language
-bodies are validated at creation and would hard-fail installation on
-databases with a minimal Auth schema (the previous-release upgrade flow
-installs onto a shimmed `auth.users`).
+The helpers that touch `identity.*` are written in plpgsql on purpose:
+SQL-language bodies are validated at creation, and the identity tables
+are created later, by `0069_identity.sql`; plpgsql defers validation to
+the first call.
 
 ## Guardrails
 
@@ -88,20 +92,25 @@ installs onto a shimmed `auth.users`).
 - Invitation creation is capped at 20 per tenant per rolling hour (429
   beyond) so the endpoint cannot be used as a mail cannon.
 
-## Auth Admin API (`erp_api/supabase_admin.py`)
+## Auth sidecar admin client (`erp_api/auth_admin.py`)
 
-One shared httpx client (service key never logged): `invite_user`
-(`POST /auth/v1/invite`, falls back to provision-only `POST
-/admin/users` when mail delivery fails, e.g. no local SMTP),
-`create_user`, `get_user`, `delete_user`, `send_recovery_email` (public
-`/recover`, for force-reset). Tests inject a fake via `set_admin_client`;
-`platform.py` reuses the same client (its `set_auth_user_creator` seam is
-unchanged).
+One shared httpx client for the sidecar's engine-only internal API
+(`AUTH_URL` + `/internal/v1`, bearer `AUTH_INTERNAL_SECRET`, never
+logged; see [Auth sidecar](../auth-sidecar.md)): `invite_user`
+(`POST /invitations`, provisions the user and mails the set-password
+link; answers 503 and creates nothing without SMTP, and the API then
+provisions without email through `create_user` and reports the
+invitation as pending but undelivered), `create_user`, `auth_config`,
+`get_user`, `update_user`, `delete_user`, `send_recovery_email` (for
+force-reset, link to `/reset-password?token=…`) and `revoke_sessions`.
+Tests inject a fake via `set_admin_client`; `platform.py` reuses the same
+client (its `set_auth_user_creator` seam is unchanged).
 
-`force-password-reset` and global sign-out need no service key for the
-caller's own token (`POST /auth/v1/logout?scope=global` with the bearer
-token); admin sign-out of another user goes through
-`core.revoke_user_sessions`.
+Self-service `POST /profile/sign-out-everywhere` revokes all of the
+caller's sessions through the sidecar; admin sign-out and deactivation of
+another user go through `core.revoke_user_sessions`. Profile password
+changes need the current password and sign out other sessions; email
+changes send a confirmation link to the new address.
 
 ## Endpoints
 

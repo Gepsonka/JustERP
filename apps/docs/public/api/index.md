@@ -15,8 +15,10 @@ explained here.
 
 ## Authentication
 
-Every request carries a Supabase Auth JWT in the
-`Authorization: Bearer <jwt>` header. The API verifies the token and
+Every request carries a JWT issued by the auth sidecar in the
+`Authorization: Bearer <jwt>` header. A signed-in browser session gets
+one from `GET /auth/token` (an ES256 token, valid for one hour, verifiable
+against `/auth/jwks`) and fetches a new one before it expires. The API verifies the token and
 resolves the caller's tenant memberships from it:
 
 - No or invalid token → `401`. The body distinguishes expired tokens
@@ -28,7 +30,8 @@ resolves the caller's tenant memberships from it:
 - The active tenant comes from the session, never from a query
   parameter or request body. List memberships with
   `GET /api/v1/session/tenants`; switch with
-  `POST /api/v1/session/switch-tenant`.
+  `POST /api/v1/session/switch-tenant`, then fetch a fresh token from
+  `GET /auth/token` so it carries the new tenant.
 - Service accounts (JWTs without a user claim) can call only the
   endpoints that explicitly allow them, such as the membership list.
 

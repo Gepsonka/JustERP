@@ -74,14 +74,19 @@ the lock. The build generates, under the out directory:
 - `Dockerfile.web` — the React app with the selected module list baked
   in. Browser settings are `VITE_*` build args and default to the
   local-dev values from `.env.example`; the bundled nginx proxies `/api/`
-  to the compose `api` service. Never put the service-role key in a
-  `VITE_*` variable.
+  to the compose `api` service and `/auth/` to the `auth` sidecar, so the
+  session cookie stays first-party. Never put a secret in a `VITE_*`
+  variable.
+- An `auth` image (`<registry>/<name>-auth:<version>`, from
+  `apps/auth/Dockerfile`): the BetterAuth sidecar that owns sign-in,
+  sessions and tokens.
 - A compose file running the distribution against Postgres: `api`,
-  `worker`, `migrate`, and `web`.
+  `worker`, `migrate`, `auth`, and `web`. It refuses to start until
+  `AUTH_SECRET` and `AUTH_INTERNAL_SECRET` are set.
 - Helm values for the `deploy/helm/justerp` chart (distribution name and
   version, backend/web image repositories and tags, the locked module
-  list, modules enabled for new tenants, remote modules, and the Supabase
-  connection).
+  list, modules enabled for new tenants, remote modules, the database
+  connection, and the `auth` sidecar values).
 
 ## Module Python and system dependencies
 
@@ -125,12 +130,18 @@ The names match the settings classes exactly:
 | `DATABASE_URL`                                                                                                               | `migrate`, CLI     | Postgres URL with the platform (owner) role.                                                                                                                                                                                                              |
 | `ENGINE_DATABASE_URL`                                                                                                        | `api`, handlers    | Postgres URL with the `erp_engine` role.                                                                                                                                                                                                                  |
 | `WORKER_DATABASE_URL`                                                                                                        | `worker`           | Postgres URL with the `erp_worker` role.                                                                                                                                                                                                                  |
-| `SUPABASE_URL`                                                                                                               | CLI, auth          | Supabase API base URL.                                                                                                                                                                                                                                    |
-| `SUPABASE_SERVICE_ROLE_KEY`                                                                                                  | CLI                | Creates tenant admin users; server-side only.                                                                                                                                                                                                             |
-| `JWT_JWKS_URL`                                                                                                               | `api`              | JWKS endpoint the API verifies tokens against.                                                                                                                                                                                                            |
-| `JWT_ISS`                                                                                                                    | `api`              | Expected token issuer.                                                                                                                                                                                                                                    |
+| `AUTH_DATABASE_URL`                                                                                                          | `auth`             | Postgres URL with the `erp_auth` role (grants on `identity.*` only; set your own password).                                                                                                                                                               |
+| `AUTH_PUBLIC_URL`, `AUTH_WEB_URL`, `AUTH_TRUSTED_ORIGINS`                                                                    | `auth`             | Web origin the browser reaches `/auth/` on, where email links land, and extra allowed origins.                                                                                                                                                            |
+| `AUTH_SECRET`                                                                                                                | `auth`             | BetterAuth signing and encryption secret; required, server-side only.                                                                                                                                                                                     |
+| `AUTH_INTERNAL_SECRET`                                                                                                       | `auth`, `api`, CLI | Bearer secret for the engine-only `/internal/v1` admin API; the API refuses user administration while it is unset.                                                                                                                                        |
+| `AUTH_URL`                                                                                                                   | `api`, CLI         | Where the engine reaches the sidecar (default `http://127.0.0.1:8001`).                                                                                                                                                                                   |
+| `AUTH_SIGNUP_ENABLED`, `AUTH_REQUIRE_EMAIL_VERIFICATION`                                                                     | `auth`             | Public sign-up (default off) and email verification (default on). Invitations are refused while sign-up is on without verification.                                                                                                                       |
+| `AUTH_SIGN_IN_RATE_LIMIT`                                                                                                    | `auth`             | Sign-in attempts per client address per minute (default 10), shared by all replicas.                                                                                                                                                                      |
+| `AUTH_PORT`                                                                                                                  | `auth`             | Listen port (default 8001).                                                                                                                                                                                                                               |
+| `JWT_JWKS_URL`                                                                                                               | `api`              | JWKS endpoint the API verifies tokens against (the sidecar's `/auth/jwks`).                                                                                                                                                                               |
+| `JWT_ISS`                                                                                                                    | `api`, `auth`      | Token issuer; the same value on both (for example `http://127.0.0.1:5173/auth`).                                                                                                                                                                          |
 | `JWT_AUD`                                                                                                                    | `api`              | Expected audience (`authenticated` by default).                                                                                                                                                                                                           |
-| `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_API_URL`                                                                | `web` (build time) | What the browser talks to.                                                                                                                                                                                                                                |
+| `VITE_API_URL`, `VITE_AUTH_URL`                                                                                              | `web` (build time) | What the browser talks to; `VITE_AUTH_URL` is the dev proxy target for `/auth/`.                                                                                                                                                                          |
 | `WORKER_BATCH_SIZE`, `WORKER_POLL_INTERVAL_SECONDS`, `WORKER_POOL_MAX_SIZE`, `WORKER_QUEUES`, `WORKER_CONCURRENCY_PER_QUEUE` | `worker`           | Outbox dispatcher tuning.                                                                                                                                                                                                                                 |
 | `S3_ENDPOINT_URL`, `S3_BUCKET`                                                                                               | `api`, `worker`    | S3-compatible file storage (RustFS in the dev compose file) and bucket name. The API creates the bucket at boot.                                                                                                                                          |
 | `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_REGION`                                                                                | `api`, `worker`    | Storage credentials and region. Override every secret from your secrets manager and never commit them.                                                                                                                                                    |
@@ -139,24 +150,31 @@ The names match the settings classes exactly:
 Local-dev defaults for all of these live in `.env.example`. Two details
 matter when pointing at a real stack:
 
-- `JWT_ISS` must equal the `iss` claim the auth issuer mints (locally
-  `GOTRUE_JWT_ISSUER=http://127.0.0.1:54321/auth/v1`); `JWT_JWKS_URL` only
-  needs to be reachable from inside the container.
-- `erp_engine` and `erp_worker` passwords in `.env.example` are local-dev
+- `JWT_ISS` must equal the `iss` claim the sidecar mints, so set the same
+  value on `auth` and `api` (locally `http://127.0.0.1:5173/auth`);
+  `JWT_JWKS_URL` only needs to be reachable from inside the container.
+- Invitation, verification and password-recovery mail goes through the
+  same `JUSTERP_SMTP_*` relay as notifications; set it on the `auth`
+  service too. Without SMTP, invitations are created but not delivered.
+- `erp_engine`, `erp_worker` and `erp_auth` passwords in `.env.example` are local-dev
   defaults — set strong per-role passwords from your secrets manager, for
   example `ALTER ROLE erp_engine WITH PASSWORD '<secret from vault>';`.
 
 ## First boot
 
-Against a local `supabase start` (Postgres on 54322, API on 54321, reached
-from containers via `host.docker.internal`):
+Against a local `supabase start` (Postgres on 54322, reached from
+containers via `host.docker.internal`; the CLI's own auth service is
+disabled and the `auth` sidecar handles identity):
 
 ```bash
-docker compose up --build       # starts api, worker, web
+docker compose up --build       # starts api, worker, auth, web
 docker compose run --rm migrate # module migrations, once (never against a shared database)
 erp tenant create demo --admin-email admin@example.com --with-sample-data
 ```
 
+`erp tenant create` provisions the admin user through the sidecar, so it
+needs `AUTH_URL` and `AUTH_INTERNAL_SECRET` (or `--auth-url`; add
+`--allow-remote` for a non-local sidecar).
 `--with-sample-data` loads each enabled module's `demo/*.yaml` rows once
 per tenant and needs `ENGINE_DATABASE_URL` in addition to `DATABASE_URL`.
 

@@ -1,6 +1,6 @@
 # JustERP
 
-A metadata-driven, modular ERP that aims to be as customizable and extensible as Odoo or ERPNext, built on Supabase, FastAPI and React (shadcn/ui).
+A metadata-driven, modular ERP that aims to be as customizable and extensible as Odoo or ERPNext, built on PostgreSQL, FastAPI, a BetterAuth sidecar and React (shadcn/ui).
 
 ## Goal
 
@@ -8,7 +8,7 @@ The first aim is **feature parity with Odoo**: everything its free (Community) a
 
 Parity is measured by what the software can do, not by its code. JustERP is designed from scratch around its own architecture, and no Odoo source code is copied (Odoo Enterprise is proprietary). The roadmap builds the platform first, then the core business modules, then the breadth.
 
-> **Status:** early development (Phase 0, proof of concept). Built so far: tenancy and Supabase Auth integration (access token hook, JWT verification, tenant-scoped transactions), the engine's extension registries (controllers, lifecycle hooks, services), the filter DSL and the safe expression language, metadata tables with YAML sync and the patch engine, the theme tokens, and the frontend module registries. There is no usable UI yet; the first screens (sign-in, Customer list and form) are next. The full design is in [`ARCHITECTURE.md`](ARCHITECTURE.md) and the plan is on the [roadmap](https://github.com/Gepsonka/JustERP/issues/82).
+> **Status:** early development (Phase 0, proof of concept). Built so far: tenancy and the BetterAuth identity sidecar (`core.token_claims`, JWT verification via JWKS, tenant-scoped transactions), the engine's extension registries (controllers, lifecycle hooks, services), the filter DSL and the safe expression language, metadata tables with YAML sync and the patch engine, the theme tokens, and the frontend module registries. There is no usable UI yet; the first screens (sign-in, Customer list and form) are next. The full design is in [`ARCHITECTURE.md`](ARCHITECTURE.md) and the plan is on the [roadmap](https://github.com/Gepsonka/JustERP/issues/82).
 
 ## Why JustERP
 
@@ -24,8 +24,8 @@ Parity is measured by what the software can do, not by its code. JustERP is desi
 
 | Layer          | Technology                                                                     |
 | -------------- | ------------------------------------------------------------------------------ |
-| Database       | Supabase Postgres (RLS, built-in queues, pg_cron), pgTAP for DB tests          |
-| Auth           | Supabase Auth (JWT verified by the API via JWKS)                               |
+| Database       | PostgreSQL (RLS, built-in queues, pg_cron; Supabase CLI locally), pgTAP tests  |
+| Auth           | BetterAuth sidecar (`apps/auth`), ES256 JWT verified by the API via JWKS       |
 | Files          | RustFS (S3-compatible), presigned URLs                                         |
 | Backend        | FastAPI engine + worker, Python 3.12, uv workspaces, ruff, mypy strict, pytest |
 | Frontend       | React + TypeScript, shadcn/ui, TanStack Query/Table, Zod, Vite, pnpm           |
@@ -40,6 +40,7 @@ Parity is measured by what the software can do, not by its code. JustERP is desi
 apps/
   api/            FastAPI app (core engine, generic API)
   worker/         background worker (outbox, jobs, schedules)
+  auth/           BetterAuth sidecar: sign-in, sessions, JWT and JWKS
   web/            React app
   mcp/            MCP server for AI agents
   docs/           Docusaurus site: internal (contributors) and public docs
@@ -84,21 +85,30 @@ uv sync --all-packages --all-groups
 pnpm install
 ```
 
+Start the auth sidecar (sign-in, sessions and tokens on port 8001; the web app
+forwards `/auth/` to it). It reads its settings from the environment, so export
+`.env` first; keep it running in its own terminal, or use `docker compose up auth`:
+
+```bash
+set -a; . ./.env; set +a; pnpm --filter @justerp/auth dev
+```
+
 Install every module (migrations + metadata sync, in dependency order):
 
 ```bash
 uv run erp modules install --all
 ```
 
-Create a demo tenant with a login and sample data (the initial admin
-password is printed once; use `--password-stdin` for scripts):
+Create a demo tenant with a login and sample data. The admin user is
+provisioned through the auth sidecar (`AUTH_URL`, `AUTH_INTERNAL_SECRET` from
+`.env`); the initial password is printed once (use `--password-stdin` for scripts):
 
 ```bash
 uv run erp tenant create demo --admin-email admin@example.com --with-sample-data
 ```
 
-Run everything with reload and prefixed logs (API + worker + web app;
-Ctrl+C stops all of them):
+Run everything else with reload and prefixed logs (API + worker + web app;
+Ctrl+C stops all of them; the auth sidecar runs separately):
 
 ```bash
 uv run erp dev

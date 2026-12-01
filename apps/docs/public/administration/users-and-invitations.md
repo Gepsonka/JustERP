@@ -11,18 +11,21 @@ found".
 
 ## Inviting a colleague
 
-**Invite user** sends an invitation email through Supabase Auth and stores
-the invitation with the tenant and the initial roles (or a role profile).
-The invitee clicks the email link, lands on the **accept-invitation**
-page, optionally sets a password, and joins the tenant with exactly the
-roles you chose. Inviting someone who already uses JustERP in another
+**Invite user** sends an invitation email through the auth sidecar and
+stores the invitation with the tenant and the initial roles (or a role
+profile). The email links to `/accept-invitation?token=…`: the invitee
+enters their email address and chooses a password (which proves they own
+the address and marks it verified), is signed in, sees their pending
+invitations, and accepts to join the tenant with exactly the roles you
+chose. Inviting someone who already uses JustERP in another
 tenant works the same way: they accept with their existing account and
 gain a second membership — no new login needed.
 
-> **Self-hosting requirement.** Invitations are only safe when a Supabase
-> Auth email address proves its owner: either disable public sign-up
-> (`[auth] enable_signup = false`) or require every new address to confirm
-> its email before it can sign in (`mailer_autoconfirm = false`). While
+> **Self-hosting requirement.** Invitations are only safe when an email
+> address proves its owner: keep public sign-up off on the auth sidecar
+> (`AUTH_SIGNUP_ENABLED=false`, the default) or require every new address
+> to confirm its email before it can sign in
+> (`AUTH_REQUIRE_EMAIL_VERIFICATION=true`, the default). While
 > neither holds, inviting, resending, listing your own pending invitations
 > and accepting all refuse with a `409
 invitations_unsafe_auth_configuration` error, and invitations created
@@ -38,9 +41,11 @@ invitations_unsafe_auth_configuration` error, and invitations created
   configuration.
 - Inviting the same address twice refreshes the pending invitation
   instead of creating a parallel one.
-- If email delivery is not configured (typical for local development),
-  the invitation is still stored and the invitee accepts from the
-  accept-invitation page; the dialog says so instead of failing.
+- Mail goes through the same SMTP relay as notifications
+  (`JUSTERP_SMTP_*`). If email delivery is not configured (typical for
+  local development), the user and the invitation are still created and
+  the invitation is listed as pending but undelivered; the dialog says so
+  instead of failing.
 
 ## Members
 
@@ -52,8 +57,7 @@ the access actions below.
 ## Deactivate, reactivate, remove
 
 **Deactivate** revokes access immediately: the member's token stops
-working on the very next request, and their sessions and refresh tokens
-are revoked. History is kept, and reactivation restores access. **Remove**
+working on the very next request, and all their sessions are revoked. History is kept, and reactivation restores access. **Remove**
 goes further and deletes the membership (roles and profile assignments)
 while keeping the history row.
 
@@ -64,11 +68,15 @@ role first. You also cannot deactivate or remove your own membership.
 ## Sessions and password resets
 
 The detail page lists a member's active sessions with device facts (IP,
-user agent) and last activity. Per-session remote sign-out is not
-possible in this Supabase version, so **sign out everywhere** revokes
-every session and refresh token at once. **Force password reset** sends
-the member a password-recovery email through Supabase Auth (it needs SMTP
-in the Auth configuration).
+user agent) and last activity. **Sign out everywhere** revokes every
+session of the member at once. **Force password reset** sends the member
+a password-recovery email through the auth sidecar, linking to
+`/reset-password?token=…` (it needs the `JUSTERP_SMTP_*` relay).
+
+Members manage their own sign-in on their profile page: changing the
+password needs the current one and signs out their other sessions,
+changing the email sends a confirmation link to the new address, and
+**Sign out everywhere** ends every one of their own sessions.
 
 ## User types
 

@@ -1,6 +1,6 @@
 # ERP Platform: Architecture and Extensibility System
 
-**Stack:** Supabase (PostgreSQL, Auth) + RustFS (S3 files) + FastAPI (core engine and modules, incl. the SSE realtime stream) + React with shadcn/ui
+**Stack:** PostgreSQL + BetterAuth sidecar (identity) + RustFS (S3 files) + FastAPI (core engine and modules, incl. the SSE realtime stream) + React with shadcn/ui
 **Goal:** A fully fledged ERP that is as customizable and extensible as Odoo or ERPNext.
 **Status:** Design proposal, version 0.1
 
@@ -62,7 +62,7 @@ A modern ERP where **every business object is described by metadata**, rendered 
 | Layer          | Technology                                         | Purpose                                                      |
 | -------------- | -------------------------------------------------- | ------------------------------------------------------------ |
 | Database       | **Supabase PostgreSQL**                            | Business data, metadata, audit, outbox                       |
-| Auth           | **Supabase Auth**                                  | Login, SSO, MFA, JWT issuance                                |
+| Auth           | **BetterAuth sidecar** (`apps/auth`, Node 22)      | Sign-in, sessions, password reset, JWT issuance (JWKS)       |
 | Files          | **RustFS (S3)**                                    | Attachments, generated PDFs, imports                         |
 | Realtime       | **API SSE stream** (`GET /api/v1/realtime/stream`) | Live list and form updates                                   |
 | Queues         | **Postgres queue (`queue.*`)**                     | Background jobs, event delivery                              |
@@ -95,12 +95,18 @@ A modern ERP where **every business object is described by metadata**, rendered 
 |  Metadata renderer (Form / List / Kanban / Report views)           |
 |  Widget registry  |  Slot registry  |  Module routes  |  Actions   |
 +-----------+-----------------------------------------+--------------+
-            | HTTPS (JWT, incl. realtime SSE stream)
-            v
-+-----------------------------------+
-|        FastAPI Core Engine        |
-|                                   |
-|  Auth middleware (JWT verify)     |
+            | HTTPS (JWT, incl.          | /auth/* (session cookie,
+            |  realtime SSE stream)      |  sign-in, GET /auth/token)
+            v                            v
++-----------------------------------+  +-------------------------+
+|        FastAPI Core Engine        |  | BetterAuth sidecar      |
+|                                   |  | (apps/auth, Node)       |
+|  Auth middleware (JWT verify via  |  |  sessions, passwords,   |
+|   the sidecar's /auth/jwks)       |  |  ES256 JWT + JWKS,      |
+|  Internal admin client ---------->|  |  /internal/v1 (engine)  |
+|   (/internal/v1, bearer secret)   |  +------------+------------+
+|                                   |               | SQL as erp_auth to PostgreSQL:
+|                                   |               | identity.*, core.token_claims()
 |  Metadata compiler + cache        |
 |  Realtime SSE stream (LISTEN fan- |
 |   out, tenant-scoped by token)    |
@@ -115,13 +121,13 @@ A modern ERP where **every business object is described by metadata**, rendered 
 |  | In-process modules          |  |      | Remote modules          |
 |  |  crm, sales, inventory,     |  |<---->| (separate FastAPI apps) |
 |  |  accounting, hr, ...        |  | HTTP |  signed webhooks,       |
-|  +-----------------------------+  |      |  Supabase service users |
+|  +-----------------------------+  |      |  service-account JWTs   |
 +----------------+------------------+      +-------------------------+
                  | SQL (asyncpg, per-request tenant context)
                  v
 +--------------------------------------------------------------------+
-|                       Supabase PostgreSQL                          |
-|  meta.*   core.*   <module schemas>   audit.*   events.*           |
+|          PostgreSQL (local: Supabase CLI until #328)               |
+|  meta.*  core.*  identity.*  <module schemas>  audit.*  events.*   |
 |  RLS (tenant isolation safety net)   triggers   queue  pg_cron     |
 +----------------+---------------------------------------------------+
                  | queue / outbox
@@ -137,6 +143,7 @@ A modern ERP where **every business object is described by metadata**, rendered 
 
 - **Frontend** never writes to the database directly. It reads compiled metadata and calls the generic API. It may subscribe to Realtime for live updates.
 - **Core engine** owns every write: validation, permissions, hooks, naming, audit, and events.
+- **Auth sidecar** (BetterAuth) owns identity only: sign-in, sessions, passwords, email verification and token issuance. Tenancy, roles and invitations stay in the kernel (15.1).
 - **PostgreSQL** guarantees integrity and tenant isolation, even if application code has a bug.
 - **Workers** handle everything slow or retryable.
 - **Modules** plug into all of the above through registries.
@@ -831,7 +838,7 @@ What `erp dev` does:
 
 1. Reads `module.yaml` (name, `depends`, platform range) and the optional `justerp.dev.yaml`.
 2. Picks the platform version (the newest in the range, or the one pinned in `.justerp/lock`) and fetches the modules this one depends on (9.9). First-party modules come with the platform images.
-3. Generates `.justerp/` from the published artifacts: a compose file, env and Supabase configuration (local Auth, Postgres, Realtime, Storage), RustFS, and the API, worker and web containers. In `--local` mode it creates a venv with the pinned wheels and a pnpm workspace that links the module's `frontend/`.
+3. Generates `.justerp/` from the published artifacts: a compose file, env and Supabase configuration (local Postgres), RustFS, and the API, worker, auth sidecar and web containers. In `--local` mode it creates a venv with the pinned wheels and a pnpm workspace that links the module's `frontend/`.
 4. Starts the stack, applies the platform migrations, installs the dependencies and the module (migrate and metadata sync), creates a demo tenant with one demo user per role the module defines and the module's demo data, and enables the module for it.
 5. Prints the URLs and a test login.
 6. Watches the module directory: Python changes reload the API and worker, metadata YAML changes resync and recompile the metadata, new migrations are applied (`erp modules upgrade`), and frontend changes hot-reload through Vite with the module linked in.
@@ -866,7 +873,7 @@ Directive: `core` is **not a module**. It is the registry: the platform itself, 
 
 **What the kernel (`core`) is.** The platform packages (`erp-core`, `apps/api`, `apps/worker`, `apps/web`) plus the platform migrations. It owns:
 
-- identity and sign-in (Supabase Auth, SSO later), tenancy, users, invitations, sessions and per-user settings;
+- identity and sign-in (the BetterAuth sidecar, SSO later), tenancy, users, invitations, sessions and per-user settings;
 - roles, role and module profiles, permissions, User Permissions, document sharing and the permission inspector;
 - the metadata engine, customization layers and the compiled-metadata cache; themes; singleton settings; audit; comments and the activity timeline;
 - attachments as a field type with a storage layer (the S3 endpoint is deployment configuration; without it the feature reports itself unavailable, 9.12);
@@ -1165,7 +1172,7 @@ See Section 14.
 ### Create a document: `POST /api/v1/resource/sales.SalesOrder`
 
 ```
- 1. Middleware     Verify JWT (Supabase JWKS), resolve user, tenant, roles
+ 1. Middleware     Verify JWT (auth sidecar JWKS), resolve user, tenant, roles
  2. Transaction    BEGIN; set_config('app.tenant_id'), set_config('app.user_id')
  3. Metadata       Load compiled definition (cache hit in most cases)
  4. Permission     Check role permission: create on sales.SalesOrder
@@ -1307,7 +1314,7 @@ v0 tool catalog (read-only; writes stay on the single write path, §11):
 
 Rules: every data tool takes an explicit `tenant_id` (no ambient tenant, §5); no tool executes
 DDL or raw SQL; doc-level tools (`doc_get/list/create/submit`) arrive with the generic API (§12)
-and call it over HTTP with a Supabase JWT (the user's session, or a tenant-bound service account, §15.1), never the database directly.
+and call it over HTTP with a JWT from the auth sidecar (the user's session, or a tenant-bound service account, §15.1), never the database directly.
 Client config points at the stdio command with `ERP_REPO_ROOT` / `DATABASE_URL` / `ERP_API_URL`
 env. Streamable HTTP (behind auth) is a later phase; stdio keeps v0 local-only by construction.
 
@@ -1327,7 +1334,7 @@ Remote modules are standalone FastAPI apps. Use them for **third-party extension
 | Controller mixins                 | Yes                  | No                                                                   |
 | Async event handlers              | Yes                  | Yes (signed webhooks)                                                |
 | Custom API routes                 | Yes, mounted in core | Yes, proxied by core under `/api/v1/m/{module}`                      |
-| Calls back into ERP               | Python `ctx`         | REST API with its Supabase service account's JWT                     |
+| Calls back into ERP               | Python `ctx`         | REST API with its service account's JWT                              |
 | Failure isolation                 | Shares process       | Fully isolated                                                       |
 | Trust level                       | First party only     | First or third party                                                 |
 
@@ -1360,12 +1367,12 @@ GET https://loyalty.example.com/.well-known/erp-module
 }
 ```
 
-An admin registers it (`erp modules register-remote <url>`); the core stores it, syncs metadata, creates a **Supabase service account** for it with the requested scopes (admin approves), and starts routing.
+An admin registers it (`erp modules register-remote <url>`); the core stores it, syncs metadata, creates a **service account** (an identity user, 15.1) for it with the requested scopes (admin approves), and starts routing.
 
 ### 14.3 Communication
 
 - **Core → remote:** HTTPS with HMAC-signed payloads and a timestamp (replay protection).
-- **Remote → core:** generic REST API with a short-lived Supabase JWT from the module's service account (scoped, tenant-bound; the secret is rotated by the platform admin).
+- **Remote → core:** generic REST API with a short-lived JWT from the module's service account (scoped, tenant-bound; the secret is rotated by the platform admin).
 - **Validation hooks:** called synchronously during `validate` with a strict timeout. `on_failure: allow | deny` decides what happens if the remote is down. Default is `allow` for non-critical checks.
 - **Data storage:** remote modules store their own data in their own database, or in **managed entities** they define via metadata. Managed entities live in the core database and are written only through the core API.
 - **Managed entity tables:** remote modules never send SQL. When a remote module is registered or upgraded, the core generates the DDL itself from the entity metadata: `core.create_entity_table` plus one typed column per field, using the field type map in 7.2. Tables go in a dedicated schema per remote module (`rm_<module>`). Only additive changes are applied automatically (new tables, new nullable columns). Type changes, removals, and new required fields wait for platform admin approval and follow the expand/contract rule (9.6). The DDL plan is shown to the admin at registration together with the requested scopes.
@@ -1399,20 +1406,22 @@ The SDK handles signature verification, token refresh, retries, and idempotency.
 
 ### 15.1 Authentication
 
-- **Supabase Auth** handles sign-in (email, OAuth, SAML SSO, MFA).
-- A **Custom Access Token Hook** adds `tenant_id` and a compact `roles` claim to the JWT.
-- **FastAPI** verifies the JWT on every request against Supabase's JWKS endpoint (asymmetric signing keys only; no shared secret). Verify current options in the Supabase docs.
-- **Multi-tenant users:** a user can belong to several tenants. The Access Token Hook only receives the user and the token being issued, so the active tenant is **stored**: `core.user.active_tenant_id`.
+- **The auth sidecar** (`apps/auth`, BetterAuth on Node 22, default port 8001) owns identity: email and password sign-in, sessions (an httpOnly first-party cookie), email verification, password reset and sign-in rate limiting (database-backed, shared by replicas, `AUTH_SIGN_IN_RATE_LIMIT` per client address per minute). The web origin forwards `/auth/` to it (Vite dev proxy, nginx `location /auth/`), so the cookie stays first-party. Two-factor and passkeys are later BetterAuth plugins (#133).
+- **Identity data** lives in schema `identity` (`user`, `session`, `account`, `verification`, `jwks`, `rate_limit`), created by a platform migration; the sidecar never migrates at runtime, and a schema-drift test compares BetterAuth's expected schema with the migration. The sidecar connects as login role `erp_auth` (grants on `identity.*` and execute on `core.token_claims` only). `erp_engine` has no grants on `identity.*`; kernel code reaches it only through security-definer helpers (`core.find_auth_user_id_by_email`, `core.list_tenant_users`, `core.list_user_sessions`, `core.revoke_user_sessions`, `core.accept_invitation`).
+- **Tenancy stays in the kernel.** The BetterAuth organization plugin is not used: tenants, roles, memberships and invitations are `core.*` data.
+- **Tokens:** the sidecar's JWT plugin issues short-lived ES256 access tokens (1 h), served by `GET /auth/token` and published at `/auth/jwks`. The payload comes from `core.token_claims(p_user_id)`, the single place claims are built: `tenant_id`, `principal_type` (`user` or `service`), `roles` for people or `scopes` for service accounts, `platform_admin`, and `email`.
+- **FastAPI** verifies the JWT on every request against the sidecar's JWKS (`JWT_JWKS_URL`, `JWT_ISS`, `JWT_AUD`; asymmetric RS256/ES256 only, no shared secret).
+- **Multi-tenant users:** a user can belong to several tenants. `core.token_claims` only receives the user, so the active tenant is **stored**: `core.user.active_tenant_id`.
   - On first login it defaults to the user's only (or most recently used) tenant.
-  - `POST /api/v1/session/switch-tenant` checks membership in `core.user_role`, updates `active_tenant_id`, and the client then calls Supabase `refreshSession()`. The hook reads the stored value, re-checks membership, and writes `tenant_id` and `roles` into the new token.
+  - `POST /api/v1/session/switch-tenant` checks membership in `core.user_role` and updates `active_tenant_id`; the client then fetches a fresh token from `GET /auth/token`. `core.token_claims` reads the stored value, re-checks membership, and writes `tenant_id` and `roles` into the new token. The client also refreshes the token before it expires.
   - A token whose `tenant_id` the user no longer belongs to is rejected by the API, even before it expires.
-- **One identity system: Supabase Auth.** JustERP never issues, signs or stores its own tokens, API keys or passwords. Every caller, human or machine, is a Supabase Auth user, and every request carries a Supabase-issued JWT verified the same way.
-  - **People** sign in with the methods Supabase Auth offers (email and password, magic link, OAuth, SAML SSO, MFA), configured per deployment.
-  - **Service accounts** cover workers, integrations, remote modules (14.2), print agents and desktop/mobile devices, MCP clients, CI jobs and scripts using the public API. Each one is a Supabase Auth user created by the core through the Supabase Admin API, with `app_metadata.principal_type = "service"`, plus a row in `core.service_account`: tenant, owner, scopes, purpose, enabled, last used.
-  - A service account signs in with its client secret through Supabase Auth and keeps a short-lived JWT plus a refresh token. Rotating the secret, disabling the account or deleting it is an admin action; disabling bans the Supabase user and signs out its sessions.
-  - "Personal access tokens" for the public API are service accounts owned by a user, with scopes no wider than that user's own rights. Third-party apps acting for a user use Supabase Auth as the OAuth provider where the deployment's Supabase version supports it (verify in the Supabase docs); otherwise they use a service account.
-  - The **Custom Access Token Hook** is the single place claims are added: `tenant_id`, `principal_type`, `roles` for people or `scopes` for service accounts, and `platform_admin`.
-  - JWTs are short-lived. On every request the API also checks that the user is still a member of the tenant, or that the service account is still enabled, so revoking access takes effect before the token expires.
+- **Engine to sidecar:** user administration (invitations, create, read, update, delete, password recovery, revoking sessions) goes through the sidecar's internal admin API under `/internal/v1`, authenticated with the bearer `AUTH_INTERNAL_SECRET`, refused while the secret is unset and never routed to browsers. Mail (invitations, verification, recovery) uses the same `JUSTERP_SMTP_*` relay as notifications. Invitations refuse to run while the sidecar allows public sign-up without email verification.
+- **One identity system: the auth sidecar.** The engine never issues, signs or stores tokens, API keys or passwords itself. Every caller, human or machine, is an identity user, and every request carries a sidecar-issued JWT verified the same way.
+  - **People** sign in with email and password; further methods (two-factor, passkeys, SSO) are added as BetterAuth plugins, with their tables in a platform migration.
+  - **Service accounts** cover workers, integrations, remote modules (14.2), print agents and desktop/mobile devices, MCP clients, CI jobs and scripts using the public API. Each one is an ordinary identity user created by the core through the internal admin API, plus a row in `core.service_account`: tenant, owner, scopes, purpose, enabled, last used. `core.token_claims` gives it `principal_type: "service"` and `scopes`.
+  - A service account signs in with its client secret through the sidecar and keeps a short-lived JWT. Rotating the secret, disabling the account or deleting it is an admin action; disabling also revokes its sessions.
+  - "Personal access tokens" for the public API are service accounts owned by a user, with scopes no wider than that user's own rights. Third-party apps acting for a user use a service account until an OAuth provider plugin is adopted.
+  - JWTs are short-lived. On every request the API also checks that the user is still a member of the tenant, or that the service account is still enabled, so revoking access takes effect before the token expires. Signing a member out or deactivating them revokes their sessions through `core.revoke_user_sessions`.
   - Request signing is not identity: outbound webhooks and core → remote calls stay HMAC-signed (13.4, 14.3), and inbound webhooks verify their integration's secret, then run as that integration's service account.
 - **Platform admins** operate the deployment, not a tenant: they install, upgrade, and uninstall modules at database level (9.7), register remote modules (14.2), set platform limits (6.5), and create tenants. They are listed in `core.platform_admin` (user id, granted by, granted at), a table no tenant role can write. The flag reaches the JWT as a `platform_admin: true` claim and is checked on every platform endpoint (`/api/v1/platform/...`). It gives **no** access to tenant data: reading a tenant's documents still needs a role in that tenant, and support access goes through an audited, time-limited `ctx.sudo()` grant.
 
@@ -1722,6 +1731,7 @@ JustERP/
   apps/
     api/                  # FastAPI app factory: loads core + installed modules
     worker/               # worker entrypoint (same codebase as api)
+    auth/                 # BetterAuth sidecar (Node, TypeScript): identity, sessions, JWT/JWKS
     web/                  # React app
     mcp/                  # MCP server for AI agents (stdio, FastMCP)
     docs/                 # Docusaurus site: internal/ (contributors) and public/ (users, admins, module developers)
@@ -1746,7 +1756,7 @@ JustERP/
   deploy/
     helm/justerp/         # Helm chart (see Deployment below)
   justerp.deploy.yaml     # distribution manifest (9.8)
-  docker-compose.yml      # api, worker, web, rustfs (S3), local Supabase
+  docker-compose.yml      # api, worker, auth, web, rustfs (S3), local Supabase
 ```
 
 **Tooling:** `uv` (Python workspaces), `pnpm` workspaces (frontend), `ruff` + `mypy`, `eslint` + `tsc`, Supabase CLI for local development.
@@ -1754,8 +1764,9 @@ JustERP/
 ### Daily workflow
 
 ```bash
-supabase start                         # local Postgres, Auth, Storage, Realtime
+supabase start                         # local Postgres (Supabase CLI until #328)
 supabase migration up --local            # apply platform migrations
+pnpm --filter @justerp/auth dev          # auth sidecar on :8001
 uv run erp modules install --all         # migrate + sync metadata
 uv run erp tenant create demo --admin-email admin@example.com --with-sample-data
 uv run erp dev                         # api + worker + web app with reload
@@ -1821,7 +1832,7 @@ Standalone module repositories run the same levels with `erp test` (9.10), inclu
 - **Secrets:** stored in a secrets manager or Supabase Vault, never in metadata or module YAML.
 - **Signed webhooks** with timestamps for replay protection, both directions.
 - **Rate limiting** per user, tenant, and service account.
-- **Supabase Auth is the only identity provider:** no custom token issuer, signing keys or password storage in JustERP (15.1).
+- **The auth sidecar is the only identity provider:** the engine issues no tokens and stores no signing keys or passwords; those live in the BetterAuth sidecar and the `identity` schema (15.1).
 - **`ctx.sudo()`** usage is audited.
 - **Dependency scanning** for Python and npm packages in CI.
 
@@ -2127,4 +2138,4 @@ erp tenant enable acme quality
 
 ---
 
-_Note: Supabase-specific details (JWKS signing keys, Custom Access Token Hook, pooler behavior, plan limits) reflect knowledge as of mid-2026 and should be checked against the current Supabase documentation before implementation._
+_Note: Supabase-specific details (pooler behavior, plan limits) reflect knowledge as of mid-2026 and should be checked against the current Supabase documentation before implementation._

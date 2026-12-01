@@ -36,7 +36,7 @@ section, linking to the section anchor.
 - [§12. Generic API](/root/ARCHITECTURE#12-generic-api): metadata-driven CRUD, naming, optimistic locking, submit/cancel, and the filter DSL.
 - [§13. Events, Jobs, and Integrations](/root/ARCHITECTURE#13-events-jobs-and-integrations): transactional outbox, background jobs, webhooks, and the MCP server.
 - [§14. Remote Modules](/root/ARCHITECTURE#14-remote-modules-out-of-process-fastapi-services): out-of-process FastAPI services, registration, communication, and the Python SDK.
-- [§15. Authentication and Permissions](/root/ARCHITECTURE#15-authentication-and-permissions): Supabase Auth JWT and the four permission layers with record rules.
+- [§15. Authentication and Permissions](/root/ARCHITECTURE#15-authentication-and-permissions): the BetterAuth sidecar and its JWTs (see [Auth sidecar](auth-sidecar.md)) and the four permission layers with record rules.
 - [§16. Workflow Engine](/root/ARCHITECTURE#16-workflow-engine): states, transitions, and approvals on submittable entities.
 - [§17. Frontend Architecture](/root/ARCHITECTURE#17-frontend-architecture): metadata-driven rendering, registries, live updates, module API, build-time loading, Customize Form, theming.
 - [§18. Reporting](/root/ARCHITECTURE#18-reporting): report builder and print formats over the query builder.

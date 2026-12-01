@@ -74,6 +74,6 @@ erp metadata orphans
 ## Backups
 
 JustERP stores everything in Postgres (business tables, metadata, the
-`audit.change_log`), with auth in Supabase Auth. There is no built-in
-backup command: back up Postgres and your Supabase project with your
-provider's tools, and always verify you can restore before an upgrade.
+`audit.change_log`), including identities, sessions and signing keys in
+the `identity` schema used by the auth sidecar. There is no built-in
+backup command: back up Postgres with your provider's tools, and always verify you can restore before an upgrade.
