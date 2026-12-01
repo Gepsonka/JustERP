@@ -1396,6 +1396,12 @@ def backend_tag(dist: Distribution) -> str:
     return f"{dist.registry}/{dist.image_name}-backend:{dist.version}"
 
 
+#: Fixed compose network for generated stacks: the web container's address
+#: is the only proxy the auth sidecar trusts for X-Forwarded-For.
+COMPOSE_SUBNET = "172.29.27.0/24"
+COMPOSE_WEB_ADDRESS = "172.29.27.10"
+
+
 def auth_tag(dist: Distribution) -> str:
     """Image tag for the auth sidecar (``apps/auth``, issue #327)."""
     return f"{dist.registry}/{dist.image_name}-auth:{dist.version}"
@@ -1738,6 +1744,11 @@ def render_compose(
     worker_default = "postgresql://erp_worker:postgres@host.docker.internal:54322/postgres"
     admin_default = "postgresql://postgres:postgres@host.docker.internal:54322/postgres"
     auth_db_default = "postgresql://erp_auth:postgres@host.docker.internal:54322/postgres"
+    # The sidecar believes X-Forwarded-For only from the web container's
+    # nginx, which gets a fixed address; never the whole subnet (the Docker
+    # gateway browsers may arrive from is in it).
+    subnet_default = COMPOSE_SUBNET
+    web_address_default = COMPOSE_WEB_ADDRESS
     public_default = "http://127.0.0.1:8080"
     backend_dockerfile = _ctx_path(out_prefix, "Dockerfile.backend")
     web_dockerfile = _ctx_path(out_prefix, "Dockerfile.web")
@@ -1813,7 +1824,7 @@ services:
 {auth_build}    environment:
       AUTH_HOST: 0.0.0.0
       AUTH_INTERNAL_HOST: 0.0.0.0
-      AUTH_TRUSTED_PROXIES: ${{AUTH_TRUSTED_PROXIES:-172.16.0.0/12}}
+      AUTH_TRUSTED_PROXIES: ${{JUSTERP_WEB_ADDRESS:-{web_address_default}}}
       AUTH_DATABASE_URL: ${{AUTH_DATABASE_URL:-{auth_db_default}}}
       AUTH_PUBLIC_URL: ${{AUTH_PUBLIC_URL:-{public_default}}}
       AUTH_WEB_URL: ${{AUTH_WEB_URL:-{public_default}}}
@@ -1825,6 +1836,9 @@ services:
     image: {web_tag(dist)}
 {web_build}    ports:
       - "8080:80"
+    networks:
+      default:
+        ipv4_address: ${{JUSTERP_WEB_ADDRESS:-{web_address_default}}}
     depends_on:
       - api
       - auth
@@ -1841,6 +1855,11 @@ services:
       - "9000:9000"
     volumes:
       - rustfs-data:/data
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${{JUSTERP_COMPOSE_SUBNET:-{subnet_default}}}
 volumes:
   rustfs-data:
   module-store:

@@ -116,8 +116,14 @@ production. To add a plugin (two-factor and passkeys are planned, #133):
   `127.0.0.1:8002`) serves only `/health` and `/internal/v1/*`. It is
   never published or proxied; the engine reaches it at
   `AUTH_INTERNAL_URL`. In docker-compose neither port is published: `web`
-  reaches 8001 and `api` reaches 8002 on the compose network (compose
-  binds `0.0.0.0` and trusts `172.16.0.0/12` by default).
+  reaches 8001 and `api` reaches 8002 on the compose network. Compose
+  binds `0.0.0.0`, gives the network a fixed subnet
+  (`JUSTERP_COMPOSE_SUBNET`, default `172.29.27.0/24`) and `web` a fixed
+  address (`JUSTERP_WEB_ADDRESS`, default `172.29.27.10`), and trusts only
+  that address. Never trust the whole subnet: the Docker gateway in it is
+  where browsers arrive from behind Docker Desktop or the userland proxy,
+  so a spoofed `X-Forwarded-For` would be believed again. The compose file
+  `erp build` generates does the same.
 - **Path hardening:** a request whose raw path holds `.` or `..`
   segments, `%2e`, `%2f`, `%5c`, `%00` or `\` is refused with 400 on both
   listeners, so encoded traversal cannot reach another route.
@@ -125,7 +131,10 @@ production. To add a plugin (two-factor and passkeys are planned, #133):
   `AUTH_TRUSTED_PROXIES` (addresses or IPv4 CIDRs, empty by default);
   otherwise the sidecar replaces it with the socket address, so a spoofed
   header cannot dodge the sign-in rate limit. The reverse proxy in front
-  of the sidecar must be listed.
+  of the sidecar must be listed. Branch stacks (the orchestration harness)
+  run every browser on one machine behind the local Vite proxy, so all
+  sign-ins share the address `127.0.0.1`; they raise
+  `AUTH_SIGN_IN_RATE_LIMIT` to 1000, as CI does.
 
 ## Profile flows
 

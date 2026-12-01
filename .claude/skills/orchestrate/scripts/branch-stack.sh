@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # A private local Supabase stack for one ticket's branch: its own database, REST gateway and realtime, on its
-# own ports, plus the branch's own auth sidecar (apps/auth, BetterAuth; port 7200 + issue % 700, a background
-# node process, `$STATE/auth.pid`), so the branch's migrations, pgTAP, API and UI can be tested without
-# touching the shared dev stack or other branches. Branches from before the sidecar (no apps/auth) start
-# without it. Studio, storage, analytics, logs, mail and
+# own ports, plus the branch's own auth sidecar (apps/auth, BetterAuth; ports 17200 and 18200
+# + issue % 700, a background node process, `$STATE/auth.pid`), so the branch's migrations, pgTAP, API
+# and UI can be tested without touching the shared dev stack or other branches. Branches from before
+# the sidecar (no apps/auth) start without it. Studio, storage, analytics, logs, mail and
 # edge functions are not started (about 650 MB per stack). A private RustFS (S3) container runs next to it
 # (`justerp-b<N>-rustfs`, ports base+8/base+9, its own volume): nothing in a ticket may use another project's
 # storage, in particular not the MinIO that other stacks on a developer machine keep on :9000.
@@ -48,7 +48,13 @@ S3_BUCKET_NAME="justerp"
 # The dev credentials of docker-compose.yml (not secrets; the container listens on 127.0.0.1 only).
 S3_KEY="justerp"; S3_SECRET="justerp-local-dev-only"
 # The auth sidecar and the web dev server the agent runs (the Playwright port of the brief).
-AUTH_PORT=$((7200 + ISSUE % 700)); AUTH_INTERNAL_PORT=$((6200 + ISSUE % 700)); WEB_PORT=$((5200 + ISSUE % 700))
+# The sidecar's two listeners use 17200-17899 (public) and 18200-18899 (internal): ranges free of the
+# usual services (Redis 6379, Neo4j 7474/7687, ...), distinct from each other and from the other ticket
+# ports. A port that is a known service anyway (Dropbox LAN sync 17500) moves 1400 up, out of both ranges.
+skip_known_port() { case "$1" in 17500) echo $(($1 + 1400)) ;; *) echo "$1" ;; esac; }
+AUTH_PORT="$(skip_known_port $((17200 + ISSUE % 700)))"
+AUTH_INTERNAL_PORT="$(skip_known_port $((18200 + ISSUE % 700)))"
+WEB_PORT=$((5200 + ISSUE % 700))
 AUTH_PID="$STATE/auth.pid"
 has_sidecar() { [[ -f "$SRC/apps/auth/src/main.ts" ]]; }
 sidecar_installed() { [[ -d "$SRC/apps/auth/node_modules/better-auth" ]]; }
@@ -123,6 +129,11 @@ write_env() {
       echo "AUTH_PUBLIC_URL=http://127.0.0.1:$WEB_PORT"
       echo "AUTH_WEB_URL=http://127.0.0.1:$WEB_PORT"
       echo "AUTH_TRUSTED_ORIGINS=http://127.0.0.1:$AUTH_PORT"
+      # Every browser of a branch stack (people and Playwright) runs on this machine and reaches the sidecar
+      # through the local Vite proxy, so they all share the client address 127.0.0.1 and one rate-limit
+      # bucket (trusting the proxy would not separate them). Raise the limit for stacks only, as CI does;
+      # deployments keep the default.
+      echo "AUTH_SIGN_IN_RATE_LIMIT=1000"
       echo "AUTH_SECRET=$auth_secret"
       echo "AUTH_INTERNAL_SECRET=$internal_secret"
       echo "VITE_AUTH_URL=http://127.0.0.1:$AUTH_PORT"

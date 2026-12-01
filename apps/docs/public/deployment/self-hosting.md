@@ -163,7 +163,8 @@ matter when pointing at a real stack:
   same `JUSTERP_SMTP_*` relay as notifications; set it on the `auth`
   service too. Without SMTP, invitations are created but not delivered.
 - Only the public listener (`AUTH_PORT`) sits behind your reverse proxy,
-  and that proxy must be listed in `AUTH_TRUSTED_PROXIES` so the sign-in
+  and that proxy, and only that proxy, must be listed in
+  `AUTH_TRUSTED_PROXIES` so the sign-in
   rate limit sees real client addresses. The internal listener
   (`AUTH_INTERNAL_PORT`) must stay on a private network reachable by the
   API and the CLI only.

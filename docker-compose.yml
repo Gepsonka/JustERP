@@ -58,9 +58,11 @@ services:
       AUTH_HOST: 0.0.0.0
       AUTH_INTERNAL_PORT: "8002"
       AUTH_INTERNAL_HOST: 0.0.0.0
-      # The web container's dev proxy forwards the browser address; compose
-      # networks are private ranges no browser can reach directly.
-      AUTH_TRUSTED_PROXIES: ${AUTH_TRUSTED_PROXIES:-172.16.0.0/12}
+      # Only the web container's proxy is believed for X-Forwarded-For: it
+      # has a fixed address on the compose network (below). Never trust the
+      # whole subnet, which also holds the Docker gateway that browsers
+      # arrive from behind Docker Desktop or the userland proxy.
+      AUTH_TRUSTED_PROXIES: ${JUSTERP_WEB_ADDRESS:-172.29.27.10}
       AUTH_DATABASE_URL: >-
         ${AUTH_DATABASE_URL:-postgresql://erp_auth:postgres@db:5432/postgres}
       AUTH_PUBLIC_URL: ${AUTH_PUBLIC_URL:-http://127.0.0.1:5173}
@@ -79,6 +81,9 @@ services:
     environment:
       VITE_API_URL: ${VITE_API_URL:-http://api:8000}
       VITE_AUTH_URL: ${VITE_AUTH_URL:-http://auth:8001}
+    networks:
+      default:
+        ipv4_address: ${JUSTERP_WEB_ADDRESS:-172.29.27.10}
     command: pnpm --filter @justerp/web dev --host
 
   rustfs:
@@ -103,6 +108,14 @@ services:
       - "54322:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+
+# A fixed subnet so the web container has a known address the auth sidecar
+# trusts as its only proxy (change both if the range collides on your host).
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${JUSTERP_COMPOSE_SUBNET:-172.29.27.0/24}
 
 volumes:
   pgdata:

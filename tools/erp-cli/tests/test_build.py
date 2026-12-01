@@ -2119,3 +2119,22 @@ def test_lock_records_python_and_system_dependencies(tmp_path: Path) -> None:
         dist=dist,
         fetched=fetched,
     )
+
+
+def test_compose_auth_trusts_only_the_web_proxy() -> None:
+    """The sidecar believes X-Forwarded-For only from nginx's fixed address.
+
+    Trusting the whole compose subnet would include the Docker gateway that
+    browsers arrive from behind Docker Desktop or the userland proxy.
+    """
+    text = build_module.render_compose(_demo_distribution(), [], {}, "build", "..")
+    rendered = yaml.safe_load(text)
+    services = rendered["services"]
+    web_address = build_module.COMPOSE_WEB_ADDRESS
+    assert services["web"]["networks"]["default"]["ipv4_address"].endswith(f":-{web_address}}}")
+    trusted = services["auth"]["environment"]["AUTH_TRUSTED_PROXIES"]
+    assert trusted.endswith(f":-{web_address}}}")
+    assert "/" not in trusted
+    subnet = rendered["networks"]["default"]["ipam"]["config"][0]["subnet"]
+    assert subnet.endswith(f":-{build_module.COMPOSE_SUBNET}}}")
+    assert "auth" not in {name for name, svc in services.items() if svc.get("ports")}
