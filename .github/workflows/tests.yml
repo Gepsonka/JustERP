@@ -102,7 +102,7 @@ jobs:
   python:
     if: inputs.python != '[]'
     name: python (${{ matrix.scope.name }})
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -113,6 +113,7 @@ jobs:
       # v10.3.0
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
         with:
+          version: 0.13.11
           enable-cache: true
       - run: uv sync --all-packages --all-groups
       - name: ruff
@@ -141,7 +142,7 @@ jobs:
   node:
     if: inputs.node != '[]'
     name: node (${{ matrix.scope.name }})
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -154,7 +155,7 @@ jobs:
       # v4.4.0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
-          node-version: 22
+          node-version: 22.23.2
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: eslint
@@ -178,7 +179,7 @@ jobs:
   modules:
     if: inputs.modules != '[]'
     name: module (${{ matrix.module.name }})
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -189,6 +190,7 @@ jobs:
       # v10.3.0
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
         with:
+          version: 0.13.11
           enable-cache: true
       - run: uv sync --all-packages --all-groups
       - name: manifest and metadata
@@ -213,7 +215,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         if: matrix.module.package != ''
         with:
-          node-version: 22
+          node-version: 22.23.2
           cache: pnpm
       - name: frontend tests
         if: matrix.module.package != ''
@@ -227,7 +229,7 @@ jobs:
   db:
     if: inputs.db
     name: database (migrations + pgTAP)
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -238,6 +240,7 @@ jobs:
       # v10.3.0
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
         with:
+          version: 0.13.11
           enable-cache: true
       - run: uv sync --all-packages --all-groups
       - name: start Postgres and apply platform migrations
@@ -269,7 +272,7 @@ jobs:
   upgrade:
     if: inputs.upgrade
     name: upgrade (metadata upgrade suite)
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -284,6 +287,7 @@ jobs:
       # v10.3.0
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
         with:
+          version: 0.13.11
           enable-cache: true
       - run: uv sync --all-packages --all-groups
       - name: start Postgres and apply platform migrations
@@ -323,7 +327,7 @@ jobs:
   openapi:
     if: inputs.openapi
     name: openapi contract (snapshot + breaking-change gate)
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -334,6 +338,7 @@ jobs:
       # v10.3.0
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
         with:
+          version: 0.13.11
           enable-cache: true
       - run: uv sync --all-packages --all-groups
       - name: snapshot freshness (live documents match the committed ones)
@@ -372,7 +377,7 @@ jobs:
   e2e:
     if: inputs.e2e
     name: e2e (Playwright)
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -381,7 +386,7 @@ jobs:
       # v4.4.0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
-          node-version: 22
+          node-version: 22.23.2
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: |
@@ -403,7 +408,7 @@ jobs:
   pilot:
     if: inputs.pilot
     name: pilot (quote-to-delivery, purchase-to-receipt, live e2e)
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -414,13 +419,14 @@ jobs:
       # v10.3.0
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
         with:
+          version: 0.13.11
           enable-cache: true
       # v4.4.0
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320
       # v4.4.0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
-          node-version: 22
+          node-version: 22.23.2
           cache: pnpm
       - run: uv sync --all-packages --all-groups
       - run: pnpm install --frozen-lockfile
@@ -496,13 +502,14 @@ jobs:
   i18n:
     if: inputs.i18n
     name: i18n catalog and string check
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # v10.3.0
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
         with:
+          version: 0.13.11
           enable-cache: true
       - run: uv sync --all-packages --all-groups
       - name: erp i18n check (catalogs, pseudo freshness, converted files)
@@ -511,7 +518,7 @@ jobs:
   docs:
     if: inputs.docs
     name: docs (docusaurus build)
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -520,7 +527,7 @@ jobs:
       # v4.4.0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
-          node-version: 22
+          node-version: 22.23.2
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: eslint
@@ -531,18 +538,20 @@ jobs:
   lint:
     if: inputs.lint
     name: lint (Prettier, SQL, YAML, shell, JSON schemas)
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # v10.3.0
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
+        with:
+          version: 0.13.11
       # v4.4.0
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320
       # v4.4.0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
-          node-version: 22
+          node-version: 22.23.2
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: prettier (formatting of every file it handles)
@@ -554,13 +563,14 @@ jobs:
   minimal:
     if: inputs.minimal
     name: minimal distribution (kernel-only gate)
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # v10.3.0
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
         with:
+          version: 0.13.11
           enable-cache: true
       - run: uv sync --all-packages --all-groups
       - name: build minimal distribution (offline)
@@ -571,13 +581,14 @@ jobs:
   standard:
     if: inputs.standard
     name: standard distribution gate
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # v10.3.0
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
         with:
+          version: 0.13.11
           enable-cache: true
       - run: uv sync --all-packages --all-groups
       - name: build standard distribution (offline)
@@ -588,20 +599,21 @@ jobs:
   licenses:
     if: inputs.licenses
     name: dependency licenses
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # v10.3.0
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
         with:
+          version: 0.13.11
           enable-cache: true
       # v4.4.0
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320
       # v4.4.0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
-          node-version: 22
+          node-version: 22.23.2
           cache: pnpm
       - run: uv sync --all-packages --all-groups
       - run: pnpm install --frozen-lockfile
@@ -614,20 +626,21 @@ jobs:
   security:
     if: inputs.licenses
     name: dependency vulnerabilities
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # v10.3.0
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
         with:
+          version: 0.13.11
           enable-cache: true
       # v4.4.0
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320
       # v4.4.0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
-          node-version: 22
+          node-version: 22.23.2
           cache: pnpm
       - run: uv sync --all-packages --all-groups
       - run: pnpm install --frozen-lockfile
