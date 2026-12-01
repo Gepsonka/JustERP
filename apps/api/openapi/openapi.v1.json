@@ -19756,7 +19756,7 @@
                 }
               }
             },
-            "description": "Count of revoked sessions/tokens."
+            "description": "Count of revoked sessions."
           },
           "403": {
             "description": "Caller is not a tenant admin."
