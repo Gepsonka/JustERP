@@ -68,7 +68,7 @@ second committed copy. Before every `build` and `start`, the prebuild
 script `apps/docs/scripts/copy-root-docs.mjs` stages them into the
 git-ignored `apps/docs/root-docs/` directory, and a third docs-plugin
 instance renders that directory under `/root/`. Docs pages link to them by
-rendered route (for example `../../root-docs/ARCHITECTURE.md#27-open-decisions`
+rendered route (for example `../../root-docs/ARCHITECTURE.md#27-decisions`
 from a page in `internal/contributing/`), so the broken-link gate covers
 those links.
 

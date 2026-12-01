@@ -78,7 +78,9 @@ Uninstalling previews dependents and enabled tenants, needs an explicit
 `confirm` naming the module, and never drops data: it disables the module
 for every tenant and marks it `to_remove` (hidden from navigation).
 Destroying tables is a separate, second explicit step and is not offered
-by this API — re-enabling the module restores access losslessly.
+by this API — re-enabling the module restores access losslessly. Each
+tenant's data for the module is removed only by that tenant's explicit,
+confirmed purge (planned), never as a side effect of uninstalling.
 
 ```bash
 curl -X POST -H "Authorization: Bearer $PLATFORM_TOKEN" \
