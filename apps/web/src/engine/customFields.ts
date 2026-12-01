@@ -18,7 +18,9 @@ export function useCustomFields(entity: string) {
     queryKey: [...metaKeys.entity(entity), "custom-fields"],
     enabled: tenantId !== null && entity !== "",
     staleTime: 30_000,
-    queryFn: (): Promise<CustomField[]> => {
+    queryFn: ({ signal }): Promise<CustomField[]> => {
+      // eslint-disable-next-line @typescript-eslint/no-meaningless-void-operator -- marks the react-query signal as used: the client call takes none, as before
+      void signal;
       return getApi().listCustomFields(entity);
     },
   });

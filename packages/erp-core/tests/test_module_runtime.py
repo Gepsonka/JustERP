@@ -345,7 +345,9 @@ def test_install_rejects_unrecorded_extra(tmp_path: Path, monkeypatch: pytest.Mo
     """An extra the lock does not record fails loudly, naming module and extra."""
     monkeypatch.setenv("JUSTERP_MODULE_STORE", str(tmp_path / "store"))
     lock = {
-        "probelib": LockPackage(name="probelib", version="0.1", hashes=("sha256:aaa",), deps=())
+        "probelib": LockPackage(
+            name="probelib", version="0.1", hashes=("sha256:" + "a" * 64,), deps=()
+        )
     }
     with pytest.raises(RuntimeError, match=r"probelib.*no recorded extra 'nope'"):
         install_python_requirements("probe", [Requirement("probelib[nope]>=0.1")], lock=lock)
@@ -396,7 +398,9 @@ def test_install_python_requirements_missing_uv(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setenv("JUSTERP_MODULE_STORE", "/tmp/never-used-store-xyz")
     monkeypatch.setattr("shutil.which", lambda _name: None)
     lock = {
-        "probelib": LockPackage(name="probelib", version="0.1", hashes=("sha256:aaa",), deps=())
+        "probelib": LockPackage(
+            name="probelib", version="0.1", hashes=("sha256:" + "a" * 64,), deps=()
+        )
     }
     with pytest.raises(RuntimeError, match="'uv' binary"):
         install_python_requirements("probe", [Requirement("probelib>=0.1")], lock=lock)

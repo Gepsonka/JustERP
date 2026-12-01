@@ -75,7 +75,7 @@ export interface CustomFieldFormProps {
   editing: CustomField | null;
   pending: boolean;
   // Sync and async submit handlers are both accepted; the form awaits neither.
-  // eslint-disable-next-line @typescript-eslint/no-invalid-void-type
+  // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- `void` keeps `() => void` handlers assignable alongside promise-returning ones
   onSubmit: (values: CustomFieldSubmit) => void | Promise<unknown>;
 }
 

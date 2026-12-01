@@ -198,7 +198,7 @@ export function ReportViewerPage(): JSX.Element {
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- pre-existing state sync from loaded data; deriving it during render changes when the draft resets
     void run();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- re-run only when the report key changes, not when `run` is recreated
   }, [initialKey]);
 
   useEffect(() => () => abortRef.current?.abort(), []);

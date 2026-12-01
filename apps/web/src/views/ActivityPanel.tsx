@@ -435,7 +435,7 @@ function CommentBody({
               @{segment.text}
             </span>
           ) : (
-            // eslint-disable-next-line react/no-array-index-key
+            // eslint-disable-next-line react/no-array-index-key -- plain text segments have no id; the list is static per render
             <span key={index}>{segment.text}</span>
           ),
         )}

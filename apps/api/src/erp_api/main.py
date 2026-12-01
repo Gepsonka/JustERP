@@ -450,8 +450,8 @@ def create_app(
         )
 
     @app.exception_handler(Exception)
-    async def unhandled_handler(request: Request, _exc: Exception) -> JSONResponse:
-        logger.error("unhandled exception")
+    async def unhandled_handler(request: Request, exc: Exception) -> JSONResponse:
+        logger.error("unhandled exception", exc_info=exc)
         language = _handler_language(request)
         return problem_response(
             500,
