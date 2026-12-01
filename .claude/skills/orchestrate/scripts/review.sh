@@ -175,9 +175,15 @@ if want static; then
   check "ruff" uv run --all-packages --all-groups ruff check .
   check "ruff format" uv run --all-packages --all-groups ruff format --check packages apps tools modules
   check "mypy" uv run --all-packages --all-groups mypy packages apps tools
+  # CI's module job also type-checks each module's own sources (tests.yml): do it for the modules this branch touches.
+  for module_dir in $(git diff --name-only "origin/$BASE...HEAD" | grep '^modules/' | cut -d/ -f2 | sort -u); do
+    [[ -d "modules/$module_dir/src" ]] && check "mypy (modules/$module_dir/src)" uv run --all-packages --all-groups mypy "modules/$module_dir/src"
+  done
   check "typecheck" pnpm typecheck
   check "theme up to date" pnpm --filter @justerp/ui build:theme --check
   check "licenses" uv run --all-packages --all-groups python tools/license-check/check_licenses.py
+  # A separate CI step (tests.yml): hard-coded UI strings, stale catalogs, unconverted-file allowlist.
+  check "i18n catalogs and hard-coded strings" uv run --all-packages --all-groups erp i18n check
   if [[ -n "$DOCS" ]]; then
     check "docs build" pnpm --filter @justerp/docs build
   fi

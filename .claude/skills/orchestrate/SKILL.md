@@ -17,10 +17,11 @@ The `GITHUB_TOKEN` environment variable holds a fine-grained token that can read
 
 1. Always read each issue's title and body before writing its notes; never infer an issue from its number.
 2. Read the roadmap issue (#82) and the current phase epic. Work in phase order; inside a phase, follow the order in the epic's checklist unless an issue says it depends on another.
-2. Skip issues that are closed, labeled `decision` or `epic`, already have an open PR, or already have a `.orchestrator/issue-<n>/` folder that is not archived.
-3. Confirm the batch with the user before dispatching, unless they already named the tickets.
+3. Skip issues that are closed, labeled `decision` or `epic`, already have an open PR, or already have a `.orchestrator/issue-<n>/` folder that is not archived.
+4. Confirm the batch with the user before dispatching, unless they already named the tickets.
 
 **Parallelism**
+
 - Run at most 3 agents at once.
 - Never run two agents in parallel that are likely to touch the same files: same package, same module, or both adding migrations.
 - Tickets that need the database (migrations, pgTAP, anything under `supabase/`) run one at a time. All worktrees share one local Supabase database.
@@ -34,12 +35,13 @@ For each ticket, run the dispatch script **in the background** (`run_in_backgrou
 ```
 
 The script:
+
 - creates the worktree from `origin/master`;
 - installs dependencies offline;
 - writes the brief (issue title, body and acceptance criteria, plus the rules in `agent-brief.md`);
 - runs `pi -p` with a fixed session id, so feedback later reaches the same agent with its context.
 
-Every agent run uses the model `opencode-go/muse-spark-1.3-contributor` (OpenCode Muse Spark 1.3), set in `scripts/common.sh`. Do not switch models per ticket. If the model is unavailable, stop and tell the user rather than falling back to another one.
+Every agent run uses the model `opencode-go/deepseek-v4.1-flash` (DeepSeek V4.1 Flash via OpenCode Go), set in `scripts/common.sh`. Do not switch models per ticket. If the model is unavailable, stop and tell the user rather than falling back to another one.
 
 Options are environment variables: `ORCH_THINKING` (pi `--thinking` level), `ORCH_BASE` (base branch, default `master`).
 
@@ -103,7 +105,7 @@ Why a chain of one-shots and not one recurring job: cron fires at fixed minutes,
 The user's directive: **review is outsourced to subagents, each covering one part and reporting back; the orchestrator's own review work is only the e2e (Playwright) tests**. Orchestration (briefing agents, feedback, merging master, PRs, merging) stays with the orchestrator. Per finished ticket:
 
 1. Merge `origin/master` into the worktree (resolve conflicts, renumber, regenerate generated files as before), push, then run `scripts/review.sh <n> --prepare` once (fetch, `pnpm install`, `uv sync`, commits and diff stat). The parts below must not install dependencies themselves (concurrent installs race).
-2. Spawn three subagents in ONE message with the Agent tool (`subagent_type: "general-purpose"`), one per part. Each prompt is short: *"You are the `<kind>` reviewer for JustERP ticket #N. Read `/Users/macbook/Documents/GitHub/JustERP/.claude/skills/orchestrate/reviewers/common.md` and then `<kind>.md` in the same directory and follow them exactly. Worktree: `/Users/macbook/Documents/GitHub/JustERP-worktrees/issue-N`; state: `/Users/macbook/Documents/GitHub/JustERP/.orchestrator/issue-N`. Extra context: <flags such as `--docs`, or `--db` for the tests part, and anything special about the ticket>."* The parts:
+2. Spawn three subagents in ONE message with the Agent tool (`subagent_type: "general-purpose"`), one per part. Each prompt is short: _"You are the `<kind>` reviewer for JustERP ticket #N. Read `/Users/macbook/Documents/GitHub/JustERP/.claude/skills/orchestrate/reviewers/common.md` and then `<kind>.md` in the same directory and follow them exactly. Worktree: `/Users/macbook/Documents/GitHub/JustERP-worktrees/issue-N`; state: `/Users/macbook/Documents/GitHub/JustERP/.orchestrator/issue-N`. Extra context: <flags such as `--docs`, or `--db` for the tests part, and anything special about the ticket>."_ The parts:
    - `functionality`: acceptance criteria and the orchestrator's decisions, architecture conformance (kernel/module rules), security and tenant isolation, attacks on the live code of the ticket's private stack. Verdict kind `functionality`.
    - `quality`: runs `review.sh <n> --only static [--docs]` (ruff, format, mypy, typecheck, theme, licenses, docs build), then reads the diff for clean code, conventions, docs, i18n, design-system rules. Verdict kind `quality`.
    - `tests`: runs `review.sh <n> --only tests --db` (private database, private stack, pytest per module, vitest, pgTAP), diagnoses failures, and judges whether the new tests prove the acceptance criteria. Verdict kind `tests`.
@@ -165,6 +167,7 @@ Once `review.sh` passes, test the feature by hand as a user would, in the built-
    The API docs are at `http://127.0.0.1:<api port>/docs`.
 
    If `preview_start` fails with "Operation not permitted", macOS has not given the Claude app access to this folder (the user can grant Full Disk Access, then restart the app). Meanwhile, run `serve.sh <issue-number>` yourself in the background (`run_in_background: true`) and call `preview_start` with `url: "http://127.0.0.1:<web port>"`.
+
 2. If the feature needs a signed-in user, create the local test user once:
 
    ```bash
@@ -172,6 +175,7 @@ Once `review.sh` passes, test the feature by hand as a user would, in the built-
    ```
 
    It writes the credentials to `.orchestrator/test-user.env`. Read them from there and type them into the local sign-in page. They are local test values only; never repeat them in chat or put them in a PR.
+
 3. Walk through every acceptance criterion in the UI: the happy path, then empty, invalid and edge inputs, permission-denied cases, and a reload to check that data persisted. For API-only tickets, exercise the endpoints from the API's `/docs` page.
 4. For every UI change, also check:
    - light and dark mode (`resize_window` with `colorScheme`);
@@ -214,6 +218,7 @@ Review again when it finishes. After **3 rounds** that still are not satisfactor
    - anything the reviewer should look at;
    - `Closes #<n>`;
    - the attribution line, as the last line.
+
 2. Wait for CI.
    - In the Claude desktop app, bind the PR with the `ccd_pr` tools and read checks with `get_status`. The app wakes you on CI results; do not poll.
    - Elsewhere, run this once in the background:
@@ -231,6 +236,7 @@ Review again when it finishes. After **3 rounds** that still are not satisfactor
    **Exception, only while GitHub Actions cannot start jobs** (billing block) **and only because the user said to merge on local results** (31 Oct 2026): `merge.sh <n> --local-green`. It replaces the CI gate with: `review.sh <n>` (with `--db`, `--docs` and `--e2e` as the change needs) passed on exactly the pushed branch head, with the current `master` already merged into it. After every merge, `master` moves, so each next PR must merge master, be re-reviewed and be pushed before it is merged. Still never `--admin`. When CI works again, go back to the normal rule. `merge.sh` ticks the epic only when the merge closed the issue.
 
    `merge.sh` refuses unless every check passed, then squash-merges, deletes the branch, runs `cleanup.sh` (worktree, local branch, archived logs) and ticks the ticket in its epic.
+
 5. Watch CI for a PR in the background with `scripts/watch-ci.sh <issue-number>`.
 6. Tick the ticket in its phase epic if GitHub did not already. Then dispatch the next ticket.
 

@@ -17,7 +17,7 @@ if url="$(gh_ pr create -R "$repo" --base "$BASE" --head "$BRANCH" --title "$tit
 else
   echo "gh pr create failed (GraphQL); using the REST API" >&2
   # --input avoids shell quoting of the body
-  python3 - "$title" "$BRANCH" "$BASE" "$body" > "$STATE/pr-request.json" <<'PY'
+  uv run --no-project --quiet python - "$title" "$BRANCH" "$BASE" "$body" > "$STATE/pr-request.json" <<'PY'
 import json, sys
 title, head, base, body_path = sys.argv[1:5]
 print(json.dumps({"title": title, "head": head, "base": base, "body": open(body_path).read()}))

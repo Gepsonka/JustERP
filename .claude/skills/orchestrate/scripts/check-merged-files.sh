@@ -10,7 +10,7 @@ trap 'git worktree remove --force "$dir" 2>/dev/null || true; rm -rf "$dir"' EXI
 git worktree add -q --detach "$dir" HEAD
 cd "$dir"
 git merge --no-commit --no-ff -q "origin/$base" > /dev/null 2>&1 || { echo "merge with $base conflicts"; exit 1; }
-python3 - <<'PY'
+uv run --no-project --quiet python - <<'PY'
 import glob, tomllib
 for f in glob.glob("**/pyproject.toml", recursive=True):
     if "node_modules" in f or ".venv" in f:
