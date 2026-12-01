@@ -34,7 +34,7 @@
 24. Performance and Scaling
 25. Worked Example: Building a Module End to End
 26. Roadmap
-27. Open Decisions
+27. Decisions
 
 ---
 
@@ -550,7 +550,7 @@ modules/inventory/
 name: inventory
 title: Inventory
 version: 1.4.0
-license: Proprietary
+license: MIT
 python_package: erp_inventory
 frontend_package: "@justerp/module-inventory"
 
@@ -693,14 +693,16 @@ This keeps `sales` and `inventory` independent: neither depends on the other, an
 | Database | `meta.installed_module` | `available` → `installed` → `to_upgrade` → `installed`; `to_remove` |
 | Tenant   | `meta.tenant_module`    | `disabled` → `enabled`; `disabled` again keeps data                 |
 
+A tenant's data for a module is kept when the module is disabled or uninstalled, and is purged only by the explicit, confirmed action below.
+
 - **Available** means the module's code is present in the running image (in-process) or registered (remote). Only a deployment can make new in-process code available (see 9.8). The UI never downloads or executes code.
 - **Installing** (database level: migrations + metadata sync) is a **platform admin** action, run as a job.
 - **Enabling** for a tenant is a **tenant admin** action in the Apps UI. It enables missing dependencies first, then any `auto_install` modules whose triggers are now all enabled, then runs `on_install` and fixtures.
 - **Disabling** for a tenant is the tenant admin's "uninstall". It previews every dependent module that will also be disabled (including bridge modules), requires confirmation, and keeps all data. Tables and columns are shared by every tenant, so a tenant action never drops schema.
-- **Removing tenant data** for a module is a tenant admin action that exports first, then deletes that tenant's rows in the module's tables and its values in patched columns.
-- **Uninstalling** from the database (dropping the module's tables and patched columns) is a **platform admin** action. It is allowed only when no tenant has the module enabled, and dependent modules must be uninstalled first.
+- **Purging tenant data** for a module is a separate tenant admin action on a module that is disabled for that tenant. It is never automatic and has no grace-period timer: nothing is deleted until an admin explicitly confirms it, naming the module. It exports first, then deletes that tenant's rows in the module's tables and its values in patched columns, and it is written to the audit log. Disabling or uninstalling a module never purges.
+- **Uninstalling** from the database (dropping the module's tables and patched columns) is a **platform admin** action. It is allowed only when no tenant has the module enabled, and dependent modules must be uninstalled first. It never purges a tenant's data by itself: tables that still hold a tenant's unpurged data are not dropped.
 
-**Apps UI** (admin): a catalog with search and category filters, app cards (icon, summary, version, state), detail pages (description, dependencies, provided entities and roles), and actions (Enable, Upgrade, Disable, Uninstall) that show the dependency impact before running.
+**Apps UI** (admin): a catalog with search and category filters, app cards (icon, summary, version, state), detail pages (description, dependencies, provided entities and roles), and actions (Enable, Upgrade, Disable, Uninstall) that show the dependency impact before running. Purge is a separate, confirmed action, not part of Disable.
 
 ### 9.8 Distribution manifest and image build
 
@@ -929,9 +931,11 @@ Directive: JustERP is delivered in two ways from **one codebase and the same ima
 **Two switches for modules.** The **build** decides what a process can load (9.8, 9.13); the **runtime** decides what is installed in the database and enabled for each tenant (9.7). The hosted service needs the runtime switch to grow without a rebuild:
 
 1. **Artifact.** A module is a versioned, signed package (Python distribution, manifest, migrations, built frontend bundle) held in a module store. The format is decided in section 27.
-2. **Install, upgrade, uninstall** are Platform API jobs (they exist): validate the manifest and the dependency and feature resolution against the running platform version, run the module's migrations (forward-only, idempotent, short lock timeouts, online-safe), and register it in `meta.installed_module`. Installing enables nothing for any tenant. Uninstall keeps tenant data unless a purge is explicitly requested. The job also resolves what the module needs to run: third-party Python libraries live in each module's own `pyproject.toml`, and `erp build` installs the full locked closure (transitives included, pinned with hashes) for selected modules only; Debian system libraries are declared in `system_dependencies` and installed by the image build for selected modules only. At runtime the job installs missing Python requirements into a per-module directory on a module store shared by every API and worker replica (`$JUSTERP_MODULE_STORE`, a persistent volume), while system libraries cannot be installed at runtime — the preview and the job validate them and refuse with a precise message otherwise.
+2. **Install, upgrade, uninstall** are Platform API jobs (they exist): validate the manifest and the dependency and feature resolution against the running platform version, run the module's migrations (forward-only, idempotent, short lock timeouts, online-safe), and register it in `meta.installed_module`. Installing enables nothing for any tenant. Uninstall keeps tenant data; only the explicit, confirmed purge of 9.7 removes it. The job also resolves what the module needs to run: third-party Python libraries live in each module's own `pyproject.toml`, and `erp build` installs the full locked closure (transitives included, pinned with hashes) for selected modules only; Debian system libraries are declared in `system_dependencies` and installed by the image build for selected modules only. At runtime the job installs missing Python requirements into a per-module directory on a module store shared by every API and worker replica (`$JUSTERP_MODULE_STORE`, a persistent volume), while system libraries cannot be installed at runtime — the preview and the job validate them and refuse with a precise message otherwise.
 3. **Activation.** API and worker replicas pick up new or changed modules through a rolling reload (the registry change is signalled with NOTIFY, replicas drain and reload, no downtime), and the web app loads a module's frontend bundle at runtime instead of from the build. A module becomes visible to tenants once the operator marks it available, and active for a tenant when that tenant enables it.
 4. **Compatibility.** A module declares the platform range it supports and installs outside it are refused. During a rollout replicas run different module sets, so migrations are additive first (expand, then contract) and every request path must tolerate a module that is installed but not yet loaded.
+
+**Licensing.** The kernel and every first-party module are open source under the repository's MIT License, and the hosted service runs the same code with no private modules (ADR 0010, `apps/docs/internal/adr/0010-open-core-licensing.md`). Licensing of third-party modules and of the remote module SDK is not decided here.
 
 **Trust boundary.** In-process modules run with the platform's privileges and can read every tenant's rows. On the hosted service only first-party or vetted, signed modules are installed in-process. Customer-written and third-party code runs out of process as remote modules with a scoped service principal (14) or in the script sandbox (10.8), never in the shared API and worker processes. A self-hosting operator may install whatever they choose; the trust level is theirs.
 
@@ -1160,7 +1164,7 @@ ctx.services.override("sales.pricing", ContractPricing)  # in contracts module
 Tenant-authored logic (like ERPNext Server Scripts) without deployments.
 
 - **Phase 1:** no-code **automation rules** only (condition builder + fixed actions: set field, create document, send notification, call webhook).
-- **Phase 2:** sandboxed scripts in a **separate runtime** (for example, a JavaScript isolate service or a restricted WebAssembly runtime) with CPU/memory/time limits, no network or file access, and a narrow API (`get`, `insert`, `update`, `throw`).
+- **Phase 2:** sandboxed scripts in a **separate runtime**, a **restricted WebAssembly runtime** (decided, ADR 0009, `apps/docs/internal/adr/0009-wasm-script-sandbox.md`; not a JavaScript isolate service), with CPU/memory/time limits, no network or file access, and a narrow API (`get`, `insert`, `update`, `throw`). The Wasm engine and how tenants author scripts are still open.
 - **Never** run tenant Python with `exec` inside the engine process. Python cannot be sandboxed safely in-process.
 
 ### 10.9 Frontend extensions
@@ -1231,6 +1235,10 @@ One set of endpoints works for every entity, including ones added by modules and
 | `GET`    | `/api/v1/export/{entity}`                         | Start export job                                                  |
 | `*`      | `/api/v1/m/{module}/...`                          | Module custom routes                                              |
 | `GET`    | `/openapi.json`                                   | Generated per tenant, includes custom fields                      |
+
+### Versioning
+
+The API stays on `/api/v1`, with **no stability promise until the app is used in production**: a breaking change is made in place on `v1`, recorded in the OpenAPI changelog with the document version bump the CI diff requires, and does not add `/api/v2` or a date-based scheme. The deprecation rules of the public API conventions apply once there is a production deployment to protect; until then they are intent, not a promise.
 
 ### Filter DSL
 
@@ -1426,11 +1434,11 @@ The SDK handles signature verification, token refresh, retries, and idempotency.
   - On first login it defaults to the user's only (or most recently used) tenant.
   - `POST /api/v1/session/switch-tenant` checks membership in `core.user_role`, updates `active_tenant_id`, and the client then calls Supabase `refreshSession()`. The hook reads the stored value, re-checks membership, and writes `tenant_id` and `roles` into the new token.
   - A token whose `tenant_id` the user no longer belongs to is rejected by the API, even before it expires.
-- **One identity system: Supabase Auth.** JustERP never issues, signs or stores its own tokens, API keys or passwords. Every caller, human or machine, is a Supabase Auth user, and every request carries a Supabase-issued JWT verified the same way.
+- **One identity system: Supabase Auth.** JustERP never issues, signs or stores its own JWTs or passwords. The one exception is the personal API key below, which is stored only as a hash. Every other caller, human or machine, is a Supabase Auth user, and every request carries a Supabase-issued JWT verified the same way.
   - **People** sign in with the methods Supabase Auth offers (email and password, magic link, OAuth, SAML SSO, MFA), configured per deployment.
   - **Service accounts** cover workers, integrations, remote modules (14.2), print agents and desktop/mobile devices, MCP clients, CI jobs and scripts using the public API. Each one is a Supabase Auth user created by the core through the Supabase Admin API, with `app_metadata.principal_type = "service"`, plus a row in `core.service_account`: tenant, owner, scopes, purpose, enabled, last used.
   - A service account signs in with its client secret through Supabase Auth and keeps a short-lived JWT plus a refresh token. Rotating the secret, disabling the account or deleting it is an admin action; disabling bans the Supabase user and signs out its sessions.
-  - "Personal access tokens" for the public API are service accounts owned by a user, with scopes no wider than that user's own rights. Third-party apps acting for a user use Supabase Auth as the OAuth provider where the deployment's Supabase version supports it (verify in the Supabase docs); otherwise they use a service account.
+  - **Public API authentication (decided for now, issue #104): personal API keys.** A user creates keys for themselves. A key belongs to one user, is scoped to that user's tenant and to no more than that user's permissions, can be revoked at any time, and is stored only as a hash (proposed: the secret is shown once, at creation). Like a JWT, a key is checked on every request: the user must still be a member of the tenant and the key must not be revoked. OAuth client credentials may be added later. Service accounts (above) are unchanged, and third-party apps acting for a user use Supabase Auth as the OAuth provider where the deployment's Supabase version supports it (verify in the Supabase docs); otherwise they use a service account. Proposed: personal API keys replace the earlier idea of personal access tokens as service accounts owned by a user. How a key is presented to the API, and whether it is exchanged for a JWT, is still open.
   - The **Custom Access Token Hook** is the single place claims are added: `tenant_id`, `principal_type`, `roles` for people or `scopes` for service accounts, and `platform_admin`.
   - JWTs are short-lived. On every request the API also checks that the user is still a member of the tenant, or that the service account is still enabled, so revoking access takes effect before the token expires.
   - Request signing is not identity: outbound webhooks and core → remote calls stay HMAC-signed (13.4, 14.3), and inbound webhooks verify their integration's secret, then run as that integration's service account.
@@ -1688,6 +1696,7 @@ tenant theme JSON   ->  resolveTheme(base, override)  ->  same checks  ->  CSS s
 **Performance:**
 
 - Run heavy reports on a **read replica** when available.
+- **Postgres and read replicas are the report engine**, with no OLAP store for now (decided, ADR 0011, `apps/docs/internal/adr/0011-report-engine.md`). The ADR names the initial load thresholds that would trigger one: interactive report p95 above 10 s for two weeks, replica lag above 30 s or replica CPU above 70 percent for a week after materialized views are in place, or one tenant's largest reporting entity above 100 million rows. They are revised once real load data exists.
 - Use **materialized views** refreshed by pg_cron for expensive aggregates (for example, monthly sales by item).
 - Long reports run as **jobs**, with results stored and the user notified.
 - **Exports** (CSV, XLSX, PDF) always run as jobs.
@@ -1841,7 +1850,7 @@ Standalone module repositories run the same levels with `erp test` (9.10), inclu
 - **Secrets:** stored in a secrets manager or Supabase Vault, never in metadata or module YAML.
 - **Signed webhooks** with timestamps for replay protection, both directions.
 - **Rate limiting** per user, tenant, and service account.
-- **Supabase Auth is the only identity provider:** no custom token issuer, signing keys or password storage in JustERP (15.1).
+- **Supabase Auth is the only identity provider:** no custom token issuer, signing keys or password storage in JustERP, except hashed personal API keys (15.1).
 - **`ctx.sudo()`** usage is audited.
 - **Dependency scanning** for Python and npm packages in CI.
 
@@ -1854,7 +1863,7 @@ Standalone module repositories run the same levels with `erp test` (9.10), inclu
 | Metadata overhead    | Compiled and cached per tenant; ETag on the frontend                                      |
 | Large lists          | Keyset pagination, indexes on `(tenant_id, <sort field>)`, only requested fields selected |
 | Custom field filters | Per-tenant partial expression indexes on JSONB paths                                      |
-| Heavy reads          | Read replica for reports and exports                                                      |
+| Heavy reads          | Read replica for reports and exports; no OLAP store until the thresholds of 18 are met    |
 | Aggregates           | Materialized views refreshed by pg_cron                                                   |
 | Slow side effects    | Async handlers and jobs, never in the request                                             |
 | Hot counters         | Naming series counters in their own rows, short row locks                                 |
@@ -2146,21 +2155,34 @@ erp tenant enable acme quality
 
 ---
 
-## 27. Open Decisions
+## 27. Decisions
 
-| Decision                | Options                                                  | Recommendation                                                                                                   |
-| ----------------------- | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| Frontend module loading | Build-time vs runtime                                    | Build-time for self-hosted builds; runtime loading is required for the hosted service (9.15)                     |
-| Runtime module install  | Module artifact format and store (wheel + OCI, signed)   | Signed wheel plus a built frontend bundle in a module store; decide before the hosted service opens (9.15)       |
-| Hosted-service modules  | Vetted first-party only vs a reviewed third-party tier   | First-party and vetted modules in-process; everything else as remote modules (9.15)                              |
-| Queue backend           | Postgres queue vs Redis-based                            | Postgres queue first, swap behind `@job` if needed                                                               |
-| Script sandbox runtime  | JS isolate service vs WebAssembly                        | Decide in Phase 4; automation rules first                                                                        |
-| Child table storage     | Separate tables vs JSONB arrays                          | Separate tables (queryable, reportable)                                                                          |
-| Report engine           | Query builder only vs add an OLAP store later            | Postgres + replicas first                                                                                        |
-| Dedicated tenant tier   | Supabase project per tenant                              | Design-compatible now, build when a customer needs it                                                            |
-| Licensing of modules    | Proprietary vs open core                                 | Decide before publishing the SDK                                                                                 |
-| Module distribution     | Git and standard package indexes vs a hosted marketplace | Git, package indexes and a plain JSON module index first; marketplace later, decided with the licensing question |
-| Primary key type        | UUID v7 vs bigint                                        | UUID v7 (safe across tenants and remote modules)                                                                 |
+Settled decisions come first, with the ADR where there is one. Open decisions follow.
+
+### Decided
+
+| Decision                | Options                                                  | Decision                                                                                                                                                  |
+| ----------------------- | -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Frontend module loading | Build-time vs runtime                                    | Build-time for self-hosted builds; runtime loading for the hosted service (9.15; ADR 0002, 0007)                                                          |
+| Hosted-service modules  | Vetted first-party only vs a reviewed third-party tier   | First-party and vetted modules in-process; everything else as remote modules (9.15). Decided 1 Dec 2026                                                   |
+| Queue backend           | Postgres queue vs Redis-based                            | Plain-Postgres queue behind `@job` (ADR 0008)                                                                                                             |
+| Script sandbox runtime  | JS isolate service vs WebAssembly                        | WebAssembly, in a separate restricted runtime (10.8; ADR 0009). Decided 1 Dec 2026, issue #74                                                             |
+| Child table storage     | Separate tables vs JSONB arrays                          | Separate tables (ADR 0004)                                                                                                                                |
+| Report engine           | Query builder only vs add an OLAP store later            | Postgres + read replicas; the ADR names the load thresholds that would trigger an OLAP store (18, 24; ADR 0011). Decided 1 Dec 2026, issue #76            |
+| Licensing of modules    | Proprietary vs open core                                 | Open core where everything is open: kernel and first-party modules are MIT, no proprietary tier (9.15; ADR 0010). Decided 1 Dec 2026, issue #75           |
+| Module distribution     | Git and standard package indexes vs a hosted marketplace | Git, package indexes and a plain JSON module index first; marketplace later (9.15). Decided 1 Dec 2026                                                    |
+| Tenant module data      | Delete on uninstall vs keep                              | Kept on disable and uninstall; purged only by a separate, confirmed, audited action, never automatically and with no grace-period timer (9.7). 1 Dec 2026 |
+| Public API auth         | Personal API keys vs OAuth client credentials            | Personal API keys now (per user, tenant and permission scoped, revocable, hashed at rest); OAuth client credentials may come later (15.1; issue #104)     |
+| API versioning          | `/api/v1` vs a new major or date-based versions          | Stay on `/api/v1` with no stability promise until production use; no v2 or date-based scheme yet (12)                                                     |
+| Primary key type        | UUID v7 vs bigint                                        | UUID v7 (safe across tenants and remote modules; ADR 0005)                                                                                                |
+
+### Open
+
+| Decision               | Options                                                | Recommendation                                                                                             |
+| ---------------------- | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| Runtime module install | Module artifact format and store (wheel + OCI, signed) | Signed wheel plus a built frontend bundle in a module store; decide before the hosted service opens (9.15) |
+| Dedicated tenant tier  | Supabase project per tenant                            | Design-compatible now, build when a customer needs it                                                      |
+| Marketplace and review | Hosted marketplace and a module review process         | Needed only at public launch                                                                               |
 
 ---
 

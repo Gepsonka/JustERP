@@ -16,14 +16,15 @@ decision, alternatives, consequences, open questions.
 | [0004](0004-separate-child-tables.md)           | One-to-many lines in their own tables, not JSONB arrays                                  |
 | [0005](0005-uuidv7-primary-keys.md)             | Time-ordered UUIDv7 primary keys                                                         |
 | [0006](0006-index-management.md)                | Index management for sorts, keyset and custom-field filters                              |
+| [0009](0009-wasm-script-sandbox.md)             | WebAssembly runtime for tenant server scripts (no JS isolate service)                    |
+| [0010](0010-open-core-licensing.md)             | Every module, kernel and first-party, is open source; no proprietary tier                |
+| [0011](0011-report-engine.md)                   | Reports on Postgres and read replicas; OLAP store only past named load thresholds        |
 
 ## Still open (see `ARCHITECTURE.md` §27)
 
 These §27 items have no ADR because no decision is settled yet. Do not
 document them as decided anywhere in `docs/internal/`:
 
-- Server-script sandbox (Deno vs V8 isolates vs Postgres PL/pgSQL)
-- Reporting engine: Postgres views vs OLAP offload
+- Runtime module artifact format and store (wheel plus OCI, signed)
 - When dedicated database tiers become necessary, and the trigger
-- License for the framework vs the modules (GPL vs Apache-2.0/MIT split)
 - Marketplace and module review process (needed only at public launch)
