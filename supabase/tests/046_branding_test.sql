@@ -63,9 +63,9 @@ select is_empty(
   'anon and authenticated cannot resolve default companies');
 
 -- Scratch tenants, users and a company (rolled back with the test).
-insert into auth.users (id, email, encrypted_password) values
+select identity.provision_user(v.id::uuid, v.email) from (values
   ('aaaaaaaa-0000-4000-8000-000000000046', 't46a@example.com', 'x'),
-  ('bbbbbbbb-0000-4000-8000-000000000046', 't46b@example.com', 'x');
+  ('bbbbbbbb-0000-4000-8000-000000000046', 't46b@example.com', 'x')) as v(id, email, encrypted_password);
 insert into core.tenant (id, name, slug) values
   ('a0000000-0000-4000-8000-000000000046', 'T46 A', 't46a'),
   ('b0000000-0000-4000-8000-000000000046', 'T46 B', 't46b');

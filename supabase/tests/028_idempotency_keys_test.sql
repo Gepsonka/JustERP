@@ -13,10 +13,10 @@ select has_column('core', 'idempotency_key', 'status_code', 'keys store the repl
 select has_column('core', 'idempotency_key', 'response_body', 'keys store the replay body');
 select has_column('core', 'idempotency_key', 'expires_at', 'keys carry expiry');
 
--- Seed auth accounts first: core."user".id references auth.users(id).
-insert into auth.users (id, email, encrypted_password) values
+-- Seed identity accounts first: core."user".id references identity."user"(id).
+select identity.provision_user(v.id::uuid, v.email) from (values
   ('aaaaaaaa-0000-0000-0000-000000000001', 'idem1@example.com', 'x'),
-  ('bbbbbbbb-0000-0000-0000-000000000002', 'idem2@example.com', 'x');
+  ('bbbbbbbb-0000-0000-0000-000000000002', 'idem2@example.com', 'x')) as v(id, email, encrypted_password);
 
 insert into core.tenant (id, name, slug) values
   ('11111111-1111-1111-1111-111111111111', 'Acme', 'acme'),

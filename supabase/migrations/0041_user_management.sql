@@ -1,12 +1,11 @@
 -- User management and invitations (issue #215). Forward-only (never edit 0001–0040).
 --
--- Kernel user management on Supabase Auth (ARCHITECTURE.md §15.1): per-tenant
+-- Kernel user management on the identity schema (ARCHITECTURE.md §15.1): per-tenant
 -- membership state (active flag, user type, per-user settings), server-side
 -- invitations carrying the tenant plus the initial roles or profiles, the
 -- last-administrator backstop for deactivation, and privileged identity
 -- helpers (SECURITY DEFINER with a fixed search_path) for the rows the
--- engine role may never read directly (auth.users, auth.sessions,
--- auth.refresh_tokens).
+-- engine role may never read directly (identity."user", identity.session).
 --
 -- Design notes (orchestrator decision for #215):
 -- * Membership state lives in core.tenant_member, one row per
@@ -16,16 +15,15 @@
 --   (system/portal) and the per-user settings (default company, language,
 --   time zone). The per-request membership check (erp_core.db) additionally
 --   requires is_active, so deactivation takes effect on the next request.
--- * Invitations are server-side rows (core.invitation). Supabase Auth sends
---   the invite email itself (Auth Admin API /invite); the accept call is
+-- * Invitations are server-side rows (core.invitation). The auth sidecar
+--   sends the invite email itself (internal /invitations); the accept call is
 --   authenticated by the invitee's JWT and must match the invitation email,
 --   so one tenant's invitation ids are useless to another tenant's users.
 --   No plaintext token is generated or stored.
--- * GoTrue v2.188 (this stack) exposes no Admin API for listing or
---   revoking one user's sessions, so session listing/revocation runs
---   through the privileged helpers below (auth.sessions is readable, and
---   deleting a user's sessions cascades to their refresh tokens). Short
---   JWT access tokens stay valid until they expire, but the per-request
+-- * Session listing and revocation inside engine transactions run
+--   through the privileged helpers below (identity.session holds the
+--   sidecar's sessions; deleting them ends every refresh). Short JWT
+--   access tokens stay valid until they expire, but the per-request
 --   membership/is_active check rejects them immediately.
 set lock_timeout = '5s';
 
@@ -91,7 +89,7 @@ create table core.invitation (
     constraint ck_invitation_user_type check (user_type in ('system', 'portal')),
   status text not null default 'pending'
     constraint ck_invitation_status check (status in ('pending', 'accepted', 'revoked', 'expired')),
-  -- Resolved Supabase user once known (existing user invited to a second
+  -- Resolved identity user once known (existing user invited to a second
   -- tenant, or the accepter). Never exposed outside the tenant.
   auth_user_id uuid constraint fk_invitation_auth_user_id references core."user" (id) on delete set null,
   invited_by uuid constraint fk_invitation_invited_by references core."user" (id) on delete set null,
@@ -205,27 +203,26 @@ end $$;
 -- ---------------------------------------------------------------------------
 -- 4. Privileged identity helpers (SECURITY DEFINER, fixed search_path).
 -- ---------------------------------------------------------------------------
--- The engine role has no grants on auth.* (and never will: RLS there is not
+-- The engine role has no grants on identity.* (and never will: RLS there is not
 -- tenant-scoped), so directory reads and session revocation go through
 -- these helpers. Each one scopes itself: directory reads filter by the
 -- caller's app.tenant_id (set by the engine transaction), session helpers
 -- touch exactly the user id passed in.
 
--- Resolve a Supabase user id by email (invite flow: is this address already
--- a user?). Executed by Tenant Admins only, through the users API.
+-- Resolve an identity user id by email (invite flow: is this address
+-- already a user?). Executed by Tenant Admins only, through the users API.
 --
--- plpgsql, like every helper below that touches auth.*: SQL-language bodies
--- are validated at creation, so they would hard-fail installation on
--- databases with a minimal Auth schema (the previous-release upgrade flow
--- installs onto a shimmed auth.users). plpgsql defers validation to the
--- first call, when the real schema is always present.
+-- plpgsql, like every helper below that touches identity.*: SQL-language
+-- bodies are validated at creation, and the identity tables are created
+-- later (0069_identity.sql). plpgsql defers validation to the first call,
+-- when the schema is always present.
 create or replace function core.find_auth_user_id_by_email(p_email text)
 returns uuid
 language plpgsql security definer set search_path = '' as $$
 declare
   v_id uuid;
 begin
-  select id into v_id from auth.users where lower(email) = lower(p_email) limit 1;
+  select id into v_id from identity."user" where lower(email) = lower(p_email) limit 1;
   return v_id;
 end $$;
 
@@ -288,7 +285,7 @@ begin
     m.created_at,
     m.deactivated_at
   from core."user" u
-  join auth.users au on au.id = u.id
+  join identity."user" au on au.id = u.id
   left join core.tenant_member m
     on m.tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid
     and m.user_id = u.id
@@ -300,43 +297,40 @@ begin
   order by au.email;
 end $$;
 
--- Active sessions for one user (device listing the Admin API cannot
--- provide): empty when signed out everywhere or expired.
+-- Active sessions for one user (device listing for the admin screen):
+-- empty when signed out everywhere or expired. The session token itself
+-- is never returned.
 create or replace function core.list_user_sessions(p_user_id uuid)
 returns table (
   session_id uuid,
   created_at timestamptz,
   refreshed_at timestamptz,
   not_after timestamptz,
-  ip inet,
+  ip text,
   user_agent text
 )
 language plpgsql security definer set search_path = '' as $$
 begin
   return query
-  select s.id, s.created_at, s.refreshed_at at time zone 'UTC', s.not_after, s.ip, s.user_agent
-  from auth.sessions s
+  select s.id, s.created_at, s.updated_at, s.expires_at, s.ip_address, s.user_agent
+  from identity.session s
   where s.user_id = p_user_id
-    and (s.not_after is null or s.not_after > now())
+    and s.expires_at > now()
   order by s.created_at desc;
 end $$;
 
--- Global sign-out for one user: delete their sessions (refresh tokens
--- cascade via auth.sessions) plus any orphan refresh-token rows, so stolen
--- tokens stop working. Short access JWTs are rejected separately by the
--- per-request membership/is_active check.
+-- Global sign-out for one user: delete their sessions, so no new access
+-- token can be minted from them. Short access JWTs are rejected separately
+-- by the per-request membership/is_active check.
 create or replace function core.revoke_user_sessions(p_user_id uuid)
 returns integer
 language plpgsql security definer set search_path = '' as $$
 declare
   v_sessions integer;
-  v_tokens integer;
 begin
-  delete from auth.sessions where user_id = p_user_id;
+  delete from identity.session where user_id = p_user_id;
   get diagnostics v_sessions = row_count;
-  delete from auth.refresh_tokens where user_id = p_user_id::text;
-  get diagnostics v_tokens = row_count;
-  return v_sessions + v_tokens;
+  return v_sessions;
 end $$;
 
 -- Accept an invitation: the caller proves ownership of the invited address

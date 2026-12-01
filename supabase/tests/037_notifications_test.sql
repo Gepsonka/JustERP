@@ -5,7 +5,7 @@
 -- forced RLS, writable only by erp_engine, invisible to anon and
 -- authenticated. notifications.notification_template is a metadata entity with
 -- the shared entity standards. notifications.recipient_email resolves a
--- member's address from auth.users without exposing it: it only
+-- member's address from identity.user without exposing it: it only
 -- answers for users holding a role in the given tenant.
 begin;
 select plan(28);
@@ -58,9 +58,9 @@ select is(
 insert into core.tenant (id, name, slug) values
   ('bbbbbbbb-0000-0000-0000-000000000001', 'T1', 't1'),
   ('bbbbbbbb-0000-0000-0000-000000000002', 'T2', 't2');
-insert into auth.users (id, email, encrypted_password) values
+select identity.provision_user(v.id::uuid, v.email) from (values
   ('11111111-0000-0000-0000-000000000001', 't1member@t.example', 'x'),
-  ('11111111-0000-0000-0000-000000000002', 't2member@t.example', 'x');
+  ('11111111-0000-0000-0000-000000000002', 't2member@t.example', 'x')) as v(id, email, encrypted_password);
 insert into core."user" (id, active_tenant_id, display_name) values
   ('11111111-0000-0000-0000-000000000001', 'bbbbbbbb-0000-0000-0000-000000000001', 'T1 member'),
   ('11111111-0000-0000-0000-000000000002', 'bbbbbbbb-0000-0000-0000-000000000002', 'T2 member');

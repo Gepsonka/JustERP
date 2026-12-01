@@ -6,12 +6,12 @@
 -- can hold any address. The API already refuses all invitation work while
 -- the Auth configuration is unsafe; this migration adds the second layer:
 -- when the invitation was created for an address that already had a
--- Supabase user (``preexisting_auth_user``), acceptance additionally
+-- identity user (``preexisting_auth_user``), acceptance additionally
 -- requires that account's email to be confirmed. Accounts provisioned by
 -- the invite itself are unaffected (they postdate the invitation).
 set lock_timeout = '5s';
 
--- True when the invited address already had a Supabase user at creation.
+-- True when the invited address already had an identity user at creation.
 -- Set once by the API on insert; never flipped by resends or refreshes, so
 -- a re-invited provisioned account keeps its original (safe) value.
 alter table core.invitation
@@ -28,7 +28,7 @@ language plpgsql security definer set search_path = '' as $$
 declare
   v_inv core.invitation%ROWTYPE;
   v_role_id uuid;
-  v_confirmed_at timestamptz;
+  v_email_verified boolean;
 begin
   select * into v_inv from core.invitation where id = p_invitation_id;
   if not found then
@@ -58,13 +58,13 @@ begin
       using errcode = 'check_violation';
   end if;
   -- Proven ownership for pre-existing accounts: whoever holds the address
-  -- must have confirmed it through Supabase (an attacker who merely
+  -- must have confirmed it through the auth sidecar (an attacker who merely
   -- registered the address cannot). Accounts the invite itself provisioned
   -- postdate the invitation and skip this check.
   if v_inv.preexisting_auth_user then
-    select au.email_confirmed_at into v_confirmed_at
-    from auth.users au where au.id = p_user_id;
-    if v_confirmed_at is null then
+    select u.email_verified into v_email_verified
+    from identity."user" u where u.id = p_user_id;
+    if v_email_verified is not true then
       raise exception 'this account''s email address is not confirmed'
         using errcode = 'insufficient_privilege';
     end if;

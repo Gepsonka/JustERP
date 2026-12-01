@@ -19,12 +19,12 @@
 begin;
 select plan(13);
 
--- Supabase platform schemas: infrastructure with no tenant business data
--- (auth identities, storage objects, realtime internals, extension helpers,
+-- Platform schemas: infrastructure with no tenant business data
+-- (identity and auth accounts, storage objects, realtime internals, extension helpers,
 -- vault secrets, migration bookkeeping). queue transport/client isolation is
 -- covered by 007_queues_and_worker_test.sql.
 create temporary view iso_excluded_schema(name) as
-values ('_realtime'), ('auth'), ('auth_hooks'), ('extensions'), ('graphql'),
+values ('_realtime'), ('auth'), ('identity'), ('extensions'), ('graphql'),
        ('net'), ('pgbouncer'), ('queue'), ('realtime'), ('storage'),
        ('supabase_functions'), ('supabase_migrations'), ('vault');
 

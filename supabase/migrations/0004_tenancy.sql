@@ -16,12 +16,13 @@ create table core.tenant (
   modified_at timestamptz not null default now()
 );
 
--- Users. One row per auth.users account; a user may belong to several tenants
--- via core.user_role. The active tenant is stored here (§15.1) so the access
--- token hook can stamp it into the JWT.
+-- Users. One row per identity account; a user may belong to several tenants
+-- via core.user_role. The active tenant is stored here (§15.1) so the token
+-- claims (core.token_claims) can stamp it into the JWT. The foreign key to
+-- identity."user" (cascading deletes) is added with the identity schema in
+-- 0069_identity.sql.
 create table core."user" (
-  id uuid constraint pk_user primary key
-    constraint fk_user_id references auth.users (id) on delete cascade,
+  id uuid constraint pk_user primary key,
   active_tenant_id uuid constraint fk_user_active_tenant_id references core.tenant (id),
   display_name text constraint ck_user_display_name_length check (char_length(display_name) <= 200),
   created_at timestamptz not null default now()

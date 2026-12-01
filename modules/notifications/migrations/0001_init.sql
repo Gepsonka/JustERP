@@ -12,7 +12,7 @@
 -- plain engine table (one row per recipient, custom inbox API);
 -- notifications.notification_email is the email outbox the worker drains.
 -- notifications.recipient_email resolves a member's address from
--- auth.users without exposing it to engine reads: it only answers for
+-- identity."user" without exposing it to engine reads: it only answers for
 -- users holding a role in the given tenant.
 
 create schema if not exists notifications;
@@ -108,13 +108,13 @@ create index if not exists ix_notification_email_outbox
   on notifications.notification_email (tenant_id, status, next_attempt_at, id);
 
 -- Member email lookup for the email channel. Runs as the owner so it
--- can read `auth.users`, but only answers for users holding a role
+-- can read `identity."user"`, but only answers for users holding a role
 -- in the tenant — never cross-tenant, never for strangers.
 create or replace function notifications.recipient_email(p_tenant_id uuid, p_user_id uuid)
 returns text language sql stable security definer
 set search_path = pg_catalog, public as $$
   select u.email
-    from auth.users u
+    from identity."user" u
    where u.id = p_user_id
      and exists (
        select 1 from core.user_role m
