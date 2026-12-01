@@ -36,7 +36,8 @@ separate runtime process from the API and worker engines.
 
 ## Alternatives considered
 
-- **JavaScript isolate service (V8 isolates, Deno):** rejected. Isolation
+- **JavaScript isolate service (V8 isolates, Deno):** rejected. Rationale
+  recorded with the decision: isolation
   rests on a large engine whose escape bugs are a recurring class of
   vulnerability, a second language runtime and service would have to be
   operated and patched on every deployment (against the easy self-hosting goal

@@ -211,4 +211,4 @@ Shared rules live in `skills/`:
 
 ## License
 
-JustERP is released under the [MIT License](https://github.com/Gepsonka/JustERP/blob/master/LICENSE). The kernel and every first-party module are open source under the same license, with no proprietary tier (`ARCHITECTURE.md` §27, ADR 0010); modules written by others choose their own license.
+JustERP is released under the [MIT License](https://github.com/Gepsonka/JustERP/blob/master/LICENSE). The kernel and every first-party module are open source under the same license, with no proprietary tier (`ARCHITECTURE.md` §27, ADR 0010); licensing of third-party modules and of the remote module SDK is not decided here.
