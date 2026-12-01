@@ -60,8 +60,9 @@ why, and what stays for later tickets.
 - Environment variables match the settings classes exactly: the api reads
   `ENGINE_DATABASE_URL` plus the `JWT_*` JWKS settings, the worker reads
   `WORKER_*` plus the engine DB its job handlers use, and `migrate` takes
-  the admin `DATABASE_URL`. `JWT_ISS` must equal the `iss` claim the local
-  stack mints (`http://127.0.0.1:54321/auth/v1`); only `JWT_JWKS_URL` uses
+  the admin `DATABASE_URL`. `JWT_ISS` must equal the `iss` claim the token
+  issuer mints (since #327 the auth sidecar, for example
+  `http://127.0.0.1:5173/auth`, set the same on `auth` and `api`); only `JWT_JWKS_URL` uses
   the container-reachable `host.docker.internal` host. A test fails the
   build if a generated variable is unknown to `.env.example`/settings.
 - Default output directory is `<manifest-dir>/build`; generated Dockerfiles

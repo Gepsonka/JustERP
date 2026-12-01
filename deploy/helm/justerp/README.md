@@ -8,6 +8,15 @@ Supabase and S3 stay external values; RustFS ships as an optional
 subchart. Secrets come from existing Secrets or External Secrets —
 never from values.
 
+> **Not yet migrated to the auth sidecar (#328).** JustERP now issues
+> identity and tokens from the BetterAuth sidecar (`apps/auth`). This
+> chart still carries its pre-sidecar Supabase values (`supabase.*`, the
+> `anonKey` / `serviceRoleKey` secret keys, the `supabase-jwt` secret):
+> it has no `auth` workload, and the `auth:` values `erp build` generates
+> are not used by it. The Supabase examples below describe that legacy
+> wiring only; until #328 lands, run the sidecar yourself and point the
+> JWT settings at it.
+
 ## Install
 
 Build the distribution first, then install with its values plus an
@@ -23,7 +32,7 @@ helm install justerp deploy/helm/justerp \
 `my-env-values.yaml` holds everything `erp build` cannot know:
 
 ```yaml
-supabase:
+supabase: # legacy pre-sidecar value, removed by #328
   url: https://xyzcompany.supabase.co
 ingress:
   hosts:
@@ -46,7 +55,7 @@ existing Secret via `secretKeyRef`:
 | api `ENGINE_DATABASE_URL`                             | `database.engineUrl.existingSecret`               | `justerp-backend` / `engineUrl`                  |
 | worker `WORKER_DATABASE_URL`                          | `database.workerUrl.existingSecret`               | `justerp-backend` / `workerUrl`                  |
 | worker `ENGINE_DATABASE_URL`                          | `database.engineUrl.existingSecret`               | `justerp-backend` / `engineUrl`                  |
-| api `SUPABASE_ANON_KEY` / `SUPABASE_SERVICE_ROLE_KEY` | `secrets.backend`                                 | `justerp-backend` / `anonKey`, `serviceRoleKey`  |
+| api `SUPABASE_*` keys (legacy until #328, never read) | `secrets.backend`                                 | `justerp-backend` / `anonKey`, `serviceRoleKey`  |
 | api/worker `S3_ACCESS_KEY` / `S3_SECRET_KEY`          | `s3.accessKey` / `s3.secretKey` `.existingSecret` | `justerp-backend` / `s3AccessKey`, `s3SecretKey` |
 | migrate `DATABASE_URL`                                | `database.migrateUrl.existingSecret`              | `justerp-migrate` / `databaseUrl`                |
 | api JWT keys (`JWT_JWKS_URL`, `JWT_AUD`, `JWT_ISS`)   | `supabase.jwtSecretRef`                           | `supabase-jwt`                                   |
@@ -55,20 +64,23 @@ Pre-create the Secrets (or set `externalSecrets.enabled: true` with
 External Secrets Operator installed — the chart then creates
 ExternalSecret objects that materialize `secrets.backend` /
 `secrets.migrate` from your `SecretStore`, matching the defaults
-above, so no extra config is needed):
+above, so no extra config is needed). `anonKey` and `serviceRoleKey` are
+legacy keys the chart still references until #328; the engine no longer
+reads them, so any placeholder works:
 
 ```bash
 kubectl create secret generic justerp-backend \
   --from-literal=engineUrl='postgresql://erp_engine:…@…/postgres' \
   --from-literal=workerUrl='postgresql://erp_worker:…@…/postgres' \
-  --from-literal=anonKey='…' \
-  --from-literal=serviceRoleKey='…' \
+  --from-literal=anonKey='unused' \
+  --from-literal=serviceRoleKey='unused' \
   --from-literal=s3AccessKey='…' \
   --from-literal=s3SecretKey='…'
+# Legacy secret name (pre-#328); the values point at the auth sidecar.
 kubectl create secret generic supabase-jwt \
-  --from-literal=JWT_JWKS_URL='https://xyz.supabase.co/auth/v1/.well-known/jwks.json' \
+  --from-literal=JWT_JWKS_URL='http://<auth-sidecar>:8001/auth/jwks' \
   --from-literal=JWT_AUD='authenticated' \
-  --from-literal=JWT_ISS='https://xyz.supabase.co/auth/v1'
+  --from-literal=JWT_ISS='https://erp.example.com/auth'
 kubectl create secret generic justerp-migrate \
   --from-literal=databaseUrl='postgresql://postgres:…@…/postgres'
 ```

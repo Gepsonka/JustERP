@@ -100,8 +100,8 @@ uv run erp modules install --all
 ```
 
 Create a demo tenant with a login and sample data. The admin user is
-provisioned through the auth sidecar (`AUTH_URL`, `AUTH_INTERNAL_SECRET` from
-`.env`); the initial password is printed once (use `--password-stdin` for scripts):
+provisioned through the auth sidecar's internal listener (`AUTH_INTERNAL_URL`,
+`AUTH_INTERNAL_SECRET` from `.env`); the initial password is printed once (use `--password-stdin` for scripts):
 
 ```bash
 uv run erp tenant create demo --admin-email admin@example.com --with-sample-data

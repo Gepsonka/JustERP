@@ -95,8 +95,8 @@ the first call.
 ## Auth sidecar admin client (`erp_api/auth_admin.py`)
 
 One shared httpx client for the sidecar's engine-only internal API
-(`AUTH_URL` + `/internal/v1`, bearer `AUTH_INTERNAL_SECRET`, never
-logged; see [Auth sidecar](../auth-sidecar.md)): `invite_user`
+(`AUTH_INTERNAL_URL` + `/internal/v1` on the sidecar's private internal
+listener, bearer `AUTH_INTERNAL_SECRET`, never logged; see [Auth sidecar](../auth-sidecar.md)): `invite_user`
 (`POST /invitations`, provisions the user and mails the set-password
 link; answers 503 and creates nothing without SMTP, and the API then
 provisions without email through `create_user` and reports the
@@ -109,8 +109,9 @@ client (its `set_auth_user_creator` seam is unchanged).
 Self-service `POST /profile/sign-out-everywhere` revokes all of the
 caller's sessions through the sidecar; admin sign-out and deactivation of
 another user go through `core.revoke_user_sessions`. Profile password
-changes need the current password and sign out other sessions; email
-changes send a confirmation link to the new address.
+changes need the current password and sign out other devices; email
+changes are two-step (a confirmation mail to the current address, then a
+verification link to the new one, which applies the change).
 
 ## Endpoints
 

@@ -764,10 +764,12 @@ uv run erp metadata compile --check
 drift — run it after every metadata edit.
 
 Create a tenant first if you do not have one (local stack, with the auth
-sidecar running; the CLI creates the admin user through it):
+sidecar running; the CLI creates the admin user through its internal
+listener on port 8002, while sign-in and token calls below use the public
+listener on 8001 through the web origin):
 
 ```bash
-export AUTH_URL=http://127.0.0.1:8001
+export AUTH_INTERNAL_URL=http://127.0.0.1:8002
 export AUTH_INTERNAL_SECRET=<auth-internal-secret>
 export DATABASE_URL=<owner-database-url>
 export ENGINE_DATABASE_URL=<engine-database-url>

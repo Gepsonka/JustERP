@@ -13,19 +13,19 @@ BetterAuth organization plugin is not used.
 
 ## Layout
 
-| Path                               | Purpose                                                                                     |
-| ---------------------------------- | ------------------------------------------------------------------------------------------- |
-| `src/main.ts`                      | Entry point: Postgres pool as `erp_auth` with `identity` on the search path, mailer, server |
-| `src/config.ts`                    | The only reader of `process.env`; missing required values fail at startup                   |
-| `src/auth.ts`                      | BetterAuth options (rate limit), the JWT plugin, claims from `core.token_claims`            |
-| `src/schema.ts`                    | Table and snake_case column mapping onto the `identity` schema                              |
-| `src/server.ts`                    | HTTP server: public `/auth/*`, internal `/internal/v1/*`, `GET /health`                     |
-| `src/internal.ts`                  | Engine-only admin API                                                                       |
-| `src/mailer.ts`                    | Invitation, verification and recovery mail over the `JUSTERP_SMTP_*` relay                  |
-| `scripts/generate-schema.ts`       | Prints the SQL BetterAuth would create for the current options                              |
-| `tests/schema-drift.test.ts`       | Fails when BetterAuth's expected schema and the platform migration differ                   |
-| `tests/sidecar.test.ts`, `helpers` | End-to-end tests over BetterAuth's in-memory adapter (no database)                          |
-| `Dockerfile`                       | Node 22 image, build context is the repository root                                         |
+| Path                               | Purpose                                                                                      |
+| ---------------------------------- | -------------------------------------------------------------------------------------------- |
+| `src/main.ts`                      | Entry point: Postgres pool as `erp_auth` with `identity` on the search path, mailer, server  |
+| `src/config.ts`                    | The only reader of `process.env`; missing required values fail at startup                    |
+| `src/auth.ts`                      | BetterAuth options (rate limit), the JWT plugin, claims from `core.token_claims`             |
+| `src/schema.ts`                    | Table and snake_case column mapping onto the `identity` schema                               |
+| `src/server.ts`                    | Two HTTP listeners: public (`/auth/*`, `/health`) and internal (`/internal/v1/*`, `/health`) |
+| `src/internal.ts`                  | Engine-only admin API                                                                        |
+| `src/mailer.ts`                    | Invitation, verification and recovery mail over the `JUSTERP_SMTP_*` relay                   |
+| `scripts/generate-schema.ts`       | Prints the SQL BetterAuth would create for the current options                               |
+| `tests/schema-drift.test.ts`       | Fails when BetterAuth's expected schema and the platform migration differ                    |
+| `tests/sidecar.test.ts`, `helpers` | End-to-end tests over BetterAuth's in-memory adapter (no database)                           |
+| `Dockerfile`                       | Node 22 image, build context is the repository root                                          |
 
 TypeScript runs directly through Node 22 type stripping: there is no build
 step, so relative imports carry their `.ts` extension.
@@ -37,8 +37,9 @@ After `supabase start` (the local Postgres until #328) and
 
 ```bash
 set -a; . ./.env; set +a
-pnpm --filter @justerp/auth dev    # watch mode on AUTH_PORT (8001)
+pnpm --filter @justerp/auth dev    # public :8001, internal :8002, watch mode
 curl -s http://127.0.0.1:8001/health
+curl -s http://127.0.0.1:8002/health
 ```
 
 Or `docker compose up auth`. The web app forwards `/auth/` to the sidecar
@@ -106,9 +107,39 @@ production. To add a plugin (two-factor and passkeys are planned, #133):
 4. Point the drift test at the new migration as well and run
    `pnpm --filter @justerp/auth test`.
 
+## Listeners and hardening
+
+- **Public listener** (`AUTH_HOST:AUTH_PORT`, default `127.0.0.1:8001`)
+  serves only `/health` and `/auth/*`; anything under `/internal` is 404
+  there. The web origin's proxy forwards `/auth/` to it.
+- **Internal listener** (`AUTH_INTERNAL_HOST:AUTH_INTERNAL_PORT`, default
+  `127.0.0.1:8002`) serves only `/health` and `/internal/v1/*`. It is
+  never published or proxied; the engine reaches it at
+  `AUTH_INTERNAL_URL`. In docker-compose neither port is published: `web`
+  reaches 8001 and `api` reaches 8002 on the compose network (compose
+  binds `0.0.0.0` and trusts `172.16.0.0/12` by default).
+- **Path hardening:** a request whose raw path holds `.` or `..`
+  segments, `%2e`, `%2f`, `%5c`, `%00` or `\` is refused with 400 on both
+  listeners, so encoded traversal cannot reach another route.
+- **Trusted proxies:** `X-Forwarded-For` is believed only from a peer in
+  `AUTH_TRUSTED_PROXIES` (addresses or IPv4 CIDRs, empty by default);
+  otherwise the sidecar replaces it with the socket address, so a spoofed
+  header cannot dodge the sign-in rate limit. The reverse proxy in front
+  of the sidecar must be listed.
+
+## Profile flows
+
+- **Password change** needs the current password and signs out the
+  user's other devices.
+- **Email change** is two-step: the current address gets a confirmation
+  mail naming the new address; following it sends a verification link to
+  the new address; following that changes the email.
+- **Sign out everywhere** (`POST /api/v1/profile/sign-out-everywhere`)
+  revokes every session through the internal API.
+
 ## Internal admin API
 
-The engine calls `/internal/v1` server to server
+The engine calls `/internal/v1` server to server on the internal listener
 (`apps/api/src/erp_api/auth_admin.py`; tests inject a fake with
 `set_admin_client`). Every call needs `Authorization: Bearer
 <AUTH_INTERNAL_SECRET>`; the API is refused while the secret is unset, and
@@ -128,20 +159,25 @@ Invitation mail links to `/accept-invitation?token=…`, recovery mail to
 
 ## Environment
 
-| Variable                                                 | Meaning                                                                         |
-| -------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| `AUTH_PORT`                                              | Listen port (default 8001)                                                      |
-| `AUTH_DATABASE_URL`                                      | Postgres URL with the `erp_auth` role                                           |
-| `AUTH_PUBLIC_URL`                                        | Web origin the browser reaches `/auth/` on                                      |
-| `AUTH_WEB_URL`                                           | Where links in mail land (defaults to `AUTH_PUBLIC_URL`)                        |
-| `AUTH_TRUSTED_ORIGINS`                                   | Extra allowed origins, comma-separated                                          |
-| `AUTH_SECRET`                                            | BetterAuth secret (required)                                                    |
-| `AUTH_INTERNAL_SECRET`                                   | Bearer for `/internal/v1`; also set on the API and CLI                          |
-| `AUTH_SIGNUP_ENABLED`, `AUTH_REQUIRE_EMAIL_VERIFICATION` | Public sign-up (default false), email verification (default true)               |
-| `AUTH_SIGN_IN_RATE_LIMIT`                                | Sign-in attempts per client address per minute (default 10), shared by replicas |
-| `JWT_ISS`, `JWT_AUD`                                     | Issuer and audience; `JWT_ISS` must match the API's value                       |
-| `JUSTERP_SMTP_*`                                         | Mail relay, shared with notifications                                           |
+| Variable                                                 | Meaning                                                                              |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `AUTH_HOST`, `AUTH_PORT`                                 | Public listener (default `127.0.0.1:8001`)                                           |
+| `AUTH_INTERNAL_HOST`, `AUTH_INTERNAL_PORT`               | Internal listener (default `127.0.0.1:8002`); keep it private                        |
+| `AUTH_TRUSTED_PROXIES`                                   | Peers whose `X-Forwarded-For` is believed (addresses or IPv4 CIDRs, comma-separated) |
+| `AUTH_DATABASE_URL`                                      | Postgres URL with the `erp_auth` role                                                |
+| `AUTH_PUBLIC_URL`                                        | Web origin the browser reaches `/auth/` on                                           |
+| `AUTH_WEB_URL`                                           | Where links in mail land (defaults to `AUTH_PUBLIC_URL`)                             |
+| `AUTH_TRUSTED_ORIGINS`                                   | Extra allowed origins, comma-separated                                               |
+| `AUTH_SECRET`                                            | BetterAuth secret (required)                                                         |
+| `AUTH_INTERNAL_SECRET`                                   | Bearer for `/internal/v1`; also set on the API and CLI                               |
+| `AUTH_SIGNUP_ENABLED`, `AUTH_REQUIRE_EMAIL_VERIFICATION` | Public sign-up (default false), email verification (default true)                    |
+| `AUTH_SIGN_IN_RATE_LIMIT`                                | Sign-in attempts per client address per minute (default 10), shared by replicas      |
+| `JWT_ISS`, `JWT_AUD`                                     | Issuer and audience; `JWT_ISS` must match the API's value                            |
+| `JUSTERP_SMTP_*`                                         | Mail relay, shared with notifications                                                |
 
-Engine side: `AUTH_URL` (where the API and `erp tenant create` reach the
-sidecar), `AUTH_INTERNAL_SECRET`, `JWT_JWKS_URL`. Browser side:
-`VITE_AUTH_URL` (dev proxy target).
+Engine side: `AUTH_INTERNAL_URL` (default `http://127.0.0.1:8002`, where
+the API, `erp tenant create --auth-internal-url`, the pilot seed and
+`test-user.sh` reach the internal listener), `AUTH_INTERNAL_SECRET`,
+`JWT_JWKS_URL`. Browser side: `VITE_AUTH_URL` (dev proxy target, the
+public listener). The live Playwright project also reads `AUTH_URL` as the
+public sidecar base.

@@ -38,7 +38,8 @@ resolves the caller's tenant memberships from it:
 Planned (ticket #104): **personal API keys** for scripts and
 integrations. A key belongs to one user, is limited to that user's tenant
 and permissions, can be revoked, and is stored only as a hash. OAuth client
-credentials may follow. Until keys exist, use a Supabase Auth JWT.
+credentials may follow. Until keys exist, use an access token from
+`GET /auth/token` (signed in through the web app's auth sidecar session).
 
 Permissions are grants of (`role`, `entity`, `right`) resolved per
 request. A missing grant is `403`; the per-tenant document (below)

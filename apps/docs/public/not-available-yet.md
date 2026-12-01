@@ -38,8 +38,9 @@ feature. Ticket numbers refer to the JustERP issue tracker.
 
 ## API
 
-- **Personal API keys** (ticket #104) — API clients sign in with a Supabase
-  Auth JWT for now. Per-user API keys are planned; OAuth client
+- **Personal API keys** (ticket #104) — API clients use an access token
+  from `GET /auth/token` (signed in through the web app's auth sidecar
+  session) for now. Per-user API keys are planned; OAuth client
   credentials may follow.
 
 ## Data in and out

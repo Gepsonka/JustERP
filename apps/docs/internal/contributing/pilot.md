@@ -87,7 +87,8 @@ uv run pytest -m db apps/api/tests/test_pilot_quote_to_delivery.py \
 ```
 
 Live Playwright (real API, auth sidecar, database and UI, no mocks). It
-needs `AUTH_URL` and `AUTH_INTERNAL_SECRET`; `e2e-live/auth.spec.ts`
+needs `AUTH_URL` (the sidecar's public listener, for sign-in and tokens),
+`AUTH_INTERNAL_URL` and `AUTH_INTERNAL_SECRET` (the seed's admin calls); `e2e-live/auth.spec.ts`
 (invitation, recovery and profile mail flows) also needs `LIVE_SMTP_PORT`,
 with the sidecar's `JUSTERP_SMTP_HOST=127.0.0.1`,
 `JUSTERP_SMTP_PORT=$LIVE_SMTP_PORT` and `JUSTERP_SMTP_USE_STARTTLS=false`

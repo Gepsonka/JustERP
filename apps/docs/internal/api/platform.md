@@ -38,7 +38,8 @@ sessions scoped to one tenant. Consequences, all covered by
   appear (the create response echoes only the request-supplied admin email
   plus the one-time password); per-tenant configuration is limited to
   enabled-module names and counts.
-- The Supabase service key travels only as an Auth Admin API bearer header
+- The internal secret `AUTH_INTERNAL_SECRET` travels only as a bearer
+  header to the auth sidecar's internal listener (`AUTH_INTERNAL_URL`)
   and never appears in a response or a log. Generated tenant passwords are
   returned once in the create response and never stored or logged.
 

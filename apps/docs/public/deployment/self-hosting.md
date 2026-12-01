@@ -72,21 +72,25 @@ the lock. The build generates, under the out directory:
 - `Dockerfile.backend` — one multi-stage image for the API, the worker,
   and the migrate job.
 - `Dockerfile.web` — the React app with the selected module list baked
-  in. Browser settings are `VITE_*` build args and default to the
-  local-dev values from `.env.example`; the bundled nginx proxies `/api/`
-  to the compose `api` service and `/auth/` to the `auth` sidecar, so the
-  session cookie stays first-party. Never put a secret in a `VITE_*`
-  variable.
+  in. It needs no `VITE_*` build args: the SPA calls same-origin `/api`
+  and `/auth`, and the bundled nginx proxies `/api/` to the compose `api`
+  service and `/auth/` to the `auth` sidecar's public listener, so the
+  session cookie stays first-party.
 - An `auth` image (`<registry>/<name>-auth:<version>`, from
   `apps/auth/Dockerfile`): the BetterAuth sidecar that owns sign-in,
   sessions and tokens.
 - A compose file running the distribution against Postgres: `api`,
   `worker`, `migrate`, `auth`, and `web`. It refuses to start until
-  `AUTH_SECRET` and `AUTH_INTERNAL_SECRET` are set.
+  `AUTH_SECRET` and `AUTH_INTERNAL_SECRET` are set. The sidecar's ports
+  are not published: `web` reaches the public listener (8001) and `api`
+  the internal one (8002) on the compose network.
 - Helm values for the `deploy/helm/justerp` chart (distribution name and
   version, backend/web image repositories and tags, the locked module
-  list, modules enabled for new tenants, remote modules, the database
-  connection, and the `auth` sidecar values).
+  list, modules enabled for new tenants, remote modules, and the database
+  connection). **The Helm chart is not yet migrated to the auth sidecar**
+  (tracked in #328): it has no `auth` workload, and the generated `auth:`
+  values are not used by it yet. Use the compose file to run the sidecar
+  until then.
 
 ## Module Python and system dependencies
 
@@ -134,14 +138,16 @@ The names match the settings classes exactly:
 | `AUTH_PUBLIC_URL`, `AUTH_WEB_URL`, `AUTH_TRUSTED_ORIGINS`                                                                    | `auth`             | Web origin the browser reaches `/auth/` on, where email links land, and extra allowed origins.                                                                                                                                                            |
 | `AUTH_SECRET`                                                                                                                | `auth`             | BetterAuth signing and encryption secret; required, server-side only.                                                                                                                                                                                     |
 | `AUTH_INTERNAL_SECRET`                                                                                                       | `auth`, `api`, CLI | Bearer secret for the engine-only `/internal/v1` admin API; the API refuses user administration while it is unset.                                                                                                                                        |
-| `AUTH_URL`                                                                                                                   | `api`, CLI         | Where the engine reaches the sidecar (default `http://127.0.0.1:8001`).                                                                                                                                                                                   |
+| `AUTH_INTERNAL_URL`                                                                                                          | `api`, CLI         | Where the engine reaches the sidecar's internal admin API (default `http://127.0.0.1:8002`).                                                                                                                                                              |
 | `AUTH_SIGNUP_ENABLED`, `AUTH_REQUIRE_EMAIL_VERIFICATION`                                                                     | `auth`             | Public sign-up (default off) and email verification (default on). Invitations are refused while sign-up is on without verification.                                                                                                                       |
 | `AUTH_SIGN_IN_RATE_LIMIT`                                                                                                    | `auth`             | Sign-in attempts per client address per minute (default 10), shared by all replicas.                                                                                                                                                                      |
-| `AUTH_PORT`                                                                                                                  | `auth`             | Listen port (default 8001).                                                                                                                                                                                                                               |
+| `AUTH_HOST`, `AUTH_PORT`                                                                                                     | `auth`             | Public listener (default `127.0.0.1:8001`): only `/health` and `/auth/*`; the reverse proxy forwards `/auth/` here.                                                                                                                                       |
+| `AUTH_INTERNAL_HOST`, `AUTH_INTERNAL_PORT`                                                                                   | `auth`             | Internal listener (default `127.0.0.1:8002`): only `/health` and `/internal/v1/*`. Keep it private; never publish or proxy it.                                                                                                                            |
+| `AUTH_TRUSTED_PROXIES`                                                                                                       | `auth`             | Addresses or IPv4 CIDRs (comma-separated, empty by default) whose `X-Forwarded-For` is believed; list your reverse proxy, or every sign-in counts against the proxy's address.                                                                            |
 | `JWT_JWKS_URL`                                                                                                               | `api`              | JWKS endpoint the API verifies tokens against (the sidecar's `/auth/jwks`).                                                                                                                                                                               |
 | `JWT_ISS`                                                                                                                    | `api`, `auth`      | Token issuer; the same value on both (for example `http://127.0.0.1:5173/auth`).                                                                                                                                                                          |
 | `JWT_AUD`                                                                                                                    | `api`              | Expected audience (`authenticated` by default).                                                                                                                                                                                                           |
-| `VITE_API_URL`, `VITE_AUTH_URL`                                                                                              | `web` (build time) | What the browser talks to; `VITE_AUTH_URL` is the dev proxy target for `/auth/`.                                                                                                                                                                          |
+| `VITE_API_URL`, `VITE_AUTH_URL`                                                                                              | `web` (dev only)   | Vite dev proxy targets for `/api/` and `/auth/` (defaults `http://127.0.0.1:8000` and `http://127.0.0.1:8001`); not needed for built images.                                                                                                              |
 | `WORKER_BATCH_SIZE`, `WORKER_POLL_INTERVAL_SECONDS`, `WORKER_POOL_MAX_SIZE`, `WORKER_QUEUES`, `WORKER_CONCURRENCY_PER_QUEUE` | `worker`           | Outbox dispatcher tuning.                                                                                                                                                                                                                                 |
 | `S3_ENDPOINT_URL`, `S3_BUCKET`                                                                                               | `api`, `worker`    | S3-compatible file storage (RustFS in the dev compose file) and bucket name. The API creates the bucket at boot.                                                                                                                                          |
 | `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_REGION`                                                                                | `api`, `worker`    | Storage credentials and region. Override every secret from your secrets manager and never commit them.                                                                                                                                                    |
@@ -156,6 +162,11 @@ matter when pointing at a real stack:
 - Invitation, verification and password-recovery mail goes through the
   same `JUSTERP_SMTP_*` relay as notifications; set it on the `auth`
   service too. Without SMTP, invitations are created but not delivered.
+- Only the public listener (`AUTH_PORT`) sits behind your reverse proxy,
+  and that proxy must be listed in `AUTH_TRUSTED_PROXIES` so the sign-in
+  rate limit sees real client addresses. The internal listener
+  (`AUTH_INTERNAL_PORT`) must stay on a private network reachable by the
+  API and the CLI only.
 - `erp_engine`, `erp_worker` and `erp_auth` passwords in `.env.example` are local-dev
   defaults — set strong per-role passwords from your secrets manager, for
   example `ALTER ROLE erp_engine WITH PASSWORD '<secret from vault>';`.
@@ -173,8 +184,8 @@ erp tenant create demo --admin-email admin@example.com --with-sample-data
 ```
 
 `erp tenant create` provisions the admin user through the sidecar, so it
-needs `AUTH_URL` and `AUTH_INTERNAL_SECRET` (or `--auth-url`; add
-`--allow-remote` for a non-local sidecar).
+needs `AUTH_INTERNAL_URL` and `AUTH_INTERNAL_SECRET` (or
+`--auth-internal-url`; add `--allow-remote` for a non-local sidecar).
 `--with-sample-data` loads each enabled module's `demo/*.yaml` rows once
 per tenant and needs `ENGINE_DATABASE_URL` in addition to `DATABASE_URL`.
 
