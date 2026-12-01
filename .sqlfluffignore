@@ -3,5 +3,6 @@
 supabase/migrations/0003_entity_standards.sql
 supabase/migrations/0008_queues_and_worker_role.sql
 supabase/tests/045_accounting_test.sql
+supabase/tests/053_queue_functions_test.sql
 # Orchestrator tooling is managed outside this repository's lint setup.
 .claude/
