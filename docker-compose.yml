@@ -9,11 +9,10 @@ services:
     environment:
       ENGINE_DATABASE_URL: >-
         ${ENGINE_DATABASE_URL:-postgresql://erp_engine:postgres@db:5432/postgres}
-      SUPABASE_URL: ${SUPABASE_URL:-http://host.docker.internal:54321}
-      JWT_JWKS_URL: >-
-        ${JWT_JWKS_URL:-http://host.docker.internal:54321/auth/v1/.well-known/jwks.json}
+      AUTH_URL: ${AUTH_URL:-http://auth:8001}
+      JWT_JWKS_URL: ${JWT_JWKS_URL:-http://auth:8001/auth/jwks}
       JWT_AUD: ${JWT_AUD:-authenticated}
-      JWT_ISS: ${JWT_ISS:-http://127.0.0.1:54321/auth/v1}
+      JWT_ISS: ${JWT_ISS:-http://127.0.0.1:5173/auth}
       S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-http://rustfs:9000}
       S3_BUCKET: ${S3_BUCKET:-justerp}
       S3_ACCESS_KEY: ${S3_ACCESS_KEY:-justerp}
@@ -22,6 +21,7 @@ services:
     depends_on:
       - db
       - rustfs
+      - auth
     command: uvicorn erp_api.main:app --host 0.0.0.0 --port 8000
 
   worker:
@@ -44,12 +44,35 @@ services:
       - rustfs
     command: python -m erp_worker.main
 
+  # Identity (BetterAuth sidecar, issue #327): sign-in, sessions, mail, JWKS.
+  # Its tables come from the platform migrations; it never migrates itself.
+  auth:
+    build:
+      context: .
+      dockerfile: apps/auth/Dockerfile
+    ports:
+      - "${AUTH_PORT:-8001}:8001"
+    env_file: .env
+    environment:
+      AUTH_PORT: "8001"
+      AUTH_DATABASE_URL: >-
+        ${AUTH_DATABASE_URL:-postgresql://erp_auth:postgres@db:5432/postgres}
+      AUTH_PUBLIC_URL: ${AUTH_PUBLIC_URL:-http://127.0.0.1:5173}
+      AUTH_WEB_URL: ${AUTH_WEB_URL:-http://127.0.0.1:5173}
+      JWT_AUD: ${JWT_AUD:-authenticated}
+      JWT_ISS: ${JWT_ISS:-http://127.0.0.1:5173/auth}
+    depends_on:
+      - db
+
   web:
     build:
       context: .
       dockerfile: apps/web/Dockerfile
     ports:
       - "5173:5173"
+    environment:
+      VITE_API_URL: ${VITE_API_URL:-http://api:8000}
+      VITE_AUTH_URL: ${VITE_AUTH_URL:-http://auth:8001}
     command: pnpm --filter @justerp/web dev --host
 
   rustfs:
