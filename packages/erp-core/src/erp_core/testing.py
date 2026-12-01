@@ -17,7 +17,11 @@ __all__ = ["create_identity_user", "delete_identity_user"]
 
 
 class _Executor(Protocol):
-    async def execute(self, query: str, *args: object) -> str: ...
+    """An asyncpg-style connection (only ``execute`` is used)."""
+
+    async def execute(self, query: str, *args: object) -> str:
+        """Run one statement and return its status tag."""
+        ...
 
 
 async def create_identity_user(

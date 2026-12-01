@@ -200,6 +200,7 @@ class HttpxAuthAdminClient:
         return user_id
 
     async def invite_user(self, email: str) -> str | None:
+        """Mail an invitation through the sidecar; ``None`` when mail is unavailable."""
         response = await self._request("POST", "/invitations", {"email": email})
         if response.status_code == 503 and _code(response) in ("mail_unavailable", "mail_failed"):
             logger.warning("invitation email unavailable: %s", _code(response))
@@ -210,6 +211,7 @@ class HttpxAuthAdminClient:
     async def create_user(
         self, email: str, *, password: str | None = None, email_verified: bool = False
     ) -> str:
+        """Provision a user (no mail); raise :class:`AuthUserExistsError` on a duplicate."""
         body: dict[str, object] = {"email": email, "email_verified": email_verified}
         if password is not None:
             body["password"] = password
@@ -244,6 +246,7 @@ class HttpxAuthAdminClient:
         return config
 
     async def get_user(self, user_id: str) -> AuthUserInfo:
+        """Read one user's contact facts; raise 404 when unknown."""
         response = await self._request("GET", f"/users/{user_id}")
         self._raise_for(response, "user lookup")
         return _user_info(_payload(response), user_id)
@@ -251,6 +254,7 @@ class HttpxAuthAdminClient:
     async def update_user(
         self, user_id: str, *, email: str | None = None, password: str | None = None
     ) -> AuthUserInfo:
+        """Change the email (marked verified) and/or the password."""
         body: dict[str, object] = {}
         if email is not None:
             body["email"] = email
@@ -261,6 +265,7 @@ class HttpxAuthAdminClient:
         return _user_info(_payload(response), user_id)
 
     async def delete_user(self, user_id: str) -> None:
+        """Best-effort cleanup: log and swallow every failure."""
         try:
             response = await self._request("DELETE", f"/users/{user_id}")
         except errors.IntegrationError as exc:
@@ -270,6 +275,7 @@ class HttpxAuthAdminClient:
             logger.warning("auth cleanup could not delete user: %s", response.status_code)
 
     async def send_recovery_email(self, user_id: str) -> None:
+        """Mail the recovery link; ``IntegrationError`` without an SMTP relay."""
         response = await self._request("POST", f"/users/{user_id}/recovery")
         if response.status_code == 503:
             raise errors.IntegrationError(
@@ -278,6 +284,7 @@ class HttpxAuthAdminClient:
         self._raise_for(response, "recovery email")
 
     async def revoke_sessions(self, user_id: str) -> int:
+        """End every session of the user; return how many were revoked."""
         response = await self._request("POST", f"/users/{user_id}/revoke-sessions")
         self._raise_for(response, "sign-out")
         revoked = _payload(response).get("revoked")
