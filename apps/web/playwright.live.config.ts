@@ -1,3 +1,6 @@
+import { defineConfig } from "@playwright/test";
+import { jwtEnv, loadStackFile, stackEnv } from "./e2e-live/stack-env.js";
+
 /**
  * Live-stack Playwright project (issue #58, Phase 2 exit criterion).
  *
@@ -5,13 +8,11 @@
  * Neither collides with the default dev ports (5173/8000) nor with
  * another ticket's pair. The API and web servers start only when
  * the ticket's stack env is present (`DATABASE_URL` and `AUTH_URL`, the
- * running auth sidecar, non-empty); otherwise no server starts and the specs skip via the
+ * running auth sidecar, non-empty); otherwise no server starts and the
+ * specs skip via the
  * `skipped` flag from the global setup (a missing stack under `CI` is
  * a hard failure there, never a silent pass).
  */
-import { defineConfig } from "@playwright/test";
-import { jwtEnv, loadStackFile, stackEnv } from "./e2e-live/stack-env.js";
-
 const webPort = Number(process.env.PLAYWRIGHT_PORT ?? "5258");
 const apiPort = Number(process.env.PLAYWRIGHT_API_PORT ?? "8158");
 const baseURL = `http://127.0.0.1:${webPort}`;
@@ -44,7 +45,7 @@ export default defineConfig({
             ...process.env,
             DATABASE_URL: databaseUrl,
             ENGINE_DATABASE_URL: stackEnv("ENGINE_DATABASE_URL"),
-            AUTH_URL: authUrl,
+            AUTH_INTERNAL_URL: stackEnv("AUTH_INTERNAL_URL"),
             AUTH_INTERNAL_SECRET: stackEnv("AUTH_INTERNAL_SECRET"),
             JWT_JWKS_URL: jwt.JWT_JWKS_URL,
             JWT_ISS: jwt.JWT_ISS,

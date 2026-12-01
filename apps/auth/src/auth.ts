@@ -99,12 +99,26 @@ export function authOptions(
     telemetry: { enabled: false },
     advanced: {
       database: { generateId: "uuid" },
-      ipAddress: { ipAddressHeaders: ["x-forwarded-for"] },
+      // The server pins X-Forwarded-For to the socket peer unless that peer
+      // is a trusted proxy (server.ts); BetterAuth walks the chain past the
+      // same trusted hops to the real client.
+      ipAddress: { ipAddressHeaders: ["x-forwarded-for"], trustedProxies: settings.trustedProxies },
     },
     user: {
       fields: userFields,
       additionalFields: userAdditionalFields,
-      changeEmail: { enabled: true },
+      // Two steps, like a secure email change: the current address confirms
+      // first (and so learns about the change), then the new address is
+      // verified, and only then does the email change.
+      changeEmail: {
+        enabled: true,
+        ...(mailer === null
+          ? {}
+          : {
+              sendChangeEmailConfirmation: async ({ user, newEmail, url }) =>
+                deliver(mailer, user.email, templates.changeEmailConfirmation(newEmail, url)),
+            }),
+      },
     },
     session: { fields: sessionFields },
     account: { fields: accountFields },

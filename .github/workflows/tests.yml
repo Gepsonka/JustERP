@@ -444,6 +444,7 @@ jobs:
             echo "AUTH_DATABASE_URL=postgresql://erp_auth:postgres@127.0.0.1:54322/postgres"
             echo "AUTH_PORT=8001"
             echo "AUTH_URL=http://127.0.0.1:8001"
+            echo "AUTH_INTERNAL_URL=http://127.0.0.1:8002"
             echo "VITE_AUTH_URL=http://127.0.0.1:8001"
             echo "AUTH_PUBLIC_URL=http://127.0.0.1:5258"
             echo "AUTH_WEB_URL=http://127.0.0.1:5258"

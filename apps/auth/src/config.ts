@@ -17,8 +17,14 @@ export interface SmtpSettings {
 }
 
 export interface AuthSettings {
-  /** Port the sidecar listens on. */
+  /** Public listener (`/auth`, `/health`): port and bind address. */
   port: number;
+  host: string;
+  /** Internal listener (`/internal/v1`, engine only): port and bind address. */
+  internalPort: number;
+  internalHost: string;
+  /** Proxy addresses (exact or IPv4 CIDR) whose X-Forwarded-For is believed. */
+  trustedProxies: string[];
   /** Postgres URL for the `erp_auth` role (grants on `identity.*` only). */
   databaseUrl: string;
   /** Secret BetterAuth signs cookies and encrypts the JWKS private keys with. */
@@ -47,6 +53,9 @@ export interface AuthSettings {
 }
 
 export const DEFAULT_PORT = 8001;
+export const DEFAULT_INTERNAL_PORT = 8002;
+/** Both listeners bind to loopback unless configured otherwise (containers set 0.0.0.0). */
+export const DEFAULT_HOST = "127.0.0.1";
 export const DEFAULT_BASE_PATH = "/auth";
 export const DEFAULT_SIGN_IN_RATE_LIMIT = 10;
 
@@ -74,6 +83,21 @@ function integer(env: Env, name: string, fallback: number): number {
   return value;
 }
 
+function positiveNumber(env: Env, name: string, fallback: number): number {
+  const raw = env[name]?.trim() ?? "";
+  if (raw === "") return fallback;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value <= 0) throw new Error(`${name} must be a positive number`);
+  return value;
+}
+
+function list(env: Env, name: string): string[] {
+  return (env[name] ?? "")
+    .split(",")
+    .map((item) => item.trim())
+    .filter((item) => item !== "");
+}
+
 /** The trimmed value, or the fallback when unset or blank. */
 function optional(env: Env, name: string, fallback: string): string {
   const value = env[name]?.trim() ?? "";
@@ -90,7 +114,7 @@ function smtpSettings(env: Env): SmtpSettings | null {
     password: env.JUSTERP_SMTP_PASSWORD ?? "",
     useStartTls: flag(env, "JUSTERP_SMTP_USE_STARTTLS", true),
     fromAddress: optional(env, "JUSTERP_SMTP_FROM_ADDRESS", "justerp@localhost"),
-    timeoutSeconds: Number(env.JUSTERP_SMTP_TIMEOUT_SECONDS ?? "15") || 15,
+    timeoutSeconds: positiveNumber(env, "JUSTERP_SMTP_TIMEOUT_SECONDS", 15),
   };
 }
 
@@ -102,12 +126,16 @@ function trimSlash(url: string): string {
 export function loadSettings(env: Env = process.env): AuthSettings {
   const publicUrl = trimSlash(required(env, "AUTH_PUBLIC_URL"));
   const webUrl = trimSlash(optional(env, "AUTH_WEB_URL", publicUrl));
-  const origins = (env.AUTH_TRUSTED_ORIGINS ?? "")
-    .split(",")
-    .map((origin) => trimSlash(origin.trim()))
-    .filter((origin) => origin !== "");
+  const origins = list(env, "AUTH_TRUSTED_ORIGINS").map(trimSlash);
+  const port = integer(env, "AUTH_PORT", DEFAULT_PORT);
+  const internalPort = integer(env, "AUTH_INTERNAL_PORT", DEFAULT_INTERNAL_PORT);
+  if (internalPort === port) throw new Error("AUTH_INTERNAL_PORT must differ from AUTH_PORT");
   return {
-    port: integer(env, "AUTH_PORT", DEFAULT_PORT),
+    port,
+    host: optional(env, "AUTH_HOST", DEFAULT_HOST),
+    internalPort,
+    internalHost: optional(env, "AUTH_INTERNAL_HOST", DEFAULT_HOST),
+    trustedProxies: list(env, "AUTH_TRUSTED_PROXIES"),
     databaseUrl: required(env, "AUTH_DATABASE_URL"),
     secret: required(env, "AUTH_SECRET"),
     publicUrl,

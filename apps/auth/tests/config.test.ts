@@ -62,3 +62,30 @@ describe("loadSettings", () => {
     );
   });
 });
+
+describe("listeners and proxies", () => {
+  it("binds both listeners to loopback on separate ports by default", () => {
+    expect(loadSettings(BASE)).toMatchObject({
+      host: "127.0.0.1",
+      internalHost: "127.0.0.1",
+      port: 8001,
+      internalPort: 8002,
+      trustedProxies: [],
+    });
+  });
+
+  it("parses trusted proxies and refuses one port for both listeners", () => {
+    expect(
+      loadSettings({ ...BASE, AUTH_TRUSTED_PROXIES: "10.0.0.0/8, 192.0.2.10" }).trustedProxies,
+    ).toEqual(["10.0.0.0/8", "192.0.2.10"]);
+    expect(() => loadSettings({ ...BASE, AUTH_PORT: "9000", AUTH_INTERNAL_PORT: "9000" })).toThrow(
+      "AUTH_INTERNAL_PORT must differ from AUTH_PORT",
+    );
+  });
+
+  it("rejects an invalid SMTP timeout", () => {
+    expect(() =>
+      loadSettings({ ...BASE, JUSTERP_SMTP_HOST: "smtp", JUSTERP_SMTP_TIMEOUT_SECONDS: "soon" }),
+    ).toThrow("JUSTERP_SMTP_TIMEOUT_SECONDS must be a positive number");
+  });
+});

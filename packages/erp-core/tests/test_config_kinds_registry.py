@@ -270,7 +270,7 @@ def test_canonical_hash_is_stable() -> None:
     "variable",
     [
         "DATABASE_URL",
-        "SUPABASE_SERVICE_ROLE_KEY",
+        "AUTH_INTERNAL_SECRET",
         "JUSTERP_WEBHOOK_SECRET_KEY",
         "PATH",
         "HOME",

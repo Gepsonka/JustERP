@@ -897,7 +897,7 @@ async def test_platform_token_cannot_read_tenant_data(platform_env: dict[str, An
 async def test_platform_responses_carry_no_secrets(
     platform_env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "sentinel-service-key-104")
+    monkeypatch.setenv("AUTH_INTERNAL_SECRET", "sentinel-service-key-104")
     app = _platform_app()
     slug = f"plt-{uuid.uuid4().hex[:10]}"
     created = await _create_tenant(app, platform_env, slug)

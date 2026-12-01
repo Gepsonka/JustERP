@@ -9,7 +9,7 @@ services:
     environment:
       ENGINE_DATABASE_URL: >-
         ${ENGINE_DATABASE_URL:-postgresql://erp_engine:postgres@db:5432/postgres}
-      AUTH_URL: ${AUTH_URL:-http://auth:8001}
+      AUTH_INTERNAL_URL: ${AUTH_INTERNAL_URL:-http://auth:8002}
       JWT_JWKS_URL: ${JWT_JWKS_URL:-http://auth:8001/auth/jwks}
       JWT_AUD: ${JWT_AUD:-authenticated}
       JWT_ISS: ${JWT_ISS:-http://127.0.0.1:5173/auth}
@@ -50,11 +50,17 @@ services:
     build:
       context: .
       dockerfile: apps/auth/Dockerfile
-    ports:
-      - "${AUTH_PORT:-8001}:8001"
+    # No published ports: the web container reaches the public listener and
+    # the api the internal one on the compose network only.
     env_file: .env
     environment:
       AUTH_PORT: "8001"
+      AUTH_HOST: 0.0.0.0
+      AUTH_INTERNAL_PORT: "8002"
+      AUTH_INTERNAL_HOST: 0.0.0.0
+      # The web container's dev proxy forwards the browser address; compose
+      # networks are private ranges no browser can reach directly.
+      AUTH_TRUSTED_PROXIES: ${AUTH_TRUSTED_PROXIES:-172.16.0.0/12}
       AUTH_DATABASE_URL: >-
         ${AUTH_DATABASE_URL:-postgresql://erp_auth:postgres@db:5432/postgres}
       AUTH_PUBLIC_URL: ${AUTH_PUBLIC_URL:-http://127.0.0.1:5173}

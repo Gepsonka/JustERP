@@ -48,7 +48,7 @@ S3_BUCKET_NAME="justerp"
 # The dev credentials of docker-compose.yml (not secrets; the container listens on 127.0.0.1 only).
 S3_KEY="justerp"; S3_SECRET="justerp-local-dev-only"
 # The auth sidecar and the web dev server the agent runs (the Playwright port of the brief).
-AUTH_PORT=$((7200 + ISSUE % 700)); WEB_PORT=$((5200 + ISSUE % 700))
+AUTH_PORT=$((7200 + ISSUE % 700)); AUTH_INTERNAL_PORT=$((6200 + ISSUE % 700)); WEB_PORT=$((5200 + ISSUE % 700))
 AUTH_PID="$STATE/auth.pid"
 has_sidecar() { [[ -f "$SRC/apps/auth/src/main.ts" ]]; }
 sidecar_installed() { [[ -d "$SRC/apps/auth/node_modules/better-auth" ]]; }
@@ -115,6 +115,10 @@ write_env() {
     if has_sidecar; then
       echo "AUTH_PORT=$AUTH_PORT"
       echo "AUTH_URL=http://127.0.0.1:$AUTH_PORT"
+      echo "AUTH_HOST=127.0.0.1"
+      echo "AUTH_INTERNAL_PORT=$AUTH_INTERNAL_PORT"
+      echo "AUTH_INTERNAL_HOST=127.0.0.1"
+      echo "AUTH_INTERNAL_URL=http://127.0.0.1:$AUTH_INTERNAL_PORT"
       echo "AUTH_DATABASE_URL=postgresql://erp_auth:postgres@127.0.0.1:$DB_PORT/postgres"
       echo "AUTH_PUBLIC_URL=http://127.0.0.1:$WEB_PORT"
       echo "AUTH_WEB_URL=http://127.0.0.1:$WEB_PORT"
@@ -167,20 +171,42 @@ start_sidecar() {
     return 0
   fi
   sidecar_running && return 0
-  lsof -nP -iTCP:"$AUTH_PORT" -sTCP:LISTEN > /dev/null 2>&1 && { echo "port $AUTH_PORT is in use" >&2; return 1; }
-  ( set -a; source "$ENV_FILE"; set +a; cd "$SRC/apps/auth" \
-      && nohup node --disable-warning=ExperimentalWarning src/main.ts > "$STATE/auth.log" 2>&1 & echo $! > "$AUTH_PID" )
-  local i
+  local port pid i
+  for port in "$AUTH_PORT" "$AUTH_INTERNAL_PORT"; do
+    lsof -nP -iTCP:"$port" -sTCP:LISTEN > /dev/null 2>&1 && { echo "port $port is in use" >&2; return 1; }
+  done
+  # The subshell keeps the stack env out of this script and `exec`s into node, so $! is node's own pid
+  # (not a wrapper's) and `down` can stop it.
+  (
+    set -a; source "$ENV_FILE"; set +a
+    cd "$SRC/apps/auth" || exit 1
+    exec nohup node --disable-warning=ExperimentalWarning src/main.ts > "$STATE/auth.log" 2>&1
+  ) &
+  pid=$!
+  echo "$pid" > "$AUTH_PID"
   for i in $(seq 1 30); do
     curl -sf -o /dev/null "http://127.0.0.1:$AUTH_PORT/health" && return 0
+    kill -0 "$pid" 2>/dev/null || break
     sleep 1
   done
   tail -n 10 "$STATE/auth.log" >&2
   return 1
 }
 stop_sidecar() {
-  if sidecar_running; then kill "$(cat "$AUTH_PID")" 2>/dev/null || true; fi
+  # Kill by the recorded pid only (never by name: other stacks run the same command).
+  if sidecar_running; then
+    local pid i
+    pid="$(cat "$AUTH_PID")"
+    kill "$pid" 2>/dev/null || true
+    for i in $(seq 1 10); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+  fi
   rm -f "$AUTH_PID"
+  local port
+  for port in "$AUTH_PORT" "$AUTH_INTERNAL_PORT"; do
+    if lsof -nP -iTCP:"$port" -sTCP:LISTEN > /dev/null 2>&1; then
+      echo "warning: port $port is still in use after stopping the sidecar (not ours? left alone)" >&2
+    fi
+  done
 }
 
 s3_running() { docker ps --format '{{.Names}}' | grep -qx "$S3_CONTAINER"; }

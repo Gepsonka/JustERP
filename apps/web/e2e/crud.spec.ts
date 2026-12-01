@@ -31,7 +31,7 @@ function json(
   });
 }
 
-/** Fully mocked backend: Supabase Auth + compiled metadata + resource API. */
+/** Fully mocked backend: auth sidecar + compiled metadata + resource API. */
 async function installBackend(page: Page, state: FakeState): Promise<void> {
   await stubAuth(page, { password: "secret" });
 

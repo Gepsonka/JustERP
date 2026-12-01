@@ -134,7 +134,9 @@ describe("ProfilePage", () => {
     const emailForm = screen.getByLabelText("New email").closest("form");
     await user.click(within(emailForm as HTMLFormElement).getByRole("button", { name: "Change" }));
 
-    expect(await screen.findByText(/Confirmation sent to the new address/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Confirmation sent to your current address/),
+    ).toBeInTheDocument();
     expect(sidecar.callsTo("change-email")[0]?.body).toMatchObject({
       newEmail: "renamed@test.example",
     });

@@ -135,7 +135,7 @@ def _delete_auth_user(base_url: str, key: str, user_id: str) -> None:
 async def _seed(slug: str, password: str, out: Path | None) -> PilotSummary:
     database_url = _env("DATABASE_URL")
     _check_database_url(database_url)
-    auth_url = _env("AUTH_URL").rstrip("/")
+    auth_url = _env("AUTH_INTERNAL_URL").rstrip("/")
     internal_secret = _env("AUTH_INTERNAL_SECRET")
     host = (urllib.parse.urlparse(auth_url).hostname or "").lower()
     if host not in ("localhost", "127.0.0.1", "::1"):

@@ -65,6 +65,12 @@ export const templates = {
       text: `A password reset was requested for your JustERP account.\n\nChoose a new password here:\n${url}\n\nThe link expires in 1 hour. If you did not ask for this, ignore this email.\n`,
     };
   },
+  changeEmailConfirmation(newEmail: string, url: string): Omit<MailMessage, "to"> {
+    return {
+      subject: "Confirm the change of your JustERP email address",
+      text: `A change of your JustERP sign-in address to ${newEmail} was requested.\n\nIf this was you, confirm here; we then send a link to the new address:\n${url}\n\nIf it was not you, do not follow the link, change your password and sign out everywhere.\n`,
+    };
+  },
   verification(url: string): Omit<MailMessage, "to"> {
     return {
       subject: "Confirm your JustERP email address",

@@ -80,7 +80,7 @@ function json(route: Route, status: number, body: unknown): Promise<void> {
   });
 }
 
-/** Hermetic backend: Supabase Auth + compiled metadata + list + transfer. */
+/** Hermetic backend: auth sidecar + compiled metadata + list + transfer. */
 async function installBackend(page: Page): Promise<void> {
   await stubAuth(page);
   await page.route("**/api/v1/me", async (route) =>

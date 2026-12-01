@@ -1067,7 +1067,7 @@ async def list_sessions(user_id: UUID, ctx: CurrentContext, tx: TransactionConte
         "access tokens are rejected by the per-request membership check."
     ),
     responses={
-        200: {"description": "Count of revoked sessions/tokens."},
+        200: {"description": "Count of revoked sessions."},
         403: {"description": "Caller is not a tenant admin."},
         404: {"description": "Unknown user in this tenant."},
     },

@@ -109,7 +109,7 @@ function matches(record: Record<string, unknown>, condition: Leaf): boolean {
   return true;
 }
 
-/** Fully mocked backend: Supabase Auth plus a tree entity's metadata and rows. */
+/** Fully mocked backend: auth sidecar plus a tree entity's metadata and rows. */
 async function installBackend(page: Page): Promise<void> {
   await stubAuth(page, { password: "secret" });
   await page.route("**/api/v1/me", async (route) =>

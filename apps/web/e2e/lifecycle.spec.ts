@@ -113,7 +113,7 @@ function json(route: Route, status: number, body: unknown): Promise<void> {
   });
 }
 
-/** Fully mocked backend: Supabase Auth + metadata + resource API. */
+/** Fully mocked backend: auth sidecar + metadata + resource API. */
 async function installBackend(page: Page, state: FakeState): Promise<void> {
   await stubAuth(page, { password: "secret" });
 

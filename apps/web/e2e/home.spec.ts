@@ -28,7 +28,7 @@ interface HomeGroups {
 /**
  * Hermetic backend for `/`: auth, navigation with two apps, metadata, and
  * the aggregate endpoint. Every route the page requests is mocked — CI has
- * no Supabase stack.
+ * no live stack.
  */
 async function installHomeBackend(page: Page, groups: HomeGroups[]): Promise<void> {
   await stubAuth(page);

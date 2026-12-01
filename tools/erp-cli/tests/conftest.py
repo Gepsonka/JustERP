@@ -25,7 +25,7 @@ ENGINE_DSN = os.environ.get(
     "ENGINE_DATABASE_URL",
     "postgresql://erp_engine:postgres@127.0.0.1:54322/postgres",
 )
-AUTH_URL = os.environ.get("AUTH_URL", "http://127.0.0.1:8001").rstrip("/")
+AUTH_URL = os.environ.get("AUTH_INTERNAL_URL", "http://127.0.0.1:8002").rstrip("/")
 INTERNAL_SECRET = os.environ.get("AUTH_INTERNAL_SECRET", "")
 
 
@@ -50,7 +50,7 @@ def needs_auth() -> None:
     """Skip tenant-login tests when the local auth sidecar is not running."""
     if not _auth_reachable():
         pytest.skip(
-            "auth sidecar unreachable; start apps/auth (AUTH_URL, AUTH_INTERNAL_SECRET)"
+            "auth sidecar unreachable; start apps/auth (AUTH_INTERNAL_URL, AUTH_INTERNAL_SECRET)"
             " for tenant login tests"
         )
 
@@ -100,7 +100,7 @@ def cli_env() -> dict[str, str]:
     return {
         "DATABASE_URL": ADMIN_DSN,
         "ENGINE_DATABASE_URL": ENGINE_DSN,
-        "AUTH_URL": AUTH_URL,
+        "AUTH_INTERNAL_URL": AUTH_URL,
         "AUTH_INTERNAL_SECRET": INTERNAL_SECRET,
         "NO_COLOR": "1",
         "FORCE_COLOR": "0",

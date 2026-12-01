@@ -94,12 +94,59 @@ __all__ = [
 SCRATCH_DB_PREFIX = "uprel_"
 
 #: Scratch-only shim: schemas that ``supabase/migrations`` does not create,
-#: applied before the old ref's platform files. No release predates the
-#: identity schema (issue #327), so every old ref creates the FK target of
-#: ``core."user"`` itself; nothing here alters platforms.
+#: applied before the old ref's platform files; nothing here alters platforms.
 _SHIM_SQL = """\
 create schema if not exists extensions;
 """
+
+#: Extra scratch-only shim for refs older than the auth sidecar (issue #327),
+#: whose migrations reference the Supabase Auth tables and role. Only the
+#: columns and objects those old migrations touch; applied only when the old
+#: ref's platform files mention them (:func:`shim_sql_for`).
+_LEGACY_AUTH_SHIM_SQL = """\
+do $$
+begin
+  if not exists (select 1 from pg_roles where rolname = 'supabase_auth_admin') then
+    create role supabase_auth_admin nologin;
+  end if;
+end $$;
+create schema if not exists auth;
+create table if not exists auth.users (
+  id uuid primary key,
+  email text,
+  encrypted_password text,
+  email_confirmed_at timestamptz,
+  last_sign_in_at timestamptz
+);
+create table if not exists auth.sessions (
+  id uuid primary key,
+  user_id uuid not null references auth.users (id) on delete cascade,
+  created_at timestamptz default now(),
+  refreshed_at timestamp,
+  not_after timestamptz,
+  ip inet,
+  user_agent text
+);
+create table if not exists auth.refresh_tokens (
+  id bigserial primary key,
+  user_id varchar(255),
+  token varchar(255)
+);
+"""
+
+#: Marker of a pre-sidecar ref: its platform files reference this table.
+_LEGACY_AUTH_MARKER = "auth.users"
+
+
+def shim_sql_for(old_files: Sequence[Path]) -> str:
+    """Scratch shim for an old ref: the legacy auth objects only if it needs them.
+
+    Refs from before the auth sidecar (#327) reference the Supabase Auth
+    tables in their platform migrations; newer refs create ``identity`` and
+    need nothing but the ``extensions`` schema.
+    """
+    legacy = any(_LEGACY_AUTH_MARKER in path.read_text() for path in old_files)
+    return _SHIM_SQL + (_LEGACY_AUTH_SHIM_SQL if legacy else "")
 
 
 def _git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -653,12 +700,16 @@ async def _make_flow_member(conn: Any, tag: str) -> tuple[Any, Any]:
     user_id = uuid.uuid4()
     role_id = uuid.uuid4()
     email = f"uprel-{tag}-{user_id.hex[:8]}@test.example"
-    await _insert_filtered(
-        conn,
-        "identity",
-        "user",
-        {"id": user_id, "name": email, "email": email, "email_verified": True},
-    )
+    if await _table_columns(conn, "identity", "user"):
+        await _insert_filtered(
+            conn,
+            "identity",
+            "user",
+            {"id": user_id, "name": email, "email": email, "email_verified": True},
+        )
+    else:
+        # A pre-sidecar ref (#327): its core."user" references the legacy table.
+        await _insert_filtered(conn, "auth", "users", {"id": user_id, "email": email})
     await _insert_filtered(
         conn,
         "core",
@@ -757,7 +808,7 @@ async def run_previous_release_upgrade(
             conn = await asyncpg.connect(scratch_url)
             pool = await asyncpg.create_pool(engine_url)
             try:
-                await conn.execute(_SHIM_SQL)
+                await conn.execute(shim_sql_for(old_files))
                 for path in old_files:
                     await conn.execute(path.read_text())
                 result["platform_old"] = [path.name for path in old_files]

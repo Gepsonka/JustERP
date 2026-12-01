@@ -25,7 +25,7 @@ interface SettingsState {
   record: Record<string, unknown>;
 }
 
-/** Hermetic backend: Supabase Auth + settings document API + metadata. */
+/** Hermetic backend: auth sidecar + settings document API + metadata. */
 async function installBackend(page: Page, state: SettingsState): Promise<void> {
   await stubAuth(page);
   await page.route("**/api/v1/me", async (route) =>

@@ -175,7 +175,7 @@ def test_tenant_create_refuses_remote(
     runner: CliRunner, monkeypatch: pytest.MonkeyPatch, clean: Callable[[str | None], str]
 ) -> None:
     monkeypatch.setenv("DATABASE_URL", "postgresql://dummy/dummy")
-    monkeypatch.setenv("AUTH_URL", "https://example.invalid")
+    monkeypatch.setenv("AUTH_INTERNAL_URL", "https://example.invalid")
     monkeypatch.setenv("AUTH_INTERNAL_SECRET", "dummy")
     result = runner.invoke(app, ["tenant", "create", "demo", "--admin-email", "a@example.com"])
     assert result.exit_code != 0

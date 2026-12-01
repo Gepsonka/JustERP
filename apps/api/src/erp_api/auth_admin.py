@@ -10,7 +10,8 @@ never routed to browsers and authenticate with the shared
 Every method has an in-memory fake behind :func:`set_admin_client`, so
 tests never touch the network or need real credentials;
 :func:`get_admin_client` builds the httpx implementation from the process
-environment (``AUTH_URL`` / ``AUTH_INTERNAL_SECRET``).
+environment (``AUTH_INTERNAL_URL`` / ``AUTH_INTERNAL_SECRET``). The internal
+URL is the sidecar's separate internal listener, never the public one.
 
 Delivery semantics: ``POST /internal/v1/invitations`` both provisions the
 user and mails the set-password link, but answers 503 and creates nothing
@@ -313,9 +314,11 @@ def set_admin_client(client: AuthAdminClient | None) -> None:
 def get_admin_client() -> AuthAdminClient:
     """Return the process-wide client, building it from the environment once."""
     if _slot.client is None:
-        url = os.environ.get("AUTH_URL", "").rstrip("/")
+        url = os.environ.get("AUTH_INTERNAL_URL", "").rstrip("/")
         secret = os.environ.get("AUTH_INTERNAL_SECRET", "")
         if not url or not secret:
-            raise errors.IntegrationError("AUTH_URL / AUTH_INTERNAL_SECRET are not configured")
+            raise errors.IntegrationError(
+                "AUTH_INTERNAL_URL / AUTH_INTERNAL_SECRET are not configured"
+            )
         _slot.client = HttpxAuthAdminClient(url, secret)
     return _slot.client

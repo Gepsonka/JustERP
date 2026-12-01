@@ -1,4 +1,3 @@
-/** Minimal live-hint channel surface used by the invalidation hook. */
 import {
   parseRealtimeHint,
   resourceKeys,
@@ -10,6 +9,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo } from "react";
 import { getAuthClient } from "../app/authClient.js";
 
+/** Minimal live-hint channel surface used by the invalidation hook. */
 export interface RealtimeChannel {
   /** Registers the callback invoked with each validated hint. */
   onHint: (callback: (hint: RealtimeHint) => void) => RealtimeChannel;

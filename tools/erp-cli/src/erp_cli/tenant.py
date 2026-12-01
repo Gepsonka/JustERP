@@ -64,10 +64,10 @@ def _validate_slug(slug: str) -> str:
 
 def _auth_settings(auth_url: str, allow_remote: bool) -> tuple[str, str]:
     """Auth sidecar URL and internal secret (environment only); local unless allowed."""
-    url = auth_url or os.environ.get("AUTH_URL", "")
+    url = auth_url or os.environ.get("AUTH_INTERNAL_URL", "")
     key = os.environ.get("AUTH_INTERNAL_SECRET", "")
     if not url:
-        raise typer.BadParameter("set AUTH_URL or pass --auth-url")
+        raise typer.BadParameter("set AUTH_INTERNAL_URL or pass --auth-internal-url")
     if not key:
         raise typer.BadParameter("set AUTH_INTERNAL_SECRET")
     host = (urllib.parse.urlparse(url).hostname or "").lower()
@@ -402,7 +402,10 @@ def create(
         help="Engine-role URL for sample data (defaults to $ENGINE_DATABASE_URL)",
     ),
     auth_url: str = typer.Option(
-        "", "--auth-url", envvar="AUTH_URL", help="Auth sidecar URL (internal admin API)"
+        "",
+        "--auth-internal-url",
+        envvar="AUTH_INTERNAL_URL",
+        help="Auth sidecar internal listener URL (engine-only admin API)",
     ),
 ) -> None:
     """Create a tenant with a Tenant Admin login (idempotent per slug)."""

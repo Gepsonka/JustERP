@@ -114,7 +114,7 @@ function matchesCondition(
   }
 }
 
-/** Hermetic backend for both entities: Supabase Auth + metadata + resource API. */
+/** Hermetic backend for both entities: auth sidecar + metadata + resource API. */
 export async function installBackend(
   page: Page,
   state: { customer: FakeState; task: FakeState },

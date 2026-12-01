@@ -34,17 +34,18 @@ export const frontendModules: FrontendModule[] = [
 
 /** Build-time module versions by name (the runtime loader's baseline). */
 export const frontendModuleVersions: Record<string, string> = {
-  accounting: "0.1.0",
-  compliance: "0.1.0",
-  crm: "0.3.0",
-  import_export: "0.1.0",
-  invoicing: "0.1.0",
-  notifications: "0.1.0",
-  payments: "0.1.0",
-  printing: "0.1.0",
-  purchasing: "0.2.0",
-  reporting: "0.1.0",
-  sales: "0.1.0",
-  tax_hu: "0.1.0",
-  webhooks: "0.1.0",
+  "accounting": "0.1.0",
+  "compliance": "0.1.0",
+  "crm": "0.3.0",
+  "import_export": "0.1.0",
+  "invoicing": "0.1.0",
+  "notifications": "0.1.0",
+  "payments": "0.1.0",
+  "printing": "0.1.0",
+  "purchasing": "0.2.0",
+  "reporting": "0.1.0",
+  "sales": "0.1.0",
+  "tax_hu": "0.1.0",
+  "webhooks": "0.1.0",
 };
+

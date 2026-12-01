@@ -1,3 +1,7 @@
+import react from "@vitejs/plugin-react";
+import { defineConfig, loadEnv } from "vite";
+import { sharedEntries, sharedPaths } from "./scripts/shared-map.js";
+
 // Runtime frontend modules (ARCHITECTURE.md §17.5, Phase 2) import the
 // shared dependencies bare; production serves them from `/shared/`
 // behind the import map, so the app build externalizes the same
@@ -6,10 +10,6 @@
 // normal pre-bundling: runtime modules there run against a second copy
 // of the shared dependencies, so hook-using modules must be verified in
 // a production build (`vite build && vite preview`).
-import react from "@vitejs/plugin-react";
-import { defineConfig, loadEnv } from "vite";
-import { sharedEntries, sharedPaths } from "./scripts/shared-map.js";
-
 const shared = sharedEntries();
 const sharedUrls = sharedPaths(shared);
 

@@ -286,3 +286,63 @@ describe("access tokens", () => {
     expect(statuses).toContain(429);
   });
 });
+
+describe("email change", () => {
+  function linkIn(text: string | undefined): string {
+    const url = /https?:\/\/\S+/.exec(text ?? "")?.[0];
+    if (url === undefined) throw new Error("no link in the mail");
+    return url;
+  }
+
+  it("confirms at the current address first, then verifies the new one", async () => {
+    const target = memoryAuth();
+    const id = await provision(target, "before@example.com");
+    const cookie = cookieFrom(await signIn(target, "before@example.com"));
+    const requested = await publicCall(target.auth, "/change-email", {
+      body: { newEmail: "after@example.com", callbackURL: WEB_URL },
+      cookie,
+    });
+    expect(requested.status).toBe(200);
+
+    // Step 1: the CURRENT address is told and must confirm.
+    const confirmation = target.mailer?.sent.at(-1);
+    expect(confirmation?.to).toBe("before@example.com");
+    expect(confirmation?.text).toContain("after@example.com");
+    expect(bodyOf(await internal(target)("GET", `/users/${id}`)).email).toBe("before@example.com");
+    const step1 = new URL(linkIn(confirmation?.text));
+    await publicCall(target.auth, `${step1.pathname.replace(/^\/auth/, "")}${step1.search}`, {
+      cookie,
+    });
+
+    // Step 2: the NEW address gets the verification link; following it changes the email.
+    const verification = target.mailer?.sent.at(-1);
+    expect(verification?.to).toBe("after@example.com");
+    expect(bodyOf(await internal(target)("GET", `/users/${id}`)).email).toBe("before@example.com");
+    const step2 = new URL(linkIn(verification?.text));
+    await publicCall(target.auth, `${step2.pathname.replace(/^\/auth/, "")}${step2.search}`, {
+      cookie,
+    });
+    expect(bodyOf(await internal(target)("GET", `/users/${id}`)).email).toBe("after@example.com");
+  });
+});
+
+describe("invitation clean-up", () => {
+  it("removes the new user when the invitation email fails", async () => {
+    const target = memoryAuth();
+    const failing = {
+      send: () => Promise.reject(new Error("relay down")),
+    };
+    const call = internalHandler({ ...target, mailer: failing });
+    const response = await call({
+      method: "POST",
+      path: "/internal/v1/invitations",
+      authorization: `Bearer ${INTERNAL_SECRET}`,
+      body: { email: "retry@example.com" },
+    });
+    expect(response.status).toBe(503);
+    // Nothing is left behind: a later invitation or provisioning starts clean.
+    expect((await internal(target)("POST", "/users", { email: "retry@example.com" })).status).toBe(
+      201,
+    );
+  });
+});

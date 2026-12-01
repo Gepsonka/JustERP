@@ -1784,7 +1784,7 @@ services:
 {api_build}    environment:
       ERP_ROLE: api
       ENGINE_DATABASE_URL: ${{ENGINE_DATABASE_URL:-{engine_default}}}
-      AUTH_URL: ${{AUTH_URL:-http://auth:8001}}
+      AUTH_INTERNAL_URL: ${{AUTH_INTERNAL_URL:-http://auth:8002}}
       AUTH_INTERNAL_SECRET: ${{AUTH_INTERNAL_SECRET:?set AUTH_INTERNAL_SECRET}}
       JWT_JWKS_URL: ${{JWT_JWKS_URL:-http://auth:8001/auth/jwks}}
       JWT_AUD: ${{JWT_AUD:-authenticated}}
@@ -1811,6 +1811,9 @@ services:
   auth:
     image: {auth_tag(dist)}
 {auth_build}    environment:
+      AUTH_HOST: 0.0.0.0
+      AUTH_INTERNAL_HOST: 0.0.0.0
+      AUTH_TRUSTED_PROXIES: ${{AUTH_TRUSTED_PROXIES:-172.16.0.0/12}}
       AUTH_DATABASE_URL: ${{AUTH_DATABASE_URL:-{auth_db_default}}}
       AUTH_PUBLIC_URL: ${{AUTH_PUBLIC_URL:-{public_default}}}
       AUTH_WEB_URL: ${{AUTH_WEB_URL:-{public_default}}}

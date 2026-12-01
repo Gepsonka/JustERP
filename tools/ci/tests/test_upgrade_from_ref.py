@@ -294,3 +294,17 @@ def test_insert_filtered_rejects_unsafe_identifiers() -> None:
 
     with pytest.raises(SystemExit, match="unsafe SQL identifier"):
         asyncio.run(go())
+
+
+def test_legacy_auth_shim_only_for_pre_sidecar_refs(tmp_path: Path) -> None:
+    """Refs older than the auth sidecar get the legacy auth objects; newer ones do not."""
+    old = tmp_path / "0004_tenancy.sql"
+    old.write_text("create table core.u (id uuid references auth.users (id));\n")
+    new = tmp_path / "0004_new.sql"
+    new.write_text("create table core.u (id uuid);\n")
+    legacy = ufr.shim_sql_for([old])
+    assert "create schema if not exists extensions;" in legacy
+    assert "create table if not exists auth.users" in legacy
+    assert "supabase_auth_admin" in legacy
+    current = ufr.shim_sql_for([new])
+    assert current == "create schema if not exists extensions;\n"

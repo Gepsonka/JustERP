@@ -172,12 +172,15 @@ test.describe("identity through the auth sidecar", () => {
     await expect(activeTenant).toHaveAttribute("title", claims.tenant_id ?? "missing");
   });
 
-  test("changes the email after confirming the new address", async ({ page }) => {
+  test("changes the email after both addresses confirm", async ({ page }) => {
     await signIn(page, invitee.email, newPassword);
     await page.goto("/app/profile");
     await page.getByLabel("New email").fill(renamedEmail);
     await page.getByRole("button", { name: "Change" }).last().click();
-    await expect(page.getByText(/Confirmation sent to the new address/)).toBeVisible();
+    await expect(page.getByText(/Confirmation sent to your current address/)).toBeVisible();
+    // Step 1: the current address confirms (and so learns about the change).
+    await page.goto(await sink.linkFor(invitee.email));
+    // Step 2: the new address verifies; only then does the email change.
     await page.goto(await sink.linkFor(renamedEmail));
     await page.goto("/app/profile");
     await signOut(page);

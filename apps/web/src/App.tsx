@@ -1,14 +1,3 @@
-/**
- * Module-contributed pages (`ARCHITECTURE.md` §17.4, issue #51).
- *
- * Every enabled module's routes, filtered by tenant enablement and
- * feature verdicts through the registry. Re-renders when navigation or
- * features land: before they do, every registered module reads as
- * enabled, and a module the tenant disabled unmounts its pages (the
- * `*` route takes over) — hidden, not broken (§9.12). Must be spread
- * as direct `<Route>` children of `<Routes>` (React Router rejects
- * wrapper components there), so callers map the result inline.
- */
 import { frontendRegistry, useI18n, type FrontendRoute } from "@justerp/engine";
 import { ErrorBoundary } from "@justerp/ui";
 import { type JSX, useMemo, useSyncExternalStore } from "react";
@@ -39,6 +28,17 @@ import { UsersPage } from "./users/UsersPage.js";
 import { FormPage, ListPage, SettingsPage } from "./views/pages.js";
 import { WorkflowDesignerPage } from "./workflow/WorkflowDesignerPage.js";
 
+/**
+ * Module-contributed pages (`ARCHITECTURE.md` §17.4, issue #51).
+ *
+ * Every enabled module's routes, filtered by tenant enablement and
+ * feature verdicts through the registry. Re-renders when navigation or
+ * features land: before they do, every registered module reads as
+ * enabled, and a module the tenant disabled unmounts its pages (the
+ * `*` route takes over) — hidden, not broken (§9.12). Must be spread
+ * as direct `<Route>` children of `<Routes>` (React Router rejects
+ * wrapper components there), so callers map the result inline.
+ */
 export function useModuleRoutes(): FrontendRoute[] {
   // The registry version is the subscription signal; the route list derives.
   const version = useSyncExternalStore(frontendRegistry.subscribe, frontendRegistry.getVersion);

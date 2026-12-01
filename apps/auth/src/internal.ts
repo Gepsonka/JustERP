@@ -85,6 +85,16 @@ function passwordField(body: unknown): string | null | undefined {
   return typeof raw === "string" && raw.length >= MIN_PASSWORD_LENGTH ? raw : null;
 }
 
+const PASSWORD_PROBLEM_DETAIL = `password needs at least ${MIN_PASSWORD_LENGTH} characters`;
+
+function passwordProblem(): InternalResponse {
+  return problem(422, "invalid_password", PASSWORD_PROBLEM_DETAIL);
+}
+
+function userExists(): InternalResponse {
+  return problem(409, "user_exists", "this address is already registered");
+}
+
 function userOut(user: IdentityUser): Record<string, unknown> {
   return {
     id: user.id,
@@ -105,27 +115,41 @@ export function internalHandler(deps: InternalDependencies) {
     return await ctx.internalAdapter.findUserById(id);
   }
 
+  /**
+   * Create an identity user (and its password credential); null when the
+   * address is taken, including when a concurrent request won the race.
+   */
   async function createUser(
     email: string,
     password: string | undefined,
     emailVerified: boolean,
-  ): Promise<IdentityUser> {
+  ): Promise<IdentityUser | null> {
     const ctx = await auth.$context;
-    const user = (await ctx.internalAdapter.createUser(
-      {
-        email,
-        name: email.split("@")[0] ?? email,
-        emailVerified,
-      },
-      { method: "admin" },
-    )) as IdentityUser;
-    if (password !== undefined) {
-      await ctx.internalAdapter.createAccount({
-        userId: user.id,
-        providerId: "credential",
-        accountId: user.id,
-        password: await ctx.password.hash(password),
-      });
+    if (await ctx.internalAdapter.findUserByEmail(email)) return null;
+    const hash = password === undefined ? undefined : await ctx.password.hash(password);
+    let user: IdentityUser;
+    try {
+      user = await ctx.internalAdapter.createUser(
+        { email, name: email.split("@")[0] ?? email, emailVerified },
+        { method: "admin" },
+      );
+    } catch (error) {
+      // The unique email constraint lost a race: report it as taken.
+      if (await ctx.internalAdapter.findUserByEmail(email)) return null;
+      throw error;
+    }
+    if (hash !== undefined) {
+      try {
+        await ctx.internalAdapter.createAccount({
+          userId: user.id,
+          providerId: "credential",
+          accountId: user.id,
+          password: hash,
+        });
+      } catch (error) {
+        await ctx.internalAdapter.deleteUser(user.id);
+        throw error;
+      }
     }
     return user;
   }
@@ -154,19 +178,9 @@ export function internalHandler(deps: InternalDependencies) {
     const email = emailField(body);
     const password = passwordField(body);
     if (email === null) return problem(422, "invalid_email", "email is missing or malformed");
-    if (password === null) {
-      return problem(
-        422,
-        "invalid_password",
-        `password needs at least ${MIN_PASSWORD_LENGTH} characters`,
-      );
-    }
-    const ctx = await auth.$context;
-    if (await ctx.internalAdapter.findUserByEmail(email)) {
-      return problem(409, "user_exists", "this address is already registered");
-    }
+    if (password === null) return passwordProblem();
     const user = await createUser(email, password, field(body, "email_verified") === true);
-    return json(201, userOut(user));
+    return user === null ? userExists() : json(201, userOut(user));
   }
 
   async function invite(body: unknown): Promise<InternalResponse> {
@@ -175,20 +189,19 @@ export function internalHandler(deps: InternalDependencies) {
     // Nothing is created without a mailer: the caller provisions instead.
     if (mailer === null)
       return problem(503, "mail_unavailable", new MailUnavailableError().message);
-    const ctx = await auth.$context;
-    if (await ctx.internalAdapter.findUserByEmail(email)) {
-      return problem(409, "user_exists", "this address is already registered");
-    }
     const user = await createUser(email, undefined, false);
-    const token = await setPasswordToken(user.id, INVITATION_LINK_SECONDS);
+    if (user === null) return userExists();
+    // Anything failing after creation removes the user again, so a retry
+    // starts clean instead of hitting "already registered".
     try {
+      const token = await setPasswordToken(user.id, INVITATION_LINK_SECONDS);
       await mailer.send({
         to: email,
         ...templates.invitation(passwordLink(settings, "accept-invitation", token)),
       });
     } catch (error) {
-      await ctx.internalAdapter.deleteUser(user.id);
-      console.warn("invitation email failed", error instanceof Error ? error.message : error);
+      await (await auth.$context).internalAdapter.deleteUser(user.id);
+      console.warn("invitation failed", error instanceof Error ? error.message : error);
       return problem(503, "mail_failed", "the invitation email could not be sent");
     }
     return json(201, userOut(user));
@@ -207,27 +220,21 @@ export function internalHandler(deps: InternalDependencies) {
     const user = await findUser(id);
     if (user === null) return problem(404, "unknown_user", "unknown user");
     const ctx = await auth.$context;
+    // Validate everything before the first write.
     const password = passwordField(body);
-    if (password === null) {
-      return problem(
-        422,
-        "invalid_password",
-        `password needs at least ${MIN_PASSWORD_LENGTH} characters`,
-      );
-    }
-    if (field(body, "email") !== undefined) {
-      const email = emailField(body);
-      if (email === null) return problem(422, "invalid_email", "email is malformed");
+    if (password === null) return passwordProblem();
+    const wantsEmail = field(body, "email") !== undefined;
+    const email = wantsEmail ? emailField(body) : null;
+    if (wantsEmail && email === null) return problem(422, "invalid_email", "email is malformed");
+    if (email !== null) {
       const owner = (await ctx.internalAdapter.findUserByEmail(email)) as {
         user: IdentityUser;
       } | null;
-      if (owner !== null && owner.user.id !== id) {
-        return problem(409, "user_exists", "this address is already registered");
-      }
-      await ctx.internalAdapter.updateUser(id, { email, emailVerified: true });
+      if (owner !== null && owner.user.id !== id) return userExists();
     }
-    if (password !== undefined) {
-      const hash = await ctx.password.hash(password);
+    const hash = password === undefined ? undefined : await ctx.password.hash(password);
+    if (email !== null) await ctx.internalAdapter.updateUser(id, { email, emailVerified: true });
+    if (hash !== undefined) {
       if (await ctx.internalAdapter.findCredentialAccount(id)) {
         await ctx.internalAdapter.updatePassword(id, hash);
       } else {

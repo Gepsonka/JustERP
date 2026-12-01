@@ -53,7 +53,7 @@ async function globalSetup(): Promise<void> {
     ...process.env,
     DATABASE_URL: databaseUrl,
     ENGINE_DATABASE_URL: stackEnv("ENGINE_DATABASE_URL"),
-    AUTH_URL: authUrl,
+    AUTH_INTERNAL_URL: stackEnv("AUTH_INTERNAL_URL"),
     AUTH_INTERNAL_SECRET: stackEnv("AUTH_INTERNAL_SECRET"),
     PILOT_PASSWORD: password,
   };
