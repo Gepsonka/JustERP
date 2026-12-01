@@ -33,14 +33,14 @@ async function globalTeardown(): Promise<void> {
     return;
   }
   const databaseUrl = stackEnv("DATABASE_URL");
-  const supabaseUrl = stackEnv("SUPABASE_URL");
-  if (databaseUrl === "" || supabaseUrl === "") return;
+  const authUrl = stackEnv("AUTH_URL");
+  if (databaseUrl === "" || authUrl === "") return;
   const env = {
     ...process.env,
     DATABASE_URL: databaseUrl,
     ENGINE_DATABASE_URL: stackEnv("ENGINE_DATABASE_URL"),
-    SUPABASE_URL: supabaseUrl,
-    SUPABASE_SERVICE_ROLE_KEY: stackEnv("SUPABASE_SERVICE_ROLE_KEY"),
+    AUTH_URL: authUrl,
+    AUTH_INTERNAL_SECRET: stackEnv("AUTH_INTERNAL_SECRET"),
   };
   // Never log env or args.
   await run(

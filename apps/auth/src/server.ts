@@ -77,6 +77,12 @@ export function requestListener(deps: ServerDependencies) {
         return;
       }
       if (path === basePath || path.startsWith(`${basePath}/`)) {
+        // Rate limits key on the client address: behind a proxy it arrives
+        // in X-Forwarded-For (nginx, the Vite dev proxy); a direct caller
+        // is identified by its socket address.
+        if (request.headers["x-forwarded-for"] === undefined && request.socket.remoteAddress) {
+          request.headers["x-forwarded-for"] = request.socket.remoteAddress;
+        }
         await authHandler(request, response);
         return;
       }

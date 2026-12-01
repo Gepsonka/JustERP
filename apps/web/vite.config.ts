@@ -28,7 +28,7 @@ export default defineConfig(({ mode }) => {
       port: 5173,
       proxy: {
         "/api": { target: apiTarget, changeOrigin: true },
-        "/auth/": { target: authTarget, changeOrigin: true },
+        "/auth/": { target: authTarget, changeOrigin: true, xfwd: true },
       },
     },
     build: {

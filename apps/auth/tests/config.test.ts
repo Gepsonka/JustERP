@@ -21,6 +21,7 @@ describe("loadSettings", () => {
       internalSecret: "",
       signupEnabled: false,
       requireEmailVerification: true,
+      signInRateLimit: 10,
       smtp: null,
       trustedOrigins: ["https://erp.example.com"],
     });

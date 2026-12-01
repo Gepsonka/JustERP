@@ -415,40 +415,54 @@ jobs:
           cache: pnpm
       - run: uv sync --all-packages --all-groups
       - run: pnpm install --frozen-lockfile
-      # Full local stack (not `db start`): the live Playwright specs sign
-      # in through Supabase Auth (GoTrue) behind kong on :54321, so the
-      # Auth gateway must run. Same exclusion set as the branch-stack
-      # helper keeps every service the flows need (db, gotrue, kong,
-      # postgrest, realtime) while skipping studio, storage, analytics,
-      # mail and edge functions.
-      - name: start Supabase stack and apply platform migrations
+      # Database only: identity is served by the BetterAuth sidecar
+      # (apps/auth, issue #327), started below against this database.
+      - name: start the database and apply platform migrations
         run: |
-          supabase start -x studio,storage-api,imgproxy,mailpit,postgres-meta,edge-runtime,logflare,vector,supavisor
+          supabase db start
           supabase migration up --local
-      - name: export Supabase stack env (keys masked, never logged)
+      - name: export stack env (secrets masked, never logged)
         run: |
-          STATUS="$(supabase status -o env)"
-          ANON_KEY="$(printf '%s\n' "$STATUS" | sed -n 's/^ANON_KEY="\(.*\)"$/\1/p')"
-          SERVICE_KEY="$(printf '%s\n' "$STATUS" | sed -n 's/^SERVICE_ROLE_KEY="\(.*\)"$/\1/p')"
-          API_URL="$(printf '%s\n' "$STATUS" | sed -n 's/^API_URL="\(.*\)"$/\1/p')"
-          [ -n "$ANON_KEY" ] && [ -n "$SERVICE_KEY" ] && [ -n "$API_URL" ] || { echo "could not read supabase status"; exit 1; }
-          echo "::add-mask::$ANON_KEY"
-          echo "::add-mask::$SERVICE_KEY"
+          AUTH_SECRET="$(openssl rand -hex 32)"
+          INTERNAL_SECRET="$(openssl rand -hex 32)"
+          PASSWORD="$(openssl rand -base64 24 | tr -d '/+=' | cut -c1-24)"
+          echo "::add-mask::$AUTH_SECRET"
+          echo "::add-mask::$INTERNAL_SECRET"
+          echo "::add-mask::$PASSWORD"
           {
-            echo "SUPABASE_URL=$API_URL"
-            echo "SUPABASE_ANON_KEY=$ANON_KEY"
-            echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE_KEY"
-            echo "VITE_SUPABASE_URL=$API_URL"
-            echo "VITE_SUPABASE_ANON_KEY=$ANON_KEY"
             echo "DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres"
             echo "ENGINE_DATABASE_URL=postgresql://erp_engine:postgres@127.0.0.1:54322/postgres"
-            echo "JWT_JWKS_URL=$API_URL/auth/v1/.well-known/jwks.json"
-            echo "JWT_ISS=$API_URL/auth/v1"
+            echo "AUTH_DATABASE_URL=postgresql://erp_auth:postgres@127.0.0.1:54322/postgres"
+            echo "AUTH_PORT=8001"
+            echo "AUTH_URL=http://127.0.0.1:8001"
+            echo "VITE_AUTH_URL=http://127.0.0.1:8001"
+            echo "AUTH_PUBLIC_URL=http://127.0.0.1:5258"
+            echo "AUTH_WEB_URL=http://127.0.0.1:5258"
+            echo "AUTH_TRUSTED_ORIGINS=http://127.0.0.1:8001"
+            echo "AUTH_SECRET=$AUTH_SECRET"
+            echo "AUTH_INTERNAL_SECRET=$INTERNAL_SECRET"
+            # Every live spec signs in from one address within minutes.
+            echo "AUTH_SIGN_IN_RATE_LIMIT=1000"
+            # The live auth spec runs its own SMTP sink on this port.
+            echo "LIVE_SMTP_PORT=2526"
+            echo "JUSTERP_SMTP_HOST=127.0.0.1"
+            echo "JUSTERP_SMTP_PORT=2526"
+            echo "JUSTERP_SMTP_USE_STARTTLS=false"
+            echo "JWT_JWKS_URL=http://127.0.0.1:8001/auth/jwks"
+            echo "JWT_ISS=http://127.0.0.1:8001/auth"
             echo "JWT_AUD=authenticated"
+            echo "PILOT_PASSWORD=$PASSWORD"
           } >> "$GITHUB_ENV"
-          PASSWORD="$(openssl rand -base64 24 | tr -d '/+=' | cut -c1-24)"
-          echo "::add-mask::$PASSWORD"
-          echo "PILOT_PASSWORD=$PASSWORD" >> "$GITHUB_ENV"
+      - name: start the auth sidecar
+        run: |
+          cd apps/auth
+          nohup node --disable-warning=ExperimentalWarning src/main.ts > "$RUNNER_TEMP/auth.log" 2>&1 &
+          for _ in $(seq 1 30); do
+            curl -sf -o /dev/null http://127.0.0.1:8001/health && exit 0
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/auth.log"
+          exit 1
       # Same install loop as the db/upgrade jobs (kept inline: no
       # composite-step pattern exists in this file yet).
       - name: install every module (core first)
@@ -463,9 +477,9 @@ jobs:
       - run: |
           pnpm --filter @justerp/web exec playwright install \
             --with-deps chromium
-      # Stack URLs, keys, JWT settings and the pilot password arrive via
-      # $GITHUB_ENV from the export step above (keys masked, never logged).
-      # Web/API ports come from playwright.live.config.ts defaults.
+      # Stack URLs, sidecar secrets, JWT settings and the pilot password
+      # arrive via $GITHUB_ENV from the export step above (masked, never
+      # logged). Web/API ports come from playwright.live.config.ts defaults.
       # The throwaway CI runner has no shared dev stack, so the pilot
       # seed guard is explicitly allowed (it refuses :54321/:54322
       # otherwise to protect a developer's shared database).

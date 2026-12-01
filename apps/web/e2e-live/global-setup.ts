@@ -1,7 +1,7 @@
 /**
  * Global setup for the live-stack pilot project (issue #58).
  *
- * Creates one pilot tenant on the ticket's own Supabase stack through
+ * Creates one pilot tenant on the ticket's own stack (database and auth sidecar) through
  * `apps/api/tests/pilot_seed.py` (real Auth users, activation-service
  * enablement, API-seeded masters) and writes the non-secret summary to
  * `test-results/pilot-live.json` for the specs. The pilot password
@@ -9,7 +9,7 @@
  * caller did not export one; workers inherit it) and is never printed,
  * logged or written to disk.
  *
- * Without a stack (no `DATABASE_URL`/`SUPABASE_URL` in the environment
+ * Without a stack (no `DATABASE_URL`/`AUTH_URL` in the environment
  * or the stack files) writes a `skipped` flag and returns; specs call
  * `test.skip()`. With `CI` set that absence is a hard failure so the
  * exit-criterion job can never pass without testing anything.
@@ -32,10 +32,10 @@ const outFile = resolve(outDir, "pilot-live.json");
 async function globalSetup(): Promise<void> {
   mkdirSync(outDir, { recursive: true });
   const databaseUrl = stackEnv("DATABASE_URL");
-  const supabaseUrl = stackEnv("SUPABASE_URL");
-  if (databaseUrl === "" || supabaseUrl === "") {
+  const authUrl = stackEnv("AUTH_URL");
+  if (databaseUrl === "" || authUrl === "") {
     if (process.env["CI"] !== undefined && process.env["CI"] !== "") {
-      throw new Error("live Supabase stack absent (CI requires it): refusing to skip");
+      throw new Error("live stack absent (CI requires it): refusing to skip");
     }
     writeFileSync(outFile, JSON.stringify({ skipped: true }, null, 2) + "\n");
     return;
@@ -53,8 +53,8 @@ async function globalSetup(): Promise<void> {
     ...process.env,
     DATABASE_URL: databaseUrl,
     ENGINE_DATABASE_URL: stackEnv("ENGINE_DATABASE_URL"),
-    SUPABASE_URL: supabaseUrl,
-    SUPABASE_SERVICE_ROLE_KEY: stackEnv("SUPABASE_SERVICE_ROLE_KEY"),
+    AUTH_URL: authUrl,
+    AUTH_INTERNAL_SECRET: stackEnv("AUTH_INTERNAL_SECRET"),
     PILOT_PASSWORD: password,
   };
   // Never log env or args: the password travels in `env` only.

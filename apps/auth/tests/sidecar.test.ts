@@ -277,10 +277,10 @@ describe("access tokens", () => {
   });
 
   it("rate-limits repeated sign-in attempts", async () => {
-    const target = memoryAuth();
+    const target = memoryAuth({ settings: testSettings({ AUTH_SIGN_IN_RATE_LIMIT: "3" }) });
     await provision(target, "limited@example.com");
     const statuses: number[] = [];
-    for (let attempt = 0; attempt < 7; attempt += 1) {
+    for (let attempt = 0; attempt < 5; attempt += 1) {
       statuses.push((await signIn(target, "limited@example.com", "wrong-password")).status);
     }
     expect(statuses).toContain(429);

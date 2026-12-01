@@ -36,8 +36,8 @@ export const INVITATION_LINK_SECONDS = 7 * 24 * 60 * 60;
 /** Recovery links expire after an hour. */
 export const RECOVERY_LINK_SECONDS = 60 * 60;
 
-/** Sign-in attempts per IP address and window (seconds). */
-export const SIGN_IN_RATE_LIMIT = { window: 60, max: 5 } as const;
+/** Window (seconds) of the sign-in rate limit (`AUTH_SIGN_IN_RATE_LIMIT` attempts each). */
+export const SIGN_IN_RATE_LIMIT_WINDOW = 60;
 
 /** Resolves the kernel claims for one identity user. */
 export type ClaimsResolver = (userId: string) => Promise<Record<string, unknown>>;
@@ -111,7 +111,9 @@ export function authOptions(
       storage: "database",
       modelName: "rate_limit",
       fields: rateLimitFields,
-      customRules: { "/sign-in/email": { ...SIGN_IN_RATE_LIMIT } },
+      customRules: {
+        "/sign-in/email": { window: SIGN_IN_RATE_LIMIT_WINDOW, max: settings.signInRateLimit },
+      },
     },
     emailAndPassword: {
       enabled: true,

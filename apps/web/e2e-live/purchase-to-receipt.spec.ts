@@ -41,7 +41,7 @@ async function signInAs(
 
 test("pilot purchase to receipt", async ({ page }) => {
   const pilot = readPilot();
-  test.skip(pilot.skipped, "live Supabase stack absent");
+  test.skip(pilot.skipped, "live stack absent");
   if (pilot.users === undefined) throw new Error("pilot users missing");
   if (pilot.item_b_id === undefined || pilot.warehouse_id === undefined) {
     throw new Error("pilot masters missing");

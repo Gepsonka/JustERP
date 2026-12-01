@@ -7,8 +7,8 @@ import { jwtEnv, loadStackFile, stackEnv } from "./e2e-live/stack-env.js";
  * Fixed pilot ports: 5258 for the web dev server, 8158 for the API.
  * Neither collides with the default dev ports (5173/8000) nor with
  * another ticket's pair. The API and web servers start only when
- * the ticket's stack env is present (`DATABASE_URL` and `SUPABASE_URL`
- * non-empty); otherwise no server starts and the specs skip via the
+ * the ticket's stack env is present (`DATABASE_URL` and `AUTH_URL`, the
+ * running auth sidecar, non-empty); otherwise no server starts and the specs skip via the
  * `skipped` flag from the global setup (a missing stack under `CI` is
  * a hard failure there, never a silent pass).
  */
@@ -18,14 +18,11 @@ const baseURL = `http://127.0.0.1:${webPort}`;
 const apiURL = `http://127.0.0.1:${apiPort}`;
 
 const stackFile = loadStackFile();
-const supabaseUrl = stackEnv("SUPABASE_URL");
-const anonKey = stackEnv("SUPABASE_ANON_KEY");
+const authUrl = stackEnv("AUTH_URL");
 const databaseUrl = stackEnv("DATABASE_URL");
-const stackPresent = databaseUrl !== "" && supabaseUrl !== "";
-const viteSupabaseUrl =
-  process.env["VITE_SUPABASE_URL"] ?? stackFile["VITE_SUPABASE_URL"] ?? supabaseUrl;
-const viteAnonKey = process.env["VITE_SUPABASE_ANON_KEY"] ?? anonKey;
-const jwt = jwtEnv(supabaseUrl);
+const stackPresent = databaseUrl !== "" && authUrl !== "";
+const viteAuthUrl = process.env["VITE_AUTH_URL"] ?? stackFile["VITE_AUTH_URL"] ?? authUrl;
+const jwt = jwtEnv(authUrl);
 
 export default defineConfig({
   testDir: "./e2e-live",
@@ -47,10 +44,8 @@ export default defineConfig({
             ...process.env,
             DATABASE_URL: databaseUrl,
             ENGINE_DATABASE_URL: stackEnv("ENGINE_DATABASE_URL"),
-            SUPABASE_URL: supabaseUrl,
-            SUPABASE_SERVICE_ROLE_KEY: stackEnv("SUPABASE_SERVICE_ROLE_KEY"),
-            VITE_SUPABASE_URL: viteSupabaseUrl,
-            VITE_SUPABASE_ANON_KEY: viteAnonKey,
+            AUTH_URL: authUrl,
+            AUTH_INTERNAL_SECRET: stackEnv("AUTH_INTERNAL_SECRET"),
             JWT_JWKS_URL: jwt.JWT_JWKS_URL,
             JWT_ISS: jwt.JWT_ISS,
             JWT_AUD: jwt.JWT_AUD,
@@ -63,8 +58,7 @@ export default defineConfig({
           timeout: 120_000,
           env: {
             ...process.env,
-            VITE_SUPABASE_URL: viteSupabaseUrl,
-            VITE_SUPABASE_ANON_KEY: viteAnonKey,
+            VITE_AUTH_URL: viteAuthUrl,
             VITE_API_URL: apiURL,
           },
         },

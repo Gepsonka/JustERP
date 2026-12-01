@@ -40,12 +40,15 @@ export interface AuthSettings {
   signupEnabled: boolean;
   /** Password sign-in only after the address is proven (on by default). */
   requireEmailVerification: boolean;
+  /** Password sign-in attempts per client address and minute. */
+  signInRateLimit: number;
   /** SMTP relay for invitation, verification and recovery mail; null disables mail. */
   smtp: SmtpSettings | null;
 }
 
 export const DEFAULT_PORT = 8001;
 export const DEFAULT_BASE_PATH = "/auth";
+export const DEFAULT_SIGN_IN_RATE_LIMIT = 10;
 
 type Env = Record<string, string | undefined>;
 
@@ -110,6 +113,7 @@ export function loadSettings(env: Env = process.env): AuthSettings {
     jwtAudience: required(env, "JWT_AUD"),
     signupEnabled: flag(env, "AUTH_SIGNUP_ENABLED", false),
     requireEmailVerification: flag(env, "AUTH_REQUIRE_EMAIL_VERIFICATION", true),
+    signInRateLimit: integer(env, "AUTH_SIGN_IN_RATE_LIMIT", DEFAULT_SIGN_IN_RATE_LIMIT),
     smtp: smtpSettings(env),
   };
 }
