@@ -103,9 +103,6 @@ async function installAppsBackend(page: Page, backend: AppsBackend): Promise<voi
   const modules: StubModule[] = BASE_MODULES.map((module) => ({ ...module }));
   const posted: { url: string; body: unknown }[] = [];
 
-  await page.routeWebSocket("**/realtime/v1/websocket**", (ws) => {
-    void ws.close();
-  });
   await page.route("**/auth/v1/token**", async (route) => json(route, 200, SESSION));
   await page.route("**/auth/v1/user**", async (route) => json(route, 200, { user: SUPABASE_USER }));
   await page.route("**/auth/v1/logout**", async (route) =>
@@ -323,8 +320,8 @@ async function signIn(page: Page): Promise<void> {
 async function collectConsoleErrors(page: Page, ignore?: RegExp): Promise<string[]> {
   const errors: string[] = [];
   page.on("console", (message) => {
-    if (message.type() === "error" && !message.text().includes("/realtime/v1/websocket")) {
-      if (ignore?.test(message.text())) return;
+    if (message.type() === "error") {
+      if (ignore !== undefined && ignore.test(message.text())) return;
       errors.push(message.text());
     }
   });

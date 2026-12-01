@@ -8,7 +8,7 @@
 -- member's address from auth.users without exposing it: it only
 -- answers for users holding a role in the given tenant.
 begin;
-select plan(27);
+select plan(28);
 
 select has_table('notifications', 'notification_template', 'templates table exists');
 select has_table('notifications', 'notification', 'inbox table exists');
@@ -37,9 +37,10 @@ select table_privs_are('notifications', 'notification_email', 'anon',
   array[]::text[], 'anon has no outbox privileges');
 select table_privs_are('notifications', 'notification_email', 'authenticated',
   array[]::text[], 'authenticated has no outbox privileges');
-select table_privs_are('pgmq', 'q_default', 'erp_engine',
-  array['SELECT', 'INSERT'],
-  'engine can enqueue email retry jobs on the default queue');
+select table_privs_are('queue', 'q_default', 'erp_engine',
+  array['INSERT'],
+  'engine holds only INSERT on the default queue table (plus a'
+  ' column-scoped SELECT on msg_id for insert ... returning)');
 select ok(
   has_function_privilege('erp_engine', 'notifications.recipient_email(uuid, uuid)', 'EXECUTE'),
   'engine can resolve member emails');
@@ -109,6 +110,9 @@ select throws_ok(
            ('bbbbbbbb-0000-0000-0000-000000000001', 'NT-DUP2', 'dup', 'Hi', 'x')$$,
   '23505', null, 'template keys are unique per tenant');
 
+select throws_ok(
+  $$select message from queue.q_default$$,
+  '42501', null, 'engine cannot read queued payloads');
 select is(
   (select notifications.recipient_email('bbbbbbbb-0000-0000-0000-000000000001',
                                '11111111-0000-0000-0000-000000000001')),

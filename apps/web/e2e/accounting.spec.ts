@@ -247,9 +247,6 @@ const DRILL_DOWN = {
 
 /** Stubbed shell + accounting backend (issue #59): every request stubbed. */
 async function installBackend(page: Page): Promise<void> {
-  await page.routeWebSocket("**/realtime/v1/websocket**", (ws) => {
-    void ws.close();
-  });
   await page.route("**/auth/v1/token**", async (route) => json(route, 200, SESSION));
   await page.route("**/auth/v1/user**", async (route) => json(route, 200, { user: SUPABASE_USER }));
   await page.route("**/auth/v1/logout**", async (route) =>

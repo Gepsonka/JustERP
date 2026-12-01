@@ -1,10 +1,10 @@
 # ADR-0003: pgmq as the queue backend
 
 - Date: 2026-10-30
-- Status: accepted
+- Status: superseded by [0008](0008-plain-postgres-queue.md)
 - Deciders: framework team
 - Supersedes: none
-- Superseded by: none
+- Superseded by: [0008](0008-plain-postgres-queue.md)
 
 ## Context
 

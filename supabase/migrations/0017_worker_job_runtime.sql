@@ -76,7 +76,7 @@ revoke all on events.dead_letters from public, anon, authenticated;
 -- loop. Leadership itself is a session-level pg_advisory_lock (no privilege
 -- needed); this table stops a new leader re-enqueuing a tick the old leader
 -- already fanned out. Written by the scheduler on the worker connection, in
--- the same transaction as the pgmq sends.
+-- the same transaction as the queue.send calls.
 create table events.schedule_state (
   schedule text not null
     constraint ck_schedule_state_schedule_length

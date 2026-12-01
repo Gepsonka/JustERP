@@ -127,7 +127,7 @@ async def send_job(
     """Enqueue a job on ``queue`` from any (engine or worker) connection.
 
     Same body shape as the runner's ``enqueue_job`` so the consumers are
-    interchangeable; the engine connection just needs the ``pgmq.send``
+    interchangeable; the engine connection just needs the ``queue.send``
     grant (platform migration for issue #55). ``payload`` follows the
     runner convention: the job runs as ``fn(ctx, *payload["args"],
     **payload["kwargs"])``.
@@ -141,13 +141,13 @@ async def send_job(
     if event_id is not None:
         body["event_id"] = str(event_id)
     msg_id = await connection.fetchval(
-        "SELECT pgmq.send($1::text, $2::jsonb, $3::integer)",
+        "SELECT queue.send($1::text, $2::jsonb, $3::integer)",
         queue,
         json.dumps(body),
         delay_seconds,
     )
     if msg_id is None:
-        raise RuntimeError(f"pgmq.send returned no message id for job {handler}")
+        raise RuntimeError(f"queue.send returned no message id for job {handler}")
     return int(msg_id)
 
 

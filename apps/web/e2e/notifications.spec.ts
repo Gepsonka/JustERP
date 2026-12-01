@@ -57,9 +57,6 @@ async function installBackend(page: Page): Promise<{
     read_at: item.read_at,
   });
 
-  await page.routeWebSocket("**/realtime/v1/websocket**", (ws) => {
-    void ws.close();
-  });
   await page.route("**/auth/v1/token**", async (route) => json(route, 200, SESSION));
   await page.route("**/auth/v1/user**", async (route) => json(route, 200, { user: SUPABASE_USER }));
   await page.route("**/auth/v1/logout**", async (route) =>
@@ -192,7 +189,7 @@ async function runNotificationsFlow(
   await page.setViewportSize({ width, height: 800 });
   const errors: string[] = [];
   page.on("console", (message) => {
-    if (message.type() === "error" && !message.text().includes("/realtime/v1/websocket")) {
+    if (message.type() === "error") {
       errors.push(message.text());
     }
   });

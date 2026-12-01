@@ -19,6 +19,7 @@ into this suite.
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import os
@@ -34,6 +35,7 @@ import httpx
 import pytest
 import pytest_asyncio
 from erp_api.main import create_app
+from erp_api.realtime import hub
 from erp_api.resource.attachments import attachment_store
 from erp_api.supabase_admin import AuthSettings, AuthUserInfo, set_admin_client
 from erp_api.users import VerifiedClaims, get_verified_claims
@@ -240,6 +242,7 @@ ISOLATION_SCENARIOS: dict[str, tuple[str, ...]] = {
     ),
     "GET /api/v1/settings/{entity}": ("test_settings_get_never_leaks_across_tenants",),
     "PATCH /api/v1/settings/{entity}": ("test_settings_patch_never_leaks_across_tenants",),
+    "GET /api/v1/realtime/stream": ("test_realtime_stream_is_tenant_isolated",),
     "GET /api/v1/modules": (
         "test_module_catalog_is_tenant_scoped",
         "test_module_enable_disable_are_tenant_scoped",
@@ -2757,6 +2760,50 @@ async def test_settings_patch_never_leaks_across_tenants(
         assert (mode_a, mode_b) == ("auto", "manual")
     finally:
         await _drop_settings_scratch(admin, seed)
+
+
+async def test_realtime_stream_is_tenant_isolated(seed: dict[str, Any]) -> None:
+    """A subscriber in tenant A never receives tenant B hints (and vice versa)."""
+    from live_server import live_server, next_data_payload, next_line
+
+    await hub.reset_for_tests()
+    try:
+        async with (
+            live_server(_ctx_for(seed["tenant_a"])) as base_url,
+            httpx.AsyncClient(base_url=base_url) as client,
+            client.stream("GET", f"/api/v1/realtime/stream?entity={WIDGET}") as stream,
+        ):
+            assert stream.status_code == 200
+            lines = stream.aiter_lines()
+            assert await next_line(lines) == ": connected"
+            tenant_b = seed["tenant_b"]["tenant_id"]
+            hub.publish_local(
+                {
+                    "tenant_id": str(tenant_b),
+                    "entity": WIDGET,
+                    "id": str(uuid.uuid4()),
+                    "version": 1,
+                    "event": "created",
+                }
+            )
+            # Give a foreign hint every chance to arrive (a timed read
+            # would cancel httpx's pending next-line poll and break the
+            # stream, so sleep instead): anything queued must be ours.
+            await asyncio.sleep(1.0)
+            own_id = uuid.uuid4()
+            hub.publish_local(
+                {
+                    "tenant_id": str(seed["tenant_a"]["tenant_id"]),
+                    "entity": WIDGET,
+                    "id": str(own_id),
+                    "version": 1,
+                    "event": "created",
+                }
+            )
+            hint = await next_data_payload(lines, timeout=5.0)
+            assert hint["id"] == str(own_id)
+    finally:
+        await hub.reset_for_tests()
 
 
 class _FakeAdminClient:

@@ -9865,6 +9865,71 @@
         ]
       }
     },
+    "/api/v1/realtime/stream": {
+      "get": {
+        "description": "Subscribe to live invalidation hints for ``entity`` (SSE, §17.3).\n\nThe ``Authorization: Bearer`` header carries the normal API token\n(never a token in the URL). Every ``entity`` needs ``read``: without it\nthe subscribe fails with ``403`` problem+json and nothing streams.\nHints are ``{entity, id, version, event}`` (no field values) scoped to\nthe caller's tenant; heartbeat comments keep proxies from closing idle\nstreams, and the stream ends when the token expires.",
+        "operationId": "stream_realtime_api_v1_realtime_stream_get",
+        "parameters": [
+          {
+            "description": "Entity keys to subscribe to (repeat per entity, e.g. ?entity=crm.Customer&entity=sales.SalesOrder)",
+            "in": "query",
+            "name": "entity",
+            "required": true,
+            "schema": {
+              "description": "Entity keys to subscribe to (repeat per entity, e.g. ?entity=crm.Customer&entity=sales.SalesOrder)",
+              "items": {
+                "type": "string"
+              },
+              "title": "Entity",
+              "type": "array"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "SSE hint stream"
+          },
+          "401": {
+            "description": "Missing or invalid bearer token"
+          },
+          "403": {
+            "description": "No read permission on a requested entity"
+          },
+          "404": {
+            "description": "Unknown entity"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Rate limit or concurrent-stream cap exceeded"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Stream Realtime",
+        "tags": [
+          "realtime"
+        ]
+      }
+    },
     "/api/v1/resource/{entity}": {
       "get": {
         "description": "List documents with filter DSL and keyset pagination (§12).",

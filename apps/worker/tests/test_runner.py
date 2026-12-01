@@ -5,9 +5,9 @@ effects. Each test uses random tenant ids (``events`` tables have no
 foreign keys) and removes every row and queue message it creates, so the
 shared local database stays clean for other agents' suites.
 
-Queue visibility: requeued messages can carry a pgmq delay, so tests read
-the raw ``pgmq.q_*`` tables (like ``test_dispatcher`` does) instead of
-depending on ``pgmq.read`` visibility.
+Queue visibility: requeued messages can carry a queue delay, so tests read
+the raw ``queue.q_*`` tables (like ``test_dispatcher`` does) instead of
+depending on ``queue.read`` visibility.
 """
 
 from __future__ import annotations
@@ -51,9 +51,9 @@ MANAGED_QUEUES = ("events", "default", "long")
 #: Queue names are identifiers and cannot be bound parameters, so dynamic
 #: SQL is restricted to this map.
 QUEUE_TABLES = {
-    "events": "pgmq.q_events",
-    "default": "pgmq.q_default",
-    "long": "pgmq.q_long",
+    "events": "queue.q_events",
+    "default": "queue.q_default",
+    "long": "queue.q_long",
 }
 
 
@@ -111,7 +111,7 @@ class RunnerSeed:
         return tenant_id
 
     async def table_msgs(self, queue: str) -> list[tuple[int, dict[str, Any]]]:
-        """My messages still on ``queue`` (never ``pgmq.read``: the shared
+        """My messages still on ``queue`` (never ``queue.read``: the shared
         queues hold other suites' messages, and a global read would consume
         their visibility budget or, worse, process their rows).
         """
@@ -147,7 +147,7 @@ class RunnerSeed:
     ) -> int:
         return int(
             await worker_conn.fetchval(
-                "SELECT pgmq.send($1::text, $2::jsonb, 0::integer)",
+                "SELECT queue.send($1::text, $2::jsonb, 0::integer)",
                 "events",
                 json.dumps(dict(body)),
             )
@@ -161,11 +161,11 @@ class RunnerSeed:
                     " WHERE message->>'tenant_id' = ANY($1)",
                     [str(t) for t in self.tenant_ids],
                 )
-                if msg_ids:
+                for row in msg_ids:
                     await self._admin.execute(
-                        "SELECT pgmq.archive($1, $2::bigint[])",
+                        "SELECT queue.archive($1, $2::bigint)",
                         queue,
-                        [row["msg_id"] for row in msg_ids],
+                        row["msg_id"],
                     )
         finally:
             try:
@@ -234,7 +234,7 @@ async def _process_msg(
     worker_conn: asyncpg.Connection,
     engine_pool: asyncpg.Pool,
     queue: str,
-    pgmq_msg_id: int,
+    queue_msg_id: int,
     body: dict[str, Any],
     handlers: EventHandlerRegistry,
     jobs: JobRegistry,
@@ -244,7 +244,7 @@ async def _process_msg(
         worker_conn,
         engine_pool,
         queue=queue,
-        pgmq_msg_id=pgmq_msg_id,
+        queue_msg_id=queue_msg_id,
         body=body,
         handlers=handlers,
         jobs=jobs,
@@ -284,7 +284,9 @@ async def test_retry_then_succeed_runs_side_effect_once(
     assert len(requeued) == 1
     assert requeued[0]["attempts"] == {handler_name: 1}
     assert (
-        int(await worker.fetchval("SELECT count(*) FROM pgmq.q_events WHERE msg_id = $1", first_id))
+        int(
+            await worker.fetchval("SELECT count(*) FROM queue.q_events WHERE msg_id = $1", first_id)
+        )
         == 0
     )
 
@@ -405,7 +407,7 @@ async def test_malformed_body_is_archived_not_retried(
         "no_event_type": True,
     }
     bad_id = await worker.fetchval(
-        "SELECT pgmq.send($1::text, $2::jsonb, 0::integer)",
+        "SELECT queue.send($1::text, $2::jsonb, 0::integer)",
         "events",
         json.dumps(bad_body),
     )

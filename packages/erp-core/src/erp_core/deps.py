@@ -74,6 +74,10 @@ class RequestContext:
     platform_admin: bool = False
     principal_type: Literal["user", "service"] = "user"
     scopes: tuple[str, ...] = ()
+    #: Verified ``exp`` claim as seconds since the epoch (``None`` when the
+    #: issuer omits it). Long-lived streams (SSE, ``ARCHITECTURE.md``
+    #: §17.3) close at ``exp`` so a revoked user stops receiving hints.
+    exp: float | None = None
 
 
 def request_context_from_claims(claims: Mapping[str, Any]) -> RequestContext:
@@ -119,6 +123,12 @@ def request_context_from_claims(claims: Mapping[str, Any]) -> RequestContext:
     # ``is True`` on purpose: only a real JSON boolean grants the flag,
     # never a truthy string like "true".
     platform_admin = claims.get("platform_admin") is True
+    exp_claim = claims.get("exp")
+    exp: float | None = (
+        float(exp_claim)
+        if isinstance(exp_claim, (int, float)) and not isinstance(exp_claim, bool)
+        else None
+    )
     return RequestContext(
         user_id=subject,
         tenant_id=tenant_id,
@@ -126,6 +136,7 @@ def request_context_from_claims(claims: Mapping[str, Any]) -> RequestContext:
         platform_admin=platform_admin,
         principal_type=principal_type,
         scopes=scopes,
+        exp=exp,
     )
 
 

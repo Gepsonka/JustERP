@@ -3,7 +3,7 @@
 Every document change writes an event row **in the same transaction**, so
 events are never sent for rolled-back changes and never lost on crash. The
 worker dispatcher (:mod:`erp_worker.dispatcher`) moves pending rows into
-pgmq queues afterwards.
+the queue transport afterwards.
 
 Standard event types are ``{entity}.created``, ``.updated``, ``.submitted``,
 ``.cancelled``, ``.deleted`` and ``.workflow.{state}``; modules emit custom

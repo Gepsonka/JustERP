@@ -93,10 +93,6 @@ function json(route: Route, status: number, body: unknown): Promise<void> {
 
 /** Stateful hermetic backend for the access admin flows (issue #92). */
 async function installBackend(page: Page, state: AccessState): Promise<void> {
-  // No Supabase stack in CI: stub the realtime channel.
-  await page.routeWebSocket("**/realtime/v1/websocket**", (ws) => {
-    void ws.close();
-  });
   // Auth + session (Tenant Admin, so the admin area renders).
   await page.route("**/auth/v1/token**", async (route) => json(route, 200, SESSION));
   await page.route("**/auth/v1/user**", async (route) => json(route, 200, { user: SUPABASE_USER }));

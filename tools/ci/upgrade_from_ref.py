@@ -17,7 +17,7 @@ The flow, in order:
 1. Export the old ref to a temp dir; read its ``supabase/migrations/*.sql``.
 2. Create a scratch database ``uprel_<random>`` (dropped in a ``finally``;
    the shared dev database is never touched) and apply a scratch-only shim
-   (``extensions``/``pgmq`` schemas plus a minimal ``auth.users`` table —
+   (``extensions`` schema plus a minimal ``auth.users`` table —
    the supabase-managed auth schema is not part of ``supabase/migrations``)
    followed by the old ref's platform migrations in filename order.
 3. Install the old ref's modules at their old versions with the old
@@ -98,7 +98,6 @@ SCRATCH_DB_PREFIX = "uprel_"
 #: a minimal FK target for ``core."user"``; nothing here alters platforms.
 _SHIM_SQL = """\
 create schema if not exists extensions;
-create schema if not exists pgmq;
 create schema if not exists auth;
 create table if not exists auth.users (
   id uuid primary key,

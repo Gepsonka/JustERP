@@ -1,11 +1,8 @@
-import { resourceKeys, settingsKeys, useSessionStore } from "@justerp/engine";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderHook, waitFor } from "@testing-library/react";
 import type { JSX, ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { customerMeta, customerRecords } from "../test/fixtures.js";
-import { fakeBackend } from "../test/msw/handlers.js";
-import { server } from "../test/msw/server.js";
+import { resourceKeys, settingsKeys, useSessionStore, type RealtimeHint } from "@justerp/engine";
 import { useDocumentList } from "./metadata.js";
 import {
   applyRealtimeHint,
@@ -13,6 +10,9 @@ import {
   type ChannelFactory,
   type RealtimeChannel,
 } from "./realtime.js";
+import { server } from "../test/msw/server.js";
+import { fakeBackend } from "../test/msw/handlers.js";
+import { customerMeta, customerRecords } from "../test/fixtures.js";
 
 const ENTITY = "test.Customer";
 
@@ -25,16 +25,16 @@ function signedIn(): void {
   });
 }
 
-/** Fake Broadcast channel: captures the change handler, tracks subscribe. */
+/** Fake live-hint channel: captures the hint handler, tracks subscribe. */
 function fakeFactory(captured: {
-  handlers: ((payload: { payload: unknown }) => void)[];
-  names: string[];
+  handlers: Array<(hint: RealtimeHint) => void>;
+  entitySets: Array<readonly string[]>;
   unsubscribed: number;
 }): ChannelFactory {
-  return (name: string) => {
-    captured.names.push(name);
+  return (entities: readonly string[]) => {
+    captured.entitySets.push(entities);
     const channel: RealtimeChannel = {
-      on: (_type, _filter, callback) => {
+      onHint: (callback) => {
         captured.handlers.push(callback);
         return channel;
       },
@@ -45,6 +45,14 @@ function fakeFactory(captured: {
     };
     return channel;
   };
+}
+
+function emptyCapture(): {
+  handlers: Array<(hint: RealtimeHint) => void>;
+  entitySets: Array<readonly string[]>;
+  unsubscribed: number;
+} {
+  return { handlers: [], entitySets: [], unsubscribed: 0 };
 }
 
 function countListRequests(): { count: number } {
@@ -100,11 +108,7 @@ describe("useRealtimeInvalidation", () => {
   it("subscribes to the tenant entity channel and refetches the list on a hint", async () => {
     server.use(...fakeBackend(ENTITY, { meta: customerMeta, records: customerRecords }));
     signedIn();
-    const captured = { handlers: [], names: [], unsubscribed: 0 } as {
-      handlers: ((payload: { payload: unknown }) => void)[];
-      names: string[];
-      unsubscribed: number;
-    };
+    const captured = emptyCapture();
     const requests = countListRequests();
     const factory = fakeFactory(captured);
     const queryClient = new QueryClient({
@@ -123,12 +127,10 @@ describe("useRealtimeInvalidation", () => {
     );
 
     await waitFor(() => expect(requests.count).toBe(1));
-    expect(captured.names).toEqual(["tenant:tenant-1:test.Customer"]);
+    expect(captured.entitySets).toEqual([[ENTITY]]);
     expect(captured.handlers).toHaveLength(1);
 
-    captured.handlers[0]?.({
-      payload: { entity: ENTITY, id: "rec-1", version: 2, event: "upsert" },
-    });
+    captured.handlers[0]?.({ entity: ENTITY, id: "rec-1", version: 2, event: "upsert" });
     // The hint refetches through the API: the list route is hit again.
     await waitFor(() => expect(requests.count).toBe(2));
 
@@ -136,14 +138,10 @@ describe("useRealtimeInvalidation", () => {
     expect(captured.unsubscribed).toBe(1);
   });
 
-  it("ignores hints for other entities and malformed payloads", async () => {
+  it("ignores hints for other entities", async () => {
     server.use(...fakeBackend(ENTITY, { meta: customerMeta, records: customerRecords }));
     signedIn();
-    const captured = { handlers: [], names: [], unsubscribed: 0 } as {
-      handlers: ((payload: { payload: unknown }) => void)[];
-      names: string[];
-      unsubscribed: number;
-    };
+    const captured = emptyCapture();
     const requests = countListRequests();
     const factory = fakeFactory(captured);
     const queryClient = new QueryClient({
@@ -161,11 +159,7 @@ describe("useRealtimeInvalidation", () => {
     );
 
     await waitFor(() => expect(requests.count).toBe(1));
-    captured.handlers[0]?.({
-      payload: { entity: "sales.Order", id: "o-1", version: 1, event: "upsert" },
-    });
-    captured.handlers[0]?.({ payload: { entity: ENTITY, id: "rec-1" } });
-    captured.handlers[0]?.({ payload: "not a hint" });
+    captured.handlers[0]?.({ entity: "sales.Order", id: "o-1", version: 1, event: "upsert" });
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(requests.count).toBe(1);
   });
@@ -173,11 +167,7 @@ describe("useRealtimeInvalidation", () => {
   it("never writes hint payloads into the cache: refetch data comes from the API", async () => {
     server.use(...fakeBackend(ENTITY, { meta: customerMeta, records: customerRecords }));
     signedIn();
-    const captured = { handlers: [], names: [], unsubscribed: 0 } as {
-      handlers: ((payload: { payload: unknown }) => void)[];
-      names: string[];
-      unsubscribed: number;
-    };
+    const captured = emptyCapture();
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false, gcTime: Infinity } },
     });
@@ -197,18 +187,90 @@ describe("useRealtimeInvalidation", () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     // A compromised publisher stuffs a secret field into the hint payload.
     captured.handlers[0]?.({
-      payload: {
-        entity: ENTITY,
-        id: "rec-1",
-        version: 2,
-        event: "upsert",
-        injected_secret: "should-never-appear",
-      },
-    });
+      entity: ENTITY,
+      id: "rec-1",
+      version: 2,
+      event: "upsert",
+      injected_secret: "should-never-appear",
+    } as unknown as RealtimeHint);
     // The hint refetches through the API — and the served records carry
     // no trace of the injected payload.
     await waitFor(() => expect(requests.count).toBe(2));
     await waitFor(() => expect(result.current.isFetching).toBe(false));
     expect(JSON.stringify(result.current.data)).not.toContain("should-never-appear");
+  });
+
+  it("opens one stream for several entities and routes each hint", () => {
+    signedIn();
+    const captured = emptyCapture();
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+    });
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    function Wrapper({ children }: { children: ReactNode }): JSX.Element {
+      return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+    }
+    renderHook(
+      () => {
+        useRealtimeInvalidation({
+          entities: [ENTITY, "sales.Order"],
+          channelFactory: fakeFactory(captured),
+        });
+      },
+      { wrapper: Wrapper },
+    );
+
+    // One factory call carries both entities (one stream per tab).
+    expect(captured.entitySets).toEqual([[ENTITY, "sales.Order"]]);
+    expect(captured.handlers).toHaveLength(1);
+    captured.handlers[0]?.({ entity: "sales.Order", id: "o-1", version: 1, event: "created" });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: resourceKeys.lists("sales.Order") });
+  });
+
+  it("revalidates the subscribed lists after a reconnect", () => {
+    signedIn();
+    const captured = {
+      ...emptyCapture(),
+      reconnects: [],
+    } as ReturnType<typeof emptyCapture> & {
+      reconnects: Array<() => void>;
+    };
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+    });
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    function Wrapper({ children }: { children: ReactNode }): JSX.Element {
+      return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+    }
+    const factory: ChannelFactory = (entities: readonly string[]) => {
+      captured.entitySets.push(entities);
+      const channel: RealtimeChannel = {
+        onHint: (callback) => {
+          captured.handlers.push(callback);
+          return channel;
+        },
+        onReconnect: (callback) => {
+          captured.reconnects.push(callback);
+          return channel;
+        },
+        subscribe: () => channel,
+        unsubscribe: () => {
+          captured.unsubscribed += 1;
+        },
+      };
+      return channel;
+    };
+    renderHook(
+      () => {
+        useRealtimeInvalidation({ entities: [ENTITY], channelFactory: factory });
+      },
+      { wrapper: Wrapper },
+    );
+
+    expect(captured.reconnects).toHaveLength(1);
+    invalidate.mockClear();
+    captured.reconnects[0]?.();
+    // Lost hints are recovered by refetching the subscribed lists.
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: resourceKeys.lists(ENTITY) });
   });
 });

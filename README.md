@@ -24,7 +24,7 @@ Parity is measured by what the software can do, not by its code. JustERP is desi
 
 | Layer          | Technology                                                                     |
 | -------------- | ------------------------------------------------------------------------------ |
-| Database       | Supabase Postgres (RLS, pgmq queues, pg_cron), pgTAP for DB tests              |
+| Database       | Supabase Postgres (RLS, built-in queues, pg_cron), pgTAP for DB tests          |
 | Auth           | Supabase Auth (JWT verified by the API via JWKS)                               |
 | Files          | RustFS (S3-compatible), presigned URLs                                         |
 | Backend        | FastAPI engine + worker, Python 3.12, uv workspaces, ruff, mypy strict, pytest |

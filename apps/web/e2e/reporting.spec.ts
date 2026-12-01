@@ -53,9 +53,6 @@ const PAYLOAD = {
 
 async function installBackend(page: Page): Promise<{ exportPosts: unknown[] }> {
   const exportPosts: unknown[] = [];
-  await page.routeWebSocket("**/realtime/v1/websocket**", (ws) => {
-    void ws.close();
-  });
   await page.route("**/auth/v1/token**", async (route) => json(route, 200, SESSION));
   await page.route("**/auth/v1/user**", async (route) => json(route, 200, { user: SUPABASE_USER }));
   await page.route("**/auth/v1/logout**", async (route) =>
@@ -146,7 +143,7 @@ async function signIn(page: Page): Promise<void> {
 test("reporting list runs a saved report and exports CSV", async ({ page }) => {
   const errors: string[] = [];
   page.on("console", (message) => {
-    if (message.type() === "error" && !message.text().includes("/realtime/v1/websocket")) {
+    if (message.type() === "error") {
       errors.push(message.text());
     }
   });

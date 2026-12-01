@@ -122,7 +122,7 @@ upgrade (unexpected orphan, collision, or dropped customization).
 
 ## Limits
 
-- Scratch databases carry a minimal shim (`extensions`/`pgmq` schemas plus
+- Scratch databases carry a minimal shim (`extensions`/`queue` schemas plus
   a bare `auth.users` FK target) because the supabase-managed auth schema is
   not part of `supabase/migrations`. Platform files run unmodified.
 - The old side needs `uv` plus network or a warm cache: the old ref's

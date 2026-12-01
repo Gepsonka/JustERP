@@ -11,7 +11,7 @@ semantics:
   else.
 - :func:`emit_render_requested` writes the transactional outbox row that
   wakes the worker (``ARCHITECTURE.md`` §13.1): the API runs as
-  ``erp_engine``, which cannot touch pgmq directly, so the handoff goes
+  ``erp_engine``, which cannot touch queues directly, so the handoff goes
   through ``events.outbox`` in the same transaction as the job row — a
   rollback discards both, and the dispatcher redelivers at least once.
 - :func:`claim_job` / :func:`finish_job` / :func:`fail_job` serialize the

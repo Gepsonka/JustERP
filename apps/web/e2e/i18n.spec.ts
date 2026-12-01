@@ -48,9 +48,6 @@ interface LanguageBackend {
 
 /** Backend with a fixed resolved language for `/meta/languages`. */
 async function installBackend(page: Page, { language, themeMode = "light" }: LanguageBackend) {
-  await page.routeWebSocket("**/realtime/v1/websocket**", (ws) => {
-    void ws.close();
-  });
   await page.route("**/auth/v1/token**", async (route) => json(route, 200, SESSION));
   await page.route("**/auth/v1/user**", async (route) => json(route, 200, { user: SUPABASE_USER }));
   await page.route("**/api/v1/me", async (route) =>

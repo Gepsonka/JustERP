@@ -54,9 +54,6 @@ async function signIn(page: Page, next = "/app/crm.Customer", heading = "Custome
 
 /** Auth, metadata and document routes shared by the form-page scenarios. */
 async function installFormBackend(page: Page): Promise<void> {
-  await page.routeWebSocket("**/realtime/v1/websocket**", (ws) => {
-    void ws.close();
-  });
   await page.route("**/auth/v1/token**", async (route) => json(route, 200, SESSION));
   await page.route("**/auth/v1/user**", async (route) => json(route, 200, { user: SUPABASE_USER }));
   await page.route("**/auth/v1/logout**", async (route) =>
@@ -200,9 +197,6 @@ interface HomeGroups {
 
 async function runFailedChunk(page: Page, width: number): Promise<void> {
   await page.setViewportSize({ width, height: 800 });
-  await page.routeWebSocket("**/realtime/v1/websocket**", (ws) => {
-    void ws.close();
-  });
   await page.route("**/auth/v1/token**", async (route) => json(route, 200, SESSION));
   await page.route("**/auth/v1/user**", async (route) => json(route, 200, { user: SUPABASE_USER }));
   await page.route("**/auth/v1/logout**", async (route) =>

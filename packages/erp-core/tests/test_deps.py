@@ -77,6 +77,29 @@ def test_claims_default_to_no_roles_and_no_admin_flag() -> None:
     assert ctx.scopes == ()
 
 
+def test_exp_claim_maps_to_context() -> None:
+    int_ctx = request_context_from_claims(
+        {"sub": "user-123", "tenant_id": "tenant-abc", "exp": 1795984390}
+    )
+    assert int_ctx.exp == 1795984390.0
+    float_ctx = request_context_from_claims(
+        {"sub": "user-123", "tenant_id": "tenant-abc", "exp": 1795984390.5}
+    )
+    assert float_ctx.exp == 1795984390.5
+
+
+def test_boolean_exp_is_rejected() -> None:
+    ctx = request_context_from_claims({"sub": "user-123", "tenant_id": "tenant-abc", "exp": True})
+
+    assert ctx.exp is None
+
+
+def test_missing_exp_defaults_to_none() -> None:
+    ctx = request_context_from_claims({"sub": "user-123", "tenant_id": "tenant-abc"})
+
+    assert ctx.exp is None
+
+
 def test_non_boolean_platform_admin_is_not_granted() -> None:
     ctx = request_context_from_claims(
         {"sub": "user-123", "tenant_id": "tenant-abc", "platform_admin": "true"}

@@ -93,7 +93,7 @@ only). Both PDF backends resolve only `data:` image URIs.
    and reuses or inserts the job row.
 2. The same transaction emits `printing.render_requested` to
    `events.outbox` — the API runs as `erp_engine`, which cannot
-   `pgmq.send` (only `erp_worker` may), so the outbox is the handoff
+   `queue.send` (only `erp_worker` may), so the outbox is the handoff
    by design, not by accident.
 3. The dispatcher moves the event to the `default` queue; the runner
    dedupes by `event_id` and invokes `render_pdf(event, ctx)` with a

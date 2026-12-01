@@ -2,7 +2,7 @@
 -- (issue #222, ARCHITECTURE.md §9.11 strict absence).
 --
 -- This migration originally created `events.delivery_log` plus the engine
--- `pgmq.send` grants for webhook fan-out. That storage now lives in
+-- `queue.send` grants for webhook fan-out. That storage now lives in
 -- `modules/webhooks/migrations/0001_init.sql` (schema `webhooks`). The
 -- project has no release, so rewriting this file as a no-op is allowed
 -- this once (renumbered nothing else); databases provisioned before the

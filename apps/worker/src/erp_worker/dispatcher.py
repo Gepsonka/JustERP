@@ -1,9 +1,9 @@
-"""Transactional outbox dispatcher: ``events.outbox`` -> pgmq (§13.1, §13.3).
+"""Transactional outbox dispatcher: ``events.outbox`` -> queue (§13.1, §13.3).
 
-Each loop iteration moves pending rows into pgmq queues in **one**
+Each loop iteration moves pending rows into the queue transport in **one**
 transaction: rows are locked with ``SELECT ... FOR UPDATE SKIP LOCKED``,
 one message is sent per row, ``dispatched_at`` is set, and the transaction
-commits. At-least-once semantics: a crash between ``pgmq.send`` and the
+commits. At-least-once semantics: a crash between ``queue.send`` and the
 commit rolls both back, so the redelivered message carries the same
 ``event_id`` (the outbox row id) and nothing is ever lost.
 """
@@ -24,6 +24,8 @@ from erp_core.db import EngineConnection
 from erp_core.outbox import is_standard_event_type
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from erp_worker.realtime_hints import publish_hints_for_batch
 
 __all__ = [
     "DEFAULT_QUEUE",
@@ -71,17 +73,17 @@ class DispatcherSettings(BaseSettings):
 
 @dataclass(frozen=True, slots=True)
 class DispatchedEvent:
-    """One outbox row moved to pgmq."""
+    """One outbox row moved to the queue transport."""
 
     queue: str
-    pgmq_msg_id: int
+    queue_msg_id: int
     event_id: UUID
     tenant_id: UUID
     event_type: str
 
 
 def route_queue(event_type: str) -> str:
-    """Pick the pgmq queue for ``event_type`` (§13.3).
+    """Pick the queue for ``event_type`` (§13.3).
 
     Standard document events go to the ``events`` queue; custom events
     (``ctx.emit``) go to ``default``. ``webhooks`` stays reserved for the
@@ -98,7 +100,7 @@ async def dispatch_batch(
     batch_size: int = 100,
     tenant_ids: Collection[UUID] | None = None,
 ) -> list[DispatchedEvent]:
-    """Move up to ``batch_size`` pending rows to pgmq in one transaction.
+    """Move up to ``batch_size`` pending rows to the queue transport in one transaction.
 
     ``connection`` must not already be inside a transaction. Concurrent
     dispatchers never take the same row: claimed rows stay locked until
@@ -139,20 +141,24 @@ async def dispatch_batch(
                 "document_id": str(row["document_id"]) if row["document_id"] is not None else None,
                 "payload": json.loads(row["payload"]),
             }
-            pgmq_msg_id = await connection.fetchval(
-                "SELECT pgmq.send($1, $2::jsonb)", queue, json.dumps(body)
+            queue_msg_id = await connection.fetchval(
+                "SELECT queue.send($1, $2::jsonb)", queue, json.dumps(body)
             )
-            if pgmq_msg_id is None:
-                raise RuntimeError(f"pgmq.send returned no message id for event {row['id']}")
+            if queue_msg_id is None:
+                raise RuntimeError(f"queue.send returned no message id for event {row['id']}")
             dispatched.append(
                 DispatchedEvent(
                     queue=queue,
-                    pgmq_msg_id=int(pgmq_msg_id),
+                    queue_msg_id=int(queue_msg_id),
                     event_id=row["id"],
                     tenant_id=row["tenant_id"],
                     event_type=row["event_type"],
                 )
             )
+        # Live invalidation hints in the same transaction (§17.3): one
+        # notify per document, each in its own savepoint, so a failed
+        # notify never blocks the outbox move (it logs inside).
+        await publish_hints_for_batch(connection, rows)
         await connection.execute(
             "UPDATE events.outbox SET dispatched_at = now() WHERE id = ANY($1::uuid[])",
             [row["id"] for row in rows],

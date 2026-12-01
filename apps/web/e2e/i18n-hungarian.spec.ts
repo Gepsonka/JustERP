@@ -280,7 +280,6 @@ interface Seen {
 }
 
 async function installBackend(page: Page, seen: Seen): Promise<void> {
-  await page.routeWebSocket("**/realtime/v1/websocket**", (ws) => ws.close());
   await page.route("**/auth/v1/token**", async (route) => json(route, 200, SESSION));
   await page.route("**/auth/v1/user**", async (route) => json(route, 200, { user: USER }));
   await page.route("**/auth/v1/logout**", async (route) =>

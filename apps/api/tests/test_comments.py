@@ -262,14 +262,14 @@ async def comment_seed() -> AsyncIterator[dict[str, Any]]:
 
 
 async def _archive_tenant_messages(admin: asyncpg.Connection, tenant_ids: list[str]) -> None:
-    """Archive pgmq messages one test created (queues have no tenant index)."""
-    for queue_table, queue in (("pgmq.q_events", "events"), ("pgmq.q_default", "default")):
+    """Archive queue messages one test created (queues have no tenant index)."""
+    for queue_table, queue in (("queue.q_events", "events"), ("queue.q_default", "default")):
         msg_ids = await admin.fetch(
             f"SELECT msg_id FROM {queue_table} WHERE message->>'tenant_id' = ANY($1)",
             tenant_ids,
         )
         for row in msg_ids:
-            await admin.execute("SELECT pgmq.archive($1::text, $2::bigint)", queue, row["msg_id"])
+            await admin.execute("SELECT queue.archive($1::text, $2::bigint)", queue, row["msg_id"])
 
 
 @pytest_asyncio.fixture(autouse=True)
@@ -394,6 +394,39 @@ async def test_comment_edit_delete_rules(comment_seed: dict[str, Any]) -> None:
     listed = await _request(app, "GET", f"/api/v1/resource/{ALPHA}/{doc['id']}/comments")
     assert listed.json()["items"] == []
     assert (await _request(app, "PATCH", path, json={"body": "x"})).status_code == 404
+
+
+async def test_double_delete_is_404_not_500(comment_seed: dict[str, Any]) -> None:
+    """Deleting an already-deleted comment reads as 404, never a 500.
+
+    The delete holds the comment row lock from ``_load_comment``, so two
+    simultaneous deletes serialize and the loser sees the same 404 as a
+    plain second delete (previously an ``assert`` turned it into a 500).
+    """
+    app = _member_app(comment_seed)
+    doc = await _make_doc(app, ALPHA, "Twice doc")
+    created = await _post_comment(app, ALPHA, doc["id"], "gone")
+    path = f"/api/v1/resource/{ALPHA}/{doc['id']}/comments/{created.json()['id']}"
+    assert (await _request(app, "DELETE", path)).status_code == 204
+    second = await _request(app, "DELETE", path)
+    assert second.status_code == 404, second.text
+
+
+async def test_concurrent_delete_is_single_204_rest_404(comment_seed: dict[str, Any]) -> None:
+    """Concurrent deletes serialize on the comment row lock.
+
+    Exactly one wins with 204; the losers read the deleted row as 404.
+    Without the lock the losers raced past the existence check into a
+    failed UPDATE and came back 500 (or, worse, two 204s).
+    """
+    app = _member_app(comment_seed)
+    doc = await _make_doc(app, ALPHA, "Race doc")
+    created = await _post_comment(app, ALPHA, doc["id"], "race")
+    path = f"/api/v1/resource/{ALPHA}/{doc['id']}/comments/{created.json()['id']}"
+    responses = await asyncio.gather(
+        *[_request(app, "DELETE", path) for _ in range(4)],
+    )
+    assert sorted(response.status_code for response in responses) == [204, 404, 404, 404]
 
 
 async def test_cross_tenant_comments_are_404(comment_seed: dict[str, Any]) -> None:
@@ -580,11 +613,11 @@ async def test_mention_events_reach_dispatcher_and_handler(
     finally:
         await worker.close()
     created_msgs = await admin.fetch(
-        "SELECT msg_id, message FROM pgmq.q_events WHERE message->>'event_id' = ANY($1)",
+        "SELECT msg_id, message FROM queue.q_events WHERE message->>'event_id' = ANY($1)",
         [str(my_id) for my_id in my_ids],
     )
     default_msgs = await admin.fetch(
-        "SELECT msg_id, message FROM pgmq.q_default WHERE message->>'event_id' = ANY($1)",
+        "SELECT msg_id, message FROM queue.q_default WHERE message->>'event_id' = ANY($1)",
         [str(my_id) for my_id in my_ids],
     )
     created_queues = {json.loads(row["message"])["event_type"]: "events" for row in created_msgs}

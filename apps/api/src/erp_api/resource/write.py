@@ -365,7 +365,7 @@ async def ensure_settings_document(
     try:
         created = await engine.tx.connection.fetchrow(
             f"INSERT INTO {_qualified(bundle)} ({quoted}) VALUES ({placeholders})"
-            " ON CONFLICT (tenant_id) DO NOTHING RETURNING id",
+            " ON CONFLICT (tenant_id) DO NOTHING RETURNING id, version",
             *insert_values,
         )
     except asyncpg.PostgresError as exc:
@@ -383,6 +383,7 @@ async def ensure_settings_document(
             document_id=document_id,
             action="created",
             changed=changed,
+            version=int(created["version"]),
         )
         return document_id
     # A concurrent first read won the race: return the winner's row.
@@ -603,6 +604,7 @@ async def create_document(
         document_id=document_id,
         action="created",
         changed=changed,
+        version=int(row["version"]),
     )
     return await read_document(engine, entity_key, document_id)
 
@@ -858,5 +860,6 @@ async def patch_document(
         document_id=document_id,
         action="updated",
         changed=changed,
+        version=int(updated["version"]),
     )
     return await read_document(engine, entity_key, document_id)

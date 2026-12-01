@@ -43,7 +43,7 @@ modules/<name>/frontend/src/index.ts   defineFrontendModule({...})
 **Data flow rules:**
 
 - All reads and writes go through the **FastAPI generic API** via the shared `api` client. Never write to Supabase tables from the browser.
-- The Supabase JS client is used only for **Auth** (session, token refresh) and **Realtime** subscriptions. Realtime events are **invalidation hints**: invalidate the relevant TanStack Query keys and refetch through the API.
+- The Supabase JS client is used only for **Auth** (session, token refresh). Live updates arrive over the API's server-sent events stream (`GET /api/v1/realtime/stream`) and are **invalidation hints**: invalidate the relevant TanStack Query keys and refetch through the API.
 - Server state lives in **TanStack Query**. URL state lives in **TanStack Router search params**. Form state lives in **React Hook Form**. Local UI state lives in `useState`/`useReducer`. Client-only shared state (session/tenant, toasts, command palette, presence) lives in **Zustand** stores in `packages/engine-web/src/store/`. Never put server data in Zustand — read it from TanStack Query.
 
 ---

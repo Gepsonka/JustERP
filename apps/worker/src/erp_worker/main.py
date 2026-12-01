@@ -43,7 +43,7 @@ async def _run_meta_listener() -> None:
 async def run() -> None:
     """Discover modules, freeze registries, and run every worker loop.
 
-    The dispatcher moves outbox rows to pgmq, the runner executes jobs
+    The dispatcher moves outbox rows to the queue transport, the runner executes jobs
     and event handlers with retries, and the scheduler fans out
     ``@scheduled`` ticks — all until SIGTERM/SIGINT.
     """

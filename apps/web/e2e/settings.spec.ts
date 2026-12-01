@@ -40,11 +40,6 @@ interface SettingsState {
 
 /** Hermetic backend: Supabase Auth + settings document API + metadata. */
 async function installBackend(page: Page, state: SettingsState): Promise<void> {
-  // Realtime has no hermetic server: close the socket so subscription
-  // retries never touch the network (issue #180 follows the crud specs).
-  await page.routeWebSocket("**/realtime/v1/websocket**", (ws) => {
-    void ws.close();
-  });
   await page.route("**/auth/v1/token**", async (route) => json(route, 200, SESSION));
   await page.route("**/auth/v1/user**", async (route) => json(route, 200, { user: SUPABASE_USER }));
   await page.route("**/auth/v1/logout**", async (route) =>

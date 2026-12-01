@@ -34,9 +34,6 @@ function json(route: Route, status: number, body: unknown): Promise<void> {
  * catch-all, which would otherwise answer `/features` with metadata).
  */
 async function installFeaturesBackend(page: Page, verdicts: FeatureVerdictStub[]): Promise<void> {
-  await page.routeWebSocket("**/realtime/v1/websocket**", (ws) => {
-    void ws.close();
-  });
   await page.route("**/auth/v1/token**", async (route) => json(route, 200, SESSION));
   await page.route("**/auth/v1/user**", async (route) => json(route, 200, { user: SUPABASE_USER }));
   await page.route("**/auth/v1/logout**", async (route) =>

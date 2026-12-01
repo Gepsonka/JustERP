@@ -47,7 +47,7 @@ fi
 
 # The repo's own skills (coding conventions, in skills/): an index, not their content, so the context stays small.
 # The orchestrate skill is for the main agent only and is deliberately not listed (workers never dispatch).
-skills_index="$(python3 - "$ROOT/skills" <<'PY'
+skills_index="$(uv run --no-project --quiet python - "$ROOT/skills" <<'PY'
 import re, sys, pathlib
 for path in sorted(pathlib.Path(sys.argv[1]).glob("*.md")):
     text = path.read_text()

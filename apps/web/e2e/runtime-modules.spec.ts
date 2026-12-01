@@ -85,9 +85,6 @@ interface RuntimeBackend {
 
 /** Hermetic backend: auth, session, metadata, navigation, the bundle list and files. */
 async function installRuntimeBackend(page: Page, backend: RuntimeBackend): Promise<void> {
-  await page.routeWebSocket("**/realtime/v1/websocket", (ws) => {
-    void ws.close();
-  });
   await page.route("**/auth/v1/token**", async (route) => json(route, 200, SESSION));
   await page.route("**/auth/v1/user**", async (route) => json(route, 200, { user: SUPABASE_USER }));
   await page.route("**/auth/v1/logout**", async (route) =>
@@ -159,7 +156,7 @@ async function signIn(page: Page): Promise<void> {
 function collectConsoleErrors(page: Page): string[] {
   const errors: string[] = [];
   page.on("console", (message) => {
-    if (message.type() === "error" && !message.text().includes("/realtime/v1/websocket")) {
+    if (message.type() === "error") {
       errors.push(message.text());
     }
   });
