@@ -20,6 +20,33 @@ python3 tools/ci/scopes.py --base origin/master
 python3 tools/ci/scopes.py --files apps/docs/internal/contributing/index.md
 ```
 
+## Runners and pinned tools
+
+Every job in `.github/workflows/` runs on `${{ vars.CI_RUNNER || 'ubuntu-24.04' }}`.
+With the repository variable `CI_RUNNER` unset, CI uses GitHub-hosted
+`ubuntu-24.04` runners. To move CI to another runner pool, set the variable
+under Settings, Secrets and variables, Actions, Variables; no workflow change
+is needed, and deleting the variable moves CI back.
+
+For Ubicloud, set `CI_RUNNER` to `ubicloud-standard-4-ubuntu-2404`. The
+smaller `ubicloud-standard-2-ubuntu-2404` suits light jobs, but runner sizes
+are one value for all jobs until per-job tuning is added. Ubicloud's
+transparent cache speeds up `actions/cache` and the setup actions' caches
+without a workflow change. The first run on Ubicloud must confirm that the
+Postgres `services:` containers and Docker work.
+
+Tool versions are pinned so a release cannot change CI behaviour:
+
+- uv: `astral-sh/setup-uv` takes `version: 0.13.11`, the version developers
+  use locally.
+- Node: `actions/setup-node` takes an exact `node-version` (`22.23.2`).
+- pnpm: `pnpm/action-setup` reads the `packageManager` field of the root
+  `package.json`, the single place to change it.
+
+`tools/ci/tests/test_ci_workflows.py` fails when a job loses the variable or a
+setup step loses its pin. Bump the uv and Node pins in every workflow in the
+same change.
+
 ## Docs scope
 
 Changes to the site (`apps/docs/**`), the rendered root files

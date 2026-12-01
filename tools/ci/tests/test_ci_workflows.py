@@ -15,7 +15,9 @@ throwaway CI runner seed.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -76,3 +78,54 @@ def test_pilot_live_pins_shared_stack_override() -> None:
         and step["env"].get("PILOT_ALLOW_SHARED_STACK") == "1"
     ]
     assert pinned, "pilot live job must pin PILOT_ALLOW_SHARED_STACK=1 (seed guard)"
+
+
+RUNNER = "${{ vars.CI_RUNNER || 'ubuntu-24.04' }}"
+UV_VERSION = "0.13.11"
+
+
+def _all_workflows() -> list[tuple[str, dict[str, object]]]:
+    root = _workflows_root()
+    loaded: list[tuple[str, dict[str, object]]] = []
+    for path in sorted(root.glob("*.yml")):
+        document = yaml.safe_load(path.read_text())
+        assert isinstance(document, dict)
+        loaded.append((path.name, document))
+    return loaded
+
+
+def _steps_using(document: dict[str, object], action: str) -> list[dict[str, Any]]:
+    jobs = document.get("jobs")
+    assert isinstance(jobs, dict)
+    found: list[dict[str, Any]] = []
+    for job in jobs.values():
+        for step in job.get("steps", []):
+            if str(step.get("uses", "")).startswith(f"{action}@"):
+                found.append(step)
+    return found
+
+
+def test_every_job_runner_is_switchable() -> None:
+    """Every job takes its runner from the CI_RUNNER variable (issue #338).
+
+    The repository variable moves CI to another runner pool (Ubicloud)
+    without a code change; unset, the GitHub-hosted runner stays. Reusable
+    workflow calls (`uses:`) have no `runs-on`.
+    """
+    for name, document in _all_workflows():
+        jobs = document["jobs"]
+        assert isinstance(jobs, dict)
+        for job_name, job in jobs.items():
+            if "uses" in job:
+                continue
+            assert job.get("runs-on") == RUNNER, f"{name}: job {job_name} runs-on is not switchable"
+
+
+def test_tool_versions_are_pinned() -> None:
+    """The uv and Node versions are pinned to exact versions so a release cannot change CI."""
+    for name, document in _all_workflows():
+        for step in _steps_using(document, "astral-sh/setup-uv"):
+            assert step.get("with", {}).get("version") == UV_VERSION, f"{name}: setup-uv unpinned"
+        for step in _steps_using(document, "actions/setup-node"):
+            node = str(step.get("with", {}).get("node-version", ""))
+            assert re.fullmatch(r"\d+\.\d+\.\d+", node), f"{name}: node-version {node!r} not exact"
