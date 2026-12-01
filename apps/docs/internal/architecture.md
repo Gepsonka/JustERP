@@ -51,4 +51,4 @@ section, linking to the section anchor.
 - [§24. Performance and Scaling](/root/ARCHITECTURE#24-performance-and-scaling): compiled-metadata caching, keyset pagination, partial indexes, worker pools, p95 targets.
 - [§25. Worked Example: Building a Module End to End](/root/ARCHITECTURE#25-worked-example-building-a-module-end-to-end): a `quality` module built in nine steps without touching `inventory`.
 - [§26. Roadmap](/root/ARCHITECTURE#26-roadmap): Phase 0 through Phase 4 with exit criteria.
-- [§27. Open Decisions](/root/ARCHITECTURE#27-open-decisions): what is still undecided; settled items have ADRs in [`adr/README.md`](adr/README.md).
+- [§27. Decisions](/root/ARCHITECTURE#27-decisions): settled and still-open decisions; settled items have ADRs in [`adr/README.md`](adr/README.md).

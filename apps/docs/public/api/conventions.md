@@ -13,9 +13,12 @@ filters DSL, bulk and aggregate stay in the [API guide](index.md).
 
 ## Versioning
 
-- The public API is versioned in the path: `/api/v1/...`. A backwards-
-  incompatible change ships as a new major version (`/api/v2/...`), never
-  by changing `v1` semantics under clients.
+- The public API is versioned in the path: `/api/v1/...`. It stays on
+  `v1` and carries **no stability promise until the app is used in
+  production**: until then a breaking change is made in place on `v1`
+  (and recorded in the changelog), and there is no `v2` or date-based
+  scheme. The deprecation policy below describes the intended behaviour
+  once production deployments need it.
 - The contract is split per kernel and per module. The kernel document
   (`apps/api/openapi/kernel.v1.json`, versioned by the API itself,
   currently `1.0`) covers the kernel routes only; each module with
@@ -33,7 +36,8 @@ filters DSL, bulk and aggregate stay in the [API guide](index.md).
   `/api/v1/webhooks`). A prefix that collides with a kernel route or
   another module's prefix fails the build and is refused at enable
   time, so stable paths never shadow each other.
-- One major version at a time: while `v2` is in development, `v1` keeps
+- Once a stability promise exists, one major version is served at a
+  time: while a new major is in development, the current one keeps
   serving unchanged.
 - Browse the document at `/docs` (self-hosted ReDoc, no sign-in) and the
   per-tenant document at `/docs/tenant` (paste a bearer token). Both

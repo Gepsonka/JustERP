@@ -29,6 +29,12 @@ and state. From there a tenant admin can:
   hides the app from navigation and the API but keeps its data —
   nothing is deleted, and re-enabling brings it back.
 
+A tenant's data for an app is also kept when the app is uninstalled. It is
+removed only by an explicit purge, a separate step that asks for confirmation
+and is recorded in the audit log; it never happens automatically and there is
+no countdown after which data disappears. The purge action is planned and
+not available yet.
+
 Modules that are not installed show a note instead of an Enable button:
 installing and upgrading modules is done by the platform operator.
 

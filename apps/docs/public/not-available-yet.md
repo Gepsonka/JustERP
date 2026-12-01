@@ -27,11 +27,20 @@ feature. Ticket numbers refer to the JustERP issue tracker.
   ticket #84). Installing, upgrading, and uninstalling module code has
   no UI and stays with the platform operator, through the
   [platform API](deployment/platform-api.md) or the `erp` CLI.
+- **Purging a module's data** — disabling or uninstalling an app keeps
+  the tenant's data. The separate, confirmed purge that removes it is
+  planned and not available yet.
 - **Settings in the bundled apps** — the sidebar can show a Settings
   area, but it stays hidden until an enabled app provides a settings
   page, and none of the bundled apps does yet.
 - **Tenant themes** — light/dark/system is per device; per-tenant
   theming does not exist yet.
+
+## API
+
+- **Personal API keys** (ticket #104) — API clients sign in with a Supabase
+  Auth JWT for now. Per-user API keys are planned; OAuth client
+  credentials may follow.
 
 ## Data in and out
 

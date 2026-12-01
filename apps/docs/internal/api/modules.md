@@ -79,7 +79,10 @@ into `meta.tenant_module` directly.
 
 ## Disable
 
-Disabling keeps all data; the module can be re-enabled losslessly.
+Disabling keeps all data; the module can be re-enabled losslessly. Removing
+a tenant's data for a module is a separate, explicitly confirmed and audited
+purge action (`ARCHITECTURE.md` §9.7), never part of disable; it is not
+implemented yet.
 Disabling previews every enabled module that would also be disabled
 (dependents plus bridges whose triggers break) and needs `force: true`
 to proceed while others are affected:

@@ -57,7 +57,7 @@ The license check enforces [`license-policy.toml`](https://github.com/Gepsonka/J
 only the listed permissive and GPL-family licenses are allowed, never AGPL,
 SSPL, BUSL, Elastic, Commons Clause, non-commercial, or unlicensed code. A new
 GPL dependency makes the combined work GPL, so call it out in the PR (see
-[`ARCHITECTURE.md` §27](/root/ARCHITECTURE#27-open-decisions)).
+[`ARCHITECTURE.md` §27](/root/ARCHITECTURE#27-decisions)).
 
 ```bash
 pnpm audit --prod --audit-level high
