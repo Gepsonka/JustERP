@@ -1,0 +1,186 @@
+/**
+ * The BetterAuth instance: email and password sign-in, email verification,
+ * password reset, and ES256 access tokens through the JWT plugin's JWKS
+ * endpoint (`ARCHITECTURE.md` §15.1).
+ *
+ * Identity only: tenancy, roles, memberships and invitations stay in the
+ * kernel, so the organization plugin is not used. The token payload comes
+ * from `core.token_claims` (tenant, principal type, roles or scopes,
+ * platform admin), the one place claims are decided.
+ *
+ * Later plugins (two-factor, passkey; issue #133) slot into `plugins`
+ * below; their tables go into a platform migration like the others, and
+ * the schema-drift test keeps the two in step.
+ */
+import { betterAuth, type BetterAuthOptions } from "better-auth";
+import { jwt } from "better-auth/plugins/jwt";
+import type { Pool } from "pg";
+import type { AuthSettings } from "./config.ts";
+import { MailUnavailableError, templates, type Mailer } from "./mailer.ts";
+import {
+  accountFields,
+  jwksFields,
+  rateLimitFields,
+  sessionFields,
+  userAdditionalFields,
+  userFields,
+  verificationFields,
+} from "./schema.ts";
+
+/** Access-token lifetime (the engine checks membership on every request). */
+export const ACCESS_TOKEN_LIFETIME = "1h";
+
+/** Invitation links stay valid as long as the invitation itself (7 days). */
+export const INVITATION_LINK_SECONDS = 7 * 24 * 60 * 60;
+
+/** Recovery links expire after an hour. */
+export const RECOVERY_LINK_SECONDS = 60 * 60;
+
+/** Sign-in attempts per IP address and window (seconds). */
+export const SIGN_IN_RATE_LIMIT = { window: 60, max: 5 } as const;
+
+/** Resolves the kernel claims for one identity user. */
+export type ClaimsResolver = (userId: string) => Promise<Record<string, unknown>>;
+
+/** `core.token_claims` over the sidecar's own pool (execute grant only). */
+export function databaseClaims(pool: Pool): ClaimsResolver {
+  return async (userId) => {
+    const result = await pool.query<{ claims: Record<string, unknown> | null }>(
+      "select core.token_claims($1::uuid) as claims",
+      [userId],
+    );
+    return result.rows[0]?.claims ?? {};
+  };
+}
+
+export interface AuthDependencies {
+  /** The database BetterAuth reads and writes: a pool with `identity` on the search path. */
+  database: BetterAuthOptions["database"];
+  claims: ClaimsResolver;
+  mailer: Mailer | null;
+  /** Called after a password reset; `createAuth` marks the address verified. */
+  onPasswordReset?: (userId: string) => Promise<void>;
+}
+
+async function deliver(
+  mailer: Mailer | null,
+  to: string,
+  message: { subject: string; text: string },
+): Promise<void> {
+  if (mailer === null) throw new MailUnavailableError();
+  await mailer.send({ to, ...message });
+}
+
+/** Where a set-password link lands in the web app. */
+export function passwordLink(settings: AuthSettings, page: string, token: string): string {
+  return `${settings.webUrl}/${page}?token=${encodeURIComponent(token)}`;
+}
+
+/**
+ * The BetterAuth options for these settings. Exported on its own so the
+ * schema-drift test can read the expected tables without a database.
+ */
+export function authOptions(
+  settings: AuthSettings,
+  deps: Partial<AuthDependencies> = {},
+): BetterAuthOptions {
+  const mailer = deps.mailer ?? null;
+  const claims = deps.claims;
+  return {
+    appName: "JustERP",
+    baseURL: settings.publicUrl,
+    basePath: settings.basePath,
+    secret: settings.secret,
+    trustedOrigins: settings.trustedOrigins,
+    ...(deps.database === undefined ? {} : { database: deps.database }),
+    telemetry: { enabled: false },
+    advanced: {
+      database: { generateId: "uuid" },
+      ipAddress: { ipAddressHeaders: ["x-forwarded-for"] },
+    },
+    user: {
+      fields: userFields,
+      additionalFields: userAdditionalFields,
+      changeEmail: { enabled: true },
+    },
+    session: { fields: sessionFields },
+    account: { fields: accountFields },
+    verification: { fields: verificationFields },
+    rateLimit: {
+      enabled: true,
+      storage: "database",
+      modelName: "rate_limit",
+      fields: rateLimitFields,
+      customRules: { "/sign-in/email": { ...SIGN_IN_RATE_LIMIT } },
+    },
+    emailAndPassword: {
+      enabled: true,
+      disableSignUp: !settings.signupEnabled,
+      requireEmailVerification: settings.requireEmailVerification,
+      resetPasswordTokenExpiresIn: RECOVERY_LINK_SECONDS,
+      revokeSessionsOnPasswordReset: true,
+      sendResetPassword: async ({ user, token }) =>
+        deliver(
+          mailer,
+          user.email,
+          templates.recovery(passwordLink(settings, "reset-password", token)),
+        ),
+      // A reset link reached the inbox, so the holder owns the address.
+      onPasswordReset: async ({ user }) => {
+        if (!user.emailVerified) await deps.onPasswordReset?.(user.id);
+      },
+    },
+    emailVerification: {
+      ...(mailer === null
+        ? {}
+        : {
+            sendVerificationEmail: async ({ user, url }) =>
+              deliver(mailer, user.email, templates.verification(url)),
+          }),
+      autoSignInAfterVerification: false,
+    },
+    databaseHooks: {
+      session: {
+        create: {
+          // The user directory shows the last sign-in.
+          after: async (session, context) => {
+            await context?.context.internalAdapter.updateUser(session.userId, {
+              lastSignInAt: new Date(),
+            });
+          },
+        },
+      },
+    },
+    plugins: [
+      jwt({
+        jwks: { keyPairConfig: { alg: "ES256" } },
+        jwt: {
+          issuer: settings.jwtIssuer,
+          audience: settings.jwtAudience,
+          expirationTime: ACCESS_TOKEN_LIFETIME,
+          definePayload: async ({ user }) => ({
+            email: user.email,
+            ...(claims === undefined ? {} : await claims(user.id)),
+          }),
+        },
+        schema: { jwks: { fields: jwksFields } },
+      }),
+    ],
+  };
+}
+
+/** Build the live BetterAuth instance. */
+export function createAuth(settings: AuthSettings, deps: AuthDependencies) {
+  const auth = betterAuth(
+    authOptions(settings, {
+      ...deps,
+      onPasswordReset: async (userId) => {
+        const context = await auth.$context;
+        await context.internalAdapter.updateUser(userId, { emailVerified: true });
+      },
+    }),
+  );
+  return auth;
+}
+
+export type Auth = ReturnType<typeof createAuth>;

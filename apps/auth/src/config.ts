@@ -1,0 +1,115 @@
+/**
+ * Sidecar settings, read once from the environment (`.env.example`).
+ *
+ * Every value that changes between deployments comes from here; nothing
+ * else in the sidecar reads `process.env`. Missing required values fail
+ * at start-up with the variable name, never later inside a request.
+ */
+
+export interface SmtpSettings {
+  host: string;
+  port: number;
+  username: string;
+  password: string;
+  useStartTls: boolean;
+  fromAddress: string;
+  timeoutSeconds: number;
+}
+
+export interface AuthSettings {
+  /** Port the sidecar listens on. */
+  port: number;
+  /** Postgres URL for the `erp_auth` role (grants on `identity.*` only). */
+  databaseUrl: string;
+  /** Secret BetterAuth signs cookies and encrypts the JWKS private keys with. */
+  secret: string;
+  /** Public URL of the auth endpoints as the browser reaches them (cookies, links). */
+  publicUrl: string;
+  /** Path prefix of the public BetterAuth endpoints. */
+  basePath: string;
+  /** Web app URL: invitation and recovery links land there. */
+  webUrl: string;
+  /** Browser origins allowed to call the public endpoints. */
+  trustedOrigins: string[];
+  /** Shared secret for the engine-only `/internal/v1` endpoints; empty refuses them. */
+  internalSecret: string;
+  /** JWT `iss` and `aud` (must match the engine's `JWT_ISS` / `JWT_AUD`). */
+  jwtIssuer: string;
+  jwtAudience: string;
+  /** Public self-registration (off by default: users are invited). */
+  signupEnabled: boolean;
+  /** Password sign-in only after the address is proven (on by default). */
+  requireEmailVerification: boolean;
+  /** SMTP relay for invitation, verification and recovery mail; null disables mail. */
+  smtp: SmtpSettings | null;
+}
+
+export const DEFAULT_PORT = 7527;
+export const DEFAULT_BASE_PATH = "/auth";
+
+type Env = Record<string, string | undefined>;
+
+function required(env: Env, name: string): string {
+  const value = env[name]?.trim() ?? "";
+  if (value === "") throw new Error(`${name} is not configured`);
+  return value;
+}
+
+function flag(env: Env, name: string, fallback: boolean): boolean {
+  const raw = env[name]?.trim().toLowerCase() ?? "";
+  if (raw === "") return fallback;
+  if (["1", "true", "yes", "on"].includes(raw)) return true;
+  if (["0", "false", "no", "off"].includes(raw)) return false;
+  throw new Error(`${name} must be true or false, got ${JSON.stringify(env[name])}`);
+}
+
+function integer(env: Env, name: string, fallback: number): number {
+  const raw = env[name]?.trim() ?? "";
+  if (raw === "") return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value <= 0) throw new Error(`${name} must be a positive integer`);
+  return value;
+}
+
+function smtpSettings(env: Env): SmtpSettings | null {
+  const host = env["JUSTERP_SMTP_HOST"]?.trim() ?? "";
+  if (host === "") return null;
+  return {
+    host,
+    port: integer(env, "JUSTERP_SMTP_PORT", 587),
+    username: env["JUSTERP_SMTP_USERNAME"]?.trim() ?? "",
+    password: env["JUSTERP_SMTP_PASSWORD"] ?? "",
+    useStartTls: flag(env, "JUSTERP_SMTP_USE_STARTTLS", true),
+    fromAddress: env["JUSTERP_SMTP_FROM_ADDRESS"]?.trim() || "justerp@localhost",
+    timeoutSeconds: Number(env["JUSTERP_SMTP_TIMEOUT_SECONDS"] ?? "15") || 15,
+  };
+}
+
+function trimSlash(url: string): string {
+  return url.replace(/\/+$/, "");
+}
+
+/** Parse the sidecar settings; throws with the variable name when one is missing. */
+export function loadSettings(env: Env = process.env): AuthSettings {
+  const publicUrl = trimSlash(required(env, "AUTH_PUBLIC_URL"));
+  const webUrl = trimSlash(env["AUTH_WEB_URL"]?.trim() || publicUrl);
+  const origins = (env["AUTH_TRUSTED_ORIGINS"] ?? "")
+    .split(",")
+    .map((origin) => trimSlash(origin.trim()))
+    .filter((origin) => origin !== "");
+  return {
+    port: integer(env, "AUTH_PORT", DEFAULT_PORT),
+    databaseUrl: required(env, "AUTH_DATABASE_URL"),
+    secret: required(env, "AUTH_SECRET"),
+    publicUrl,
+    basePath: DEFAULT_BASE_PATH,
+    webUrl,
+    trustedOrigins: [...new Set([new URL(webUrl).origin, ...origins])],
+    internalSecret: env["AUTH_INTERNAL_SECRET"] ?? "",
+    jwtIssuer: required(env, "JWT_ISS"),
+    jwtAudience: required(env, "JWT_AUD"),
+    signupEnabled: flag(env, "AUTH_SIGNUP_ENABLED", false),
+    requireEmailVerification: flag(env, "AUTH_REQUIRE_EMAIL_VERIFICATION", true),
+    smtp: smtpSettings(env),
+  };
+}

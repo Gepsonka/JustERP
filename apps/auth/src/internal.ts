@@ -1,0 +1,294 @@
+/**
+ * Engine-only admin endpoints under `/internal/v1` (server to server).
+ *
+ * The kernel calls these to invite and provision users, send recovery
+ * mail, read contact facts, change an email or password, and revoke every
+ * session of a user. They are authenticated with the shared
+ * `AUTH_INTERNAL_SECRET` (bearer), refused outright while it is unset,
+ * and never routed to browsers: the web proxies forward only the public
+ * BetterAuth prefix.
+ */
+import { timingSafeEqual } from "node:crypto";
+import { generateId } from "better-auth";
+import type { AuthSettings } from "./config.ts";
+import { INVITATION_LINK_SECONDS, passwordLink, type Auth } from "./auth.ts";
+import { MailUnavailableError, templates, type Mailer } from "./mailer.ts";
+
+export const INTERNAL_PREFIX = "/internal/v1";
+
+/** Minimum password length (BetterAuth's default, repeated for clear errors). */
+const MIN_PASSWORD_LENGTH = 8;
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export interface InternalResponse {
+  status: number;
+  body?: unknown;
+}
+
+export interface InternalRequest {
+  method: string;
+  path: string;
+  authorization: string | undefined;
+  body: unknown;
+}
+
+interface IdentityUser {
+  id: string;
+  email: string;
+  emailVerified: boolean;
+  createdAt: Date;
+  lastSignInAt?: Date | null;
+}
+
+export interface InternalDependencies {
+  auth: Auth;
+  settings: AuthSettings;
+  mailer: Mailer | null;
+}
+
+function json(status: number, body?: unknown): InternalResponse {
+  return body === undefined ? { status } : { status, body };
+}
+
+function problem(status: number, code: string, detail: string): InternalResponse {
+  return json(status, { code, detail });
+}
+
+/** Constant-time bearer check; an unset secret refuses every call. */
+export function authorized(secret: string, header: string | undefined): boolean {
+  if (secret === "" || header === undefined) return false;
+  const [scheme, token] = header.split(" ", 2);
+  if (scheme?.toLowerCase() !== "bearer" || token === undefined) return false;
+  const expected = Buffer.from(secret);
+  const given = Buffer.from(token.trim());
+  return expected.length === given.length && timingSafeEqual(expected, given);
+}
+
+function field(body: unknown, name: string): unknown {
+  return typeof body === "object" && body !== null
+    ? (body as Record<string, unknown>)[name]
+    : undefined;
+}
+
+function emailField(body: unknown): string | null {
+  const raw = field(body, "email");
+  if (typeof raw !== "string") return null;
+  const email = raw.trim().toLowerCase();
+  return email.length <= 320 && EMAIL_PATTERN.test(email) ? email : null;
+}
+
+function passwordField(body: unknown): string | null | undefined {
+  const raw = field(body, "password");
+  if (raw === undefined || raw === null) return undefined;
+  return typeof raw === "string" && raw.length >= MIN_PASSWORD_LENGTH ? raw : null;
+}
+
+function userOut(user: IdentityUser): Record<string, unknown> {
+  return {
+    id: user.id,
+    email: user.email,
+    email_verified: user.emailVerified,
+    created_at: user.createdAt.toISOString(),
+    last_sign_in_at: user.lastSignInAt ? new Date(user.lastSignInAt).toISOString() : null,
+  };
+}
+
+/** The engine-facing admin API over one BetterAuth instance. */
+export function internalHandler(deps: InternalDependencies) {
+  const { auth, settings, mailer } = deps;
+
+  async function findUser(id: string): Promise<IdentityUser | null> {
+    if (!UUID_PATTERN.test(id)) return null;
+    const ctx = await auth.$context;
+    return (await ctx.internalAdapter.findUserById(id)) as IdentityUser | null;
+  }
+
+  async function createUser(
+    email: string,
+    password: string | undefined,
+    emailVerified: boolean,
+  ): Promise<IdentityUser> {
+    const ctx = await auth.$context;
+    const user = (await ctx.internalAdapter.createUser(
+      {
+        email,
+        name: email.split("@")[0] ?? email,
+        emailVerified,
+      },
+      { method: "admin" },
+    )) as IdentityUser;
+    if (password !== undefined) {
+      await ctx.internalAdapter.createAccount({
+        userId: user.id,
+        providerId: "credential",
+        accountId: user.id,
+        password: await ctx.password.hash(password),
+      });
+    }
+    return user;
+  }
+
+  /** A set-password token in BetterAuth's own reset format (single use). */
+  async function setPasswordToken(userId: string, seconds: number): Promise<string> {
+    const ctx = await auth.$context;
+    const token = generateId(24);
+    await ctx.internalAdapter.createVerificationValue({
+      value: userId,
+      identifier: `reset-password:${token}`,
+      expiresAt: new Date(Date.now() + seconds * 1000),
+    });
+    return token;
+  }
+
+  async function config(): Promise<InternalResponse> {
+    return json(200, {
+      signup_enabled: settings.signupEnabled,
+      email_verification_required: settings.requireEmailVerification,
+      mail_enabled: mailer !== null,
+    });
+  }
+
+  async function provision(body: unknown): Promise<InternalResponse> {
+    const email = emailField(body);
+    const password = passwordField(body);
+    if (email === null) return problem(422, "invalid_email", "email is missing or malformed");
+    if (password === null) {
+      return problem(
+        422,
+        "invalid_password",
+        `password needs at least ${MIN_PASSWORD_LENGTH} characters`,
+      );
+    }
+    const ctx = await auth.$context;
+    if (await ctx.internalAdapter.findUserByEmail(email)) {
+      return problem(409, "user_exists", "this address is already registered");
+    }
+    const user = await createUser(email, password, field(body, "email_verified") === true);
+    return json(201, userOut(user));
+  }
+
+  async function invite(body: unknown): Promise<InternalResponse> {
+    const email = emailField(body);
+    if (email === null) return problem(422, "invalid_email", "email is missing or malformed");
+    // Nothing is created without a mailer: the caller provisions instead.
+    if (mailer === null)
+      return problem(503, "mail_unavailable", new MailUnavailableError().message);
+    const ctx = await auth.$context;
+    if (await ctx.internalAdapter.findUserByEmail(email)) {
+      return problem(409, "user_exists", "this address is already registered");
+    }
+    const user = await createUser(email, undefined, false);
+    const token = await setPasswordToken(user.id, INVITATION_LINK_SECONDS);
+    try {
+      await mailer.send({
+        to: email,
+        ...templates.invitation(passwordLink(settings, "accept-invitation", token)),
+      });
+    } catch (error) {
+      await ctx.internalAdapter.deleteUser(user.id);
+      console.warn("invitation email failed", error instanceof Error ? error.message : error);
+      return problem(503, "mail_failed", "the invitation email could not be sent");
+    }
+    return json(201, userOut(user));
+  }
+
+  async function recover(id: string): Promise<InternalResponse> {
+    const user = await findUser(id);
+    if (user === null) return problem(404, "unknown_user", "unknown user");
+    if (mailer === null)
+      return problem(503, "mail_unavailable", new MailUnavailableError().message);
+    await auth.api.requestPasswordReset({ body: { email: user.email } });
+    return json(204);
+  }
+
+  async function update(id: string, body: unknown): Promise<InternalResponse> {
+    const user = await findUser(id);
+    if (user === null) return problem(404, "unknown_user", "unknown user");
+    const ctx = await auth.$context;
+    const password = passwordField(body);
+    if (password === null) {
+      return problem(
+        422,
+        "invalid_password",
+        `password needs at least ${MIN_PASSWORD_LENGTH} characters`,
+      );
+    }
+    if (field(body, "email") !== undefined) {
+      const email = emailField(body);
+      if (email === null) return problem(422, "invalid_email", "email is malformed");
+      const owner = (await ctx.internalAdapter.findUserByEmail(email)) as {
+        user: IdentityUser;
+      } | null;
+      if (owner !== null && owner.user.id !== id) {
+        return problem(409, "user_exists", "this address is already registered");
+      }
+      await ctx.internalAdapter.updateUser(id, { email, emailVerified: true });
+    }
+    if (password !== undefined) {
+      const hash = await ctx.password.hash(password);
+      if (await ctx.internalAdapter.findCredentialAccount(id)) {
+        await ctx.internalAdapter.updatePassword(id, hash);
+      } else {
+        await ctx.internalAdapter.createAccount({
+          userId: id,
+          providerId: "credential",
+          accountId: id,
+          password: hash,
+        });
+      }
+    }
+    return json(200, userOut((await findUser(id)) ?? user));
+  }
+
+  async function revokeSessions(id: string): Promise<InternalResponse> {
+    const user = await findUser(id);
+    if (user === null) return problem(404, "unknown_user", "unknown user");
+    const ctx = await auth.$context;
+    const sessions = await ctx.internalAdapter.listSessions(id);
+    await ctx.internalAdapter.deleteUserSessions(id);
+    return json(200, { revoked: sessions.length });
+  }
+
+  async function remove(id: string): Promise<InternalResponse> {
+    const user = await findUser(id);
+    if (user !== null) await (await auth.$context).internalAdapter.deleteUser(id);
+    return json(204);
+  }
+
+  return async function handle(request: InternalRequest): Promise<InternalResponse> {
+    if (settings.internalSecret === "") {
+      return problem(503, "internal_api_disabled", "AUTH_INTERNAL_SECRET is not configured");
+    }
+    if (!authorized(settings.internalSecret, request.authorization)) {
+      return problem(401, "unauthorized", "missing or wrong internal secret");
+    }
+    const path = request.path.slice(INTERNAL_PREFIX.length);
+    const segments = path.split("/").filter((segment) => segment !== "");
+    const [resource, id, action] = segments;
+    const method = request.method.toUpperCase();
+    if (resource === "config" && segments.length === 1 && method === "GET") return config();
+    if (resource === "invitations" && segments.length === 1 && method === "POST") {
+      return invite(request.body);
+    }
+    if (resource === "users" && segments.length === 1 && method === "POST") {
+      return provision(request.body);
+    }
+    if (resource === "users" && id !== undefined && segments.length === 2) {
+      if (method === "GET") {
+        const user = await findUser(id);
+        return user === null
+          ? problem(404, "unknown_user", "unknown user")
+          : json(200, userOut(user));
+      }
+      if (method === "PATCH") return update(id, request.body);
+      if (method === "DELETE") return remove(id);
+    }
+    if (resource === "users" && id !== undefined && segments.length === 3 && method === "POST") {
+      if (action === "recovery") return recover(id);
+      if (action === "revoke-sessions") return revokeSessions(id);
+    }
+    return problem(404, "not_found", "unknown internal endpoint");
+  };
+}

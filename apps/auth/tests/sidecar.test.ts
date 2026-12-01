@@ -1,0 +1,288 @@
+/**
+ * The sidecar end to end over the in-memory adapter: the internal admin
+ * API, invitations and recovery through the mailer, password sign-in,
+ * and the ES256 access tokens with the kernel claims.
+ */
+import { createLocalJWKSet, decodeProtectedHeader, jwtVerify } from "jose";
+import { describe, expect, it } from "vitest";
+import { authorized, internalHandler, type InternalResponse } from "../src/internal.ts";
+import {
+  INTERNAL_SECRET,
+  WEB_URL,
+  cookieFrom,
+  memoryAuth,
+  publicCall,
+  testSettings,
+  type TestAuth,
+} from "./helpers.ts";
+
+function internal(target: TestAuth) {
+  const handle = internalHandler(target);
+  return (method: string, path: string, body?: unknown, secret = INTERNAL_SECRET) =>
+    handle({
+      method,
+      path: `/internal/v1${path}`,
+      authorization: secret === "" ? undefined : `Bearer ${secret}`,
+      body,
+    });
+}
+
+function bodyOf(response: InternalResponse): Record<string, unknown> {
+  return response.body as Record<string, unknown>;
+}
+
+async function provision(target: TestAuth, email: string, password = "correct-horse-1") {
+  const call = internal(target);
+  const created = await call("POST", "/users", { email, password, email_verified: true });
+  expect(created.status).toBe(201);
+  return String(bodyOf(created)["id"]);
+}
+
+async function signIn(target: TestAuth, email: string, password = "correct-horse-1") {
+  return publicCall(target.auth, "/sign-in/email", { body: { email, password } });
+}
+
+async function accessToken(target: TestAuth, cookie: string): Promise<string> {
+  const response = await publicCall(target.auth, "/token", { cookie });
+  expect(response.status).toBe(200);
+  return ((await response.json()) as { token: string }).token;
+}
+
+describe("internal API authentication", () => {
+  it("refuses every call while AUTH_INTERNAL_SECRET is unset", async () => {
+    const target = memoryAuth({ settings: testSettings({ AUTH_INTERNAL_SECRET: "" }) });
+    const response = await internal(target)("GET", "/config", undefined, "");
+    expect(response.status).toBe(503);
+    expect(bodyOf(response)["code"]).toBe("internal_api_disabled");
+  });
+
+  it("rejects a missing or wrong secret", async () => {
+    const call = internal(memoryAuth());
+    expect((await call("GET", "/config", undefined, "")).status).toBe(401);
+    expect((await call("GET", "/config", undefined, "wrong")).status).toBe(401);
+  });
+
+  it("compares the bearer secret exactly", () => {
+    expect(authorized("s3cret", "Bearer s3cret")).toBe(true);
+    expect(authorized("s3cret", "bearer s3cret")).toBe(true);
+    expect(authorized("s3cret", "Bearer s3cre")).toBe(false);
+    expect(authorized("s3cret", "Basic s3cret")).toBe(false);
+    expect(authorized("", "Bearer ")).toBe(false);
+  });
+
+  it("answers unknown internal paths with 404", async () => {
+    expect((await internal(memoryAuth())("GET", "/nothing")).status).toBe(404);
+  });
+});
+
+describe("configuration for the invitation gate", () => {
+  it("reports sign-up, verification and mail", async () => {
+    const response = await internal(memoryAuth({ mail: false }))("GET", "/config");
+    expect(response).toEqual({
+      status: 200,
+      body: { signup_enabled: false, email_verification_required: true, mail_enabled: false },
+    });
+  });
+
+  it("follows AUTH_SIGNUP_ENABLED and AUTH_REQUIRE_EMAIL_VERIFICATION", async () => {
+    const settings = testSettings({
+      AUTH_SIGNUP_ENABLED: "true",
+      AUTH_REQUIRE_EMAIL_VERIFICATION: "false",
+    });
+    const response = await internal(memoryAuth({ settings }))("GET", "/config");
+    expect(bodyOf(response)).toMatchObject({
+      signup_enabled: true,
+      email_verification_required: false,
+      mail_enabled: true,
+    });
+  });
+
+  it("keeps public sign-up closed by default", async () => {
+    const target = memoryAuth();
+    const response = await publicCall(target.auth, "/sign-up/email", {
+      body: { email: "stranger@example.com", password: "correct-horse-1", name: "Stranger" },
+    });
+    expect(response.status).toBeGreaterThanOrEqual(400);
+  });
+});
+
+describe("provisioning", () => {
+  it("creates a user that can sign in, and refuses a duplicate", async () => {
+    const target = memoryAuth();
+    const id = await provision(target, "Ada@Example.com");
+    const read = await internal(target)("GET", `/users/${id}`);
+    expect(bodyOf(read)).toMatchObject({ id, email: "ada@example.com", email_verified: true });
+
+    const again = await internal(target)("POST", "/users", { email: "ada@example.com" });
+    expect(again.status).toBe(409);
+    expect((await signIn(target, "ada@example.com")).status).toBe(200);
+  });
+
+  it("validates the address and the password length", async () => {
+    const call = internal(memoryAuth());
+    expect((await call("POST", "/users", { email: "not-an-address" })).status).toBe(422);
+    expect(
+      (await call("POST", "/users", { email: "a@example.com", password: "short" })).status,
+    ).toBe(422);
+  });
+
+  it("refuses password sign-in before the address is verified", async () => {
+    const target = memoryAuth();
+    await internal(target)("POST", "/users", {
+      email: "pending@example.com",
+      password: "correct-horse-1",
+    });
+    expect((await signIn(target, "pending@example.com")).status).toBe(403);
+  });
+
+  it("deletes users and reports unknown ids", async () => {
+    const target = memoryAuth();
+    const id = await provision(target, "gone@example.com");
+    expect((await internal(target)("DELETE", `/users/${id}`)).status).toBe(204);
+    expect((await internal(target)("GET", `/users/${id}`)).status).toBe(404);
+    expect((await internal(target)("GET", "/users/not-a-uuid")).status).toBe(404);
+  });
+});
+
+describe("invitations", () => {
+  it("is unavailable without a mailer and creates nothing", async () => {
+    const target = memoryAuth({ mail: false });
+    const response = await internal(target)("POST", "/invitations", { email: "new@example.com" });
+    expect(response.status).toBe(503);
+    expect(bodyOf(response)["code"]).toBe("mail_unavailable");
+    expect((await internal(target)("POST", "/users", { email: "new@example.com" })).status).toBe(
+      201,
+    );
+  });
+
+  it("mails a set-password link that verifies the address and enables sign-in", async () => {
+    const target = memoryAuth();
+    const invited = await internal(target)("POST", "/invitations", { email: "new@example.com" });
+    expect(invited.status).toBe(201);
+    expect(bodyOf(invited)["email_verified"]).toBe(false);
+
+    const mail = target.mailer?.sent.at(-1);
+    expect(mail?.to).toBe("new@example.com");
+    expect(mail?.text).toContain(`${WEB_URL}/accept-invitation?token=`);
+
+    const reset = await publicCall(target.auth, "/reset-password", {
+      body: { token: target.mailer?.lastToken(), newPassword: "invited-pass-1" },
+    });
+    expect(reset.status).toBe(200);
+    const id = String(bodyOf(invited)["id"]);
+    expect(bodyOf(await internal(target)("GET", `/users/${id}`))["email_verified"]).toBe(true);
+    expect((await signIn(target, "new@example.com", "invited-pass-1")).status).toBe(200);
+  });
+
+  it("refuses to invite a registered address", async () => {
+    const target = memoryAuth();
+    await provision(target, "taken@example.com");
+    expect(
+      (await internal(target)("POST", "/invitations", { email: "taken@example.com" })).status,
+    ).toBe(409);
+  });
+});
+
+describe("recovery, updates and sessions", () => {
+  it("mails a recovery link to the web app's reset page", async () => {
+    const target = memoryAuth();
+    const id = await provision(target, "lost@example.com");
+    expect((await internal(target)("POST", `/users/${id}/recovery`)).status).toBe(204);
+    expect(target.mailer?.sent.at(-1)?.text).toContain(`${WEB_URL}/reset-password?token=`);
+  });
+
+  it("reports recovery unavailable without a mailer", async () => {
+    const target = memoryAuth({ mail: false });
+    const id = await provision(target, "lost@example.com");
+    expect((await internal(target)("POST", `/users/${id}/recovery`)).status).toBe(503);
+  });
+
+  it("changes the email and the password", async () => {
+    const target = memoryAuth();
+    const id = await provision(target, "old@example.com");
+    const updated = await internal(target)("PATCH", `/users/${id}`, {
+      email: "renamed@example.com",
+      password: "brand-new-pass-1",
+    });
+    expect(bodyOf(updated)["email"]).toBe("renamed@example.com");
+    expect((await signIn(target, "renamed@example.com", "brand-new-pass-1")).status).toBe(200);
+    expect((await signIn(target, "renamed@example.com")).status).toBe(401);
+  });
+
+  it("refuses an email another user holds", async () => {
+    const target = memoryAuth();
+    const id = await provision(target, "one@example.com");
+    await provision(target, "two@example.com");
+    const response = await internal(target)("PATCH", `/users/${id}`, { email: "two@example.com" });
+    expect(response.status).toBe(409);
+  });
+
+  it("revokes every session of a user", async () => {
+    const target = memoryAuth();
+    const id = await provision(target, "busy@example.com");
+    const first = cookieFrom(await signIn(target, "busy@example.com"));
+    await signIn(target, "busy@example.com");
+    const revoked = await internal(target)("POST", `/users/${id}/revoke-sessions`);
+    expect(bodyOf(revoked)["revoked"]).toBe(2);
+    expect((await publicCall(target.auth, "/token", { cookie: first })).status).toBe(401);
+  });
+});
+
+describe("access tokens", () => {
+  it("are ES256 JWTs with the issuer, audience, email and kernel claims", async () => {
+    const target = memoryAuth({
+      claims: async (userId) => ({
+        tenant_id: "tenant-for-" + userId,
+        principal_type: "user",
+        roles: ["Tenant Admin"],
+        platform_admin: false,
+      }),
+    });
+    const id = await provision(target, "claims@example.com");
+    const token = await accessToken(target, cookieFrom(await signIn(target, "claims@example.com")));
+
+    expect(decodeProtectedHeader(token).alg).toBe("ES256");
+    const jwks = (await (await publicCall(target.auth, "/jwks")).json()) as {
+      keys: Parameters<typeof createLocalJWKSet>[0]["keys"];
+    };
+    const { payload } = await jwtVerify(token, createLocalJWKSet({ keys: jwks.keys }), {
+      issuer: target.settings.jwtIssuer,
+      audience: target.settings.jwtAudience,
+    });
+    expect(payload).toMatchObject({
+      sub: id,
+      email: "claims@example.com",
+      tenant_id: `tenant-for-${id}`,
+      principal_type: "user",
+      roles: ["Tenant Admin"],
+      platform_admin: false,
+    });
+    expect((payload.exp ?? 0) - (payload.iat ?? 0)).toBe(3600);
+  });
+
+  it("re-reads the claims for every token (tenant switch)", async () => {
+    let tenant = "first";
+    const target = memoryAuth({ claims: async () => ({ tenant_id: tenant }) });
+    await provision(target, "switch@example.com");
+    const cookie = cookieFrom(await signIn(target, "switch@example.com"));
+    const before = await accessToken(target, cookie);
+    tenant = "second";
+    const after = await accessToken(target, cookie);
+    const claim = (token: string) =>
+      JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString()) as {
+        tenant_id: string;
+      };
+    expect(claim(before).tenant_id).toBe("first");
+    expect(claim(after).tenant_id).toBe("second");
+  });
+
+  it("rate-limits repeated sign-in attempts", async () => {
+    const target = memoryAuth();
+    await provision(target, "limited@example.com");
+    const statuses: number[] = [];
+    for (let attempt = 0; attempt < 7; attempt += 1) {
+      statuses.push((await signIn(target, "limited@example.com", "wrong-password")).status);
+    }
+    expect(statuses).toContain(429);
+  });
+});
