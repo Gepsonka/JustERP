@@ -321,7 +321,7 @@ async function collectConsoleErrors(page: Page, ignore?: RegExp): Promise<string
   const errors: string[] = [];
   page.on("console", (message) => {
     if (message.type() === "error") {
-      if (ignore !== undefined && ignore.test(message.text())) return;
+      if (ignore?.test(message.text()) === true) return;
       errors.push(message.text());
     }
   });

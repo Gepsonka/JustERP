@@ -92,7 +92,7 @@ export function createSseChannelFactory(options?: SseChannelOptions): ChannelFac
     for (const entity of watched) params.append("entity", entity);
     const url = `${baseUrl}/api/v1/realtime/stream?${params.toString()}`;
     let handler: ((hint: RealtimeHint) => void) | null = null;
-    const reconnectHandlers: Array<() => void> = [];
+    const reconnectHandlers: (() => void)[] = [];
     let stopped = false;
     let controller: AbortController | null = null;
     let attempt = 0;
@@ -179,9 +179,11 @@ export function createSseChannelFactory(options?: SseChannelOptions): ChannelFac
           }
           hasConnected = true;
           await readBody(response.body);
+          // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- unsubscribe() flips `stopped` while this awaits
           if (stopped) return;
           await backoff();
         } catch {
+          // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- unsubscribe() flips `stopped` while this awaits
           if (stopped) return;
           await backoff();
         }
