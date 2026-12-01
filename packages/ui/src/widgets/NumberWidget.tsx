@@ -1,5 +1,3 @@
-import type { JSX } from "react";
-import { useState } from "react";
 import {
   currencyValueFractionDigits,
   decimalStringFromValue,
@@ -9,8 +7,9 @@ import {
   parseDecimalInput,
   type WidgetProps,
 } from "@justerp/engine";
-import { FieldShell, errorClass, isLocked } from "./field.js";
+import { type JSX, useState } from "react";
 import { Input } from "../components/ui/input.js";
+import { FieldShell, errorClass, isLocked } from "./field.js";
 
 export type NumberKind = "decimal" | "currency" | "percent" | "quantity";
 
@@ -101,8 +100,8 @@ export function NumberWidget(
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<string | null>(null);
   const documentCurrency =
-    typeof props.formValues?.["currency_code"] === "string"
-      ? String(props.formValues["currency_code"])
+    typeof props.formValues?.currency_code === "string"
+      ? props.formValues.currency_code
       : undefined;
   const displayDef =
     kind === "currency" && currencyOf(def) === undefined && documentCurrency !== undefined
@@ -123,9 +122,7 @@ export function NumberWidget(
                 ? ""
                 : formatNumber(current, kind, displayDef, props.locale)
           }
-          placeholder={
-            def.options?.placeholder !== undefined ? String(def.options.placeholder) : undefined
-          }
+          placeholder={def.options?.placeholder ?? undefined}
           required={def.required}
           aria-required={def.required}
           aria-invalid={error !== undefined}

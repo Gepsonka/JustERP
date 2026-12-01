@@ -1,9 +1,8 @@
-import { useState } from "react";
-import type { JSX } from "react";
-import { useNavigate } from "react-router-dom";
-import { ShoppingCart } from "lucide-react";
 import { recordDocField, useI18n, type RecordActionSlotProps } from "@justerp/engine";
 import { Button } from "@justerp/ui";
+import { ShoppingCart } from "lucide-react";
+import { useState, type JSX } from "react";
+import { useNavigate } from "react-router-dom";
 import { makeOrder } from "./salesApi.js";
 
 /**
@@ -34,7 +33,7 @@ export function MakeOrderButton(props: RecordActionSlotProps): JSX.Element | nul
     try {
       const created = await makeOrder(documentId as string);
       props.reload?.();
-      navigate(`/app/sales.SalesOrder/${created.id}`);
+      void navigate(`/app/sales.SalesOrder/${created.id}`);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : t("sales.order.create_failed"));
     } finally {

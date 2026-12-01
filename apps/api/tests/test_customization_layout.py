@@ -196,7 +196,8 @@ async def test_view_patch_round_trip_moves_etag(seed: dict[str, Any]) -> None:
     )
     assert created.status_code == 201, created.text
     body = created.json()
-    assert body["view"] == "form" and body["target"] == FORM_VIEW
+    assert body["view"] == "form"
+    assert body["target"] == FORM_VIEW
     assert body["operations"] == _hide_phone_ops()
 
     after = await _request(app, "GET", f"/api/v1/meta/{ENTITY}")
@@ -572,8 +573,10 @@ async def test_orphan_report_discard_and_repoint(seed: dict[str, Any]) -> None:
     orphans = await _request(app, "GET", f"/api/v1/meta/{ENTITY}/orphans")
     assert orphans.status_code == 200, orphans.text
     items = orphans.json()
-    assert len(items) == 1 and items[0]["id"] == row_id
-    assert items[0]["orphaned"] is True and items[0]["orphan_reason"]
+    assert len(items) == 1
+    assert items[0]["id"] == row_id
+    assert items[0]["orphaned"] is True
+    assert items[0]["orphan_reason"]
 
     bad_repoint = await _request(
         app,

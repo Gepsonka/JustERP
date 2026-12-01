@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sys
 import uuid
 from collections.abc import AsyncIterator
@@ -55,6 +56,14 @@ async def _connect() -> asyncpg.Connection:
         return await asyncpg.connect(ADMIN_DSN)
     except (OSError, asyncpg.PostgresError) as exc:
         pytest.skip(f"no live database: {exc}")
+
+
+def _link_dir(link: Path, target: Path) -> None:
+    """Symlink ``target`` at ``link``, or copy it where symlinks need privileges (Windows)."""
+    try:
+        link.symlink_to(target, target_is_directory=True)
+    except OSError:
+        shutil.copytree(target, link)
 
 
 @pytest_asyncio.fixture
@@ -257,7 +266,7 @@ async def scratch_upgrade(
 ) -> AsyncIterator[dict[str, Any]]:
     """Install v1 + every customization kind on two tenants (real sync path)."""
     module = f"up42{uuid.uuid4().hex[:10]}"
-    (tmp_path / "schemas").symlink_to(REPO_ROOT / "schemas", target_is_directory=True)
+    _link_dir(tmp_path / "schemas", REPO_ROOT / "schemas")
     migrations = _write_module(tmp_path, module, fields=V1_FIELDS)
     await apply_module_migrations(admin, module, migrations)
     result = await sync_module_metadata(module, conn=admin, repo_root=tmp_path)
@@ -406,7 +415,7 @@ async def test_removal_orphans_and_tenant_keeps_working(
     that survive, so they keep applying and the tenant keeps working on a
     valid compiled entity.
     """
-    v2_fields: list[dict[str, Any]] = [f for f in V1_FIELDS if f["name"] not in ("title",)]
+    v2_fields: list[dict[str, Any]] = [f for f in V1_FIELDS if f["name"] != "title"]
     report = await _upgrade_to(
         admin, scratch_upgrade, v2_fields, with_kanban=False, extra_migration=True
     )

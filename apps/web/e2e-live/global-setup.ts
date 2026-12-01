@@ -18,8 +18,8 @@ import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { stackEnv } from "./stack-env.js";
 
 const run = promisify(execFile);
@@ -34,7 +34,7 @@ async function globalSetup(): Promise<void> {
   const databaseUrl = stackEnv("DATABASE_URL");
   const supabaseUrl = stackEnv("SUPABASE_URL");
   if (databaseUrl === "" || supabaseUrl === "") {
-    if (process.env["CI"] !== undefined && process.env["CI"] !== "") {
+    if (process.env.CI !== undefined && process.env.CI !== "") {
       throw new Error("live Supabase stack absent (CI requires it): refusing to skip");
     }
     writeFileSync(outFile, JSON.stringify({ skipped: true }, null, 2) + "\n");
@@ -47,7 +47,7 @@ async function globalSetup(): Promise<void> {
       : `Pilot-Live-${randomBytes(9).toString("base64url")}!`;
   // Workers inherit the parent environment, so the specs read the same
   // password from `process.env` without it touching the summary file.
-  process.env["PILOT_PASSWORD"] = password;
+  process.env.PILOT_PASSWORD = password;
   const summaryFile = resolve(outDir, "pilot-live-summary.json");
   const env = {
     ...process.env,
@@ -75,14 +75,14 @@ async function globalSetup(): Promise<void> {
   const summary = JSON.parse(readFileSync(summaryFile, "utf8")) as Record<string, unknown>;
   const forSpecs = {
     skipped: false,
-    slug: summary["slug"],
-    tenant_id: summary["tenant_id"],
-    users: summary["users"],
-    customer_id: summary["customer_id"],
-    supplier_id: summary["supplier_id"],
-    item_a_id: summary["item_a_id"],
-    item_b_id: summary["item_b_id"],
-    warehouse_id: summary["warehouse_id"],
+    slug: summary.slug,
+    tenant_id: summary.tenant_id,
+    users: summary.users,
+    customer_id: summary.customer_id,
+    supplier_id: summary.supplier_id,
+    item_a_id: summary.item_a_id,
+    item_b_id: summary.item_b_id,
+    warehouse_id: summary.warehouse_id,
   };
   writeFileSync(outFile, JSON.stringify(forSpecs, null, 2) + "\n");
   try {

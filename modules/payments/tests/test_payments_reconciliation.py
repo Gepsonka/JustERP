@@ -12,7 +12,6 @@ from erp_payments.matching import reconciliation_summary
 class _MissingServices:
     def optional(self, name: str) -> None:
         del name
-        return None
 
 
 class _CurrencyService:

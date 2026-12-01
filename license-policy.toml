@@ -90,3 +90,13 @@ reason = "Build-time require helper in the docs toolchain; actually MIT (license
 package = "sax"
 license = "BlueOak-1.0.0"
 reason = "Permissive (OSI-approved, MIT-like) XML parser used by Mermaid for diagram parsing."
+
+[[exceptions]]
+package = "minimatch"
+license = "BlueOak-1.0.0"
+reason = "Permissive (OSI-approved, MIT-like); transitive dev dependency of typescript-eslint (typescript-estree)."
+
+[[exceptions]]
+package = "@isaacs/nonrecursive-glob-match"
+license = "BlueOak-1.0.0"
+reason = "Permissive (OSI-approved, MIT-like); transitive dev dependency of typescript-eslint (typescript-estree)."

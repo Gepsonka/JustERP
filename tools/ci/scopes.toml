@@ -10,10 +10,25 @@
 all = [".github/workflows/**", "tools/ci/**"]
 
 [kinds.python]
-paths = ["pyproject.toml", "uv.lock", ".python-version"]
+# ruff-baseline.toml is part of the ruff configuration (pyproject.toml extends it).
+paths = ["pyproject.toml", "uv.lock", ".python-version", "ruff-baseline.toml"]
 
 [kinds.node]
-paths = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "tsconfig.base.json", ".npmrc"]
+# eslint.config.js is the one shared ESLint config every package lints with.
+paths = [
+  "package.json",
+  "pnpm-lock.yaml",
+  "pnpm-workspace.yaml",
+  "tsconfig.base.json",
+  ".npmrc",
+  "eslint.config.js",
+  # The shared `justerp-jsdom` Vitest environment.
+  "tools/vitest-env/**",
+]
+
+[kinds.module]
+# Module frontends run their tests in the shared `justerp-jsdom` Vitest environment.
+paths = ["tools/vitest-env/**"]
 
 # --- Python packages and apps -------------------------------------------------------------
 
@@ -166,6 +181,11 @@ paths = ["packages/ui/**", "schemas/theme.schema.json"]
 package = "@justerp/ui"
 extra = ["pnpm --filter @justerp/ui build:theme --check"]
 
+[scopes.vitest-env]
+kind = "node"
+paths = ["tools/vitest-env/**"]
+package = "vitest-environment-justerp-jsdom"
+
 [scopes.web]
 kind = "node"
 paths = ["apps/web/**"]
@@ -174,6 +194,32 @@ package = "@justerp/web"
 extra = ["pnpm --filter @justerp/web build"]
 
 # --- Cross-cutting ------------------------------------------------------------------------
+
+[scopes.lint]
+kind = "lint"
+# Repository-wide static checks (the `lint` job in tests.yml): Prettier over every format it
+# handles, sqlfluff for SQL, yamllint, shellcheck/actionlint and the JSON Schema metaschema
+# check, all through tools/ci/lint_files.py. Python (ruff, mypy) and TypeScript (ESLint) are
+# linted inside their own scope jobs.
+paths = [
+  "**/*.sql",
+  "**/*.yaml",
+  "**/*.yml",
+  "**/*.sh",
+  "**/*.json",
+  "**/*.md",
+  "**/*.mdx",
+  "**/*.css",
+  "**/*.ts",
+  "**/*.tsx",
+  "**/*.js",
+  "**/*.mjs",
+  ".sqlfluff",
+  ".sqlfluffignore",
+  ".yamllint.yaml",
+  ".prettierrc",
+  ".prettierignore",
+]
 
 [scopes.docs]
 kind = "docs"

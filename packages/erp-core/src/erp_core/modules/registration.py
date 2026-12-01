@@ -150,7 +150,7 @@ class Module:
         its data and does not run again unless ``reinstall_on_enable`` is
         True.
         """
-        return None
+        return
 
     async def on_upgrade(self, tenant_ctx: TenantContext, from_version: str) -> None:
         """Migrate tenant data from ``from_version`` to the running version.
@@ -159,7 +159,7 @@ class Module:
         transaction per tenant. Must be idempotent: a retried upgrade
         re-runs it safely.
         """
-        return None
+        return
 
 
 @dataclass(frozen=True, slots=True)

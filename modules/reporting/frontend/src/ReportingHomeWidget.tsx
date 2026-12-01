@@ -4,11 +4,11 @@
  * surfaces next to the kernel cards. Renders nothing without the
  * reporting routes; the shell hides unavailable slots on its own.
  */
-import type { JSX } from "react";
-import { useNavigate } from "react-router-dom";
-import { BarChart3 } from "lucide-react";
 import { useI18n, type SlotProps } from "@justerp/engine";
 import { Button, Card, CardContent, CardHeader, CardTitle } from "@justerp/ui";
+import { BarChart3 } from "lucide-react";
+import type { JSX } from "react";
+import { useNavigate } from "react-router-dom";
 
 export function ReportingHomeWidget(_props: SlotProps): JSX.Element {
   const { t } = useI18n();

@@ -24,7 +24,7 @@ describe("sseChannelFactory", () => {
     let lastAuth = "";
     const fetchImpl = vi.fn(async (input: string, init?: RequestInit) => {
       lastUrl = input;
-      lastAuth = (init?.headers as Record<string, string>)["Authorization"] ?? "";
+      lastAuth = (init?.headers as Record<string, string>).Authorization ?? "";
       await new Promise((resolve) => setTimeout(resolve, 50));
       return okResponse([
         ": connected\n\n",
@@ -125,11 +125,11 @@ describe("sseChannelFactory", () => {
 
   it("refetches the token on 401 and retries with the new token", async () => {
     const seen: unknown[] = [];
-    const sent: Array<string | undefined> = [];
+    const sent: (string | undefined)[] = [];
     const fetchImpl = vi.fn(async (_input: string, init?: RequestInit) => {
       const headers = init?.headers as Record<string, string>;
-      sent.push(headers["Authorization"]);
-      if (headers["Authorization"] === "Bearer old-token") {
+      sent.push(headers.Authorization);
+      if (headers.Authorization === "Bearer old-token") {
         return { ok: false, status: 401, body: null } as unknown as Response;
       }
       return okResponse([

@@ -1,9 +1,9 @@
-import type { ReactElement } from "react";
+import { I18nProvider } from "@justerp/engine";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ReactElement } from "react";
 import { MemoryRouter, useLocation } from "react-router-dom";
-import { I18nProvider } from "@justerp/engine";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { RegisterPaymentButton } from "../src/RegisterPaymentButton.js";
 // Side-effect import: registers the real module catalog loaders.
 import "../src/index.js";
@@ -151,7 +151,7 @@ describe("RegisterPaymentButton", () => {
       ),
     );
     const body = JSON.parse(String(bodies[bodies.length - 1])) as Record<string, unknown>;
-    expect(body["payment_account"]).toBe("acc-1");
+    expect(body.payment_account).toBe("acc-1");
     expect("reference" in body).toBe(false);
     await waitFor(() =>
       expect(screen.getByTestId("location")).toHaveTextContent("/app/payments.PaymentEntry/pay-1"),
@@ -171,7 +171,7 @@ describe("RegisterPaymentButton", () => {
     fireEvent.click(await screen.findByText("Register payment"));
     expect(screen.getByRole("dialog")).toBeInTheDocument();
     expect(screen.getByLabelText("Amount")).toHaveValue("100.00");
-    expect((screen.getByLabelText("Posting date") as HTMLInputElement).value).toMatch(
+    expect(screen.getByLabelText<HTMLInputElement>("Posting date").value).toMatch(
       /^\d{4}-\d{2}-\d{2}$/,
     );
     expect(screen.getByText(/100.00 USD/)).toBeInTheDocument();

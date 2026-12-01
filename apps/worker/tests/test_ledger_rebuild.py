@@ -134,7 +134,7 @@ async def _run_job(pool: asyncpg.Pool, tenant_id: UUID, **kwargs: Any) -> dict[s
         ctx = HandlerContext(
             tenant_id=tenant_id,
             event_id=uuid.uuid4(),
-            connection=cast(asyncpg.Connection, engine_tx.connection),
+            connection=cast("asyncpg.Connection", engine_tx.connection),
         )
         return await ledger_rebuild(ctx, **kwargs)
 

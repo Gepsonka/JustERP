@@ -279,7 +279,8 @@ async def test_roles_crud_and_guards(acc_seed: dict[str, Any]) -> None:
         "SELECT count(*) FROM audit.change_log WHERE tenant_id = $1 AND entity = 'core.role'",
         acc_seed["member"]["tenant_id"],
     )
-    assert count is not None and count >= 2
+    assert count is not None
+    assert count >= 2
 
 
 async def test_role_profile_bundle_sync(acc_seed: dict[str, Any]) -> None:
@@ -563,7 +564,8 @@ async def test_matrix_module_default_and_override(acc_seed: dict[str, Any]) -> N
     assert matrix.status_code == 200, matrix.text
     body = matrix.json()
     assert body["entity"] == ENTITY
-    assert "delete" in body["rights"] and len(body["rights"]) == 14
+    assert "delete" in body["rights"]
+    assert len(body["rights"]) == 14
     cell = next(
         item for item in body["cells"] if item["role"] == "Tenant Admin" and item["permlevel"] == 0
     )

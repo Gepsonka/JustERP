@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import stat
+import sys
 import zipfile
 from collections.abc import Callable
 from pathlib import Path
@@ -248,7 +249,7 @@ def test_empty_repo_root_uses_default_repo_root(
         lock_path=tmp_path / "justerp.lock",
         frozen=False,
         push=False,
-        repo_root=Path(""),
+        repo_root=Path(),
         cache_dir=tmp_path / "cache",
     )
     assert (out / "Dockerfile.backend").is_file()
@@ -412,7 +413,8 @@ def test_example_distribution(tmp_path: Path) -> None:
     index = written["frontend_index"].read_text(encoding="utf-8")
     assert 'from "@justerp/module-notes"' in index
     lock = load_lock(tmp_path / "justerp.lock")
-    assert lock is not None and set(lock["modules"]) == {"crm", "notes"}
+    assert lock is not None
+    assert set(lock["modules"]) == {"crm", "notes"}
 
 
 def run_demo_build(tmp_path: Path, *, extra_args: list[str] | None = None) -> dict[str, Path]:
@@ -485,10 +487,13 @@ def test_build_outputs_content(tmp_path: Path) -> None:
     # The demo out dir is outside its repo: compose is deploy-only, no build.
     assert "build" not in compose["services"]["api"]
     backend = (out / "Dockerfile.backend").read_text(encoding="utf-8")
-    assert "uv sync" in backend and "ERP_ROLE" not in backend
+    assert "uv sync" in backend
+    assert "ERP_ROLE" not in backend
     entrypoint = (out / "entrypoint.sh").read_text(encoding="utf-8")
-    assert "ERP_ROLE" in entrypoint and "uvicorn" in entrypoint
-    assert os.stat(out / "entrypoint.sh").st_mode & stat.S_IXUSR
+    assert "ERP_ROLE" in entrypoint
+    assert "uvicorn" in entrypoint
+    if sys.platform != "win32":  # Windows has no POSIX exec bit
+        assert os.stat(out / "entrypoint.sh").st_mode & stat.S_IXUSR
     index = (out / "frontend-modules" / "index.ts").read_text(encoding="utf-8")
     assert 'from "@example/module-gamma"' in index
     web = (out / "Dockerfile.web").read_text(encoding="utf-8")
@@ -498,7 +503,8 @@ def test_build_outputs_content(tmp_path: Path) -> None:
     assert [m["name"] for m in helm["modules"]] == ["alpha", "beta", "gamma"]
     assert helm["enabledForNewTenants"] == ["gamma"]
     lock = load_lock(tmp_path / "justerp.lock")
-    assert lock is not None and set(lock["modules"]) == {"alpha", "beta", "gamma"}
+    assert lock is not None
+    assert set(lock["modules"]) == {"alpha", "beta", "gamma"}
     staged = sorted((out / "staging" / "modules" / "gamma").rglob("*"))
     assert any(p.name == "module.yaml" for p in staged)
 
@@ -650,7 +656,8 @@ def test_generated_compose_uses_known_variables(tmp_path: Path) -> None:
         (tmp_path / "build" / "docker-compose.yml").read_text(encoding="utf-8")
     )
     known = _known_env_vars()
-    assert "ENGINE_DATABASE_URL" in known and "JWT_JWKS_URL" in known
+    assert "ENGINE_DATABASE_URL" in known
+    assert "JWT_JWKS_URL" in known
     for service in ("api", "worker", "migrate"):
         variables = set(compose["services"][service]["environment"])
         assert variables <= known, f"{service} uses unknown variables: {sorted(variables - known)}"
@@ -1433,7 +1440,7 @@ def _demo_distribution() -> Distribution:
 
 
 def _parse_requirements_txt(text: str) -> list[tuple[str, str, list[str]]]:
-    """Parse generated requirements back into ``(name, version, [hashes])``.
+    r"""Parse generated requirements back into ``(name, version, [hashes])``.
 
     Joins ``\\`` continuations first, so a missing trailing backslash (or a
     hash line without one) fails here instead of in a Docker build.
@@ -1526,7 +1533,8 @@ def test_thirdparty_closure_only_selected(tmp_path: Path) -> None:
         _demo_distribution(), [], fetched, "build", "build/staging", repo
     )
     assert "backend-thirdparty-requirements" not in kernel_docker
-    assert "jinja2" not in kernel_docker and "weasyprint" not in kernel_docker.lower()
+    assert "jinja2" not in kernel_docker
+    assert "weasyprint" not in kernel_docker.lower()
 
 
 def test_thirdparty_direct_extras_join_closure(tmp_path: Path) -> None:
@@ -1749,7 +1757,6 @@ def test_thirdparty_unparsable_and_url_requirements_fail(tmp_path: Path) -> None
 
 def test_package_artifact_metadata_pins_closure(tmp_path: Path) -> None:
     """Package-kind modules pin their artifact metadata deps against the lock."""
-
     from erp_cli.build_deps import collect_module_python_requirements
 
     repo = tmp_path / "repo"
@@ -1800,7 +1807,8 @@ def test_package_artifact_metadata_pins_closure(tmp_path: Path) -> None:
         )
     }
     hashed = render_backend_package_requirements(["pay"], fetched_pkg, "build/staging")
-    assert hashed is not None and "--hash=sha256:" in hashed
+    assert hashed is not None
+    assert "--hash=sha256:" in hashed
     docker = render_backend_dockerfile(
         _demo_distribution(), ["pay"], fetched_pkg, "build", "build/staging", repo
     )
@@ -1941,6 +1949,7 @@ def test_thirdparty_real_lock_closure_and_dry_run() -> None:
         capture_output=True,
         text=True,
         timeout=300,
+        check=False,
     )
     assert proc.returncode == 0, f"uv dry-run failed:\n{proc.stderr[-2000:]}"
 
@@ -1978,7 +1987,8 @@ def test_run_build_writes_thirdparty_requirements(tmp_path: Path) -> None:
     )
     assert "backend_thirdparty_requirements" in written
     text = written["backend_thirdparty_requirements"].read_text(encoding="utf-8")
-    assert "jinja2==3.1.6" in text and "markupsafe==2.1.5" in text
+    assert "jinja2==3.1.6" in text
+    assert "markupsafe==2.1.5" in text
 
 
 def test_workspace_sibling_is_not_installed_as_third_party(tmp_path: Path) -> None:
@@ -2049,11 +2059,13 @@ def test_system_dependencies_only_selected(tmp_path: Path) -> None:
     with_printing = render_backend_dockerfile(
         _demo_distribution(), ["printing"], fetched, "build", "build/staging", tmp_path
     )
-    assert "libpango-1.0-0" in with_printing and "apt-get install" in with_printing
+    assert "libpango-1.0-0" in with_printing
+    assert "apt-get install" in with_printing
     kernel_only = render_backend_dockerfile(
         _demo_distribution(), [], fetched, "build", "build/staging", tmp_path
     )
-    assert "libpango" not in kernel_only and "apt-get install" not in kernel_only
+    assert "libpango" not in kernel_only
+    assert "apt-get install" not in kernel_only
 
 
 def test_lock_records_python_and_system_dependencies(tmp_path: Path) -> None:

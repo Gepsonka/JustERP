@@ -142,7 +142,7 @@ async def test_po_approval_receipt_end_to_end(purchasing_tenants: dict[str, Any]
     assert receipt["stock_entry"] is not None
 
     assert await _bin_qty(tenant_id, masters["warehouse"]["id"], masters["item"]["id"]) == Decimal(
-        "10"
+        10
     )
     reread = await api_request(manager, "GET", f"/api/v1/resource/{ORDER}/{order['id']}")
     assert reread.json()["status"] == "Completed"
@@ -150,7 +150,7 @@ async def test_po_approval_receipt_end_to_end(purchasing_tenants: dict[str, Any]
     cancelled = await _transition(manager, RECEIPT, receipt_id, "cancel", receipt["version"])
     assert cancelled.status_code == 200, cancelled.text
     assert await _bin_qty(tenant_id, masters["warehouse"]["id"], masters["item"]["id"]) == Decimal(
-        "0"
+        0
     )
     reread = await api_request(manager, "GET", f"/api/v1/resource/{ORDER}/{order['id']}")
     assert reread.json()["status"] == "To Receive"
@@ -411,7 +411,7 @@ async def test_partial_receipt_then_completed(purchasing_tenants: dict[str, Any]
     submitted = await _transition(manager, RECEIPT, first.json()["receipt"]["id"], "submit", 1)
     assert submitted.status_code == 200, submitted.text
     assert await _bin_qty(tenant_id, masters["warehouse"]["id"], masters["item"]["id"]) == Decimal(
-        "4"
+        4
     )
     reread = await api_request(manager, "GET", f"/api/v1/resource/{ORDER}/{order['id']}")
     assert reread.json()["status"] == "To Receive"
@@ -427,7 +427,7 @@ async def test_partial_receipt_then_completed(purchasing_tenants: dict[str, Any]
     submitted = await _transition(manager, RECEIPT, second.json()["receipt"]["id"], "submit", 1)
     assert submitted.status_code == 200, submitted.text
     assert await _bin_qty(tenant_id, masters["warehouse"]["id"], masters["item"]["id"]) == Decimal(
-        "10"
+        10
     )
     reread = await api_request(manager, "GET", f"/api/v1/resource/{ORDER}/{order['id']}")
     assert reread.json()["status"] == "Completed"
@@ -598,7 +598,7 @@ async def test_cancel_receipt_with_consumed_stock_fails_cleanly(
     )
     assert issued.status_code == 200, issued.text
     assert await _bin_qty(tenant_id, masters["warehouse"]["id"], masters["item"]["id"]) == Decimal(
-        "0"
+        0
     )
 
     failed = await _transition(manager, RECEIPT, receipt_id, "cancel", version)
@@ -606,7 +606,7 @@ async def test_cancel_receipt_with_consumed_stock_fails_cleanly(
     reread = await api_request(manager, "GET", f"/api/v1/resource/{RECEIPT}/{receipt_id}")
     assert reread.json()["docstatus"] == 1
     assert await _bin_qty(tenant_id, masters["warehouse"]["id"], masters["item"]["id"]) == Decimal(
-        "0"
+        0
     )
 
 

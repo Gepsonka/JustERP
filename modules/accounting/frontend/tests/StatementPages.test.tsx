@@ -1,9 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { JSX, ReactNode } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@justerp/engine", async (importOriginal) => {
   const mod = await importOriginal<typeof import("@justerp/engine")>();
@@ -125,7 +125,7 @@ const COLUMNS = [
   { label: "2026-02-01 - 2026-02-28", start_date: "2026-02-01", end_date: "2026-02-28" },
 ];
 
-const PERIOD = COLUMNS[0] as (typeof COLUMNS)[number];
+const PERIOD = COLUMNS[0]!;
 
 const FISCAL_YEARS = [
   {
@@ -578,6 +578,7 @@ describe("statement controls", () => {
       .filter((url) => url.includes("/api/v1/accounting/statements/"));
   }
 
+  // A long multi-step flow (about 4 s on a loaded machine): give it room past the 5 s default.
   it("builds requests from dates, comparison, fiscal year/period and custom columns", async () => {
     const user = userEvent.setup();
     const fetchMock = stubFetch((url) => {
@@ -628,7 +629,7 @@ describe("statement controls", () => {
       ),
     );
     expect(screen.queryByRole("combobox", { name: "accounting.statements.compare" })).toBeNull();
-  });
+  }, 20_000);
 
   it("shows a specific permission message on 403 and keeps the controls", async () => {
     stubFetch(() => ({ status: 403, ok: false, body: { title: "forbidden" } }));

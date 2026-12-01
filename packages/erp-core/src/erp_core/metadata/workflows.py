@@ -448,7 +448,8 @@ def check_workflow_ceiling(
     """
     base_transitions = base.get("transitions")
     tenant_transitions = tenant.get("transitions")
-    assert isinstance(base_transitions, list) and isinstance(tenant_transitions, list)
+    assert isinstance(base_transitions, list)
+    assert isinstance(tenant_transitions, list)
     base_states = {
         state["name"]: state for state in base.get("states", []) if isinstance(state, Mapping)
     }
@@ -459,7 +460,8 @@ def check_workflow_ceiling(
         raise _fail(source, f"tenant workflow may not remove module state {missing!r}")
     for state_name, base_state in base_states.items():
         tenant_state = tenant_states[state_name]
-        assert isinstance(base_state, Mapping) and isinstance(tenant_state, Mapping)
+        assert isinstance(base_state, Mapping)
+        assert isinstance(tenant_state, Mapping)
         if tenant_state.get("docstatus", 0) != base_state.get("docstatus", 0):
             raise _fail(
                 source,
@@ -624,7 +626,7 @@ def _check_side_states(
     components: dict[str, set[str]] = {}
     for name in added:
         components.setdefault(find(name), set()).add(name)
-    for _root, members in components.items():
+    for members in components.values():
         incident: set[str] = set()
         for (from_name, _), item in tenant_by_key.items():
             assert isinstance(item, Mapping)

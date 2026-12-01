@@ -1,11 +1,19 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
-import type { JSX, ReactNode } from "react";
-import { Navigate, useLocation } from "react-router-dom";
-import type { Session as SupabaseSession } from "@supabase/supabase-js";
 import { useSessionStore, useI18n } from "@justerp/engine";
 import { clearLinkLabelCache } from "@justerp/ui";
-import { getApi } from "./api.js";
+import type { Session as SupabaseSession } from "@supabase/supabase-js";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type JSX,
+  type ReactNode,
+} from "react";
+import { Navigate, useLocation } from "react-router-dom";
 import { applyFavicon, clearBrandBlobCache } from "../theme/branding.js";
+import { getApi } from "./api.js";
 import { getSupabase } from "./supabaseClient.js";
 
 type AuthStatus = "loading" | "signed-in" | "signed-out";
@@ -13,8 +21,8 @@ type AuthStatus = "loading" | "signed-in" | "signed-out";
 interface AuthContextValue {
   status: AuthStatus;
   email: string | null;
-  signIn(email: string, password: string): Promise<void>;
-  signOut(): Promise<void>;
+  signIn: (email: string, password: string) => Promise<void>;
+  signOut: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -41,7 +49,7 @@ async function syncSession(session: SupabaseSession | null): Promise<void> {
     email: session.user.email ?? undefined,
     accessToken: session.access_token,
     roles: Array.isArray(me.roles) ? me.roles : [],
-    platformAdmin: me.platform_admin === true,
+    platformAdmin: me.platform_admin,
   });
 }
 
@@ -93,7 +101,9 @@ export function AuthProvider({ children }: AuthProviderProps): JSX.Element {
     });
     if (error !== null) throw new Error(error.message);
     await syncSession(data.session);
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
     setEmail(data.session?.user.email ?? null);
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
     setStatus(data.session === null ? "signed-out" : "signed-in");
   }, []);
 

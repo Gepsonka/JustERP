@@ -34,7 +34,7 @@ export function registerKernelCatalogs(loaders: Record<string, CatalogLoader>): 
 }
 
 /** Module catalog loaders registered by frontend modules. */
-const moduleLoaders: Map<string, Record<string, CatalogLoader>> = new Map();
+const moduleLoaders = new Map<string, Record<string, CatalogLoader>>();
 
 /**
  * Register a module's catalog loaders (called from the module's

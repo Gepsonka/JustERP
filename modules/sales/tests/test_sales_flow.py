@@ -226,14 +226,14 @@ async def test_quotation_to_delivery_end_to_end(sales_tenants: dict[str, Any]) -
     shipped = await _submit(app, DELIVERY, note["id"], version=note["version"])
     assert shipped.status_code == 200, shipped.text
     assert shipped.json()["stock_entry"] is not None
-    assert await _bin_qty(tenant_id, warehouse["id"], item["id"]) == Decimal("7")
+    assert await _bin_qty(tenant_id, warehouse["id"], item["id"]) == Decimal(7)
 
     reread = await api_request(app, "GET", f"/api/v1/resource/{ORDER}/{order['id']}")
     assert reread.json()["status"] == "Completed"
 
     cancelled = await _cancel(app, DELIVERY, note["id"], version=shipped.json()["version"])
     assert cancelled.status_code == 200, cancelled.text
-    assert await _bin_qty(tenant_id, warehouse["id"], item["id"]) == Decimal("10")
+    assert await _bin_qty(tenant_id, warehouse["id"], item["id"]) == Decimal(10)
 
 
 async def test_make_order_is_idempotent_with_record_pointer(

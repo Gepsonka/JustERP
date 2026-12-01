@@ -1,8 +1,7 @@
-import type { JSX } from "react";
-import { Button, Input } from "@justerp/ui";
-import { RotateCcw } from "lucide-react";
 import { useI18n } from "@justerp/engine";
-import type { Mode } from "@justerp/ui";
+import { Button, Input, type Mode } from "@justerp/ui";
+import { RotateCcw } from "lucide-react";
+import type { JSX } from "react";
 import { toColorInput } from "./themeDraft.js";
 
 const MODES: Mode[] = ["light", "dark"];

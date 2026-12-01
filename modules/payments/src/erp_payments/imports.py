@@ -147,8 +147,7 @@ def _parse_amount(
     text = text.replace(thousands_separator, "")
     text = text.replace(" ", "")
     text = text.replace(decimal_separator, ".")
-    if text.startswith("+"):
-        text = text[1:]
+    text = text.removeprefix("+")
     try:
         amount = Decimal(text)
     except (InvalidOperation, ValueError) as exc:

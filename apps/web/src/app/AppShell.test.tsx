@@ -1,20 +1,20 @@
-import { http, HttpResponse } from "msw";
+import { clearLinkLabelCache } from "@justerp/ui";
+import type { Session as SupabaseSession, User as SupabaseUser } from "@supabase/supabase-js";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { Session as SupabaseSession, User as SupabaseUser } from "@supabase/supabase-js";
+import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AppRoutes } from "../App.js";
-import { clearLinkLabelCache } from "@justerp/ui";
-import { AuthProvider } from "./auth.js";
-import { renderWithProviders } from "../test/render.js";
-import { server } from "../test/msw/server.js";
-import { fakeBackend } from "../test/msw/handlers.js";
 import {
   customerFormView,
   customerListView,
   customerMeta,
   customerRecords,
 } from "../test/fixtures.js";
+import { fakeBackend } from "../test/msw/handlers.js";
+import { server } from "../test/msw/server.js";
+import { renderWithProviders } from "../test/render.js";
+import { AuthProvider } from "./auth.js";
 
 const ENTITY = "test.Customer";
 const SESSION_USER = { id: "user-1", email: "test@example.com" } as SupabaseUser;

@@ -368,7 +368,8 @@ def build_ledger_entries(entry_type: str, lines: list[StockLine]) -> list[Ledger
                 )
             )
         else:
-            assert line.source_id is not None and line.target_id is not None
+            assert line.source_id is not None
+            assert line.target_id is not None
             postings.append(
                 LedgerEntry(
                     dimensions={"warehouse": line.source_id, "item": line.item_id},

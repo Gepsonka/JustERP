@@ -8,9 +8,9 @@
  */
 import { readFile } from "node:fs/promises";
 import type { Page, Route } from "@playwright/test";
-import { expect, test } from "./hermetic.js";
 import { customerListView, customerMeta, customerRecords } from "../src/test/fixtures.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
+import { expect, test } from "./hermetic.js";
 
 const ENTITY = "test.Customer";
 const SUPABASE_USER = {
@@ -108,7 +108,7 @@ async function installBackend(page: Page): Promise<void> {
   );
   await page.route("**/api/v1/meta/**", async (route) => {
     const url = new URL(route.request().url());
-    const match = url.pathname.match(/\/api\/v1\/meta\/(.+?)(?:\/views\/(.+))?$/);
+    const match = /\/api\/v1\/meta\/(.+?)(?:\/views\/(.+))?$/.exec(url.pathname);
     const viewType = match?.[2] ?? null;
     if (viewType === null) return json(route, 200, customerMeta);
     return json(route, 200, viewType === "form" ? undefined : customerListView);
@@ -197,7 +197,7 @@ test.describe("import and export", () => {
       expect(download.suggestedFilename()).toBe("customer.csv");
       const path = await download.path();
       expect(path).not.toBeNull();
-      const content = await readFile(path as string, "utf-8");
+      const content = await readFile(path, "utf-8");
       expect(content).toContain("customer_name");
       expect(content).toContain("Acme");
       // Formula-injection guard: the export neutralizes the cell (#52 §5).
@@ -244,7 +244,7 @@ test.describe("import and export", () => {
       expect(download.suggestedFilename()).toBe("customer-errors.csv");
       const path = await download.path();
       expect(path).not.toBeNull();
-      const content = await readFile(path as string, "utf-8");
+      const content = await readFile(path, "utf-8");
       expect(content.split("\n")[0]).toBe("row,field,message");
       expect(errors).toEqual([]);
     });

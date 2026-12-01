@@ -49,7 +49,7 @@ MAX_DEPTH: Final = 50
 #: environment variable on the **target** that holds the signing secret.
 #: The value is resolved at plan time (missing or empty fails the plan)
 #: and never appears in any export, plan, report, log or error message.
-SECRET_REF_PREFIX: Final = "env:"
+SECRET_REF_PREFIX: Final = "env:"  # noqa: S105 not a secret: a constant label
 
 _ENV_VAR: Final = re.compile(r"^[A-Z_][A-Z0-9_]*$")
 
@@ -107,7 +107,7 @@ def load_yaml_document(path: Path) -> Any:
     except OSError as exc:
         raise ConfigFileError(f"cannot read config file {path.name}: {exc}") from exc
     try:
-        document = yaml.load(raw, Loader=_NoAliasLoader)
+        document = yaml.load(raw, Loader=_NoAliasLoader)  # noqa: S506 _NoAliasLoader is a SafeLoader subclass that also rejects aliases
     except ConfigFileError:
         raise
     except yaml.YAMLError as exc:
@@ -165,7 +165,7 @@ def resolve_secret(
     if explicit is not None and variable in explicit and explicit[variable]:
         return explicit[variable]
     value = os.environ.get(variable)
-    return value if value else None
+    return value or None
 
 
 def read_kind_dir(directory: Path, *, allowed: frozenset[str]) -> dict[str, Any]:

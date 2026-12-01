@@ -454,7 +454,7 @@ async def _compile_filter_node(
     if not isinstance(node, Mapping):
         raise FilterError(f"{path}: filter must be a JSON object", path=path)
     keys = set(node.keys())
-    if keys == {"and"} or keys == {"or"}:
+    if keys in ({"and"}, {"or"}):
         keyword = "and" if "and" in node else "or"
         children = node[keyword]
         if not isinstance(children, list) or not children:
@@ -568,7 +568,7 @@ async def _require_flat_readable(
     bisection through filters and ordering. Standard columns and child link
     columns are readable to every read grant; ``custom.x`` gates on ``x``.
     """
-    base = field_name[len("custom.") :] if field_name.startswith("custom.") else field_name
+    base = field_name.removeprefix("custom.")
     if base in READABLE_STANDARD_FIELDS:
         return
     if bundle.spec.is_child and base in _CHILD_SORTABLE:
@@ -609,7 +609,8 @@ async def _compile_tree_leaf(
     del grants  # visibility rides on the caller's grants via ``_record_clause``.
     op = node.get("op")
     field_name = node.get("field")
-    assert isinstance(op, str) and isinstance(field_name, str)
+    assert isinstance(op, str)
+    assert isinstance(field_name, str)
     tree = bundle.entity.tree
     if tree is None or field_name != tree.parent:
         expected = tree.parent if tree is not None else None

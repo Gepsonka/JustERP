@@ -44,8 +44,8 @@ function recordChunkAttempt(): void {
   try {
     if (!import.meta.env.DEV || typeof window === "undefined") return;
     const scope = window as unknown as Record<string, unknown>;
-    const previous = scope["__JUSTERP_CHUNK_ATTEMPTS__"];
-    scope["__JUSTERP_CHUNK_ATTEMPTS__"] = (typeof previous === "number" ? previous : 0) + 1;
+    const previous = scope.__JUSTERP_CHUNK_ATTEMPTS__;
+    scope.__JUSTERP_CHUNK_ATTEMPTS__ = (typeof previous === "number" ? previous : 0) + 1;
   } catch {
     // Telemetry must never break the page it observes.
   }
@@ -89,7 +89,7 @@ export function lazyWithRetry<P extends object>(
         }),
       // Fresh lazy per mount; the parent remounts on every attempt so
       // Retry issues a new dynamic import instead of replaying rejection.
-      // eslint-disable-next-line react-hooks/exhaustive-deps
+
       [],
     );
     return (

@@ -218,7 +218,7 @@ async def list_subscription_deliveries(
     subscription_id: UUID,
     ctx: ReadGrant,
     tx: TransactionContext,
-    limit: int = Query(default=20, ge=1, le=100),
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> JSONResponse:
     """Recent deliveries for one subscription (secret-free by construction)."""
     tenant_id = UUID(ctx.tenant_id)

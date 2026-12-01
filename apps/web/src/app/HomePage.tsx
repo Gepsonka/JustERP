@@ -8,10 +8,7 @@
  * endpoint — no invented data, no placeholders: entities without readable
  * groups settle to a calm empty state instead of a chart.
  */
-import * as React from "react";
-import { Link } from "react-router-dom";
-import type { JSX } from "react";
-import { ChartColumn, LayoutGrid } from "lucide-react";
+import { useI18n } from "@justerp/engine";
 import {
   LazyBarChartCard,
   LazyDonutChartCard,
@@ -20,11 +17,14 @@ import {
   ErrorBoundary,
   type ChartDatum,
 } from "@justerp/ui";
-import { useI18n } from "@justerp/engine";
+import { ChartColumn, LayoutGrid } from "lucide-react";
+import * as React from "react";
+import type { JSX } from "react";
+import { Link } from "react-router-dom";
+import { useAggregate } from "../engine/aggregate.js";
+import { useEntityMeta } from "../engine/metadata.js";
 import { useNavigation } from "../engine/navigation.js";
 import { reportError } from "./reportError.js";
-import { useEntityMeta } from "../engine/metadata.js";
-import { useAggregate } from "../engine/aggregate.js";
 
 /** Navigation entries that address an entity list page (`/app/{entity}`). */
 export function entityCandidates(paths: string[]): string[] {
@@ -60,9 +60,7 @@ export function EntityChart({ entity, onSettled }: EntityChartProps): JSX.Elemen
   const aggregate = useAggregate(entity, { group_by: field?.name ?? "", measure: "count" });
   // Gate the query until metadata names the field (no request on 403 metadata).
   const gated = field === null ? { data: undefined, isLoading: false } : aggregate;
-  const settled =
-    metaQuery.isLoading === false &&
-    (field === null || metaQuery.isError || gated.isLoading === false);
+  const settled = !metaQuery.isLoading && (field === null || metaQuery.isError || !gated.isLoading);
   const groups: ChartDatum[] = (gated.data?.groups ?? []).map((group) => ({
     key: group.key,
     label: group.label,
@@ -75,9 +73,10 @@ export function EntityChart({ entity, onSettled }: EntityChartProps): JSX.Elemen
     if (settled) onSettled(entity, hasData);
   }, [settled, hasData, entity, onSettled]);
 
-  if (settled === false || hasData === false) return null;
+  if (!settled || !hasData) return null;
   const title = t("home.chart_title", {
     label: metaQuery.data?.data.label ?? entity,
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
     field: field?.label ?? field?.name ?? "",
   });
   const description = t("home.chart_description");
@@ -109,7 +108,7 @@ export function HomePage(): JSX.Element {
   }, []);
   const visible = candidates.filter((entity) => chartable[entity] !== false).slice(0, 2);
   const allSettled =
-    navigation.isLoading === false && candidates.every((entity) => chartable[entity] !== undefined);
+    !navigation.isLoading && candidates.every((entity) => chartable[entity] !== undefined);
   const anyChart = visible.some((entity) => chartable[entity] === true);
 
   return (
@@ -156,7 +155,7 @@ export function HomePage(): JSX.Element {
         <h2 id="home-overview-heading" className="mb-3 text-lg font-medium">
           {t("home.overview_title")}
         </h2>
-        {visible.length === 0 && allSettled && anyChart === false ? (
+        {visible.length === 0 && allSettled && !anyChart ? (
           <div className="flex flex-col items-center gap-2 rounded-lg border border-border bg-card py-10 text-center">
             <ChartColumn aria-hidden="true" className="size-8 text-muted-foreground" />
             <p className="text-sm text-muted-foreground">{t("home.empty_charts")}</p>

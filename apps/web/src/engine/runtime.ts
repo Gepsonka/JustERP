@@ -1,5 +1,3 @@
-import { useEffect, useRef } from "react";
-import { useQuery } from "@tanstack/react-query";
 import {
   frontendModulesKeys,
   frontendRegistry,
@@ -9,6 +7,8 @@ import {
   type RuntimeModuleInfo,
 } from "@justerp/engine";
 import { toast } from "@justerp/ui";
+import { useQuery } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef } from "react";
 import { getApi } from "../app/api.js";
 import { reportError } from "../app/reportError.js";
 import { wrapRuntimeModule } from "../app/RuntimeModuleBoundary.js";
@@ -40,7 +40,7 @@ export function ensureRuntimeStylesheet(href: string, integrity: string): void {
   // `integrity`, and the attribute is what the browser verifies.
   link.setAttribute("integrity", integrity);
   link.crossOrigin = "anonymous";
-  link.dataset["runtimeModule"] = "true";
+  link.dataset.runtimeModule = "true";
   document.head.appendChild(link);
 }
 
@@ -99,7 +99,7 @@ export function useRuntimeModules(): RuntimeModuleStatus {
               new Blob([source as Uint8Array<ArrayBuffer>], { type: "text/javascript" }),
             );
             try {
-              return await import(/* @vite-ignore */ url);
+              return (await import(/* @vite-ignore */ url)) as unknown;
             } finally {
               URL.revokeObjectURL(url);
             }
@@ -117,7 +117,7 @@ export function useRuntimeModules(): RuntimeModuleStatus {
       return { loaded: loaded.map((info) => info.module), failures };
     },
   });
-  const failures = query.data?.failures ?? [];
+  const failures = useMemo(() => query.data?.failures ?? [], [query.data]);
   useEffect(() => {
     for (const failure of failures) {
       const key = `${failure.module}@${failure.version}:${failure.reason}`;

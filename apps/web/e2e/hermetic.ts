@@ -16,8 +16,7 @@
  * keeps it that way, so a new spec cannot quietly fall back to the plain
  * Playwright object.
  */
-import { expect, test as base } from "@playwright/test";
-import type { Page } from "@playwright/test";
+import { expect, test as base, type Page } from "@playwright/test";
 
 async function guardUnmockedApi(page: Page, unmocked: string[]): Promise<void> {
   await page.route("**/api/v1/**", async (route) => {

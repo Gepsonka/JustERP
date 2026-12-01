@@ -133,21 +133,27 @@ pnpm test:unit
 pnpm e2e
 ```
 
-Lint and type checks:
+Lint and type checks (all of them: `pnpm lint:all`):
 
 ```bash
-uv run --all-packages --all-groups ruff check . && uv run --all-packages --all-groups mypy packages apps tools
+pnpm lint          # ESLint (strict-type-checked, React, a11y, imports) in every workspace package
+pnpm lint:py       # ruff check (select = ALL) and ruff format --check
+pnpm format:check  # Prettier over every file type it handles
+pnpm lint:files    # sqlfluff, yamllint, shellcheck/actionlint, JSON Schema metaschema check
 ```
 
 ```bash
-pnpm lint && pnpm typecheck
+uv run mypy packages/erp-core   # mypy strict, one scope at a time as CI runs it
+pnpm typecheck
 ```
+
+Rule choices live in `eslint.config.js`, `pyproject.toml` (`[tool.ruff]`), `.sqlfluff` and `.yamllint.yaml`, each ignore with its reason. Pre-existing Python findings that need a refactor are listed per file in `ruff-baseline.toml`: that list only shrinks, so fix what you touch and delete the entry.
 
 Database rules: migrations are **forward-only** (never edit an applied file) and must follow the expand/contract rule so the previous release keeps working during upgrades (`ARCHITECTURE.md` §9.6).
 
 ## CI
 
-- **Pull requests** (`.github/workflows/ci.yml`) test only what a PR affects. [`tools/ci/scopes.py`](https://github.com/Gepsonka/JustERP/blob/master/tools/ci/scopes.py) maps the changed files to scopes in [`tools/ci/scopes.toml`](https://github.com/Gepsonka/JustERP/blob/master/tools/ci/scopes.toml): Python packages, frontend packages, business modules, database, end-to-end and licenses. Everything that depends on a changed scope is retested too; for example, a change to `erp-core` also runs `api`, `worker`, `mcp`, `erp-cli` and the database tests. Business modules in `modules/` are picked up automatically, with the dependencies from their `module.yaml`.
+- **Pull requests** (`.github/workflows/ci.yml`) test only what a PR affects. [`tools/ci/scopes.py`](https://github.com/Gepsonka/JustERP/blob/master/tools/ci/scopes.py) maps the changed files to scopes in [`tools/ci/scopes.toml`](https://github.com/Gepsonka/JustERP/blob/master/tools/ci/scopes.toml): Python packages, frontend packages, business modules, database, end-to-end, licenses and the repository-wide lint job. Everything that depends on a changed scope is retested too; for example, a change to `erp-core` also runs `api`, `worker`, `mcp`, `erp-cli` and the database tests. Business modules in `modules/` are picked up automatically, with the dependencies from their `module.yaml`.
 - **Releases** (`.github/workflows/release.yml`) run every scope on a `v*` tag, or on demand.
 - The **CI result** job is the one to require in branch protection. It passes when every selected job passed or was skipped.
 - Changes to the workflows or to `tools/ci/` run everything. A new package needs an entry in `scopes.toml`.

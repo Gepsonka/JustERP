@@ -113,7 +113,8 @@ class RunnerSeed:
     async def table_msgs(self, queue: str) -> list[tuple[int, dict[str, Any]]]:
         """My messages still on ``queue`` (never ``queue.read``: the shared
         queues hold other suites' messages, and a global read would consume
-        their visibility budget or, worse, process their rows)."""
+        their visibility budget or, worse, process their rows).
+        """
         rows = await self._admin.fetch(
             f"SELECT msg_id, message FROM {QUEUE_TABLES[queue]}"
             " WHERE message->>'tenant_id' = ANY($1)",

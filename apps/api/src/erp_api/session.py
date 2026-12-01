@@ -131,4 +131,3 @@ async def switch_tenant(body: SwitchTenantRequest, ctx: CurrentContext) -> None:
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Not a member of the requested tenant",
         ) from exc
-    return None

@@ -1,8 +1,7 @@
-import { useEffect, useId, useState } from "react";
-import type { JSX } from "react";
-import { CircleAlert } from "lucide-react";
 import { fieldLabel, type WidgetProps } from "@justerp/engine";
 import { Checkbox, Label } from "@justerp/ui";
+import { CircleAlert } from "lucide-react";
+import { useEffect, useId, useState, type JSX } from "react";
 import { fetchEventTypes } from "./webhookApi.js";
 
 function asStringList(value: unknown): string[] {
@@ -33,7 +32,7 @@ export function EventTypesWidget(props: WidgetProps): JSX.Element {
         setOptions(types);
         setLoadError(null);
       })
-      .catch((caught) => {
+      .catch((caught: unknown) => {
         if (caught instanceof Error && caught.name === "AbortError") return;
         setLoadError(caught instanceof Error ? caught.message : "Load failed.");
       });
@@ -58,6 +57,7 @@ export function EventTypesWidget(props: WidgetProps): JSX.Element {
           </span>
         ) : null}
       </Label>
+      {/* eslint-disable-next-line jsx-a11y/role-supports-aria-props -- the checkbox group is the field control and announces its error state */}
       <div
         role="group"
         aria-labelledby={controlId}

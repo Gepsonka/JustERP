@@ -309,7 +309,6 @@ async def seed_pilot_masters(admin_app: FastAPI, run_id: str) -> dict[str, dict[
     two stock items with USD prices, a pilot warehouse, and opening stock
     for the sales item. Returns the created documents keyed by kind.
     """
-
     # Masterdata is enabled on the pilot tenant, so stock UOM codes are
     # validated against the seeded reference units (fixtures run through
     # ``on_install``) and document currencies round with their own rules.

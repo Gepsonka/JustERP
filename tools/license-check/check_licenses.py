@@ -44,6 +44,8 @@ ALIASES = {
 
 @dataclass(frozen=True)
 class Dependency:
+    """One third-party dependency and its declared license."""
+
     ecosystem: str
     name: str
     license: str
@@ -68,6 +70,7 @@ def is_allowed(expression: str, allowed: set[str]) -> bool:
 
 
 def python_dependencies() -> list[Dependency]:
+    """Installed Python dependencies with their licenses."""
     deps = []
     for dist in distributions():
         meta = dist.metadata
@@ -84,8 +87,13 @@ def python_dependencies() -> list[Dependency]:
 
 
 def npm_dependencies() -> list[Dependency]:
+    """Installed npm dependencies with their licenses."""
     out = subprocess.run(
-        ["pnpm", "licenses", "list", "--json"], cwd=ROOT, capture_output=True, text=True, check=True
+        ["pnpm", "licenses", "list", "--json"],  # noqa: S607 developer tool resolved from PATH like every other CI step
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
     ).stdout
     return [
         Dependency("npm", pkg["name"], lic)
@@ -95,6 +103,7 @@ def npm_dependencies() -> list[Dependency]:
 
 
 def main() -> int:
+    """Check every dependency license against the policy; return the exit code."""
     policy = tomllib.loads((ROOT / "license-policy.toml").read_text())
     allowed = set(policy["allowed"])
     forbidden = set(policy["forbidden"])

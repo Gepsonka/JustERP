@@ -351,7 +351,8 @@ async def test_create_update_child_write_one_row_each(timeline_seed: dict[str, A
     assert "title" in fields
     assert not (fields & {"tenant_id", "modified_at", "modified_by", "version", "custom"})
     title_change = next(c for c in created_item["changes"] if c["field"] == "title")
-    assert title_change["old"] is None and title_change["new"] == "First"
+    assert title_change["old"] is None
+    assert title_change["new"] == "First"
     assert title_change["label"] == "Title"
     child_items = [item for item in items if "child" in item]
     assert len(child_items) == 1
@@ -407,7 +408,7 @@ async def test_rolled_back_write_leaves_no_rows(timeline_seed: dict[str, Any]) -
                 tenant_id,
             )
             assert inside == 1
-            raise _Rollback()
+            raise _Rollback
     except _Rollback:
         pass
 

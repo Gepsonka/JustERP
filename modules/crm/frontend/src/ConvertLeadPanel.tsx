@@ -1,8 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
-import type { JSX } from "react";
-import { ArrowRightLeft } from "lucide-react";
 import { useFeature, useI18n, type SlotProps } from "@justerp/engine";
 import { Button, Card, CardContent, CardHeader, CardTitle } from "@justerp/ui";
+import { ArrowRightLeft } from "lucide-react";
+import { useCallback, useEffect, useState, type JSX } from "react";
 import { convertLead, fetchLead, type ConvertLeadResult } from "./convertApi.js";
 
 /**
@@ -27,6 +26,7 @@ export function ConvertLeadPanel(props: SlotProps): JSX.Element | null {
   useEffect(() => {
     if (entity !== "crm.Lead" || typeof documentId !== "string") return;
     let cancelled = false;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- pre-existing state sync from loaded data; deriving it during render changes when the draft resets
     setStatus(null);
     setConverted(false);
     void fetchLead(documentId)

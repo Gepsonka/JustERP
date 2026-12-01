@@ -7,7 +7,8 @@ from types import ModuleType
 def _load_script(name: str) -> ModuleType:
     path = Path(__file__).resolve().parents[1] / f"{name}.py"
     spec = importlib.util.spec_from_file_location(name, path)
-    assert spec is not None and spec.loader is not None
+    assert spec is not None
+    assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
     spec.loader.exec_module(module)
@@ -187,7 +188,7 @@ def test_config_route_trace_is_reported(tmp_path: Path) -> None:
 
 
 def test_openpyxl_in_minimal_requirements_is_reported(tmp_path: Path) -> None:
-    """openpyxl is module-level (issue #223): minimal requirements stay clean."""
+    """Openpyxl is module-level (issue #223): minimal requirements stay clean."""
     build = _clean_build(tmp_path)
     (build / "backend-requirements.txt").write_text("openpyxl==3.1.5\n", encoding="utf-8")
     failures = check.check_build(build)

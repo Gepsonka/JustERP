@@ -1,6 +1,6 @@
 import type { Page, Route } from "@playwright/test";
-import { expect, test } from "./hermetic.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
+import { expect, test } from "./hermetic.js";
 
 const ENTITY = "test.Node";
 const SUPABASE_USER = {
@@ -82,19 +82,19 @@ interface Leaf {
 function subtreeIds(condition: Leaf): Set<unknown> {
   const matched = new Set<unknown>();
   const anchor =
-    RECORDS.find((record) => record["id"] === condition.value) ??
-    RECORDS.find((record) => record["name"] === condition.value);
+    RECORDS.find((record) => record.id === condition.value) ??
+    RECORDS.find((record) => record.name === condition.value);
   if (anchor === undefined || condition.op !== "descendant_of") return matched;
-  if (condition.include_self === true) matched.add(anchor["id"]);
-  let frontier: unknown[] = [anchor["id"]];
+  if (condition.include_self === true) matched.add(anchor.id);
+  let frontier: unknown[] = [anchor.id];
   const seen = new Set<unknown>(frontier);
   while (frontier.length > 0) {
     const next: unknown[] = [];
     for (const record of RECORDS) {
-      if (frontier.includes(record["parent"]) && !seen.has(record["id"])) {
-        seen.add(record["id"]);
-        matched.add(record["id"]);
-        next.push(record["id"]);
+      if (frontier.includes(record.parent) && !seen.has(record.id)) {
+        seen.add(record.id);
+        matched.add(record.id);
+        next.push(record.id);
       }
     }
     frontier = next;
@@ -108,7 +108,7 @@ function matches(record: Record<string, unknown>, condition: Leaf): boolean {
   }
   if (condition.field === undefined) return true;
   if (condition.op === "descendant_of") {
-    return subtreeIds(condition).has(record["id"]);
+    return subtreeIds(condition).has(record.id);
   }
   const actual = record[condition.field];
   if (condition.op === "=") return actual === condition.value;
@@ -147,7 +147,7 @@ async function installBackend(page: Page): Promise<void> {
   );
   await page.route("**/api/v1/meta/**", async (route) => {
     const url = new URL(route.request().url());
-    const match = url.pathname.match(/\/api\/v1\/meta\/(.+?)(?:\/views\/(.+))?$/);
+    const match = /\/api\/v1\/meta\/(.+?)(?:\/views\/(.+))?$/.exec(url.pathname);
     const viewType = match?.[2] ?? null;
     if (viewType === null) {
       return json(route, 200, NODE_META, { ETag: '"1:abc"' });

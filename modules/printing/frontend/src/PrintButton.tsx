@@ -1,7 +1,6 @@
-import type { JSX } from "react";
-import { useEffect, useState } from "react";
-import { Printer } from "lucide-react";
 import { Button } from "@justerp/ui";
+import { Printer } from "lucide-react";
+import { type JSX, useEffect, useState } from "react";
 import {
   createPrintingClient,
   PrintingApiError,

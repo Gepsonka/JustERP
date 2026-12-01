@@ -61,7 +61,7 @@ async def test_jpy_invoice_posts_whole_yen_at_the_masterdata_rate(
         entries = await fetch_gl(admin, tenants["tenant_id"], INVOICE, invoice["id"])
         party_leg = next(entry for entry in entries if entry["party_type"] == "Customer")
         assert party_leg["transaction_currency"] == "JPY"
-        assert Decimal(str(party_leg["transaction_amount"])) == Decimal("1100")
+        assert Decimal(str(party_leg["transaction_amount"])) == Decimal(1100)
         assert Decimal(str(party_leg["exchange_rate"])) == Decimal("0.0067")
         assert Decimal(str(party_leg["debit"])) == Decimal("7.37")
         debit = sum((Decimal(str(entry["debit"])) for entry in entries), Decimal(0))
@@ -246,7 +246,8 @@ async def test_account_currency_matches_the_invoice_currency(
     usd = await seed_invoice(app, INVOICE, lines=[{"item": "Widget", "qty": "1", "rate": "10"}])
     refused = await submit_doc(app, INVOICE, usd)
     assert refused.status_code == 400, refused.text
-    assert "receivable" in refused.text.lower() and "USD" in refused.text
+    assert "receivable" in refused.text.lower()
+    assert "USD" in refused.text
 
     # The JPY invoice picks the JPY fallback and posts against it.
     yen = await seed_invoice(

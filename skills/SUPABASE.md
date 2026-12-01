@@ -18,7 +18,7 @@ Follow the `clean-code` principles. Application logic in Python belongs to `fast
 1. **Read the current schema first:** `supabase/migrations/`, the relevant `modules/<name>/migrations/`, and `core.create_entity_table`. Check the Postgres and extension versions available (`select version();`, `\dx`) before using newer features.
 2. **Design** the change: tables, constraints, indexes, RLS, triggers, grants. Think about tenant scoping, locking impact, and rollback.
 3. **Write a new migration file.** Never edit a migration that has been applied anywhere.
-4. **Test locally:** `supabase db reset` (applies everything from scratch), then `erp modules install --all`, then `supabase test db` (pgTAP). Run `supabase db lint` and review Supabase security/performance advisors.
+4. **Test locally:** `supabase db reset` (applies everything from scratch), then `erp modules install --all`, then `supabase test db` (pgTAP). Run `supabase db lint` and review Supabase security/performance advisors. `pnpm lint:files sql` runs sqlfluff (Postgres dialect, `.sqlfluff`) over migrations and pgTAP tests; never reformat an applied migration to satisfy it.
 5. **Check plans** for new or changed queries with `explain (analyze, buffers)` on realistic seeded data.
 6. **Report:** migration summary, locks taken, backfill strategy, tests run, follow-ups.
 

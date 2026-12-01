@@ -18,7 +18,7 @@ Follow the `clean-code` principles. Database schema, migrations, and RLS belong 
 1. **Read first:** `pyproject.toml` (Python version, dependencies, ruff/mypy config), the engine APIs in `packages/erp-core`, and an existing module that does something similar. Reuse engine helpers (`ctx.get`, `ctx.insert`, query builder, errors) instead of writing raw SQL.
 2. **Decide the extension mechanism** (least powerful that works): metadata → patch → hook → controller mixin → async event handler → router → service override.
 3. **Implement with types everywhere.**
-4. **Verify:** `uv run ruff format`, `uv run ruff check`, `uv run mypy` (or pyright, per project config), `uv run pytest <scope>`. Fix all errors; no new warnings.
+4. **Verify:** `uv run ruff format`, `uv run ruff check` (`select = ["ALL"]`, see `pyproject.toml` for the few ignores and why), `uv run mypy <scope>` (strict, Linux platform), `uv run pytest <scope>`. Fix all errors; no new warnings. Files in `ruff-baseline.toml` carry pre-existing findings: fix the ones you touch and delete their codes.
 5. **Report:** changes, extension points used, tests run, migration needs (hand to `supabase-postgres`), follow-ups.
 
 ---
@@ -182,8 +182,7 @@ from erp_core.hooks import hook
 
 
 @hook("inventory.StockEntry", "before_submit", priority=50)
-async def require_accepted_inspection(doc: StockEntryDoc, ctx: HookContext) -> None:
-    ...
+async def require_accepted_inspection(doc: StockEntryDoc, ctx: HookContext) -> None: ...
 ```
 
 - **Sync hooks run inside the transaction.** Keep them fast (target < 50 ms), no external HTTP calls, no sleeps.
@@ -214,7 +213,9 @@ async def award_loyalty_points(event: DocumentEvent, ctx: JobContext) -> None:
 - Expose cross-module functionality as **services** registered by name with a `Protocol`:
   ```python
   class PricingService(Protocol):
-      async def price_for(self, *, customer_id: DocumentId, item_id: DocumentId, qty: Decimal) -> Decimal: ...
+      async def price_for(
+          self, *, customer_id: DocumentId, item_id: DocumentId, qty: Decimal
+      ) -> Decimal: ...
   ```
 - Consumers depend on the Protocol and resolve via `ctx.services.get("sales.pricing")`. **Never import another module's internals.**
 - Overrides (`ctx.services.override`) must implement the same Protocol and declare a dependency on the providing module.
@@ -291,7 +292,9 @@ Use the engine's domain errors; exception handlers map them to HTTP:
 ```python
 async def test_cannot_submit_receipt_without_accepted_inspection(ctx: RequestContext) -> None:
     item = await make_item(ctx, inspection_required=True)
-    entry = await make_stock_entry(ctx, purpose="Material Receipt", items=[{"item": item.id, "qty": 5}])
+    entry = await make_stock_entry(
+        ctx, purpose="Material Receipt", items=[{"item": item.id, "qty": 5}]
+    )
 
     with pytest.raises(ValidationError, match="needs an accepted Quality Inspection"):
         await ctx.submit("inventory.StockEntry", entry.id)

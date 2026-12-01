@@ -1,7 +1,3 @@
-import { useState } from "react";
-import type { FormEvent, JSX } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "react-router-dom";
 import { ApiError, useI18n } from "@justerp/engine";
 import {
   Button,
@@ -14,7 +10,10 @@ import {
   Label,
   toast,
 } from "@justerp/ui";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { KeyRound, LogOut, Mail } from "lucide-react";
+import { useState, type SyntheticEvent, type JSX } from "react";
+import { useNavigate } from "react-router-dom";
 import { getApi } from "../app/api.js";
 import { getSupabase } from "../app/supabaseClient.js";
 import { LanguageSwitcher } from "../i18n/LanguageSwitcher.js";
@@ -79,6 +78,7 @@ export function ProfilePage(): JSX.Element {
       </p>
     );
   }
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
   if (profileQuery.isError || profileQuery.data === undefined) {
     return (
       <p role="alert" className="text-sm text-destructive">
@@ -90,13 +90,13 @@ export function ProfilePage(): JSX.Element {
   const name = displayName ?? profile.display_name ?? "";
   const tz = timeZone ?? profile.time_zone ?? "";
 
-  function onProfileSubmit(event: FormEvent): void {
+  function onProfileSubmit(event: SyntheticEvent): void {
     event.preventDefault();
     setProfileError(null);
     saveProfile.mutate();
   }
 
-  async function onPasswordSubmit(event: FormEvent): Promise<void> {
+  async function onPasswordSubmit(event: SyntheticEvent): Promise<void> {
     event.preventDefault();
     setPasswordIsError(false);
     setPasswordMessage(null);
@@ -115,7 +115,7 @@ export function ProfilePage(): JSX.Element {
     }
   }
 
-  async function onEmailSubmit(event: FormEvent): Promise<void> {
+  async function onEmailSubmit(event: SyntheticEvent): Promise<void> {
     event.preventDefault();
     setEmailIsError(false);
     setEmailMessage(null);

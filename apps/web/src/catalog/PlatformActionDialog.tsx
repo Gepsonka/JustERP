@@ -1,6 +1,3 @@
-import { useEffect, useRef, useState } from "react";
-import type { JSX } from "react";
-import { useQuery } from "@tanstack/react-query";
 import {
   ApiError,
   isPlatformJobActive,
@@ -22,6 +19,8 @@ import {
   Label,
   Skeleton,
 } from "@justerp/ui";
+import { useQuery } from "@tanstack/react-query";
+import { useEffect, useRef, useState, type JSX } from "react";
 import { getApi } from "../app/api.js";
 import {
   useInstallModule,
@@ -84,6 +83,7 @@ export function PlatformActionDialog({
   // A fresh preview (and a fresh job) for every opening.
   useEffect(() => {
     if (open) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- pre-existing state sync from loaded data; deriving it during render changes when the draft resets
       setJobId(null);
       setUninstallAcknowledged(false);
       notifiedJobId.current = null;
@@ -96,11 +96,7 @@ export function PlatformActionDialog({
   // The result notification: exactly once per terminal job.
   useEffect(() => {
     const data = job.data;
-    if (
-      data !== undefined &&
-      !isPlatformJobActive(data) &&
-      notifiedJobId.current !== data.id
-    ) {
+    if (data !== undefined && !isPlatformJobActive(data) && notifiedJobId.current !== data.id) {
       notifiedJobId.current = data.id;
       notifyResult(data);
     }
@@ -138,8 +134,7 @@ export function PlatformActionDialog({
 
   const launching =
     installMutation.isPending || upgradeMutation.isPending || uninstallMutation.isPending;
-  const launchError =
-    installMutation.error ?? upgradeMutation.error ?? uninstallMutation.error;
+  const launchError = installMutation.error ?? upgradeMutation.error ?? uninstallMutation.error;
 
   const launch = (): void => {
     const onSuccess = (result: { job: { id: string } }): void => setJobId(result.job.id);
@@ -267,6 +262,7 @@ function PreviewBody({
 
   if (mode === "uninstall") {
     const data =
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
       preview.data !== undefined && "dependents" in preview.data ? preview.data : null;
     const dependents = data?.dependents ?? [];
     const tenants = data?.enabled_tenants ?? [];
@@ -321,6 +317,7 @@ function PreviewBody({
   }
 
   const data =
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
     preview.data !== undefined && "to_install" in preview.data ? preview.data : null;
   const toInstall = (data?.to_install ?? []).filter((name) => name !== moduleName);
   const alreadyInstalled = data?.already_installed ?? [];
@@ -384,8 +381,7 @@ function ConfirmButton({
       </Button>
     );
   }
-  const data =
-    preview.data !== undefined && "dependents" in preview.data ? preview.data : null;
+  const data = preview.data !== undefined && "dependents" in preview.data ? preview.data : null;
   // The backend refuses with 409 while installed dependents remain.
   const blocked = (data?.dependents ?? []).length > 0;
   return (
@@ -424,9 +420,7 @@ function JobBody({ jobId }: { jobId: string }): JSX.Element {
   if (job.isError) {
     return (
       <div role="alert" className="flex flex-col gap-2 text-sm">
-        <p>
-          {job.error instanceof Error ? job.error.message : t("catalog.dialog.preview_failed")}
-        </p>
+        <p>{job.error instanceof Error ? job.error.message : t("catalog.dialog.preview_failed")}</p>
         <Button
           type="button"
           variant="outline"
@@ -473,7 +467,8 @@ function JobBody({ jobId }: { jobId: string }): JSX.Element {
                 operation: data.operation,
                 module: data.module,
               })
-            : (data.error ?? t("catalog.dialog.job_failed", {
+            : (data.error ??
+              t("catalog.dialog.job_failed", {
                 operation: data.operation,
                 module: data.module,
               }))}

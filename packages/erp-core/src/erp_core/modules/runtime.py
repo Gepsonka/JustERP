@@ -103,7 +103,10 @@ def _is_trusted_dir(path: Path) -> bool:
         stat = path.stat()
     except OSError:
         return False
-    if stat.st_uid != os.geteuid():
+    # Windows has no POSIX owner model (no os.geteuid, st_uid is always 0) and
+    # reports every directory as writable by all, so the writer check below
+    # never trusts a store there: Windows hosts skip the runtime libs.
+    if hasattr(os, "geteuid") and stat.st_uid != os.geteuid():
         return False
     return not stat.st_mode & 0o022
 
@@ -223,11 +226,12 @@ def _debian_package_installed(package: str) -> bool | None:
     if dpkg is None:
         return None
     try:
-        out = subprocess.run(
+        out = subprocess.run(  # noqa: S603 fixed argv built from trusted settings, no shell
             [dpkg, "-W", "-f=${Status}", package],
             capture_output=True,
             text=True,
             timeout=10,
+            check=False,
         )
     except (OSError, subprocess.SubprocessError):
         return None
@@ -316,12 +320,13 @@ def verify_python_imports(
             continue
         try:
             script = f"import sys\nsys.path[:0] = sys.argv[1:]\nimport {name}\n"
-            proc = subprocess.run(
+            proc = subprocess.run(  # noqa: S603 fixed argv built from trusted settings, no shell
                 [sys.executable, "-I", "-c", script, *lib_dirs],
                 capture_output=True,
                 text=True,
                 timeout=120,
                 env=env,
+                check=False,
             )
         except (OSError, subprocess.SubprocessError):
             proc = None
@@ -513,8 +518,13 @@ def _run_uv_install(
         if no_index:
             cmd.append("--no-index")
         try:
-            proc = subprocess.run(
-                cmd, capture_output=True, text=True, timeout=600, env=installer_env()
+            proc = subprocess.run(  # noqa: S603 fixed argv built from trusted settings, no shell
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=600,
+                env=installer_env(),
+                check=False,
             )
         except (OSError, subprocess.SubprocessError) as exc:
             raise RuntimeError(f"cannot install Python requirements for {module!r}: {exc}") from exc
@@ -587,7 +597,7 @@ def install_python_requirements(
     # of umask, so the store trust check accepts it afterwards.
     target.mkdir(parents=True, exist_ok=True, mode=0o755)
     with contextlib.suppress(OSError):
-        os.chmod(target, 0o755)
+        os.chmod(target, 0o755)  # noqa: S103 the written entrypoint must be executable
     _run_uv_install(
         module,
         target,

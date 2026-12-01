@@ -15,7 +15,6 @@ import os
 import shutil
 import subprocess
 import sys
-from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -75,7 +74,7 @@ def _write_tree(repo: Path, fields: list[dict[str, Any]], *, extra_migration: bo
 
 
 @pytest.fixture
-def release_repo(tmp_path: Path) -> Iterator[Path]:
+def release_repo(tmp_path: Path) -> Path:
     """Temp git repo: v1 tagged ``v0.1.0``, HEAD with a dropped field (v2)."""
     repo = tmp_path / "release"
     repo.mkdir()
@@ -108,7 +107,7 @@ def release_repo(tmp_path: Path) -> Iterator[Path]:
     )
     _git(repo, "add", ".")
     _git(repo, "commit", "-qm", "v2 adds priority, drops list view")
-    yield repo
+    return repo
 
 
 @pytest_asyncio.fixture

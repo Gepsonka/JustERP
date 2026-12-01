@@ -75,32 +75,32 @@ async def test_convert_uom_direct_inverse_and_chain(tenant: UUID) -> None:
         assert await convert_uom(
             conn,
             tenant_id=tenant,
-            quantity=Decimal("2"),
+            quantity=Decimal(2),
             from_uom=ids["kg"],
             to_uom=ids["g"],
-        ) == Decimal("2000")
+        ) == Decimal(2000)
         assert await convert_uom(
             conn,
             tenant_id=tenant,
-            quantity=Decimal("2000"),
+            quantity=Decimal(2000),
             from_uom=ids["g"],
             to_uom=ids["kg"],
-        ) == Decimal("2")
+        ) == Decimal(2)
         # Chained through the stored pairs: t -> kg -> g.
         assert await convert_uom(
             conn,
             tenant_id=tenant,
-            quantity=Decimal("1"),
+            quantity=Decimal(1),
             from_uom=ids["t"],
             to_uom=ids["g"],
-        ) == Decimal("1000000")
+        ) == Decimal(1000000)
         assert await convert_uom(
             conn,
             tenant_id=tenant,
-            quantity=Decimal("3"),
+            quantity=Decimal(3),
             from_uom=ids["kg"],
             to_uom=ids["kg"],
-        ) == Decimal("3")
+        ) == Decimal(3)
     finally:
         await conn.close()
 
@@ -113,7 +113,7 @@ async def test_convert_uom_cross_category_rejected(tenant: UUID) -> None:
             await convert_uom(
                 conn,
                 tenant_id=tenant,
-                quantity=Decimal("1"),
+                quantity=Decimal(1),
                 from_uom=ids["kg"],
                 to_uom=ids["m"],
             )
@@ -129,7 +129,7 @@ async def test_convert_uom_unknown_unit(tenant: UUID) -> None:
             await convert_uom(
                 conn,
                 tenant_id=tenant,
-                quantity=Decimal("1"),
+                quantity=Decimal(1),
                 from_uom=uuid.uuid4(),
                 to_uom=ids["kg"],
             )
@@ -138,7 +138,7 @@ async def test_convert_uom_unknown_unit(tenant: UUID) -> None:
             await convert_uom(
                 conn,
                 tenant_id=tenant,
-                quantity=Decimal("1"),
+                quantity=Decimal(1),
                 from_uom=ids["unit"],
                 to_uom=ids["pc"],
             )

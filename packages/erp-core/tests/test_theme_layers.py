@@ -177,10 +177,12 @@ async def test_fetch_brand_asset_prefers_company() -> None:
         assets={("logo", None): tenant_asset, ("logo", "company-1"): company_asset}
     )
     asset = await fetch_brand_asset(connection, tenant_id="t", kind="logo")
-    assert asset is not None and asset["data"] == b"tenant"
+    assert asset is not None
+    assert asset["data"] == b"tenant"
     assert asset["company_id"] is None
     asset = await fetch_brand_asset(connection, tenant_id="t", kind="logo", company_id="company-1")
-    assert asset is not None and asset["data"] == b"company"
+    assert asset is not None
+    assert asset["data"] == b"company"
     assert asset["company_id"] == "company-1"
     assert await fetch_brand_asset(connection, tenant_id="t", kind="favicon") is None
     # Exact mode reads one scope only: no silent tenant fallback.

@@ -1,17 +1,17 @@
+import { I18nProvider, metaKeys, useI18n, useSessionStore } from "@justerp/engine";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { JSX, ReactNode } from "react";
 import { describe, expect, it } from "vitest";
-import { I18nProvider, metaKeys, useI18n, useSessionStore } from "@justerp/engine";
-import { useDocument, useDocumentList, useEntityMeta, useEntityView } from "../engine/metadata.js";
-import { server } from "../test/msw/server.js";
-import { fakeBackend } from "../test/msw/handlers.js";
 import {
   customerFormView,
   customerListView,
   customerMeta,
   customerRecords,
 } from "../test/fixtures.js";
+import { fakeBackend } from "../test/msw/handlers.js";
+import { server } from "../test/msw/server.js";
+import { useDocument, useDocumentList, useEntityMeta, useEntityView } from "./metadata.js";
 
 const ENTITY = "test.Customer";
 
@@ -52,6 +52,7 @@ function seenIfNoneMatch(): string[] {
 let switchLanguage: ((language: string) => void) | undefined;
 
 function LanguageSwitch(): null {
+  // eslint-disable-next-line react-hooks/globals -- test harness captures the hook setter for the test body
   switchLanguage = useI18n().setLanguage;
   return null;
 }
@@ -138,7 +139,7 @@ describe("metadata hooks", () => {
 
     const doc = renderHook(() => useDocument(ENTITY, "rec-1"), { wrapper });
     await waitFor(() => {
-      expect(doc.result.current.data?.["customer_name"]).toBe("Acme");
+      expect(doc.result.current.data?.customer_name).toBe("Acme");
     });
 
     const list = renderHook(() => useDocumentList(ENTITY, { limit: 1 }), { wrapper });
@@ -151,7 +152,7 @@ describe("metadata hooks", () => {
       wrapper,
     });
     await waitFor(() => {
-      expect(page2.result.current.data?.items[0]?.["customer_name"]).toBe("Globex");
+      expect(page2.result.current.data?.items[0]?.customer_name).toBe("Globex");
     });
     expect(page2.result.current.data?.next_cursor).toBeNull();
   });

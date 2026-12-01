@@ -70,8 +70,8 @@ function readJson(path: string): unknown {
 
 /** Module names from a `module.yaml` `depends:` list (mirrors `generate-modules.ts`). */
 function parseDepends(manifest: string): string[] {
-  const inline = manifest.match(/^depends:\s*\[(.*?)\]/m)?.[1];
-  const block = manifest.match(/^depends:\s*\n((?:[ \t]+-.*\n?)*)/m)?.[1];
+  const inline = /^depends:\s*\[(.*?)\]/m.exec(manifest)?.[1];
+  const block = /^depends:\s*\n((?:[ \t]+-.*\n?)*)/m.exec(manifest)?.[1];
   const items =
     inline !== undefined
       ? inline.split(",").map((item) => item.trim())
@@ -187,7 +187,7 @@ async function main(): Promise<void> {
     const entryBytes = readFileSync(join(outDir, ENTRY_FILE));
     const key = createPrivateKey(readFileSync(resolve(options.signKeyFile), "utf8"));
     const value = sign(null, entryBytes, key).toString("base64");
-    manifest["signature"] = { keyId: options.keyId ?? "default", value };
+    manifest.signature = { keyId: options.keyId ?? "default", value };
   }
   writeFileSync(join(outDir, MANIFEST_FILE), `${JSON.stringify(manifest, null, 2)}\n`);
   console.log(`built ${name} ${version} into ${outDir} (${files.length} file(s))`);

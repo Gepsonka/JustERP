@@ -80,10 +80,10 @@ export const frontendModulesResponseSchema = z.object({
   signing: runtimeSigningSchema.default({ required: false, key_id: null, public_key: null }),
 });
 
-export type FrontendModulesResponse = {
+export interface FrontendModulesResponse {
   modules: RuntimeModuleInfo[];
   signing: RuntimeSigning;
-};
+}
 
 /**
  * Validate an unknown payload as the frontend-modules response. Throws
@@ -305,6 +305,7 @@ export async function sha384Sri(data: Uint8Array): Promise<string> {
  */
 export async function verifySriBytes(data: Uint8Array, integrity: string): Promise<void> {
   const expected = parseSri(integrity);
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- jsdom and older browsers can lack this API although lib.dom types it as always present
   if (crypto.subtle === undefined) {
     throw new Error("cannot verify bundle integrity: WebCrypto subtle is unavailable");
   }
@@ -323,16 +324,6 @@ export async function verifySriBytes(data: Uint8Array, integrity: string): Promi
   }
 }
 
-function base64UrlToBytes(value: string): Uint8Array {
-  const padded = value.replace(/-/g, "+").replace(/_/g, "/");
-  const binary = atob(padded + "=".repeat((4 - (padded.length % 4)) % 4));
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index += 1) {
-    bytes[index] = binary.charCodeAt(index);
-  }
-  return bytes;
-}
-
 /**
  * Verify an Ed25519 signature over raw bundle bytes against a JWK
  * public key (`kty: OKP`, `crv: Ed25519`). Throws with a clear message
@@ -344,10 +335,10 @@ export async function verifySignature(
   signatureBase64: string,
   publicKey: Readonly<Record<string, unknown>>,
 ): Promise<void> {
-  if (publicKey["kty"] !== "OKP" || publicKey["crv"] !== "Ed25519") {
+  if (publicKey.kty !== "OKP" || publicKey.crv !== "Ed25519") {
     throw new Error("bundle signing key is not an Ed25519 JWK");
   }
-  const x = publicKey["x"];
+  const x = publicKey.x;
   if (typeof x !== "string" || x.length === 0) {
     throw new Error("bundle signing key carries no public material");
   }
@@ -373,7 +364,7 @@ export async function verifySignature(
   const valid = await crypto.subtle.verify(
     { name: "Ed25519" },
     key,
-    signature as Uint8Array<ArrayBuffer>,
+    signature,
     data as Uint8Array<ArrayBuffer>,
   );
   if (!valid) {

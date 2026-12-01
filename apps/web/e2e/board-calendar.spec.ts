@@ -1,5 +1,4 @@
-import { type Page, type Route } from "@playwright/test";
-import { expect, test } from "./hermetic.js";
+import type { Page, Route } from "@playwright/test";
 import {
   customerFormView,
   customerKanbanView,
@@ -11,6 +10,7 @@ import {
 } from "../src/test/fixtures.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
 import { stubShellBoot, stubThemeMode } from "./fixtures.js";
+import { expect, test } from "./hermetic.js";
 
 const CUSTOMER = "test.Customer";
 const TASK = "test.Task";
@@ -121,7 +121,7 @@ function matchesCondition(
       return false;
     case "like":
       if (typeof actual !== "string" || typeof condition.value !== "string") return false;
-      return new RegExp(`^${(condition.value as string).replace(/%/g, ".*")}$`, "i").test(actual);
+      return new RegExp(`^${condition.value.replace(/%/g, ".*")}$`, "i").test(actual);
     default:
       return true;
   }
@@ -157,19 +157,19 @@ export async function installBackend(
 
   const views: Record<string, Record<string, unknown>> = {
     [CUSTOMER]: {
-      form: customerFormView as unknown as Record<string, unknown>,
-      list: customerListView as unknown as Record<string, unknown>,
-      kanban: customerKanbanView as unknown as Record<string, unknown>,
+      form: customerFormView,
+      list: customerListView,
+      kanban: customerKanbanView,
     },
     [TASK]: {
       form: TASK_FORM_VIEW,
-      calendar: taskCalendarView as unknown as Record<string, unknown>,
+      calendar: taskCalendarView,
     },
   };
 
   await page.route("**/api/v1/meta/**", async (route) => {
     const url = new URL(route.request().url());
-    const match = url.pathname.match(/\/api\/v1\/meta\/(.+?)(?:\/views\/(.+))?$/);
+    const match = /\/api\/v1\/meta\/(.+?)(?:\/views\/(.+))?$/.exec(url.pathname);
     const entity = decodeURIComponent(match?.[1] ?? "");
     const viewType = match?.[2] ?? null;
     if (viewType === null) {
@@ -183,7 +183,7 @@ export async function installBackend(
 
   await page.route("**/api/v1/resource/**", async (route) => {
     const url = new URL(route.request().url());
-    const match = url.pathname.match(/\/api\/v1\/resource\/(.+?)(?:\/([^/]+))?$/);
+    const match = /\/api\/v1\/resource\/(.+?)(?:\/([^/]+))?$/.exec(url.pathname);
     const entity = decodeURIComponent(match?.[1] ?? "");
     const id = match?.[2] !== undefined ? decodeURIComponent(match[2]) : null;
     const bucket = entity === TASK ? state.task : state.customer;
@@ -204,17 +204,17 @@ export async function installBackend(
       return json(route, 200, { items: page, next_cursor: next });
     }
     if ((method === "PATCH" || method === "PUT") && id !== null) {
-      const index = bucket.records.findIndex((record) => record["id"] === id);
+      const index = bucket.records.findIndex((record) => record.id === id);
       if (index === -1) return json(route, 404, { title: "not found" });
       const body = route.request().postDataJSON() as Record<string, unknown>;
       const current = bucket.records[index] as Record<string, unknown>;
-      if (body["version"] !== current["version"]) {
+      if (body.version !== current.version) {
         return json(route, 409, {
           title: "modified concurrently",
-          details: { current_version: current["version"] },
+          details: { current_version: current.version },
         });
       }
-      const next = { ...current, ...body, version: (current["version"] as number) + 1 };
+      const next = { ...current, ...body, version: (current.version as number) + 1 };
       bucket.records[index] = next;
       return json(route, 200, next);
     }

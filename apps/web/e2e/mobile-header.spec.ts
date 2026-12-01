@@ -1,6 +1,6 @@
 import type { Page, Route } from "@playwright/test";
-import { expect, test } from "./hermetic.js";
 import { customerListView, customerMeta, customerRecords } from "../src/test/fixtures.js";
+import { expect, test } from "./hermetic.js";
 
 const SUPABASE_USER = {
   id: "user-1",
@@ -76,6 +76,7 @@ test("header controls stay reachable at 375px", async ({ page }) => {
   await expect
     .poll(
       async () =>
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
         (await menu
           .getByRole("button")
           .first()

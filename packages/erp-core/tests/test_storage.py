@@ -65,7 +65,8 @@ def test_presigned_urls_use_bucket_and_key() -> None:
         client, "justerp", "t/t1/E/d1/f.pdf", content_type="application/pdf"
     )
     get = storage.presigned_get_url(client, "justerp", "t/t1/E/d1/f.pdf")
-    assert "put_object" in put and "get_object" in get
+    assert "put_object" in put
+    assert "get_object" in get
     assert client.calls[0][1] == {
         "Bucket": "justerp",
         "Key": "t/t1/E/d1/f.pdf",

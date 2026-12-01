@@ -24,7 +24,7 @@ function installFetch(scenario: "ok" | "failed"): void {
   };
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (url: string, init?: RequestInit) => {
+    vi.fn(async (url: string, _init?: RequestInit) => {
       if (url.startsWith("/api/v1/m/printing/formats?")) return json([format]);
       if (url === "/api/v1/m/printing/formats/fmt-1/render") {
         return json({ job_id: "job-1", status: "queued" }, 202);

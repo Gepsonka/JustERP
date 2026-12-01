@@ -1,9 +1,7 @@
+import { useFeatureStore } from "@justerp/engine";
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { useFeatureStore } from "@justerp/engine";
-import { server } from "../test/msw/server.js";
-import { fakeBackend } from "../test/msw/handlers.js";
 import {
   customerKanbanView,
   customerListView,
@@ -13,6 +11,8 @@ import {
   taskMeta,
   taskRecords,
 } from "../test/fixtures.js";
+import { fakeBackend } from "../test/msw/handlers.js";
+import { server } from "../test/msw/server.js";
 import { renderWithProviders } from "../test/render.js";
 import { dayKeyOfDate } from "./calendar.js";
 import { CalendarView } from "./CalendarView.js";

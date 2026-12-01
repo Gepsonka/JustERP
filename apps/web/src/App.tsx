@@ -1,22 +1,7 @@
-import type { JSX } from "react";
-import { useMemo, useSyncExternalStore } from "react";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { frontendRegistry, useI18n, type FrontendRoute } from "@justerp/engine";
 import { ErrorBoundary } from "@justerp/ui";
-import { AuthProvider, RequireAuth } from "./app/auth.js";
-import { AppShell } from "./app/AppShell.js";
-import { HomePage } from "./app/HomePage.js";
-import { LoginPage } from "./app/LoginPage.js";
-import { AppErrorFallback, RouteBoundary } from "./app/RouteBoundary.js";
-import { I18nSetup } from "./i18n/I18nSetup.js";
-import { reportError } from "./app/reportError.js";
-import { FormPage, ListPage, SettingsPage } from "./views/pages.js";
-import { ThemeEditorPage } from "./theme/ThemeEditorPage.js";
-import { AcceptInvitationPage } from "./users/AcceptInvitationPage.js";
-import { ProfilePage } from "./users/ProfilePage.js";
-import { UserDetailPage } from "./users/UserDetailPage.js";
-import { UsersPage } from "./users/UsersPage.js";
-import { WorkflowDesignerPage } from "./workflow/WorkflowDesignerPage.js";
+import { type JSX, useMemo, useSyncExternalStore } from "react";
+import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AccessLayout } from "./access/AccessLayout.js";
 import { InspectorPage } from "./access/InspectorPage.js";
 import { MatrixPage } from "./access/MatrixPage.js";
@@ -24,9 +9,23 @@ import { ModuleProfilesPage } from "./access/ModuleProfilesPage.js";
 import { RoleProfilesPage } from "./access/RoleProfilesPage.js";
 import { RolesPage } from "./access/RolesPage.js";
 import { UserPermissionsPage } from "./access/UserPermissionsPage.js";
+import { AppShell } from "./app/AppShell.js";
+import { AuthProvider, RequireAuth } from "./app/auth.js";
+import { HomePage } from "./app/HomePage.js";
+import { LoginPage } from "./app/LoginPage.js";
+import { reportError } from "./app/reportError.js";
+import { AppErrorFallback, RouteBoundary } from "./app/RouteBoundary.js";
 import { AppDetailPage } from "./catalog/AppDetailPage.js";
 import { AppsPage } from "./catalog/AppsPage.js";
 import { WidgetGallery } from "./gallery.js";
+import { I18nSetup } from "./i18n/I18nSetup.js";
+import { ThemeEditorPage } from "./theme/ThemeEditorPage.js";
+import { AcceptInvitationPage } from "./users/AcceptInvitationPage.js";
+import { ProfilePage } from "./users/ProfilePage.js";
+import { UserDetailPage } from "./users/UserDetailPage.js";
+import { UsersPage } from "./users/UsersPage.js";
+import { FormPage, ListPage, SettingsPage } from "./views/pages.js";
+import { WorkflowDesignerPage } from "./workflow/WorkflowDesignerPage.js";
 
 /**
  * Module-contributed pages (`ARCHITECTURE.md` §17.4, issue #51).

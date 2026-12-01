@@ -1,8 +1,8 @@
-import type { ReactElement } from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { MemoryRouter, useLocation } from "react-router-dom";
 import { I18nProvider } from "@justerp/engine";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { ReactElement } from "react";
+import { MemoryRouter, useLocation } from "react-router-dom";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MakeInvoiceButton } from "../src/MakeInvoiceButton.js";
 // Side-effect import: registers the module catalog loaders (issue 254 §5),
 // so these tests prove the real load path, not a stubbed one.
@@ -111,7 +111,7 @@ describe("MakeInvoiceButton", () => {
     );
     const body = JSON.parse(String(bodies[bodies.length - 1])) as Record<string, string>;
     expect(body).toMatchObject({ due_date: "2026-03-10", exchange_rate: "0.9" });
-    expect(body["posting_date"]).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(body.posting_date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     expect(reloaded).toEqual(["reload"]);
     await waitFor(() =>
       expect(screen.getByTestId("location")).toHaveTextContent("/app/invoicing.SalesInvoice/inv-1"),

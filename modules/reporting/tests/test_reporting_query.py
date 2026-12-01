@@ -132,8 +132,10 @@ def test_valid_report_loads(repo: Any) -> None:
         ),
         ("COPY t99.widget TO '/tmp/x'", "must be a SELECT statement"),
         (
-            "SELECT id, (SELECT password FROM auth.users LIMIT 1) FROM t99.widget"
-            " WHERE tenant_id = :tenant_id",
+            (
+                "SELECT id, (SELECT password FROM auth.users LIMIT 1) FROM t99.widget"
+                " WHERE tenant_id = :tenant_id"
+            ),
             "must not reference schema 'auth'",
         ),
         ("SELECT id FROM core.tenant WHERE id = :tenant_id", "must not reference schema 'core'"),
@@ -158,8 +160,10 @@ def test_valid_report_loads(repo: Any) -> None:
             "must be a SELECT statement",
         ),
         (
-            "WITH moved AS (DELETE FROM t99.widget RETURNING id)"
-            " SELECT * FROM moved WHERE :tenant_id IS NOT NULL",
+            (
+                "WITH moved AS (DELETE FROM t99.widget RETURNING id)"
+                " SELECT * FROM moved WHERE :tenant_id IS NOT NULL"
+            ),
             "must be a read-only SELECT",
         ),
         (
@@ -197,14 +201,18 @@ def _crm_doc(**overrides: Any) -> Any:
         # a quoted identifier, so a regex scrubber deletes the code
         # between the quotes and never sees the call.
         (
-            'select id, 1 as "x\'", pg_sleep(50) as "y\'"'
-            " from crm.customer where tenant_id = :tenant_id",
+            (
+                'select id, 1 as "x\'", pg_sleep(50) as "y\'"'
+                " from crm.customer where tenant_id = :tenant_id"
+            ),
             "quoted identifiers must not contain quotes",
         ),
         (
-            'select id, 1 as "x\'",'
-            " set_config('app.tenant_id','00000000-0000-0000-0000-000000000000',true)"
-            " from crm.customer where tenant_id = :tenant_id",
+            (
+                'select id, 1 as "x\'",'
+                " set_config('app.tenant_id','00000000-0000-0000-0000-000000000000',true)"
+                " from crm.customer where tenant_id = :tenant_id"
+            ),
             "quoted identifiers must not contain quotes",
         ),
         (
@@ -239,18 +247,24 @@ def _crm_doc(**overrides: Any) -> Any:
         # set_config/current_setting smuggling (would switch off RLS's
         # tenant GUC and the read-only transaction when it runs).
         (
-            "select id, (select set_config('x','y',true))"
-            " from crm.customer where tenant_id = :tenant_id",
+            (
+                "select id, (select set_config('x','y',true))"
+                " from crm.customer where tenant_id = :tenant_id"
+            ),
             "forbidden function 'set_config'",
         ),
         (
-            "select current_setting('app.tenant_id')"
-            " from crm.customer where tenant_id = :tenant_id",
+            (
+                "select current_setting('app.tenant_id')"
+                " from crm.customer where tenant_id = :tenant_id"
+            ),
             "forbidden function 'current_setting'",
         ),
         (
-            "select set_config('transaction_read_only','off',true)"
-            " from crm.customer where tenant_id = :tenant_id",
+            (
+                "select set_config('transaction_read_only','off',true)"
+                " from crm.customer where tenant_id = :tenant_id"
+            ),
             "forbidden function 'set_config'",
         ),
         # Large-object and file readers.
@@ -281,8 +295,10 @@ def _crm_doc(**overrides: Any) -> Any:
         ),
         # Data-modifying CTE, row locking, SELECT INTO, stacked statements.
         (
-            "with x as (delete from crm.customer returning *)"
-            " select * from x where :tenant_id is not null",
+            (
+                "with x as (delete from crm.customer returning *)"
+                " select * from x where :tenant_id is not null"
+            ),
             "must be a read-only SELECT",
         ),
         (
@@ -303,8 +319,10 @@ def _crm_doc(**overrides: Any) -> Any:
         ),
         # Nested block comments hiding code.
         (
-            "select id from crm.customer where tenant_id = :tenant_id"
-            " /* outer /* pg_sleep(1) */ */",
+            (
+                "select id from crm.customer where tenant_id = :tenant_id"
+                " /* outer /* pg_sleep(1) */ */"
+            ),
             "must not nest block comments",
         ),
         # Dollar quoting and exotic strings.
@@ -373,7 +391,8 @@ def test_parameter_binding_type_checks(repo: Any) -> None:
     with pytest.raises(reports.QueryReportError):
         reports._bind_parameters(report, {"status": 42})
     sql, bound = reports._bind_parameters(report, {"status": "Active"})
-    assert "$" in sql and ":status" not in sql
+    assert "$" in sql
+    assert ":status" not in sql
     assert bound[1] == "Active"
 
 
@@ -670,7 +689,8 @@ async def test_readonly_transaction_cannot_be_switched_off(
     """Every ``set_config`` spelling is rejected, so the read-only
     transaction, the statement timeout and RLS cannot be switched off
     from inside an accepted report — there is no accepted report that
-    carries one."""
+    carries one.
+    """
     admin = await _admin()
     try:
         await make_widget(admin, seed["tenant_a"]["tenant_id"], "Acme")
@@ -899,7 +919,8 @@ async def test_row_cap_truncates_large_reports(
 
 def test_allowlist_gates_calls(repo: Any, monkeypatch: Any) -> None:
     """With the allowlist switched off, a valid report is rejected: the
-    gate bites instead of passing everything through."""
+    gate bites instead of passing everything through.
+    """
     import erp_reporting.query_reports as query_module
 
     monkeypatch.setattr(query_module, "_ALLOWED_FUNCTIONS", frozenset())

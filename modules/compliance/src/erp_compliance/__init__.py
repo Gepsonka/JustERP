@@ -28,6 +28,7 @@ class ComplianceModule(Module):
     name = "compliance"
 
     def register(self, ctx: RegistrationContext) -> None:
+        """Register the module's routes, jobs and services."""
         from erp_compliance import api as compliance_api
         from erp_compliance import jobs as compliance_jobs
 

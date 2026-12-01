@@ -1,3 +1,4 @@
+import type { CalendarConfig, EntityMeta } from "@justerp/engine";
 import { describe, expect, it } from "vitest";
 import {
   dayKeyOf,
@@ -11,7 +12,6 @@ import {
   visibleDays,
   weekDays,
 } from "./calendar.js";
-import type { CalendarConfig, EntityMeta } from "@justerp/engine";
 
 const CONFIG: CalendarConfig = {
   id: "cal_tasks",

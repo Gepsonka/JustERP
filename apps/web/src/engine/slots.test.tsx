@@ -1,9 +1,14 @@
+import {
+  type SlotProps,
+  type WidgetProps,
+  defineFrontendModule,
+  FrontendRegistry,
+  Slot,
+  useWidget,
+} from "@justerp/engine";
 import { cleanup, render, renderHook, screen } from "@testing-library/react";
-import { act } from "react";
-import type { JSX } from "react";
+import { act, type JSX } from "react";
 import { afterEach, describe, expect, it } from "vitest";
-import type { SlotProps, WidgetProps } from "@justerp/engine";
-import { defineFrontendModule, FrontendRegistry, Slot, useWidget } from "@justerp/engine";
 
 afterEach(() => {
   cleanup();

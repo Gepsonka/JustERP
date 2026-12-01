@@ -8,15 +8,14 @@
  * installs a no-op one).
  */
 import "@testing-library/jest-dom/vitest";
-import * as React from "react";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
+import { chartDash, chartToken } from "../chart.js";
 import { AreaChartCard } from "./AreaChartCard.js";
 import { BarChartCard } from "./BarChartCard.js";
 import { DonutChartCard } from "./DonutChartCard.js";
 import { LineChartCard } from "./LineChartCard.js";
-import { chartDash, chartToken } from "../chart.js";
 import { formatChartValue, summarizeChartData, type ChartDatum } from "./types.js";
 
 const DATA: ChartDatum[] = [
@@ -30,16 +29,13 @@ class SizedResizeObserver {
     this.callback = callback;
   }
   observe(): void {
-    this.callback(
-      [{ contentRect: { width: 600, height: 400 } } as ResizeObserverEntry],
-      this as unknown as ResizeObserver,
-    );
+    this.callback([{ contentRect: { width: 600, height: 400 } } as ResizeObserverEntry], this);
   }
   unobserve(): void {}
   disconnect(): void {}
 }
 
-globalThis.ResizeObserver = SizedResizeObserver as unknown as typeof ResizeObserver;
+globalThis.ResizeObserver = SizedResizeObserver;
 
 const CARDS = {
   bar: BarChartCard,

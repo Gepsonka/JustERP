@@ -421,7 +421,7 @@ def barcode_svg(value: Any) -> Any:
         '<rect x="0" y="0" width="100%" height="100%" fill="white"/>'
         '<g fill="black">' + "".join(bars) + "</g></svg>"
     )
-    return Markup(svg)
+    return Markup(svg)  # noqa: S704 SVG built here; the only text is escaped by _escape_svg_text
 
 
 def qrcode_svg(value: Any, ec: str = "M") -> Any:
@@ -473,7 +473,7 @@ def qrcode_svg(value: Any, ec: str = "M") -> Any:
         '<rect x="0" y="0" width="100%" height="100%" fill="white"/>'
         '<g fill="black">' + "".join(cells) + "</g></svg>"
     )
-    return Markup(svg)
+    return Markup(svg)  # noqa: S704 SVG built here; the only text is escaped by _escape_svg_text
 
 
 #: Filters a template may use. Everything else Jinja ships is removed
@@ -603,7 +603,7 @@ def _checked_format(do_format: Any) -> Any:
     @functools.wraps(do_format)
     def wrapper(value: Any, *args: Any, **kwargs: Any) -> Any:
         if isinstance(value, str):
-            _check_printf_widths(value, args if args else kwargs)
+            _check_printf_widths(value, args or kwargs)
         return do_format(value, *args, **kwargs)
 
     return wrapper
@@ -937,6 +937,15 @@ def _budget_exceeded_message(returncode: int | None, stderr_tail: str) -> str:
     return base
 
 
+# Exit codes of a child the kernel stopped for its budget (CPU rlimit, the
+# parent's kill, an allocation abort). Windows has no SIGXCPU/SIGKILL.
+_BUDGET_SIGNAL_EXITS = frozenset(
+    -number
+    for number in (getattr(signal, name, None) for name in ("SIGXCPU", "SIGKILL", "SIGABRT"))
+    if number is not None
+)
+
+
 def _decode_child_result(
     proc: Any,
     stdout: bytes,
@@ -948,7 +957,7 @@ def _decode_child_result(
     returncode = proc.returncode
     if returncode != 0:
         tail = stderr.decode("utf-8", errors="replace")[-300:].strip()
-        if returncode in (-signal.SIGXCPU, -signal.SIGKILL, -signal.SIGABRT):
+        if returncode in _BUDGET_SIGNAL_EXITS:
             raise TemplateRenderError(_budget_exceeded_message(returncode, tail))
         raise TemplateRenderError(
             f"render worker failed (exit {returncode})"
@@ -982,10 +991,17 @@ def _decode_child_result(
 
 
 def _kill_process_group(proc: Any) -> None:
-    """SIGKILL the child's process group (best effort: it may be gone)."""
+    """SIGKILL the child's process group (best effort: it may be gone).
+
+    Windows has no process groups or SIGKILL: the child is terminated on its
+    own there (it renders in-process and starts no children of its own).
+    """
     with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
         if proc.returncode is None and proc.pid is not None:
-            os.killpg(proc.pid, signal.SIGKILL)
+            if hasattr(os, "killpg"):
+                os.killpg(proc.pid, signal.SIGKILL)
+            else:
+                proc.kill()
 
 
 def _track_child(pid: int | None) -> None:
@@ -1002,7 +1018,7 @@ def _untrack_child(pid: int | None) -> None:
 
 def _spawn_child() -> Any:
     """Start the render child in its own process group (killed as one)."""
-    return subprocess.Popen(
+    return subprocess.Popen(  # noqa: S603 fixed argv built from trusted settings, no shell
         [sys.executable, "-I", _CHILD_SCRIPT],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,

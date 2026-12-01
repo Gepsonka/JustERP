@@ -32,11 +32,11 @@ build-backend = "hatchling.build"
 asyncio_mode = "auto"
 
 [tool.pyright]
-venvPath = "/Users/macbook/Documents/GitHub/JustERP"
+venvPath = "../.."
 venv = ".venv"
-extraPaths = ["src", "/Users/macbook/Documents/GitHub/JustERP/packages/erp-core/src"]
+extraPaths = ["src", "../../packages/erp-core/src"]
 
 [tool.basedpyright]
-venvPath = "/Users/macbook/Documents/GitHub/JustERP"
+venvPath = "../.."
 venv = ".venv"
-extraPaths = ["src", "/Users/macbook/Documents/GitHub/JustERP/packages/erp-core/src"]
+extraPaths = ["src", "../../packages/erp-core/src"]

@@ -1,4 +1,3 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ApiError,
   activityKeys,
@@ -7,6 +6,7 @@ import {
   type MentionableItem,
   type TimelineItem,
 } from "@justerp/engine";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getApi } from "../app/api.js";
 
 /** Timeline page size for the Activity panel feed (issue 168). */
@@ -86,10 +86,10 @@ const KNOWN_TIMELINE_KINDS: ReadonlySet<string> = new Set([
 export function isTimelineItem(value: unknown): value is TimelineItem {
   if (typeof value !== "object" || value === null) return false;
   const item = value as Record<string, unknown>;
-  if (typeof item["id"] !== "string") return false;
-  if (typeof item["kind"] !== "string" || !KNOWN_TIMELINE_KINDS.has(item["kind"])) return false;
-  if (typeof item["actor"] !== "object" || item["actor"] === null) return false;
-  if (typeof item["at"] !== "string") return false;
+  if (typeof item.id !== "string") return false;
+  if (typeof item.kind !== "string" || !KNOWN_TIMELINE_KINDS.has(item.kind)) return false;
+  if (typeof item.actor !== "object" || item.actor === null) return false;
+  if (typeof item.at !== "string") return false;
   return true;
 }
 

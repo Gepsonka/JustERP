@@ -87,7 +87,7 @@ async def test_0002_backfill_updates_existing_submitted_invoices(
             REPO_ROOT / "modules" / "invoicing" / "migrations" / "0002_payment_tracking.sql"
         ).read_text()
         statements = re.findall(
-            r"update invoicing\.(?:sales|purchase)_invoice.*?;", migration, re.S
+            r"update invoicing\.(?:sales|purchase)_invoice.*?;", migration, re.DOTALL
         )
         assert len(statements) == 2
         for statement in statements:
@@ -152,7 +152,7 @@ async def test_invoicing_service_guards_each_layer(invoicing_tenants: dict[str, 
                     {
                         "invoice_entity": SALES,
                         "invoice": rows["SINV-SVC-OPEN"],
-                        "amount": Decimal("51"),
+                        "amount": Decimal(51),
                     }
                 ],
             )
@@ -164,7 +164,7 @@ async def test_invoicing_service_guards_each_layer(invoicing_tenants: dict[str, 
                     {
                         "invoice_entity": SALES,
                         "invoice": rows["SINV-SVC-RESTORE"],
-                        "amount": Decimal("95"),
+                        "amount": Decimal(95),
                     }
                 ],
                 reverse=True,
@@ -177,11 +177,11 @@ async def test_invoicing_service_guards_each_layer(invoicing_tenants: dict[str, 
                     {
                         "invoice_entity": SALES,
                         "invoice": rows["SINV-SVC-DRAFT"],
-                        "amount": Decimal("1"),
+                        "amount": Decimal(1),
                     }
                 ],
             )
-        assert invoice_status(Decimal("100"), Decimal("0.5")) == PARTIALLY_PAID
-        assert invoice_status(Decimal("100"), Decimal("0")) == "Paid"
+        assert invoice_status(Decimal(100), Decimal("0.5")) == PARTIALLY_PAID
+        assert invoice_status(Decimal(100), Decimal(0)) == "Paid"
     finally:
         await admin.close()

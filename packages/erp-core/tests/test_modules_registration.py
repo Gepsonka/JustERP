@@ -33,7 +33,6 @@ def stub_entry(
     register: Callable[[RegistrationContext], Awaitable[None] | None] | None = None,
 ) -> ModuleEntry:
     """A module whose ``register`` records its own name, then delegates."""
-
     calls: list[str] = []
 
     class _Stub(Module):

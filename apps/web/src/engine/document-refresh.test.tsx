@@ -1,13 +1,13 @@
+import { useSessionStore } from "@justerp/engine";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderHook, waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import type { JSX, ReactNode } from "react";
 import { describe, expect, it } from "vitest";
-import { useSessionStore } from "@justerp/engine";
-import { useDocument, useDocumentList } from "./metadata.js";
-import { server } from "../test/msw/server.js";
-import { fakeBackend } from "../test/msw/handlers.js";
 import { customerMeta, customerRecords } from "../test/fixtures.js";
+import { fakeBackend } from "../test/msw/handlers.js";
+import { server } from "../test/msw/server.js";
+import { useDocument, useDocumentList } from "./metadata.js";
 
 const ENTITY = "test.Customer";
 const DOC_ID = "rec-1";
@@ -37,7 +37,7 @@ function productionClient(): QueryClient {
 
 function staleRecord() {
   return customerRecords.map((record) =>
-    record["id"] === DOC_ID ? { ...record, status: "To Receive" } : { ...record },
+    record.id === DOC_ID ? { ...record, status: "To Receive" } : { ...record },
   );
 }
 
@@ -50,7 +50,7 @@ describe("document refresh on revisit (issue 274)", () => {
     const detailHits: string[] = [];
 
     const first = renderHook(() => useDocument(ENTITY, DOC_ID), { wrapper });
-    await waitFor(() => expect(first.result.current.data?.["status"]).toBe("To Receive"));
+    await waitFor(() => expect(first.result.current.data?.status).toBe("To Receive"));
     first.unmount();
 
     // A receipt completes the order through the API: the stored status moves
@@ -72,7 +72,7 @@ describe("document refresh on revisit (issue 274)", () => {
     // Navigating to the same URL again remounts with the same cache: the view
     // must refetch instead of showing the stale "To Receive".
     const second = renderHook(() => useDocument(ENTITY, DOC_ID), { wrapper });
-    await waitFor(() => expect(second.result.current.data?.["status"]).toBe("Completed"));
+    await waitFor(() => expect(second.result.current.data?.status).toBe("Completed"));
     expect(detailHits).toHaveLength(1);
     second.unmount();
   });
@@ -87,7 +87,7 @@ describe("document refresh on revisit (issue 274)", () => {
     const first = renderHook(() => useDocumentList(ENTITY, {}), { wrapper });
     await waitFor(() => {
       const items = first.result.current.data?.items ?? [];
-      expect(items.find((item) => item["id"] === DOC_ID)?.["status"]).toBe("To Receive");
+      expect(items.find((item) => item.id === DOC_ID)?.status).toBe("To Receive");
     });
     first.unmount();
 
@@ -112,7 +112,7 @@ describe("document refresh on revisit (issue 274)", () => {
     const second = renderHook(() => useDocumentList(ENTITY, {}), { wrapper });
     await waitFor(() => {
       const items = second.result.current.data?.items ?? [];
-      expect(items.find((item) => item["id"] === DOC_ID)?.["status"]).toBe("Completed");
+      expect(items.find((item) => item.id === DOC_ID)?.status).toBe("Completed");
     });
     expect(listHits).toHaveLength(1);
     second.unmount();

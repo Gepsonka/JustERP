@@ -1,6 +1,6 @@
+import type { RuntimeModuleInfo } from "@justerp/engine";
 import { beforeEach, describe, expect, it } from "vitest";
 import { ensureRuntimeStylesheet, runtimeStylesheets } from "./runtime.js";
-import type { RuntimeModuleInfo } from "@justerp/engine";
 
 function info(): RuntimeModuleInfo {
   return {

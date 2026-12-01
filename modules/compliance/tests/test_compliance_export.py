@@ -212,7 +212,8 @@ async def test_full_export_isolation_counts_and_hashes(seed: dict[str, Any]) -> 
             # tenant scoping (and B's distinct phones) tell them apart.
             assert "+31-6-1111111" not in (row["phone"] or "")
         deleted = [row for row in persons if row["deleted_at"] is not None]
-        assert len(deleted) == 1 and deleted[0]["email"] == "gone@example.com"
+        assert len(deleted) == 1
+        assert deleted[0]["email"] == "gone@example.com"
         # Count compare against SQL for every enabled module's tables.
         for entity_key, counts in job["row_counts"].items():
             if entity_key == "audit.change_log":
@@ -267,7 +268,8 @@ async def test_full_export_isolation_counts_and_hashes(seed: dict[str, Any]) -> 
         lines = [
             json.loads(line) for line in zf.read("entities/t71.Line.ndjson").decode().splitlines()
         ]
-        assert len(lines) == 1 and lines[0]["ssn"] == "111-22-3333"
+        assert len(lines) == 1
+        assert lines[0]["ssn"] == "111-22-3333"
         # Audit entries of A are included, B's are not.
         audit = [
             json.loads(line) for line in zf.read("audit/change_log.ndjson").decode().splitlines()
@@ -299,7 +301,8 @@ async def test_full_export_streams_hostile_attachments_safely(seed: dict[str, An
         assert job["status"] == "done", job
         zf = _zip_from_fake(fake, job)
         for name in zf.namelist():
-            assert ".." not in name.split("/") and not name.startswith("/")
+            assert ".." not in name.split("/")
+            assert not name.startswith("/")
         evil_entries = [name for name in zf.namelist() if str(evil) in name]
         assert len(evil_entries) == 1
         assert zf.read(evil_entries[0]) == blob
@@ -345,7 +348,8 @@ async def test_subject_export_links_and_permissions(seed: dict[str, Any]) -> Non
         assert ran.status_code == 200, ran.text
         job = ran.json()
         assert job["status"] == "done", job
-        assert job["result_name"] and job["file_sha256"]
+        assert job["result_name"]
+        assert job["file_sha256"]
         # Another tenant's record reads as 404, never as data.
         created_foreign = await request(
             app,
@@ -769,7 +773,8 @@ async def test_memory_bound_streaming_and_caps(seed: dict[str, Any]) -> None:
 
         zf = _zipfile.ZipFile(_io.BytesIO(fake.objects[manifest["file"]]))
         names = [name for name in zf.namelist() if name.endswith("big.bin")]
-        assert len(names) == 1 and zf.read(names[0]) == big
+        assert len(names) == 1
+        assert zf.read(names[0]) == big
         assert (
             _hashlib.sha256(big).hexdigest()
             == manifest["entities"]["core.attachment"]["blob_sha256"][
@@ -967,7 +972,8 @@ async def test_delete_export_and_lists(seed: dict[str, Any]) -> None:
         one = await request(app, "GET", "/api/v1/compliance/anonymizations/" + run["id"])
         assert one.json()["status"] == "done"
         log = await request(app, "GET", "/api/v1/compliance/anonymizations/log/entries")
-        assert len(log.json()) == 1 and log.json()[0]["entity_key"] == "t71.Person"
+        assert len(log.json()) == 1
+        assert log.json()[0]["entity_key"] == "t71.Person"
     finally:
         await admin.close()
 

@@ -1,9 +1,9 @@
-import { renderHook, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { ReactNode } from "react";
-import { http, HttpResponse } from "msw";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useSessionStore } from "@justerp/engine";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { renderHook, waitFor } from "@testing-library/react";
+import { http, HttpResponse } from "msw";
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { server } from "../test/msw/server.js";
 import {
   FAVICON_LINK_ID,
@@ -103,7 +103,7 @@ describe("brandBlobUrl", () => {
     server.use(
       http.get("/api/v1/meta/branding/logo/content", ({ request }) => {
         seen.push(request.headers.get("authorization") ?? "");
-        return HttpResponse.arrayBuffer(PNG_BYTES.buffer as ArrayBuffer, {
+        return HttpResponse.arrayBuffer(PNG_BYTES.buffer, {
           headers: { "content-type": "image/png" },
         });
       }),
@@ -136,12 +136,12 @@ describe("useBranding", () => {
         HttpResponse.json({ logo: LOGO, favicon: { ...LOGO, url: "/favicon.png" } }),
       ),
       http.get("/api/v1/meta/branding/logo/content", () =>
-        HttpResponse.arrayBuffer(PNG_BYTES.buffer as ArrayBuffer, {
+        HttpResponse.arrayBuffer(PNG_BYTES.buffer, {
           headers: { "content-type": "image/png" },
         }),
       ),
       http.get("/favicon.png", () =>
-        HttpResponse.arrayBuffer(PNG_BYTES.buffer as ArrayBuffer, {
+        HttpResponse.arrayBuffer(PNG_BYTES.buffer, {
           headers: { "content-type": "image/png" },
         }),
       ),
@@ -169,7 +169,7 @@ describe("useBranding", () => {
         }),
       ),
       http.get("/api/v1/meta/branding/logo/content", () =>
-        HttpResponse.arrayBuffer(PNG_BYTES.buffer as ArrayBuffer, {
+        HttpResponse.arrayBuffer(PNG_BYTES.buffer, {
           headers: { "content-type": "image/png" },
         }),
       ),
@@ -199,7 +199,7 @@ describe("useBranding", () => {
         return HttpResponse.json({ logo: LOGO, favicon: null });
       }),
       http.get("/api/v1/meta/branding/logo/content", () =>
-        HttpResponse.arrayBuffer(PNG_BYTES.buffer as ArrayBuffer, {
+        HttpResponse.arrayBuffer(PNG_BYTES.buffer, {
           headers: { "content-type": "image/png" },
         }),
       ),
@@ -225,7 +225,7 @@ describe("useBranding", () => {
       ),
       http.get("/api/v1/meta/branding", () => HttpResponse.json({ logo: LOGO, favicon: null })),
       http.get("/api/v1/meta/branding/logo/content", () =>
-        HttpResponse.arrayBuffer(PNG_BYTES.buffer as ArrayBuffer, {
+        HttpResponse.arrayBuffer(PNG_BYTES.buffer, {
           headers: { "content-type": "image/png" },
         }),
       ),

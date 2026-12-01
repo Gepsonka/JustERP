@@ -770,8 +770,8 @@ def _job_to_out(row: Any, *, download_url: str | None = None) -> JobOut:
 async def list_formats(
     ctx: ReadFormat,
     tx: TransactionContext,
-    entity: str | None = Query(default=None, max_length=300),
-    include_disabled: bool = Query(default=False),
+    entity: Annotated[str | None, Query(max_length=300)] = None,
+    include_disabled: Annotated[bool, Query()] = False,
 ) -> list[PrintFormatOut]:
     """List the tenant's print formats, newest first (members may read)."""
     _ = ctx
@@ -887,7 +887,7 @@ async def create_format(
 async def format_fields(
     ctx: ReadFormat,
     tx: TransactionContext,
-    entity: str = Query(min_length=1, max_length=300),
+    entity: Annotated[str, Query(min_length=1, max_length=300)],
 ) -> list[FieldInfo]:
     """List ``{{ doc.* }}`` variables for the editor's field picker."""
     _ = ctx
@@ -1365,8 +1365,8 @@ async def format_html(
 async def list_logs(
     ctx: WriteFormat,
     tx: TransactionContext,
-    entity: str | None = Query(default=None, max_length=300),
-    limit: int = Query(default=100, ge=1, le=500),
+    entity: Annotated[str | None, Query(max_length=300)] = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
 ) -> list[PrintLogOut]:
     """Who printed or previewed what, with which format+version (admins)."""
     _ = ctx

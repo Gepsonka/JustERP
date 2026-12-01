@@ -1,24 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { notificationKeys, type NotificationItem } from "../src/notificationsApi.js";
 import { notificationTarget } from "../src/notifications.js";
+import { notificationKeys, type NotificationItem } from "../src/notificationsApi.js";
 
 describe("notification inbox helpers", () => {
   it("targets the linked record when present, else the history page", () => {
     expect(
-      notificationTarget({ link_entity: "core.Company", link_id: "11111111-1111-1111-1111-111111111111" }),
+      notificationTarget({
+        link_entity: "core.Company",
+        link_id: "11111111-1111-1111-1111-111111111111",
+      }),
     ).toBe("/app/core.Company/11111111-1111-1111-1111-111111111111");
-    expect(notificationTarget({ link_entity: null, link_id: null })).toBe(
-      "/app/notifications",
-    );
+    expect(notificationTarget({ link_entity: null, link_id: null })).toBe("/app/notifications");
   });
 
   it("keeps inbox cache keys stable", () => {
     expect(notificationKeys.all).toEqual(["notifications"]);
-    expect(notificationKeys.list({ unreadOnly: false })).toEqual([
-      "notifications",
-      "list",
-      "all",
-    ]);
+    expect(notificationKeys.list({ unreadOnly: false })).toEqual(["notifications", "list", "all"]);
     expect(notificationKeys.list({ unreadOnly: true })).toEqual([
       "notifications",
       "list",

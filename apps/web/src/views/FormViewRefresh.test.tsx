@@ -1,10 +1,3 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
-import { http, HttpResponse } from "msw";
-import { useState, type JSX, type ReactNode } from "react";
-import { MemoryRouter } from "react-router-dom";
-import { describe, expect, it, vi } from "vitest";
 import {
   frontendRegistry,
   I18nProvider,
@@ -14,14 +7,21 @@ import {
   type EntityMeta,
 } from "@justerp/engine";
 import { registerDefaultWidgets } from "@justerp/ui";
-import { server } from "../test/msw/server.js";
-import { fakeBackend } from "../test/msw/handlers.js";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+import { useState, type JSX, type ReactNode } from "react";
+import { MemoryRouter } from "react-router-dom";
+import { describe, expect, it, vi } from "vitest";
 import {
   customerFormView,
   customerListView,
   customerMeta,
   customerRecords,
 } from "../test/fixtures.js";
+import { fakeBackend } from "../test/msw/handlers.js";
+import { server } from "../test/msw/server.js";
 import { testI18nMessages } from "../test/render.js";
 import { FormView } from "./FormView.js";
 
@@ -183,7 +183,7 @@ function useStaleBackend(): void {
       formView: customerFormView,
       listView: customerListView,
       records: customerRecords.map((record) =>
-        record["id"] === "rec-1" ? { ...record, status: "Lead", version: 2 } : { ...record },
+        record.id === "rec-1" ? { ...record, status: "Lead", version: 2 } : { ...record },
       ),
     }),
   );

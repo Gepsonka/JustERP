@@ -1,7 +1,7 @@
 import "@testing-library/jest-dom/vitest";
+import { frontendRegistry, useFeatureStore, useSessionStore, useUiStore } from "@justerp/engine";
 import { cleanup } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, expect } from "vitest";
-import { frontendRegistry, useFeatureStore, useSessionStore, useUiStore } from "@justerp/engine";
 import * as axeMatchers from "vitest-axe/matchers";
 import { server } from "./msw/server.js";
 import "../i18n/kernelCatalogs.js";
@@ -33,8 +33,9 @@ if (typeof globalThis.ResizeObserver === "undefined") {
     observe(): void {}
     unobserve(): void {}
     disconnect(): void {}
-  } as unknown as typeof ResizeObserver;
+  };
 }
+// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- jsdom and older browsers can lack this API although lib.dom types it as always present
 if (typeof Element !== "undefined" && !Element.prototype.scrollIntoView) {
   Element.prototype.scrollIntoView = function scrollIntoView(): void {};
 }

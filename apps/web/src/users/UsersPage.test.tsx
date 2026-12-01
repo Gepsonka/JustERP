@@ -1,13 +1,13 @@
-import userEvent from "@testing-library/user-event";
-import { render, screen, waitFor, within } from "@testing-library/react";
-import { axe } from "vitest-axe";
-import { http, HttpResponse } from "msw";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter } from "react-router-dom";
 import { I18nProvider, useSessionStore } from "@justerp/engine";
-import { testI18nMessages } from "../test/render.js";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+import { MemoryRouter } from "react-router-dom";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { axe } from "vitest-axe";
 import { server } from "../test/msw/server.js";
+import { testI18nMessages } from "../test/render.js";
 import { UsersPage } from "./UsersPage.js";
 
 const ADMIN = { tenantId: "tenant-1", userId: "user-1", roles: ["Tenant Admin"] as string[] };
@@ -52,6 +52,7 @@ function stubBackend(): void {
         search === ""
           ? MEMBERS.users
           : MEMBERS.users.filter((user) =>
+              // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
               `${user.email} ${user.display_name ?? ""}`.toLowerCase().includes(search),
             );
       return HttpResponse.json({ users, total: users.length });

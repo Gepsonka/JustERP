@@ -38,6 +38,7 @@ class ConfigAsCodeModule(Module):
     name = "config_as_code"
 
     def register(self, ctx: RegistrationContext) -> None:
+        """Register the module's routes, jobs and services."""
         from erp_config_as_code import api as config_api
 
         ctx.routers.add(config_api.router)

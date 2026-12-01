@@ -85,7 +85,7 @@ def email_backoff(failed_attempt: int) -> float:
         raise ValueError(f"failed_attempt is 1-based, got {failed_attempt}")
     if failed_attempt > len(RETRY_DELAY_CEILINGS_SECONDS):
         raise ValueError(f"no retry after attempt {failed_attempt}")
-    return random.uniform(0, RETRY_DELAY_CEILINGS_SECONDS[failed_attempt - 1])
+    return random.uniform(0, RETRY_DELAY_CEILINGS_SECONDS[failed_attempt - 1])  # noqa: S311 retry jitter, not a secret
 
 
 def should_retry_smtp(error: BaseException) -> bool:

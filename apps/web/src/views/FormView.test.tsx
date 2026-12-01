@@ -1,18 +1,17 @@
-import { http, HttpResponse } from "msw";
+import { useUiStore, type CompiledView, type EntityMeta } from "@justerp/engine";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
 import { describe, expect, it, vi } from "vitest";
 import { getApi } from "../app/api.js";
-import { useUiStore } from "@justerp/engine";
-import type { CompiledView, EntityMeta } from "@justerp/engine";
-import { server } from "../test/msw/server.js";
-import { fakeBackend } from "../test/msw/handlers.js";
 import {
   customerFormView,
   customerListView,
   customerMeta,
   customerRecords,
 } from "../test/fixtures.js";
+import { fakeBackend } from "../test/msw/handlers.js";
+import { server } from "../test/msw/server.js";
 import { renderWithProviders } from "../test/render.js";
 import { FormView } from "./FormView.js";
 
@@ -75,9 +74,9 @@ describe("<FormView>", () => {
 
     expect(await screen.findByText("Saved")).toBeInTheDocument();
     const page = await getApi().listDocuments(ENTITY);
-    const created = page.items.find((item) => item["customer_name"] === "Initech");
+    const created = page.items.find((item) => item.customer_name === "Initech");
     expect(created).toBeDefined();
-    expect(created?.["email"]).toBe("hello@initech.example");
+    expect(created?.email).toBe("hello@initech.example");
   });
 
   it("submits visible metadata defaults", async () => {
@@ -201,7 +200,7 @@ describe("<FormView>", () => {
     );
     const user = userEvent.setup();
     renderForm("rec-1");
-    const nameInput = (await screen.findByLabelText(/Customer name/)) as HTMLInputElement;
+    const nameInput = await screen.findByLabelText<HTMLInputElement>(/Customer name/);
     expect(nameInput.value).toBe("Acme");
 
     await user.clear(nameInput);
@@ -214,7 +213,7 @@ describe("<FormView>", () => {
 
     await user.click(screen.getByRole("button", { name: "Reload" }));
     await waitFor(() => {
-      expect((screen.getByLabelText(/Customer name/) as HTMLInputElement).value).toBe("Acme");
+      expect(screen.getByLabelText<HTMLInputElement>(/Customer name/).value).toBe("Acme");
     });
   });
 
@@ -236,7 +235,7 @@ describe("<FormView>", () => {
     const user = userEvent.setup();
     renderForm("rec-1");
 
-    const nameInput = (await screen.findByLabelText(/Customer name/)) as HTMLInputElement;
+    const nameInput = await screen.findByLabelText<HTMLInputElement>(/Customer name/);
     await user.clear(nameInput);
     await user.type(nameInput, "Acme Corp");
     await user.click(screen.getByRole("button", { name: "Save" }));
@@ -246,8 +245,8 @@ describe("<FormView>", () => {
       expect(bodies).toHaveLength(1);
     });
     const body = bodies[0] as Record<string, unknown>;
-    expect(body["customer_name"]).toBe("Acme Corp");
-    expect(body["version"]).toBe(2);
+    expect(body.customer_name).toBe("Acme Corp");
+    expect(body.version).toBe(2);
   });
 
   it("shows an unsaved-changes marker while dirty", async () => {
@@ -379,7 +378,7 @@ describe("<FormView>", () => {
     // Fixed month (May 2026): the calendar opens on the stored value's
     // month, so the test never depends on the real clock.
     const records = customerRecords.map((record) =>
-      record["id"] === "rec-1" ? { ...record, since: "2026-05-01" } : record,
+      record.id === "rec-1" ? { ...record, since: "2026-05-01" } : record,
     );
     server.use(...fakeBackend(ENTITY, { meta, formView, records }));
     const user = userEvent.setup();
@@ -395,8 +394,8 @@ describe("<FormView>", () => {
       expect(bodies).toHaveLength(1);
     });
     const body = bodies[0] as Record<string, unknown>;
-    expect(body["since"]).toBe("2026-05-15");
-    expect(body["version"]).toBe(2);
+    expect(body.since).toBe("2026-05-15");
+    expect(body.version).toBe(2);
   });
 
   it("renders the server forbidden message instead of a blank page", async () => {
@@ -487,7 +486,7 @@ describe("<FormView>", () => {
     expect(await screen.findByText("Saved")).toBeInTheDocument();
     const page = await getApi().listDocuments(ENTITY);
     expect(
-      page.items.some((item) => item["customer_name"] === "Initech" && item["x_region"] === "EMEA"),
+      page.items.some((item) => item.customer_name === "Initech" && item.x_region === "EMEA"),
     ).toBe(true);
   });
 });
@@ -594,10 +593,10 @@ describe("<FormView> attachments", () => {
         HttpResponse.json(stored("new.pdf", "0193d5a0-0000-7000-8000-000000000009", "files")),
       ),
       http.get(`/api/v1/resource/${TICKET}/attachments/:attachmentId`, ({ params }) =>
-        HttpResponse.json(stored("new.pdf", String(params["attachmentId"]), "files")),
+        HttpResponse.json(stored("new.pdf", String(params.attachmentId), "files")),
       ),
       http.delete(`/api/v1/resource/${TICKET}/attachments/:attachmentId`, ({ params }) => {
-        captured.deleted.push(String(params["attachmentId"]));
+        captured.deleted.push(String(params.attachmentId));
         return new HttpResponse(null, { status: 204 });
       }),
     );
@@ -628,6 +627,7 @@ describe("<FormView> attachments", () => {
   function stubStoragePut() {
     const realFetch = globalThis.fetch;
     vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+      // eslint-disable-next-line @typescript-eslint/no-base-to-string -- the value is a JSON scalar at runtime; String() is the intended conversion
       if (String(input).startsWith("https://storage.test/")) {
         return Promise.resolve(new Response(null, { status: 200 }));
       }
@@ -672,8 +672,8 @@ describe("<FormView> attachments", () => {
     });
     // References submit as id lists; the single image submits one id.
     const body = captured.patch[0] as Record<string, unknown>;
-    expect(body["files"]).toEqual([ATT_ID]);
-    expect(body["photo"]).toBe(PHOTO_ID);
+    expect(body.files).toEqual([ATT_ID]);
+    expect(body.photo).toBe(PHOTO_ID);
   });
 
   it("uploads a picked file through the presigned flow on a new form", async () => {
@@ -701,7 +701,7 @@ describe("<FormView> attachments", () => {
     });
     // The pending upload is claimed by the create.
     const body = captured.post[0] as Record<string, unknown>;
-    expect(body["files"]).toEqual(["0193d5a0-0000-7000-8000-000000000009"]);
+    expect(body.files).toEqual(["0193d5a0-0000-7000-8000-000000000009"]);
   });
 
   it("confirms before removing a stored file", async () => {
@@ -767,7 +767,7 @@ describe("<FormView> metadata defaults versus server-owned defaults", () => {
         },
       ],
     };
-    let body: Record<string, unknown> | null = null;
+    let body = null as Record<string, unknown> | null; // assigned by the handler below
     server.use(...fakeBackend(ENTITY, { meta, formView, listView: formView, records: [] }));
     server.use(
       http.post(`/api/v1/resource/${ENTITY}`, async ({ request }) => {
@@ -787,8 +787,8 @@ describe("<FormView> metadata defaults versus server-owned defaults", () => {
     await user.type(screen.getByLabelText(/Customer name/), "Defaulted Co");
     await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(body).not.toBeNull());
-    expect(body?.["kind"]).toBe("Standard");
-    expect(body?.["active"]).toBe(true);
+    expect(body?.kind).toBe("Standard");
+    expect(body?.active).toBe(true);
   });
 
   it.each(["invoicing.SalesInvoice", "invoicing.PurchaseInvoice"])(

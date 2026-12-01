@@ -1,7 +1,3 @@
-import { useEffect, useState } from "react";
-import type { FormEvent, JSX } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate } from "react-router-dom";
 import {
   ApiError,
   formatDateTime,
@@ -23,7 +19,10 @@ import {
   Label,
   toast,
 } from "@justerp/ui";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, KeyRound } from "lucide-react";
+import { useEffect, useState, type SyntheticEvent, type JSX } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import { getApi } from "../app/api.js";
 import { getSupabase } from "../app/supabaseClient.js";
 
@@ -40,7 +39,7 @@ function useErrorMessage(): (caught: unknown) => string {
  * sets a password, and joins the chosen tenant.
  */
 export function AcceptInvitationPage(): JSX.Element {
-  const { t, language } = useI18n();
+  const { t } = useI18n();
   const errorMessage = useErrorMessage();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -97,7 +96,7 @@ export function AcceptInvitationPage(): JSX.Element {
     );
   }
 
-  if (session === false) {
+  if (!session) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-background px-4">
         <section
@@ -117,7 +116,7 @@ export function AcceptInvitationPage(): JSX.Element {
     );
   }
 
-  function onPasswordSubmit(event: FormEvent): void {
+  function onPasswordSubmit(event: SyntheticEvent): void {
     event.preventDefault();
     setPasswordError(null);
     if (password.length < 8) {
@@ -229,7 +228,8 @@ function InvitationItem({
                 : t("users.accept.roles_none"),
             })}
             {invitation.role_profile_name !== null
-              ? t("users.accept.profile_suffix", { profile: invitation.role_profile_name ?? "" })
+              ? // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
+                t("users.accept.profile_suffix", { profile: invitation.role_profile_name ?? "" })
               : null}
           </CardDescription>
         </CardHeader>

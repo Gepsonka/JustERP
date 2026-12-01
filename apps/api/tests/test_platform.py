@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import shutil
 import uuid
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -46,6 +47,14 @@ _MIGRATION_1 = (
     "  tenant_id uuid not null\n"
     ");\n"
 )
+
+
+def _link_dir(link: Path, target: Path) -> None:
+    """Symlink ``target`` at ``link``, or copy it where symlinks need privileges (Windows)."""
+    try:
+        link.symlink_to(target, target_is_directory=True)
+    except OSError:
+        shutil.copytree(target, link)
 
 
 def _write_scratch_module(modules_dir: Any, name: str, *, depends: str = "") -> None:
@@ -123,7 +132,7 @@ async def platform_env(
     repo_root = Path(__file__).resolve().parents[3]
     schemas_link = modules_dir.parent / "schemas"
     if not schemas_link.exists():
-        schemas_link.symlink_to(repo_root / "schemas", target_is_directory=True)
+        _link_dir(schemas_link, repo_root / "schemas")
     # Scratch modules stand alone with no kernel dependency (§9.11): the
     # install job resolves the dependency closure without ever naming core.
     _write_scratch_module(modules_dir, "plat_widget", depends="")
@@ -550,7 +559,8 @@ async def test_platform_install_job_installs_python_requirements(
     assert posted.status_code == 202, posted.text
     final = await _wait_job(app, posted.json()["id"])
     assert final["state"] == "succeeded", final
-    assert calls and calls[0][0] == "plat_pydep"
+    assert calls
+    assert calls[0][0] == "plat_pydep"
     assert any("definitely-not-installed-xyz" in name for name in calls[0][1])
 
 

@@ -1,6 +1,3 @@
-import { useState } from "react";
-import type { JSX } from "react";
-import { Pencil, Settings2, Trash2 } from "lucide-react";
 import { fieldLabel, useI18n, useIsTenantAdmin, type CustomField } from "@justerp/engine";
 import {
   AlertDialog,
@@ -22,6 +19,8 @@ import {
   TabsList,
   TabsTrigger,
 } from "@justerp/ui";
+import { Pencil, Settings2, Trash2 } from "lucide-react";
+import { useState, type JSX } from "react";
 import {
   useCreateCustomField,
   useCustomFields,

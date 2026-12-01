@@ -58,7 +58,8 @@ def test_modules_list_without_database(
     monkeypatch.delenv("DATABASE_URL", raising=False)
     result = runner.invoke(app, ["modules", "list"])
     assert result.exit_code == 0, clean(result.output)
-    assert "crm" in clean(result.output) and "core" not in clean(result.output)
+    assert "crm" in clean(result.output)
+    assert "core" not in clean(result.output)
 
 
 def test_modules_list_warns_on_unreachable_database(
@@ -178,13 +179,15 @@ def test_tenant_create_refuses_remote(
     monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "dummy")
     result = runner.invoke(app, ["tenant", "create", "demo", "--admin-email", "a@example.com"])
     assert result.exit_code != 0
-    assert "non-local" in clean(result.output) and "--allow-remote" in clean(result.output)
+    assert "non-local" in clean(result.output)
+    assert "--allow-remote" in clean(result.output)
 
 
 def test_dev_help_lists_services(runner: CliRunner, clean: Callable[[str | None], str]) -> None:
     result = runner.invoke(app, ["dev", "--help"])
     assert result.exit_code == 0, clean(result.output)
-    assert "--no-api" in clean(result.output) and "--api-port" in clean(result.output)
+    assert "--no-api" in clean(result.output)
+    assert "--api-port" in clean(result.output)
 
 
 def test_dev_rejects_all_disabled(runner: CliRunner, clean: Callable[[str | None], str]) -> None:

@@ -26,25 +26,19 @@ states:
   - { name: Cancelled, docstatus: 2 }
 transitions:
   - { from: Draft, name: Submit for Approval, to: Pending Approval, roles: [Purchase User] }
-  - {
-      from: Pending Approval,
-      name: Approve,
-      to: Approved,
-      roles: [Purchase Manager],
-      condition: "doc.approval_cents <= 10000000",
-    }
-  - {
-      from: Pending Approval,
-      name: Approve (Director),
-      to: Approved,
-      roles: [Director],
-      condition: "doc.approval_cents > 10000000",
-    }
-  - {
-      from: Pending Approval,
-      name: Reject,
-      to: Rejected,
-      roles: [Purchase Manager, Director],
-      require_comment: true,
-    }
+  - from: Pending Approval
+    name: Approve
+    to: Approved
+    roles: [Purchase Manager]
+    condition: "doc.approval_cents <= 10000000"
+  - from: Pending Approval
+    name: Approve (Director)
+    to: Approved
+    roles: [Director]
+    condition: "doc.approval_cents > 10000000"
+  - from: Pending Approval
+    name: Reject
+    to: Rejected
+    roles: [Purchase Manager, Director]
+    require_comment: true
   - { from: Approved, name: Cancel, to: Cancelled, roles: [Purchase Manager] }

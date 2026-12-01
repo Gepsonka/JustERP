@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
+import type { FieldDef } from "@justerp/engine";
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import type { FieldDef } from "@justerp/engine";
 import { TableWidget } from "./TableWidget.js";
 
 function def(overrides: Partial<FieldDef> = {}): FieldDef {

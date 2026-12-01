@@ -9,7 +9,7 @@ import type { Document, EntityMeta, FieldDef } from "./types.js";
 export function humanizeFieldName(name: string): string {
   const words = name
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-    .split(/[\s_\-]+/)
+    .split(/[\s_-]+/)
     .filter((word) => word.length > 0)
     .map((word) => word.toLowerCase());
   if (words.length === 0) return name;
@@ -38,7 +38,7 @@ export function recordTitle(meta: EntityMeta, doc: Document): string | null {
       return value;
     }
   }
-  const name: unknown = doc["name"];
+  const name: unknown = doc.name;
   if (typeof name === "string" && name.trim() !== "") {
     return name;
   }

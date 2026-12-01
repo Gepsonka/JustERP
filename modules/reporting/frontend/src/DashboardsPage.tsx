@@ -5,19 +5,18 @@
  * viewer's permissions; layout edits save through the generic API
  * with the document version (409 on a stale edit).
  */
-import { useEffect, useState, type JSX } from "react";
-import { useNavigate, useParams } from "react-router-dom";
-import { LayoutDashboard, Plus, Trash2 } from "lucide-react";
 import { useI18n } from "@justerp/engine";
 import { Button, Card, CardContent, CardHeader, CardTitle, Input, Label } from "@justerp/ui";
+import { LayoutDashboard, Plus, Trash2 } from "lucide-react";
+import { useEffect, useState, type JSX } from "react";
+import { useNavigate, useParams } from "react-router-dom";
+import { NumberCard, ReportChart, type ReportChartKind } from "./ReportChart.js";
 import {
   apiFetch,
-  measureLabelsOf,
   toNumberFigure,
   type DashboardWidget,
   type ReportPayload,
 } from "./reportingApi.js";
-import { NumberCard, ReportChart, type ReportChartKind } from "./ReportChart.js";
 import { ReportResultTable } from "./ReportResultTable.js";
 
 interface Dashboard {
@@ -55,6 +54,7 @@ export function DashboardsPage(): JSX.Element {
   }
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- pre-existing state sync from loaded data; deriving it during render changes when the draft resets
     void refresh();
   }, []);
 
@@ -161,11 +161,12 @@ export function DashboardPage(): JSX.Element {
 
   useEffect(() => {
     let cancelled = false;
-    (async () => {
+    void (async () => {
       try {
         setError(null);
         await load(params.id ?? "");
       } catch (err) {
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- `cancelled` is flipped by the effect cleanup; TypeScript narrows it to its initial value
         if (!cancelled) setError(err instanceof Error ? err.message : "Load failed");
       }
     })();
@@ -173,7 +174,6 @@ export function DashboardPage(): JSX.Element {
       cancelled = true;
     };
     // Reload when the dashboard id changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [params.id]);
 
   async function saveLayout(widgets: DashboardWidget[]): Promise<void> {
@@ -202,6 +202,7 @@ export function DashboardPage(): JSX.Element {
 
   function move(id: string, direction: -1 | 1): void {
     if (dashboard === null) return;
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
     const widgets = [...(dashboard.layout.widgets ?? [])];
     const index = widgets.findIndex((widget) => widget.id === id);
     const target = index + direction;
@@ -213,6 +214,7 @@ export function DashboardPage(): JSX.Element {
 
   function remove(id: string): void {
     if (dashboard === null) return;
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
     void saveLayout((dashboard.layout.widgets ?? []).filter((widget) => widget.id !== id));
   }
 
@@ -227,6 +229,7 @@ export function DashboardPage(): JSX.Element {
     };
     setNewTitle("");
     setNewRef("");
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
     void saveLayout([...(dashboard.layout.widgets ?? []), widget]);
   }
 

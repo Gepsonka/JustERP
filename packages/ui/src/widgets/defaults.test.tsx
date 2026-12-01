@@ -1,9 +1,8 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
+import { type FieldDef, FrontendRegistry, shouldShowField } from "@justerp/engine";
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import type { FieldDef } from "@justerp/engine";
-import { FrontendRegistry, shouldShowField } from "@justerp/engine";
 import { DataWidget } from "./DataWidget.js";
 import { registerDefaultWidgets } from "./defaults.js";
 

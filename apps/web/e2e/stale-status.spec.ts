@@ -1,5 +1,4 @@
 import type { Page, Route } from "@playwright/test";
-import { expect, test } from "./hermetic.js";
 import {
   customerFormView,
   customerListView,
@@ -7,8 +6,8 @@ import {
   customerRecords,
 } from "../src/test/fixtures.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
+import { expect, test } from "./hermetic.js";
 
-const ENTITY = "test.Customer";
 const SUPABASE_USER = {
   id: "user-1",
   email: "test@example.com",
@@ -74,7 +73,7 @@ async function installBackend(page: Page, state: FakeState): Promise<void> {
         navigation: [{ section: "Sales", label: "Customers", path: "/app/test.Customer" }],
       });
     }
-    const match = url.pathname.match(/\/api\/v1\/meta\/(.+?)(?:\/views\/(.+))?$/);
+    const match = /\/api\/v1\/meta\/(.+?)(?:\/views\/(.+))?$/.exec(url.pathname);
     const viewType = match?.[2] ?? null;
     if (viewType === null) return json(route, 200, ORDER_META);
     if (viewType === "form") return json(route, 200, customerFormView);
@@ -83,13 +82,13 @@ async function installBackend(page: Page, state: FakeState): Promise<void> {
 
   await page.route("**/api/v1/resource/**", async (route) => {
     const url = new URL(route.request().url());
-    const match = url.pathname.match(/\/api\/v1\/resource\/(.+?)(?:\/([^/]+))?$/);
+    const match = /\/api\/v1\/resource\/(.+?)(?:\/([^/]+))?$/.exec(url.pathname);
     const id = match?.[2] !== undefined ? decodeURIComponent(match[2]) : null;
     if (route.request().method() === "GET" && id === null) {
       return json(route, 200, { items: state.records, next_cursor: null });
     }
     if (route.request().method() === "GET" && id !== null) {
-      const found = state.records.find((record) => record["id"] === id);
+      const found = state.records.find((record) => record.id === id);
       if (found === undefined) return json(route, 404, { title: "not found" });
       return json(route, 200, found);
     }
@@ -141,7 +140,7 @@ test.describe("stale order status after a receipt (issue #274)", () => {
     // cached copies of the list and the form. Like the real receipt hooks
     // (raw SQL), the version stays put: only the status moves.
     const stored = state.records[0] as Record<string, unknown>;
-    stored["status"] = "Completed";
+    stored.status = "Completed";
 
     // Back to the list, then to the same URL again: both views must refetch
     // instead of showing the stale "To Receive".
