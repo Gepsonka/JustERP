@@ -6,7 +6,7 @@ ROOT="$(git -C "$SKILL_DIR" rev-parse --show-toplevel)"
 WORKTREES="${ORCH_WORKTREES:-$(dirname "$ROOT")/$(basename "$ROOT")-worktrees}"
 BASE="${ORCH_BASE:-master}"
 # Every agent run uses this model; change it here, not per run.
-PI_MODEL="opencode-go/muse-spark-1.3-contributor"
+PI_MODEL="opencode-go/deepseek-v4.1-flash"
 MAX_NUDGES="${ORCH_MAX_NUDGES:-2}"
 # A run whose session and log stop growing for this long is considered hung and is killed.
 STALL_SECONDS="${ORCH_STALL_SECONDS:-1200}"
