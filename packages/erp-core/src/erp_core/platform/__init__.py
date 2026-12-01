@@ -7,7 +7,7 @@ and the same tenant enable/disable plans. This package holds those shared
 pieces so both callers plan through one place.
 
 Only pure planning plus owner-connection helpers live here — never HTTP,
-never Supabase Auth calls, never passwords. The API adds auth, jobs, and
+never auth sidecar calls, never passwords. The API adds auth, jobs, and
 progress reporting; the CLI adds terminal output.
 """
 

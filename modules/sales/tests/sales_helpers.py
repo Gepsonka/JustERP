@@ -21,6 +21,7 @@ from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.modules.features import invalidate_feature_cache
+from erp_core.testing import create_identity_user, delete_identity_user
 from fastapi import FastAPI
 
 ADMIN_DSN = os.environ.get(
@@ -32,11 +33,7 @@ async def make_member(admin: asyncpg.Connection, tag: str, roles: list[str]) -> 
     """Seed one tenant with one member user holding ``roles``."""
     tenant_id = uuid.uuid4()
     user_id = uuid.uuid4()
-    await admin.execute(
-        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-        user_id,
-        f"sal-{tag}-{user_id.hex}@test.example",
-    )
+    await create_identity_user(admin, user_id, f"sal-{tag}-{user_id.hex}@test.example")
     await admin.execute(
         "INSERT INTO core.tenant (id, name, slug) VALUES ($1, $2, $3)",
         tenant_id,
@@ -70,11 +67,7 @@ async def add_user(
 ) -> dict[str, UUID]:
     """Add one more user with one role to an existing tenant."""
     user_id = uuid.uuid4()
-    await admin.execute(
-        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-        user_id,
-        f"sal-{tag}-{user_id.hex}@test.example",
-    )
+    await create_identity_user(admin, user_id, f"sal-{tag}-{user_id.hex}@test.example")
     await admin.execute(
         'INSERT INTO core."user" (id, active_tenant_id) VALUES ($1, $2)', user_id, tenant_id
     )
@@ -181,7 +174,7 @@ async def cleanup_tenant(admin: asyncpg.Connection, tenant_id: UUID, user_ids: l
         await admin.execute('DELETE FROM core."user" WHERE id = $1', user_id)
     await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant_id)
     for user_id in user_ids:
-        await admin.execute("DELETE FROM auth.users WHERE id = $1", user_id)
+        await delete_identity_user(admin, user_id)
     clear_module_enabled_cache()
     invalidate_all_cached()
     invalidate_feature_cache()

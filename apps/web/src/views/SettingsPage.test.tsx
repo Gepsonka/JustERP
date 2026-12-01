@@ -12,20 +12,6 @@ import { settingsFormView, settingsMeta, settingsRecord } from "../test/fixtures
 import { renderWithProviders } from "../test/render.js";
 import { FormPage, ListPage, SettingsPage } from "./pages.js";
 
-// Realtime hints stay stubbed: view tests assert cache behaviour through
-// MSW, while the subscription hook itself is covered in engine/realtime.test.
-vi.mock("../app/supabaseClient.js", () => {
-  function stubChannel() {
-    const channel = {
-      on: () => channel,
-      subscribe: () => channel,
-      unsubscribe: () => undefined,
-    };
-    return channel;
-  }
-  return { getSupabase: () => ({ channel: () => stubChannel() }) };
-});
-
 const ENTITY = "test.Settings";
 const SETTINGS_PATH = `/app/settings/${ENTITY}`;
 

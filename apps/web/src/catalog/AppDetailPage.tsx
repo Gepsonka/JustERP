@@ -2,7 +2,14 @@ import { useState } from "react";
 import type { JSX } from "react";
 import { Link, useParams } from "react-router-dom";
 import { LayoutGrid } from "lucide-react";
-import { ApiError, canDisable, canEnable, useI18n, useIsPlatformAdmin, useIsTenantAdmin } from "@justerp/engine";
+import {
+  ApiError,
+  canDisable,
+  canEnable,
+  useI18n,
+  useIsPlatformAdmin,
+  useIsTenantAdmin,
+} from "@justerp/engine";
 import {
   Badge,
   Button,
@@ -300,7 +307,11 @@ export function AppDetailPage(): JSX.Element {
                 </Button>
               )}
               {showInstall && (
-                <Button type="button" onClick={() => setPlatformAction("install")} className="min-h-[44px]">
+                <Button
+                  type="button"
+                  onClick={() => setPlatformAction("install")}
+                  className="min-h-[44px]"
+                >
                   {t("catalog.dialog.install")}
                 </Button>
               )}

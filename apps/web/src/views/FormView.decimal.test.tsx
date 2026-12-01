@@ -9,19 +9,6 @@ import { fakeBackend } from "../test/msw/handlers.js";
 import { renderWithProviders } from "../test/render.js";
 import { FormView } from "./FormView.js";
 
-// Realtime channel stub: view tests stay on the unit side.
-vi.mock("../app/supabaseClient.js", () => {
-  function stubChannel() {
-    const channel = {
-      on: () => channel,
-      subscribe: () => channel,
-      unsubscribe: () => undefined,
-    };
-    return channel;
-  }
-  return { getSupabase: () => ({ channel: () => stubChannel() }) };
-});
-
 const ENTITY = "test.Order";
 
 const orderMeta: EntityMeta = {

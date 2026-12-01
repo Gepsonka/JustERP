@@ -34,6 +34,7 @@ from erp_core.frontend import (
     sha384_sri,
     upsert_bundle_row,
 )
+from erp_core.testing import create_identity_user, delete_identity_user
 from fastapi import FastAPI
 
 ADMIN_DSN = os.environ.get(
@@ -84,11 +85,7 @@ async def bundle_env(
             "Frontend Bundles",
             f"fb67-{tenant_id.hex[:12]}",
         )
-        await admin.execute(
-            "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-            user_id,
-            f"fb67-{user_id.hex}@test.example",
-        )
+        await create_identity_user(admin, user_id, f"fb67-{user_id.hex}@test.example")
         await admin.execute(
             'INSERT INTO core."user" (id, active_tenant_id) VALUES ($1, $2)', user_id, tenant_id
         )
@@ -136,7 +133,7 @@ async def bundle_env(
             await admin.execute("DELETE FROM core.role WHERE tenant_id = $1", tenant_id)
             await admin.execute('DELETE FROM core."user" WHERE id = $1', user_id)
             await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant_id)
-            await admin.execute("DELETE FROM auth.users WHERE id = $1", user_id)
+            await delete_identity_user(admin, user_id)
         finally:
             remove_bundle_files(bundle_store_dir(), MODULE)
             await admin.close()

@@ -140,7 +140,7 @@ def test_verify_python_imports_survives_aborting_binding(tmp_path: Path) -> None
 def test_installer_env_is_allow_list(monkeypatch: pytest.MonkeyPatch) -> None:
     """Only locale, proxy/SSL, index config and PATH-like keys reach the child."""
     monkeypatch.setenv("DATABASE_URL", "postgresql://owner:secret@db/x")
-    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "sekret")
+    monkeypatch.setenv("AUTH_INTERNAL_SECRET", "sekret")
     monkeypatch.setenv("MY_DSN", "postgres://x")
     monkeypatch.setenv("REDIS_URL", "redis://x")
     monkeypatch.setenv("RESEND_API_KEY", "re_123")
@@ -152,7 +152,7 @@ def test_installer_env_is_allow_list(monkeypatch: pytest.MonkeyPatch) -> None:
     env = installer_env()
     for leaked in (
         "DATABASE_URL",
-        "SUPABASE_SERVICE_ROLE_KEY",
+        "AUTH_INTERNAL_SECRET",
         "MY_DSN",
         "REDIS_URL",
         "RESEND_API_KEY",
@@ -260,7 +260,7 @@ def test_install_passes_safety_flags_to_uv(tmp_path: Path, monkeypatch: pytest.M
 
     monkeypatch.setenv("JUSTERP_MODULE_STORE", str(tmp_path / "store"))
     monkeypatch.setenv("DATABASE_URL", "postgresql://owner:secret@db/x")
-    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "sekret")
+    monkeypatch.setenv("AUTH_INTERNAL_SECRET", "sekret")
     links = tmp_path / "links"
     links.mkdir()
     wheel = _make_wheel(links)
@@ -286,7 +286,7 @@ def test_install_passes_safety_flags_to_uv(tmp_path: Path, monkeypatch: pytest.M
         assert flag in recorded, recorded
     child_env = env_log.read_text(encoding="utf-8")
     assert "DATABASE_URL" not in child_env
-    assert "SUPABASE_SERVICE_ROLE_KEY" not in child_env
+    assert "AUTH_INTERNAL_SECRET" not in child_env
     assert "owner:secret" not in child_env
 
 

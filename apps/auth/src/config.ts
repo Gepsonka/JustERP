@@ -44,7 +44,7 @@ export interface AuthSettings {
   smtp: SmtpSettings | null;
 }
 
-export const DEFAULT_PORT = 7527;
+export const DEFAULT_PORT = 8001;
 export const DEFAULT_BASE_PATH = "/auth";
 
 type Env = Record<string, string | undefined>;

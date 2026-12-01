@@ -15,6 +15,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
+from erp_core.testing import delete_identity_user
 from test_accounting_helpers import api_request, app_for, create_doc, submit_entry
 
 pytestmark = pytest.mark.db
@@ -1431,7 +1432,7 @@ async def test_statements_need_ledger_read_not_just_balance_read(
         await admin.execute("DELETE FROM meta.permission WHERE role = $1", role)
         await admin.execute("DELETE FROM core.user_role WHERE user_id = $1", reader["user_id"])
         await admin.execute('DELETE FROM core."user" WHERE id = $1', reader["user_id"])
-        await admin.execute("DELETE FROM auth.users WHERE id = $1", reader["user_id"])
+        await delete_identity_user(admin, reader["user_id"])
         invalidate_all_cached()
         await admin.close()
 

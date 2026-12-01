@@ -21,6 +21,7 @@ from erp_core.db import (
     engine_transaction_for,
     get_pool,
 )
+from erp_core.testing import create_identity_user, delete_identity_user
 
 ADMIN_DSN = os.environ.get(
     "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
@@ -54,11 +55,7 @@ class SeedState:
         role_id = uuid.uuid4()
         email = f"issue5-{user_id.hex}@test.example"
         slug = f"t5-{tenant_id.hex[:12]}"
-        await self.admin.execute(
-            "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-            user_id,
-            email,
-        )
+        await create_identity_user(self.admin, user_id, email)
         await self.admin.execute(
             "INSERT INTO core.tenant (id, name, slug) VALUES ($1, $2, $3)",
             tenant_id,
@@ -90,11 +87,7 @@ class SeedState:
     async def make_service_account(self, tenant_id: UUID, *, enabled: bool) -> UUID:
         """Seed one service account (auth user + core.service_account row)."""
         auth_id = uuid.uuid4()
-        await self.admin.execute(
-            "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-            auth_id,
-            f"svc5-{auth_id.hex}@test.example",
-        )
+        await create_identity_user(self.admin, auth_id, f"svc5-{auth_id.hex}@test.example")
         await self.admin.execute(
             "INSERT INTO core.service_account (tenant_id, auth_user_id, enabled, purpose)"
             " VALUES ($1, $2, $3, 'issue-5 test account')",
@@ -130,7 +123,7 @@ class SeedState:
             await self.admin.execute('DELETE FROM core."user" WHERE id = $1', seed.user_id)
             await self.admin.execute("DELETE FROM core.tenant WHERE id = $1", seed.tenant_id)
         for auth_id in self.auth_ids:
-            await self.admin.execute("DELETE FROM auth.users WHERE id = $1", auth_id)
+            await delete_identity_user(self.admin, auth_id)
 
 
 @pytest_asyncio.fixture

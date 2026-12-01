@@ -17,6 +17,7 @@ import asyncpg
 import pytest
 import pytest_asyncio
 from erp_core.db import close_pool
+from erp_core.testing import create_identity_user, delete_identity_user
 from erp_masterdata.errors import MissingRateError, UnknownCurrencyError
 from erp_masterdata.fixtures import ensure_fixtures
 from erp_masterdata.money import convert_currency, get_rate
@@ -34,11 +35,7 @@ async def tenant() -> AsyncIterator[UUID]:
     tenant_id = uuid.uuid4()
     user_id = uuid.uuid4()
     try:
-        await conn.execute(
-            "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-            user_id,
-            f"md45-{user_id.hex}@test.example",
-        )
+        await create_identity_user(conn, user_id, f"md45-{user_id.hex}@test.example")
         await conn.execute(
             "INSERT INTO core.tenant (id, name, slug) VALUES ($1, $2, $3)",
             tenant_id,
@@ -55,7 +52,7 @@ async def tenant() -> AsyncIterator[UUID]:
             await conn.execute(f"DELETE FROM masterdata.{table} WHERE tenant_id = $1", tenant_id)
         await conn.execute('DELETE FROM core."user" WHERE id = $1', user_id)
         await conn.execute("DELETE FROM core.tenant WHERE id = $1", tenant_id)
-        await conn.execute("DELETE FROM auth.users WHERE id = $1", user_id)
+        await delete_identity_user(conn, user_id)
         await conn.close()
         await close_pool()
 

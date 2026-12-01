@@ -25,6 +25,7 @@ from compliance_testkit import (
 )
 from erp_core.db import close_pool
 from erp_core.metadata.compiler import invalidate_all_cached
+from erp_core.testing import delete_identity_user
 
 
 @pytest_asyncio.fixture
@@ -102,7 +103,7 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
             for tenant in tenants:
                 await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant["tenant_id"])
             for user_id in leftover:
-                await admin.execute("DELETE FROM auth.users WHERE id = $1", user_id)
+                await delete_identity_user(admin, user_id)
         finally:
             await drop_t71(admin)
             invalidate_all_cached()

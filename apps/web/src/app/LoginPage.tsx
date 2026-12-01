@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { FormEvent, JSX } from "react";
 import { Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useI18n } from "@justerp/engine";
-import { useAuth } from "./auth.js";
+import { NoTenantError, useAuth } from "./auth.js";
 import { DEFAULT_AFTER_LOGIN, safeNextPath } from "./api.js";
 import { LanguageSwitcher } from "../i18n/LanguageSwitcher.js";
 
@@ -40,7 +40,13 @@ export function LoginPage(): JSX.Element {
       await signIn(email.trim(), password);
       navigate(from, { replace: true });
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : t("auth.sign_in.failed"));
+      setError(
+        caught instanceof NoTenantError
+          ? t("auth.sign_in.no_tenant")
+          : caught instanceof Error
+            ? caught.message
+            : t("auth.sign_in.failed"),
+      );
     } finally {
       setPending(false);
     }

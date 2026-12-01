@@ -52,6 +52,7 @@ from erp_core.modules.discovery import discover_modules, load_repo_manifests
 from erp_core.modules.features import invalidate_feature_cache
 from erp_core.modules.lifecycle import apply_enable_plan
 from erp_core.modules.manifest import ModuleManifest
+from erp_core.testing import create_identity_user, delete_identity_user
 from fastapi import FastAPI
 
 ADMIN_DSN = os.environ.get(
@@ -106,10 +107,8 @@ async def make_pilot_tenant(
     tenant_id = uuid.uuid4()
     users: dict[str, dict[str, UUID]] = {}
     first_user_id = uuid.uuid4()
-    await admin.execute(
-        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-        first_user_id,
-        f"{slug_prefix}-{tag}-{first_user_id.hex}@test.example",
+    await create_identity_user(
+        admin, first_user_id, f"{slug_prefix}-{tag}-{first_user_id.hex}@test.example"
     )
     await admin.execute(
         "INSERT INTO core.tenant (id, name, slug) VALUES ($1, $2, $3)",
@@ -135,10 +134,8 @@ async def make_pilot_tenant(
         user_id = first_user_id if index == 0 else uuid.uuid4()
         if index != 0:
             role_slug = role.replace(" ", "-").lower()
-            await admin.execute(
-                "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-                user_id,
-                f"{slug_prefix}-{tag}-{role_slug}-{user_id.hex[:6]}@test.example",
+            await create_identity_user(
+                admin, user_id, f"{slug_prefix}-{tag}-{role_slug}-{user_id.hex[:6]}@test.example"
             )
             await admin.execute(
                 'INSERT INTO core."user" (id, active_tenant_id) VALUES ($1, $2)',
@@ -447,7 +444,7 @@ async def cleanup_pilot_tenant(
         await admin.execute('DELETE FROM core."user" WHERE id = $1', user_id)
     await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant_id)
     for user_id in user_ids:
-        await admin.execute("DELETE FROM auth.users WHERE id = $1", user_id)
+        await delete_identity_user(admin, user_id)
     clear_module_enabled_cache()
     invalidate_all_cached()
     invalidate_feature_cache()

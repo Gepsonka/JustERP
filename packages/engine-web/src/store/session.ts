@@ -5,7 +5,7 @@ export interface Session {
   userId: string;
   /** Signed-in email, when known. */
   email?: string;
-  /** Supabase access token, mirrored for the API client. Never logged. */
+  /** Access token (auth sidecar JWT), mirrored for the API client. Never logged. */
   accessToken?: string;
   /** Role names from `GET /api/v1/me` (e.g. `"Tenant Admin"`). Never logged. */
   roles?: string[];

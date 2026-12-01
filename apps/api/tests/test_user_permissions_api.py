@@ -26,6 +26,7 @@ from erp_api.main import create_app
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
+from erp_core.testing import create_identity_user, delete_identity_user
 from fastapi import FastAPI
 
 ADMIN_DSN = os.environ.get(
@@ -44,11 +45,7 @@ CLERK_ROLE = "UP Clerk"
 async def _make_member(admin: asyncpg.Connection, tag: str) -> dict[str, Any]:
     tenant_id = uuid.uuid4()
     user_id = uuid.uuid4()
-    await admin.execute(
-        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-        user_id,
-        f"res92api-admin-{tag}-{user_id.hex}@test.example",
-    )
+    await create_identity_user(admin, user_id, f"res92api-admin-{tag}-{user_id.hex}@test.example")
     await admin.execute(
         "INSERT INTO core.tenant (id, name, slug) VALUES ($1, $2, $3)",
         tenant_id,
@@ -81,11 +78,7 @@ async def _make_member(admin: asyncpg.Connection, tag: str) -> dict[str, Any]:
 
 async def _add_clerk(admin: asyncpg.Connection, tenant_id: UUID) -> dict[str, UUID]:
     user_id = uuid.uuid4()
-    await admin.execute(
-        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-        user_id,
-        f"res92api-clerk-{user_id.hex}@test.example",
-    )
+    await create_identity_user(admin, user_id, f"res92api-clerk-{user_id.hex}@test.example")
     await admin.execute(
         'INSERT INTO core."user" (id, active_tenant_id) VALUES ($1, $2)', user_id, tenant_id
     )
@@ -225,7 +218,7 @@ async def up_seed() -> AsyncIterator[dict[str, Any]]:
                 for tid in (tenant_id, outsider["tenant_id"]):
                     await admin.execute("DELETE FROM core.tenant WHERE id = $1", tid)
                 for uid in (member["user_id"], clerk["user_id"], outsider["user_id"]):
-                    await admin.execute("DELETE FROM auth.users WHERE id = $1", uid)
+                    await delete_identity_user(admin, uid)
                 await admin.execute(
                     "DELETE FROM meta.record_rule WHERE entity_key IN ($1, $2)", ORG, DOC
                 )

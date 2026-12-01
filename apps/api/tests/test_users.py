@@ -2,8 +2,8 @@
 
 Runs against the branch's private stack (per-test tenants; everything
 seeded is deleted afterwards). The JWT layer is stubbed via
-``dependency_overrides`` (as in ``test_session.py``); the Supabase Auth
-Admin API is faked through ``set_admin_client`` so no network or real
+``dependency_overrides`` (as in ``test_session.py``); the auth sidecar's
+admin API is faked through ``set_admin_client`` so no network or real
 credentials are involved. One test exercises the real JWT verifier with a
 stub JWKS to prove a deactivated member's token is rejected at
 verification time.
@@ -26,18 +26,19 @@ import pytest
 import pytest_asyncio
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
-from erp_api.main import create_app
-from erp_api.supabase_admin import (
-    AuthSettings,
+from erp_api.auth_admin import (
+    AuthConfig,
     AuthUserExistsError,
     AuthUserInfo,
     set_admin_client,
 )
+from erp_api.main import create_app
 from erp_api.users import VerifiedClaims, get_verified_claims
 from erp_core import errors as core_errors
 from erp_core.auth import JwtSettings, JwtVerifier
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, configure_verifier, get_request_context
+from erp_core.testing import create_identity_user, delete_identity_user
 from fastapi import FastAPI
 
 ADMIN_DSN = os.environ.get(
@@ -53,21 +54,22 @@ pytestmark = pytest.mark.db
 
 
 class FakeAdminClient:
-    """In-memory Supabase Auth Admin API (no network, no credentials)."""
+    """In-memory auth sidecar admin API (no network, no credentials)."""
 
     def __init__(self) -> None:
         self.users: dict[str, dict[str, Any]] = {}
         self.invite_calls: list[str] = []
         self.sent_recovery: list[str] = []
+        self.revoked: list[str] = []
         # Safe by default (sign-up disabled); tests flip this to unsafe.
-        self.auth_settings_value: AuthSettings | BaseException = AuthSettings(
-            disable_signup=True, mailer_autoconfirm=False
+        self.auth_config_value: AuthConfig | BaseException = AuthConfig(
+            signup_enabled=False, email_verification_required=True
         )
 
-    async def auth_settings(self) -> AuthSettings:
-        if isinstance(self.auth_settings_value, BaseException):
-            raise self.auth_settings_value
-        return self.auth_settings_value
+    async def auth_config(self) -> AuthConfig:
+        if isinstance(self.auth_config_value, BaseException):
+            raise self.auth_config_value
+        return self.auth_config_value
 
     async def invite_user(self, email: str) -> str | None:
         if email in self.users:
@@ -78,7 +80,7 @@ class FakeAdminClient:
         return user_id
 
     async def create_user(
-        self, email: str, *, password: str | None = None, email_confirm: bool = False
+        self, email: str, *, password: str | None = None, email_verified: bool = False
     ) -> str:
         if email in self.users:
             raise AuthUserExistsError(email)
@@ -95,8 +97,24 @@ class FakeAdminClient:
     async def delete_user(self, user_id: str) -> None:
         self.users = {mail: user for mail, user in self.users.items() if user["id"] != user_id}
 
-    async def send_recovery_email(self, email: str) -> None:
-        self.sent_recovery.append(email)
+    async def update_user(
+        self, user_id: str, *, email: str | None = None, password: str | None = None
+    ) -> AuthUserInfo:
+        info = await self.get_user(user_id)
+        if email is not None:
+            self.users = {
+                (email if user["id"] == user_id else mail): user
+                for mail, user in self.users.items()
+            }
+            self.users[email]["email"] = email
+        return AuthUserInfo(id=user_id, email=email or info.email, email_verified=True)
+
+    async def send_recovery_email(self, user_id: str) -> None:
+        self.sent_recovery.append(user_id)
+
+    async def revoke_sessions(self, user_id: str) -> int:
+        self.revoked.append(user_id)
+        return 1
 
 
 @pytest_asyncio.fixture(autouse=True)
@@ -192,11 +210,7 @@ async def _make_tenant(admin: asyncpg.Connection, tag: str) -> dict[str, Any]:
         (admin_id, f"u215-{tag}-admin-{admin_id.hex}@test.example"),
         (member_id, f"u215-{tag}-member-{member_id.hex}@test.example"),
     ):
-        await admin.execute(
-            "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-            user_id,
-            mail,
-        )
+        await create_identity_user(admin, user_id, mail)
     await admin.execute(
         "INSERT INTO core.tenant (id, name, slug) VALUES ($1, $2, $3)",
         tenant_id,
@@ -268,12 +282,8 @@ async def setup() -> AsyncIterator[dict[str, Any]]:
             extra_auth_ids = list(data.get("extra_auth_ids", []))
             for tenant in (tenant_a, tenant_b):
                 for user_id in (tenant["admin_id"], tenant["member_id"], *extra_auth_ids):
-                    await admin.execute("DELETE FROM auth.sessions WHERE user_id = $1", user_id)
-                    await admin.execute(
-                        "DELETE FROM auth.refresh_tokens WHERE user_id = $1", str(user_id)
-                    )
                     await admin.execute('DELETE FROM core."user" WHERE id = $1', user_id)
-                    await admin.execute("DELETE FROM auth.users WHERE id = $1", user_id)
+                    await delete_identity_user(admin, user_id)
             for tenant in (tenant_a, tenant_b):
                 await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant["tenant_id"])
         finally:
@@ -321,15 +331,11 @@ def _claims_client(user_id: UUID, email: str) -> httpx.AsyncClient:
 
 
 async def _register_auth_user(setup: dict[str, Any], auth_id: UUID, email: str) -> None:
-    """Mirror production truth: an invited Supabase user exists in auth.users."""
+    """Mirror production truth: an invited user exists in identity.user."""
     conn = await asyncpg.connect(ADMIN_DSN)
     try:
-        await conn.execute(
-            "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')"
-            " ON CONFLICT (id) DO NOTHING",
-            auth_id,
-            email,
-        )
+        if await conn.fetchval('SELECT 1 FROM identity."user" WHERE id = $1', auth_id) is None:
+            await create_identity_user(conn, auth_id, email)
     finally:
         await conn.close()
     setup.setdefault("extra_auth_ids", []).append(auth_id)
@@ -394,7 +400,7 @@ async def test_invite_existing_user_just_records_membership(
 ) -> None:
     tenant_a, tenant_b = setup["a"], setup["b"]
     async with _client_for(_ctx_for(tenant_a["tenant_id"], tenant_a["admin_id"])) as client_a:
-        # The real address of tenant B's member: already a Supabase user, so
+        # The real address of tenant B's member: already an identity user, so
         # no email goes out and the invitation only records the second membership.
         member_mail = f"u215-b-member-{tenant_b['member_id'].hex}@test.example"
         response = await client_a.post(
@@ -723,14 +729,13 @@ async def test_deactivate_revokes_sessions(setup: dict[str, Any]) -> None:
     tenant = setup["a"]
     conn = await asyncpg.connect(ADMIN_DSN)
     try:
+        # A live sidecar session (the identity row cascades it on cleanup).
         await conn.execute(
-            "INSERT INTO auth.sessions (id, user_id, user_agent) VALUES ($1, $2, 'pytest')",
+            "INSERT INTO identity.session (id, user_id, user_agent, token, expires_at, updated_at)"
+            " VALUES ($1, $2, 'pytest', $3, now() + interval '1 day', now())",
             uuid.uuid4(),
             setup["a"]["member_id"],
-        )
-        await conn.execute(
-            "INSERT INTO auth.refresh_tokens (user_id, token) VALUES ($1, 'tok-215')",
-            str(setup["a"]["member_id"]),
+            f"tok-215-{uuid.uuid4().hex}",
         )
     finally:
         await conn.close()
@@ -812,7 +817,8 @@ async def test_sign_out_and_force_reset(
         assert (
             await admin.post(f"/api/v1/users/{tenant['member_id']}/force-password-reset")
         ).status_code == 204
-        assert admin_client.sent_recovery == [member_mail]
+        assert admin_client.sent_recovery == [str(tenant["member_id"])]
+        assert member_mail.endswith("@test.example")
 
 
 async def test_remove_membership_keeps_history(setup: dict[str, Any]) -> None:
@@ -935,45 +941,30 @@ async def test_profile_isolation(setup: dict[str, Any]) -> None:
         assert profile_a["display_name"] is None
 
 
-async def test_profile_sign_out_everywhere(setup: dict[str, Any], monkeypatch: Any) -> None:
+async def test_profile_sign_out_everywhere(setup: dict[str, Any], admin_client: Any) -> None:
     tenant = setup["a"]
-    calls: dict[str, Any] = {}
-
-    async def _fake_sign_out(base_url: str, anon_key: str, token: str) -> None:
-        calls["base_url"] = base_url
-        calls["anon_key"] = anon_key
-        calls["token"] = token
-
-    monkeypatch.setenv("SUPABASE_URL", "https://auth.test")
-    monkeypatch.setenv("SUPABASE_ANON_KEY", "anon-key")
-    monkeypatch.setattr("erp_api.users._supabase_global_sign_out", _fake_sign_out)
-
     async with _client_for(
         _ctx_for(tenant["tenant_id"], tenant["member_id"], admin=False)
     ) as client:
-        response = await client.post(
-            "/api/v1/profile/sign-out-everywhere",
-            headers={"Authorization": "Bearer test-token"},
-        )
+        response = await client.post("/api/v1/profile/sign-out-everywhere")
         assert response.status_code == 204, response.text
-        assert calls["base_url"] == "https://auth.test"
-        assert calls["anon_key"] == "anon-key"
-        assert calls["token"] == "test-token"
+    # Every session of the caller's own identity, nobody else's.
+    assert admin_client.revoked == [str(tenant["member_id"])]
 
 
 # ---------------------------------------------------------------------------
 # Invitation safety gate (unsafe Auth configuration refuses everything)
 # ---------------------------------------------------------------------------
 
-UNSAFE_SETTINGS = AuthSettings(disable_signup=False, mailer_autoconfirm=True)
-SAFE_AUTOCONFIRM_OFF = AuthSettings(disable_signup=False, mailer_autoconfirm=False)
+UNSAFE_SETTINGS = AuthConfig(signup_enabled=True, email_verification_required=False)
+SAFE_AUTOCONFIRM_OFF = AuthConfig(signup_enabled=True, email_verification_required=True)
 
 
 async def test_unsafe_auth_refuses_invite(
     setup: dict[str, Any], admin_client: FakeAdminClient
 ) -> None:
     tenant = setup["a"]
-    admin_client.auth_settings_value = UNSAFE_SETTINGS
+    admin_client.auth_config_value = UNSAFE_SETTINGS
     async with _client_for(_ctx_for(tenant["tenant_id"], tenant["admin_id"])) as client:
         response = await client.post(
             "/api/v1/users/invite",
@@ -983,8 +974,8 @@ async def test_unsafe_auth_refuses_invite(
         body = response.json()
         assert body["type"] == "invitations_unsafe_auth_configuration"
         assert body["status"] == 409
-        assert "enable_signup" in body["detail"]
-        assert "mailer_autoconfirm" in body["detail"]
+        assert "AUTH_SIGNUP_ENABLED" in body["detail"]
+        assert "email_verification_required=false" in body["detail"]
         # Nothing was stored: the list stays empty.
         assert (await client.get("/api/v1/invitations")).json()["total"] == 0
 
@@ -995,7 +986,7 @@ async def test_safe_modes_allow_invite(
     tenant = setup["a"]
     # Sign-up disabled (the default fake) is covered everywhere else; the
     # other safe shape is auto-confirm off with sign-up on.
-    admin_client.auth_settings_value = SAFE_AUTOCONFIRM_OFF
+    admin_client.auth_config_value = SAFE_AUTOCONFIRM_OFF
     async with _client_for(_ctx_for(tenant["tenant_id"], tenant["admin_id"])) as client:
         response = await client.post(
             "/api/v1/users/invite",
@@ -1008,7 +999,7 @@ async def test_unreadable_auth_settings_refuse(
     setup: dict[str, Any], admin_client: FakeAdminClient
 ) -> None:
     tenant = setup["a"]
-    admin_client.auth_settings_value = core_errors.IntegrationError("settings down")
+    admin_client.auth_config_value = core_errors.IntegrationError("settings down")
     async with _client_for(_ctx_for(tenant["tenant_id"], tenant["admin_id"])) as client:
         response = await client.post(
             "/api/v1/users/invite",
@@ -1033,7 +1024,7 @@ async def test_unsafe_auth_refuses_resend_pending_and_accept(
     finally:
         await conn.close()
     victim_id = uuid.uuid4()
-    admin_client.auth_settings_value = UNSAFE_SETTINGS
+    admin_client.auth_config_value = UNSAFE_SETTINGS
     async with _client_for(_ctx_for(tenant["tenant_id"], tenant["admin_id"])) as client:
         assert (await client.post(f"/api/v1/invitations/{invitation_id}/resend")).status_code == 409
     async with _claims_client(victim_id, "victim215@test.example") as claims:
@@ -1055,12 +1046,8 @@ async def test_unconfirmed_preexisting_account_cannot_accept(
     victim = f"victim-{attacker_id.hex}@test.example"
     conn = await asyncpg.connect(ADMIN_DSN)
     try:
-        # The victim address already has a Supabase user (never confirmed).
-        await conn.execute(
-            "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-            attacker_id,
-            victim,
-        )
+        # The victim address already has an identity user (never confirmed).
+        await create_identity_user(conn, attacker_id, victim)
     finally:
         await conn.close()
     setup.setdefault("extra_auth_ids", []).append(attacker_id)
@@ -1081,7 +1068,7 @@ async def test_unconfirmed_preexisting_account_cannot_accept(
     conn = await asyncpg.connect(ADMIN_DSN)
     try:
         await conn.execute(
-            "UPDATE auth.users SET email_confirmed_at = now() WHERE id = $1", attacker_id
+            'UPDATE identity."user" SET email_verified = true WHERE id = $1', attacker_id
         )
     finally:
         await conn.close()
@@ -1110,11 +1097,7 @@ async def test_preregistered_attacker_cannot_accept(
     try:
         # Step 1 of the attack: the attacker holds the victim's address
         # (auto-confirmed sign-up on the unsafe stack).
-        await conn.execute(
-            "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-            attacker_id,
-            victim,
-        )
+        await create_identity_user(conn, attacker_id, victim)
         # Step 2 (as it happened before the fix): an invitation exists.
         invitation_id = await conn.fetchval(
             "INSERT INTO core.invitation (tenant_id, email, role_ids, preexisting_auth_user)"
@@ -1135,7 +1118,7 @@ async def test_preregistered_attacker_cannot_accept(
     ) as live:
         headers = {"Authorization": f"Bearer {attacker_token}"}
         # Unsafe configuration: every step of the attack now fails closed.
-        admin_client.auth_settings_value = UNSAFE_SETTINGS
+        admin_client.auth_config_value = UNSAFE_SETTINGS
         refused = await live.post(
             "/api/v1/invitations/accept", json={"invitation_id": str(invitation_id)}
         )
@@ -1151,8 +1134,8 @@ async def test_preregistered_attacker_cannot_accept(
         assert pending.status_code == 409
 
         # Safe configuration: the unconfirmed account still cannot accept.
-        admin_client.auth_settings_value = AuthSettings(
-            disable_signup=True, mailer_autoconfirm=False
+        admin_client.auth_config_value = AuthConfig(
+            signup_enabled=False, email_verification_required=True
         )
         unconfirmed = await live.post(
             "/api/v1/invitations/accept",
@@ -1166,7 +1149,7 @@ async def test_preregistered_attacker_cannot_accept(
     conn = await asyncpg.connect(ADMIN_DSN)
     try:
         await conn.execute(
-            "UPDATE auth.users SET email_confirmed_at = now() WHERE id = $1", attacker_id
+            'UPDATE identity."user" SET email_verified = true WHERE id = $1', attacker_id
         )
     finally:
         await conn.close()

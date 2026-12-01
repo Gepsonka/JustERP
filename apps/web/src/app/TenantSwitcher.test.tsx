@@ -1,7 +1,6 @@
 import { http, HttpResponse } from "msw";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { Session as SupabaseSession, User as SupabaseUser } from "@supabase/supabase-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useUiStore } from "@justerp/engine";
 import { clearLinkLabelCache } from "@justerp/ui";
@@ -9,26 +8,12 @@ import { TenantSwitcher } from "./TenantSwitcher.js";
 import { renderWithProviders } from "../test/render.js";
 import { server } from "../test/msw/server.js";
 import { fakeBackend } from "../test/msw/handlers.js";
+import { FakeAuthSidecar } from "../test/msw/auth.js";
 import { customerMeta } from "../test/fixtures.js";
 
 const ENTITY = "test.Customer";
 
-const fakeAuth = {
-  refreshSession: vi.fn(async () => ({
-    data: {
-      session: {
-        access_token: "new-token",
-        user: { id: "user-1", email: "test@example.com" } as SupabaseUser,
-      } as SupabaseSession,
-    },
-    error: null,
-  })),
-};
-
-vi.mock("./supabaseClient.js", () => ({
-  getSupabase: () => ({ auth: fakeAuth }),
-  resetSupabaseForTests: () => undefined,
-}));
+let sidecar = new FakeAuthSidecar({ signedIn: true });
 
 vi.mock("@justerp/ui", async (importOriginal) => {
   const mod = await importOriginal<typeof import("@justerp/ui")>();
@@ -36,7 +21,8 @@ vi.mock("@justerp/ui", async (importOriginal) => {
 });
 
 beforeEach(() => {
-  fakeAuth.refreshSession.mockClear();
+  sidecar = new FakeAuthSidecar({ signedIn: true });
+  server.use(...sidecar.handlers());
   vi.mocked(clearLinkLabelCache).mockClear();
   server.use(...fakeBackend(ENTITY, { meta: customerMeta }));
 });
@@ -49,6 +35,7 @@ describe("TenantSwitcher", () => {
     // switch the refreshed session resolves `/me` to the new tenant.
     server.resetHandlers();
     server.use(
+      ...sidecar.handlers(),
       http.post("/api/v1/session/switch-tenant", async ({ request }) => {
         switches.push(((await request.json()) as { tenant_id: string }).tenant_id);
         return new HttpResponse(null, { status: 204 });
@@ -72,7 +59,7 @@ describe("TenantSwitcher", () => {
     await user.click(screen.getByRole("button", { name: /^Switch$/ }));
 
     await waitFor(() => expect(switches).toEqual(["tenant-2"]));
-    await waitFor(() => expect(fakeAuth.refreshSession).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(sidecar.callsTo("token")).toHaveLength(1));
     // Tenant-scoped link labels must not survive the switch.
     await waitFor(() => expect(clearLinkLabelCache).toHaveBeenCalledTimes(1));
     // The refreshed session carries the new tenant claim into the store.
@@ -87,6 +74,7 @@ describe("TenantSwitcher", () => {
     const user = userEvent.setup();
     server.resetHandlers();
     server.use(
+      ...sidecar.handlers(),
       ...fakeBackend(ENTITY, {
         meta: customerMeta,
         tenants: [{ id: "tenant-1", name: "Acme", slug: "acme", current: true }],
@@ -114,6 +102,7 @@ describe("TenantSwitcher", () => {
     // First match wins: the override goes before the fake backend.
     server.resetHandlers();
     server.use(
+      ...sidecar.handlers(),
       http.post("/api/v1/session/switch-tenant", () => {
         return HttpResponse.json(
           { title: "Not a member of the requested tenant" },
@@ -132,7 +121,7 @@ describe("TenantSwitcher", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Not a member of the requested tenant",
     );
-    expect(fakeAuth.refreshSession).not.toHaveBeenCalled();
+    expect(sidecar.callsTo("token")).toHaveLength(0);
     expect(screen.getByLabelText("Active tenant")).toHaveTextContent("tenant-1");
   });
 });

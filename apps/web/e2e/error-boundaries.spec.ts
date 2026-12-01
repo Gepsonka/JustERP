@@ -11,20 +11,7 @@ import { expect, test } from "./hermetic.js";
 import { customerFormView, customerListView, customerMeta } from "../src/test/fixtures.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
 import { stubShellBoot, stubThemeMode } from "./fixtures.js";
-
-const SUPABASE_USER = {
-  id: "user-1",
-  email: "test@example.com",
-  aud: "authenticated",
-  created_at: new Date().toISOString(),
-};
-const SESSION = {
-  access_token: "e2e-token",
-  token_type: "bearer",
-  expires_in: 3600,
-  refresh_token: "e2e-refresh",
-  user: SUPABASE_USER,
-};
+import { stubAuth } from "./auth-stubs.js";
 
 const ENTITY = "crm.Customer";
 const DOC = "11111111-1111-1111-1111-111111111111";
@@ -54,11 +41,7 @@ async function signIn(page: Page, next = "/app/crm.Customer", heading = "Custome
 
 /** Auth, metadata and document routes shared by the form-page scenarios. */
 async function installFormBackend(page: Page): Promise<void> {
-  await page.route("**/auth/v1/token**", async (route) => json(route, 200, SESSION));
-  await page.route("**/auth/v1/user**", async (route) => json(route, 200, { user: SUPABASE_USER }));
-  await page.route("**/auth/v1/logout**", async (route) =>
-    route.fulfill({ status: 204, body: "" }),
-  );
+  await stubAuth(page);
   await page.route("**/api/v1/me", async (route) =>
     json(route, 200, { user_id: "user-1", tenant_id: "tenant-1" }),
   );
@@ -197,11 +180,7 @@ interface HomeGroups {
 
 async function runFailedChunk(page: Page, width: number): Promise<void> {
   await page.setViewportSize({ width, height: 800 });
-  await page.route("**/auth/v1/token**", async (route) => json(route, 200, SESSION));
-  await page.route("**/auth/v1/user**", async (route) => json(route, 200, { user: SUPABASE_USER }));
-  await page.route("**/auth/v1/logout**", async (route) =>
-    route.fulfill({ status: 204, body: "" }),
-  );
+  await stubAuth(page);
   await page.route("**/api/v1/me", async (route) =>
     json(route, 200, { user_id: "user-1", tenant_id: "tenant-1" }),
   );

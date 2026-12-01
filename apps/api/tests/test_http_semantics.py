@@ -25,6 +25,7 @@ import pytest_asyncio
 from erp_api.main import create_app
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
+from erp_core.testing import create_identity_user, delete_identity_user
 from fastapi import FastAPI
 
 ADMIN_DSN = os.environ.get(
@@ -60,11 +61,7 @@ ETAG_PATHS: tuple[str, ...] = (
 async def _make_member(admin: asyncpg.Connection, tag: str) -> dict[str, UUID]:
     tenant_id = uuid.uuid4()
     user_id = uuid.uuid4()
-    await admin.execute(
-        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-        user_id,
-        f"sem-{tag}-{user_id.hex}@test.example",
-    )
+    await create_identity_user(admin, user_id, f"sem-{tag}-{user_id.hex}@test.example")
     await admin.execute(
         "INSERT INTO core.tenant (id, name, slug) VALUES ($1, $2, $3)",
         tenant_id,
@@ -125,7 +122,7 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
             await admin.execute(
                 "DELETE FROM audit.change_log WHERE tenant_id = $1", member["tenant_id"]
             )
-            await admin.execute("DELETE FROM auth.users WHERE id = $1", member["user_id"])
+            await delete_identity_user(admin, member["user_id"])
         finally:
             await close_pool()
             await admin.close()

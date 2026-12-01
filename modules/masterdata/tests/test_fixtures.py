@@ -18,6 +18,7 @@ import pytest_asyncio
 from erp_core.db import close_pool
 from erp_core.modules.activation import EnablePlan
 from erp_core.modules.lifecycle import apply_enable_plan
+from erp_core.testing import create_identity_user, delete_identity_user
 from erp_masterdata import module as masterdata_module
 from erp_masterdata.fixtures import ensure_fixtures, load_fixture_data
 
@@ -60,11 +61,7 @@ async def tenant() -> AsyncIterator[tuple[asyncpg.Connection, UUID, UUID]]:
     tenant_id = uuid.uuid4()
     user_id = uuid.uuid4()
     try:
-        await conn.execute(
-            "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-            user_id,
-            f"fix45-{user_id.hex}@test.example",
-        )
+        await create_identity_user(conn, user_id, f"fix45-{user_id.hex}@test.example")
         await conn.execute(
             "INSERT INTO core.tenant (id, name, slug) VALUES ($1, $2, $3)",
             tenant_id,
@@ -80,7 +77,7 @@ async def tenant() -> AsyncIterator[tuple[asyncpg.Connection, UUID, UUID]]:
             await conn.execute(f"DELETE FROM masterdata.{table} WHERE tenant_id = $1", tenant_id)
         await conn.execute('DELETE FROM core."user" WHERE id = $1', user_id)
         await conn.execute("DELETE FROM core.tenant WHERE id = $1", tenant_id)
-        await conn.execute("DELETE FROM auth.users WHERE id = $1", user_id)
+        await delete_identity_user(conn, user_id)
         await conn.close()
         await close_pool()
 

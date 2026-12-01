@@ -35,8 +35,8 @@ ENGINE_DSN = os.environ.get(
     "ENGINE_DATABASE_URL",
     "postgresql://erp_engine:postgres@127.0.0.1:54322/postgres",
 )
-SUPABASE_URL = os.environ.get("SUPABASE_URL", "http://127.0.0.1:54321").rstrip("/")
-SERVICE_KEY = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
+AUTH_URL = os.environ.get("AUTH_URL", "http://127.0.0.1:8001").rstrip("/")
+INTERNAL_SECRET = os.environ.get("AUTH_INTERNAL_SECRET", "")
 
 
 @pytest.fixture
@@ -74,8 +74,8 @@ def cli_env() -> dict[str, str]:
     return {
         "DATABASE_URL": ADMIN_DSN,
         "ENGINE_DATABASE_URL": ENGINE_DSN,
-        "SUPABASE_URL": SUPABASE_URL,
-        "SUPABASE_SERVICE_ROLE_KEY": SERVICE_KEY,
+        "AUTH_URL": AUTH_URL,
+        "AUTH_INTERNAL_SECRET": INTERNAL_SECRET,
         "NO_COLOR": "1",
         "FORCE_COLOR": "0",
         "TERM": "dumb",

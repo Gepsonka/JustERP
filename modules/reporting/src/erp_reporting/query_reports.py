@@ -95,7 +95,7 @@ _SCOPES: frozenset[str] = frozenset({"rows", "aggregate"})
 #: Schemas a report may never reference (the declared entities' own
 #: tables are matched separately and live outside these).
 _FORBIDDEN_SCHEMAS: frozenset[str] = frozenset(
-    {"meta", "core", "audit", "auth", "information_schema", "pg_catalog", "pg_toast"}
+    {"meta", "core", "audit", "auth", "identity", "information_schema", "pg_catalog", "pg_toast"}
 )
 
 #: Postgres functions a report may call (lowercase). Everything else —

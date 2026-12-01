@@ -25,18 +25,19 @@ ENGINE_DSN = os.environ.get(
     "ENGINE_DATABASE_URL",
     "postgresql://erp_engine:postgres@127.0.0.1:54322/postgres",
 )
-SUPABASE_URL = os.environ.get("SUPABASE_URL", "http://127.0.0.1:54321").rstrip("/")
-SERVICE_KEY = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
+AUTH_URL = os.environ.get("AUTH_URL", "http://127.0.0.1:8001").rstrip("/")
+INTERNAL_SECRET = os.environ.get("AUTH_INTERNAL_SECRET", "")
 
 
 @functools.lru_cache(maxsize=1)
 def _auth_reachable() -> bool:
-    """Probe the Auth Admin API once per session (local stack only)."""
-    if not SERVICE_KEY:
+    """Probe the auth sidecar once per session (local stack only)."""
+    if not INTERNAL_SECRET:
         return False
     try:
         request = urllib.request.Request(
-            f"{SUPABASE_URL}/auth/v1/health", headers={"apikey": SERVICE_KEY}
+            f"{AUTH_URL}/internal/v1/config",
+            headers={"Authorization": f"Bearer {INTERNAL_SECRET}"},
         )
         with urllib.request.urlopen(request, timeout=5) as response:
             return bool(response.status == 200)
@@ -46,10 +47,11 @@ def _auth_reachable() -> bool:
 
 @pytest.fixture(scope="session")
 def needs_auth() -> None:
-    """Skip tenant-login tests when the local Auth service is not running."""
+    """Skip tenant-login tests when the local auth sidecar is not running."""
     if not _auth_reachable():
         pytest.skip(
-            "Supabase Auth Admin API unreachable; run `supabase start` for tenant login tests"
+            "auth sidecar unreachable; start apps/auth (AUTH_URL, AUTH_INTERNAL_SECRET)"
+            " for tenant login tests"
         )
 
 
@@ -89,7 +91,7 @@ def engine_dsn() -> str:
 
 @pytest.fixture(scope="session")
 def auth_admin() -> tuple[str, str]:
-    return (SUPABASE_URL, SERVICE_KEY)
+    return (AUTH_URL, INTERNAL_SECRET)
 
 
 @pytest.fixture
@@ -98,8 +100,8 @@ def cli_env() -> dict[str, str]:
     return {
         "DATABASE_URL": ADMIN_DSN,
         "ENGINE_DATABASE_URL": ENGINE_DSN,
-        "SUPABASE_URL": SUPABASE_URL,
-        "SUPABASE_SERVICE_ROLE_KEY": SERVICE_KEY,
+        "AUTH_URL": AUTH_URL,
+        "AUTH_INTERNAL_SECRET": INTERNAL_SECRET,
         "NO_COLOR": "1",
         "FORCE_COLOR": "0",
         "TERM": "dumb",

@@ -27,6 +27,7 @@ from erp_api.main import create_app
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
+from erp_core.testing import create_identity_user, delete_identity_user
 from fastapi import FastAPI
 
 ADMIN_DSN = os.environ.get(
@@ -44,11 +45,7 @@ async def _make_member(admin: asyncpg.Connection, tag: str, roles: list[str]) ->
     user_id = uuid.uuid4()
     email = f"res28api-{tag}-{user_id.hex}@test.example"
     slug = f"r28api-{tag}-{tenant_id.hex[:12]}"
-    await admin.execute(
-        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-        user_id,
-        email,
-    )
+    await create_identity_user(admin, user_id, email)
     await admin.execute(
         "INSERT INTO core.tenant (id, name, slug) VALUES ($1, $2, $3)",
         tenant_id,
@@ -83,11 +80,7 @@ async def timeline_seed() -> AsyncIterator[dict[str, Any]]:
     admin = await asyncpg.connect(ADMIN_DSN)
     member = await _make_member(admin, "shop", ["Tenant Admin"])
     seller_id = uuid.uuid4()
-    await admin.execute(
-        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-        seller_id,
-        f"res28api-seller-{seller_id.hex}@test.example",
-    )
+    await create_identity_user(admin, seller_id, f"res28api-seller-{seller_id.hex}@test.example")
     await admin.execute(
         'INSERT INTO core."user" (id, active_tenant_id) VALUES ($1, $2)',
         seller_id,
@@ -237,7 +230,7 @@ async def timeline_seed() -> AsyncIterator[dict[str, Any]]:
                 for tenant_id in (member["tenant_id"], outsider["tenant_id"]):
                     await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant_id)
                 for uid in (member["user_id"], seller_id, outsider["user_id"]):
-                    await admin.execute("DELETE FROM auth.users WHERE id = $1", uid)
+                    await delete_identity_user(admin, uid)
                 await admin.execute(
                     "DELETE FROM meta.permission WHERE entity_key IN ($1, $2)", PARENT, CHILD
                 )

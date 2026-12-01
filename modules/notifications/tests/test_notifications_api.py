@@ -28,6 +28,7 @@ from erp_api.module_routers import clear_module_enabled_cache
 from erp_core import errors
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
+from erp_core.testing import create_identity_user, delete_identity_user
 from erp_notifications import config as notify_config
 from erp_notifications import delivery
 from erp_notifications import service as notify_service
@@ -59,11 +60,7 @@ async def _make_member(admin: asyncpg.Connection, tag: str, roles: list[str]) ->
     user_id = uuid.uuid4()
     email = f"res54api-{tag}-{user_id.hex}@test.example"
     slug = f"r54api-{tag}-{tenant_id.hex[:12]}"
-    await admin.execute(
-        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-        user_id,
-        email,
-    )
+    await create_identity_user(admin, user_id, email)
     await admin.execute(
         "INSERT INTO core.tenant (id, name, slug) VALUES ($1, $2, $3)",
         tenant_id,
@@ -97,11 +94,7 @@ async def _make_user(
 ) -> UUID:
     """A further user on an existing tenant (roles may be empty)."""
     user_id = uuid.uuid4()
-    await admin.execute(
-        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-        user_id,
-        f"res54api-{tag}-{user_id.hex}@test.example",
-    )
+    await create_identity_user(admin, user_id, f"res54api-{tag}-{user_id.hex}@test.example")
     await admin.execute(
         'INSERT INTO core."user" (id, active_tenant_id) VALUES ($1, $2)', user_id, tenant_id
     )
@@ -219,7 +212,7 @@ async def notify_seed() -> AsyncIterator[dict[str, Any]]:
                     watcher_id,
                     outsider["user_id"],
                 ):
-                    await admin.execute("DELETE FROM auth.users WHERE id = $1", uid)
+                    await delete_identity_user(admin, uid)
                 await admin.execute("DELETE FROM meta.permission WHERE entity_key = $1", NOTE)
                 await admin.execute("DELETE FROM meta.field WHERE entity_key = $1", NOTE)
                 await admin.execute("DELETE FROM meta.entity WHERE key = $1", NOTE)

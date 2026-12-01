@@ -31,6 +31,7 @@ from erp_api.main import create_app
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
+from erp_core.testing import create_identity_user, delete_identity_user
 from fastapi import FastAPI
 from scratch import delete_gauge_rows, drop_gauge, ensure_gauge
 
@@ -59,10 +60,8 @@ async def _make_tenant(admin: asyncpg.Connection, tag: str) -> dict[str, Any]:
         ("visitor", "Visitor"),
     ):
         user_id = uuid.uuid4()
-        await admin.execute(
-            "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-            user_id,
-            f"g274-{tag}-{user_tag}-{user_id.hex}@test.example",
+        await create_identity_user(
+            admin, user_id, f"g274-{tag}-{user_tag}-{user_id.hex}@test.example"
         )
         await admin.execute(
             'INSERT INTO core."user" (id, active_tenant_id) VALUES ($1, $2)', user_id, tenant_id
@@ -125,7 +124,7 @@ async def gauge() -> AsyncIterator[dict[str, Any]]:
             await admin.execute("DELETE FROM core.role WHERE tenant_id = $1", tenant["tenant_id"])
             for key in ("admin", "low", "visitor"):
                 await admin.execute('DELETE FROM core."user" WHERE id = $1', tenant[key]["user_id"])
-                await admin.execute("DELETE FROM auth.users WHERE id = $1", tenant[key]["user_id"])
+                await delete_identity_user(admin, tenant[key]["user_id"])
             await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant["tenant_id"])
         finally:
             await drop_gauge(admin)

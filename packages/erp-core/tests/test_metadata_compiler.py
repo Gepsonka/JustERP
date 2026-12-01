@@ -34,6 +34,7 @@ from erp_core.metadata.compiler import (
     set_module_order,
     sql_column_map,
 )
+from erp_core.testing import create_identity_user, delete_identity_user
 
 # No module-level marker: unit tests below are DB-free, db tests mark themselves.
 
@@ -829,11 +830,7 @@ async def _make_member(admin: asyncpg.Connection, tag: str) -> tuple[UUID, UUID]
     tenant_id = uuid.uuid4()
     user_id = uuid.uuid4()
     role_id = uuid.uuid4()
-    await admin.execute(
-        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-        user_id,
-        f"meta9-{tag}-{user_id.hex}@test.example",
-    )
+    await create_identity_user(admin, user_id, f"meta9-{tag}-{user_id.hex}@test.example")
     await admin.execute(
         "INSERT INTO core.tenant (id, name, slug) VALUES ($1, $2, $3)",
         tenant_id,
@@ -904,7 +901,7 @@ async def meta_seed(admin: asyncpg.Connection) -> AsyncIterator[dict[str, Any]]:
             await admin.execute("DELETE FROM audit.change_log WHERE tenant_id = $1", tenant_id)
             await admin.execute('DELETE FROM core."user" WHERE id = $1', user_id)
             await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant_id)
-            await admin.execute("DELETE FROM auth.users WHERE id = $1", user_id)
+            await delete_identity_user(admin, user_id)
 
 
 @pytest.mark.db

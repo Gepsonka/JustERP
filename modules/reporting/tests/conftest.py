@@ -17,6 +17,8 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
+from erp_core.testing import delete_identity_user
+
 _API_TESTS = Path(__file__).resolve().parents[3] / "apps" / "api" / "tests"
 if str(_API_TESTS) not in sys.path:
     sys.path.insert(0, str(_API_TESTS))
@@ -73,7 +75,7 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
                     member["tenant_id"],
                 )
                 await admin.execute('DELETE FROM core."user" WHERE id = $1', member["user_id"])
-                await admin.execute("DELETE FROM auth.users WHERE id = $1", member["user_id"])
+                await delete_identity_user(admin, member["user_id"])
             for tenant in (tenant_a, tenant_b):
                 await admin.execute(
                     "DELETE FROM meta.tenant_module WHERE tenant_id = $1 AND module = 'reporting'",
@@ -95,7 +97,7 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
                     )
                 await admin.execute('DELETE FROM core."user" WHERE id = $1', tenant["user_id"])
                 await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant["tenant_id"])
-                await admin.execute("DELETE FROM auth.users WHERE id = $1", tenant["user_id"])
+                await delete_identity_user(admin, tenant["user_id"])
             await delete_widget_rows(admin, tenant_a["tenant_id"])
             await delete_widget_rows(admin, tenant_b["tenant_id"])
         finally:

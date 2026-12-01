@@ -26,20 +26,6 @@ import { WidgetGallery } from "./gallery.js";
 import { FormView } from "./views/FormView.js";
 import { ListView } from "./views/ListView.js";
 
-// Views subscribe to realtime hints; stub the channel surface so view tests
-// stay on the unit side (the hook itself is covered in engine/realtime.test).
-vi.mock("./app/supabaseClient.js", () => {
-  function stubChannel() {
-    const channel = {
-      on: () => channel,
-      subscribe: () => channel,
-      unsubscribe: () => undefined,
-    };
-    return channel;
-  }
-  return { getSupabase: () => ({ channel: () => stubChannel() }) };
-});
-
 const ENTITY = "test.Customer";
 
 function useBackend() {

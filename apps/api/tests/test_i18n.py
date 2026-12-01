@@ -22,6 +22,7 @@ import pytest_asyncio
 from erp_api.main import create_app
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
+from erp_core.testing import delete_identity_user
 from fastapi import FastAPI
 from scratch import delete_widget_rows, disable_modules, drop_widget, enable_modules, ensure_widget
 from test_customization import _make_member
@@ -80,7 +81,7 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
                     "DELETE FROM audit.change_log WHERE tenant_id = $1", tenant["tenant_id"]
                 )
             for tenant in (tenant_a, tenant_b):
-                await admin.execute("DELETE FROM auth.users WHERE id = $1", tenant["user_id"])
+                await delete_identity_user(admin, tenant["user_id"])
                 await disable_modules(admin, tenant["tenant_id"])
         finally:
             await drop_widget(admin)

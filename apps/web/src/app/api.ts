@@ -1,5 +1,5 @@
 import { createApiClient, useSessionStore, type ApiClient } from "@justerp/engine";
-import { getSupabase } from "./supabaseClient.js";
+import { getAuthClient } from "./authClient.js";
 
 let cached: ApiClient | null = null;
 let apiLanguage: string | null = null;
@@ -27,7 +27,7 @@ export function safeNextPath(raw: string | null): string | null {
  * Shared metadata/resource client. Uses a relative `/api` base URL so the
  * Vite dev proxy (and same-origin deployments) need no extra config; the
  * access token comes from the mirrored session store. A 401 signs the user
- * out of Supabase too, then returns to `/login`.
+ * out of the auth sidecar too, then returns to `/login`.
  */
 export function getApi(): ApiClient {
   if (cached !== null) return cached;
@@ -36,8 +36,9 @@ export function getApi(): ApiClient {
     getToken: () => useSessionStore.getState().accessToken,
     getLanguage: () => apiLanguage,
     onUnauthorized: () => {
-      void getSupabase()
-        .auth.signOut()
+      void getAuthClient()
+        .signOut()
+        .catch(() => undefined)
         .finally(() => {
           useSessionStore.getState().clearSession();
           if (window.location.pathname !== "/login") {

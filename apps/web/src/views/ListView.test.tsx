@@ -10,20 +10,6 @@ import { customerListView, customerMeta, customerRecords } from "../test/fixture
 import { renderWithProviders } from "../test/render.js";
 import { ListView } from "./ListView.js";
 
-// Views subscribe to realtime hints; stub the channel surface so view tests
-// stay on the unit side (the hook itself is covered in engine/realtime.test).
-vi.mock("../app/supabaseClient.js", () => {
-  function stubChannel() {
-    const channel = {
-      on: () => channel,
-      subscribe: () => channel,
-      unsubscribe: () => undefined,
-    };
-    return channel;
-  }
-  return { getSupabase: () => ({ channel: () => stubChannel() }) };
-});
-
 const ENTITY = "test.Customer";
 
 function useBackend(records = customerRecords) {

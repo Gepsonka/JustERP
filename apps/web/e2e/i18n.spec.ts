@@ -18,20 +18,7 @@ import {
   stubBrandingEmpty,
   stubTenantThemeDefault,
 } from "./fixtures.js";
-
-const SUPABASE_USER = {
-  id: "user-1",
-  email: "test@example.com",
-  aud: "authenticated",
-  created_at: new Date().toISOString(),
-};
-const SESSION = {
-  access_token: "e2e-token",
-  token_type: "bearer",
-  expires_in: 3600,
-  refresh_token: "e2e-refresh",
-  user: SUPABASE_USER,
-};
+import { stubAuth } from "./auth-stubs.js";
 
 function json(route: Route, status: number, body: unknown): Promise<void> {
   return route.fulfill({
@@ -48,8 +35,7 @@ interface LanguageBackend {
 
 /** Backend with a fixed resolved language for `/meta/languages`. */
 async function installBackend(page: Page, { language, themeMode = "light" }: LanguageBackend) {
-  await page.route("**/auth/v1/token**", async (route) => json(route, 200, SESSION));
-  await page.route("**/auth/v1/user**", async (route) => json(route, 200, { user: SUPABASE_USER }));
+  await stubAuth(page);
   await page.route("**/api/v1/me", async (route) =>
     json(route, 200, { user_id: "user-1", tenant_id: "tenant-1" }),
   );

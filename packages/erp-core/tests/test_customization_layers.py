@@ -46,6 +46,7 @@ from erp_core.metadata.customizations import (
     validate_customization_payload,
 )
 from erp_core.metadata.patches import PatchError, apply_entity_patch
+from erp_core.testing import create_identity_user, delete_identity_user
 
 # ---------------------------------------------------------------------------
 # Pure unit tests: kind registry.
@@ -476,11 +477,7 @@ async def _make_member(admin: asyncpg.Connection, tag: str) -> tuple[UUID, UUID]
     tenant_id = uuid.uuid4()
     user_id = uuid.uuid4()
     role_id = uuid.uuid4()
-    await admin.execute(
-        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-        user_id,
-        f"layers16-{tag}-{user_id.hex}@test.example",
-    )
+    await create_identity_user(admin, user_id, f"layers16-{tag}-{user_id.hex}@test.example")
     await admin.execute(
         "INSERT INTO core.tenant (id, name, slug) VALUES ($1, $2, $3)",
         tenant_id,
@@ -715,7 +712,7 @@ async def scratch_module(
         await admin.execute("DELETE FROM audit.change_log WHERE tenant_id = $1", tenant_id)
         await admin.execute('DELETE FROM core."user" WHERE id = $1', user_id)
         await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant_id)
-        await admin.execute("DELETE FROM auth.users WHERE id = $1", user_id)
+        await delete_identity_user(admin, user_id)
         compiler.invalidate_all_cached()
 
 

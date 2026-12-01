@@ -1,20 +1,7 @@
 import type { Page, Route } from "@playwright/test";
 import { expect, test } from "./hermetic.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
-
-const SUPABASE_USER = {
-  id: "user-1",
-  email: "test@example.com",
-  aud: "authenticated",
-  created_at: new Date().toISOString(),
-};
-const SESSION = {
-  access_token: "e2e-token",
-  token_type: "bearer",
-  expires_in: 3600,
-  refresh_token: "e2e-refresh",
-  user: SUPABASE_USER,
-};
+import { stubAuth } from "./auth-stubs.js";
 
 function json(route: Route, status: number, body: unknown): Promise<void> {
   return route.fulfill({
@@ -37,11 +24,7 @@ interface ThemeState {
  * primary color, so a reload visibly keeps the tenant theme.
  */
 async function installBackend(page: Page, state: ThemeState): Promise<void> {
-  await page.route("**/auth/v1/token**", async (route) => json(route, 200, SESSION));
-  await page.route("**/auth/v1/user**", async (route) => json(route, 200, { user: SUPABASE_USER }));
-  await page.route("**/auth/v1/logout**", async (route) =>
-    route.fulfill({ status: 204, body: "" }),
-  );
+  await stubAuth(page);
   // Tenant Admin: the theme editor route is admin-guarded.
   await page.route("**/api/v1/me", async (route) =>
     json(route, 200, { user_id: "user-1", tenant_id: "tenant-1", roles: ["Tenant Admin"] }),
@@ -175,7 +158,9 @@ test.describe("tenant theme editor", () => {
       })
       .toBe(1);
     expect(seenAuth.length).toBeGreaterThanOrEqual(1);
-    expect(new Set(seenAuth)).toEqual(new Set(["Bearer e2e-token"]));
+    // One access token from the (stubbed) auth sidecar, the same for every request.
+    expect(new Set(seenAuth).size).toBe(1);
+    expect(seenAuth[0]).toMatch(/^Bearer ey[\w-]+\.[\w-]+\.e2e$/);
     const src = await page
       .locator('section[aria-labelledby="theme-assets"] img')
       .getAttribute("src");

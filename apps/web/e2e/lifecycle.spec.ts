@@ -2,22 +2,9 @@ import AxeBuilder from "@axe-core/playwright";
 import type { Page, Route } from "@playwright/test";
 import { expect, test } from "./hermetic.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
+import { stubAuth } from "./auth-stubs.js";
 
 const ENTITY = "test.Order";
-const SUPABASE_USER = {
-  id: "user-1",
-  email: "test@example.com",
-  aud: "authenticated",
-  created_at: new Date().toISOString(),
-};
-const SESSION = {
-  access_token: "e2e-token",
-  token_type: "bearer",
-  expires_in: 3600,
-  refresh_token: "e2e-refresh",
-  user: SUPABASE_USER,
-};
-
 const META = {
   key: ENTITY,
   module: "test",
@@ -128,21 +115,7 @@ function json(route: Route, status: number, body: unknown): Promise<void> {
 
 /** Fully mocked backend: Supabase Auth + metadata + resource API. */
 async function installBackend(page: Page, state: FakeState): Promise<void> {
-  await page.route("**/auth/v1/token**", async (route) => {
-    const posted = route.request().postDataJSON() as { password?: string } | null;
-    if (posted?.password === "secret") {
-      return json(route, 200, SESSION);
-    }
-    return json(route, 400, {
-      error: "invalid_credentials",
-      msg: "Invalid login credentials",
-      message: "Invalid login credentials",
-    });
-  });
-  await page.route("**/auth/v1/user**", async (route) => json(route, 200, { user: SUPABASE_USER }));
-  await page.route("**/auth/v1/logout**", async (route) =>
-    route.fulfill({ status: 204, body: "" }),
-  );
+  await stubAuth(page, { password: "secret" });
 
   await page.route("**/api/v1/me", async (route) =>
     json(route, 200, { user_id: "user-1", tenant_id: "tenant-1" }),

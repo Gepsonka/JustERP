@@ -12,7 +12,7 @@ COPY apps/auth ./apps/auth
 RUN pnpm install --frozen-lockfile --prod --filter @justerp/auth
 WORKDIR /src/apps/auth
 USER node
-EXPOSE 7527
+EXPOSE 8001
 HEALTHCHECK --interval=10s --timeout=3s --retries=5 \
-  CMD node -e "fetch('http://127.0.0.1:7527/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+  CMD node -e "fetch('http://127.0.0.1:8001/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 CMD ["node", "--disable-warning=ExperimentalWarning", "src/main.ts"]

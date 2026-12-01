@@ -34,6 +34,7 @@ from erp_core.modules.migrations import (
     apply_module_migrations,
     verify_module_migrations,
 )
+from erp_core.testing import create_identity_user, delete_identity_user
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools" / "ci"))
@@ -217,11 +218,7 @@ async def _make_member(admin: asyncpg.Connection, tag: str) -> tuple[UUID, UUID]
     tenant_id = uuid.uuid4()
     user_id = uuid.uuid4()
     role_id = uuid.uuid4()
-    await admin.execute(
-        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-        user_id,
-        f"up42-{tag}-{user_id.hex}@test.example",
-    )
+    await create_identity_user(admin, user_id, f"up42-{tag}-{user_id.hex}@test.example")
     await admin.execute(
         "INSERT INTO core.tenant (id, name, slug) VALUES ($1, $2, $3)",
         tenant_id,
@@ -300,7 +297,7 @@ async def scratch_upgrade(
             await admin.execute("DELETE FROM core.role WHERE tenant_id = $1", tenant_id)
             await admin.execute('DELETE FROM core."user" WHERE id = $1', user_id)
             await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant_id)
-            await admin.execute("DELETE FROM auth.users WHERE id = $1", user_id)
+            await delete_identity_user(admin, user_id)
         await admin.execute("DELETE FROM meta.module_migrations WHERE module = $1", module)
         # Left behind, a row makes every later `erp tenant create` fail with "unknown module".
         await admin.execute("DELETE FROM meta.installed_module WHERE name = $1", module)

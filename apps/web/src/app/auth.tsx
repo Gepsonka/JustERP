@@ -1,12 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import type { JSX, ReactNode } from "react";
 import { Navigate, useLocation } from "react-router-dom";
-import type { Session as SupabaseSession } from "@supabase/supabase-js";
 import { useSessionStore, useI18n } from "@justerp/engine";
 import { clearLinkLabelCache } from "@justerp/ui";
 import { getApi } from "./api.js";
 import { applyFavicon, clearBrandBlobCache } from "../theme/branding.js";
-import { getSupabase } from "./supabaseClient.js";
+import { getAuthClient, tokenHasTenant, type AuthUser } from "./authClient.js";
 
 type AuthStatus = "loading" | "signed-in" | "signed-out";
 
@@ -19,86 +18,127 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-/** Mirror a Supabase session into the engine session store for API calls. */
-async function syncSession(session: SupabaseSession | null): Promise<void> {
-  if (session === null) {
+/** Refresh the access token this long before it expires. */
+const REFRESH_MARGIN_MS = 60_000;
+/** Never schedule refreshes closer together than this. */
+const MIN_REFRESH_DELAY_MS = 5_000;
+
+let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+
+function cancelRefresh(): void {
+  if (refreshTimer !== null) clearTimeout(refreshTimer);
+  refreshTimer = null;
+}
+
+function scheduleRefresh(expiresAt: number): void {
+  cancelRefresh();
+  const delay = Math.max(expiresAt - Date.now() - REFRESH_MARGIN_MS, MIN_REFRESH_DELAY_MS);
+  refreshTimer = setTimeout(() => {
+    void refreshAccessToken().catch(() => undefined);
+  }, delay);
+}
+
+/** Thrown when the account signs in but belongs to no tenant yet. */
+export class NoTenantError extends Error {
+  constructor() {
+    super("no tenant");
+    this.name = "NoTenantError";
+  }
+}
+
+/**
+ * Mirror the sidecar session into the engine session store for API calls:
+ * fetch an access token (JWT with the kernel claims), then `/me`. A user
+ * without any membership (a brand-new invitee) keeps the token with an
+ * empty tenant: enough for the invitation endpoints, never signed in to
+ * the shell.
+ */
+async function syncSession(user: AuthUser | null): Promise<void> {
+  if (user === null) {
+    cancelRefresh();
     useSessionStore.getState().clearSession();
     return;
   }
+  const { token, expiresAt } = await getAuthClient().accessToken();
   // Seed the access token first: the API client reads it from the store,
   // so `/me` below must see the token before the full session lands.
   // (Without this, every real sign-in 401s and bounces back to `/login`.)
   useSessionStore.getState().setSession({
-    tenantId: useSessionStore.getState().tenantId ?? "",
-    userId: session.user.id,
-    email: session.user.email ?? undefined,
-    accessToken: session.access_token,
+    tenantId: "",
+    userId: user.id,
+    email: user.email,
+    accessToken: token,
   });
+  scheduleRefresh(expiresAt);
+  if (!tokenHasTenant(token)) return;
   const me = await getApi().getMe();
   useSessionStore.getState().setSession({
     tenantId: me.tenant_id,
     userId: me.user_id,
-    email: session.user.email ?? undefined,
-    accessToken: session.access_token,
+    email: user.email,
+    accessToken: token,
     roles: Array.isArray(me.roles) ? me.roles : [],
     platformAdmin: me.platform_admin === true,
   });
+}
+
+/**
+ * Fetch a fresh access token for the current session and mirror it into
+ * the session store. Runs before the token expires, and after a tenant
+ * switch: `core.token_claims` re-reads the stored active tenant for every
+ * token (`ARCHITECTURE.md` §15.1), so the store lands on the new tenant
+ * without a full sign-in.
+ */
+export async function refreshAccessToken(): Promise<void> {
+  await syncSession(await getAuthClient().getUser());
+}
+
+/** After `POST /session/switch-tenant`: a token carrying the new tenant. */
+export async function refreshSessionAfterSwitch(): Promise<void> {
+  await refreshAccessToken();
 }
 
 export interface AuthProviderProps {
   children: ReactNode;
 }
 
-/** Loads the Supabase session once, then tracks auth changes. */
+/**
+ * Loads the sidecar session once, then follows the session store: signed
+ * in while it holds an access token for a tenant (so a token refresh after
+ * a tenant switch or an accepted invitation updates every consumer).
+ */
 export function AuthProvider({ children }: AuthProviderProps): JSX.Element {
-  const [status, setStatus] = useState<AuthStatus>("loading");
-  const [email, setEmail] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const accessToken = useSessionStore((state) => state.accessToken);
+  const tenantId = useSessionStore((state) => state.tenantId);
+  const email = useSessionStore((state) => state.email);
 
   useEffect(() => {
     let cancelled = false;
-    getSupabase()
-      .auth.getSession()
-      .then(({ data }) => syncSession(data.session))
-      .then(() => {
-        if (!cancelled) {
-          const stored = useSessionStore.getState();
-          setEmail(stored.email);
-          setStatus(stored.accessToken === null ? "signed-out" : "signed-in");
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setStatus("signed-out");
+    getAuthClient()
+      .getUser()
+      .then((user) => syncSession(user))
+      .catch(() => useSessionStore.getState().clearSession())
+      .finally(() => {
+        if (!cancelled) setLoaded(true);
       });
-    const { data: listener } = getSupabase().auth.onAuthStateChange((_event, session) => {
-      void syncSession(session)
-        .catch(() => undefined)
-        .then(() => {
-          if (!cancelled) {
-            const stored = useSessionStore.getState();
-            setEmail(stored.email);
-            setStatus(session === null ? "signed-out" : "signed-in");
-          }
-        });
-    });
     return () => {
       cancelled = true;
-      listener.subscription.unsubscribe();
     };
   }, []);
 
   const signIn = useCallback(async (mail: string, password: string): Promise<void> => {
-    const { data, error } = await getSupabase().auth.signInWithPassword({
-      email: mail,
-      password,
-    });
-    if (error !== null) throw new Error(error.message);
-    await syncSession(data.session);
-    setEmail(data.session?.user.email ?? null);
-    setStatus(data.session === null ? "signed-out" : "signed-in");
+    const user = await getAuthClient().signIn(mail, password);
+    await syncSession(user);
+    setLoaded(true);
+    if (!useSessionStore.getState().tenantId) throw new NoTenantError();
   }, []);
 
   const signOut = useCallback(async (): Promise<void> => {
-    await getSupabase().auth.signOut();
+    cancelRefresh();
+    await getAuthClient()
+      .signOut()
+      .catch(() => undefined);
     useSessionStore.getState().clearSession();
     // Session-scoped caches must not leak into the next sign-in: brand
     // blob URLs are revoked (the next tenant must not keep the previous
@@ -106,27 +146,18 @@ export function AuthProvider({ children }: AuthProviderProps): JSX.Element {
     clearLinkLabelCache();
     clearBrandBlobCache();
     applyFavicon(null);
-    setEmail(null);
-    setStatus("signed-out");
   }, []);
 
+  const status: AuthStatus = !loaded
+    ? "loading"
+    : accessToken !== null && tenantId !== null && tenantId !== ""
+      ? "signed-in"
+      : "signed-out";
   const value = useMemo<AuthContextValue>(
-    () => ({ status, email, signIn, signOut }),
+    () => ({ status, email: status === "signed-in" ? email : null, signIn, signOut }),
     [status, email, signIn, signOut],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
-}
-
-/**
- * Re-read the Supabase session (fresh JWT) after a tenant switch and mirror
- * it into the session store. The access-token hook writes the new
- * `tenant_id` claim when the session refreshes (`ARCHITECTURE.md` §15.1),
- * so the store lands on the new tenant without a full sign-in.
- */
-export async function refreshSessionAfterSwitch(): Promise<void> {
-  const { data, error } = await getSupabase().auth.refreshSession();
-  if (error !== null) throw new Error(error.message);
-  await syncSession(data.session);
 }
 
 /** Auth state for the shell and login page. Must be used under AuthProvider. */

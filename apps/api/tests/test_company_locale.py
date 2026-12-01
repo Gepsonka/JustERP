@@ -14,6 +14,7 @@ import pytest_asyncio
 from erp_api.main import create_app
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
+from erp_core.testing import delete_identity_user
 from fastapi import FastAPI
 from test_customization import _make_member
 
@@ -60,7 +61,7 @@ async def tenants() -> AsyncIterator[dict[str, Any]]:
                 )
                 await admin.execute('DELETE FROM core."user" WHERE id = $1', member["user_id"])
                 await admin.execute("DELETE FROM core.tenant WHERE id = $1", member["tenant_id"])
-                await admin.execute("DELETE FROM auth.users WHERE id = $1", member["user_id"])
+                await delete_identity_user(admin, member["user_id"])
         finally:
             await admin.close()
 

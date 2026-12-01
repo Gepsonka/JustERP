@@ -8,22 +8,9 @@ import {
   stubStringsEmpty,
   stubTenantThemeDefault,
 } from "./fixtures.js";
+import { stubAuth } from "./auth-stubs.js";
 
 /** Hermetic user-management flows (issue 215): admin directory, invite, profile, accept. */
-
-const SUPABASE_USER = {
-  id: "user-1",
-  email: "admin@test.example",
-  aud: "authenticated",
-  created_at: new Date().toISOString(),
-};
-const SESSION = {
-  access_token: "e2e-token",
-  token_type: "bearer",
-  expires_in: 3600,
-  refresh_token: "e2e-refresh",
-  user: SUPABASE_USER,
-};
 
 function json(
   route: Route,
@@ -76,11 +63,7 @@ async function installBackend(
   page: Page,
   seen?: { patchBodies: unknown[]; deactivated?: boolean },
 ): Promise<void> {
-  await page.route("**/auth/v1/token**", async (route) => json(route, 200, SESSION));
-  await page.route("**/auth/v1/user**", async (route) => json(route, 200, { user: SUPABASE_USER }));
-  await page.route("**/auth/v1/logout**", async (route) =>
-    route.fulfill({ status: 204, body: "" }),
-  );
+  await stubAuth(page);
   await page.route("**/api/v1/me", async (route) =>
     json(route, 200, {
       user_id: "user-1",

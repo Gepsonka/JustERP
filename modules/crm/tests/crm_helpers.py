@@ -16,6 +16,7 @@ import asyncpg
 import httpx
 from erp_api.main import create_app
 from erp_core.deps import RequestContext, get_request_context
+from erp_core.testing import create_identity_user
 from fastapi import FastAPI
 
 ADMIN_DSN = os.environ.get(
@@ -29,11 +30,7 @@ async def make_member(admin: asyncpg.Connection, tag: str, roles: list[str]) -> 
     """Seed one tenant with one member user holding ``roles``."""
     tenant_id = uuid.uuid4()
     user_id = uuid.uuid4()
-    await admin.execute(
-        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-        user_id,
-        f"crm47-{tag}-{user_id.hex}@test.example",
-    )
+    await create_identity_user(admin, user_id, f"crm47-{tag}-{user_id.hex}@test.example")
     await admin.execute(
         "INSERT INTO core.tenant (id, name, slug) VALUES ($1, $2, $3)",
         tenant_id,
@@ -67,11 +64,7 @@ async def add_user(
 ) -> dict[str, UUID]:
     """Add one more user with one role to an existing tenant."""
     user_id = uuid.uuid4()
-    await admin.execute(
-        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-        user_id,
-        f"crm47-{tag}-{user_id.hex}@test.example",
-    )
+    await create_identity_user(admin, user_id, f"crm47-{tag}-{user_id.hex}@test.example")
     await admin.execute(
         'INSERT INTO core."user" (id, active_tenant_id) VALUES ($1, $2)', user_id, tenant_id
     )

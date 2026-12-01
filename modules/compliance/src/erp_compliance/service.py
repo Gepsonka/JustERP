@@ -79,7 +79,7 @@ EXTRA_TABLES: tuple[tuple[str, str], ...] = (
 #: or transient platform state). Pinned in the manifest, the README, the
 #: operator docs and a test.
 EXCLUDED_TABLES: tuple[tuple[str, str, str], ...] = (
-    ("auth", "users", "credential store: Supabase Auth owns identities and secrets"),
+    ("identity", "user", "credential store: the auth sidecar owns identities and secrets"),
     (
         "webhooks",
         "webhook_subscription",

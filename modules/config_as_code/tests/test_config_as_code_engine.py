@@ -41,6 +41,7 @@ from erp_config_as_code.engine import (
 from erp_config_as_code.files import export_to_dir, load_from_dir
 from erp_core import errors
 from erp_core.metadata.compiler import invalidate_all_cached
+from erp_core.testing import create_identity_user, delete_identity_user
 
 ADMIN_DSN = os.environ.get(
     "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
@@ -219,7 +220,7 @@ async def _delete_tenant(owner: asyncpg.Connection, tenant_id: UUID) -> None:
     await owner.execute('DELETE FROM core."user" WHERE active_tenant_id = $1', tenant_id)
     await owner.execute("DELETE FROM core.tenant WHERE id = $1", tenant_id)
     for row in user_ids:
-        await owner.execute("DELETE FROM auth.users WHERE id = $1", row["id"])
+        await delete_identity_user(owner, row["id"])
 
 
 @pytest_asyncio.fixture
@@ -538,11 +539,7 @@ async def test_user_assignments_stay_out_of_the_export(env: SimpleNamespace) -> 
     await _configure_source(env, source_id)
 
     user_id = uuid.uuid4()
-    await env.owner.execute(
-        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-        user_id,
-        f"cfg106-{user_id.hex}@test.example",
-    )
+    await create_identity_user(env.owner, user_id, f"cfg106-{user_id.hex}@test.example")
     await env.owner.execute(
         'INSERT INTO core."user" (id, active_tenant_id) VALUES ($1, $2)', user_id, source_id
     )

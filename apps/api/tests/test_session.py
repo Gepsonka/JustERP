@@ -25,6 +25,7 @@ from erp_core.deps import (
     TransactionContext,
     get_request_context,
 )
+from erp_core.testing import create_identity_user, delete_identity_user
 from fastapi import FastAPI
 
 ADMIN_DSN = os.environ.get(
@@ -87,11 +88,7 @@ async def session_seed() -> AsyncIterator[dict[str, UUID]]:
     """One user, member of tenants A and B, active in A."""
     admin = await asyncpg.connect(ADMIN_DSN)
     user_id = uuid.uuid4()
-    await admin.execute(
-        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-        user_id,
-        f"sess5-{user_id.hex}@test.example",
-    )
+    await create_identity_user(admin, user_id, f"sess5-{user_id.hex}@test.example")
     tenant_a = await _seed_tenant(admin, user_id, active=True)
     tenant_b = await _seed_tenant(admin, user_id, active=False)
     ids = {"user_id": user_id, "tenant_a": tenant_a, "tenant_b": tenant_b}
@@ -112,7 +109,7 @@ async def session_seed() -> AsyncIterator[dict[str, UUID]]:
                 # Last: audit triggers on company/role/user_role fire during
                 # teardown, so their rows are cleaned up here too.
                 await admin.execute("DELETE FROM audit.change_log WHERE tenant_id = $1", tenant_id)
-            await admin.execute("DELETE FROM auth.users WHERE id = $1", user_id)
+            await delete_identity_user(admin, user_id)
         finally:
             await admin.close()
 

@@ -1,10 +1,10 @@
 """Seed a pilot tenant on a live stack (issue #58).
 
 Pytest covers the same steps hermetically through
-:mod:`pilot_fixture` (fake JWTs, ``auth.users`` rows with a dummy
-hash); this script is the live-stack twin for the Playwright
-``e2e-live`` project: it creates real Supabase Auth users through the
-Auth Admin API, the same ``core`` rows, the same module enablement
+:mod:`pilot_fixture` (fake JWTs, ``identity.user`` rows without a
+password); this script is the live-stack twin for the Playwright
+``e2e-live`` project: it creates real identity users through the auth
+sidecar's internal API, the same ``core`` rows, the same module enablement
 through the activation service, and the same master data through the
 real HTTP API surface (in-process app with the request identity
 overridden, like the pytest suite).
@@ -89,11 +89,10 @@ def _auth_request(
 ) -> dict[str, object]:
     data = json.dumps(payload or {}).encode() if payload is not None else None
     request = urllib.request.Request(
-        f"{base_url}/auth/v1/admin{path}",
+        f"{base_url}/internal/v1{path}",
         data=data,
         method=method,
         headers={
-            "apikey": key,
             "Authorization": f"Bearer {key}",
             "Content-Type": "application/json",
         },
@@ -118,7 +117,7 @@ def _create_auth_user(base_url: str, key: str, email: str, password: str) -> str
         key,
         "POST",
         "/users",
-        {"email": email, "password": password, "email_confirm": True},
+        {"email": email, "password": password, "email_verified": True},
     )
     user_id = response.get("id")
     if not isinstance(user_id, str) or not user_id:
@@ -136,11 +135,11 @@ def _delete_auth_user(base_url: str, key: str, user_id: str) -> None:
 async def _seed(slug: str, password: str, out: Path | None) -> PilotSummary:
     database_url = _env("DATABASE_URL")
     _check_database_url(database_url)
-    supabase_url = _env("SUPABASE_URL").rstrip("/")
-    service_key = _env("SUPABASE_SERVICE_ROLE_KEY")
-    host = (urllib.parse.urlparse(supabase_url).hostname or "").lower()
+    auth_url = _env("AUTH_URL").rstrip("/")
+    internal_secret = _env("AUTH_INTERNAL_SECRET")
+    host = (urllib.parse.urlparse(auth_url).hostname or "").lower()
     if host not in ("localhost", "127.0.0.1", "::1"):
-        raise SystemExit(f"refusing non-local Supabase URL {supabase_url!r}")
+        raise SystemExit(f"refusing non-local auth sidecar URL {auth_url!r}")
 
     conn = await asyncpg.connect(database_url)
     created_auth_ids: list[str] = []
@@ -176,7 +175,7 @@ async def _seed(slug: str, password: str, out: Path | None) -> PilotSummary:
         for role in PILOT_ROLES:
             role_slug = role.replace(" ", "-").lower()
             email = f"{slug}-{role_slug}@pilot-e2e.example"
-            auth_id = _create_auth_user(supabase_url, service_key, email, password)
+            auth_id = _create_auth_user(auth_url, internal_secret, email, password)
             created_auth_ids.append(auth_id)
             user_id = UUID(auth_id)
             if role == "Tenant Admin":
@@ -221,11 +220,9 @@ async def _seed(slug: str, password: str, out: Path | None) -> PilotSummary:
         tenant_id = None
         return summary
     except BaseException:
-        # core.user rows first: the Auth Admin-API delete returns 500
-        # while core.user still references auth.users (about seven
-        # warnings on a failed seed). With the references gone the
-        # Admin-API deletes succeed, and the SQL cleanup below re-deletes
-        # the same rows as a no-op.
+        # core.user rows first, then the identity users through the
+        # sidecar; the SQL cleanup below re-deletes the same rows as a
+        # no-op.
         user_ids: list[UUID] = []
         if tenant_id is not None:
             try:
@@ -238,7 +235,7 @@ async def _seed(slug: str, password: str, out: Path | None) -> PilotSummary:
             except Exception as exc:
                 print(f"warning: rollback failed for {slug!r}: {exc}", file=sys.stderr)
         for auth_id in created_auth_ids:
-            _delete_auth_user(supabase_url, service_key, auth_id)
+            _delete_auth_user(auth_url, internal_secret, auth_id)
         if tenant_id is not None:
             try:
                 await cleanup_pilot_tenant(conn, tenant_id, user_ids)
@@ -263,8 +260,8 @@ async def _cleanup(slug: str) -> None:
         user_rows = await conn.fetch(
             'SELECT id FROM core."user" WHERE active_tenant_id = $1', tenant_id
         )
-        # cleanup_pilot_tenant already deletes the auth.users rows in
-        # SQL, so no Admin-API deletes are needed here.
+        # cleanup_pilot_tenant already deletes the identity users in
+        # SQL, so no sidecar deletes are needed here.
         await cleanup_pilot_tenant(conn, UUID(str(tenant_id)), [r["id"] for r in user_rows])
         print(f"pilot tenant {slug!r} cleaned")
     finally:

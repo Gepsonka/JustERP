@@ -25,6 +25,7 @@ from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.modules.features import invalidate_feature_cache
+from erp_core.testing import create_identity_user, delete_identity_user
 from fastapi import FastAPI
 
 ADMIN_DSN = os.environ.get(
@@ -40,11 +41,7 @@ async def _add_user(
     admin: asyncpg.Connection, tenant_id: Any, tag: str, role: str
 ) -> dict[str, Any]:
     user_id = uuid.uuid4()
-    await admin.execute(
-        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-        user_id,
-        f"prtvis-{tag}-{user_id.hex}@test.example",
-    )
+    await create_identity_user(admin, user_id, f"prtvis-{tag}-{user_id.hex}@test.example")
     await admin.execute(
         'INSERT INTO core."user" (id, active_tenant_id) VALUES ($1, $2)', user_id, tenant_id
     )
@@ -128,7 +125,7 @@ async def shop() -> AsyncIterator[dict[str, Any]]:
             await admin.execute("DELETE FROM audit.change_log WHERE tenant_id = $1", tenant_id)
             for key in ("admin", "requester", "other"):
                 await admin.execute('DELETE FROM core."user" WHERE id = $1', users[key]["user_id"])
-                await admin.execute("DELETE FROM auth.users WHERE id = $1", users[key]["user_id"])
+                await delete_identity_user(admin, users[key]["user_id"])
             await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant_id)
         finally:
             clear_module_enabled_cache()

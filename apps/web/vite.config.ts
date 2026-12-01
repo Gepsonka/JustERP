@@ -17,6 +17,10 @@ export default defineConfig(({ mode }) => {
   // Read the repo-root `.env` so local dev shares one set of URLs/keys.
   const env = loadEnv(mode, "../..", "VITE_");
   const apiTarget = env["VITE_API_URL"] ?? "http://127.0.0.1:8000";
+  // The auth sidecar (BetterAuth) answers under /auth on the web origin,
+  // so its session cookie stays first-party; only the public prefix is
+  // forwarded (never the sidecar's /internal admin API).
+  const authTarget = env["VITE_AUTH_URL"] ?? "http://127.0.0.1:8001";
   return {
     plugins: [react()],
     envDir: "../..",
@@ -24,6 +28,7 @@ export default defineConfig(({ mode }) => {
       port: 5173,
       proxy: {
         "/api": { target: apiTarget, changeOrigin: true },
+        "/auth/": { target: authTarget, changeOrigin: true },
       },
     },
     build: {
