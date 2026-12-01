@@ -126,7 +126,7 @@ create policy tenant_isolation on inventory.stock_entry
 **RLS rules:**
 
 - **Wrap auth calls in a subselect** `(select auth.jwt())`, `(select auth.uid())` so they are evaluated once per statement, not per row.
-- **Never trust `user_metadata`** (users can edit it). Tenant and role claims come from the Custom Access Token Hook, sourced from server-controlled tables (`core.user_tenant`, `core.user_role`).
+- **Never trust client-editable profile fields** (users can edit them). Tenant and role claims come from `core.token_claims`, which the auth sidecar calls for every token, sourced from server-controlled tables (`core.user`, `core.user_role`).
 - **Keep policies simple and indexable.** Role permissions and record rules are enforced by the engine, not RLS. RLS guarantees tenant isolation only.
 - **Specify roles** (`to erp_engine, authenticated`). Never write policies for `anon` on business tables.
 - **The engine role (`erp_engine`) has no `bypassrls`.** Only migration/admin roles may bypass RLS.
