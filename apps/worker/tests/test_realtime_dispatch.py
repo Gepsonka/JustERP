@@ -71,7 +71,7 @@ async def listener(
         await listen_conn.close()
 
 
-async def _emit(
+async def _emit(  # noqa: PLR0917 test helper; every argument is a distinct required fixture value
     admin: asyncpg.Connection,
     tenant_id: UUID,
     event_type: str,
@@ -102,9 +102,9 @@ async def _cleanup(admin: asyncpg.Connection, tenant_id: UUID) -> None:
     await admin.execute("DELETE FROM events.outbox WHERE tenant_id = $1", tenant_id)
 
 
-async def _wait_for(received: list[dict[str, object]], count: int, timeout: float = 10.0) -> None:
+async def _wait_for(received: list[dict[str, object]], count: int, timeout: float = 10.0) -> None:  # noqa: ASYNC109 test deadline for the polling loop
     async def _wait() -> None:
-        while len(received) < count:
+        while len(received) < count:  # noqa: ASYNC110 polls a plain list that the listener callback appends to
             await asyncio.sleep(0.02)
 
     await asyncio.wait_for(_wait(), timeout=timeout)
