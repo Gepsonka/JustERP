@@ -300,11 +300,11 @@ async def members() -> AsyncIterator[dict[str, Any]]:
             await admin.execute("SET session_replication_role = 'replica'")
             try:
                 for target in ("t99.widget", "core.naming_counter", "events.outbox"):
-                    await admin.execute(f"DELETE FROM {target} WHERE tenant_id = $1", tenant_id)
+                    await admin.execute(f"DELETE FROM {target} WHERE tenant_id = $1", tenant_id)  # noqa: S608 fixed table names from a literal tuple
             finally:
                 await admin.execute("RESET session_replication_role")
             for table in ("core.user_role", "core.role", "audit.change_log"):
-                await admin.execute(f"DELETE FROM {table} WHERE tenant_id = $1", tenant_id)
+                await admin.execute(f"DELETE FROM {table} WHERE tenant_id = $1", tenant_id)  # noqa: S608 fixed table names from a literal tuple
             for uid in (tenant["user_id"], visitor["user_id"], second["user_id"]):
                 await admin.execute('DELETE FROM core."user" WHERE id = $1', uid)
             await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant_id)

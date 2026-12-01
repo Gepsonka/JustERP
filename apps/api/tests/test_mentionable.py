@@ -270,7 +270,7 @@ async def test_mentionable_lists_readers(mention_seed: dict[str, Any]) -> None:
 
 
 async def test_mentionable_query_filters(mention_seed: dict[str, Any]) -> None:
-    """q matches display names case-insensitively; misses return []."""
+    """Q matches display names case-insensitively; misses return []."""
     app = _member_app(mention_seed)
     doc = await _make_doc(app, "Query doc")
 
@@ -294,7 +294,7 @@ async def test_mentionable_query_filters(mention_seed: dict[str, Any]) -> None:
 
 
 async def test_mentionable_limit_validation(mention_seed: dict[str, Any]) -> None:
-    """limit outside 1..20 is a 400 naming the field; limit caps rows."""
+    """Limit outside 1..20 is a 400 naming the field; limit caps rows."""
     app = _member_app(mention_seed)
     doc = await _make_doc(app, "Limit doc")
 

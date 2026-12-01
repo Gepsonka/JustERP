@@ -13,3 +13,17 @@ pnpm-lock.yaml
 # Generated canonical OpenAPI snapshots (dump_openapi.py owns their formatting).
 apps/api/openapi/*.json
 apps/api/openapi/modules/*.json
+
+# Managed outside this repository's formatting (orchestrator skills, scratch notes).
+.claude/
+.tmp/
+# Go templates, not YAML (`helm lint` checks them).
+deploy/helm/**/templates/
+# Generated benchmark output (tools/bench writes it).
+tools/bench/results/
+# Vendored ReDoc bundle served by the API docs page.
+apps/api/src/erp_api/static/redoc.standalone.js
+# Tool caches.
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/

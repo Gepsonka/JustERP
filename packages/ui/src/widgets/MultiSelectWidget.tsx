@@ -1,8 +1,7 @@
+import { type WidgetProps, fieldLabel } from "@justerp/engine";
 import type { JSX } from "react";
-import type { WidgetProps } from "@justerp/engine";
-import { fieldLabel } from "@justerp/engine";
-import { FieldShell, isLocked } from "./field.js";
 import { Checkbox } from "../components/ui/checkbox.js";
+import { FieldShell, isLocked } from "./field.js";
 import { choiceList } from "./SelectWidget.js";
 
 function asStringList(value: unknown): string[] {
@@ -26,6 +25,7 @@ export function MultiSelectWidget(props: WidgetProps): JSX.Element {
   return (
     <FieldShell def={def} error={error}>
       {(controlId, describedBy) => (
+        // eslint-disable-next-line jsx-a11y/role-supports-aria-props -- the checkbox group is the field control and announces its error state
         <div
           role="group"
           aria-labelledby={controlId}

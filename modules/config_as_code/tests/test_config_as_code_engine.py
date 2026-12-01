@@ -454,7 +454,8 @@ async def test_secrets_never_exported_and_resolved_from_target(
             env.engine, tenant_id=target_id, plan=plan, secrets={SECRET_VAR: TGT_SECRET}
         )
     )
-    assert SRC_SECRET not in report_text and TGT_SECRET not in report_text
+    assert SRC_SECRET not in report_text
+    assert TGT_SECRET not in report_text
 
     # Each tenant holds its own secret; the target's decrypts to its value
     # (raw Fernet with the engine-held key read straight from the
@@ -612,7 +613,8 @@ async def test_apply_is_audited(env: SimpleNamespace) -> None:
     count = await env.owner.fetchval(
         "SELECT count(*) FROM audit.change_log WHERE tenant_id = $1", tenant_id
     )
-    assert count and count > 0
+    assert count
+    assert count > 0
 
 
 def test_parse_rejects_unknown_kind_and_version() -> None:

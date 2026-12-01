@@ -44,7 +44,7 @@ describe("statement request parameters", () => {
   });
 
   it("builds trial balance, P&L and balance sheet URLs with the bearer token", async () => {
-    const calls: Array<{ url: string; authorization: string | null }> = [];
+    const calls: { url: string; authorization: string | null }[] = [];
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string, init?: RequestInit) => {

@@ -100,6 +100,6 @@ async def test_concurrent_issues_on_one_bin(inventory_tenants: dict[str, Any]) -
             UUID(warehouse["id"]),
             UUID(item["id"]),
         )
-        assert Decimal(str(total)) == Decimal("3")
+        assert Decimal(str(total)) == Decimal(3)
     finally:
         await admin.close()

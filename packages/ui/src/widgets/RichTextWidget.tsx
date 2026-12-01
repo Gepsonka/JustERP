@@ -1,7 +1,7 @@
-import type { JSX, ReactNode } from "react";
 import type { WidgetProps } from "@justerp/engine";
-import { FieldShell, errorClass, isLocked } from "./field.js";
+import type { JSX, ReactNode } from "react";
 import { Textarea } from "../components/ui/textarea.js";
+import { FieldShell, errorClass, isLocked } from "./field.js";
 
 const ALLOWED_TAGS = new Set(["p", "br", "b", "i", "u", "strong", "em", "ul", "ol", "li"]);
 
@@ -69,7 +69,7 @@ export function renderRichText(html: string): ReactNode[] {
       else stack.push({ name: token.name, children: [] });
     } else {
       const open = stack.pop();
-      if (open === undefined || open.name !== token.name) continue;
+      if (open?.name !== token.name) continue;
       const key = `${open.name}-${root.length}-${stack.length}`;
       const kids = open.children;
       if (open.name === "p") push(<p key={key}>{kids}</p>);

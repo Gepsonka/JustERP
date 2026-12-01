@@ -304,7 +304,7 @@ describe("loadRuntimeModules", () => {
   });
 
   it("refuses a tampered bundle and keeps the shell working", async () => {
-    const { bytes, integrity } = await sourceFor("original");
+    const { integrity } = await sourceFor("original");
     const registry = new FrontendRegistry();
     let imported = false;
     const { loaded, failures } = await loadRuntimeModules(
@@ -321,7 +321,6 @@ describe("loadRuntimeModules", () => {
         registry,
       },
     );
-    void bytes;
     expect(loaded).toEqual([]);
     expect(imported).toBe(false);
     expect(failures).toHaveLength(1);
@@ -370,10 +369,7 @@ describe("loadRuntimeModules", () => {
       { required: false, key_id: null, public_key: null },
       {
         fetchBundleSource: async (item) => encoder.encode(item.module),
-        importBundle: async (item, source) => {
-          const text = new TextDecoder().decode(source);
-          const { integrity } = info({ module: text });
-          void integrity;
+        importBundle: async (item) => {
           order.push(item.module);
           return defineFrontendModule({ name: item.module });
         },

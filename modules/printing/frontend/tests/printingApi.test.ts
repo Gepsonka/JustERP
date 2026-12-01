@@ -46,7 +46,7 @@ describe("printingApi", () => {
     expect(rows).toEqual([FORMAT]);
     const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toContain("/api/v1/m/printing/formats?entity=crm.Customer");
-    expect((init.headers as Record<string, string>)["authorization"]).toBe("Bearer token-1");
+    expect((init.headers as Record<string, string>).authorization).toBe("Bearer token-1");
   });
 
   it("lists all formats without an entity filter", async () => {
@@ -66,6 +66,7 @@ describe("printingApi", () => {
     const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe("/api/v1/m/printing/formats/fmt-1");
     expect(init.method).toBe("PATCH");
+    // eslint-disable-next-line @typescript-eslint/no-base-to-string -- the value is a JSON scalar at runtime; String() is the intended conversion
     expect(JSON.parse(String(init.body))).toEqual({ title: "New", disabled: true });
   });
 
@@ -120,7 +121,8 @@ describe("printingApi", () => {
     });
     expect(batched.batch_id).toBe("batch-2");
     const [_, init] = batchFetch.mock.calls[0] as unknown as [string, RequestInit];
-    expect(JSON.parse(String(init.body)).mode).toBe("zip");
+    // eslint-disable-next-line @typescript-eslint/no-base-to-string -- the value is a JSON scalar at runtime; String() is the intended conversion
+    expect((JSON.parse(String(init.body)) as { mode: string }).mode).toBe("zip");
   });
 
   it("maps HTTP errors to PrintingApiError with the status", async () => {

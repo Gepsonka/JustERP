@@ -265,14 +265,14 @@ async def test_stock_service_reads_bins(inventory_tenants: dict[str, Any]) -> No
 
     admin = await asyncpg.connect(ADMIN_DSN)
     try:
-        assert await service.get_balance(admin, tenant_id, UUID(ids["item"])) == Decimal("14")
+        assert await service.get_balance(admin, tenant_id, UUID(ids["item"])) == Decimal(14)
         assert await service.get_balance(
             admin, tenant_id, UUID(ids["item"]), UUID(ids["first"])
-        ) == Decimal("10")
+        ) == Decimal(10)
         assert await service.available(
             admin, tenant_id, UUID(ids["item"]), UUID(ids["second"])
-        ) == Decimal("4")
-        assert await service.get_balance(admin, tenant_id, UUID(int=1)) == Decimal("0")
+        ) == Decimal(4)
+        assert await service.get_balance(admin, tenant_id, UUID(int=1)) == Decimal(0)
     finally:
         await admin.close()
 

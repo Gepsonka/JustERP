@@ -4,9 +4,9 @@
  * catalogs load only with the module; kernel strings stay untouched.
  */
 import { defineFrontendModule, registerModuleCatalogs, type CatalogLoader } from "@justerp/engine";
-import { ReportingHomeWidget } from "./ReportingHomeWidget.js";
 import { DashboardsPage, DashboardPage } from "./DashboardsPage.js";
 import { ReportBuilderPage } from "./ReportBuilderPage.js";
+import { ReportingHomeWidget } from "./ReportingHomeWidget.js";
 import { ReportsPage } from "./ReportsPage.js";
 import { ReportViewerPage } from "./ReportViewerPage.js";
 
@@ -54,40 +54,32 @@ export default defineFrontendModule({
   routes: [
     {
       path: "/reporting",
-      component: ReportsPage as unknown as import("react").ComponentType<Record<string, unknown>>,
+      component: ReportsPage,
       permission: "reporting.Report:read",
     },
     {
       path: "/reporting/builder",
-      component: ReportBuilderPage as unknown as import("react").ComponentType<
-        Record<string, unknown>
-      >,
+      component: ReportBuilderPage,
       permission: "reporting.Report:read",
     },
     {
       path: "/reporting/view/:id",
-      component: ReportViewerPage as unknown as import("react").ComponentType<
-        Record<string, unknown>
-      >,
+      component: ReportViewerPage,
       permission: "reporting.Report:read",
     },
     {
       path: "/reporting/query/:key",
-      component: ReportViewerPage as unknown as import("react").ComponentType<
-        Record<string, unknown>
-      >,
+      component: ReportViewerPage,
       permission: "reporting.Report:read",
     },
     {
       path: "/reporting/dashboards",
-      component: DashboardsPage as unknown as import("react").ComponentType<
-        Record<string, unknown>
-      >,
+      component: DashboardsPage,
       permission: "reporting.Dashboard:read",
     },
     {
       path: "/reporting/dashboards/:id",
-      component: DashboardPage as unknown as import("react").ComponentType<Record<string, unknown>>,
+      component: DashboardPage,
       permission: "reporting.Dashboard:read",
     },
   ],

@@ -9,8 +9,7 @@
  * formatting. The browser locale is hu-HU, so the request carries
  * `Accept-Language: hu-HU`.
  */
-import { type Page, type Route } from "@playwright/test";
-import { expect, test } from "./hermetic.js";
+import type { Page, Route } from "@playwright/test";
 import { stubEmptyActivity } from "./activity-stubs.js";
 import {
   KERNEL_FEATURES_ON,
@@ -20,6 +19,7 @@ import {
   stubSharesGranted,
   stubTenantThemeDefault,
 } from "./fixtures.js";
+import { expect, test } from "./hermetic.js";
 
 const USER = {
   id: "user-1",
@@ -435,7 +435,7 @@ async function installBackend(page: Page, seen: Seen): Promise<void> {
       const body = route.request().postDataJSON() as Record<string, unknown>;
       seen.createdBody = body;
       const header = (await route.request().allHeaders())["accept-language"] ?? "";
-      if (body["customer"] === "VALIDATION") {
+      if (body.customer === "VALIDATION") {
         return json(route, 400, {
           type: "validation_error",
           title: header.includes("hu") ? "Érvénytelen kérés" : "Invalid request",
@@ -455,8 +455,8 @@ async function installBackend(page: Page, seen: Seen): Promise<void> {
         docstatus: 0,
         status: "Draft",
         version: 1,
-        customer: body["customer"],
-        posting_date: body["posting_date"] ?? "2026-06-01",
+        customer: body.customer,
+        posting_date: body.posting_date ?? "2026-06-01",
         currency_code: header.includes("hu") ? "HUF" : "USD",
         tax_country: header.includes("hu") ? "HU" : null,
         subtotal: "0.00",
@@ -583,7 +583,7 @@ test.describe("Hungarian finance application", () => {
     await page.getByRole("button", { name: "Save" }).click();
     await expect.poll(() => seen.createdBody).not.toBeNull();
     expect(seen.createdBody).not.toHaveProperty("currency_code");
-    expect(seen.createdBody?.["lines"]).toEqual([
+    expect(seen.createdBody?.lines).toEqual([
       expect.objectContaining({ qty: "1", rate: "1234.56" }),
     ]);
     await expect(page.getByLabel("Pénznem")).toHaveValue("HUF");
@@ -683,7 +683,7 @@ test.describe("Hungarian finance application", () => {
     await expect(page.getByRole("heading", { name: "Fizetési bejegyzés" })).toBeVisible();
     await page.getByRole("button", { name: "Save" }).click();
     await expect.poll(() => seen.createdBody).not.toBeNull();
-    expect(seen.createdBody?.["payment_type"]).toBe("Receive");
+    expect(seen.createdBody?.payment_type).toBe("Receive");
   });
 
   test("a live language switch refetches metadata and navigation without reload", async ({

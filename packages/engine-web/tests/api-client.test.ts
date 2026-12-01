@@ -24,7 +24,7 @@ describe("createApiClient", () => {
 
     expect(doc).toEqual({ id: "1", customer_name: "Acme" });
     const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
-    expect((init.headers as Record<string, string>)["authorization"]).toBe("Bearer token-123");
+    expect((init.headers as Record<string, string>).authorization).toBe("Bearer token-123");
   });
 
   it("sends the shell language as Accept-Language (issue #64)", async () => {
@@ -95,7 +95,7 @@ describe("createApiClient", () => {
     expect(error).toBeInstanceOf(ApiError);
     expect((error as ApiError).status).toBe(409);
     expect((error as ApiError).fieldErrors).toEqual([]);
-    expect((error as ApiError).details?.["current_version"]).toBe(4);
+    expect((error as ApiError).details?.current_version).toBe(4);
   });
 
   it("throws a 409 ApiError with field errors for a duplicate", async () => {
@@ -123,7 +123,7 @@ describe("createApiClient", () => {
     expect((error as ApiError).fieldErrors).toEqual([
       { field: "email", message: "already exists" },
     ]);
-    expect((error as ApiError).details?.["field"]).toBe("email");
+    expect((error as ApiError).details?.field).toBe("email");
     expect((error as ApiError).message).toBe("email: already exists");
   });
 
@@ -396,7 +396,7 @@ describe("createApiClient", () => {
     expect(result.items).toEqual([{ id: "c1", name: "CUST-00001", customer_name: "Acme" }]);
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe("/api/v1/resource/crm.Customer/search?q=acme&limit=10");
-    expect((init.headers as Record<string, string>)["authorization"]).toBe("Bearer token");
+    expect((init.headers as Record<string, string>).authorization).toBe("Bearer token");
   });
 
   it("aborts a stale link search", async () => {
@@ -693,7 +693,7 @@ describe("server error messages (issue #272)", () => {
 describe("Accept-Language on every language-sensitive fetch site", () => {
   function languageAwareFetch(): ReturnType<typeof vi.fn> {
     const mock = vi.fn(async (url: string) => {
-      if (String(url).includes("/meta/theme")) {
+      if (url.includes("/meta/theme")) {
         return jsonResponse({
           id: "justerp",
           name: "JustERP",
@@ -702,10 +702,10 @@ describe("Accept-Language on every language-sensitive fetch site", () => {
           etag: '"x"',
         });
       }
-      if (String(url).includes("/views/form")) {
+      if (url.includes("/views/form")) {
         return jsonResponse({ key: "crm.Customer.form", view_type: "form", layout: [] });
       }
-      if (String(url).includes("/meta/crm.Customer")) {
+      if (url.includes("/meta/crm.Customer")) {
         return jsonResponse({ key: "crm.Customer", label: "Customer", fields: [], views: {} });
       }
       return new Response(new Blob(["logo"]), {

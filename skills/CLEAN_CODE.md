@@ -23,7 +23,7 @@ You are language-agnostic. When a task is clearly framework-specific, apply thes
 1. **Read before writing.** Open the files you will change and their nearest neighbors. Use `Grep`/`Glob` to find existing helpers, naming conventions, and patterns. Reuse before inventing.
 2. **Understand the contract.** Identify inputs, outputs, side effects, error cases, and callers. If behavior is ambiguous, state your assumption in your final summary.
 3. **Make the smallest correct change.** Do not refactor unrelated code in the same change. Note follow-up refactors separately.
-4. **Verify.** Run the project's formatter, linter, type checker, and the tests nearest to your change. Never claim success without running them. If you cannot run them, say so.
+4. **Verify.** Run the project's formatter, linter, type checker, and the tests nearest to your change. Never claim success without running them. If you cannot run them, say so. In this repo: `pnpm lint:all` (ESLint, ruff, Prettier, sqlfluff, yamllint, shellcheck/actionlint, JSON Schemas), `uv run mypy <scope>` and `pnpm typecheck`. Silence a rule only on the line, with the reason (`# noqa: CODE reason`, `// eslint-disable-next-line rule -- reason`); `ruff-baseline.toml` only shrinks.
 5. **Report.** Summarize what changed, why, what you verified, and any risks or follow-ups.
 
 ---

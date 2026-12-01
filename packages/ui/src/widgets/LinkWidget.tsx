@@ -1,9 +1,8 @@
-import type { JSX } from "react";
-import { useEffect, useRef, useState } from "react";
+import { type WidgetProps, fieldLabel } from "@justerp/engine";
 import { Check, ChevronsUpDown, X } from "lucide-react";
-import type { WidgetProps } from "@justerp/engine";
-import { fieldLabel } from "@justerp/engine";
+import { type JSX, useEffect, useRef, useState } from "react";
 import { cn } from "../cn.js";
+import { ErrorBoundary } from "../components/error-boundary.js";
 import { Button } from "../components/ui/button.js";
 import {
   Command,
@@ -13,7 +12,6 @@ import {
   CommandList,
 } from "../components/ui/command.js";
 import { Popover, PopoverContent, PopoverTrigger } from "../components/ui/popover.js";
-import { ErrorBoundary } from "../components/error-boundary.js";
 import { FieldShell, errorClass, isLocked } from "./field.js";
 
 /** One searchable target of a `link` field. */
@@ -123,6 +121,7 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
   // The renderer builds a fresh `extra` object every render: mirror it into
   // a ref so typing (which rerenders the form) cannot starve the debounce.
   const extraRef = useRef(extra);
+  // eslint-disable-next-line react-hooks/refs -- pre-existing ref read during render; moving it into state changes re-render timing
   extraRef.current = extra;
   const abortRef = useRef<AbortController | null>(null);
   const labelLoadRef = useRef<{ id: string; controller: AbortController } | null>(null);
@@ -220,7 +219,6 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
     // Intentionally not depending on `extra.loadLabel`: the loader identity
     // changes every render (fresh `extra` object) while resolution is keyed
     // by id through the shared cache, so a new identity must not refetch.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedId, options, resolvedLabels]);
 
   useEffect(() => {
@@ -281,6 +279,7 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
             <Command
               value={activeValue}
               onValueChange={setActiveValue}
+              // eslint-disable-next-line react-hooks/refs -- pre-existing ref read during render; moving it into state changes re-render timing
               shouldFilter={extraRef.current.onSearch === undefined}
               label={`Search ${props.fieldLabel}`}
             >
@@ -369,8 +368,7 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
 export function LinkWidget(props: WidgetProps & LinkWidgetExtra): JSX.Element {
   const { def, value, onChange, error } = props;
   const locked = isLocked(def, props);
-  const placeholder =
-    def.options?.placeholder !== undefined ? String(def.options.placeholder) : "Search…";
+  const placeholder = def.options?.placeholder ?? "Search…";
   return (
     <FieldShell def={def} error={error}>
       {(controlId, describedBy) => (

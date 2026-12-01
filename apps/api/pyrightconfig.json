@@ -1,5 +1,7 @@
 {
-  "pythonPath": "/Users/macbook/Documents/GitHub/JustERP/.venv/bin/python",
-  "typeCheckingMode": "basic",
-  "extraPaths": ["/Users/macbook/Documents/GitHub/JustERP/apps/api/src", "/Users/macbook/Documents/GitHub/JustERP/packages/erp-core/src"]
+  "venvPath": "../..",
+  "venv": ".venv",
+  "pythonPlatform": "Linux",
+  "typeCheckingMode": "standard",
+  "extraPaths": ["src", "../../packages/erp-core/src"]
 }

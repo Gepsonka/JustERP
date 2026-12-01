@@ -162,7 +162,7 @@ def delivery_backoff(failed_attempt: int) -> float:
         raise ValueError(f"failed_attempt is 1-based, got {failed_attempt}")
     if failed_attempt > len(RETRY_DELAY_CEILINGS_SECONDS):
         raise ValueError(f"no retry after attempt {failed_attempt}")
-    return random.uniform(0, RETRY_DELAY_CEILINGS_SECONDS[failed_attempt - 1])
+    return random.uniform(0, RETRY_DELAY_CEILINGS_SECONDS[failed_attempt - 1])  # noqa: S311 retry jitter, not a secret
 
 
 def should_retry_status(status_code: int | None) -> bool:
@@ -174,7 +174,7 @@ def should_retry_status(status_code: int | None) -> bool:
     """
     if status_code is None:
         return True
-    if status_code == 408 or status_code == 425 or status_code == 429:
+    if status_code in {408, 425, 429}:
         return True
     return 500 <= status_code <= 599
 

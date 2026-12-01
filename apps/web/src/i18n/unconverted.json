@@ -16,7 +16,6 @@
   "modules/printing/frontend/src/PrintLogList.tsx",
   "modules/webhooks/frontend/src/WebhookDeliveriesPanel.tsx",
   "packages/ui/src/components/charts/ChartCardShell.tsx",
-  "packages/ui/src/components/lazy-with-retry.tsx",
   "packages/ui/src/components/ui/badge.tsx",
   "packages/ui/src/components/ui/button.tsx",
   "packages/ui/src/components/ui/dialog.tsx",

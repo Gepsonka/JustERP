@@ -53,8 +53,8 @@ def test_round_currency_rejects_float_and_bad_rules() -> None:
     with pytest.raises(MasterdataError):
         round_currency(2.675, decimal_places=2)  # type: ignore[arg-type]
     with pytest.raises(MasterdataError):
-        round_currency(Decimal("1"), decimal_places=-1)
+        round_currency(Decimal(1), decimal_places=-1)
     with pytest.raises(MasterdataError):
-        round_currency(Decimal("1"), decimal_places=7)
+        round_currency(Decimal(1), decimal_places=7)
     with pytest.raises(MasterdataError):
-        round_currency(Decimal("1"), decimal_places=2, rounding="nearest")
+        round_currency(Decimal(1), decimal_places=2, rounding="nearest")

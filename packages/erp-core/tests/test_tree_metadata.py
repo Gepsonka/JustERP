@@ -10,6 +10,7 @@ scratch ``tmod.Node`` stands in for future hierarchical data.
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -22,12 +23,18 @@ from erp_core.metadata.sync import MetadataValidationError, load_module_metadata
 # ---------------------------------------------------------------------------
 
 
+def _link_dir(link: Path, target: Path) -> None:
+    """Symlink ``target`` at ``link``, or copy it where symlinks need privileges (Windows)."""
+    try:
+        link.symlink_to(target, target_is_directory=True)
+    except OSError:
+        shutil.copytree(target, link)
+
+
 def _write_module(tmp_path: Path, name: str, entity_yaml: str) -> Path:
     module_dir = tmp_path / "modules" / name
     (module_dir / "metadata" / "entities").mkdir(parents=True)
-    (tmp_path / "schemas").symlink_to(
-        Path(__file__).resolve().parents[3] / "schemas", target_is_directory=True
-    )
+    _link_dir(tmp_path / "schemas", Path(__file__).resolve().parents[3] / "schemas")
     (module_dir / "module.yaml").write_text(f"name: {name}\nversion: 0.1.0\n")
     (module_dir / "metadata" / "entities" / "node.yaml").write_text(entity_yaml)
     return tmp_path

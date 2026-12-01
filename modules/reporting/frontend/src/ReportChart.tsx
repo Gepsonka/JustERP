@@ -4,8 +4,16 @@
  * included), never a bespoke SVG. Ungrouped payloads aggregate locally
  * to a single total for number cards; charts need a group by.
  */
+import {
+  BarChartCard,
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+  DonutChartCard,
+  LineChartCard,
+} from "@justerp/ui";
 import type { JSX } from "react";
-import { BarChartCard, DonutChartCard, LineChartCard } from "@justerp/ui";
 import { toChartData, type ReportPayload } from "./reportingApi.js";
 
 export type ReportChartKind = "bar" | "line" | "pie";
@@ -34,7 +42,6 @@ export function ReportChart({
  * Accessible number card: the figure as text (never colour alone), with
  * the report title as its accessible name.
  */
-import { Card, CardContent, CardHeader, CardTitle } from "@justerp/ui";
 
 export function NumberCard({
   title,
@@ -50,6 +57,7 @@ export function NumberCard({
       </CardHeader>
       <CardContent>
         <p className="text-3xl font-semibold" aria-live="polite">
+          {/* eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime */}
           {figure === null || figure === undefined ? "—" : String(figure)}
         </p>
       </CardContent>

@@ -3,9 +3,9 @@
  * chart needs. Grouped payloads render one row per group with all
  * measures; table payloads render the selected columns.
  */
-import type { JSX } from "react";
 import { useI18n } from "@justerp/engine";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@justerp/ui";
+import type { JSX } from "react";
 import type { ReportPayload } from "./reportingApi.js";
 
 export function ReportResultTable({
@@ -38,6 +38,7 @@ export function ReportResultTable({
             <TableRow key={group.key ?? "null"}>
               <TableCell>{group.label}</TableCell>
               {(group.values ?? [group.value]).map((value, index) => (
+                // eslint-disable-next-line react/no-array-index-key -- positional list without a stable id; items are never reordered
                 <TableCell key={index}>{value === null ? "—" : String(value)}</TableCell>
               ))}
             </TableRow>
@@ -57,6 +58,7 @@ export function ReportResultTable({
       </TableHeader>
       <TableBody>
         {payload.rows.map((row, index) => (
+          // eslint-disable-next-line react/no-array-index-key -- positional list without a stable id; items are never reordered
           <TableRow key={index}>
             {payload.columns.map((column) => (
               <TableCell key={column.name}>

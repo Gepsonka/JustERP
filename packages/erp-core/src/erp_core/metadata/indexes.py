@@ -111,7 +111,7 @@ def field_index_name(table: str, column: str) -> str:
     base = f"ix_{table}_tenant_id_{column}"
     if len(base.encode("utf-8")) <= _MAX_IDENTIFIER_BYTES:
         return base
-    digest = hashlib.md5(base.encode("utf-8")).hexdigest()[:7]
+    digest = hashlib.md5(base.encode("utf-8"), usedforsecurity=False).hexdigest()[:7]
     return f"{base[:55]}_{digest}"
 
 
@@ -139,7 +139,7 @@ def custom_field_stats_name(table: str, field: str) -> str:
     base = f"{table}_{field}_cfstats"
     if len(base.encode("utf-8")) <= _MAX_IDENTIFIER_BYTES:
         return base
-    digest = hashlib.md5(base.encode("utf-8")).hexdigest()[:7]
+    digest = hashlib.md5(base.encode("utf-8"), usedforsecurity=False).hexdigest()[:7]
     return f"{base[:55]}_{digest}"
 
 

@@ -1,8 +1,8 @@
 import type { Page, Route } from "@playwright/test";
-import { expect, test } from "./hermetic.js";
 import { customerKanbanView, customerListView, customerMeta } from "../src/test/fixtures.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
 import { stubFeatureVerdicts, type FeatureVerdictStub } from "./fixtures.js";
+import { expect, test } from "./hermetic.js";
 
 const CUSTOMER = "test.Customer";
 const SUPABASE_USER = {

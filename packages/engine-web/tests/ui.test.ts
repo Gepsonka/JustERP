@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { TOAST_TTL_MS, useUiStore } from "../src/store/ui.js";
 import { fieldLabel, humanizeFieldName, recordTitle } from "../src/labels.js";
+import { TOAST_TTL_MS, useUiStore } from "../src/store/ui.js";
 import type { EntityMeta } from "../src/types.js";
 
 beforeEach(() => {

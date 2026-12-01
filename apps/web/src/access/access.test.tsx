@@ -1,8 +1,8 @@
-import userEvent from "@testing-library/user-event";
+import { useSessionStore } from "@justerp/engine";
 import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
-import { useSessionStore } from "@justerp/engine";
 import { server } from "../test/msw/server.js";
 import { renderWithProviders } from "../test/render.js";
 import { AccessLayout } from "./AccessLayout.js";
@@ -246,7 +246,7 @@ describe("MatrixPage", () => {
     await waitFor(() => {
       const body = seenPut();
       expect(body).not.toBeNull();
-      expect((body?.["rights"] as Record<string, boolean>)["delete"]).toBe(false);
+      expect(body!.rights.delete).toBe(false);
     });
   });
 
@@ -322,7 +322,7 @@ describe("ShareDialog", () => {
       http.get("/api/v1/access/users", () => HttpResponse.json({ items: [] })),
       http.get("/api/v1/shares", () => HttpResponse.json(live)),
       http.delete("/api/v1/shares/:id", ({ params }) => {
-        const index = live.findIndex((share) => share.id === params["id"]);
+        const index = live.findIndex((share) => share.id === params.id);
         if (index >= 0) live.splice(index, 1);
         return new HttpResponse(null, { status: 204 });
       }),

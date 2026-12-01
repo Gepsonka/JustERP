@@ -1,11 +1,10 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
+import type { FieldDef } from "@justerp/engine";
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import type { FieldDef } from "@justerp/engine";
-import { AttachmentWidget, ImageWidget } from "./AttachmentWidget.js";
-import type { AttachmentRef } from "./AttachmentWidget.js";
+import { AttachmentWidget, ImageWidget, type AttachmentRef } from "./AttachmentWidget.js";
 
 // jsdom has no object URLs; local previews only need a stable stand-in.
 URL.createObjectURL = vi.fn(() => "blob:mock");

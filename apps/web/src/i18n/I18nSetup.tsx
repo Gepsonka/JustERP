@@ -11,8 +11,6 @@
  * request keeps the local language — the switcher must never break the
  * shell, like the theme toggle (issue 109).
  */
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { JSX, ReactNode } from "react";
 import {
   canonicalTag,
   DEFAULT_LANGUAGE,
@@ -21,6 +19,7 @@ import {
   parseAcceptLanguage,
   type Catalog,
 } from "@justerp/engine";
+import { useCallback, useEffect, useRef, useState, type JSX, type ReactNode } from "react";
 import { getApi, setApiLanguage } from "../app/api.js";
 import "./kernelCatalogs.js";
 import { useAuth } from "../app/auth.js";
@@ -60,6 +59,7 @@ export function initialLanguage(): string {
   const stored = storedLanguage();
   if (stored !== null) return canonicalTag(stored);
   try {
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- jsdom and older browsers can lack this API although lib.dom types it as always present
     const browser = window.navigator.language ?? "";
     if (browser !== "") return negotiateLanguage([browser], null);
   } catch {
@@ -78,6 +78,11 @@ export function I18nSetup({ children }: I18nSetupProps): JSX.Element {
   const [language, setLanguage] = useState<string>(() => initialLanguage());
   const [extra, setExtra] = useState<Catalog>({});
   const requestId = useRef(0);
+  // The sign-in effect compares against the current language without re-running on a switch.
+  const languageRef = useRef(language);
+  useEffect(() => {
+    languageRef.current = language;
+  }, [language]);
 
   // Every API call carries the render language, so metadata labels and
   // problem details follow the user's choice even behind a different
@@ -101,15 +106,17 @@ export function I18nSetup({ children }: I18nSetupProps): JSX.Element {
       .then(async (list) => {
         if (cancelled || requestId.current !== current) return;
         const resolved = typeof list.current === "string" ? list.current : "";
-        if (resolved !== "" && resolved !== language) {
+        if (resolved !== "" && resolved !== languageRef.current) {
           setLanguage(resolved);
           storeLanguage(resolved);
         }
-        const stringsLanguage = resolved !== "" ? resolved : language;
+        const stringsLanguage = resolved !== "" ? resolved : languageRef.current;
         try {
           const strings = await api.getStrings(stringsLanguage);
+          // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- `cancelled` is flipped by the effect cleanup; TypeScript narrows it to its initial value
           if (!cancelled && requestId.current === current) setExtra(mergeOf(strings));
         } catch {
+          // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- `cancelled` is flipped by the effect cleanup; TypeScript narrows it to its initial value
           if (!cancelled && requestId.current === current) setExtra({});
         }
       })
@@ -154,6 +161,7 @@ export function I18nSetup({ children }: I18nSetupProps): JSX.Element {
 /** Parse the browser language list the way the registry does (tests). */
 export function browserLanguages(): string[] {
   try {
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- jsdom and older browsers can lack this API although lib.dom types it as always present
     return parseAcceptLanguage(window.navigator.languages?.join(",") ?? "");
   } catch {
     return [];

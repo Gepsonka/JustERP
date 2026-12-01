@@ -1,4 +1,4 @@
-"""Run and export tests: job lifecycle, files, auth, notify (issue #53).
+r"""Run and export tests: job lifecycle, files, auth, notify (issue #53).
 
 Every export (and every long report) runs as a job row: the API creates
 the row plus the outbox wake-up in one transaction, the worker claims
@@ -172,7 +172,6 @@ class _SkippedFeatures:
 
     async def call(self, feature: str, *args: Any, **kwargs: Any) -> None:
         self.calls.append((feature, args, dict(kwargs)))
-        return None
 
 
 async def _run_handler(connection: Any, tenant_id: UUID, run_id: UUID) -> dict[str, Any]:
@@ -422,7 +421,8 @@ async def test_export_by_query_name(seed: dict[str, Any], tmp_path: Any, monkeyp
         row = await admin.fetchrow(
             "SELECT entity_key FROM reporting.report_run WHERE id = $1", run_id
         )
-        assert row is not None and row["entity_key"] == WIDGET
+        assert row is not None
+        assert row["entity_key"] == WIDGET
         outcome, features = await _run_handler(admin, seed["tenant_a"]["tenant_id"], run_id)
         assert outcome["status"] == "done", outcome
         # The completion notice goes through notifications.send (skipped

@@ -24,11 +24,11 @@ packages = ["src/erp_api"]
 dev = ["pytest>=8", "pytest-asyncio>=0.23", "httpx>=0.27", "mypy>=1.11", "ruff>=0.6"]
 
 [tool.pyright]
-venvPath = "/Users/macbook/Documents/GitHub/JustERP"
+venvPath = "../.."
 venv = ".venv"
-extraPaths = ["src", "/Users/macbook/Documents/GitHub/JustERP/packages/erp-core/src"]
+extraPaths = ["src", "../../packages/erp-core/src"]
 
 [tool.basedpyright]
-venvPath = "/Users/macbook/Documents/GitHub/JustERP"
+venvPath = "../.."
 venv = ".venv"
-extraPaths = ["src", "/Users/macbook/Documents/GitHub/JustERP/packages/erp-core/src"]
+extraPaths = ["src", "../../packages/erp-core/src"]

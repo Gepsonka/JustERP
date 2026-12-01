@@ -6,7 +6,6 @@ import {
   ExpressionEvalError,
   ExpressionSyntaxError,
   toTagged,
-  type ExprValue,
   type TaggedValue,
 } from "../src/expressions/index.js";
 
@@ -49,11 +48,12 @@ function canonical(tagged: TaggedValue): unknown {
 describe("shared conformance vectors", () => {
   for (const vector of vectors) {
     it(vector.id, () => {
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
       const context = (vector.context ?? {}) as Parameters<typeof evaluateExpression>[1];
       if ("result" in vector) {
         if ("error" in vector)
           throw new Error(`${vector.id}: vector needs exactly one of result/error`);
-        const actual = toTagged(evaluateExpression(vector.expression, context) as ExprValue);
+        const actual = toTagged(evaluateExpression(vector.expression, context));
         expect(canonical(actual)).toEqual(canonical(vector.result));
         return;
       }

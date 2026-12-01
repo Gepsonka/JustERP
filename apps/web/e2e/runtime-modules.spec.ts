@@ -1,13 +1,13 @@
 import { createHash } from "node:crypto";
-import { fileURLToPath } from "node:url";
 import { dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Page, Route } from "@playwright/test";
-import { expect, test } from "./hermetic.js";
 import { build, type BuildOptions } from "esbuild";
-import { stubEmptyActivity } from "./activity-stubs.js";
-import { stubFeatureVerdicts } from "./fixtures.js";
 import { SHARED_SPECIFIERS } from "../scripts/shared-map.js";
 import { customerListView, customerMeta } from "../src/test/fixtures.js";
+import { stubEmptyActivity } from "./activity-stubs.js";
+import { stubFeatureVerdicts } from "./fixtures.js";
+import { expect, test } from "./hermetic.js";
 
 const SUPABASE_USER = {
   id: "user-1",
@@ -211,14 +211,13 @@ test("disabling a runtime module for the tenant hides it", async ({ page }) => {
 test("a tampered bundle is refused and logged without breaking the shell", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   const errors = collectConsoleErrors(page);
-  const { bytes, integrity } = await buildFixture();
+  const { integrity } = await buildFixture();
   await installRuntimeBackend(page, {
     entryBytes: new TextEncoder().encode("tampered!"),
     advertisedIntegrity: integrity,
     enabled: true,
   });
   await signIn(page);
-  void bytes;
 
   // The refusal is logged with a clear reason...
   await expect

@@ -213,7 +213,7 @@ async def _make_member(admin: asyncpg.Connection, tag: str, role: str) -> dict[s
 @pytest_asyncio.fixture
 async def verified_tenants() -> AsyncIterator[dict[str, Any]]:
     """One tenant, two users, one service account, behind a stub verifier."""
-    import erp_core.deps as deps
+    from erp_core import deps
 
     admin = await asyncpg.connect(ADMIN_DSN)
     first = await _make_member(admin, "first", "Tenant Admin")
@@ -271,7 +271,7 @@ async def verified_tenants() -> AsyncIterator[dict[str, Any]]:
         "tok-service": _claims(service_user_id, "service"),
     }
     previous = deps._verifier
-    configure_verifier(cast(JwtVerifier, _StubVerifier(tokens)))
+    configure_verifier(cast("JwtVerifier", _StubVerifier(tokens)))
     try:
         yield {"tenant_id": tenant_id, "tokens": tokens}
     finally:

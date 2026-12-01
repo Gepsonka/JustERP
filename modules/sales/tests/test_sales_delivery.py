@@ -302,7 +302,7 @@ async def test_shortage_refuses_and_posts_nothing(sales_tenants: dict[str, Any])
     # Nothing posted: no ledger rows, the bins are unchanged, the note is
     # still a draft and no stock entry draft is left behind either.
     assert await _ledger_count(tenant_id, item["id"]) == before
-    assert await _bin_qty(tenant_id, warehouse["id"], item["id"]) == Decimal("2")
+    assert await _bin_qty(tenant_id, warehouse["id"], item["id"]) == Decimal(2)
     reread = await api_request(app, "GET", f"/api/v1/resource/{DELIVERY}/{note['id']}")
     assert reread.json()["docstatus"] == 0
     assert reread.json()["stock_entry"] is None
@@ -328,12 +328,12 @@ async def test_cancel_reverses_stock_and_reopens_the_order(
     )
     shipped = await _submit(app, DELIVERY, made.json()["id"], version=made.json()["version"])
     assert shipped.status_code == 200, shipped.text
-    assert (await _bin_qty(tenant_id, warehouse["id"], item["id"])) == Decimal("0")
+    assert (await _bin_qty(tenant_id, warehouse["id"], item["id"])) == Decimal(0)
 
     cancelled = await _cancel(app, DELIVERY, made.json()["id"], version=shipped.json()["version"])
 
     assert cancelled.status_code == 200, cancelled.text
-    assert await _bin_qty(tenant_id, warehouse["id"], item["id"]) == Decimal("8")
+    assert await _bin_qty(tenant_id, warehouse["id"], item["id"]) == Decimal(8)
     reread = await api_request(app, "GET", f"/api/v1/resource/{ORDER}/{order['id']}")
     assert reread.json()["status"] == "To Deliver"
 
@@ -398,7 +398,7 @@ async def test_manual_unlinked_lines_skip_the_order_guard(
     shipped = await _submit(app, DELIVERY, note["id"], version=note["version"])
 
     assert shipped.status_code == 200, shipped.text
-    assert await _bin_qty(tenant_id, warehouse["id"], item["id"]) == Decimal("30")
+    assert await _bin_qty(tenant_id, warehouse["id"], item["id"]) == Decimal(30)
     reread = await api_request(app, "GET", f"/api/v1/resource/{ORDER}/{order['id']}")
     assert reread.json()["status"] == "To Deliver"
 

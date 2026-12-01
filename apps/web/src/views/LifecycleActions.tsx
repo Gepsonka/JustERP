@@ -1,5 +1,3 @@
-import { useRef, useState, type JSX, type MouseEvent } from "react";
-import { Ban, Check, Copy, ListChecks } from "lucide-react";
 import { useI18n } from "@justerp/engine";
 import {
   Button,
@@ -17,6 +15,8 @@ import {
   StatusBadge,
   Textarea,
 } from "@justerp/ui";
+import { Ban, Check, Copy, ListChecks } from "lucide-react";
+import { useRef, useState, type JSX, type MouseEvent } from "react";
 import type { DocLifecycleStatus } from "./useDocumentActions.js";
 
 export type LifecycleActionName = "submit" | "cancel" | "amend";
@@ -252,7 +252,7 @@ export function LifecycleButtons({
             // Radix has no trigger to restore (controlled dialog): put
             // focus back on the opener, or leave the hook's status-region
             // focus alone when the button unmounted with the new state.
-            if (opener.current !== null && opener.current.isConnected) {
+            if (opener.current?.isConnected) {
               event.preventDefault();
               opener.current.focus();
             }

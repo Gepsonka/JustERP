@@ -10,14 +10,14 @@
  * only their own data stubs (roles, modules, users); the shell stubs are
  * shared.
  */
-import { type Page, type Route } from "@playwright/test";
-import { expect, test } from "./hermetic.js";
+import type { Page, Route } from "@playwright/test";
 import {
   stubFeatureVerdicts,
   stubFrontendModulesEmpty,
   stubBrandingEmpty,
   stubTenantThemeDefault,
 } from "./fixtures.js";
+import { expect, test } from "./hermetic.js";
 
 const SUPABASE_USER = {
   id: "user-1",

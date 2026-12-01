@@ -81,7 +81,7 @@ export function mergeThemeLayers(
           ) {
             const combined: Record<string, unknown> = {};
             for (const source of [baseValue, value]) {
-              for (const [mode, shade] of Object.entries(source)) {
+              for (const [mode, shade] of Object.entries(source as Record<string, unknown>)) {
                 if (shade !== undefined && shade !== null) combined[mode] = shade;
               }
             }

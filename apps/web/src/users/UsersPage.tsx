@@ -1,7 +1,3 @@
-import { useState } from "react";
-import type { FormEvent, JSX } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
 import {
   ApiError,
   formatDateTime,
@@ -41,7 +37,10 @@ import {
   TableRow,
   toast,
 } from "@justerp/ui";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { MailPlus, Search, UserPlus } from "lucide-react";
+import { useState, type SyntheticEvent, type JSX } from "react";
+import { Link } from "react-router-dom";
 import { getApi } from "../app/api.js";
 
 function useErrorMessage(): (caught: unknown) => string {
@@ -88,7 +87,7 @@ export function UsersPage(): JSX.Element {
     );
   }
 
-  function onSearchSubmit(event: FormEvent): void {
+  function onSearchSubmit(event: SyntheticEvent): void {
     event.preventDefault();
     setAppliedSearch(search.trim());
   }
@@ -412,7 +411,7 @@ function InviteForm({ onDone }: { onDone: () => void }): JSX.Element {
     setRoleIds((current) => (checked ? [...current, id] : current.filter((item) => item !== id)));
   }
 
-  function onSubmit(event: FormEvent): void {
+  function onSubmit(event: SyntheticEvent): void {
     event.preventDefault();
     setError(null);
     if (roleIds.length === 0 && roleProfileId === "") {

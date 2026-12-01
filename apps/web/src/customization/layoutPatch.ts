@@ -244,6 +244,7 @@ function fieldMoveOperations(draft: LayoutDraft): ViewOperation[] {
       const elementId = wanted[index];
       if (elementId === undefined) continue;
       if (initialSectionOf.get(elementId) === sectionId) continue;
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
       if (simulated[sectionId]?.[index] === elementId) continue;
       place(sectionId, index, elementId);
     }
@@ -256,6 +257,7 @@ function fieldMoveOperations(draft: LayoutDraft): ViewOperation[] {
       const elementId = wanted[index];
       if (elementId === undefined) continue;
       const simulatedIds = simulated[sectionId];
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
       if (simulatedIds === undefined) continue;
       if (simulatedIds[index] === elementId) continue;
       place(sectionId, index, elementId);

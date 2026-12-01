@@ -63,11 +63,11 @@ class UnprocessableError(ValidationError):
 
 
 class PermissionDenied(DomainError):
-    pass
+    """The caller lacks the permission for this action."""
 
 
 class NotFound(DomainError):
-    pass
+    """The document or resource does not exist for this tenant."""
 
 
 class ConflictError(DomainError):
@@ -94,7 +94,7 @@ class ConflictError(DomainError):
 
 
 class ImmutableDocument(ConflictError):
-    pass
+    """The document is submitted or cancelled and cannot change."""
 
 
 class InvitationsUnsafeError(ConflictError):
@@ -109,7 +109,7 @@ class InvitationsUnsafeError(ConflictError):
 
 
 class IntegrationError(DomainError):
-    pass
+    """An external system the request depends on failed."""
 
 
 class FeatureUnavailable(DomainError):

@@ -41,6 +41,12 @@ on:
           Run the docs site build (broken links and anchors fail it)
         type: boolean
         default: false
+      lint:
+        description: >
+          Run the repository-wide lint job: Prettier, sqlfluff, yamllint,
+          shellcheck/actionlint and JSON Schema metaschema checks
+        type: boolean
+        default: false
       i18n:
         description: >
           Run `erp i18n check` (catalog completeness, pseudo freshness,
@@ -151,6 +157,8 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: eslint
+        run: pnpm --filter "${{ matrix.scope.package }}" lint
       - name: typecheck
         run: pnpm --filter "${{ matrix.scope.package }}" typecheck
       - name: unit tests
@@ -211,6 +219,7 @@ jobs:
         if: matrix.module.package != ''
         run: |
           pnpm install --frozen-lockfile
+          pnpm --filter "${{ matrix.module.package }}" lint
           pnpm --filter "${{ matrix.module.package }}" typecheck
           pnpm --filter "${{ matrix.module.package }}" run \
             --if-present test:unit
@@ -514,8 +523,33 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: eslint
+        run: pnpm --filter @justerp/docs lint
       - name: docs build (broken links and anchors fail it)
         run: pnpm --filter @justerp/docs build
+
+  lint:
+    if: inputs.lint
+    name: lint (Prettier, SQL, YAML, shell, JSON schemas)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # v10.3.0
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
+      # v4.4.0
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320
+      # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: prettier (formatting of every file it handles)
+        run: pnpm format:check
+      # Pinned tools through uvx (versions in the script); standard library only.
+      - name: sqlfluff, yamllint, shellcheck, actionlint, JSON schemas
+        run: python3 tools/ci/lint_files.py
 
   minimal:
     if: inputs.minimal

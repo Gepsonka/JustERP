@@ -86,6 +86,7 @@ def _cmd_full(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """The ``erp-bench`` argument parser."""
     parser = argparse.ArgumentParser(prog="erp-bench", description=__doc__)
     parser.add_argument("--seed", type=int, default=42, help="deterministic data seed")
     parser.add_argument("--total", type=int, default=None, help="total Customer rows")

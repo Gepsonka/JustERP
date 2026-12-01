@@ -93,6 +93,8 @@ _PSEUDO_ACCENTS = "́̂̃̄̅̆̇̈̉̊̋̌̏̽"
 
 @dataclass
 class KeyUse:
+    """One use of a catalog key in the source."""
+
     key: str
     files: list[str] = field(default_factory=list)
 
@@ -124,7 +126,7 @@ def extract_keys(root: Path) -> dict[str, KeyUse]:
         if not key or key.startswith("_meta"):
             return
         use = found.setdefault(key, KeyUse(key=key))
-        rel = str(path.relative_to(root))
+        rel = path.relative_to(root).as_posix()
         if rel not in use.files:
             use.files.append(rel)
 
@@ -172,7 +174,7 @@ def catalog_namespaces(root: Path) -> dict[str, Path]:
 
 
 def _namespace_of(key: str, modules: set[str]) -> str:
-    namespace = key.split(".")[0] if "." in key else ""
+    namespace = key.split(".", maxsplit=1)[0] if "." in key else ""
     return namespace if namespace in modules else "kernel"
 
 
@@ -312,6 +314,7 @@ def _pseudo_text(text: str, *, rtl: bool) -> str:
 
 
 def pseudo_catalog(language: str, english: dict[str, str]) -> dict[str, Any]:
+    """The pseudo-locale catalog derived from the English one."""
     rtl = language == "ar-XB"
     meta = {
         "language": language,
@@ -359,6 +362,8 @@ def hardcoded_strings(path: Path) -> list[str]:
         if is_tsx:
             # Keyboard shortcuts (`<kbd>⌘K</kbd>`) are symbols, not prose.
             line = re.sub(r"<kbd[^>]*>.*?</kbd>", "", line)
+            # Arrow tokens (`=> Promise<void>`) are not tag closers.
+            line = line.replace("=>", "= ")
             for match in _JSX_TEXT_RE.finditer(line):
                 snippet = match.group(1).strip()
                 if snippet and not snippet.startswith("{") and _has_letter(snippet):
@@ -456,7 +461,7 @@ def _plural_categories_for(language: str) -> frozenset[str]:
     from erp_core.i18n.formats import plural_category
 
     return frozenset(
-        {plural_category(number, locale=language) for number in range(0, 201)} | {"other"}
+        {plural_category(number, locale=language) for number in range(201)} | {"other"}
     )
 
 
@@ -764,7 +769,7 @@ def check_hardcoded(root: Path) -> list[str]:
         for path in sorted(base.rglob("*.tsx")) + sorted(base.rglob("*.ts")):
             if ".test." in path.name or path.name.endswith(".d.ts"):
                 continue
-            rel = str(path.relative_to(root))
+            rel = path.relative_to(root).as_posix()
             if rel in allowlisted:
                 # A converted file must leave the allowlist (it only shrinks).
                 findings = hardcoded_strings(path)

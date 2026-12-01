@@ -38,16 +38,22 @@ pytestmark = pytest.mark.db
 
 _MANIFESTS = {
     "courier": (
-        "name: courier\ntitle: Courier\nversion: 1.0.0\n"
-        "provides:\n  features: [post.send, post.tracking]\n",
+        (
+            "name: courier\ntitle: Courier\nversion: 1.0.0\n"
+            "provides:\n  features: [post.send, post.tracking]\n"
+        ),
     ),
     "shop": (
-        "name: shop\ntitle: Shop\nversion: 1.0.0\n"
-        "uses:\n  - feature: post.send\n    fallback: skip\n    reason: Order confirmations\n",
+        (
+            "name: shop\ntitle: Shop\nversion: 1.0.0\n"
+            "uses:\n  - feature: post.send\n    fallback: skip\n    reason: Order confirmations\n"
+        ),
     ),
     "ledger": (
-        "name: ledger\ntitle: Ledger\nversion: 1.0.0\n"
-        "uses:\n  - feature: post.send\n    fallback: error\n",
+        (
+            "name: ledger\ntitle: Ledger\nversion: 1.0.0\n"
+            "uses:\n  - feature: post.send\n    fallback: error\n"
+        ),
     ),
 }
 

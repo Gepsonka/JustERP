@@ -1,7 +1,7 @@
-import type { ReactElement } from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider, useFeatureStore } from "@justerp/engine";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { ReactElement } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ConvertLeadPanel } from "../src/ConvertLeadPanel.js";
 // Side-effect import: registers the module catalog loaders (issue 254 §5),
 // so these tests prove the real load path, not a stubbed one.

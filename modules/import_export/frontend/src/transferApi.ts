@@ -111,24 +111,26 @@ export const transferKeys = {
     [...transferKeys.all, kind, entity, jobId] as const,
 };
 
-function authHeaders(extra?: HeadersInit): HeadersInit {
+/** Plain-object headers only: they are spread into the merged header object. */
+type ApiRequestInit = Omit<RequestInit, "headers"> & { headers?: Record<string, string> };
+
+function authHeaders(extra?: Record<string, string>): Record<string, string> {
   const token = useSessionStore.getState().accessToken;
   return {
     ...(extra ?? {}),
-    ...(token !== null && token !== undefined && token.length > 0
-      ? { authorization: `Bearer ${token}` }
-      : {}),
+
+    ...(token !== null && token.length > 0 ? { authorization: `Bearer ${token}` } : {}),
   };
 }
 
 function errorMessage(body: unknown, fallback: string): string {
   if (typeof body === "object" && body !== null) {
     const record = body as Record<string, unknown>;
-    if (typeof record["message"] === "string" && record["message"].length > 0) {
-      return record["message"];
+    if (typeof record.message === "string" && record.message.length > 0) {
+      return record.message;
     }
-    if (typeof record["detail"] === "string" && record["detail"].length > 0) {
-      return record["detail"];
+    if (typeof record.detail === "string" && record.detail.length > 0) {
+      return record.detail;
     }
   }
   return fallback;
@@ -145,20 +147,22 @@ async function parseBody(response: Response): Promise<unknown> {
 function fieldErrorsFrom(body: unknown): { field: string; message: string }[] {
   if (typeof body !== "object" || body === null) return [];
   const record = body as Record<string, unknown>;
-  const raw = record["field_errors"] ?? record["fieldErrors"];
+  const raw = record.field_errors ?? record.fieldErrors;
   if (!Array.isArray(raw)) return [];
   return raw
     .filter(
-      (item): item is Record<string, unknown> =>
-        typeof item === "object" && item !== null && typeof item["message"] === "string",
+      (item: unknown): item is Record<string, unknown> =>
+        typeof item === "object" &&
+        item !== null &&
+        typeof (item as Record<string, unknown>).message === "string",
     )
     .map((item) => ({
-      field: typeof item["field"] === "string" ? item["field"] : "",
-      message: item["message"] as string,
+      field: typeof item.field === "string" ? item.field : "",
+      message: item.message as string,
     }));
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function request<T>(path: string, init?: ApiRequestInit): Promise<T> {
   const response = await fetch(`${BASE}${path}`, {
     ...init,
     headers: authHeaders(init?.headers),
@@ -182,7 +186,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await parseBody(response)) as T;
 }
 
-async function download(path: string, init?: RequestInit): Promise<DownloadedFile> {
+async function download(path: string, init?: ApiRequestInit): Promise<DownloadedFile> {
   const response = await fetch(`${BASE}${path}`, {
     ...init,
     headers: authHeaders(init?.headers),

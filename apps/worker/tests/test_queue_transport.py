@@ -105,13 +105,13 @@ class ProbeSeed:
 
     async def my_messages(self) -> list[asyncpg.Record]:
         rows: list[asyncpg.Record] = await self._admin.fetch(
-            f"SELECT msg_id, message FROM queue.q_{QUEUE} WHERE message->>'t' = $1",
+            f"SELECT msg_id, message FROM queue.q_{QUEUE} WHERE message->>'t' = $1",  # noqa: S608 QUEUE is a module constant, not user input
             self.marker,
         )
         return rows
 
     async def queued_vt(self, msg_id: int) -> datetime:
-        vt = await self._admin.fetchval(f"SELECT vt FROM queue.q_{QUEUE} WHERE msg_id = $1", msg_id)
+        vt = await self._admin.fetchval(f"SELECT vt FROM queue.q_{QUEUE} WHERE msg_id = $1", msg_id)  # noqa: S608 QUEUE is a module constant, not user input
         assert isinstance(vt, datetime)
         return vt
 
@@ -234,10 +234,11 @@ async def test_archive_moves_to_archive_table(
 
     assert await worker.fetchval("SELECT queue.archive($1, $2::bigint)", QUEUE, msg_id) is True
     assert (
-        await admin.fetchval(f"SELECT count(*) FROM queue.q_{QUEUE} WHERE msg_id = $1", msg_id) == 0
+        await admin.fetchval(f"SELECT count(*) FROM queue.q_{QUEUE} WHERE msg_id = $1", msg_id) == 0  # noqa: S608 QUEUE is a module constant, not user input
     )
     archived = await admin.fetchrow(
-        f"SELECT msg_id, read_ct, message FROM queue.a_{QUEUE} WHERE msg_id = $1", msg_id
+        f"SELECT msg_id, read_ct, message FROM queue.a_{QUEUE} WHERE msg_id = $1",  # noqa: S608 QUEUE is a module constant, not user input
+        msg_id,
     )
     assert archived is not None
     assert _body(archived) == {"t": seed.marker, "payload": {"k": "v"}}

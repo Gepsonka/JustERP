@@ -159,7 +159,7 @@ describe("safety", () => {
     } catch (error) {
       expect(error).toBeInstanceOf(ExpressionEvalError);
       expect(error).not.toBeInstanceOf(ExpressionSyntaxError);
-      expect(String((error as Error).message)).toContain("unknown name");
+      expect((error as Error).message).toContain("unknown name");
     }
   });
 });

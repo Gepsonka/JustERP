@@ -30,6 +30,7 @@ class WebhooksModule(Module):
     config_kinds = (WEBHOOKS_KIND,)
 
     def register(self, ctx: RegistrationContext) -> None:
+        """Register the module's routes, jobs and services."""
         from erp_webhooks import api as webhook_api
         from erp_webhooks import delivery as webhook_delivery
         from erp_webhooks import hooks as webhook_hooks

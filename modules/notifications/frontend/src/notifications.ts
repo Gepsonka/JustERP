@@ -7,8 +7,8 @@
  * inbox), the history page paginates behind `next_cursor`, and every
  * mutation refreshes the badge plus both list filters.
  */
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSessionStore } from "@justerp/engine";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   deleteNotification,
   getEmailPreference,

@@ -37,7 +37,7 @@ class FakeConnection:
                 connection.savepoints += 1
                 return None
 
-            async def __aexit__(self, *args: Any) -> bool:
+            async def __aexit__(self, *args: object) -> bool:
                 return False
 
         return _Savepoint()

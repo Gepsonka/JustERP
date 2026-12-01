@@ -311,7 +311,6 @@ def get_write_spec(tenant_id: str, entity_key: str, entity: CompiledEntity, etag
 
 def serialize_document(row: Mapping[str, Any], custom: Mapping[str, Any]) -> dict[str, Any]:
     """Render one stored row as a flat JSON document (custom fields merged)."""
-
     document: dict[str, Any] = {}
     for key, value in row.items():
         if key == "custom":

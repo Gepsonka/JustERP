@@ -36,7 +36,8 @@ def test_format_number_groups_per_locale() -> None:
 
 def test_format_currency_per_locale() -> None:
     rendered = format_currency(1234.56, "EUR", locale="de")
-    assert "1.234,56" in rendered and "€" in rendered
+    assert "1.234,56" in rendered
+    assert "€" in rendered
     assert format_currency(1234.56, "USD", locale="en") == "$1,234.56"
 
 

@@ -42,7 +42,7 @@ ACTIONS = st.lists(
 
 
 def _tracked() -> dict[tuple[int, int], Decimal]:
-    return defaultdict(lambda: Decimal("0"))
+    return defaultdict(lambda: Decimal(0))
 
 
 async def _expected(admin: asyncpg.Connection, tenant_id: UUID) -> dict[tuple[UUID, UUID], Decimal]:
@@ -115,7 +115,7 @@ async def test_bin_always_equals_ledger_sum(
             cached = await _cached(admin, tenant_id)
             combos = set(expected) | set(cached)
             for combo in combos:
-                assert cached.get(combo, Decimal("0")) == expected.get(combo, Decimal("0")), combo
+                assert cached.get(combo, Decimal(0)) == expected.get(combo, Decimal(0)), combo
             assert all(qty >= 0 for qty in cached.values())
             report = await rebuild_balances(admin, tenant_id=tenant_id)
             assert report.fixed == 0
@@ -156,7 +156,7 @@ async def test_bin_always_equals_ledger_sum(
                         assert after_bins == before_bins
                     else:
                         for _, wh, it, _leg_qty in legs:
-                            before_bins[(wh, it)] = before_bins.get((wh, it), Decimal("0"))
+                            before_bins[(wh, it)] = before_bins.get((wh, it), Decimal(0))
                     del submitted[entry_id]
                 else:
                     assert cancel.status_code == 400, cancel.text
@@ -293,14 +293,14 @@ async def test_rebuild_repairs_corrupted_bin(inventory_tenants: dict[str, Any]) 
             UUID(item["id"]),
         )
         corrupted = await _cached(admin, tenant_id)
-        assert corrupted[(UUID(warehouse["id"]), UUID(item["id"]))] == Decimal("999")
+        assert corrupted[(UUID(warehouse["id"]), UUID(item["id"]))] == Decimal(999)
 
         report = await rebuild_balances(admin, tenant_id=tenant_id)
 
         assert report.fixed == 1
         expected = await _expected(admin, tenant_id)
         assert await _cached(admin, tenant_id) == expected
-        assert expected[(UUID(warehouse["id"]), UUID(item["id"]))] == Decimal("7")
+        assert expected[(UUID(warehouse["id"]), UUID(item["id"]))] == Decimal(7)
         # A clean rebuild reports no drift.
         assert (await rebuild_balances(admin, tenant_id=tenant_id)).fixed == 0
     finally:

@@ -1,20 +1,20 @@
-import { http, HttpResponse } from "msw";
+import type { Session as SupabaseSession, User as SupabaseUser } from "@supabase/supabase-js";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Session as SupabaseSession, User as SupabaseUser } from "@supabase/supabase-js";
 import { AppRoutes } from "../App.js";
-import { AuthProvider } from "./auth.js";
-import { renderWithProviders } from "../test/render.js";
-import { server } from "../test/msw/server.js";
-import { fakeBackend } from "../test/msw/handlers.js";
 import { companyMeta, companyRecords, customerMeta, customerRecords } from "../test/fixtures.js";
+import { fakeBackend } from "../test/msw/handlers.js";
+import { server } from "../test/msw/server.js";
+import { renderWithProviders } from "../test/render.js";
+import { AuthProvider } from "./auth.js";
 
 const ENTITY = "test.Customer";
 const SESSION_USER = { id: "user-1", email: "test@example.com" } as SupabaseUser;
 const SESSION = { access_token: "test-token", user: SESSION_USER } as SupabaseSession;
 
-const callbacks: Array<(event: string, session: SupabaseSession | null) => void> = [];
+const callbacks: ((event: string, session: SupabaseSession | null) => void)[] = [];
 interface GetSessionResult {
   data: { session: SupabaseSession | null };
   error: null;
@@ -105,7 +105,7 @@ describe("auth shell", () => {
   });
 
   it("attaches the fresh session token to the /me handshake on sign-in", async () => {
-    const seen: Array<string | null> = [];
+    const seen: (string | null)[] = [];
     server.use(
       http.get("/api/v1/me", ({ request }) => {
         seen.push(request.headers.get("authorization"));

@@ -125,7 +125,8 @@ def test_plain_grant_beats_if_owner_restriction() -> None:
 
 def test_forbidden_names_entity_and_right_only() -> None:
     error = forbidden(ENTITY, "delete")
-    assert ENTITY in str(error) and "delete" in str(error)
+    assert ENTITY in str(error)
+    assert "delete" in str(error)
     assert "rule" not in str(error).lower()
 
 

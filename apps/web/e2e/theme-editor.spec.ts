@@ -1,6 +1,6 @@
 import type { Page, Route } from "@playwright/test";
-import { expect, test } from "./hermetic.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
+import { expect, test } from "./hermetic.js";
 
 const SUPABASE_USER = {
   id: "user-1",
@@ -73,9 +73,9 @@ async function installBackend(page: Page, state: ThemeState): Promise<void> {
       if (method === "PUT") {
         state.override = route.request().postDataJSON() as Record<string, unknown>;
         state.etag = '"e2e-saved"';
-        const colors = state.override["colors"] as Record<string, unknown> | undefined;
-        const primary = colors?.["primary"] as { light?: string; dark?: string } | undefined;
-        const saved = typeof primary?.["light"] === "string" ? primary["light"] : "#8a2be2";
+        const colors = state.override.colors as Record<string, unknown> | undefined;
+        const primary = colors?.primary as { light?: string; dark?: string } | undefined;
+        const saved = typeof primary?.light === "string" ? primary.light : "#8a2be2";
         return json(route, 200, {
           id: "custom",
           name: "Custom theme",
@@ -119,6 +119,7 @@ async function signIn(page: Page): Promise<void> {
 
 /** Read a style element's CSS (toContainText skips non-rendered nodes). */
 async function styleCss(page: Page, id: string): Promise<string> {
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- jsdom and older browsers can lack this API although lib.dom types it as always present
   return page.locator(`#${id}`).evaluate((el) => el.textContent ?? "");
 }
 
@@ -128,6 +129,7 @@ async function applyAllSuggestions(page: Page): Promise<void> {
     const buttons = page.getByRole("button", { name: /Use #/ });
     if ((await buttons.count()) === 0) break;
     const first = buttons.first();
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
     if (first === undefined) break;
     await first.click();
   }
@@ -157,7 +159,7 @@ test.describe("tenant theme editor", () => {
       0x77, 0x53, 0xde,
     ]);
     await page.route("**/api/v1/meta/branding/logo/content", async (route) => {
-      seenAuth.push(route.request().headers()["authorization"] ?? null);
+      seenAuth.push(route.request().headers().authorization ?? null);
       await route.fulfill({
         status: 200,
         contentType: "image/png",

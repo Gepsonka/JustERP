@@ -1,7 +1,3 @@
-import { useCallback, useEffect, useState } from "react";
-import type { JSX } from "react";
-import { useQueryClient } from "@tanstack/react-query";
-import { CalendarCheck, CalendarX, LoaderCircle, LockOpen } from "lucide-react";
 import { resourceKeys, useI18n, type SlotProps } from "@justerp/engine";
 import {
   Button,
@@ -15,6 +11,9 @@ import {
   StatusBadge,
   type LinkOption,
 } from "@justerp/ui";
+import { useQueryClient } from "@tanstack/react-query";
+import { CalendarCheck, CalendarX, LoaderCircle, LockOpen } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type JSX } from "react";
 import {
   closePeriod,
   closeYear,
@@ -45,6 +44,11 @@ interface PendingAction {
  */
 export function FiscalClosePanel(props: SlotProps): JSX.Element | null {
   const { t } = useI18n();
+  // `reload` reads the current translator without changing identity on a language switch.
+  const tRef = useRef(t);
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
   const entity = props.entity;
   const documentId = props.documentId;
   const [status, setStatus] = useState<FiscalYearStatus | null>(null);
@@ -59,12 +63,15 @@ export function FiscalClosePanel(props: SlotProps): JSX.Element | null {
       setStatus(await fetchYearStatus(yearId));
       setError(null);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : t("accounting.close.load_failed"));
+      setError(
+        caught instanceof Error ? caught.message : tRef.current("accounting.close.load_failed"),
+      );
     }
   }, []);
 
   useEffect(() => {
     if (typeof documentId === "string") {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- pre-existing state sync from loaded data; deriving it during render changes when the draft resets
       setStatus(null);
       void reload(documentId);
     }

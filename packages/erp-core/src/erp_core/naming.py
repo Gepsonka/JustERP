@@ -87,7 +87,8 @@ _NAMING_OPTIONS: Final = frozenset({"series", "gap_free"})
 @dataclass(frozen=True, slots=True)
 class SeriesToken:
     """One parsed piece of a series: literal text, a date token, the counter,
-    or a ``{field}`` reference (``text`` holds the field name)."""
+    or a ``{field}`` reference (``text`` holds the field name).
+    """
 
     kind: TokenKind
     text: str = ""
@@ -362,7 +363,8 @@ def counter_key(
     fields: Mapping[str, Any] | None = None,
 ) -> str:
     """The counter row key: the series with the counter removed and every
-    date/field token rendered, so each period (and field value) counts from 1."""
+    date/field token rendered, so each period (and field value) counts from 1.
+    """
     pattern = parse_series(series)
     resolved_year, resolved_month, resolved_day = _resolve_date(year, month, day)
     return _render_tokens(

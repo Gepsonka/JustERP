@@ -73,7 +73,7 @@ restricting the endpoint.
 
 Who creates them: an explicit admin-only service function,
 `core.ensure_custom_field_index(schema, table, field, fieldtype, tenant)`,
-plus the worker's daily maintenance job, which only *proposes* candidates
+plus the worker's daily maintenance job, which only _proposes_ candidates
 (rows in `core.custom_field_index_proposal`) and drops orphans. Nothing is
 created on the request path: index builds take locks and blow up tail
 latency if done inline.

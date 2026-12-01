@@ -68,9 +68,11 @@ def test_get_renderer_unknown_backend_rejected(
 
 def test_page_options_landscape_swaps_size() -> None:
     css = PageOptions(paper_size="A4", orientation="landscape").page_css
-    assert "297" in css and "210" in css
+    assert "297" in css
+    assert "210" in css
     portrait = PageOptions(paper_size="Letter", orientation="portrait").page_css
-    assert "215.9mm" in portrait and "279.4mm" in portrait
+    assert "215.9mm" in portrait
+    assert "279.4mm" in portrait
 
 
 def test_weasyprint_adapter_skips_without_pango() -> None:

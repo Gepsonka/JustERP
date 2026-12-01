@@ -25,7 +25,7 @@ def seed_tenant(admin_dsn: str) -> Iterator[tuple[uuid.UUID, str]]:
     async def setup() -> uuid.UUID:
         conn = await asyncpg.connect(admin_dsn)
         try:
-            tenant_id = uuid.UUID(
+            return uuid.UUID(
                 str(
                     await conn.fetchval(
                         "insert into core.tenant (name, slug) values ($1, $2) returning id",
@@ -34,8 +34,7 @@ def seed_tenant(admin_dsn: str) -> Iterator[tuple[uuid.UUID, str]]:
                     )
                 )
             )
-            pass  # the kernel needs no tenant_module row (§9.11).
-            return tenant_id
+            # the kernel needs no tenant_module row (§9.11).
         finally:
             await conn.close()
 

@@ -36,7 +36,8 @@ MODULES_SNAPSHOT_DIR = REPO_ROOT / "apps" / "api" / "openapi" / "modules"
 def _load_dumper() -> ModuleType:
     path = SCRIPTS_DIR / "dump_openapi.py"
     spec = importlib.util.spec_from_file_location("dump_openapi_split", path)
-    assert spec is not None and spec.loader is not None
+    assert spec is not None
+    assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules["dump_openapi_split"] = module
     spec.loader.exec_module(module)

@@ -36,7 +36,8 @@ def test_modules_list_shows_installed_state(
     assert result.exit_code == 0, result.output
     body = result.output or ""
     assert "installed" in body
-    assert "crm" in body and "core" not in body
+    assert "crm" in body
+    assert "core" not in body
 
 
 def test_upgrade_rejects_unknown_module(
@@ -51,7 +52,7 @@ def test_install_refuses_tampered_migration(
     runner: CliRunner, cli_env: dict[str, str], installed: list[str]
 ) -> None:
     """A recorded checksum that stops matching its file fails with non-zero exit."""
-    first_file = sorted((repo_root() / "modules" / "crm" / "migrations").glob("*.sql"))[0]
+    first_file = min((repo_root() / "modules" / "crm" / "migrations").glob("*.sql"))
     real_digest = hashlib.sha256(first_file.read_bytes()).hexdigest()
     fake_digest = "0" * 64
 
@@ -72,8 +73,10 @@ def test_install_refuses_tampered_migration(
         result = runner.invoke(app, ["modules", "install", "crm"], env=cli_env)
         assert result.exit_code != 0, result.output
         body = result.output or ""
-        assert "crm" in body and first_file.name in body
-        assert fake_digest in body and real_digest in body
+        assert "crm" in body
+        assert first_file.name in body
+        assert fake_digest in body
+        assert real_digest in body
     finally:
         asyncio.run(_swap(real_digest))
 

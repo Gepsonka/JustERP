@@ -52,10 +52,12 @@ class TaxRow(dict[str, Any]):
 
     @property
     def tax_code(self) -> str:
+        """The row's tax code."""
         return str(self["tax_code"])
 
     @property
     def tax_amount(self) -> Decimal:
+        """The row's tax amount as a Decimal."""
         return to_decimal(self.get("tax_amount"))
 
 

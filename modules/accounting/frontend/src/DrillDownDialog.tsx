@@ -1,4 +1,3 @@
-import { useEffect, useState, type JSX } from "react";
 import { useI18n } from "@justerp/engine";
 import {
   Badge,
@@ -15,8 +14,9 @@ import {
   TableHeader,
   TableRow,
 } from "@justerp/ui";
-import { Link } from "react-router-dom";
 import { ChevronLeft, ChevronRight } from "lucide-react";
+import { useEffect, useState, type JSX } from "react";
+import { Link } from "react-router-dom";
 import { formatStatementMoney, useDrillDown } from "./statements.js";
 
 /** One statement line the drill-down opens on. */
@@ -58,6 +58,7 @@ export function DrillDownDialog({
   const { t, language } = useI18n();
   const [offset, setOffset] = useState(0);
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- pre-existing state sync from loaded data; deriving it during render changes when the draft resets
     setOffset(0);
   }, [target?.accountId, target?.from, target?.to]);
   const query = {

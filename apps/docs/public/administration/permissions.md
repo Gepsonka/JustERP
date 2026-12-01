@@ -83,12 +83,12 @@ plain 403 message.
 
 - **Permission matrix**: pick a record type and see every role × right
   × permission level, with the module default beside the tenant
-override on each cell. Toggle rights as a draft, review the preview,
+  override on each cell. Toggle rights as a draft, review the preview,
   then save per row; saving writes a tenant `permission_rule`. Rows the
   module never granted stay denied — the matrix explains the ceiling
   before saving. "Reset" on a row deletes the override (back to the
   module default); the `if owner` badge marks grants that apply only to
-documents the member created. Level 0 must be granted before higher
+  documents the member created. Level 0 must be granted before higher
   levels apply.
 - **Roles**: list every role with member counts, create custom roles
   with the desk-access flag, and edit them. Standard roles

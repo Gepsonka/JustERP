@@ -1,4 +1,4 @@
-"""OpenAPI breaking-change classifier (issue #104, slice 1).
+r"""OpenAPI breaking-change classifier (issue #104, slice 1).
 
 Compares two static OpenAPI documents (the committed snapshot at two refs,
 or the snapshot against the live document) and classifies every difference
@@ -67,6 +67,8 @@ class Change:
 
 @dataclass
 class DiffResult:
+    """Breaking and non-breaking changes between two OpenAPI documents."""
+
     breaking: list[Change] = field(default_factory=list)
     non_breaking: list[Change] = field(default_factory=list)
     base_version: str = ""
@@ -407,6 +409,7 @@ def diff_documents(base: dict[str, Any], head: dict[str, Any]) -> DiffResult:
 
 
 def format_text(result: DiffResult) -> str:
+    """Render a diff result as plain text."""
     lines = [
         f"base version: {result.base_version or '(missing)'}",
         f"head version: {result.head_version or '(missing)'}",
@@ -422,6 +425,7 @@ def format_text(result: DiffResult) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Diff two OpenAPI documents; return the exit code."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", type=Path, required=True, help="base OpenAPI JSON document")
     parser.add_argument("--head", type=Path, required=True, help="head OpenAPI JSON document")

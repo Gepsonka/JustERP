@@ -738,7 +738,9 @@ def test_compiled_fields_carry_the_zod_contract() -> None:
     )
 
     for field in document.fields:
-        assert field.name and field.type and field.label
+        assert field.name
+        assert field.type
+        assert field.label
         assert isinstance(field.required, bool)
         assert isinstance(field.read_only, bool)
     lines = next(field for field in document.fields if field.name == "lines")

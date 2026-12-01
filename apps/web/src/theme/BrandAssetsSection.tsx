@@ -1,8 +1,8 @@
-import { useRef, type JSX } from "react";
+import { useI18n } from "@justerp/engine";
 import { Button, Input } from "@justerp/ui";
 import { RotateCcw, Upload } from "lucide-react";
-import { useI18n } from "@justerp/engine";
-import { useBrandAssets } from "./useBrandAssets.js";
+import { useRef, type JSX } from "react";
+import type { useBrandAssets } from "./useBrandAssets.js";
 
 type BrandAssets = ReturnType<typeof useBrandAssets>;
 

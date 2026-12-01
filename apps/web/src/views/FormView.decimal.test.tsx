@@ -1,11 +1,11 @@
-import { http, HttpResponse } from "msw";
+import { useUiStore, type CompiledView, type EntityMeta } from "@justerp/engine";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
 import { describe, expect, it, vi } from "vitest";
 import { getApi } from "../app/api.js";
-import { useUiStore, type CompiledView, type EntityMeta } from "@justerp/engine";
-import { server } from "../test/msw/server.js";
 import { fakeBackend } from "../test/msw/handlers.js";
+import { server } from "../test/msw/server.js";
 import { renderWithProviders } from "../test/render.js";
 import { FormView } from "./FormView.js";
 
@@ -123,7 +123,7 @@ describe("<FormView> decimals (issue #286)", () => {
     );
 
     // The API string form renders grouped, not raw.
-    const subtotal = (await screen.findByLabelText(/Subtotal/)) as HTMLInputElement;
+    const subtotal = await screen.findByLabelText<HTMLInputElement>(/Subtotal/);
     expect(subtotal.value).toBe("39.98");
     expect(await screen.findByLabelText(/Grand total/)).toHaveValue("$42.98");
     expect(await screen.findByLabelText(/Qty/)).toHaveValue("2");
@@ -138,15 +138,15 @@ describe("<FormView> decimals (issue #286)", () => {
     });
     const body = bodies[0] as Record<string, unknown>;
     // Exact decimal strings travel back — never JS floats.
-    expect(body["subtotal"]).toBe("49.99");
-    expect(typeof body["subtotal"]).toBe("string");
-    expect(body["version"]).toBe(1);
+    expect(body.subtotal).toBe("49.99");
+    expect(typeof body.subtotal).toBe("string");
+    expect(body.version).toBe(1);
 
     // The saved document round-trips unchanged through the mock.
     const page = await getApi().listDocuments(ENTITY);
-    const saved = page.items.find((item) => item["id"] === "o-1");
-    expect(saved?.["subtotal"]).toBe("49.99");
-    expect(saved?.["grand_total"]).toBe("42.98");
+    const saved = page.items.find((item) => item.id === "o-1");
+    expect(saved?.subtotal).toBe("49.99");
+    expect(saved?.grand_total).toBe("42.98");
   });
 
   it("creates a document with decimals and POSTs exact strings", async () => {
@@ -181,8 +181,8 @@ describe("<FormView> decimals (issue #286)", () => {
       expect(bodies).toHaveLength(1);
     });
     const body = bodies[0] as Record<string, unknown>;
-    expect(body["qty"]).toBe("12345678901234567890.12");
-    expect(body["subtotal"]).toBe("19.99");
+    expect(body.qty).toBe("12345678901234567890.12");
+    expect(body.subtotal).toBe("19.99");
   });
 
   it("rejects malformed decimals without blocking the form", async () => {
@@ -284,16 +284,16 @@ describe("<FormView> decimals (issue #286)", () => {
       expect(bodies).toHaveLength(1);
     });
     const body = bodies[0] as Record<string, unknown>;
-    const lines = body["lines"] as Record<string, unknown>[];
-    expect(lines[0]?.["qty"]).toBe("2");
-    expect(lines[0]?.["rate"]).toBe("19.99");
+    const lines = body.lines as Record<string, unknown>[];
+    expect(lines[0]?.qty).toBe("2");
+    expect(lines[0]?.rate).toBe("19.99");
   });
 });
 
 describe("<FormView> app-locale number parsing", () => {
   it("parses Hungarian input even when the browser locale is not Hungarian", async () => {
     useOrderBackend();
-    let body: Record<string, unknown> | null = null;
+    let body = null as Record<string, unknown> | null; // assigned by the handler below
     server.use(
       http.post(`/api/v1/resource/${ENTITY}`, async ({ request }) => {
         body = (await request.json()) as Record<string, unknown>;
@@ -314,7 +314,7 @@ describe("<FormView> app-locale number parsing", () => {
     await user.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(body).not.toBeNull());
-    expect(body?.["subtotal"]).toBe("1234.56");
+    expect(body?.subtotal).toBe("1234.56");
   });
 
   it("keeps English parsing when the app language is English", async () => {

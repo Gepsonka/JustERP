@@ -10,6 +10,7 @@ provider, proving the user module installs, runs, and passes either way.
 from __future__ import annotations
 
 import logging
+import sys
 from typing import Any
 
 import pytest
@@ -35,6 +36,8 @@ from erp_core.modules.features import (
 from erp_core.modules.manifest import AvailableWhen, FeatureUse, ModuleManifest
 from erp_core.modules.registration import Module, ModuleEntry, register_modules
 from erp_core.services import ServiceRegistry
+
+_C_RUNTIME = "msvcrt" if sys.platform == "win32" else "c"
 
 
 @pytest.fixture(autouse=True)
@@ -155,7 +158,8 @@ async def test_register_modules_wires_manifest_and_code_features() -> None:
 
     assert result.features.provider_module("post.send") == "courier"
     record = result.features.provider_of("post.send")
-    assert record is not None and record.fn is not None
+    assert record is not None
+    assert record.fn is not None
     assert record.available_when == (AvailableWhen(kind="config", name="POST_API_KEY"),)
     assert result.features.provider_module("post.tracking") == "courier"
     assert result.features.frozen
@@ -300,8 +304,8 @@ async def test_status_system_library_checks() -> None:
     present_registry.provide(
         "printing.render",
         module="printing",
-        # The C library every CPython links against is always findable.
-        available_when=(AvailableWhen(kind="system_library", name="c"),),
+        # The C runtime every CPython links against is always findable.
+        available_when=(AvailableWhen(kind="system_library", name=_C_RUNTIME),),
     )
     present = await resolve_feature_status(
         "printing.render", tenant_id="t1", registry=present_registry, enabled={"printing"}
@@ -397,7 +401,8 @@ async def test_status_cached_per_tenant_until_invalidated() -> None:
     second = await resolve_feature_status(
         "post.send", tenant_id="t1", registry=registry, enabled_loader=loader
     )
-    assert first.available and second.available
+    assert first.available
+    assert second.available
     assert probes == ["t1"]
     assert loads == ["t1"]
 
@@ -486,7 +491,8 @@ async def test_view_call_log_warns_once_per_process(
         first = await view.call("post.send", fallback="log")
         second = await view.call("post.send", fallback="log")
 
-    assert isinstance(first, FeatureSkipped) and first.fallback == "log"
+    assert isinstance(first, FeatureSkipped)
+    assert first.fallback == "log"
     assert isinstance(second, FeatureSkipped)
     warnings = [record for record in caplog.records if "post.send" in record.message]
     assert len(warnings) == 1
@@ -513,7 +519,8 @@ async def test_view_call_honors_uses_fallback() -> None:
     assert isinstance(skipped, FeatureSkipped)
     assert skipped.fallback == "skip"
     tracking = await shop_view.call("post.tracking")
-    assert isinstance(tracking, FeatureSkipped) and tracking.fallback == "log"
+    assert isinstance(tracking, FeatureSkipped)
+    assert tracking.fallback == "log"
 
     ledger_view = features_for(
         "t1", registry=registry, manifests=manifests, enabled=set()
@@ -600,7 +607,9 @@ def test_build_degradation_names_fallback_and_provider() -> None:
     assert with_provider == ()
 
     text = format_degradation(without_provider)
-    assert "ledger" in text and "courier" in text and "fails when that code path runs" in text
+    assert "ledger" in text
+    assert "courier" in text
+    assert "fails when that code path runs" in text
     assert format_degradation(()) == (
         "all feature dependencies are met: every 'uses' entry has a provider."
     )

@@ -112,7 +112,7 @@ async def test_rate_lookup_prefers_latest_and_inverse(tenant: UUID) -> None:
             from_currency=ids["EUR"],
             to_currency=ids["USD"],
             on_date=date(2026, 2, 15),
-        ) == pytest.approx(Decimal("1") / Decimal("0.92"))
+        ) == pytest.approx(Decimal(1) / Decimal("0.92"))
         assert await get_rate(
             conn,
             tenant_id=tenant,
@@ -167,7 +167,7 @@ async def test_convert_currency_rounds_to_target(tenant: UUID) -> None:
         converted = await convert_currency(
             conn,
             tenant_id=tenant,
-            amount=Decimal("10"),
+            amount=Decimal(10),
             from_currency=ids["USD"],
             to_currency=ids["EUR"],
             on_date=date(2026, 3, 2),
@@ -187,11 +187,11 @@ async def test_convert_currency_rounds_to_target(tenant: UUID) -> None:
         assert await convert_currency(
             conn,
             tenant_id=tenant,
-            amount=Decimal("10"),
+            amount=Decimal(10),
             from_currency=ids["USD"],
             to_currency=ids["JPY"],
             on_date=date(2026, 3, 2),
-        ) == Decimal("1496")
+        ) == Decimal(1496)
         # With a quote present, a deleted currency is named, not hidden.
         await conn.execute(
             "update masterdata.currency set deleted_at = now()"
@@ -202,7 +202,7 @@ async def test_convert_currency_rounds_to_target(tenant: UUID) -> None:
             await convert_currency(
                 conn,
                 tenant_id=tenant,
-                amount=Decimal("10"),
+                amount=Decimal(10),
                 from_currency=ids["USD"],
                 to_currency=ids["EUR"],
                 on_date=date(2026, 3, 2),

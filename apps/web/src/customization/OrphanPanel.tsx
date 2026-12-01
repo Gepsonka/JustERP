@@ -1,13 +1,12 @@
-import { useState } from "react";
-import type { JSX } from "react";
 import { useI18n } from "@justerp/engine";
 import { Button, Input, Label } from "@justerp/ui";
-import { useEntityMeta } from "../engine/metadata.js";
+import { useState, type JSX } from "react";
 import {
   useDiscardCustomization,
   useOrphans,
   useRepointCustomization,
 } from "../engine/customizations.js";
+import { useEntityMeta } from "../engine/metadata.js";
 
 /**
  * Orphaned-customization warnings (issue #41): patches whose target
@@ -37,6 +36,7 @@ export function OrphanPanel({ entity }: { entity: string }): JSX.Element {
     return <p className="text-sm text-muted-foreground">{t("custom.orphans.empty")}</p>;
   }
 
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
   const liveTargets = Object.keys(metaQuery.data?.data?.views ?? {});
   const onError = (e: unknown): void =>
     setError(e instanceof Error ? e.message : "Request failed.");

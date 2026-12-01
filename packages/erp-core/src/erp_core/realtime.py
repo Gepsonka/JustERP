@@ -38,7 +38,7 @@ LISTENER_BACKOFF_MAX: Final[float] = 30.0
 ListenerNotification = Callable[[Any, int, str, str], Any]
 
 
-async def supervise_channel_listener(
+async def supervise_channel_listener(  # noqa: C901 reconnect state machine; backoff and subscribed flags are shared across the branches
     url: str,
     channel: str,
     on_notification: ListenerNotification,
@@ -93,7 +93,7 @@ async def supervise_channel_listener(
                 _terminated: asyncio.Future[bool] = terminated,
             ) -> None:
                 if not _terminated.done():
-                    _loop.call_soon_threadsafe(_terminated.set_result, True)
+                    _loop.call_soon_threadsafe(_terminated.set_result, True)  # noqa: FBT003 Future.set_result takes the value positionally
 
             try:
                 connection.add_termination_listener(_on_terminate)

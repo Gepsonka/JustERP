@@ -1,7 +1,7 @@
 import type { Page, Route } from "@playwright/test";
-import { expect, test } from "./hermetic.js";
 import { customerFormView, customerListView, customerMeta } from "../src/test/fixtures.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
+import { expect, test } from "./hermetic.js";
 
 const SUPABASE_USER = {
   id: "user-1",
@@ -112,13 +112,14 @@ async function installBackend(page: Page, state: AccessState): Promise<void> {
   // `/meta/navigation` (see theme-editor.spec.ts).
   await page.route("**/api/v1/meta/**", async (route) => {
     const url = new URL(route.request().url());
-    const match = url.pathname.match(/\/api\/v1\/meta\/(.+?)(?:\/views\/(.+))?$/);
+    const match = /\/api\/v1\/meta\/(.+?)(?:\/views\/(.+))?$/.exec(url.pathname);
     const viewType = match?.[2] ?? null;
     if (match?.[1] === "test.Customer" && viewType === null) {
       return json(route, 200, customerMeta);
     }
     if (match?.[1] === "test.Customer" && viewType !== null) {
       const view = viewType === "form" ? customerFormView : customerListView;
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
       if (view === undefined) return json(route, 404, { title: "not found" });
       return json(route, 200, view);
     }
@@ -147,7 +148,7 @@ async function installBackend(page: Page, state: AccessState): Promise<void> {
     if (url.pathname.endsWith("/search")) {
       return json(route, 200, { items: [{ id: "org-1", name: "Acme" }] });
     }
-    const doc = url.pathname.match(/\/api\/v1\/resource\/(.+?)\/(.+)$/);
+    const doc = /\/api\/v1\/resource\/(.+?)\/(.+)$/.exec(url.pathname);
     if (method === "GET" && doc) {
       return json(route, 200, {
         id: doc[2],
@@ -208,8 +209,8 @@ async function installBackend(page: Page, state: AccessState): Promise<void> {
   await page.route("**/api/v1/access/role-profiles/*", async (route) => {
     const url = new URL(route.request().url());
     const method = route.request().method();
-    const match = url.pathname.match(
-      /\/api\/v1\/access\/role-profiles\/([^/]+)(?:\/members(?:\/(.+))?)?$/,
+    const match = /\/api\/v1\/access\/role-profiles\/([^/]+)(?:\/members(?:\/(.+))?)?$/.exec(
+      url.pathname,
     );
     const profile = state.roleProfiles.find((item) => item.id === match?.[1]);
     if (!profile) return json(route, 404, { title: "not found" });

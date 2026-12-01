@@ -11,6 +11,7 @@ shared local database with per-test tenants.
 
 from __future__ import annotations
 
+import logging
 import os
 import uuid
 from collections.abc import AsyncIterator
@@ -107,6 +108,24 @@ def test_unhandled_exception_is_problem_500_without_internals() -> None:
     assert body["type"] == "internal_error"
     assert body["status"] == 500
     assert "secret" not in body["title"]
+
+
+def test_unhandled_exception_is_logged_with_its_traceback(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    app = create_app()
+
+    @app.get("/api/v1/boom-traceback")
+    async def _boom() -> dict[str, str]:
+        raise RuntimeError("traceback must be logged")
+
+    client = TestClient(app, raise_server_exceptions=False)
+    with caplog.at_level(logging.ERROR, logger="erp_api.main"):
+        client.get("/api/v1/boom-traceback")
+    records = [r for r in caplog.records if r.getMessage() == "unhandled exception"]
+    assert len(records) == 1
+    assert records[0].exc_info is not None
+    assert isinstance(records[0].exc_info[1], RuntimeError)
 
 
 # ---------------------------------------------------------------------------

@@ -74,6 +74,7 @@ export function canonicalTag(tag: string): string {
   if (parts.length === 0 || parts[0] === "") return cleaned;
   const out = [String(parts[0]).toLowerCase()];
   for (const part of parts.slice(1)) {
+    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion -- index is in bounds (loop bound or a successful regex match)
     if (/^[a-zA-Z]{4}$/.test(part)) out.push(part[0]!.toUpperCase() + part.slice(1).toLowerCase());
     else if (/^[a-zA-Z]{2}$/.test(part)) out.push(part.toUpperCase());
     else out.push(part);
@@ -98,7 +99,7 @@ export function fallbackChain(tag: string | null | undefined): string[] {
 /** Parse an `Accept-Language` header into canonical tags by quality. */
 export function parseAcceptLanguage(header: string | null | undefined): string[] {
   if (header === null || header === undefined || header === "") return [];
-  const scored: Array<{ quality: number; index: number; tag: string }> = [];
+  const scored: { quality: number; index: number; tag: string }[] = [];
   header.split(",").forEach((item, index) => {
     const piece = item.trim();
     if (piece === "" || piece === "*") return;

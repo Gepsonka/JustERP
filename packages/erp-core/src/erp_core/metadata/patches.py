@@ -818,7 +818,7 @@ def _op_move(
             ref=ref,
         )
     position: Any = op.get("position", "end")
-    if position == "before" or position == "after":
+    if position in {"before", "after"}:
         del ref_parent[_index_of(ref_parent, ref_node)]
         anchor = _index_of(target_parent, target_node)
         target_parent.insert(

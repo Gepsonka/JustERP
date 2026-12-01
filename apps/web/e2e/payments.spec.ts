@@ -1,5 +1,4 @@
 import type { Page, Route } from "@playwright/test";
-import { expect, test } from "./hermetic.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
 import {
   KERNEL_FEATURES_ON,
@@ -11,6 +10,7 @@ import {
   stubTenantThemeDefault,
   stubThemeMode,
 } from "./fixtures.js";
+import { expect, test } from "./hermetic.js";
 
 const SUPABASE_USER = {
   id: "user-1",

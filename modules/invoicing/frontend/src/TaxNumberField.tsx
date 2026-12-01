@@ -1,7 +1,7 @@
-import type { JSX } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { callModuleRoute, useI18n, type WidgetProps } from "@justerp/engine";
 import { DataWidget } from "@justerp/ui";
+import { useQuery } from "@tanstack/react-query";
+import type { JSX } from "react";
 
 interface CountryPack {
   defaults: { code: string; name: string; tax_id_label: string; tax_id_hint?: string | null };
@@ -17,13 +17,13 @@ export function TaxNumberField(props: WidgetProps): JSX.Element {
   const { language } = useI18n();
   const query = useQuery({
     queryKey: ["countries", language],
-    queryFn: async () => (await callModuleRoute("/api/v1/countries")) as CountryList,
+    queryFn: async () => await callModuleRoute<CountryList>("/api/v1/countries"),
     retry: false,
     staleTime: 60_000,
   });
   // The server validates only an explicit party country: attach the pack
   // label/hint to that field's value, never to the seller's tax country.
-  const rawCountry = props.formValues?.["party_country"] ?? "";
+  const rawCountry = props.formValues?.party_country ?? "";
   const country = typeof rawCountry === "string" ? rawCountry.toUpperCase() : "";
   const pack = (query.data?.countries ?? []).find(
     (item) => item.available && item.defaults.code === country,

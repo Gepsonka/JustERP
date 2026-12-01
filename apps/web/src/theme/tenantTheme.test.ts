@@ -1,7 +1,7 @@
+import { useSessionStore } from "@justerp/engine";
 import { renderHook, waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it } from "vitest";
-import { useSessionStore } from "@justerp/engine";
 import { server } from "../test/msw/server.js";
 import {
   TENANT_THEME_STYLE_ID,
@@ -208,9 +208,8 @@ describe("useTenantTheme", () => {
     );
     signIn();
 
-    const { rerender } = renderHook(({ company }) => useTenantTheme(company), {
-      initialProps: { company: "company-1" as string | null },
-    });
+    const initialProps: { company: string | null } = { company: "company-1" };
+    const { rerender } = renderHook(({ company }) => useTenantTheme(company), { initialProps });
     rerender({ company: null });
 
     await waitFor(() => expect(styleElement()?.textContent).toBe(":root-tenant{}"));

@@ -1,7 +1,3 @@
-import { useState } from "react";
-import type { JSX } from "react";
-import { Link } from "react-router-dom";
-import { LayoutGrid } from "lucide-react";
 import { filterModules, moduleCategories, useI18n } from "@justerp/engine";
 import {
   Badge,
@@ -21,6 +17,9 @@ import {
   Skeleton,
   Switch,
 } from "@justerp/ui";
+import { LayoutGrid } from "lucide-react";
+import { useState, type JSX } from "react";
+import { Link } from "react-router-dom";
 import { useModuleCatalog } from "./useModules.js";
 
 /**

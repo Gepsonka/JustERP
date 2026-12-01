@@ -107,7 +107,7 @@ def test_contract_helper_rejects_code_mismatch_and_bad_validators() -> None:
 
     for pack in (Mismatch(), NotCallable(), NotBool(), Unstable()):
         with pytest.raises(CountryPackContractError):
-            assert_country_pack_contract(cast(CountryPack, pack))
+            assert_country_pack_contract(cast("CountryPack", pack))
 
 
 def test_registry_resolves_two_packs_and_unknown() -> None:
