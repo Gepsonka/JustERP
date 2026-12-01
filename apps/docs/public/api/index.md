@@ -32,6 +32,11 @@ resolves the caller's tenant memberships from it:
 - Service accounts (JWTs without a user claim) can call only the
   endpoints that explicitly allow them, such as the membership list.
 
+Planned (ticket #104): **personal API keys** for scripts and
+integrations. A key belongs to one user, is limited to that user's tenant
+and permissions, can be revoked, and is stored only as a hash. OAuth client
+credentials may follow. Until keys exist, use a Supabase Auth JWT.
+
 Permissions are grants of (`role`, `entity`, `right`) resolved per
 request. A missing grant is `403`; the per-tenant document (below)
 only lists operations the caller's roles allow.
