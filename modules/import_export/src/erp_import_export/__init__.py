@@ -20,6 +20,7 @@ class ImportExportModule(Module):
     name = "import_export"
 
     def register(self, ctx: RegistrationContext) -> None:
+        """Register the module's routes, jobs and services."""
         from erp_import_export import api as transfer_api
 
         ctx.routers.add(transfer_api.router)

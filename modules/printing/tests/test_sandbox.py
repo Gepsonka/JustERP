@@ -13,6 +13,7 @@ from __future__ import annotations
 import ast
 import asyncio
 import os
+import sys
 import time
 from pathlib import Path
 
@@ -296,9 +297,12 @@ async def test_triple_nested_loops_killed_with_no_orphans() -> None:
         await task
     assert time.monotonic() - start < 3 + 12
     _assert_no_children_remain()
-    for pid in live:
-        with pytest.raises(ProcessLookupError):
-            os.kill(pid, 0)
+    # `os.kill(pid, 0)` is a liveness probe on POSIX only: on Windows it would
+    # terminate whatever process now holds the pid.
+    if sys.platform != "win32":
+        for pid in live:
+            with pytest.raises(ProcessLookupError):
+                os.kill(pid, 0)
 
 
 def test_output_just_under_and_over_the_cap() -> None:

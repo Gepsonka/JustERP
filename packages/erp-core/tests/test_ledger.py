@@ -248,7 +248,8 @@ async def test_post_entries_happy_path_and_cache(
                 _entry("south", "b", 1, 5),
             ],
         )
-    assert len(ids) == 3 and len(set(ids)) == 3
+    assert len(ids) == 3
+    assert len(set(ids)) == 3
     assert await _balances(engine_pool, tenant_a) == {
         ("north", "a"): {"qty": Decimal(8), "amount": Decimal(110)},
         ("south", "b"): {"qty": Decimal(1), "amount": Decimal(5)},
@@ -576,7 +577,6 @@ async def test_concurrent_postings_on_one_dimension_stay_consistent(
     engine_pool: asyncpg.Pool, tenants: tuple[UUID, UUID]
 ) -> None:
     """Ten parallel postings serialise on the advisory lock: nothing is lost."""
-
     tenant_a, _ = tenants
 
     async def _post(index: int) -> None:
@@ -757,7 +757,8 @@ async def test_compiled_ledger_surfaced_for_both_entities(
     assert strict.ledger.dimensions == ["region", "category"]
     assert strict.ledger.amounts == ["qty", "amount"]
     assert strict.ledger.allow_negative is False
-    assert permissive.ledger is not None and permissive.ledger.allow_negative is True
+    assert permissive.ledger is not None
+    assert permissive.ledger.allow_negative is True
 
 
 async def test_compile_rejects_dropped_dimension(

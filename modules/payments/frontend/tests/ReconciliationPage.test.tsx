@@ -1,10 +1,10 @@
-import type { ReactElement, ReactNode } from "react";
+import { I18nProvider } from "@justerp/engine";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactElement, ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
-import { I18nProvider } from "@justerp/engine";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ReconciliationPage } from "../src/ReconciliationPage.js";
 import "../src/index.js";
 
@@ -281,6 +281,7 @@ describe("ReconciliationPage", () => {
       "fetch",
       vi.fn().mockImplementation((url: string, init?: RequestInit) => {
         calls.push(`${init?.method ?? "GET"} ${url}`);
+        // eslint-disable-next-line @typescript-eslint/no-base-to-string -- the value is a JSON scalar at runtime; String() is the intended conversion
         if (init?.body !== undefined) bodies.push(JSON.parse(String(init.body)));
         if (url.includes("payments.BankAccount")) {
           return Promise.resolve({
@@ -389,6 +390,7 @@ describe("ReconciliationPage", () => {
           });
         }
         if (url.includes("/statements/import") && init?.method === "POST") {
+          // eslint-disable-next-line @typescript-eslint/no-base-to-string -- the value is a JSON scalar at runtime; String() is the intended conversion
           bodies.push(JSON.parse(String(init.body)));
           return Promise.resolve({
             ok: true,

@@ -29,7 +29,7 @@ Custom fields stay on their original routes; everything here covers the
 | `DELETE` | `/api/v1/meta/{entity}/view-patches/{view}`               | Reset a view to default                            |
 | `POST`   | `/api/v1/meta/{entity}/property-overrides`                | Create (`field`, `property`, `value`)              |
 | `PATCH`  | `/api/v1/meta/{entity}/property-overrides/{field}/{prop}` | Change an override's value                         |
-| `DELETE` | `/api/v1/meta/{entity}/property-overrides/{field}/{prop}` | Remove an override                                |
+| `DELETE` | `/api/v1/meta/{entity}/property-overrides/{field}/{prop}` | Remove an override                                 |
 | `POST`   | `/api/v1/meta/{entity}/customizations/preview`            | Preview without saving                             |
 | `GET`    | `/api/v1/meta/{entity}/orphans`                           | Orphaned customizations report                     |
 | `DELETE` | `/api/v1/meta/{entity}/customizations/{id}`               | Discard one customization                          |
@@ -53,9 +53,9 @@ patch engine applies at compile time, so no parallel mechanism exists:
 {
   "view": "form",
   "operations": [
-    {"op": "move", "ref": "f_email", "target": "f_name", "position": "before"},
-    {"op": "hide", "ref": "f_phone"},
-    {"op": "set_props", "ref": "f_email", "props": {"label": "Work email"}}
+    { "op": "move", "ref": "f_email", "target": "f_name", "position": "before" },
+    { "op": "hide", "ref": "f_phone" },
+    { "op": "set_props", "ref": "f_email", "props": { "label": "Work email" } }
   ]
 }
 ```
@@ -63,7 +63,7 @@ patch engine applies at compile time, so no parallel mechanism exists:
 A property override is one row per `(field, property)`:
 
 ```json
-{"field": "email", "property": "required", "value": true}
+{ "field": "email", "property": "required", "value": true }
 ```
 
 Overridable properties are `label`, `required`, `read_only`,

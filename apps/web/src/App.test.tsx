@@ -1,8 +1,8 @@
 import { render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App.js";
-import { server } from "./test/msw/server.js";
 import { FakeAuthSidecar } from "./test/msw/auth.js";
+import { server } from "./test/msw/server.js";
 
 beforeEach(() => {
   // Signed out: the sidecar has no session.
@@ -50,9 +50,7 @@ describe("useModuleRoutes", () => {
       routes: [
         {
           path: "/printing/formats/:formatId",
-          component: (() => null) as unknown as import("react").ComponentType<
-            Record<string, unknown>
-          >,
+          component: () => null,
           permission: "printing.PrintFormat:read",
         },
       ],

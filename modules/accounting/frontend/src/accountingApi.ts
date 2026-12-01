@@ -80,17 +80,19 @@ export interface FiscalYearStatus {
   periods: FiscalPeriodStatus[];
 }
 
-function authHeaders(extra?: HeadersInit): HeadersInit {
+/** Plain-object headers only: they are spread into the merged header object. */
+type ApiRequestInit = Omit<RequestInit, "headers"> & { headers?: Record<string, string> };
+
+function authHeaders(extra?: Record<string, string>): Record<string, string> {
   const token = useSessionStore.getState().accessToken;
   return {
     ...(extra ?? {}),
-    ...(token !== null && token !== undefined && token.length > 0
-      ? { authorization: `Bearer ${token}` }
-      : {}),
+
+    ...(token !== null && token.length > 0 ? { authorization: `Bearer ${token}` } : {}),
   };
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function request<T>(path: string, init?: ApiRequestInit): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`${BASE}${path}`, { ...init, headers: authHeaders(init?.headers) });
@@ -102,7 +104,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
-async function resourceRequest<T>(path: string, init?: RequestInit): Promise<T> {
+async function resourceRequest<T>(path: string, init?: ApiRequestInit): Promise<T> {
   let res: Response;
   try {
     res = await fetch(path, { ...init, headers: authHeaders(init?.headers) });

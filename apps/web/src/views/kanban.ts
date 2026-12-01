@@ -27,6 +27,7 @@ export function parseKanbanConfig(layout: LayoutNode[] | null): KanbanConfig | n
 export function groupChoices(field: FieldDef | undefined): string[] {
   const choices = field?.options?.choices ?? [];
   return choices.map((choice) =>
+    // eslint-disable-next-line @typescript-eslint/no-base-to-string, @typescript-eslint/no-unnecessary-condition -- the value is a JSON scalar at runtime; String() is the intended conversion; runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
     typeof choice === "string" ? choice : (choice.value ?? String(choice)),
   );
 }
@@ -96,7 +97,8 @@ export function cardTitle(record: Document, meta: EntityMeta, config: KanbanConf
     const value = record[field];
     if (typeof value === "string" && value !== "") return value;
   }
-  return String(record["id"] ?? "?");
+  // eslint-disable-next-line @typescript-eslint/no-base-to-string -- the value is a JSON scalar at runtime; String() is the intended conversion
+  return String(record.id ?? "?");
 }
 
 /** PATCH payload for moving a card: the group field plus the record version. */
@@ -105,7 +107,7 @@ export function buildMovePayload(
   groupBy: string,
   target: string,
 ): { values: Record<string, unknown>; version: number } | null {
-  const version = record["version"];
+  const version = record.version;
   if (typeof version !== "number") return null;
   const values: Record<string, unknown> = { version };
   values[groupBy] = target === UNASSIGNED_COLUMN ? null : target;

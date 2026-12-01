@@ -1,7 +1,3 @@
-import { useState } from "react";
-import type { FormEvent, JSX } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate, useParams } from "react-router-dom";
 import {
   ApiError,
   formatDateTime,
@@ -43,7 +39,10 @@ import {
   TableRow,
   toast,
 } from "@justerp/ui";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, KeyRound, LogOut, MonitorSmartphone, UserMinus, UserX } from "lucide-react";
+import { useState, type SyntheticEvent, type JSX } from "react";
+import { useNavigate, useParams } from "react-router-dom";
 import { getApi } from "../app/api.js";
 
 function useErrorMessage(): (caught: unknown) => string {
@@ -93,6 +92,7 @@ export function UserDetailPage(): JSX.Element {
       </p>
     );
   }
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
   if (userQuery.isError || userQuery.data === undefined) {
     return (
       <p role="alert" className="text-sm text-destructive">
@@ -163,7 +163,7 @@ function EditMemberCard({ user, onSaved }: { user: TenantUser; onSaved: () => vo
     onError: (caught) => setError(errorMessage(caught)),
   });
 
-  function onSubmit(event: FormEvent): void {
+  function onSubmit(event: SyntheticEvent): void {
     event.preventDefault();
     setError(null);
     save.mutate();
@@ -382,7 +382,7 @@ function DangerZoneCard({
     mutationFn: () => getApi().removeUser(user.id),
     onSuccess: () => {
       toast.success(t("users.detail.removed"));
-      navigate("/app/admin/users");
+      void navigate("/app/admin/users");
     },
     onError: (caught) => toast.error(errorMessage(caught)),
   });

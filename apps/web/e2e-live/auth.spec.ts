@@ -18,7 +18,7 @@ import { stackEnv } from "./stack-env.js";
  * Without that port the specs skip (CI sets it, so they always run there).
  */
 const pilot = readPilot();
-const smtpPort = Number(process.env["LIVE_SMTP_PORT"] ?? "0");
+const smtpPort = Number(process.env.LIVE_SMTP_PORT ?? "0");
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 
 const run = randomBytes(4).toString("hex");
@@ -152,7 +152,7 @@ test.describe("identity through the auth sidecar", () => {
     await signIn(page, invitee.email, newPassword);
     const tokens: string[] = [];
     page.on("request", (request) => {
-      const header = request.headers()["authorization"];
+      const header = request.headers().authorization;
       if (request.url().includes("/api/v1/me") && header !== undefined) tokens.push(header);
     });
     // The shell shows the active tenant's id in full in the title.

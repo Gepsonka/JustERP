@@ -215,7 +215,7 @@ async def test_accounts_user_cannot_close_but_manager_can(
     periods = await api_request(
         admin_app, "GET", "/api/v1/resource/accounting.FiscalPeriod?limit=100&order_by=start_date"
     )
-    first = sorted(periods.json()["items"], key=lambda row: row["start_date"])[0]
+    first = min(periods.json()["items"], key=lambda row: row["start_date"])
     refused = await api_request(user_app, "POST", f"/api/v1/accounting/periods/{first['id']}/close")
     assert refused.status_code == 403, refused.text
     allowed = await api_request(

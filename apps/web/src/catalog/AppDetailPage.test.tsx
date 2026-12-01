@@ -1,8 +1,3 @@
-import { http, HttpResponse } from "msw";
-import { screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
-import { Route, Routes } from "react-router-dom";
 import {
   useSessionStore,
   useUiStore,
@@ -12,9 +7,14 @@ import {
   type ModulePlan,
   type PlatformJob,
 } from "@justerp/engine";
-import { AppDetailPage } from "./AppDetailPage.js";
-import { renderWithProviders } from "../test/render.js";
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+import { Route, Routes } from "react-router-dom";
+import { describe, expect, it } from "vitest";
 import { server } from "../test/msw/server.js";
+import { renderWithProviders } from "../test/render.js";
+import { AppDetailPage } from "./AppDetailPage.js";
 
 function detail(overrides: Partial<ModuleDetail> = {}): ModuleDetail {
   return {

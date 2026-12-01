@@ -108,7 +108,7 @@ async def test_post_voucher_contract(
                 posting_date=date(2026, 2, 1),
                 lines=[
                     {"account": cash, "debit": Decimal("NaN"), "credit": Decimal(0)},
-                    {"account": income, "debit": Decimal(0), "credit": Decimal("100")},
+                    {"account": income, "debit": Decimal(0), "credit": Decimal(100)},
                 ],
             )
 

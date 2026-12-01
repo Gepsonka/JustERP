@@ -1,7 +1,3 @@
-import { useState } from "react";
-import type { JSX } from "react";
-import { useNavigate } from "react-router-dom";
-import { Receipt, ReceiptText } from "lucide-react";
 import { useI18n, type RecordActionSlotProps } from "@justerp/engine";
 import {
   Button,
@@ -14,6 +10,9 @@ import {
   Input,
   Label,
 } from "@justerp/ui";
+import { Receipt, ReceiptText } from "lucide-react";
+import { useState, type JSX } from "react";
+import { useNavigate } from "react-router-dom";
 import { INVOICE_ENTITY, makeInvoice, type InvoiceSource } from "./invoicingApi.js";
 
 interface SourceConfig {
@@ -149,7 +148,7 @@ function InvoiceDialog({
       });
       reload?.();
       onClose();
-      navigate(`/app/${INVOICE_ENTITY[config.source]}/${created.invoice.id}`);
+      void navigate(`/app/${INVOICE_ENTITY[config.source]}/${created.invoice.id}`);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : t("invoicing.dialog.create_failed"));
     } finally {

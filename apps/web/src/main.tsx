@@ -1,12 +1,12 @@
-import { StrictMode } from "react";
-import { createRoot } from "react-dom/client";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { frontendRegistry } from "@justerp/engine";
 import { registerDefaultWidgets } from "@justerp/ui";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { StrictMode } from "react";
+import { createRoot } from "react-dom/client";
 import "./index.css";
 import { App } from "./App.js";
-import { frontendModules } from "./modules/index.js";
 import { kernelFrontendModule } from "./kernelFrontend.js";
+import { frontendModules } from "./modules/index.js";
 
 registerDefaultWidgets(frontendRegistry);
 frontendRegistry.registerModule(kernelFrontendModule);

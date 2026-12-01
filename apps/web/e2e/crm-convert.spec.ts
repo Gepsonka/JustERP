@@ -1,8 +1,8 @@
 import type { Page, Route } from "@playwright/test";
-import { expect, test } from "./hermetic.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
-import { KERNEL_FEATURES_ON, stubFeatureVerdicts } from "./fixtures.js";
 import { stubAuth } from "./auth-stubs.js";
+import { KERNEL_FEATURES_ON, stubFeatureVerdicts } from "./fixtures.js";
+import { expect, test } from "./hermetic.js";
 
 const ENTITY = "crm.Lead";
 const DOC = "lead-1";

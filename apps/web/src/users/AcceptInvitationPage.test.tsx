@@ -1,14 +1,13 @@
-import userEvent from "@testing-library/user-event";
-import { render, screen, waitFor } from "@testing-library/react";
-import { http, HttpResponse } from "msw";
-import { beforeEach, describe, expect, it } from "vitest";
+import { useSessionStore, I18nProvider } from "@justerp/engine";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import { useSessionStore } from "@justerp/engine";
-import { I18nProvider } from "@justerp/engine";
-import { testI18nMessages } from "../test/render.js";
-import { server } from "../test/msw/server.js";
+import { beforeEach, describe, expect, it } from "vitest";
 import { FakeAuthSidecar } from "../test/msw/auth.js";
+import { server } from "../test/msw/server.js";
+import { testI18nMessages } from "../test/render.js";
 import { AcceptInvitationPage } from "./AcceptInvitationPage.js";
 
 let sidecar = new FakeAuthSidecar({ signedIn: true, account: { tenantId: null } });

@@ -1,5 +1,5 @@
-import { useEffect } from "react";
 import { ApiError, useSessionStore, type TenantTheme } from "@justerp/engine";
+import { useEffect } from "react";
 import { getApi } from "../app/api.js";
 
 /**
@@ -72,10 +72,10 @@ export function readCachedTheme(
     const parsed: unknown = JSON.parse(raw);
     if (typeof parsed !== "object" || parsed === null) return null;
     const record = parsed as Record<string, unknown>;
-    if (typeof record["css"] !== "string" || typeof record["etag"] !== "string") return null;
-    const brand = record["brand"];
+    if (typeof record.css !== "string" || typeof record.etag !== "string") return null;
+    const brand = record.brand;
     if (brand !== null && typeof brand !== "string") return null;
-    return { css: record["css"], etag: record["etag"], brand };
+    return { css: record.css, etag: record.etag, brand };
   } catch {
     return null;
   }

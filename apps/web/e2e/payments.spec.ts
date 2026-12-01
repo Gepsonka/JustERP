@@ -1,6 +1,6 @@
 import type { Page, Route } from "@playwright/test";
-import { expect, test } from "./hermetic.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
+import { stubAuth } from "./auth-stubs.js";
 import {
   KERNEL_FEATURES_ON,
   stubBrandingEmpty,
@@ -11,7 +11,7 @@ import {
   stubTenantThemeDefault,
   stubThemeMode,
 } from "./fixtures.js";
-import { stubAuth } from "./auth-stubs.js";
+import { expect, test } from "./hermetic.js";
 
 const SALES_INVOICE = "invoicing.SalesInvoice";
 const PAYMENT = "payments.PaymentEntry";

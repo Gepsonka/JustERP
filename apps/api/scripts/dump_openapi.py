@@ -202,7 +202,7 @@ def selected_targets(target: str) -> list[str]:
     """Expand ``--target`` to ``['kernel', 'module:<name>', ..., 'merged']``."""
     if target == "all":
         return ["kernel", *[f"module:{name}" for name in module_snapshot_names()], "merged"]
-    if target == "kernel" or target == "merged":
+    if target in {"kernel", "merged"}:
         return [target]
     if target.startswith("module:"):
         name = target.split(":", 1)[1]
@@ -259,6 +259,7 @@ def check_target(target: str) -> str | None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Write (or with ``--check`` compare) the OpenAPI snapshots; return the exit code."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--check",

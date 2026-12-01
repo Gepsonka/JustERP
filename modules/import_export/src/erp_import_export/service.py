@@ -97,7 +97,8 @@ async def preview_import(
     engine: EngineHandle, entity_key: str, file_name: str, data: bytes
 ) -> dict[str, Any]:
     """Store the upload and return the preview: columns, suggested mapping,
-    type-converted sample rows, and dry-run validation of the first rows."""
+    type-converted sample rows, and dry-run validation of the first rows.
+    """
     if len(data) > limits.MAX_UPLOAD_BYTES:
         raise errors.ValidationError(
             f"Invalid file: {len(data)} bytes, at most {limits.MAX_UPLOAD_BYTES}",
@@ -228,7 +229,6 @@ async def run_import(
     atomic: bool = False,
 ) -> dict[str, Any]:
     """Run the confirmed import row by row through the write path."""
-
     if mode not in ("create", "update"):
         raise errors.ValidationError(
             f"Invalid mode {mode!r}: expected 'create' or 'update'",

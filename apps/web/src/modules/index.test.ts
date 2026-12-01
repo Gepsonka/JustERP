@@ -8,8 +8,8 @@ import {
   parseDepends,
   renderModulesIndex,
   sortByDependency,
+  type DiscoveredFrontendModule,
 } from "../../scripts/generate-modules.js";
-import type { DiscoveredFrontendModule } from "../../scripts/generate-modules.js";
 
 const thisDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(thisDir, "..", "..", "..", "..");

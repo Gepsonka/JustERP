@@ -87,7 +87,7 @@ async def _service(registries: EngineRegistries) -> StockService:
     provided = registries.services.optional(STOCK_SERVICE)
     if provided is None:  # pragma: no cover - wiring is verified at startup
         return StockService()
-    return cast(StockService, provided)
+    return cast("StockService", provided)
 
 
 @router.get(

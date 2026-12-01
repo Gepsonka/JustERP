@@ -19,28 +19,34 @@ class PresigningClient(Protocol):
     """Structural type for the boto3 S3 client surface we use (stubbed in tests)."""
 
     # ast-grep-ignore: no-ellipsis-body -- Protocol member; ... is the full definition.
-    def generate_presigned_url(
-        self, operation: str, Params: dict[str, Any], ExpiresIn: int
-    ) -> str: ...
+    def generate_presigned_url(self, operation: str, Params: dict[str, Any], ExpiresIn: int) -> str:
+        """S3 ``generate_presigned_url`` (boto3 signature)."""
 
     # ast-grep-ignore: no-ellipsis-body -- Protocol member; ... is the full definition.
-    def head_bucket(self, Bucket: str) -> dict[str, Any]: ...
+    def head_bucket(self, Bucket: str) -> dict[str, Any]:
+        """S3 ``head_bucket`` (boto3 signature)."""
 
     # ast-grep-ignore: no-ellipsis-body -- Protocol member; ... is the full definition.
-    def create_bucket(self, Bucket: str) -> dict[str, Any]: ...
+    def create_bucket(self, Bucket: str) -> dict[str, Any]:
+        """S3 ``create_bucket`` (boto3 signature)."""
 
     # ast-grep-ignore: no-ellipsis-body -- Protocol member; ... is the full definition.
-    def head_object(self, Bucket: str, Key: str) -> dict[str, Any]: ...
+    def head_object(self, Bucket: str, Key: str) -> dict[str, Any]:
+        """S3 ``head_object`` (boto3 signature)."""
 
     # ast-grep-ignore: no-ellipsis-body -- Protocol member; ... is the full definition.
-    def get_object(self, Bucket: str, Key: str, Range: str | None = None) -> dict[str, Any]: ...
+    def get_object(self, Bucket: str, Key: str, Range: str | None = None) -> dict[str, Any]:
+        """S3 ``get_object`` (boto3 signature)."""
 
     # ast-grep-ignore: no-ellipsis-body -- Protocol member; ... is the full definition.
-    def delete_object(self, Bucket: str, Key: str) -> dict[str, Any]: ...
+    def delete_object(self, Bucket: str, Key: str) -> dict[str, Any]:
+        """S3 ``delete_object`` (boto3 signature)."""
 
 
 @dataclass(frozen=True)
 class S3Settings:
+    """Connection settings for the S3-compatible attachment store."""
+
     endpoint_url: str
     access_key: str
     secret_key: str

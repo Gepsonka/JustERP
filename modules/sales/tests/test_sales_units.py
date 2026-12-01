@@ -21,23 +21,23 @@ from erp_sales.totals import compute_totals, price_line, round_money
 
 
 def test_round_money_rules() -> None:
-    assert round_money(Decimal("2.5"), decimal_places=0) == Decimal("3")
-    assert round_money(Decimal("2.5"), decimal_places=0, rounding="half_even") == Decimal("2")
-    assert round_money(Decimal("3.5"), decimal_places=0, rounding="half_even") == Decimal("4")
-    assert round_money(Decimal("2.51"), decimal_places=0, rounding="down") == Decimal("2")
-    assert round_money(Decimal("2.51"), decimal_places=0, rounding="up") == Decimal("3")
+    assert round_money(Decimal("2.5"), decimal_places=0) == Decimal(3)
+    assert round_money(Decimal("2.5"), decimal_places=0, rounding="half_even") == Decimal(2)
+    assert round_money(Decimal("3.5"), decimal_places=0, rounding="half_even") == Decimal(4)
+    assert round_money(Decimal("2.51"), decimal_places=0, rounding="down") == Decimal(2)
+    assert round_money(Decimal("2.51"), decimal_places=0, rounding="up") == Decimal(3)
     assert round_money(Decimal("10.333"), decimal_places=2) == Decimal("10.33")
     assert round_money(Decimal("10.335"), decimal_places=2) == Decimal("10.34")
-    assert round_money(Decimal("7"), decimal_places=3) == Decimal("7.000")
+    assert round_money(Decimal(7), decimal_places=3) == Decimal("7.000")
 
 
 def test_round_money_rejects_float_and_bad_rules() -> None:
     with pytest.raises(ValueError):
         round_money(2.5)  # type: ignore[arg-type]
     with pytest.raises(ValueError):
-        round_money(Decimal("1"), decimal_places=7)
+        round_money(Decimal(1), decimal_places=7)
     with pytest.raises(ValueError):
-        round_money(Decimal("1"), rounding="bankers")
+        round_money(Decimal(1), rounding="bankers")
 
 
 def test_price_line_math() -> None:
@@ -106,7 +106,8 @@ class _StubStore:
         self.calls.append((where, order_by))
         # The store is tenant-bound: rows of other tenants never match,
         # and the caller never passes tenant_id in the filter.
-        assert where is not None and "tenant_id" not in str(where)
+        assert where is not None
+        assert "tenant_id" not in str(where)
         clauses = where.get("and", []) if isinstance(where, dict) else []
         item: Any = None
         currency: Any = None
@@ -122,7 +123,9 @@ class _StubStore:
                 for branch in leaf["or"]:
                     if isinstance(branch, dict) and branch.get("op") in ("<=", ">="):
                         on_date = branch.get("value")
-        assert item is not None and currency is not None and on_date is not None
+        assert item is not None
+        assert currency is not None
+        assert on_date is not None
         assert order_by == ["valid_from DESC NULLS LAST", "id DESC"]
         probe = date.fromisoformat(str(on_date)) if isinstance(on_date, str) else on_date
         candidates = [
@@ -155,7 +158,7 @@ async def test_default_pricing_picks_latest_covering_row(
             "tenant_id": tenant_id,
             "item": item,
             "currency_code": "USD",
-            "price": Decimal("10"),
+            "price": Decimal(10),
             "valid_from": None,
             "valid_until": None,
         },
@@ -163,7 +166,7 @@ async def test_default_pricing_picks_latest_covering_row(
             "tenant_id": tenant_id,
             "item": item,
             "currency_code": "USD",
-            "price": Decimal("12"),
+            "price": Decimal(12),
             "valid_from": date(2026, 1, 1),
             "valid_until": None,
         },
@@ -184,24 +187,24 @@ async def test_default_pricing_picks_latest_covering_row(
         tenant_id,
         item,
         uuid4(),
-        Decimal("1"),
+        Decimal(1),
         date(2025, 6, 1),
-    ) == Decimal("10")
+    ) == Decimal(10)
     assert await service.price_for(
         connection,  # type: ignore[arg-type]
         tenant_id,
         item,
         uuid4(),
-        Decimal("1"),
+        Decimal(1),
         date(2026, 6, 1),
-    ) == Decimal("12")
+    ) == Decimal(12)
     assert (
         await service.price_for(
             connection,  # type: ignore[arg-type]
             tenant_id,
             item,
             uuid4(),
-            Decimal("1"),
+            Decimal(1),
             date(2026, 6, 1),
             currency="EUR",
         )
@@ -225,7 +228,7 @@ async def test_pricing_service_is_overridable_through_the_registry() -> None:
             currency: str = "USD",
         ) -> Decimal | None:
             _ = (connection, tenant_id, item, customer, quantity, on_date, currency)
-            return Decimal("1")
+            return Decimal(1)
 
     registry = ServiceRegistry()
     registry.register_module("sales", [])

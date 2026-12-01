@@ -5,13 +5,7 @@
     "jsx": "react-jsx",
     "baseUrl": ".",
     "paths": {},
-    "types": [
-      "node"
-    ]
+    "types": ["node"]
   },
-  "include": [
-    "src",
-    "tests",
-    "scripts"
-  ]
+  "include": ["src", "tests", "scripts", "vitest.config.ts", "vitest.setup.ts"]
 }

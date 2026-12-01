@@ -26,7 +26,8 @@ def _load_generator() -> ModuleType:
     """Load the generator script by path (no install needed)."""
     path = SCRIPTS_DIR / "generate_api_reference.py"
     spec = importlib.util.spec_from_file_location("generate_api_reference", path)
-    assert spec is not None and spec.loader is not None
+    assert spec is not None
+    assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules["generate_api_reference"] = module
     spec.loader.exec_module(module)

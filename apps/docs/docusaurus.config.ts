@@ -1,5 +1,5 @@
-import type { Config, Plugin } from "@docusaurus/types";
 import type * as Preset from "@docusaurus/preset-classic";
+import type { Config, Plugin } from "@docusaurus/types";
 
 // elkjs (via @mermaid-js/layout-elk) calls require.resolveWeak at module
 // scope, which does not exist in the Node SSR bundle. No page uses an ELK

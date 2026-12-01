@@ -1,11 +1,11 @@
-import { useEffect } from "react";
-import { useQuery } from "@tanstack/react-query";
 import {
   formatCurrencyDecimal,
   formatDate,
   formatDecimalString,
   formatPercentValue,
 } from "@justerp/engine";
+import { useQuery } from "@tanstack/react-query";
+import { useEffect } from "react";
 import {
   fetchBalanceSheetStatement,
   fetchDrillDown,
@@ -134,16 +134,16 @@ export function statementColumnLabel(
 ): string {
   const args = column.label_args ?? {};
   if (column.label_code === "as_of") {
-    const date = args["date"] ?? column.end_date;
+    const date = args.date ?? column.end_date;
     return `${t("accounting.statements.as_of")} ${formatDate(date, language)}`;
   }
   if (column.label_code === "date") {
-    return formatDate(args["date"] ?? column.end_date, language);
+    return formatDate(args.date ?? column.end_date, language);
   }
   if (column.label_code === "range" && column.start_date !== null) {
     return t("accounting.statements.period_range", {
-      from: formatDate(args["from"] ?? column.start_date, language),
-      to: formatDate(args["to"] ?? column.end_date, language),
+      from: formatDate(args.from ?? column.start_date, language),
+      to: formatDate(args.to ?? column.end_date, language),
     });
   }
   return column.label;

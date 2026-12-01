@@ -1,7 +1,7 @@
 import { expect, type Page, type Route } from "@playwright/test";
 import { stubEmptyActivity } from "./activity-stubs.js";
-import { stubShellBoot, stubThemeMode } from "./fixtures.js";
 import { stubAuth } from "./auth-stubs.js";
+import { stubShellBoot, stubThemeMode } from "./fixtures.js";
 
 function json(route: Route, status: number, body: unknown): Promise<void> {
   return route.fulfill({

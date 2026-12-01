@@ -410,7 +410,6 @@ async def delete_asset(kind: str, ctx: CurrentContext, tx: TransactionContext) -
     _require_admin(ctx)
     _check_kind(kind)
     await _delete_asset(kind, ctx, tx, None)
-    return None
 
 
 @router.get(
@@ -500,7 +499,6 @@ async def delete_company_asset(
     parsed = parse_company_id(company_id)
     await require_live_company(parsed, ctx, tx)
     await _delete_asset(kind, ctx, tx, parsed)
-    return None
 
 
 @router.get(

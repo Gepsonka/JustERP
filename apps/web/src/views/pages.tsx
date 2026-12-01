@@ -1,14 +1,14 @@
-import type { JSX } from "react";
-import { Navigate, useParams } from "react-router-dom";
 import {
   entityFromSettingsPath,
   settingsPathFor,
   type FrontendNavigationEntry,
 } from "@justerp/engine";
+import type { JSX } from "react";
+import { Navigate, useParams } from "react-router-dom";
 import { useEntityMeta } from "../engine/metadata.js";
 import { useNavigation } from "../engine/navigation.js";
-import { FormView } from "./FormView.js";
 import { EntityViews } from "./EntityViews.js";
+import { FormView } from "./FormView.js";
 
 /**
  * Singleton evidence for one entity (issue 180): a settings entry in the

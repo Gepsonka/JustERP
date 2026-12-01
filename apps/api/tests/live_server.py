@@ -61,7 +61,11 @@ async def live_server(
 
 
 async def dispatch_until_drained(
-    worker: Any, tenant_id: Any, *, min_rows: int = 1, timeout: float = 15.0
+    worker: Any,
+    tenant_id: Any,
+    *,
+    min_rows: int = 1,
+    timeout: float = 15.0,  # noqa: ASYNC109 test deadline forwarded to asyncio.wait_for
 ) -> list[Any]:
     """Dispatch until the tenant's outbox is empty (deadline-guarded).
 
@@ -95,12 +99,12 @@ async def dispatch_until_drained(
         await asyncio.sleep(0.05)
 
 
-async def next_line(lines: AsyncIterator[str], timeout: float = 10.0) -> str:
+async def next_line(lines: AsyncIterator[str], timeout: float = 10.0) -> str:  # noqa: ASYNC109 test deadline forwarded to asyncio.wait_for
     """Next SSE line off one shared stream iterator; hard timeout."""
     return await asyncio.wait_for(lines.__anext__(), timeout=timeout)
 
 
-async def next_data_payload(lines: AsyncIterator[str], timeout: float = 10.0) -> dict[str, Any]:
+async def next_data_payload(lines: AsyncIterator[str], timeout: float = 10.0) -> dict[str, Any]:  # noqa: ASYNC109 test deadline forwarded to asyncio.wait_for
     """Next SSE ``data:`` payload off one shared stream iterator.
 
     Skips heartbeat comments; the overall deadline (not per line) bounds

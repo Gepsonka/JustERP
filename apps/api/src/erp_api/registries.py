@@ -130,7 +130,7 @@ def _load_runtime_manifests() -> dict[str, ModuleManifest]:
     for candidate in sorted(modules_dir.glob("*/module.yaml")):
         try:
             manifest = load_manifest(candidate)
-        except Exception:
+        except Exception:  # noqa: S112 one unreadable item is skipped; the rest still load
             continue
         if manifest.name == candidate.parent.name:
             manifests[manifest.name] = manifest

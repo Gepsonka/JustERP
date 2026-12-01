@@ -20,7 +20,8 @@ import pytest
 def _load_script(name: str) -> ModuleType:
     path = Path(__file__).resolve().parents[1] / f"{name}.py"
     spec = importlib.util.spec_from_file_location(name, path)
-    assert spec is not None and spec.loader is not None
+    assert spec is not None
+    assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
     spec.loader.exec_module(module)
@@ -130,7 +131,8 @@ def test_alias_leak_is_flagged(tmp_path: Path) -> None:
     )
     injected = {"barcode": {"python-barcode"}}
     violations = check.run_check(root, injected)
-    assert len(violations) == 1 and "python-barcode" in violations[0]
+    assert len(violations) == 1
+    assert "python-barcode" in violations[0]
 
 
 def test_tests_only_import_is_ignored(tmp_path: Path) -> None:

@@ -1,5 +1,3 @@
-import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import {
   ApiError,
   useSessionStore,
@@ -7,6 +5,8 @@ import {
   type Branding,
   type CompanyBranding,
 } from "@justerp/engine";
+import { useQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 import { getApi } from "../app/api.js";
 import { brandingKeys } from "./queryKeys.js";
 
@@ -173,7 +173,7 @@ export function useBranding(companyId?: string | null): { logoUrl: string | null
     return () => {
       cancelled = true;
     };
-  }, [tenantId, company, data]);
+  }, [tenantId, company, data, resolvedCompany]);
   useEffect(() => {
     applyFavicon(blobs.favicon);
   }, [blobs.favicon]);

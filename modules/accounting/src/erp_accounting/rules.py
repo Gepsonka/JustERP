@@ -45,7 +45,7 @@ MAX_VOUCHER_LINES: Final = 1000
 #: Outer sane bound on every amount (numeric(20,4)-style, issue #59
 #: review): below 1e16 in absolute value, mirrored by CHECK constraints
 #: so the database holds the bound whatever code posts the rows.
-MAX_AMOUNT: Final = Decimal("10000000000000000")
+MAX_AMOUNT: Final = Decimal(10000000000000000)
 
 #: Decimal places assumed when no currency resolves one (issue #59
 #: review): the transaction currency's own places win whenever

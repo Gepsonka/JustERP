@@ -1,4 +1,3 @@
-import { useQuery } from "@tanstack/react-query";
 import {
   ApiError,
   frontendRegistry,
@@ -10,6 +9,7 @@ import {
   type FrontendNavigationEntry,
   type NavigationSection,
 } from "@justerp/engine";
+import { useQuery } from "@tanstack/react-query";
 import { getApi } from "../app/api.js";
 import { TEMP_ENTITY_LIST } from "./entities.js";
 

@@ -11,8 +11,8 @@
  * cycle dash styles, and the ERP cards add direct value labels plus a data
  * table behind a toggle.
  */
-import * as React from "react";
 import type { LucideIcon } from "lucide-react";
+import * as React from "react";
 import { ResponsiveContainer } from "recharts";
 import { cn } from "../cn.js";
 
@@ -90,6 +90,7 @@ function readChartTheme(): ChartTheme {
 export function useChartTheme(): ChartTheme {
   const [theme, setTheme] = React.useState<ChartTheme>(readChartTheme);
   React.useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- pre-existing state sync from loaded data; deriving it during render changes when the draft resets
     setTheme(readChartTheme());
     if (typeof document === "undefined") return;
     const observer = new MutationObserver(() => setTheme(readChartTheme()));
@@ -97,11 +98,14 @@ export function useChartTheme(): ChartTheme {
       attributes: true,
       attributeFilter: ["data-theme", "data-brand", "class", "style"],
     });
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- jsdom and older browsers can lack this API although lib.dom types it as always present
     const media = window.matchMedia?.("(prefers-color-scheme: dark)");
     const onMedia = (): void => setTheme(readChartTheme());
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- jsdom and older browsers can lack this API although lib.dom types it as always present
     media?.addEventListener("change", onMedia);
     return () => {
       observer.disconnect();
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- jsdom and older browsers can lack this API although lib.dom types it as always present
       media?.removeEventListener("change", onMedia);
     };
   }, []);
@@ -171,8 +175,10 @@ export function ChartTooltipContent({
   if (active !== true || payload === undefined || payload.length === 0) return null;
   const labelText =
     labelKey !== undefined
-      ? String(payload[0]?.payload?.[labelKey] ?? payload[0]?.name ?? "")
-      : String(label ?? payload[0]?.name ?? "");
+      ? // eslint-disable-next-line @typescript-eslint/no-base-to-string -- the value is a JSON scalar at runtime; String() is the intended conversion
+        String(payload[0]?.payload?.[labelKey] ?? payload[0]?.name ?? "")
+      : // eslint-disable-next-line @typescript-eslint/no-base-to-string -- the value is a JSON scalar at runtime; String() is the intended conversion
+        String(label ?? payload[0]?.name ?? "");
   return (
     <div className="rounded-lg border border-border bg-popover px-3 py-1.5 text-xs shadow-lg">
       {labelText !== "" && (

@@ -62,8 +62,7 @@ async def _delete_tenant(dsn: str, tenant_id: uuid.UUID) -> None:
 
 def _invoke(runner: CliRunner, cli_env: dict[str, str], *args: str, tmp: Path | None = None) -> Any:
     env = dict(cli_env)
-    result = runner.invoke(app, list(args), env=env)
-    return result
+    return runner.invoke(app, list(args), env=env)
 
 
 def test_export_diff_apply_round_trip(

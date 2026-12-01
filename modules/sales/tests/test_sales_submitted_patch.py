@@ -167,6 +167,6 @@ async def test_submitted_delivery_note_patch_stays_frozen(sales_tenants: dict[st
             UUID(warehouse["id"]),
             UUID(item_id),
         )
-        assert Decimal(str(bin_qty)) == Decimal("7")
+        assert Decimal(str(bin_qty)) == Decimal(7)
     finally:
         await admin.close()

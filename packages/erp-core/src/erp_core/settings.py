@@ -53,8 +53,7 @@ def _snapshotted(item: CompiledField) -> bool:
     """Whether a compiled field joins the settings snapshot."""
     return (
         item.storage in _SNAPSHOT_STORAGES
-        and item.type != "table"
-        and item.type != "computed"
+        and item.type not in {"table", "computed"}
         and not item.read_only
     )
 
@@ -105,7 +104,7 @@ def build_settings_model(entity: CompiledEntity) -> type[BaseModel]:
         if default is None:
             annotation = annotation | None
         definitions[item.name] = (annotation, Field(default=default))
-    model = cast(
+    return cast(
         "type[BaseModel]",
         create_model(
             f"{entity.key.replace('.', '_')}Settings",
@@ -113,7 +112,6 @@ def build_settings_model(entity: CompiledEntity) -> type[BaseModel]:
             **definitions,
         ),
     )
-    return model
 
 
 def get_settings_model(

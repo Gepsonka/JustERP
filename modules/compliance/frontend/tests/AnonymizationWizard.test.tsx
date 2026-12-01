@@ -1,7 +1,7 @@
-import type { ReactElement } from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@justerp/engine";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { ReactElement } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AnonymizationWizard } from "../src/AnonymizationWizard.js";
 // Side-effect import: registers the module catalog loaders (issue 254 §5),
 // so these tests prove the real load path, not a stubbed one.

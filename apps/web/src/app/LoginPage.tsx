@@ -1,10 +1,9 @@
-import { useState } from "react";
-import type { FormEvent, JSX } from "react";
-import { Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useI18n } from "@justerp/engine";
-import { NoTenantError, useAuth } from "./auth.js";
-import { DEFAULT_AFTER_LOGIN, safeNextPath } from "./api.js";
+import { useState, type SyntheticEvent, type JSX } from "react";
+import { Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { LanguageSwitcher } from "../i18n/LanguageSwitcher.js";
+import { DEFAULT_AFTER_LOGIN, safeNextPath } from "./api.js";
+import { NoTenantError, useAuth } from "./auth.js";
 
 interface LocationState {
   from?: string;
@@ -32,13 +31,13 @@ export function LoginPage(): JSX.Element {
     return <Navigate to={from} replace />;
   }
 
-  async function onSubmit(event: FormEvent): Promise<void> {
+  async function onSubmit(event: SyntheticEvent): Promise<void> {
     event.preventDefault();
     setError(null);
     setPending(true);
     try {
       await signIn(email.trim(), password);
-      navigate(from, { replace: true });
+      void navigate(from, { replace: true });
     } catch (caught) {
       setError(
         caught instanceof NoTenantError

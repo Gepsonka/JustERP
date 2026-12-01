@@ -1,5 +1,3 @@
-import { useState } from "react";
-import type { FormEvent, JSX } from "react";
 import { ApiError, formatList, useI18n, type ModuleProfile } from "@justerp/engine";
 import {
   Badge,
@@ -20,8 +18,8 @@ import {
   Label,
 } from "@justerp/ui";
 import { EyeOff, Pencil, Plus, Trash2, UserMinus, UserPlus } from "lucide-react";
+import { useState, type SyntheticEvent, type JSX } from "react";
 import { useModuleCatalog } from "../catalog/useModules.js";
-import { UserPicker } from "./UserPicker.js";
 import {
   useAssignModuleProfile,
   useCreateModuleProfile,
@@ -31,6 +29,7 @@ import {
   useUnassignModuleProfile,
   useUpdateModuleProfile,
 } from "./useAccess.js";
+import { UserPicker } from "./UserPicker.js";
 
 function ModuleDialog({
   profile,
@@ -63,7 +62,7 @@ function ModuleDialog({
     ];
   }
 
-  async function onSubmit(event: FormEvent): Promise<void> {
+  async function onSubmit(event: SyntheticEvent): Promise<void> {
     event.preventDefault();
     setError(null);
     const blockedModules = parseModules(blocked);
@@ -185,6 +184,7 @@ function ModuleProfileDetail({ profileId }: { profileId: string }): JSX.Element 
       </p>
     );
   }
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
   if (detailQuery.isError || detailQuery.data === undefined) {
     return (
       <p role="alert" className="text-sm text-destructive">

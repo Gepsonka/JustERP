@@ -12,8 +12,8 @@ from typing import Any
 from uuid import UUID
 
 import asyncpg
-import erp_api.resource.lifecycle as lifecycle
 import pytest
+from erp_api.resource import lifecycle
 from inventory_helpers import ADMIN_DSN, api_request, app_for
 
 pytestmark = pytest.mark.db

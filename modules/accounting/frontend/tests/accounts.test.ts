@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { buildAccountTree } from "../src/accounts.js";
 import type { AccountDocument } from "../src/accountingApi.js";
+import { buildAccountTree } from "../src/accounts.js";
 
 function account(overrides: Partial<AccountDocument> & { id: string }): AccountDocument {
   return {

@@ -1,5 +1,5 @@
-import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import type { TenantMembership } from "@justerp/engine";
+import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { getApi } from "./api.js";
 
 /** Shared `session/tenants` query key (tenant switcher + shell company resolution). */

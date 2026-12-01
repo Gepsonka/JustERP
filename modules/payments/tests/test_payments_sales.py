@@ -243,7 +243,7 @@ async def test_register_payment_route_creates_and_submits_for_the_invoice(
     body = response.json()
     assert body["payment"]["status"] == "Submitted"
     assert Decimal(body["payment"]["unallocated_amount"]) == Decimal(0)
-    assert Decimal(body["invoice"]["outstanding_amount"]) == Decimal("40")
+    assert Decimal(body["invoice"]["outstanding_amount"]) == Decimal(40)
     assert body["invoice"]["status"] == "Partially Paid"
 
 

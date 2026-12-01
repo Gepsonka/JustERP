@@ -3,8 +3,8 @@
  * Lives outside the component file so the label-cache behaviour stays
  * unit-testable without mounting the form.
  */
-import { LINK_LABEL_TTL_MS } from "@justerp/ui";
 import { recordTitle, type EntityMeta } from "@justerp/engine";
+import { LINK_LABEL_TTL_MS } from "@justerp/ui";
 import { getApi } from "../app/api.js";
 
 /** Compiled metadata shared across the fields of one form. */

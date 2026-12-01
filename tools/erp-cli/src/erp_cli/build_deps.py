@@ -70,13 +70,20 @@ class FetchedModuleLike(Protocol):
     """Structural shape of ``erp_cli.build.FetchedModule`` (avoids a circular import)."""
 
     @property
-    def kind(self) -> str: ...
+    def kind(self) -> str:
+        """Where the module came from (``builtin``, ``path``, ``git`` or ``package``)."""
+
     @property
-    def source_dir(self) -> Path: ...
+    def source_dir(self) -> Path:
+        """Directory the module was fetched into."""
+
     @property
-    def has_backend(self) -> bool: ...
+    def has_backend(self) -> bool:
+        """Whether the module ships a Python backend."""
+
     @property
-    def pin(self) -> dict[str, str]: ...
+    def pin(self) -> dict[str, str]:
+        """The resolved source pin of the module."""
 
 
 def _direct_requirements(

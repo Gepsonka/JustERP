@@ -128,7 +128,11 @@ describe("ErrorBoundary", () => {
       if (shouldThrow) throw new Error("custom");
       return <p>Custom recovered</p>;
     }
-    render(<ErrorBoundary fallback={customFallback}>{<Flaky />}</ErrorBoundary>);
+    render(
+      <ErrorBoundary fallback={customFallback}>
+        <Flaky />
+      </ErrorBoundary>,
+    );
     expect(screen.getByRole("alert")).toBeInTheDocument();
     shouldThrow = false;
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));

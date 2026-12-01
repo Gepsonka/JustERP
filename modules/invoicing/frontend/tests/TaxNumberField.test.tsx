@@ -1,9 +1,9 @@
-// @vitest-environment jsdom
+// @vitest-environment justerp-jsdom
 import "@testing-library/jest-dom/vitest";
+import { I18nProvider, type FieldDef } from "@justerp/engine";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { I18nProvider, type FieldDef } from "@justerp/engine";
 import { TaxNumberField } from "../src/TaxNumberField.js";
 
 const def: FieldDef = { name: "tax_number", type: "data", label: "Tax number" };

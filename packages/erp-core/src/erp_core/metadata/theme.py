@@ -76,12 +76,16 @@ _MAX_ALIAS_DEPTH = 8
 
 @dataclass
 class ThemeIssue:
+    """One validation problem in a theme document."""
+
     path: str
     message: str
 
 
 @dataclass
 class ContrastFailure:
+    """A token pair whose contrast is below the required ratio."""
+
     mode: str
     text: str
     on: str
@@ -91,6 +95,8 @@ class ContrastFailure:
 
 @dataclass
 class ResolvedTheme:
+    """A theme with every layer merged and every token resolved."""
+
     id: str
     name: str
     colors: dict[str, dict[str, str]] = field(default_factory=dict)
@@ -100,6 +106,7 @@ class ResolvedTheme:
 
 
 def is_hex_color(value: object) -> bool:
+    """Whether ``value`` is a ``#rgb`` or ``#rrggbb`` colour string."""
     # Non-strings never reach a passing check: regex ``test`` in TypeScript
     # coerces, and every coercion of a non-string fails the hex grammar.
     return isinstance(value, str) and bool(_HEX.fullmatch(value))
@@ -784,4 +791,4 @@ def theme_to_css(resolved: ResolvedTheme) -> str:
     )
     media_block += "\n}"
     dark_block = block(f'{root}[data-theme="dark"]', dark, "dark")
-    return "\n\n".join([header, light_block, media_block, dark_block, ""])
+    return f"{header}\n\n{light_block}\n\n{media_block}\n\n{dark_block}\n\n"

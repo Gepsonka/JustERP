@@ -207,7 +207,8 @@ def test_check_shared_ranges() -> None:
     assert "react" in problems[0]
     assert "18.3.0" in problems[0]
     missing = check_shared_ranges({"react": "19.0.0"}, {})
-    assert missing and "not provided" in missing[0]
+    assert missing
+    assert "not provided" in missing[0]
 
 
 def test_install_bundle_from_dir_publishes_files(tmp_path: Path) -> None:

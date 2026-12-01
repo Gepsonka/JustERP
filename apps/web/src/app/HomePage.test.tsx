@@ -3,16 +3,15 @@
  * cards from the aggregate endpoint, and the calm empty state.
  */
 import "@testing-library/jest-dom/vitest";
-import * as React from "react";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
-import { entityCandidates, groupableField, HomePage } from "./HomePage.js";
-import { renderWithProviders } from "../test/render.js";
-import { server } from "../test/msw/server.js";
-import { fakeBackend } from "../test/msw/handlers.js";
 import { customerListView, customerMeta, customerRecords } from "../test/fixtures.js";
+import { fakeBackend } from "../test/msw/handlers.js";
+import { server } from "../test/msw/server.js";
+import { renderWithProviders } from "../test/render.js";
+import { entityCandidates, groupableField, HomePage } from "./HomePage.js";
 
 class SizedResizeObserver {
   private callback: ResizeObserverCallback;
@@ -20,16 +19,13 @@ class SizedResizeObserver {
     this.callback = callback;
   }
   observe(): void {
-    this.callback(
-      [{ contentRect: { width: 600, height: 400 } } as ResizeObserverEntry],
-      this as unknown as ResizeObserver,
-    );
+    this.callback([{ contentRect: { width: 600, height: 400 } } as ResizeObserverEntry], this);
   }
   unobserve(): void {}
   disconnect(): void {}
 }
 
-globalThis.ResizeObserver = SizedResizeObserver as unknown as typeof ResizeObserver;
+globalThis.ResizeObserver = SizedResizeObserver;
 
 const ENTITY = "crm.Customer";
 

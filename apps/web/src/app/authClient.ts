@@ -60,13 +60,13 @@ export function tokenPayload(token: string): Record<string, unknown> {
 
 /** Expiry (epoch ms) from a JWT's `exp` claim; one hour from now when unreadable. */
 export function tokenExpiry(token: string): number {
-  const exp = tokenPayload(token)["exp"];
+  const exp = tokenPayload(token).exp;
   return typeof exp === "number" ? exp * 1000 : Date.now() + 60 * 60 * 1000;
 }
 
 /** Whether the token carries a tenant (users without a membership get none). */
 export function tokenHasTenant(token: string): boolean {
-  const tenant = tokenPayload(token)["tenant_id"];
+  const tenant = tokenPayload(token).tenant_id;
   return typeof tenant === "string" && tenant !== "";
 }
 

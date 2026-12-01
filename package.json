@@ -8,6 +8,11 @@
     "dev:web": "pnpm --filter @justerp/web dev",
     "build": "pnpm -r build",
     "lint": "pnpm -r lint",
+    "lint:py": "uv run ruff check . && uv run ruff format --check .",
+    "lint:files": "uv run python tools/ci/lint_files.py",
+    "lint:all": "pnpm lint && pnpm lint:py && pnpm format:check && pnpm lint:files",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
     "test:unit": "pnpm -r test:unit",
@@ -15,7 +20,16 @@
     "test:e2e:live": "pnpm --filter @justerp/web test:e2e:live"
   },
   "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "eslint": "^9.39.5",
+    "eslint-import-resolver-typescript": "^4.4.5",
+    "eslint-plugin-import-x": "^4.18.1",
+    "eslint-plugin-jsx-a11y": "^6.10.2",
+    "eslint-plugin-react": "^7.37.5",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^17.14.0",
     "prettier": "^3.3.3",
-    "typescript": "^5.6.3"
+    "typescript": "^5.6.3",
+    "typescript-eslint": "^8.74.0"
   }
 }

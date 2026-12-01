@@ -25,6 +25,7 @@ import logging
 import os
 import time
 from dataclasses import dataclass
+from http import HTTPStatus
 from typing import Final, Protocol
 
 import httpx
@@ -179,16 +180,16 @@ class HttpxAuthAdminClient:
 
     @staticmethod
     def _raise_for(response: httpx.Response, action: str) -> None:
-        if response.status_code == 404:
+        if response.status_code == HTTPStatus.NOT_FOUND:
             raise errors.NotFound("Unknown user in this tenant")
-        if response.status_code == 409:
+        if response.status_code == HTTPStatus.CONFLICT:
             raise AuthUserExistsError(action)
-        if response.status_code == 422:
+        if response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY:
             detail = _payload(response).get("detail")
             raise errors.ValidationError(
                 detail if isinstance(detail, str) else f"the auth sidecar rejected the {action}"
             )
-        if response.status_code >= 400:
+        if response.status_code >= HTTPStatus.BAD_REQUEST:
             raise errors.IntegrationError(
                 f"the auth sidecar rejected the {action} ({response.status_code} {_code(response)})"
             )
@@ -202,7 +203,10 @@ class HttpxAuthAdminClient:
     async def invite_user(self, email: str) -> str | None:
         """Mail an invitation through the sidecar; ``None`` when mail is unavailable."""
         response = await self._request("POST", "/invitations", {"email": email})
-        if response.status_code == 503 and _code(response) in ("mail_unavailable", "mail_failed"):
+        if response.status_code == HTTPStatus.SERVICE_UNAVAILABLE and _code(response) in (
+            "mail_unavailable",
+            "mail_failed",
+        ):
             logger.warning("invitation email unavailable: %s", _code(response))
             return None
         self._raise_for(response, "invitation")
@@ -230,7 +234,7 @@ class HttpxAuthAdminClient:
         if cached is not None and now - cached[0] < CONFIG_CACHE_TTL_SECONDS:
             return cached[1]
         response = await self._request("GET", "/config")
-        if response.status_code >= 400:
+        if response.status_code >= HTTPStatus.BAD_REQUEST:
             raise errors.IntegrationError(
                 f"the auth configuration lookup failed ({response.status_code})"
             )
@@ -271,13 +275,13 @@ class HttpxAuthAdminClient:
         except errors.IntegrationError as exc:
             logger.warning("auth cleanup could not delete user: %s", exc)
             return
-        if response.status_code >= 400:
+        if response.status_code >= HTTPStatus.BAD_REQUEST:
             logger.warning("auth cleanup could not delete user: %s", response.status_code)
 
     async def send_recovery_email(self, user_id: str) -> None:
         """Mail the recovery link; ``IntegrationError`` without an SMTP relay."""
         response = await self._request("POST", f"/users/{user_id}/recovery")
-        if response.status_code == 503:
+        if response.status_code == HTTPStatus.SERVICE_UNAVAILABLE:
             raise errors.IntegrationError(
                 "Password recovery email is unavailable: no SMTP relay is configured"
             )
@@ -291,22 +295,27 @@ class HttpxAuthAdminClient:
         return revoked if isinstance(revoked, int) else 0
 
 
-_client: AuthAdminClient | None = None
+@dataclass(slots=True)
+class _ClientSlot:
+    """The process-wide client (a slot instead of a module global)."""
+
+    client: AuthAdminClient | None = None
+
+
+_slot = _ClientSlot()
 
 
 def set_admin_client(client: AuthAdminClient | None) -> None:
     """Override the sidecar admin client (tests only)."""
-    global _client
-    _client = client
+    _slot.client = client
 
 
 def get_admin_client() -> AuthAdminClient:
     """Return the process-wide client, building it from the environment once."""
-    global _client
-    if _client is None:
+    if _slot.client is None:
         url = os.environ.get("AUTH_URL", "").rstrip("/")
         secret = os.environ.get("AUTH_INTERNAL_SECRET", "")
         if not url or not secret:
             raise errors.IntegrationError("AUTH_URL / AUTH_INTERNAL_SECRET are not configured")
-        _client = HttpxAuthAdminClient(url, secret)
-    return _client
+        _slot.client = HttpxAuthAdminClient(url, secret)
+    return _slot.client

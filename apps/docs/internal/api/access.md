@@ -26,34 +26,34 @@ trigger stays the race backstop).
 
 ## Routes
 
-| Method   | Path                                            | Notes                                              |
-| -------- | ----------------------------------------------- | -------------------------------------------------- |
-| `GET`    | `/api/v1/access/users`                          | Tenant members with roles (`q`, `limit`; pickers)  |
-| `GET`    | `/api/v1/access/roles`                          | Roles with member counts, standard marking        |
-| `POST`   | `/api/v1/access/roles`                          | Create a custom role (`name`, `description?`, `desk_access?`) |
-| `PATCH`  | `/api/v1/access/roles/{id}`                     | Rename (custom only), blurb, desk access           |
-| `DELETE` | `/api/v1/access/roles/{id}`                     | Custom roles only; last-admin guard                |
-| `GET`    | `/api/v1/access/role-profiles`                  | Bundles with roles and member counts               |
-| `POST`   | `/api/v1/access/role-profiles`                  | Create (`name`, `description?`, `roles?` by name/id) |
-| `GET`    | `/api/v1/access/role-profiles/{id}`             | Bundle with roles and assigned members             |
-| `PATCH`  | `/api/v1/access/role-profiles/{id}`             | Rename, blurb, or replace the bundle (re-syncs)    |
-| `DELETE` | `/api/v1/access/role-profiles/{id}`             | Synced grants go, direct grants stay                |
-| `POST`   | `/api/v1/access/role-profiles/{id}/members`     | Assign one member (`user_id`; sync trigger grants) |
-| `DELETE` | `/api/v1/access/role-profiles/{id}/members/{user_id}` | Unassign (profile-derived grants go)          |
-| `GET`    | `/api/v1/access/module-profiles`                | Blocked-module bundles with member counts          |
-| `POST`   | `/api/v1/access/module-profiles`                | Create (`name`, `description?`, `blocked_modules?`) |
-| `GET`    | `/api/v1/access/module-profiles/{id}`           | Bundle with blocked modules and members            |
-| `PATCH`  | `/api/v1/access/module-profiles/{id}`           | Rename, blurb, or replace the blocked list         |
-| `DELETE` | `/api/v1/access/module-profiles/{id}`           | Blocks lift on the next request                    |
-| `POST`   | `/api/v1/access/module-profiles/{id}/members`   | Assign one member                                  |
-| `DELETE` | `/api/v1/access/module-profiles/{id}/members/{user_id}` | Unassign one member                        |
-| `GET`    | `/api/v1/access/user-permissions`               | Restrictions (`?user_id=` filters to one member)   |
-| `POST`   | `/api/v1/access/user-permissions`               | Restrict one user to one record                    |
-| `POST`   | `/api/v1/access/user-permissions/bulk`          | One restriction for up to 100 users                |
-| `DELETE` | `/api/v1/access/user-permissions/{id}`          | Lift one restriction                               |
-| `GET`    | `/api/v1/access/matrix?entity=`                 | Rights matrix: module default vs tenant override   |
-| `PUT`    | `/api/v1/access/matrix/cells`                   | Save one cell as a tenant `permission_rule`        |
-| `DELETE` | `/api/v1/access/matrix/cells`                   | Reset one cell to the module default               |
+| Method   | Path                                                    | Notes                                                         |
+| -------- | ------------------------------------------------------- | ------------------------------------------------------------- |
+| `GET`    | `/api/v1/access/users`                                  | Tenant members with roles (`q`, `limit`; pickers)             |
+| `GET`    | `/api/v1/access/roles`                                  | Roles with member counts, standard marking                    |
+| `POST`   | `/api/v1/access/roles`                                  | Create a custom role (`name`, `description?`, `desk_access?`) |
+| `PATCH`  | `/api/v1/access/roles/{id}`                             | Rename (custom only), blurb, desk access                      |
+| `DELETE` | `/api/v1/access/roles/{id}`                             | Custom roles only; last-admin guard                           |
+| `GET`    | `/api/v1/access/role-profiles`                          | Bundles with roles and member counts                          |
+| `POST`   | `/api/v1/access/role-profiles`                          | Create (`name`, `description?`, `roles?` by name/id)          |
+| `GET`    | `/api/v1/access/role-profiles/{id}`                     | Bundle with roles and assigned members                        |
+| `PATCH`  | `/api/v1/access/role-profiles/{id}`                     | Rename, blurb, or replace the bundle (re-syncs)               |
+| `DELETE` | `/api/v1/access/role-profiles/{id}`                     | Synced grants go, direct grants stay                          |
+| `POST`   | `/api/v1/access/role-profiles/{id}/members`             | Assign one member (`user_id`; sync trigger grants)            |
+| `DELETE` | `/api/v1/access/role-profiles/{id}/members/{user_id}`   | Unassign (profile-derived grants go)                          |
+| `GET`    | `/api/v1/access/module-profiles`                        | Blocked-module bundles with member counts                     |
+| `POST`   | `/api/v1/access/module-profiles`                        | Create (`name`, `description?`, `blocked_modules?`)           |
+| `GET`    | `/api/v1/access/module-profiles/{id}`                   | Bundle with blocked modules and members                       |
+| `PATCH`  | `/api/v1/access/module-profiles/{id}`                   | Rename, blurb, or replace the blocked list                    |
+| `DELETE` | `/api/v1/access/module-profiles/{id}`                   | Blocks lift on the next request                               |
+| `POST`   | `/api/v1/access/module-profiles/{id}/members`           | Assign one member                                             |
+| `DELETE` | `/api/v1/access/module-profiles/{id}/members/{user_id}` | Unassign one member                                           |
+| `GET`    | `/api/v1/access/user-permissions`                       | Restrictions (`?user_id=` filters to one member)              |
+| `POST`   | `/api/v1/access/user-permissions`                       | Restrict one user to one record                               |
+| `POST`   | `/api/v1/access/user-permissions/bulk`                  | One restriction for up to 100 users                           |
+| `DELETE` | `/api/v1/access/user-permissions/{id}`                  | Lift one restriction                                          |
+| `GET`    | `/api/v1/access/matrix?entity=`                         | Rights matrix: module default vs tenant override              |
+| `PUT`    | `/api/v1/access/matrix/cells`                           | Save one cell as a tenant `permission_rule`                   |
+| `DELETE` | `/api/v1/access/matrix/cells`                           | Reset one cell to the module default                          |
 
 `GET user-permissions` with a foreign `user_id` is a 400 (never a
 cross-tenant read); role and profile detail routes 404 outside the

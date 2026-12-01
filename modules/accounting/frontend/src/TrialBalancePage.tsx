@@ -1,15 +1,10 @@
-import { useState, type JSX } from "react";
 import { ApiError, useI18n } from "@justerp/engine";
 import { Button } from "@justerp/ui";
 import { Download, Printer, Scale } from "lucide-react";
+import { useState, type JSX } from "react";
 import { downloadStatementCsv, type TrialBalanceStatementRow } from "./accountingApi.js";
 import { DrillDownDialog, type DrillDownTarget } from "./DrillDownDialog.js";
 import { StatementPeriodControls } from "./StatementPeriodControls.js";
-import {
-  StatementTreeGrid,
-  type StatementColumn,
-  type StatementTreeRow,
-} from "./StatementTreeGrid.js";
 import {
   formatStatementMoney,
   formatStatementPercent,
@@ -23,6 +18,11 @@ import {
   useTrialBalanceStatement,
   type StatementControlValue,
 } from "./statements.js";
+import {
+  StatementTreeGrid,
+  type StatementColumn,
+  type StatementTreeRow,
+} from "./StatementTreeGrid.js";
 
 /**
  * Trial balance (issue #62): opening, period movement and closing balances
@@ -93,6 +93,7 @@ export function TrialBalancePage(): JSX.Element {
       </section>
     );
   }
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
   if (trial.isError || trial.data === undefined) {
     const forbidden = trial.error instanceof ApiError && trial.error.status === 403;
     return (
@@ -152,7 +153,7 @@ export function TrialBalancePage(): JSX.Element {
       label: t("accounting.statements.change_percent"),
       render: (row) => {
         const change = row.data.changes[lastColumn];
-        return change === null || change === undefined || change.percent === null
+        return change?.percent === null || change?.percent === undefined
           ? "—"
           : formatStatementPercent(change.percent, language);
       },

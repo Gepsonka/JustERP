@@ -1,5 +1,3 @@
-import { useState } from "react";
-import type { FormEvent, JSX } from "react";
 import { formatList, useI18n } from "@justerp/engine";
 import {
   Button,
@@ -11,11 +9,11 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  Label,
 } from "@justerp/ui";
 import { Share2, Trash2 } from "lucide-react";
-import { UserPicker } from "./UserPicker.js";
+import { useState, type SyntheticEvent, type JSX } from "react";
 import { useCreateShare, useDeleteShare, useShares } from "./useAccess.js";
+import { UserPicker } from "./UserPicker.js";
 
 /**
  * Share dialog (issue #92, slice 2): share one document with a member —
@@ -48,7 +46,7 @@ export function ShareDialog({
   const [error, setError] = useState<string | null>(null);
   const [confirmRevoke, setConfirmRevoke] = useState<string | null>(null);
 
-  async function onSubmit(event: FormEvent): Promise<void> {
+  async function onSubmit(event: SyntheticEvent): Promise<void> {
     event.preventDefault();
     setError(null);
     try {
@@ -97,7 +95,7 @@ export function ShareDialog({
               </Button>
             </p>
           )}
-          {sharesQuery.data !== undefined && sharesQuery.data.length === 0 && (
+          {sharesQuery.data?.length === 0 && (
             <p className="text-sm text-muted-foreground">{t("access.share.empty")}</p>
           )}
           {(sharesQuery.data ?? []).map((share) => (

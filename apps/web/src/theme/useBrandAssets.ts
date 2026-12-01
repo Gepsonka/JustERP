@@ -1,7 +1,6 @@
-import { useEffect, useState } from "react";
+import { ApiError, type Branding, type CompanyBranding, type BrandAsset } from "@justerp/engine";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ApiError, type Branding, type CompanyBranding } from "@justerp/engine";
-import type { BrandAsset } from "@justerp/engine";
+import { useEffect, useState } from "react";
 import { getApi } from "../app/api.js";
 import { brandBlobUrl } from "./branding.js";
 import { brandingKeys, themeKeys } from "./queryKeys.js";
@@ -96,7 +95,7 @@ export function useBrandAssets(
     return () => {
       cancelled = true;
     };
-  }, [tenantId, companyId, brandingData]);
+  }, [tenantId, companyId, brandingData, logoAsset, faviconAsset]);
 
   function refresh(): void {
     void queryClient.invalidateQueries({ queryKey: themeKeys.all });

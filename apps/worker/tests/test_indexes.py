@@ -66,7 +66,7 @@ async def _run_index_maintenance(pool: asyncpg.Pool, tenant_id: UUID) -> dict[st
         ctx = HandlerContext(
             tenant_id=tenant_id,
             event_id=uuid.uuid4(),
-            connection=cast(asyncpg.Connection, engine_tx.connection),
+            connection=cast("asyncpg.Connection", engine_tx.connection),
         )
         result: dict[str, Any] = await custom_field_index_maintenance(ctx)
         return result
@@ -106,7 +106,8 @@ async def test_maintenance_proposes_and_sweeps(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A flagged custom field on a table above threshold is proposed once,
-    then its index is swept when the customization is gone."""
+    then its index is swept when the customization is gone.
+    """
     tenant_id = uuid.uuid4()
     # Threshold 0: every analyzed table counts, so the scratch table qualifies.
     monkeypatch.setenv(THRESHOLD_ENV_VAR, "0")

@@ -1,15 +1,14 @@
-import { Fragment, useEffect, useMemo, useState } from "react";
-import type { JSX } from "react";
-import { useSearchParams } from "react-router-dom";
-import { Calendar, Kanban, List } from "lucide-react";
-import { IfFeature, useSessionStore, type EntityMeta } from "@justerp/engine";
+import { IfFeature, useSessionStore, type EntityMeta, type LayoutNode } from "@justerp/engine";
 import { Button } from "@justerp/ui";
+import { Calendar, Kanban, List } from "lucide-react";
+import { Fragment, useEffect, useMemo, useState, type JSX } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useEntityMeta, useEntityView } from "../engine/metadata.js";
-import { parseKanbanConfig } from "./kanban.js";
 import { parseCalendarConfig } from "./calendar.js";
-import { ListView } from "./ListView.js";
-import { KanbanView } from "./KanbanView.js";
 import { CalendarView } from "./CalendarView.js";
+import { parseKanbanConfig } from "./kanban.js";
+import { KanbanView } from "./KanbanView.js";
+import { ListView } from "./ListView.js";
 
 export type RecordViewKind = "list" | "kanban" | "calendar";
 
@@ -51,8 +50,8 @@ function firstDateField(meta: EntityMeta): string | null {
 /** Views the entity really offers: stored layouts, plus date-driven calendar. */
 export function availableViews(
   meta: EntityMeta,
-  kanbanLayout: import("@justerp/engine").LayoutNode[] | null,
-  calendarLayout: import("@justerp/engine").LayoutNode[] | null,
+  kanbanLayout: LayoutNode[] | null,
+  calendarLayout: LayoutNode[] | null,
 ): RecordViewKind[] {
   const kinds: RecordViewKind[] = ["list"];
   const kanban = parseKanbanConfig(kanbanLayout);
@@ -113,6 +112,7 @@ export function EntityViews({ entity }: EntityViewsProps): JSX.Element {
     const param = searchParams.get(VIEW_PARAM);
     const fromParam = param === "kanban" || param === "calendar" || param === "list" ? param : null;
     if (fromParam !== null && kinds.includes(fromParam)) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- pre-existing state sync from loaded data; deriving it during render changes when the draft resets
       setChoice(fromParam);
       return;
     }
@@ -122,6 +122,7 @@ export function EntityViews({ entity }: EntityViewsProps): JSX.Element {
 
   // A removed view (or a fresh entity) drops back to the list.
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- pre-existing state sync from loaded data; deriving it during render changes when the draft resets
     if (kinds !== null && choice !== null && !kinds.includes(choice)) setChoice("list");
   }, [kinds, choice]);
 

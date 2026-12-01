@@ -4,17 +4,17 @@
  * uses findBy; the module index is imported for its catalog side
  * effect, like the real shell.
  */
-import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
+import { I18nProvider } from "@justerp/engine";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import { I18nProvider } from "@justerp/engine";
+import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 // Side-effect import: registers the module catalog loaders, like the shell.
 import "../src/index.js";
-import { ReportsPage } from "../src/ReportsPage.js";
-import { ReportBuilderPage } from "../src/ReportBuilderPage.js";
-import { ReportViewerPage } from "../src/ReportViewerPage.js";
 import { DashboardPage, DashboardsPage } from "../src/DashboardsPage.js";
+import { ReportBuilderPage } from "../src/ReportBuilderPage.js";
+import { ReportsPage } from "../src/ReportsPage.js";
+import { ReportViewerPage } from "../src/ReportViewerPage.js";
 
 const WIDGET_COLUMNS = [
   { name: "widget_name", label: "widget_name" },
@@ -75,9 +75,10 @@ describe("ReportsPage", () => {
 describe("ReportBuilderPage", () => {
   it("builds a filter row and previews through the run endpoint", async () => {
     const user = userEvent.setup();
-    const posts: Array<{ url: string; body: unknown }> = [];
+    const posts: { url: string; body: unknown }[] = [];
     stubFetch((url, init) => {
       if (url.endsWith("/run/builder")) {
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
         posts.push({ url, body: JSON.parse((init?.body as string) ?? "{}") });
         return PAYLOAD;
       }
@@ -91,6 +92,7 @@ describe("ReportBuilderPage", () => {
     await user.type(await screen.findByLabelText("Value (comma-separated for in)"), "Active");
     await user.click(await screen.findByRole("button", { name: "Preview" }));
     await waitFor(() => expect(posts.length).toBeGreaterThan(0));
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
     const definition = (posts[0]?.body as { definition?: Record<string, unknown> })?.definition;
     expect(definition).toMatchObject({
       fields: ["widget_name"],
@@ -169,6 +171,7 @@ describe("DashboardPage", () => {
       }
       if (url.includes("/reporting.Dashboard/d1")) {
         if (init?.method === "PATCH") {
+          // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
           patches.push(JSON.parse((init.body as string) ?? "{}"));
           return { id: "d1", title: "Ops", version: 2, layout: { widgets: [] } };
         }

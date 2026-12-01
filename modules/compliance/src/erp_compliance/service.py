@@ -769,7 +769,7 @@ async def run_full_export(
                 "finish_export",
                 job_id=job_id,
                 row_counts=row_counts,
-                manifest=dict(manifest, **{"file": key, "size": file_size, "sha256": file_sha256}),
+                manifest=dict(manifest, file=key, size=file_size, sha256=file_sha256),
                 storage_key=key,
                 result_data=None,
                 result_name=None,

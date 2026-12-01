@@ -1,7 +1,7 @@
-import type { JSX } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { callModuleRoute, useI18n, type FieldChoice, type WidgetProps } from "@justerp/engine";
 import { SelectWidget } from "@justerp/ui";
+import { useQuery } from "@tanstack/react-query";
+import type { JSX } from "react";
 
 interface TaxProvider {
   code: string;
@@ -15,7 +15,7 @@ interface TaxProvidersResponse {
 }
 
 async function fetchProviders(): Promise<TaxProvidersResponse> {
-  return (await callModuleRoute("/api/v1/tax/providers")) as TaxProvidersResponse;
+  return await callModuleRoute<TaxProvidersResponse>("/api/v1/tax/providers");
 }
 
 /**

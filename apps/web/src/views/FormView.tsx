@@ -1,8 +1,3 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
-import type { ComponentType, JSX } from "react";
-import { Link, useSearchParams } from "react-router-dom";
-import { Controller, FormProvider, useFormContext, type UseFormReturn } from "react-hook-form";
-import { ArrowLeft, MoreHorizontal, PanelRight } from "lucide-react";
 import {
   fieldLabel,
   recordTitle,
@@ -19,14 +14,12 @@ import {
   type WidgetProps,
   type WorkflowTransition,
 } from "@justerp/engine";
-import type {
-  AttachmentRef,
-  AttachmentWidgetExtra,
-  DynamicLinkWidgetExtra,
-  LinkOption,
-  LinkWidgetExtra,
-} from "@justerp/ui";
 import {
+  type AttachmentRef,
+  type AttachmentWidgetExtra,
+  type DynamicLinkWidgetExtra,
+  type LinkOption,
+  type LinkWidgetExtra,
   Button,
   buttonVariants,
   Card,
@@ -56,8 +49,24 @@ import {
   Textarea,
   type StatusTone,
 } from "@justerp/ui";
+import { ArrowLeft, MoreHorizontal, PanelRight } from "lucide-react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentType,
+  type JSX,
+} from "react";
+import { Controller, FormProvider, useFormContext, type UseFormReturn } from "react-hook-form";
+import { Link, useSearchParams } from "react-router-dom";
+import { ShareDialog } from "../access/ShareDialog.js";
+import { useShareRight } from "../access/useAccess.js";
 import { getApi } from "../app/api.js";
-import { cachedTargetMeta, loadLinkLabel } from "./linkLabel.js";
+import { reportError } from "../app/reportError.js";
+import { CustomizeButton } from "../customization/CustomizeDialog.js";
 import {
   useDocument,
   useEntityMeta,
@@ -65,18 +74,15 @@ import {
   useSettingsDocument,
 } from "../engine/metadata.js";
 import { useRealtimeInvalidation } from "../engine/realtime.js";
-import { CustomizeButton } from "../customization/CustomizeDialog.js";
 import { ActivityPanel, readActivityOpen, writeActivityOpen } from "./ActivityPanel.js";
 import { DocStatusBadge, LifecycleButtons } from "./LifecycleActions.js";
+import { cachedTargetMeta, loadLinkLabel } from "./linkLabel.js";
 import {
   docStatusOf,
   documentValues,
   useDocumentActions,
   type DocLifecycleStatus,
 } from "./useDocumentActions.js";
-import { reportError } from "../app/reportError.js";
-import { ShareDialog } from "../access/ShareDialog.js";
-import { useShareRight } from "../access/useAccess.js";
 
 /** Registry widgets accept their search extras on top of base widget props. */
 type ExtraWidgetProps = WidgetProps &
@@ -224,9 +230,7 @@ export function FormView({ entity, documentId, settings = false }: FormViewProps
   const settingsQuery = useSettingsDocument(settings ? entity : "");
   // Live updates arrive as invalidation hints and refetch through the API.
   const settingsDocId =
-    settings && typeof settingsQuery.data?.["id"] === "string"
-      ? (settingsQuery.data["id"] as string)
-      : null;
+    settings && typeof settingsQuery.data?.id === "string" ? settingsQuery.data.id : null;
   useRealtimeInvalidation({
     entities: [entity],
     documentId: settings ? settingsDocId : documentId,
@@ -311,23 +315,21 @@ export function FormView({ entity, documentId, settings = false }: FormViewProps
       ? applyPrefill(meta, blankValues(meta), searchParams)
       : documentValues(meta, doc);
   const initial = blank;
-  const version = typeof doc?.["version"] === "number" ? doc["version"] : null;
+  const version = typeof doc?.version === "number" ? doc.version : null;
   // Workflow state for the header badge and transition bar: the stored
   // `workflow_state`, falling back to the flow's initial state for new
   // documents and pre-workflow rows. Unrelated to the `status` select.
   const storedWorkflowState =
-    doc !== undefined && typeof doc["workflow_state"] === "string"
-      ? (doc["workflow_state"] as string)
-      : null;
+    doc !== undefined && typeof doc.workflow_state === "string" ? doc.workflow_state : null;
   const workflowState = storedWorkflowState ?? meta.workflow?.initial_state ?? null;
   const workflowStyle =
     workflowState === null
       ? null
       : (meta.workflow?.states.find((state) => state.name === workflowState)?.style ?? null);
   const title = settings || doc === undefined ? null : recordTitle(meta, doc);
-  const rawName = doc?.["name"];
+  const rawName = doc?.name;
   const docName = settings || typeof rawName !== "string" || rawName === "" ? null : rawName;
-  const statusValue = doc !== undefined && typeof doc["status"] === "string" ? doc["status"] : null;
+  const statusValue = doc !== undefined && typeof doc.status === "string" ? doc.status : null;
   const statusTone: StatusTone =
     workflowState !== null && meta.workflow !== undefined && meta.workflow !== null
       ? stateStyleTone(workflowStyle)
@@ -613,6 +615,7 @@ function FormBody({
       }
       try {
         const { items } = await getApi().listAttachments(entity, documentId);
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- `cancelled` is flipped by the effect cleanup; TypeScript narrows it to its initial value
         if (cancelled) return;
         const byField = new Map<string, AttachmentItem[]>();
         for (const item of items) {
@@ -622,6 +625,7 @@ function FormBody({
           byField.set(item.field_name, list);
         }
         for (const name of needs) {
+          // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- `cancelled` is flipped by the effect cleanup; TypeScript narrows it to its initial value
           if (cancelled) return;
           const rows = byField.get(name) ?? [];
           const field = meta.fields.find((candidate) => candidate.name === name);
@@ -639,6 +643,7 @@ function FormBody({
       } catch {
         // Raw ids stay visible as-is; the submit mapping still resolves them.
       }
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- `cancelled` is flipped by the effect cleanup; TypeScript narrows it to its initial value
       if (!cancelled) hydratedKey.current = key;
     })();
     return () => {
@@ -683,6 +688,7 @@ function FormBody({
           {isSubmittable && lifecycleStatus !== null && <DocStatusBadge status={lifecycleStatus} />}
           {statusValue !== null && (
             <StatusBadge
+              // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
               tone={statusTone ?? toneForStatus(statusValue ?? "")}
               title={`Status: ${statusValue}`}
             >
@@ -721,6 +727,7 @@ function FormBody({
                 saved drafts of submittable entities, gated on the
                 caller rights from entity metadata. Workflow transitions
                 render next to them with the same error handling. */}
+            {/* eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime */}
             {showLifecycle && lifecycleStatus !== null && documentId !== null && (
               <LifecycleButtons
                 docName={docName}
@@ -763,7 +770,7 @@ function FormBody({
                   doc={doc}
                   docstatus={lifecycleStatus}
                   workflowState={workflowState}
-                  canWrite={meta.caller_rights?.["write"] ?? true}
+                  canWrite={meta.caller_rights?.write ?? true}
                   reload={() => {
                     void onReload();
                   }}
@@ -865,6 +872,7 @@ function FormBody({
             </form>
           </FormProvider>
         </div>
+        {/* eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime */}
         {activityOpen && showActivity && documentId !== null && (
           <aside
             aria-label="Activity"
@@ -945,7 +953,6 @@ function FormNodes({ entity, meta, nodes, saving, form, documentId }: FormNodesP
       {nodes
         .filter((node) => !isHiddenNode(node))
         .map((node, index) => (
-          // eslint-disable-next-line react/no-array-index-key
           <LayoutNodeView
             key={nodeKey(node, index)}
             entity={entity}
@@ -1223,7 +1230,7 @@ function FieldControlInner({
                 def={def}
                 value={dynamicValue(field.value, values[siblingField])}
                 onChange={(next) => writeDynamicValue(next, field.onChange, siblingField, setValue)}
-                readOnly={def.read_only || locked}
+                readOnly={def.read_only === true || locked}
                 disabled={saving}
                 error={fieldState.error?.message}
                 formValues={values}
@@ -1250,7 +1257,7 @@ function FieldControlInner({
                 const confirmed = confirmStoredRemoval(field.value, next, def.label ?? def.name);
                 if (confirmed !== undefined) field.onChange(confirmed);
               }}
-              readOnly={def.read_only || locked}
+              readOnly={def.read_only === true || locked}
               disabled={saving}
               error={fieldState.error?.message}
               formValues={values}
@@ -1283,8 +1290,9 @@ function toLinkOption(
   item: Record<string, unknown>,
   titleField: string | null | undefined,
 ): LinkOption {
-  const id = String(item["id"] ?? "");
-  const name = typeof item["name"] === "string" ? item["name"] : null;
+  // eslint-disable-next-line @typescript-eslint/no-base-to-string -- the value is a JSON scalar at runtime; String() is the intended conversion
+  const id = String(item.id ?? "");
+  const name = typeof item.name === "string" ? item.name : null;
   const title = titleField !== undefined && titleField !== null ? item[titleField] : undefined;
   return {
     id,
@@ -1341,8 +1349,8 @@ function writeDynamicValue(
     return;
   }
   const record = next as Record<string, unknown>;
-  const target = typeof record["target"] === "string" ? record["target"] : "";
-  const id = typeof record["id"] === "string" ? record["id"] : "";
+  const target = typeof record.target === "string" ? record.target : "";
+  const id = typeof record.id === "string" ? record.id : "";
   writeUuid(id === "" ? null : id);
   setSibling(siblingField, target, { shouldDirty: true });
 }
@@ -1410,11 +1418,7 @@ function storedIds(value: unknown): string[] {
  * widget then keeps showing the file). Local-only picks have no id yet
  * and go through untouched.
  */
-function confirmStoredRemoval(
-  previous: unknown,
-  next: unknown,
-  label: string,
-): unknown | undefined {
+function confirmStoredRemoval(previous: unknown, next: unknown, label: string): unknown {
   const before = new Set(storedIds(previous));
   const after = new Set(storedIds(next));
   const removed = [...before].filter((id) => !after.has(id));
@@ -1507,6 +1511,7 @@ function DocumentAttachments({
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     let cancelled = false;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- pre-existing state sync from loaded data; deriving it during render changes when the draft resets
     setLoadError(false);
     getApi()
       .listAttachments(entity, documentId)

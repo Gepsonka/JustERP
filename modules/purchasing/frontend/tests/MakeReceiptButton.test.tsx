@@ -1,8 +1,8 @@
-import type { ReactElement } from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { MemoryRouter, useLocation } from "react-router-dom";
 import { I18nProvider } from "@justerp/engine";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { ReactElement } from "react";
+import { MemoryRouter, useLocation } from "react-router-dom";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MakeReceiptButton } from "../src/MakeReceiptButton.js";
 // Side-effect import: registers the module catalog loaders (issue 254 §5),
 // so these tests prove the real load path, not a stubbed one.

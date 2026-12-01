@@ -124,18 +124,18 @@ async def test_receipt_posts_plus_qty_and_cancel_reverses(
 
     assert response.status_code == 200, response.text
     assert response.json()["docstatus"] == 1
-    assert await _bin_qty(tenant_id, warehouse["id"], item["id"]) == Decimal("5")
+    assert await _bin_qty(tenant_id, warehouse["id"], item["id"]) == Decimal(5)
     rows = await _ledger_rows(tenant_id, entry["id"])
     assert len(rows) == 1
-    assert rows[0]["qty"] == Decimal("5")
+    assert rows[0]["qty"] == Decimal(5)
     assert rows[0]["is_reversal"] is False
 
     cancel = await _cancel(app, entry["id"], version=2)
     assert cancel.status_code == 200, cancel.text
-    assert await _bin_qty(tenant_id, warehouse["id"], item["id"]) == Decimal("0")
+    assert await _bin_qty(tenant_id, warehouse["id"], item["id"]) == Decimal(0)
     rows = await _ledger_rows(tenant_id, entry["id"])
     assert len(rows) == 2
-    assert sorted(row["qty"] for row in rows) == [Decimal("-5"), Decimal("5")]
+    assert sorted(row["qty"] for row in rows) == [Decimal(-5), Decimal(5)]
     assert sum(1 for row in rows if row["is_reversal"]) == 1
 
 
@@ -155,10 +155,10 @@ async def test_issue_posts_minus_qty(inventory_tenants: dict[str, Any]) -> None:
     response = await _submit(app, issue["id"])
 
     assert response.status_code == 200, response.text
-    assert await _bin_qty(tenant_id, warehouse["id"], item["id"]) == Decimal("6")
+    assert await _bin_qty(tenant_id, warehouse["id"], item["id"]) == Decimal(6)
     rows = await _ledger_rows(tenant_id, issue["id"])
     assert len(rows) == 1
-    assert rows[0]["qty"] == Decimal("-4")
+    assert rows[0]["qty"] == Decimal(-4)
 
 
 async def test_transfer_moves_atomically(inventory_tenants: dict[str, Any]) -> None:
@@ -187,10 +187,10 @@ async def test_transfer_moves_atomically(inventory_tenants: dict[str, Any]) -> N
     response = await _submit(app, transfer["id"])
 
     assert response.status_code == 200, response.text
-    assert await _bin_qty(tenant_id, source["id"], item["id"]) == Decimal("5")
-    assert await _bin_qty(tenant_id, target["id"], item["id"]) == Decimal("3")
+    assert await _bin_qty(tenant_id, source["id"], item["id"]) == Decimal(5)
+    assert await _bin_qty(tenant_id, target["id"], item["id"]) == Decimal(3)
     rows = await _ledger_rows(tenant_id, transfer["id"])
-    assert sorted(row["qty"] for row in rows) == [Decimal("-3"), Decimal("3")]
+    assert sorted(row["qty"] for row in rows) == [Decimal(-3), Decimal(3)]
 
 
 async def test_negative_posting_refused_with_no_trace(inventory_tenants: dict[str, Any]) -> None:
@@ -207,7 +207,7 @@ async def test_negative_posting_refused_with_no_trace(inventory_tenants: dict[st
     assert response.status_code == 400, response.text
     assert "negative" in response.text.lower() or "go negative" in response.text
     assert await _ledger_rows(tenant_id, issue["id"]) == []
-    assert await _bin_qty(tenant_id, warehouse["id"], item["id"]) == Decimal("0")
+    assert await _bin_qty(tenant_id, warehouse["id"], item["id"]) == Decimal(0)
     reread = await api_request(app, "GET", f"/api/v1/resource/{ENTRY}/{issue['id']}")
     assert reread.json()["docstatus"] == 0
 
@@ -244,8 +244,8 @@ async def test_transfer_refused_when_target_leg_would_go_negative(
 
     assert response.status_code == 400, response.text
     assert await _ledger_rows(tenant_id, transfer["id"]) == []
-    assert await _bin_qty(tenant_id, target["id"], item["id"]) == Decimal("2")
-    assert await _bin_qty(tenant_id, source["id"], item["id"]) == Decimal("0")
+    assert await _bin_qty(tenant_id, target["id"], item["id"]) == Decimal(2)
+    assert await _bin_qty(tenant_id, source["id"], item["id"]) == Decimal(0)
 
 
 async def test_cancel_twice_fails(inventory_tenants: dict[str, Any]) -> None:
@@ -297,7 +297,7 @@ async def test_cancel_refused_when_reversal_would_go_negative(
     response = await _cancel(app, receipt["id"], version=2)
 
     assert response.status_code == 400, response.text
-    assert await _bin_qty(tenant_id, warehouse["id"], item["id"]) == Decimal("0")
+    assert await _bin_qty(tenant_id, warehouse["id"], item["id"]) == Decimal(0)
 
 
 @pytest.mark.parametrize(

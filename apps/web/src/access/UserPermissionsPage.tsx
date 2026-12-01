@@ -1,5 +1,3 @@
-import { useState } from "react";
-import type { FormEvent, JSX } from "react";
 import { ApiError, useI18n, type TenantMember, type UserPermission } from "@justerp/engine";
 import {
   Badge,
@@ -27,9 +25,9 @@ import {
   TableRow,
 } from "@justerp/ui";
 import { Plus, Trash2, Users } from "lucide-react";
+import { useState, type SyntheticEvent, type JSX } from "react";
 import { getApi } from "../app/api.js";
 import { useNavigation } from "../engine/navigation.js";
-import { UserPicker } from "./UserPicker.js";
 import {
   useBulkUserPermissions,
   useCreateUserPermission,
@@ -78,8 +76,8 @@ function ValuePicker({
       const result = await getApi().searchLinks(entity, text, { limit: 8 });
       setOptions(
         result.items.map((item) => ({
-          id: String(item.id),
-          name: String(item.name ?? item.id),
+          id: item.id,
+          name: item.name ?? item.id,
         })),
       );
     } catch {
@@ -184,7 +182,7 @@ function RestrictionDialog({
     );
   }
 
-  async function onSubmit(event: FormEvent): Promise<void> {
+  async function onSubmit(event: SyntheticEvent): Promise<void> {
     event.preventDefault();
     setError(null);
     const scoped = applyToAll
@@ -411,8 +409,10 @@ export function UserPermissionsPage(): JSX.Element {
     );
   }
 
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
   const members = membersQuery.data ?? [];
   const labelOf = new Map(members.map((member) => [member.id, member.label]));
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
   const rows = (permissionsQuery.data ?? []).filter(
     (row) => filterUser === "" || row.user_id === filterUser,
   );
@@ -424,6 +424,7 @@ export function UserPermissionsPage(): JSX.Element {
           <CardTitle>{t("access.user_permissions.title")}</CardTitle>
           <CardDescription>
             {t("access.user_permissions.description", {
+              // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
               count: (permissionsQuery.data ?? []).length,
             })}
           </CardDescription>

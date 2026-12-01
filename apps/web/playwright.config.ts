@@ -1,10 +1,10 @@
-import { defineConfig } from "@playwright/test";
-
 // Several checkouts (and agents) run the e2e suite at the same time: each
 // picks its own port. The default is deliberately not Vite's 5173: reusing a
 // developer's `pnpm dev` server would silently drop the closed-port pins
 // below, because that server was built with the real API/auth URLs.
-const port = Number(process.env["PLAYWRIGHT_PORT"] ?? "5199");
+import { defineConfig } from "@playwright/test";
+
+const port = Number(process.env.PLAYWRIGHT_PORT ?? "5199");
 const baseURL = `http://127.0.0.1:${port}`;
 
 export default defineConfig({

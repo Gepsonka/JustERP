@@ -1,4 +1,3 @@
-import { useQuery } from "@tanstack/react-query";
 import {
   featureKeys,
   frontendRegistry,
@@ -6,6 +5,7 @@ import {
   useSessionStore,
   type FeaturesResponse,
 } from "@justerp/engine";
+import { useQuery } from "@tanstack/react-query";
 import { getApi } from "../app/api.js";
 
 /**

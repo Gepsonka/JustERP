@@ -31,8 +31,7 @@ FIXED_TENANT_ID = UUID("00000000-0000-0000-0000-000000000001")
 
 def _normalize(text: str) -> str:
     text = re.sub(r"\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2})?", "<datetime>", text)
-    text = re.sub(r"\s+", " ", text).strip()
-    return text
+    return re.sub(r"\s+", " ", text).strip()
 
 
 def _pdf_text(pdf: bytes) -> str:

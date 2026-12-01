@@ -113,14 +113,14 @@ export function resolveTheme(base: ThemeConfig, override?: ThemeOverride): Resol
     if (key === "$schema") continue;
     if (!THEME_KEYS.has(key)) issues.push({ path: key, message: `unknown theme key "${key}"` });
   }
-  const rawId = layer["id"];
+  const rawId = layer.id;
   const id = typeof rawId === "string" && full(ID, rawId) ? rawId : base.id;
   if (rawId !== undefined && rawId !== null && id === base.id && rawId !== base.id)
     issues.push({
       path: "id",
       message: "id must be 1-63 lowercase letters, digits and hyphens",
     });
-  const rawName = layer["name"];
+  const rawName = layer.name;
   const name =
     typeof rawName === "string" && rawName.length >= 1 && rawName.length <= MAX_NAME_LENGTH
       ? rawName
@@ -130,7 +130,7 @@ export function resolveTheme(base: ThemeConfig, override?: ThemeOverride): Resol
       path: "name",
       message: `name must be 1-${MAX_NAME_LENGTH} characters of text`,
     });
-  const rawDescription = layer["description"];
+  const rawDescription = layer.description;
   if (
     rawDescription !== undefined &&
     rawDescription !== null &&
@@ -159,12 +159,13 @@ export function resolveTheme(base: ThemeConfig, override?: ThemeOverride): Resol
     }
     if (value === null || value === undefined) continue; // explicit null means absent
     for (const [mode, v] of Object.entries(perMode(value as PerMode)) as [Mode, unknown][]) {
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
       if (mode !== "light" && mode !== "dark") continue;
       if (typeof v === "string") raw[mode][name] = v;
       else
         issues.push({
           path: `colors.${name}.${mode}`,
-          message: `"${v}" is not a hex color (#rgb or #rrggbb)`,
+          message: `"${String(v)}" is not a hex color (#rgb or #rrggbb)`,
         });
     }
     // A recolored fill keeps readable text: pick the better of the base's two candidates unless the user set it.
@@ -211,6 +212,7 @@ export function resolveTheme(base: ThemeConfig, override?: ThemeOverride): Resol
     const groupOverride = mappingSection(layer, group, issues);
     for (const [name, token] of Object.entries(base[group])) {
       const leaf = (groupOverride[name] ?? token.value) as unknown;
+      // eslint-disable-next-line @typescript-eslint/no-base-to-string -- the value is a JSON scalar at runtime; String() is the intended conversion
       scalars[name] = typeof leaf === "string" ? leaf : String(leaf === null ? token.value : leaf);
     }
     for (const name of Object.keys(groupOverride)) {
@@ -231,6 +233,7 @@ export function resolveTheme(base: ThemeConfig, override?: ThemeOverride): Resol
   const fonts: Record<string, string> = { ...base.fonts };
   for (const [name, stack] of Object.entries(overrideFonts)) {
     if (stack === null || stack === undefined) continue; // explicit null means absent
+    // eslint-disable-next-line @typescript-eslint/no-base-to-string -- the value is a JSON scalar at runtime; String() is the intended conversion
     fonts[name] = typeof stack === "string" ? stack : String(stack);
   }
   for (const [name, stack] of Object.entries(fonts)) {

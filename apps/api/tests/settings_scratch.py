@@ -9,6 +9,7 @@ afterwards.
 
 from __future__ import annotations
 
+import shutil
 from collections.abc import Sequence
 from pathlib import Path
 from uuid import UUID
@@ -21,11 +22,17 @@ TICKET = "t37.Ticket"
 MODULE = "t37"
 
 
+def _link_dir(link: Path, target: Path) -> None:
+    """Symlink ``target`` at ``link``, or copy it where symlinks need privileges (Windows)."""
+    try:
+        link.symlink_to(target, target_is_directory=True)
+    except OSError:
+        shutil.copytree(target, link)
+
+
 def write_module(root: Path) -> None:
     """Write a ``modules/t37`` fixture tree under ``root`` (real schemas linked)."""
-    (root / "schemas").symlink_to(
-        Path(__file__).resolve().parents[3] / "schemas", target_is_directory=True
-    )
+    _link_dir(root / "schemas", Path(__file__).resolve().parents[3] / "schemas")
     module_dir = root / "modules" / MODULE
     entities_dir = module_dir / "metadata" / "entities"
     entities_dir.mkdir(parents=True)

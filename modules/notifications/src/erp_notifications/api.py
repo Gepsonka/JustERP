@@ -19,7 +19,7 @@ import base64
 import binascii
 import json
 from datetime import datetime
-from typing import Any, Final
+from typing import Annotated, Any, Final
 from uuid import UUID
 
 from erp_core import errors
@@ -147,9 +147,9 @@ def _item(row: Any) -> NotificationItem:
 async def list_notifications(
     ctx: CurrentContext,
     tx: TransactionContext,
-    limit: int = Query(default=_LIST_LIMIT_DEFAULT, ge=1, le=_LIST_LIMIT_MAX),
-    cursor: str | None = Query(default=None),
-    unread_only: bool = Query(default=False),
+    limit: Annotated[int, Query(ge=1, le=_LIST_LIMIT_MAX)] = _LIST_LIMIT_DEFAULT,
+    cursor: Annotated[str | None, Query()] = None,
+    unread_only: Annotated[bool, Query()] = False,
 ) -> NotificationList:
     """Return one inbox page for the caller (never another user's rows)."""
     user_id = _caller_user_id(ctx)
@@ -296,4 +296,3 @@ async def delete_notification(
     )
     if deleted is None:
         raise errors.NotFound(f"Unknown notification {notification_id}")
-    return None

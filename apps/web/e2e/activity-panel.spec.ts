@@ -1,7 +1,7 @@
 import type { Page, Route } from "@playwright/test";
-import { expect, test } from "./hermetic.js";
 import { customerFormView, customerListView, customerMeta } from "../src/test/fixtures.js";
 import { stubAuth } from "./auth-stubs.js";
+import { expect, test } from "./hermetic.js";
 
 const ENTITY = "test.Customer";
 const DOC = "11111111-1111-1111-1111-111111111111";

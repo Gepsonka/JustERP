@@ -75,7 +75,7 @@ export function isDateValue(value: ExprValue): value is { kind: "date"; iso: str
 
 export function evaluateExpression(
   expression: string,
-  context: ExpressionContext | null | undefined = undefined,
+  context?: ExpressionContext | null,
 ): ExprValue {
   return new Evaluator(buildScope(context)).run(parseExpression(expression));
 }
@@ -99,6 +99,7 @@ export function toTagged(value: ExprValue): TaggedValue {
   if (typeof value === "string") return { type: "string", value };
   if (isDateValue(value)) return { type: "date", value: value.iso };
   if (Array.isArray(value)) return { type: "list", value: value.map(toTagged) };
+  // eslint-disable-next-line @typescript-eslint/no-base-to-string -- the value is a JSON scalar at runtime; String() is the intended conversion
   throw new Error(`records cannot be encoded as tagged values: ${String(value)}`);
 }
 
@@ -176,7 +177,7 @@ function toValue(data: unknown, depth: number): ExprValue {
   }
   if (Array.isArray(data)) return data.map((item) => toValue(item, depth + 1));
   if (typeof data === "object") {
-    const proto = Object.getPrototypeOf(data);
+    const proto: unknown = Object.getPrototypeOf(data);
     if (proto !== Object.prototype && proto !== null) {
       throw new ExpressionEvalError("unsupported context value", { position: null });
     }

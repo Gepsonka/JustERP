@@ -1,9 +1,9 @@
-import type { JSX } from "react";
 import type { WidgetProps } from "@justerp/engine";
+import type { JSX } from "react";
 import { cn } from "../cn.js";
-import { FieldShell, isLocked } from "./field.js";
 import { Checkbox } from "../components/ui/checkbox.js";
 import { Switch } from "../components/ui/switch.js";
+import { FieldShell, isLocked } from "./field.js";
 
 /**
  * Boolean (`check`): Radix checkbox by default, Radix switch when

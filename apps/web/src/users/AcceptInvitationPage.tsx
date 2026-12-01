@@ -1,7 +1,3 @@
-import { useEffect, useState } from "react";
-import type { FormEvent, JSX } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   ApiError,
   formatDateTime,
@@ -24,7 +20,10 @@ import {
   Label,
   toast,
 } from "@justerp/ui";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, KeyRound } from "lucide-react";
+import { useEffect, useState, type SyntheticEvent, type JSX } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { getApi } from "../app/api.js";
 import { refreshAccessToken } from "../app/auth.js";
 import { getAuthClient, type AuthUser } from "../app/authClient.js";
@@ -85,11 +84,11 @@ export function AcceptInvitationPage(): JSX.Element {
     );
   }
 
-  if (session === false && token !== null) {
+  if (!session && token !== null) {
     return <SetPasswordForm token={token} onSignedIn={() => setSession(true)} />;
   }
 
-  if (session === false) {
+  if (!session) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-background px-4">
         <section
@@ -196,7 +195,7 @@ function SetPasswordForm({
       ),
   });
 
-  function onSubmit(event: FormEvent): void {
+  function onSubmit(event: SyntheticEvent): void {
     event.preventDefault();
     setError(null);
     if (password.length < 8) {
@@ -284,7 +283,8 @@ function InvitationItem({
                 : t("users.accept.roles_none"),
             })}
             {invitation.role_profile_name !== null
-              ? t("users.accept.profile_suffix", { profile: invitation.role_profile_name ?? "" })
+              ? // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
+                t("users.accept.profile_suffix", { profile: invitation.role_profile_name ?? "" })
               : null}
           </CardDescription>
         </CardHeader>

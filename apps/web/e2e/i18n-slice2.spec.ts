@@ -10,15 +10,15 @@
  * only their own data stubs (roles, modules, users); the shell stubs are
  * shared.
  */
-import { type Page, type Route } from "@playwright/test";
-import { expect, test } from "./hermetic.js";
+import type { Page, Route } from "@playwright/test";
+import { stubAuth } from "./auth-stubs.js";
 import {
   stubFeatureVerdicts,
   stubFrontendModulesEmpty,
   stubBrandingEmpty,
   stubTenantThemeDefault,
 } from "./fixtures.js";
-import { stubAuth } from "./auth-stubs.js";
+import { expect, test } from "./hermetic.js";
 
 function json(route: Route, status: number, body: unknown): Promise<void> {
   return route.fulfill({

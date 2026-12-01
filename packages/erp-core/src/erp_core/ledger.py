@@ -669,7 +669,7 @@ async def reverse_entries(
     ]
     if not pending:
         by_key = {spec.entity_key: spec for spec, _ in originals}
-        ordered = sorted(
+        return sorted(
             (
                 LedgerReversal(
                     id=UUID(str(row["id"])),
@@ -683,7 +683,6 @@ async def reverse_entries(
             ),
             key=lambda reversal: (reversal.ledger_entity, str(reversal.reversal_of)),
         )
-        return ordered
     by_spec: dict[str, list[tuple[LedgerSpec, dict[str, Any]]]] = {}
     for spec, original in pending:
         by_spec.setdefault(spec.entity_key, []).append((spec, original))

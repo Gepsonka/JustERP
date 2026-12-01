@@ -350,7 +350,6 @@ async def download_export(
     URL itself stays valid until its own short expiry; only the API link
     is single-use.)
     """
-
     _require_compliance_permission(ctx)
     async with _heavy_slot() as overloaded:
         if overloaded is not None:
@@ -430,7 +429,6 @@ async def delete_export(
     so the retention job can retry. Deleting a running export is refused:
     its finish would flip the row back to done with the file.
     """
-
     _require_compliance_permission(ctx)
     tenant_id = UUID(ctx.tenant_id)
     try:

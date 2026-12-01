@@ -263,7 +263,7 @@ def format_percent(value: Any, *, locale: str) -> str:
 
 def format_list(items: list[str], *, locale: str, style: str = "standard") -> str:
     """Join names (``Intl.ListFormat(locale, {style, type: "conjunction"})``)."""
-    return str(_babel_list(list(items), style=cast(Any, style), locale=supported_locale(locale)))
+    return str(_babel_list(list(items), style=cast("Any", style), locale=supported_locale(locale)))
 
 
 def format_relative_time(value: datetime, *, locale: str, now: datetime | None = None) -> str:
@@ -294,7 +294,7 @@ def format_relative_time(value: datetime, *, locale: str, now: datetime | None =
         unit = "year"
     words = format_timedelta(
         delta,
-        granularity=cast(Any, unit),
+        granularity=cast("Any", unit),
         locale=supported_locale(locale),
         add_direction=not past,
     )
@@ -341,21 +341,26 @@ class RenderContext:
         self.time_zone = time_zone or "UTC"
 
     def date(self, value: Any, style: str = "medium") -> str:
+        """Format a date or datetime for the current locale."""
         moment = _coerce_datetime(value)
         if isinstance(moment, datetime):
             moment = _in_zone(moment, self.time_zone)
         return _babel_date(moment, format=style, locale=supported_locale(self.language))
 
     def number(self, value: Any) -> str:
+        """Format a number for the current locale."""
         return format_number(value, locale=self.language)
 
     def currency(self, value: Any, currency: str) -> str:
+        """Format an amount in ``currency`` for the current locale."""
         return format_currency(value, currency, locale=self.language)
 
     def lst(self, items: list[str]) -> str:
+        """Join items into a locale-aware list."""
         return format_list(items, locale=self.language)
 
     def message(self, key: str, args: dict[str, Any] | None = None) -> str:
+        """Translate ``key`` with ``args`` for the current locale."""
         from erp_core.i18n.catalog import translate
 
         return translate(key, language=self.language, args=args)

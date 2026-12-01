@@ -337,7 +337,7 @@ def resolve_closure(
 
 
 def render_requirements_txt(pinned: Mapping[str, LockPackage]) -> str:
-    """``name==version`` + ``--hash=`` lines with valid ``\\`` continuations.
+    r"""``name==version`` + ``--hash=`` lines with valid ``\\`` continuations.
 
     Every line but the last ends with a backslash, so the file parses as
     one requirement per logical line under ``--require-hashes``.

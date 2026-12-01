@@ -1,12 +1,12 @@
 import type { JSX } from "react";
 import { beforeEach, describe, expect, it } from "vitest";
-import type {
-  FrontendActionApi,
-  FrontendModule,
-  SlotProps,
-  WidgetProps,
+import {
+  type FrontendActionApi,
+  type FrontendModule,
+  type SlotProps,
+  type WidgetProps,
+  defineFrontendModule,
 } from "../src/define-module.js";
-import { defineFrontendModule } from "../src/define-module.js";
 import { FrontendRegistry, isStandardSlotName } from "../src/registry.js";
 
 function TextWidget({ value }: WidgetProps): JSX.Element {

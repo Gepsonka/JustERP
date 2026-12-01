@@ -1,7 +1,3 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, type RenderOptions } from "@testing-library/react";
-import type { JSX, ReactElement, ReactNode } from "react";
-import { MemoryRouter } from "react-router-dom";
 import {
   frontendRegistry,
   I18nProvider,
@@ -10,6 +6,10 @@ import {
   type Catalog,
 } from "@justerp/engine";
 import { registerDefaultWidgets } from "@justerp/ui";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, type RenderOptions } from "@testing-library/react";
+import type { JSX, ReactElement, ReactNode } from "react";
+import { MemoryRouter } from "react-router-dom";
 
 export interface RenderWithProvidersOptions extends Omit<RenderOptions, "wrapper"> {
   route?: string;
@@ -25,9 +25,7 @@ export interface RenderWithProvidersOptions extends Omit<RenderOptions, "wrapper
 let testMessages: Catalog | null = null;
 
 export async function preloadTestMessages(): Promise<void> {
-  if (testMessages === null) {
-    testMessages = await loadMessages("en");
-  }
+  testMessages ??= await loadMessages("en");
 }
 
 /**

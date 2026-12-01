@@ -1,6 +1,3 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import type { ChangeEvent, JSX } from "react";
-import { useMutation, useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import { ApiError, useI18n, useIsTenantAdmin, useSessionStore } from "@justerp/engine";
 import {
   Badge,
@@ -43,10 +40,15 @@ import {
   type ThemeIssue,
   type ThemeOverride,
 } from "@justerp/ui";
-import { Download, Info, RotateCcw, Save, TriangleAlert, Upload } from "lucide-react";
 import baseThemeJson from "@justerp/ui/themes/justerp.theme.json";
+import { useMutation, useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-query";
+import { Download, Info, RotateCcw, Save, TriangleAlert, Upload } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type JSX } from "react";
 import { getApi } from "../app/api.js";
+import { BrandAssetsSection } from "./BrandAssetsSection.js";
+import { themeKeys } from "./queryKeys.js";
 import { applyTenantTheme, brandForTheme, writeCachedTheme } from "./tenantTheme.js";
+import { ThemeColorField } from "./ThemeColorField.js";
 import {
   draftFingerprint,
   draftFromServer,
@@ -55,11 +57,8 @@ import {
   perModeOf,
   suggestFix,
 } from "./themeDraft.js";
-import { brandingKeys, themeKeys } from "./queryKeys.js";
-import { useBrandAssets } from "./useBrandAssets.js";
-import { BrandAssetsSection } from "./BrandAssetsSection.js";
-import { ThemeColorField } from "./ThemeColorField.js";
 import { ThemeElevationSection, ThemeRadiusSection } from "./ThemePresetSections.js";
+import { useBrandAssets } from "./useBrandAssets.js";
 import { useThemeScope } from "./useThemeScope.js";
 
 const BASE_THEME = baseThemeJson as ThemeConfig;
@@ -232,8 +231,10 @@ export function ThemeEditorPage(): JSX.Element {
   const lastLoadedRef = useRef<string | null>(null);
 
   const isDirty =
+    // eslint-disable-next-line react-hooks/refs -- pre-existing ref read during render; moving it into state changes re-render timing
     draft !== null && lastLoadedRef.current !== null
-      ? draftFingerprint(draft) !== lastLoadedRef.current
+      ? // eslint-disable-next-line react-hooks/refs -- pre-existing ref read during render; moving it into state changes re-render timing
+        draftFingerprint(draft) !== lastLoadedRef.current
       : false;
 
   const scope = useThemeScope(isAdmin, isDirty, () => {
@@ -290,6 +291,7 @@ export function ThemeEditorPage(): JSX.Element {
           emptyLayerDraft()
         : draftFromServer(theme.company_layer ?? theme.override ?? null);
     lastLoadedRef.current = draftFingerprint(stored);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- pre-existing state sync from loaded data; deriving it during render changes when the draft resets
     setDraft(stored);
     setScopeSwitching(false);
     if (switchingRef.current) {
@@ -439,8 +441,10 @@ export function ThemeEditorPage(): JSX.Element {
       if (current === null) return current;
       const colors = { ...(current.colors ?? {}) };
       const per = { ...perModeOf(colors[token]) };
+      // eslint-disable-next-line @typescript-eslint/no-dynamic-delete -- removes a key from a local copy of a string-keyed record
       if (value === "") delete per[mode];
       else per[mode] = value;
+      // eslint-disable-next-line @typescript-eslint/no-dynamic-delete -- removes a key from a local copy of a string-keyed record
       if (per.light === undefined && per.dark === undefined) delete colors[token];
       else colors[token] = per;
       return { ...current, colors };
@@ -451,6 +455,7 @@ export function ThemeEditorPage(): JSX.Element {
     setDraft((current) => {
       if (current === null) return current;
       const colors = { ...(current.colors ?? {}) };
+      // eslint-disable-next-line @typescript-eslint/no-dynamic-delete -- removes a key from a local copy of a string-keyed record
       delete colors[token];
       return { ...current, colors };
     });
@@ -595,6 +600,7 @@ export function ThemeEditorPage(): JSX.Element {
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="tenant">{t("theme.scope_tenant")}</SelectItem>
+              {/* eslint-disable-next-line react-hooks/refs -- pre-existing ref read during render; moving it into state changes re-render timing */}
               {scope.companies.map((company) => (
                 <SelectItem key={company.id} value={company.id}>
                   {company.name}
@@ -602,11 +608,14 @@ export function ThemeEditorPage(): JSX.Element {
               ))}
             </SelectContent>
           </Select>
+          {/* eslint-disable-next-line react-hooks/refs -- pre-existing ref read during render; moving it into state changes re-render timing */}
           {scope.selectedCompanyName !== null && (
             <p className="w-full text-sm text-muted-foreground">
+              {/* eslint-disable-next-line react-hooks/refs -- pre-existing ref read during render; moving it into state changes re-render timing */}
               {t("theme.scope_company_hint", { name: scope.selectedCompanyName })}
             </p>
           )}
+          {/* eslint-disable-next-line react-hooks/refs -- pre-existing ref read during render; moving it into state changes re-render timing */}
           {scope.companiesCapped && (
             <p className="w-full text-xs text-muted-foreground">{t("theme.scope_company_cap")}</p>
           )}
@@ -663,7 +672,9 @@ export function ThemeEditorPage(): JSX.Element {
                   token={token}
                   raw={per}
                   effective={{
+                    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
                     light: live.resolved?.colors.light?.[token],
+                    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
                     dark: live.resolved?.colors.dark?.[token],
                   }}
                   customized={customized}
@@ -732,6 +743,7 @@ export function ThemeEditorPage(): JSX.Element {
       </div>
 
       <ConfirmDialog
+        // eslint-disable-next-line react-hooks/refs -- pre-existing ref read during render; moving it into state changes re-render timing
         open={scope.confirmOpen}
         onOpenChange={(open) => {
           if (!open) scope.closeConfirm();

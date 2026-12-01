@@ -5,8 +5,8 @@
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { toNodeHandler } from "better-auth/node";
-import type { AuthSettings } from "./config.ts";
 import type { Auth } from "./auth.ts";
+import type { AuthSettings } from "./config.ts";
 import { INTERNAL_PREFIX, internalHandler } from "./internal.ts";
 import type { Mailer } from "./mailer.ts";
 

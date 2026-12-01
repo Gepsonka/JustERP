@@ -31,8 +31,8 @@ export interface DiscoveredFrontendModule {
 
 /** Module names from a `module.yaml` `depends:` list, inline (`[a, b]`) or block (`- a >=1`). */
 export function parseDepends(manifest: string): string[] {
-  const inline = manifest.match(/^depends:\s*\[(.*?)\]/m)?.[1];
-  const block = manifest.match(/^depends:\s*\n((?:[ \t]+-.*\n?)*)/m)?.[1];
+  const inline = /^depends:\s*\[(.*?)\]/m.exec(manifest)?.[1];
+  const block = /^depends:\s*\n((?:[ \t]+-.*\n?)*)/m.exec(manifest)?.[1];
   const items =
     inline !== undefined
       ? inline.split(",").map((item) => item.trim())
@@ -43,14 +43,14 @@ export function parseDepends(manifest: string): string[] {
 }
 
 function parseName(manifest: string, fallback: string): string {
-  const match = manifest.match(/^name:\s*(.+)$/m);
+  const match = /^name:\s*(.+)$/m.exec(manifest);
   if (!match) return fallback;
   return (match[1] as string).trim().replace(/^["']|["']$/g, "");
 }
 
 /** Module version from `module.yaml`; `""` when absent (unknown to the loader). */
 function parseVersion(manifest: string): string {
-  const match = manifest.match(/^version:\s*(.+)$/m);
+  const match = /^version:\s*(.+)$/m.exec(manifest);
   if (!match) return "";
   return (match[1] as string).trim().replace(/^["']|["']$/g, "");
 }

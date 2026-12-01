@@ -22,7 +22,8 @@ TOOLS_DIR = Path(__file__).resolve().parents[1]
 def _load_diff_tool() -> ModuleType:
     path = TOOLS_DIR / "openapi_diff.py"
     spec = importlib.util.spec_from_file_location("openapi_diff", path)
-    assert spec is not None and spec.loader is not None
+    assert spec is not None
+    assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules["openapi_diff"] = module
     spec.loader.exec_module(module)
@@ -185,7 +186,8 @@ def test_type_change_is_breaking_description_change_is_silent() -> None:
     assert [c.kind for c in result.breaking] == ["type_changed"]
     cosmetic = _doc(schemas={"W": _schema({"a": {"type": "string", "description": "new"}})})
     quiet = diff_tool.diff_documents(base, cosmetic)
-    assert quiet.breaking == [] and quiet.non_breaking == []
+    assert quiet.breaking == []
+    assert quiet.non_breaking == []
 
 
 def test_removed_enum_value_is_breaking_added_is_not() -> None:

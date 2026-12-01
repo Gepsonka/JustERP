@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
-import type { JSX } from "react";
-import { Link, useNavigate } from "react-router-dom";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { MoreHorizontal } from "lucide-react";
-import { ApiError, resourceKeys, useUiStore } from "@justerp/engine";
-import type { Document, EntityMeta, KanbanConfig } from "@justerp/engine";
+import {
+  ApiError,
+  resourceKeys,
+  useUiStore,
+  type Document,
+  type EntityMeta,
+  type KanbanConfig,
+} from "@justerp/engine";
 import {
   Button,
   Card,
@@ -16,10 +17,14 @@ import {
   Skeleton,
   StatusBadge,
 } from "@justerp/ui";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { MoreHorizontal } from "lucide-react";
+import { useEffect, useMemo, useState, type JSX } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import { getApi } from "../app/api.js";
+import { CustomizeButton } from "../customization/CustomizeDialog.js";
 import { useDocumentList, useEntityMeta, useEntityView } from "../engine/metadata.js";
 import { useRealtimeInvalidation } from "../engine/realtime.js";
-import { CustomizeButton } from "../customization/CustomizeDialog.js";
 import {
   DEFAULT_CARD_LIMIT,
   UNASSIGNED_COLUMN,
@@ -98,6 +103,7 @@ export function KanbanView({ entity }: KanbanViewProps): JSX.Element {
     onSuccess: (_data, input) => {
       setPendingMoves((prev) => {
         const next = { ...prev };
+        // eslint-disable-next-line @typescript-eslint/no-dynamic-delete -- removes a key from a local copy of a string-keyed record
         delete next[input.id];
         return next;
       });
@@ -106,6 +112,7 @@ export function KanbanView({ entity }: KanbanViewProps): JSX.Element {
     onError: (error, input) => {
       setPendingMoves((prev) => {
         const next = { ...prev };
+        // eslint-disable-next-line @typescript-eslint/no-dynamic-delete -- removes a key from a local copy of a string-keyed record
         delete next[input.id];
         return next;
       });
@@ -125,7 +132,7 @@ export function KanbanView({ entity }: KanbanViewProps): JSX.Element {
 
   function moveCard(record: Document, target: string): void {
     if (config === null || meta === undefined) return;
-    const id = typeof record["id"] === "string" ? record["id"] : null;
+    const id = typeof record.id === "string" ? record.id : null;
     if (id === null) return;
     if (columnKeyOf(record, config.group_by) === target || readOnly || moveMutation.isPending) {
       return;
@@ -287,12 +294,13 @@ function BoardColumn({
   const listQuery = useDocumentList(entity, { filters, limit, cursor });
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- pre-existing state sync from loaded data; deriving it during render changes when the draft resets
     setCursor(null);
     setPreviousPages([]);
   }, [columnKey, limit, config.group_by]);
 
   const loaded = listQuery.data !== undefined;
-  const page = listQuery.data?.items ?? [];
+  const page = useMemo(() => listQuery.data?.items ?? [], [listQuery.data]);
   const items = [...previousPages.flat(), ...page];
   const nextCursor = listQuery.data?.next_cursor ?? null;
 
@@ -321,11 +329,13 @@ function BoardColumn({
             event.preventDefault();
             const current = dragging;
             setDragging(null);
+            // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
             if (current !== null) onMove(current.record, columnKey);
           },
         };
 
   return (
+    // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- drag-and-drop drop zone; the handlers only accept drops
     <section
       aria-label={`${columnKey}, ${items.length} cards`}
       onDragOver={dropTarget.onDragOver}
@@ -367,7 +377,7 @@ function BoardColumn({
           <ol aria-label={`${columnKey} cards`} className="flex flex-col gap-2">
             {items.map((record) => (
               <BoardCard
-                key={String(record["id"])}
+                key={String(record.id)}
                 entity={entity}
                 meta={meta}
                 config={config}
@@ -432,7 +442,8 @@ function BoardCard({
   onMove,
   allColumns,
 }: CardProps): JSX.Element {
-  const id = String(record["id"] ?? "");
+  // eslint-disable-next-line @typescript-eslint/no-base-to-string -- the value is a JSON scalar at runtime; String() is the intended conversion
+  const id = String(record.id ?? "");
   const optimisticColumn = pendingMoves[id];
   const title = cardTitle(record, meta, config);
   const cardFields = config.card_fields ?? [];

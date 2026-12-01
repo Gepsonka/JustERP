@@ -66,10 +66,10 @@ async def test_standard_reduced_and_zero_rates(tax_hu_tenant: dict[str, Any]) ->
     result = await _calculate(
         tenant,
         [
-            TaxLineInput(net_amount=Decimal("1000"), tax_category="standard"),
-            TaxLineInput(net_amount=Decimal("1000"), tax_category="reduced18"),
-            TaxLineInput(net_amount=Decimal("1000"), tax_category="reduced5"),
-            TaxLineInput(net_amount=Decimal("1000"), tax_category="zero"),
+            TaxLineInput(net_amount=Decimal(1000), tax_category="standard"),
+            TaxLineInput(net_amount=Decimal(1000), tax_category="reduced18"),
+            TaxLineInput(net_amount=Decimal(1000), tax_category="reduced5"),
+            TaxLineInput(net_amount=Decimal(1000), tax_category="zero"),
         ],
     )
     assert [(str(total.rate), str(total.tax_amount)) for total in result.totals] == [
@@ -88,9 +88,9 @@ async def test_exempt_intra_eu_and_export_store_the_reason(
     result = await _calculate(
         tenant,
         [
-            TaxLineInput(net_amount=Decimal("1000"), tax_category="exempt"),
-            TaxLineInput(net_amount=Decimal("1000"), tax_category="intra_eu"),
-            TaxLineInput(net_amount=Decimal("1000"), tax_category="export"),
+            TaxLineInput(net_amount=Decimal(1000), tax_category="exempt"),
+            TaxLineInput(net_amount=Decimal(1000), tax_category="intra_eu"),
+            TaxLineInput(net_amount=Decimal(1000), tax_category="export"),
         ],
     )
     assert all(total.tax_amount == 0 for total in result.totals)
@@ -109,7 +109,7 @@ async def test_reverse_charge_computes_tax_but_does_not_charge_it(
     tenant = tax_hu_tenant
     result = await _calculate(
         tenant,
-        [TaxLineInput(net_amount=Decimal("1000"), tax_category="reverse_charge")],
+        [TaxLineInput(net_amount=Decimal(1000), tax_category="reverse_charge")],
         transaction_kind="purchase",
     )
     assert str(result.lines[0].rate) == "27"
@@ -126,7 +126,7 @@ async def test_unknown_category_and_missing_validity_are_refused(
     from erp_core import errors
 
     with pytest.raises(errors.ValidationError) as unknown:
-        await _calculate(tenant, [TaxLineInput(net_amount=Decimal("10"), tax_category="nope")])
+        await _calculate(tenant, [TaxLineInput(net_amount=Decimal(10), tax_category="nope")])
     assert unknown.value.field_errors[0]["field"] == "lines[0].tax_category"
 
     admin = tenant["admin"]
@@ -142,7 +142,7 @@ async def test_unknown_category_and_missing_validity_are_refused(
     with pytest.raises(errors.ValidationError) as expired:
         await _calculate(
             tenant,
-            [TaxLineInput(net_amount=Decimal("10"), tax_category="standard")],
+            [TaxLineInput(net_amount=Decimal(10), tax_category="standard")],
             document_date=date(2026, 2, 1),
         )
     assert "no 'standard' tax rate" in str(expired.value)
@@ -171,12 +171,12 @@ async def test_rate_validity_chooses_the_rate_for_the_document_date(
     )
     old = await _calculate(
         tenant,
-        [TaxLineInput(net_amount=Decimal("1000"), tax_category="standard")],
+        [TaxLineInput(net_amount=Decimal(1000), tax_category="standard")],
         document_date=date(2026, 6, 1),
     )
     new = await _calculate(
         tenant,
-        [TaxLineInput(net_amount=Decimal("1000"), tax_category="standard")],
+        [TaxLineInput(net_amount=Decimal(1000), tax_category="standard")],
         document_date=date(2027, 6, 1),
     )
     assert str(old.tax_total) == "270"
@@ -199,9 +199,9 @@ async def test_line_override_can_be_disabled(tax_hu_tenant: dict[str, Any]) -> N
             tenant,
             [
                 TaxLineInput(
-                    net_amount=Decimal("1000"),
+                    net_amount=Decimal(1000),
                     tax_category="standard",
-                    tax_rate=Decimal("5"),
+                    tax_rate=Decimal(5),
                 )
             ],
         )
@@ -210,12 +210,12 @@ async def test_line_override_can_be_disabled(tax_hu_tenant: dict[str, Any]) -> N
 
 async def test_default_category_and_party_rules(tax_hu_tenant: dict[str, Any]) -> None:
     tenant = tax_hu_tenant
-    default = await _calculate(tenant, [TaxLineInput(net_amount=Decimal("1000"))])
+    default = await _calculate(tenant, [TaxLineInput(net_amount=Decimal(1000))])
     assert default.lines[0].tax_category == "standard"
 
     intra_eu = await _calculate(
         tenant,
-        [TaxLineInput(net_amount=Decimal("1000"))],
+        [TaxLineInput(net_amount=Decimal(1000))],
         party_country="DE",
         party_tax_number="DE123456789",
     )
@@ -223,14 +223,14 @@ async def test_default_category_and_party_rules(tax_hu_tenant: dict[str, Any]) -
 
     export = await _calculate(
         tenant,
-        [TaxLineInput(net_amount=Decimal("1000"))],
+        [TaxLineInput(net_amount=Decimal(1000))],
         party_country="US",
     )
     assert export.lines[0].tax_category == "export"
 
     exempt = await _calculate(
         tenant,
-        [TaxLineInput(net_amount=Decimal("1000"))],
+        [TaxLineInput(net_amount=Decimal(1000))],
         party_tax_status="Exempt",
     )
     assert exempt.lines[0].tax_category == "exempt"
@@ -243,7 +243,7 @@ async def test_provider_contract_and_account_mapping(tax_hu_tenant: dict[str, An
     result = await assert_provider_contract(
         provider,
         context=ctx,
-        lines=[TaxLineInput(net_amount=Decimal("1000"), tax_category="standard")],
+        lines=[TaxLineInput(net_amount=Decimal(1000), tax_category="standard")],
     )
     assert result.provider == "hu"
 
@@ -279,8 +279,8 @@ async def test_zero_and_negative_lines_are_supported(tax_hu_tenant: dict[str, An
     result = await _calculate(
         tenant,
         [
-            TaxLineInput(net_amount=Decimal("0"), tax_category="standard"),
-            TaxLineInput(net_amount=Decimal("-1000"), tax_category="standard"),
+            TaxLineInput(net_amount=Decimal(0), tax_category="standard"),
+            TaxLineInput(net_amount=Decimal(-1000), tax_category="standard"),
         ],
     )
     assert [str(item.tax_amount) for item in result.lines] == ["0", "-270"]
@@ -371,7 +371,7 @@ async def test_eu_purchase_defaults_to_reverse_charge_and_greek_buyer_is_intra_e
     tenant = tax_hu_tenant
     sale = await _calculate(
         tenant,
-        [TaxLineInput(net_amount=Decimal("1000"), tax_category=None)],
+        [TaxLineInput(net_amount=Decimal(1000), tax_category=None)],
         party_country="GR",
         party_tax_number="EL123456789",
         places=0,
@@ -381,7 +381,7 @@ async def test_eu_purchase_defaults_to_reverse_charge_and_greek_buyer_is_intra_e
 
     purchase = await _calculate(
         tenant,
-        [TaxLineInput(net_amount=Decimal("1000"), tax_category=None)],
+        [TaxLineInput(net_amount=Decimal(1000), tax_category=None)],
         transaction_kind="purchase",
         party_country="DE",
         party_tax_number="DE123456789",
@@ -421,11 +421,11 @@ async def test_two_tenants_get_their_own_provider_rates_settings_and_accounts(
             other["tenant_id"],
         )
         own = await _calculate(
-            tenant, [TaxLineInput(net_amount=Decimal("1000"), tax_category=None)], places=0
+            tenant, [TaxLineInput(net_amount=Decimal(1000), tax_category=None)], places=0
         )
         theirs = await _calculate(
             {**other, "admin": admin},
-            [TaxLineInput(net_amount=Decimal("1000"), tax_category=None)],
+            [TaxLineInput(net_amount=Decimal(1000), tax_category=None)],
             places=0,
         )
         assert own.lines[0].tax_category == "standard"
@@ -443,7 +443,7 @@ async def test_two_tenants_get_their_own_provider_rates_settings_and_accounts(
         with pytest.raises(errors.ValidationError):
             await _calculate(
                 tenant,
-                [TaxLineInput(net_amount=Decimal("1000"), tax_category="standard")],
+                [TaxLineInput(net_amount=Decimal(1000), tax_category="standard")],
                 places=0,
             )
         await admin.execute(
@@ -454,7 +454,7 @@ async def test_two_tenants_get_their_own_provider_rates_settings_and_accounts(
         with pytest.raises(errors.ValidationError):
             await _calculate(
                 tenant,
-                [TaxLineInput(net_amount=Decimal("1000"), tax_category="standard")],
+                [TaxLineInput(net_amount=Decimal(1000), tax_category="standard")],
                 places=0,
             )
 
@@ -514,7 +514,7 @@ async def test_latest_valid_from_wins_for_overlapping_rows_written_directly(
     )
     result = await _calculate(
         tenant,
-        [TaxLineInput(net_amount=Decimal("1000"), tax_category="standard")],
+        [TaxLineInput(net_amount=Decimal(1000), tax_category="standard")],
         document_date=date(2026, 6, 1),
         places=0,
     )
@@ -532,9 +532,9 @@ async def test_exempt_category_refuses_a_nonzero_override(
             tax_hu_tenant,
             [
                 TaxLineInput(
-                    net_amount=Decimal("1000"),
+                    net_amount=Decimal(1000),
                     tax_category="exempt",
-                    tax_rate=Decimal("5"),
+                    tax_rate=Decimal(5),
                 )
             ],
             places=0,

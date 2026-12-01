@@ -102,7 +102,7 @@ export class FakeAuthSidecar {
       }),
       http.post("*/auth/sign-in/email", async ({ request }) => {
         const body = await this.record("sign-in", request);
-        if (body?.["email"] !== this.account.email || body["password"] !== this.account.password) {
+        if (body?.email !== this.account.email || body.password !== this.account.password) {
           return HttpResponse.json(
             { code: "INVALID_EMAIL_OR_PASSWORD", message: "Invalid email or password" },
             { status: 401 },
@@ -127,19 +127,19 @@ export class FakeAuthSidecar {
           roles: [],
           iteration: this.issued,
         };
-        if (this.account.tenantId !== null) claims["tenant_id"] = this.account.tenantId;
+        if (this.account.tenantId !== null) claims.tenant_id = this.account.tenantId;
         return HttpResponse.json({ token: fakeJwt(claims) });
       }),
       http.post("*/auth/change-password", async ({ request }) => {
         const body = await this.record("change-password", request);
         if (!this.signedIn) return this.unauthorized();
-        if (body?.["currentPassword"] !== this.account.password) {
+        if (body?.currentPassword !== this.account.password) {
           return HttpResponse.json(
             { code: "INVALID_PASSWORD", message: "Invalid password" },
             { status: 400 },
           );
         }
-        this.account.password = String(body["newPassword"]);
+        this.account.password = String(body.newPassword);
         return HttpResponse.json({ token: "session-token-2", user: this.user() });
       }),
       http.post("*/auth/change-email", async ({ request }) => {
@@ -149,14 +149,15 @@ export class FakeAuthSidecar {
       }),
       http.post("*/auth/reset-password", async ({ request }) => {
         const body = await this.record("reset-password", request);
-        const token = String(body?.["token"] ?? "");
+        const token = typeof body?.token === "string" ? body.token : "";
         if (!this.resetTokens.delete(token)) {
           return HttpResponse.json(
             { code: "INVALID_TOKEN", message: "Invalid token" },
             { status: 400 },
           );
         }
-        this.account.password = String(body?.["newPassword"] ?? "");
+        const newPassword = body?.newPassword;
+        this.account.password = typeof newPassword === "string" ? newPassword : "";
         return HttpResponse.json({ status: true });
       }),
     ];

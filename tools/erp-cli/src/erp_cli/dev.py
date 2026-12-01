@@ -25,7 +25,8 @@ def _ensure_kernel_for_dev() -> None:
 
     ``erp dev`` boots the API/worker against the local database; a fresh
     checkout needs the kernel entities present. Failures warn instead of
-    aborting (the services surface the real error)."""
+    aborting (the services surface the real error).
+    """
     import os as _os
 
     url = _os.environ.get("DATABASE_URL", "")
@@ -128,7 +129,7 @@ def _resolve_dev_selection(
             )
     overlap = set(wanted) & set(excluded)
     if overlap:
-        name = sorted(overlap)[0]
+        name = min(overlap)
         raise typer.BadParameter(
             f"module {name!r} is both included (--modules) and excluded (--without)"
         )

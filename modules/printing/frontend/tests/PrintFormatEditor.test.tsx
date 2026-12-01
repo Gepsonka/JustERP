@@ -80,7 +80,8 @@ function installFetch(): {
     calls,
     patchBody: () => {
       const patch = calls.find((call) => call.init?.method === "PATCH");
-      return patch ? JSON.parse(String(patch.init?.body)) : null;
+      // eslint-disable-next-line @typescript-eslint/no-base-to-string -- the value is a JSON scalar at runtime; String() is the intended conversion
+      return patch ? (JSON.parse(String(patch.init?.body)) as unknown) : null;
     },
   };
 }
@@ -112,9 +113,9 @@ describe("PrintFormatEditor", () => {
     const template = screen.getByLabelText("Jinja HTML template");
     expect(template).toHaveValue("<h1>{{ doc.customer_name }}</h1>");
 
-    const frame = (await screen.findByTitle("Print preview", undefined, {
+    const frame = await screen.findByTitle<HTMLIFrameElement>("Print preview", undefined, {
       timeout: 5000,
-    })) as HTMLIFrameElement;
+    });
     await waitFor(() => expect(frame.getAttribute("srcdoc")).toContain("<h1>Acme</h1>"));
     expect(frame.getAttribute("sandbox")).toBe("");
   });

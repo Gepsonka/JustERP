@@ -91,7 +91,7 @@ async def test_pilot_buy_then_sell_keeps_the_bin_and_ledger(pilot: dict[str, Any
 
     admin = await asyncpg.connect(ADMIN_DSN)
     try:
-        assert await bin_qty(admin, tenant_id, warehouse_id, item_id) == Decimal("10")
+        assert await bin_qty(admin, tenant_id, warehouse_id, item_id) == Decimal(10)
 
         # Sell: quote 4 at the seeded price, convert, deliver.
         quotation = await create(
@@ -125,7 +125,7 @@ async def test_pilot_buy_then_sell_keeps_the_bin_and_ledger(pilot: dict[str, Any
         shipped = await transition(seller, DELIVERY, note["id"], "submit", note["version"])
         assert shipped.status_code == 200, shipped.text
 
-        assert await bin_qty(admin, tenant_id, warehouse_id, item_id) == Decimal("6")
+        assert await bin_qty(admin, tenant_id, warehouse_id, item_id) == Decimal(6)
 
         # The ledger is append-only: the API refuses writes (no write or
         # delete grant on ledger rows for any role) and the database
@@ -171,6 +171,6 @@ async def test_pilot_buy_then_sell_keeps_the_bin_and_ledger(pilot: dict[str, Any
             await engine.close()
 
         # The failed writes posted nothing: the bin still reads 6.
-        assert await bin_qty(admin, tenant_id, warehouse_id, item_id) == Decimal("6")
+        assert await bin_qty(admin, tenant_id, warehouse_id, item_id) == Decimal(6)
     finally:
         await admin.close()

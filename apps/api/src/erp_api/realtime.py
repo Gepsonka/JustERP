@@ -250,7 +250,7 @@ class RealtimeHub:
             is_stopping=lambda: self._stopping,
         )
 
-    async def wait_until_listening(self, timeout: float = 10.0) -> None:
+    async def wait_until_listening(self, timeout: float = 10.0) -> None:  # noqa: ASYNC109 deadline is forwarded to the caller's wait, not an asyncio timeout scope
         """Wait until the shared LISTEN subscription is established.
 
         Resyncs loop-bound primitives first (see above), so waiting on a
@@ -348,7 +348,7 @@ def _stream_limit_exceeded(limit: int) -> HTTPException:
     )
 
 
-async def _subscribe_stream(
+async def _subscribe_stream(  # noqa: C901 one linear branch per stream-start check; splitting would scatter the 4xx mapping
     request: Request,
     ctx: CurrentContext,
     registries: EngineRegistries,

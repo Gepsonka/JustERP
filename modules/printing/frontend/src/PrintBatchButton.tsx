@@ -1,7 +1,6 @@
-import type { JSX } from "react";
-import { useState } from "react";
-import { Printer } from "lucide-react";
 import { Button } from "@justerp/ui";
+import { Printer } from "lucide-react";
+import { type JSX, useState } from "react";
 import { createPrintingClient, PrintingApiError, type PrintBatch } from "./printingApi.js";
 
 function batchErrorMessage(caught: unknown): string {

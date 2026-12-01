@@ -151,7 +151,7 @@ def generate_rows(
     global row number so they stay unique per tenant, matching the partial
     unique index on ``(tenant_id, lower(email))``.
     """
-    rng = random.Random(f"{seed}:{tenant_id}:{start}")
+    rng = random.Random(f"{seed}:{tenant_id}:{start}")  # noqa: S311 deterministic benchmark data, not a secret
     base = now or datetime.now(UTC)
     for offset in range(count):
         number = start + offset + 1

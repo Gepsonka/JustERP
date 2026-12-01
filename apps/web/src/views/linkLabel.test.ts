@@ -1,8 +1,8 @@
-import { describe, expect, it } from "vitest";
 import type { EntityMeta } from "@justerp/engine";
-import { server } from "../test/msw/server.js";
-import { fakeBackend } from "../test/msw/handlers.js";
+import { describe, expect, it } from "vitest";
 import { customerMeta, customerRecords } from "../test/fixtures.js";
+import { fakeBackend } from "../test/msw/handlers.js";
+import { server } from "../test/msw/server.js";
 import { loadLinkLabel } from "./linkLabel.js";
 
 const ENTITY = "test.Customer";

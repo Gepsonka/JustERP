@@ -1,17 +1,4 @@
 import { defineFrontendModule } from "@justerp/engine";
-import { NotificationsBell } from "./NotificationsBell.js";
-import { NotificationsMobileTab } from "./NotificationsMobileTab.js";
-import { NotificationsPage } from "./NotificationsPage.js";
-import {
-  deleteNotification,
-  getEmailPreference,
-  getUnreadCount,
-  listNotifications,
-  markAllNotificationsRead,
-  markNotificationRead,
-  notificationKeys,
-  setEmailPreference,
-} from "./notificationsApi.js";
 import {
   NOTIFICATION_PAGE_SIZE,
   notificationTarget,
@@ -24,6 +11,19 @@ import {
   useSetEmailPreference,
   useUnreadCount,
 } from "./notifications.js";
+import {
+  deleteNotification,
+  getEmailPreference,
+  getUnreadCount,
+  listNotifications,
+  markAllNotificationsRead,
+  markNotificationRead,
+  notificationKeys,
+  setEmailPreference,
+} from "./notificationsApi.js";
+import { NotificationsBell } from "./NotificationsBell.js";
+import { NotificationsMobileTab } from "./NotificationsMobileTab.js";
+import { NotificationsPage } from "./NotificationsPage.js";
 
 export {
   deleteNotification,
@@ -59,9 +59,7 @@ export default defineFrontendModule({
   routes: [
     {
       path: "/app/notifications",
-      component: NotificationsPage as unknown as import("react").ComponentType<
-        Record<string, unknown>
-      >,
+      component: NotificationsPage,
       feature: "notifications.inbox",
     },
   ],

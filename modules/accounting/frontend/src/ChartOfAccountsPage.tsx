@@ -1,8 +1,7 @@
-import { useState } from "react";
-import type { JSX } from "react";
-import { ChevronDown, ChevronRight, FolderTree, Landmark } from "lucide-react";
 import { useI18n } from "@justerp/engine";
 import { Badge, Button } from "@justerp/ui";
+import { ChevronDown, ChevronRight, FolderTree, Landmark } from "lucide-react";
+import { useState, type JSX } from "react";
 import { useAccountTree, type AccountNode } from "./accounts.js";
 
 function AccountTreeNode({ node, depth }: { node: AccountNode; depth: number }): JSX.Element {
@@ -57,6 +56,7 @@ export function ChartOfAccountsPage(): JSX.Element {
   const { t } = useI18n();
   const tree = useAccountTree();
   if (tree.isPending) return <p role="status">{t("accounting.chart.loading")}</p>;
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
   if (tree.isError || tree.data === undefined) {
     return <p role="alert">{t("accounting.chart.load_error")}</p>;
   }

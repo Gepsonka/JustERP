@@ -10,13 +10,13 @@
  *
  *   SCHEMA_DATABASE_URL=postgresql://... node scripts/generate-schema.ts
  */
-import pg from "pg";
 import { getMigrations } from "better-auth/db/migration";
+import pg from "pg";
 import { authOptions } from "../src/auth.ts";
 import { loadSettings } from "../src/config.ts";
 import { IDENTITY_SCHEMA } from "../src/schema.ts";
 
-const url = process.env["SCHEMA_DATABASE_URL"] ?? "";
+const url = process.env.SCHEMA_DATABASE_URL ?? "";
 if (url === "") throw new Error("SCHEMA_DATABASE_URL is not configured");
 const pool = new pg.Pool({ connectionString: url, options: `-c search_path=${IDENTITY_SCHEMA}` });
 await pool.query(`create schema if not exists ${IDENTITY_SCHEMA}`);

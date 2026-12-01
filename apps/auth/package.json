@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "node --disable-warning=ExperimentalWarning --watch src/main.ts",
     "start": "node --disable-warning=ExperimentalWarning src/main.ts",
-    "lint": "echo lint-ok",
+    "lint": "eslint . --max-warnings 0",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test:unit": "vitest run",
     "test": "vitest run"

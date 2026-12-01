@@ -1,0 +1,30 @@
+# yamllint: YAML syntax and structure for workflows, compose files, Helm
+# values, module manifests and metadata. Run with `pnpm lint:yaml`.
+extends: default
+
+ignore: |
+  node_modules/
+  .venv/
+  .claude/
+  pnpm-lock.yaml
+  apps/docs/build/
+  apps/docs/.docusaurus/
+  # Go templates, not YAML: `helm lint` (helm.yml) checks these.
+  deploy/helm/**/templates/
+
+rules:
+  # Every file is a single document; the `---` marker adds nothing.
+  document-start: disable
+  # Metadata carries long descriptions and expressions; Prettier owns layout.
+  line-length: disable
+  truthy:
+    allowed-values: ["true", "false"]
+    # GitHub Actions' `on:` trigger key.
+    check-keys: false
+  # Prettier writes flow mappings as `{ key: value }`.
+  braces:
+    min-spaces-inside: 0
+    max-spaces-inside: 1
+  # Pinned actions carry `@<sha> # vX.Y.Z` with one space, as Prettier keeps it.
+  comments:
+    min-spaces-from-content: 1

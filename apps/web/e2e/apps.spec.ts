@@ -1,7 +1,7 @@
 import type { Page, Route } from "@playwright/test";
-import { expect, test } from "./hermetic.js";
 import { customerListView, customerMeta } from "../src/test/fixtures.js";
 import { stubAuth } from "./auth-stubs.js";
+import { expect, test } from "./hermetic.js";
 
 function json(route: Route, status: number, body: unknown): Promise<void> {
   return route.fulfill({
@@ -77,9 +77,6 @@ interface AppsBackend {
 
 function summaryOf(module: StubModule): Record<string, unknown> {
   const { version, depends, description, ...summary } = module;
-  void version;
-  void depends;
-  void description;
   return { ...summary, dependents: module.name === "stock" ? ["crm"] : [] };
 }
 
@@ -307,7 +304,7 @@ async function collectConsoleErrors(page: Page, ignore?: RegExp): Promise<string
   const errors: string[] = [];
   page.on("console", (message) => {
     if (message.type() === "error") {
-      if (ignore !== undefined && ignore.test(message.text())) return;
+      if (ignore?.test(message.text()) === true) return;
       errors.push(message.text());
     }
   });

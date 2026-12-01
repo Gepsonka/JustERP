@@ -1,5 +1,5 @@
-import type { JSX } from "react";
 import type { WidgetProps } from "@justerp/engine";
+import type { JSX } from "react";
 import { FieldShell } from "./field.js";
 
 function displayText(value: unknown): string {
@@ -9,6 +9,7 @@ function displayText(value: unknown): string {
   try {
     return JSON.stringify(value);
   } catch {
+    // eslint-disable-next-line @typescript-eslint/no-base-to-string -- the value is a JSON scalar at runtime; String() is the intended conversion
     return String(value);
   }
 }

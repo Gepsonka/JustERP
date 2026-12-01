@@ -29,30 +29,30 @@ DAY = UUID("66666666-6666-6666-6666-666666666666")
 H = UUID("77777777-7777-7777-7777-777777777777")
 
 GRAPH = {
-    KG: ("Mass", ((G, Decimal("1000")),)),
+    KG: ("Mass", ((G, Decimal(1000)),)),
     G: ("Mass", ()),
-    T: ("Mass", ((KG, Decimal("1000")),)),
+    T: ("Mass", ((KG, Decimal(1000)),)),
     M: ("Length", ()),
     L: ("Volume", ()),
-    DAY: ("Time", ((H, Decimal("24")),)),
+    DAY: ("Time", ((H, Decimal(24)),)),
     H: ("Time", ()),
     OZ: ("Mass", ()),
 }
 
 
 def test_resolve_factor_direct_and_inverse() -> None:
-    assert resolve_factor(GRAPH, from_uom=KG, to_uom=G) == Decimal("1000")
+    assert resolve_factor(GRAPH, from_uom=KG, to_uom=G) == Decimal(1000)
     assert resolve_factor(GRAPH, from_uom=G, to_uom=KG) == Decimal("0.001")
 
 
 def test_resolve_factor_chains() -> None:
-    assert resolve_factor(GRAPH, from_uom=T, to_uom=G) == Decimal("1000000")
+    assert resolve_factor(GRAPH, from_uom=T, to_uom=G) == Decimal(1000000)
     assert resolve_factor(GRAPH, from_uom=G, to_uom=T) == Decimal("0.000001")
-    assert resolve_factor(GRAPH, from_uom=DAY, to_uom=H) == Decimal("24")
+    assert resolve_factor(GRAPH, from_uom=DAY, to_uom=H) == Decimal(24)
 
 
 def test_resolve_factor_same_unit_is_one() -> None:
-    assert resolve_factor(GRAPH, from_uom=KG, to_uom=KG) == Decimal("1")
+    assert resolve_factor(GRAPH, from_uom=KG, to_uom=KG) == Decimal(1)
 
 
 def test_resolve_factor_rejects_cross_category() -> None:
@@ -76,8 +76,8 @@ def test_resolve_factor_unknown_unit() -> None:
 
 def test_resolve_factor_cycle_terminates() -> None:
     cyclic = {
-        KG: ("Mass", ((G, Decimal("1000")),)),
+        KG: ("Mass", ((G, Decimal(1000)),)),
         G: ("Mass", ((KG, Decimal("0.001")),)),
     }
-    assert resolve_factor(cyclic, from_uom=KG, to_uom=G) == Decimal("1000")
+    assert resolve_factor(cyclic, from_uom=KG, to_uom=G) == Decimal(1000)
     assert resolve_factor(cyclic, from_uom=G, to_uom=KG) == Decimal("0.001")

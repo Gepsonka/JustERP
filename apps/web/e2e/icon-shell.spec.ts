@@ -1,7 +1,7 @@
 import type { Page, Route } from "@playwright/test";
-import { expect, test } from "./hermetic.js";
 import { customerListView, customerMeta } from "../src/test/fixtures.js";
 import { stubAuth } from "./auth-stubs.js";
+import { expect, test } from "./hermetic.js";
 
 function json(route: Route, status: number, body: unknown): Promise<void> {
   return route.fulfill({

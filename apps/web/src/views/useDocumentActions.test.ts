@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
 import type { Document, EntityMeta } from "@justerp/engine";
+import { describe, expect, it } from "vitest";
 import { documentValues, submitPayload } from "./useDocumentActions.js";
 
 const meta = {
@@ -29,9 +29,9 @@ const doc = {
 describe("documentValues", () => {
   it("keeps read-only stored values for display but never submits them", () => {
     const values = documentValues(meta, doc);
-    expect(values["total"]).toBe("10.00");
-    expect(values["breakdown"]).toEqual([{ tax_code: "HU-27" }]);
-    expect(values["computed"]).toBeUndefined();
+    expect(values.total).toBe("10.00");
+    expect(values.breakdown).toEqual([{ tax_code: "HU-27" }]);
+    expect(values.computed).toBeUndefined();
     expect(submitPayload(meta, values)).toEqual({ editable: "yes" });
   });
 });

@@ -1,7 +1,3 @@
-import type { JSX } from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { useParams } from "react-router-dom";
-import { Printer } from "lucide-react";
 import {
   Badge,
   Button,
@@ -20,6 +16,9 @@ import {
   Separator,
   Textarea,
 } from "@justerp/ui";
+import { Printer } from "lucide-react";
+import { type JSX, useCallback, useEffect, useRef, useState } from "react";
+import { useParams } from "react-router-dom";
 import {
   createPrintingClient,
   PrintingApiError,
@@ -75,14 +74,18 @@ export function PrintFormatEditor(): JSX.Element {
         setPreviewHtml("");
         try {
           const history = await client.listVersions(row.id);
+          // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- `cancelled` is flipped by the effect cleanup; TypeScript narrows it to its initial value
           if (!cancelled) setVersions(history);
         } catch {
+          // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- `cancelled` is flipped by the effect cleanup; TypeScript narrows it to its initial value
           if (!cancelled) setVersions([]);
         }
         try {
           const vars = await client.formatFields(row.entity);
+          // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- `cancelled` is flipped by the effect cleanup; TypeScript narrows it to its initial value
           if (!cancelled) setFields(vars);
         } catch {
+          // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- `cancelled` is flipped by the effect cleanup; TypeScript narrows it to its initial value
           if (!cancelled) setFields([]);
         }
       } catch (caught) {
@@ -130,10 +133,13 @@ export function PrintFormatEditor(): JSX.Element {
       return;
     }
     // A pristine field reports 0/0: append instead of prepending.
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- jsdom and older browsers can lack this API although lib.dom types it as always present
     const touched = (area.selectionStart ?? 0) > 0 || (area.selectionEnd ?? 0) > 0;
     const start = touched
-      ? (area.selectionStart ?? format.template.length)
+      ? // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- jsdom and older browsers can lack this API although lib.dom types it as always present
+        (area.selectionStart ?? format.template.length)
       : format.template.length;
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- jsdom and older browsers can lack this API although lib.dom types it as always present
     const end = touched ? (area.selectionEnd ?? format.template.length) : format.template.length;
     const next = `${format.template.slice(0, start)}${snippet}${format.template.slice(end)}`;
     patch({ template: next });

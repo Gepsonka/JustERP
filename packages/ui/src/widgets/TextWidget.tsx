@@ -1,7 +1,7 @@
-import type { JSX } from "react";
 import type { WidgetProps } from "@justerp/engine";
-import { FieldShell, errorClass, isLocked } from "./field.js";
+import type { JSX } from "react";
 import { Textarea } from "../components/ui/textarea.js";
+import { FieldShell, errorClass, isLocked } from "./field.js";
 
 /** Long text (`text`, `long_text`): multi-line textarea. */
 export function TextWidget(props: WidgetProps): JSX.Element {
@@ -14,9 +14,7 @@ export function TextWidget(props: WidgetProps): JSX.Element {
           id={controlId}
           rows={3}
           value={typeof value === "string" ? value : ""}
-          placeholder={
-            def.options?.placeholder !== undefined ? String(def.options.placeholder) : undefined
-          }
+          placeholder={def.options?.placeholder ?? undefined}
           required={def.required}
           aria-required={def.required}
           aria-invalid={error !== undefined}

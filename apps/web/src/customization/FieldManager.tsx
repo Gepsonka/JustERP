@@ -1,15 +1,14 @@
-import { useState } from "react";
-import type { JSX } from "react";
-import { RotateCcw } from "lucide-react";
-import { Button, Input, Label } from "@justerp/ui";
 import { useI18n, type FieldDef } from "@justerp/engine";
-import { useEntityMeta } from "../engine/metadata.js";
+import { Button, Input, Label } from "@justerp/ui";
+import { RotateCcw } from "lucide-react";
+import { useState, type JSX } from "react";
 import {
   useCreatePropertyOverride,
   useCustomizations,
   useDeletePropertyOverride,
   useUpdatePropertyOverride,
 } from "../engine/customizations.js";
+import { useEntityMeta } from "../engine/metadata.js";
 
 /** Properties a tenant may change on a module-defined field (issue #41). */
 const EDITABLE = [
@@ -100,7 +99,7 @@ function FieldRow({ entity, field }: { entity: string; field: FieldDef }): JSX.E
           e instanceof Error && e.message !== "" ? e.message : t("custom.fields.request_failed"),
         ),
     };
-    const payload = (existing?.payload ?? {}) as Record<string, unknown>;
+    const payload = existing?.payload ?? {};
     if (property in payload) {
       updateOverride.mutate({ field: field.name, property, value }, mutate);
     } else {
@@ -109,7 +108,7 @@ function FieldRow({ entity, field }: { entity: string; field: FieldDef }): JSX.E
   };
 
   const clearAll = (): void => {
-    const payload = (existing?.payload ?? {}) as Record<string, unknown>;
+    const payload = existing?.payload ?? {};
     for (const property of Object.keys(payload)) {
       deleteOverride.mutate({ field: field.name, property });
     }
@@ -187,8 +186,7 @@ function FieldRow({ entity, field }: { entity: string; field: FieldDef }): JSX.E
               <span className="text-muted-foreground">
                 (
                 {t("custom.fields.current", {
-                  value:
-                    current === null || current === "" ? t("custom.fields.dash") : String(current),
+                  value: current === null || current === "" ? t("custom.fields.dash") : current,
                 })}
                 )
               </span>

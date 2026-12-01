@@ -32,9 +32,9 @@ def test_jpy_rounds_to_whole_yen_and_kwd_keeps_three_places() -> None:
     jpy = compute_totals(
         [{"qty": "3", "rate": "333.33", "tax_rate": "10"}], places=0, rounding="half_up"
     )
-    assert jpy.line_amounts == (Decimal("1000"),)
-    assert jpy.tax_total == Decimal("100")
-    assert jpy.grand_total == Decimal("1100")
+    assert jpy.line_amounts == (Decimal(1000),)
+    assert jpy.tax_total == Decimal(100)
+    assert jpy.grand_total == Decimal(1100)
 
     kwd = compute_totals(
         [{"qty": "1.234", "rate": "2.5", "tax_rate": "5"}], places=3, rounding="half_up"
@@ -54,11 +54,11 @@ def test_rounding_rules_are_honored() -> None:
 
 
 def test_allocation_sums_to_the_total_without_negative_legs() -> None:
-    shares = allocate_cents([Decimal("1"), Decimal("1"), Decimal("1")], 10)
+    shares = allocate_cents([Decimal(1), Decimal(1), Decimal(1)], 10)
     assert sum(shares) == 10
     assert all(share >= 0 for share in shares)
-    assert allocate_cents([Decimal("1"), Decimal("1"), Decimal("1")], 1) == [1, 0, 0]
+    assert allocate_cents([Decimal(1), Decimal(1), Decimal(1)], 1) == [1, 0, 0]
     # Rounding residue lands on the largest remainder, not a fixed slot.
-    shares = allocate_cents([Decimal("100"), Decimal("1"), Decimal("1")], 7)
+    shares = allocate_cents([Decimal(100), Decimal(1), Decimal(1)], 7)
     assert sum(shares) == 7
     assert shares[0] >= shares[1]

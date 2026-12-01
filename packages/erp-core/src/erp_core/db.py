@@ -128,7 +128,8 @@ async def get_naming_pool(settings: EngineSettings | None = None) -> asyncpg.Poo
     """Return the dedicated naming-allocation pool, creating it on first use.
 
     Same DSN, role, and settings as the request pool; small on purpose —
-    default-mode allocation holds a connection for a single upsert."""
+    default-mode allocation holds a connection for a single upsert.
+    """
     global _naming_pool
     if _naming_pool is None:
         resolved = settings or EngineSettings()

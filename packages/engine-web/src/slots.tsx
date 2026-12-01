@@ -1,8 +1,6 @@
-import { useSyncExternalStore } from "react";
-import type { JSX } from "react";
+import { useSyncExternalStore, type JSX } from "react";
 import type { SlotProps, WidgetComponent } from "./define-module.js";
-import type { FrontendRegistry, SlotEntry } from "./registry.js";
-import { frontendRegistry } from "./registry.js";
+import { type FrontendRegistry, type SlotEntry, frontendRegistry } from "./registry.js";
 
 /** Props of the `<Slot>` outlet: the slot name plus props forwarded to each contribution. */
 export interface SlotOutletProps extends SlotProps {
@@ -23,6 +21,7 @@ export function Slot({
   ...props
 }: SlotOutletProps): JSX.Element {
   const entries = useSlotComponents(name, registry);
+  // eslint-disable-next-line react/jsx-no-useless-fragment -- an empty element keeps the JSX.Element return type
   if (entries.length === 0) return <></>;
   return (
     <>

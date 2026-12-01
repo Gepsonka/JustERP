@@ -1,13 +1,13 @@
-import { http, HttpResponse } from "msw";
-import { screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
 import {
   useSessionStore,
   type CommentItem,
   type MentionableItem,
   type TimelineItem,
 } from "@justerp/engine";
+import { screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+import { describe, expect, it } from "vitest";
 import { actorDisplayName, authorDisplayName, isTimelineItem } from "../engine/activity.js";
 import { server } from "../test/msw/server.js";
 import { renderWithProviders } from "../test/render.js";
@@ -39,7 +39,7 @@ function item(partial: Partial<TimelineItem> & Pick<TimelineItem, "id" | "kind">
     actor: { id: "user-2", label: "Ada Lovelace" },
     at: AT,
     ...partial,
-  } as TimelineItem;
+  };
 }
 
 interface ActivityStubs {
@@ -98,7 +98,7 @@ function useActivityStubs(stubs: ActivityStubs = {}): void {
         }
         const payload = (await request.json()) as { body: string };
         return HttpResponse.json({
-          id: params["commentId"],
+          id: params.commentId,
           author: { id: "user-1" },
           at: AT,
           edited: true,
@@ -273,6 +273,7 @@ describe("<ActivityPanel>", () => {
     useActivityStubs({
       pages: [[]],
       post: () => {
+        // eslint-disable-next-line @typescript-eslint/only-throw-error -- MSW resolvers throw a Response to short-circuit a handler
         throw new Response("unused");
       },
     });
@@ -712,6 +713,5 @@ describe("activity panel helpers", () => {
     unmount();
     expect(readActivityOpen("user-1")).toBe(false);
     writeActivityOpen("user-1", true);
-    void within;
   });
 });

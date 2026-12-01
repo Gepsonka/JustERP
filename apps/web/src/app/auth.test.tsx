@@ -1,14 +1,14 @@
-import { http, HttpResponse } from "msw";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it } from "vitest";
 import { AppRoutes } from "../App.js";
-import { AuthProvider } from "./auth.js";
-import { renderWithProviders } from "../test/render.js";
-import { server } from "../test/msw/server.js";
-import { fakeBackend } from "../test/msw/handlers.js";
-import { FakeAuthSidecar } from "../test/msw/auth.js";
 import { companyMeta, companyRecords, customerMeta, customerRecords } from "../test/fixtures.js";
+import { FakeAuthSidecar } from "../test/msw/auth.js";
+import { fakeBackend } from "../test/msw/handlers.js";
+import { server } from "../test/msw/server.js";
+import { renderWithProviders } from "../test/render.js";
+import { AuthProvider } from "./auth.js";
 
 const ENTITY = "test.Customer";
 let sidecar = new FakeAuthSidecar();
@@ -63,7 +63,7 @@ describe("auth shell", () => {
   });
 
   it("attaches the fresh session token to the /me handshake on sign-in", async () => {
-    const seen: Array<string | null> = [];
+    const seen: (string | null)[] = [];
     server.use(
       http.get("/api/v1/me", ({ request }) => {
         seen.push(request.headers.get("authorization"));

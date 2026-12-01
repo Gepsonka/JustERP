@@ -422,7 +422,8 @@ def _validate_ledger(ledger: Any, fields: list[Any], data: Mapping[str, Any], so
             raise MetadataValidationError(
                 f"{source}: 'ledger.{key}' lists {', '.join(duplicates)} more than once"
             )
-    assert isinstance(dimensions, list) and isinstance(amounts, list)
+    assert isinstance(dimensions, list)
+    assert isinstance(amounts, list)
     overlap = sorted(set(dimensions) & set(amounts))
     if overlap:
         raise MetadataValidationError(

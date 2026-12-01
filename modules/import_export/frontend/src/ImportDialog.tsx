@@ -5,11 +5,7 @@
  * announce through a polite live region. A 403 (no create right) surfaces
  * inline because the client carries no rights signal.
  */
-import { useEffect, useMemo, useRef, useState } from "react";
-import type { JSX } from "react";
-import { Download, Loader2, Upload } from "lucide-react";
 import { ApiError } from "@justerp/engine";
-import type { ImportPreview } from "./transferApi.js";
 import {
   Button,
   Checkbox,
@@ -29,18 +25,21 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@justerp/ui";
-import {
-  downloadImportErrors,
-  usePreviewImport,
-  useRunImport,
-  saveDownloadedFile,
-} from "./transfer.js";
+import { Download, Loader2, Upload } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type JSX } from "react";
 import {
   applyMappingOverrides,
   missingRequiredFields,
   unmappedColumns,
   validationSummary,
 } from "./mapping.js";
+import {
+  downloadImportErrors,
+  usePreviewImport,
+  useRunImport,
+  saveDownloadedFile,
+} from "./transfer.js";
+import type { ImportPreview } from "./transferApi.js";
 
 export interface ImportDialogProps {
   entity: string;
@@ -88,6 +87,7 @@ export function ImportDialog({
 
   useEffect(() => {
     if (open) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- pre-existing state sync from loaded data; deriving it during render changes when the draft resets
       setStep("file");
       setFileName("");
       setPreview(null);
@@ -119,6 +119,7 @@ export function ImportDialog({
 
   async function handleUpload(): Promise<void> {
     const file = fileInput.current?.files?.[0];
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
     if (file === undefined || file === null) return;
     setFileName(file.name);
     const result = await upload.mutateAsync(file);
@@ -365,7 +366,7 @@ export function ImportDialog({
                 The error report keeps the first 1,000 failures — fix those and re-import the rest.
               </p>
             ) : null}
-            {run.data !== undefined && run.data.has_error_report ? (
+            {run.data?.has_error_report ? (
               <div className="flex flex-col gap-1">
                 <Button
                   type="button"

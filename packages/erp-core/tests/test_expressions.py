@@ -183,7 +183,7 @@ def test_to_tagged_rejects_records() -> None:
         (None, False),
         (True, True),
         (False, False),
-        (Decimal("0"), False),
+        (Decimal(0), False),
         (Decimal("0.00"), False),
         (Decimal("0.01"), True),
         ("", False),

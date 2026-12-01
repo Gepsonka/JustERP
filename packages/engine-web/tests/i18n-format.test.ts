@@ -65,7 +65,15 @@ describe("locale formatting", () => {
   });
 
   it("reads the first weekday from CLDR", () => {
+    // Bare tags take the world default (Monday), like Babel on the server.
     expect(firstWeekday("en")).toBe(0);
     expect(firstWeekday("de")).toBe(0);
+    expect(firstWeekday("ar")).toBe(0);
+    expect(firstWeekday("en-GB")).toBe(0);
+    // A region reads its own week where the engine exposes it (Sunday in the US).
+    const hasWeekInfo =
+      typeof (new Intl.Locale("en-US") as unknown as { getWeekInfo?: unknown }).getWeekInfo ===
+      "function";
+    expect(firstWeekday("en-US")).toBe(hasWeekInfo ? 6 : 0);
   });
 });

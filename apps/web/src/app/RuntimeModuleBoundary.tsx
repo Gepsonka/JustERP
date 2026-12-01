@@ -1,6 +1,6 @@
-import type { ComponentType, JSX, ReactNode } from "react";
 import { frontendRegistry, type FrontendModule } from "@justerp/engine";
 import { Button, ErrorBoundary, toast } from "@justerp/ui";
+import type { ComponentType, JSX, ReactNode } from "react";
 import { reportError } from "./reportError.js";
 
 /**
@@ -71,7 +71,7 @@ function withBoundary(
   component: ComponentType<Record<string, unknown>>,
 ): ComponentType<Record<string, unknown>> {
   function Wrapped(props: Record<string, unknown>): JSX.Element {
-    const Component = component as ComponentType<Record<string, unknown>>;
+    const Component = component;
     return (
       <RuntimeModuleBoundary module={module}>
         <Component {...props} />
@@ -93,7 +93,7 @@ export function wrapRuntimeModule(mod: FrontendModule): FrontendModule {
   if (mod.routes !== undefined) {
     wrapped.routes = mod.routes.map((route) => ({
       ...route,
-      component: withBoundary(mod.name, route.component as ComponentType<Record<string, unknown>>),
+      component: withBoundary(mod.name, route.component),
     }));
   }
   if (mod.slots !== undefined) {

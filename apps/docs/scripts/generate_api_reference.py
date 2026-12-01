@@ -133,11 +133,13 @@ def render_paths_page(spec: dict[str, Any]) -> str:
         "",
         "# REST endpoints",
         "",
-        "Every path of the distribution OpenAPI document. "
-        "Per-tenant differences — grant-gated operations and custom "
-        "fields — are described in the [API guide](../api/index.md); "
-        "each optional module's operations also have their own page "
-        "(see the [reference index](index.md)).",
+        (
+            "Every path of the distribution OpenAPI document. "
+            "Per-tenant differences — grant-gated operations and custom "
+            "fields — are described in the [API guide](../api/index.md); "
+            "each optional module's operations also have their own page "
+            "(see the [reference index](index.md))."
+        ),
         "",
         f"OpenAPI version: `{spec.get('openapi')}`.",
         "",
@@ -170,9 +172,11 @@ def render_schemas_page(spec: dict[str, Any]) -> str:
         "",
         "# Schemas",
         "",
-        "Component schemas of the distribution OpenAPI document. "
-        "Tenant documents add per-entity `Create`/`Update` models that carry "
-        "the tenant's custom fields — see the [API guide](../api/index.md).",
+        (
+            "Component schemas of the distribution OpenAPI document. "
+            "Tenant documents add per-entity `Create`/`Update` models that carry "
+            "the tenant's custom fields — see the [API guide](../api/index.md)."
+        ),
         "",
     ]
     for name in sorted(schemas):
@@ -219,12 +223,16 @@ def render_index_page(spec: dict[str, Any], modules: list[str] | None = None) ->
         "",
         "# API reference",
         "",
-        f"Generated from `{title}` (version `{version}`), the static "
-        "OpenAPI document the API serves at `GET /openapi.json`. "
-        "It describes route shapes only: no tenant data, no custom fields.",
+        (
+            f"Generated from `{title}` (version `{version}`), the static "
+            "OpenAPI document the API serves at `GET /openapi.json`. "
+            "It describes route shapes only: no tenant data, no custom fields."
+        ),
         "",
-        f"This reference covers **{len(paths)} paths** "
-        f"({operations} operations) and **{len(schemas)} schemas**.",
+        (
+            f"This reference covers **{len(paths)} paths** "
+            f"({operations} operations) and **{len(schemas)} schemas**."
+        ),
         "",
         "- [REST endpoints](paths.md) — every path and operation.",
         "- [Schemas](schemas.md) — every component schema.",
@@ -233,10 +241,12 @@ def render_index_page(spec: dict[str, Any], modules: list[str] | None = None) ->
             for module in modules or []
         ],
         "",
-        "Tenant differences (authentication, the filters DSL, pagination, "
-        "optimistic locking, errors, bulk, aggregate, rate limits, and the "
-        "per-tenant document at `GET /api/v1/openapi.json`) are explained in "
-        "the [API guide](../api/index.md).",
+        (
+            "Tenant differences (authentication, the filters DSL, pagination, "
+            "optimistic locking, errors, bulk, aggregate, rate limits, and the "
+            "per-tenant document at `GET /api/v1/openapi.json`) are explained in "
+            "the [API guide](../api/index.md)."
+        ),
         "",
     ]
     return "\n".join(lines)
@@ -309,7 +319,7 @@ def _parse_named_distribution(path: Path) -> tuple[str | None, list[str]]:
             in_modules = rest != "[]"
             continue
         if in_modules:
-            if not (line.startswith(" ") or line.startswith("-") or stripped.startswith("-")):
+            if not (line.startswith((" ", "-")) or stripped.startswith("-")):
                 in_modules = False
                 continue
             match = re.search(r"name\s*:\s*['\"]?([a-z0-9_]+)['\"]?", stripped)
@@ -394,9 +404,11 @@ def render_module_page(spec: dict[str, Any], module: str, prefix: str | None) ->
         "",
         f"# `{module}` module",
         "",
-        "Operations of this optional module (`ARCHITECTURE.md` §9.11). "
-        "They exist only in distributions that include the module; "
-        "excluding it removes these paths and changes nothing else.",
+        (
+            "Operations of this optional module (`ARCHITECTURE.md` §9.11). "
+            "They exist only in distributions that include the module; "
+            "excluding it removes these paths and changes nothing else."
+        ),
         "",
     ]
     for path in sorted(paths):
@@ -422,13 +434,12 @@ def generate(
         if page is not None:
             module_pages[f"modules/{module}.md"] = page
     module_names = sorted(path.rsplit("/", 1)[-1].removesuffix(".md") for path in module_pages)
-    pages = {
+    return {
         "index.md": render_index_page(spec, module_names),
         "paths.md": render_paths_page(spec),
         "schemas.md": render_schemas_page(spec),
         **module_pages,
     }
-    return pages
 
 
 def _distribution_prefixes(modules: list[str]) -> dict[str, str]:
@@ -462,7 +473,7 @@ def check(pages: dict[str, str], out_dir: Path) -> list[str]:
     """Diff rendered pages against the committed ones; return drift lines."""
     drift: list[str] = []
     committed = (
-        {str(path.relative_to(out_dir)) for path in out_dir.rglob("*.md")}
+        {path.relative_to(out_dir).as_posix() for path in out_dir.rglob("*.md")}
         if out_dir.is_dir()
         else set()
     )

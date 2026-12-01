@@ -163,9 +163,11 @@ export async function searchAccounts(query: string, signal: AbortSignal): Promis
     { method: "GET", signal },
   );
   return result.items.map((item) => ({
-    id: String(item["id"]),
-    label: String(item["account_name"] ?? ""),
-    name: String(item["account_code"] ?? ""),
+    id: String(item.id),
+    // eslint-disable-next-line @typescript-eslint/no-base-to-string -- the value is a JSON scalar at runtime; String() is the intended conversion
+    label: String(item.account_name ?? ""),
+    // eslint-disable-next-line @typescript-eslint/no-base-to-string -- the value is a JSON scalar at runtime; String() is the intended conversion
+    name: String(item.account_code ?? ""),
   }));
 }
 
@@ -176,7 +178,8 @@ export async function loadAccountLabel(id: string): Promise<string | null> {
       resourcePath(`accounting.Account/${encodeURIComponent(id)}`),
       { method: "GET" },
     );
-    return `${String(doc["account_code"] ?? "")} ${String(doc["account_name"] ?? "")}`.trim();
+    // eslint-disable-next-line @typescript-eslint/no-base-to-string -- the value is a JSON scalar at runtime; String() is the intended conversion
+    return `${String(doc.account_code ?? "")} ${String(doc.account_name ?? "")}`.trim();
   } catch {
     return null;
   }

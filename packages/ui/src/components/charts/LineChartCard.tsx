@@ -5,8 +5,7 @@
  * through `chartDash` so lines differ by dash as well as token colour.
  */
 import * as React from "react";
-import { CartesianGrid, LabelList, Line, LineChart, XAxis, YAxis } from "recharts";
-import { Legend, Tooltip } from "recharts";
+import { CartesianGrid, LabelList, Line, LineChart, XAxis, YAxis, Legend, Tooltip } from "recharts";
 import {
   ChartContainer,
   ChartLegendContent,

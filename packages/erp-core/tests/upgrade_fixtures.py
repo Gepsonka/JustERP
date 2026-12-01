@@ -233,7 +233,7 @@ def upgrade_customizations_for(
                 assert isinstance(validated, dict)
                 rows.append((kind, target, dict(validated)))
             continue
-        elif kind in ("permission_rule", "record_rule"):
+        if kind in ("permission_rule", "record_rule"):
             rows.append((kind, entity_key, dict(validated)))
         else:
             rows.append((kind, entity_key, dict(validated)))

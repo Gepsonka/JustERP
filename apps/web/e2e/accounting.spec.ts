@@ -1,8 +1,8 @@
-import { type Page, type Route } from "@playwright/test";
-import { expect, test } from "./hermetic.js";
-import { stubFeatureVerdicts } from "./fixtures.js";
+import type { Page, Route } from "@playwright/test";
 import { stubEmptyActivity } from "./activity-stubs.js";
 import { stubAuth } from "./auth-stubs.js";
+import { stubFeatureVerdicts } from "./fixtures.js";
+import { expect, test } from "./hermetic.js";
 
 function json(route: Route, status: number, body: unknown): Promise<void> {
   return route.fulfill({

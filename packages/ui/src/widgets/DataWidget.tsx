@@ -1,7 +1,7 @@
-import type { JSX } from "react";
 import type { WidgetProps } from "@justerp/engine";
-import { FieldShell, errorClass, isLocked } from "./field.js";
+import type { JSX } from "react";
 import { Input } from "../components/ui/input.js";
+import { FieldShell, errorClass, isLocked } from "./field.js";
 
 /** Short text (`data`): single-line input. */
 export function DataWidget(props: WidgetProps): JSX.Element {
@@ -14,9 +14,7 @@ export function DataWidget(props: WidgetProps): JSX.Element {
           id={controlId}
           type="text"
           value={typeof value === "string" ? value : ""}
-          placeholder={
-            def.options?.placeholder !== undefined ? String(def.options.placeholder) : undefined
-          }
+          placeholder={def.options?.placeholder ?? undefined}
           required={def.required}
           aria-required={def.required}
           aria-invalid={error !== undefined}

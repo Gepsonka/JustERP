@@ -1,11 +1,11 @@
-import userEvent from "@testing-library/user-event";
-import { render, screen } from "@testing-library/react";
-import { beforeEach, describe, expect, it } from "vitest";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { I18nProvider } from "@justerp/engine";
-import { testI18nMessages } from "../test/render.js";
-import { server } from "../test/msw/server.js";
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { beforeEach, describe, expect, it } from "vitest";
 import { FakeAuthSidecar } from "../test/msw/auth.js";
+import { server } from "../test/msw/server.js";
+import { testI18nMessages } from "../test/render.js";
 import { ResetPasswordPage } from "./ResetPasswordPage.js";
 
 let sidecar = new FakeAuthSidecar();

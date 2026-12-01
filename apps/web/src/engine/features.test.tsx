@@ -1,8 +1,3 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, renderHook, screen, waitFor } from "@testing-library/react";
-import { http, HttpResponse } from "msw";
-import type { JSX, ReactNode } from "react";
-import { afterEach, describe, expect, it } from "vitest";
 import {
   IfFeature,
   defineFrontendModule,
@@ -13,8 +8,13 @@ import {
   useFeatureStore,
   useSessionStore,
 } from "@justerp/engine";
-import { useFeaturesQuery } from "./features.js";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { http, HttpResponse } from "msw";
+import type { JSX, ReactNode } from "react";
+import { afterEach, describe, expect, it } from "vitest";
 import { server } from "../test/msw/server.js";
+import { useFeaturesQuery } from "./features.js";
 
 function hookWrapper(queryClient: QueryClient) {
   useSessionStore.getState().setSession({

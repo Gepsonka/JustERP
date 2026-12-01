@@ -1,8 +1,8 @@
 import type { Page, Route } from "@playwright/test";
-import { expect, test } from "./hermetic.js";
 import { customerListView, customerMeta } from "../src/test/fixtures.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
 import { stubAuth } from "./auth-stubs.js";
+import { expect, test } from "./hermetic.js";
 
 /** Metadata with no groupable `select` field: contributes no chart. */
 const NOTE_META = {

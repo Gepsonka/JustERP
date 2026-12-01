@@ -1,6 +1,6 @@
+import { defineFrontendModule, frontendRegistry } from "@justerp/engine";
 import { screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { defineFrontendModule, frontendRegistry } from "@justerp/engine";
 import { renderWithProviders } from "../test/render.js";
 import { wrapRuntimeModule } from "./RuntimeModuleBoundary.js";
 
@@ -33,7 +33,8 @@ describe("wrapRuntimeModule", () => {
     const RouteComponent = wrapped.routes?.[0]?.component as () => React.JSX.Element;
     const SlotComponent = (
       Array.isArray(wrapped.slots?.["app.dashboard.widgets"])
-        ? (wrapped.slots?.["app.dashboard.widgets"] as unknown[])
+        ? // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
+          (wrapped.slots?.["app.dashboard.widgets"] as unknown[])
         : [wrapped.slots?.["app.dashboard.widgets"]]
     )[0] as () => React.JSX.Element;
     renderWithProviders(

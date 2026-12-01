@@ -1,8 +1,11 @@
+import { resourceKeys, settingsKeys, useSessionStore, type RealtimeHint } from "@justerp/engine";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderHook, waitFor } from "@testing-library/react";
 import type { JSX, ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { resourceKeys, settingsKeys, useSessionStore, type RealtimeHint } from "@justerp/engine";
+import { customerMeta, customerRecords } from "../test/fixtures.js";
+import { fakeBackend } from "../test/msw/handlers.js";
+import { server } from "../test/msw/server.js";
 import { useDocumentList } from "./metadata.js";
 import {
   applyRealtimeHint,
@@ -10,9 +13,6 @@ import {
   type ChannelFactory,
   type RealtimeChannel,
 } from "./realtime.js";
-import { server } from "../test/msw/server.js";
-import { fakeBackend } from "../test/msw/handlers.js";
-import { customerMeta, customerRecords } from "../test/fixtures.js";
 
 const ENTITY = "test.Customer";
 
@@ -27,8 +27,8 @@ function signedIn(): void {
 
 /** Fake live-hint channel: captures the hint handler, tracks subscribe. */
 function fakeFactory(captured: {
-  handlers: Array<(hint: RealtimeHint) => void>;
-  entitySets: Array<readonly string[]>;
+  handlers: ((hint: RealtimeHint) => void)[];
+  entitySets: (readonly string[])[];
   unsubscribed: number;
 }): ChannelFactory {
   return (entities: readonly string[]) => {
@@ -48,8 +48,8 @@ function fakeFactory(captured: {
 }
 
 function emptyCapture(): {
-  handlers: Array<(hint: RealtimeHint) => void>;
-  entitySets: Array<readonly string[]>;
+  handlers: ((hint: RealtimeHint) => void)[];
+  entitySets: (readonly string[])[];
   unsubscribed: number;
 } {
   return { handlers: [], entitySets: [], unsubscribed: 0 };
@@ -233,7 +233,7 @@ describe("useRealtimeInvalidation", () => {
       ...emptyCapture(),
       reconnects: [],
     } as ReturnType<typeof emptyCapture> & {
-      reconnects: Array<() => void>;
+      reconnects: (() => void)[];
     };
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false, gcTime: Infinity } },

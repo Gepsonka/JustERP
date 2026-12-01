@@ -1,7 +1,7 @@
+import { useFeature, useI18n } from "@justerp/engine";
+import { Bell } from "lucide-react";
 import type { JSX } from "react";
 import { useNavigate } from "react-router-dom";
-import { Bell } from "lucide-react";
-import { useFeature, useI18n } from "@justerp/engine";
 
 /**
  * Bottom-bar alerts tab for narrow viewports (issues #54, #225). Contributed by the notifications

@@ -147,7 +147,9 @@ def test_placeholders_are_type_aware_and_non_reversible() -> None:
     assert placeholder_for("data", nullable=True, unique=True, options=None) == (None, False)
     first = placeholder_for("data", nullable=False, unique=True, options=None, row_key="row-1")
     second = placeholder_for("data", nullable=False, unique=True, options=None, row_key="row-2")
-    assert first[0] != second[0] and first[1] is False and second[1] is False
+    assert first[0] != second[0]
+    assert first[1] is False
+    assert second[1] is False
     # Same row id reproduces the same marker (the audit scrub relies on it).
     repeat = placeholder_for("data", nullable=False, unique=True, options=None, row_key="row-1")
     assert repeat == first
@@ -159,14 +161,16 @@ def test_placeholders_are_type_aware_and_non_reversible() -> None:
     marker, skipped = placeholder_for(
         "data", nullable=False, unique=True, options=None, row_key="row-9"
     )
-    assert skipped is False and isinstance(marker, str)
+    assert skipped is False
+    assert isinstance(marker, str)
     assert original not in marker
     assert marker not in _hashlib.sha256(original.encode()).hexdigest()
     # Unique int markers fit int4 columns.
     int_marker, _ = placeholder_for(
         "int", nullable=False, unique=True, options=None, row_key="row-9"
     )
-    assert isinstance(int_marker, int) and int_marker < 2_000_000_000
+    assert isinstance(int_marker, int)
+    assert int_marker < 2_000_000_000
 
 
 async def test_preview_changes_nothing(seed: dict[str, Any]) -> None:
@@ -247,7 +251,8 @@ async def test_execute_replaces_and_scrubs_irreversibly(seed: dict[str, Any]) ->
         # The original value is gone from the row, the audit diffs and the
         # version history (which reads from the audit trail).
         for text in await _audit_texts(admin, person_id):
-            assert email not in text and phone not in text
+            assert email not in text
+            assert phone not in text
         assert (
             await admin.fetchval(
                 "SELECT count(*) FROM t71.person WHERE tenant_id = $1"
@@ -402,7 +407,8 @@ async def test_tenant_b_document_executes_in_isolation(seed: dict[str, Any]) -> 
         executed = await _execute(app_b, run["id"], run["confirmation"])
         assert executed.status_code == 200, executed.text
         after_b = await _person(admin, b_id)
-        assert after_b["email"] is None and after_b["phone"] is None
+        assert after_b["email"] is None
+        assert after_b["phone"] is None
         for text in await _audit_texts(admin, b_id):
             assert "same@example.com" not in text
         kept = await admin.fetchrow(
@@ -480,7 +486,8 @@ async def test_subject_scope_covers_graph(seed: dict[str, Any]) -> None:
         ] is None
         # The note has no personal fields: untouched, link intact.
         note = await admin.fetchrow("SELECT body, person FROM t71.note WHERE id = $1", note_id)
-        assert note["body"] == "call back soon" and note["person"] == person_id
+        assert note["body"] == "call back soon"
+        assert note["person"] == person_id
     finally:
         await admin.close()
 
@@ -794,7 +801,8 @@ async def test_required_unique_fields_get_random_markers(seed: dict[str, Any]) -
         markers = [row["email"] for row in emails]
         assert all(marker and marker != "[redacted]" for marker in markers)
         assert len(set(markers)) == 2
-        assert first is not None and second is not None
+        assert first is not None
+        assert second is not None
     finally:
         await admin.close()
 

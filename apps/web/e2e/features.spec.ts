@@ -1,9 +1,9 @@
 import type { Page, Route } from "@playwright/test";
-import { expect, test } from "./hermetic.js";
 import { customerKanbanView, customerListView, customerMeta } from "../src/test/fixtures.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
-import { stubFeatureVerdicts, type FeatureVerdictStub } from "./fixtures.js";
 import { stubAuth } from "./auth-stubs.js";
+import { stubFeatureVerdicts, type FeatureVerdictStub } from "./fixtures.js";
+import { expect, test } from "./hermetic.js";
 
 const CUSTOMER = "test.Customer";
 function json(route: Route, status: number, body: unknown): Promise<void> {

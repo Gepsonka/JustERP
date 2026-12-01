@@ -222,7 +222,7 @@ async def _resolve_saved_tree_anchors(
     """
     if isinstance(node, Mapping):
         keys = set(node.keys())
-        if keys == {"and"} or keys == {"or"}:
+        if keys in ({"and"}, {"or"}):
             keyword = "and" if "and" in node else "or"
             children = node[keyword]
             if not isinstance(children, list):

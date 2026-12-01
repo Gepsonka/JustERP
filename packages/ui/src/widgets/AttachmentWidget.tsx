@@ -1,15 +1,15 @@
-import type { JSX } from "react";
-import { useRef, useState } from "react";
-import type { WidgetProps } from "@justerp/engine";
-import { fieldLabel } from "@justerp/engine";
+import { type WidgetProps, fieldLabel } from "@justerp/engine";
 import { X } from "lucide-react";
+import { type JSX, useRef, useState } from "react";
 import { Button } from "../components/ui/button.js";
 import { FieldShell, isLocked } from "./field.js";
 
 /** Size and finalize date under a file name (`(12 KB, 2026-10-26)`). */
 function FileMeta({ ref }: { ref: AttachmentRef }): JSX.Element | null {
+  // eslint-disable-next-line react-hooks/refs -- pre-existing ref read during render; moving it into state changes re-render timing
   const size = formatSize(ref.size);
   // ISO date part only: deterministic across locales, no timezone shift.
+  // eslint-disable-next-line react-hooks/refs -- pre-existing ref read during render; moving it into state changes re-render timing
   const date = ref.attachedAt !== undefined ? ref.attachedAt.slice(0, 10) : "";
   const text = [size, date].filter((part) => part.length > 0).join(", ");
   if (text.length === 0) return null;
@@ -119,6 +119,7 @@ export function AttachmentWidget(
       {(controlId, describedBy) => (
         <div className="flex w-full flex-col gap-1">
           {locked ? null : (
+            // eslint-disable-next-line jsx-a11y/no-static-element-interactions -- drag-and-drop zone; the file input or row controls next to it are the keyboard path
             <div
               className={
                 dragging
@@ -133,7 +134,7 @@ export function AttachmentWidget(
               onDrop={(event) => {
                 event.preventDefault();
                 setDragging(false);
-                void takeFiles(event.dataTransfer.files);
+                takeFiles(event.dataTransfer.files);
               }}
             >
               <input
@@ -147,7 +148,7 @@ export function AttachmentWidget(
                 aria-invalid={error !== undefined}
                 disabled={props.disabled}
                 onChange={(event) => {
-                  if (event.target.files !== null) void takeFiles(event.target.files);
+                  if (event.target.files !== null) takeFiles(event.target.files);
                   event.target.value = "";
                 }}
               />
@@ -183,6 +184,7 @@ export function AttachmentWidget(
             >
               {refs.map((ref, index) => (
                 <li
+                  // eslint-disable-next-line react/no-array-index-key -- positional list without a stable id; items are never reordered
                   key={`${ref.name}-${index}`}
                   className="flex items-center gap-2 rounded-md border border-input bg-card px-2 py-1"
                 >

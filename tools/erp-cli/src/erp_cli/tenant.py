@@ -84,7 +84,7 @@ def _auth_request(
 ) -> dict[str, object]:
     """One auth sidecar internal API call (stdlib only: no new dependencies)."""
     data = json.dumps(payload or {}).encode() if payload is not None else None
-    request = urllib.request.Request(
+    request = urllib.request.Request(  # noqa: S310 URL built from the configured API base, http(s) only
         f"{base_url}/internal/v1{path}",
         data=data,
         method=method,
@@ -94,7 +94,7 @@ def _auth_request(
         },
     )
     try:
-        with urllib.request.urlopen(request, timeout=15) as response:
+        with urllib.request.urlopen(request, timeout=15) as response:  # noqa: S310 URL built from the configured API base, http(s) only
             body = response.read().decode()
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode()[:300]

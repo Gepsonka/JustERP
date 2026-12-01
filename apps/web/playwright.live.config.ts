@@ -1,6 +1,3 @@
-import { defineConfig } from "@playwright/test";
-import { jwtEnv, loadStackFile, stackEnv } from "./e2e-live/stack-env.js";
-
 /**
  * Live-stack Playwright project (issue #58, Phase 2 exit criterion).
  *
@@ -12,8 +9,11 @@ import { jwtEnv, loadStackFile, stackEnv } from "./e2e-live/stack-env.js";
  * `skipped` flag from the global setup (a missing stack under `CI` is
  * a hard failure there, never a silent pass).
  */
-const webPort = Number(process.env["PLAYWRIGHT_PORT"] ?? "5258");
-const apiPort = Number(process.env["PLAYWRIGHT_API_PORT"] ?? "8158");
+import { defineConfig } from "@playwright/test";
+import { jwtEnv, loadStackFile, stackEnv } from "./e2e-live/stack-env.js";
+
+const webPort = Number(process.env.PLAYWRIGHT_PORT ?? "5258");
+const apiPort = Number(process.env.PLAYWRIGHT_API_PORT ?? "8158");
 const baseURL = `http://127.0.0.1:${webPort}`;
 const apiURL = `http://127.0.0.1:${apiPort}`;
 
@@ -21,7 +21,7 @@ const stackFile = loadStackFile();
 const authUrl = stackEnv("AUTH_URL");
 const databaseUrl = stackEnv("DATABASE_URL");
 const stackPresent = databaseUrl !== "" && authUrl !== "";
-const viteAuthUrl = process.env["VITE_AUTH_URL"] ?? stackFile["VITE_AUTH_URL"] ?? authUrl;
+const viteAuthUrl = process.env.VITE_AUTH_URL ?? stackFile.VITE_AUTH_URL ?? authUrl;
 const jwt = jwtEnv(authUrl);
 
 export default defineConfig({

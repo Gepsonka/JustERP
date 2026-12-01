@@ -6,10 +6,10 @@
  * The app-level `AppErrorFallback` is the last resort: a full-page card
  * with a Reload action.
  */
-import type { JSX } from "react";
-import { useLocation } from "react-router-dom";
 import { englishCatalog, formatMessage, useI18n, useI18nOptional } from "@justerp/engine";
 import { Button, ErrorBoundary, type ErrorBoundaryFallbackProps } from "@justerp/ui";
+import type { JSX } from "react";
+import { useLocation } from "react-router-dom";
 import { reportError } from "./reportError.js";
 
 export interface RouteBoundaryProps {

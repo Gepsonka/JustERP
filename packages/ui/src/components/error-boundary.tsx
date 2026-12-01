@@ -7,17 +7,17 @@
  * `ErrorBoundary` so a render throw degrades to a themed fallback card
  * with a Retry affordance instead of a blank page.
  */
-import * as React from "react";
-import { TriangleAlert } from "lucide-react";
 import { englishCatalog, formatMessage, useI18nOptional } from "@justerp/engine";
+import { TriangleAlert } from "lucide-react";
+import * as React from "react";
+import { cn } from "../cn.js";
 import { Button } from "./ui/button.js";
 import { Card, CardContent } from "./ui/card.js";
-import { cn } from "../cn.js";
 
 /** True in dev/test builds; never show a raw stack trace in production. */
 function isDev(): boolean {
   try {
-    return import.meta.env.DEV === true;
+    return import.meta.env.DEV;
   } catch {
     return false;
   }

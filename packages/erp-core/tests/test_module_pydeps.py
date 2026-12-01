@@ -113,7 +113,8 @@ def test_markers_are_honoured_per_environment() -> None:
     )
     assert set(mac) == {"top", "always", "bogus-marker"}
     current = resolve_closure([("top", ())], lock, where="t", marker_envs=None)
-    assert "always" in current and "bogus-marker" in current
+    assert "always" in current
+    assert "bogus-marker" in current
 
 
 def test_missing_and_conflicting_entries_fail() -> None:

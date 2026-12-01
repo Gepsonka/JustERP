@@ -34,6 +34,7 @@ jobs:
       openapi: ${{ steps.scopes.outputs.openapi }}
       licenses: ${{ steps.scopes.outputs.licenses }}
       docs: ${{ steps.scopes.outputs.docs }}
+      lint: ${{ steps.scopes.outputs.lint }}
       i18n: ${{ steps.scopes.outputs.i18n }}
       minimal: ${{ steps.scopes.outputs.minimal }}
       standard: ${{ steps.scopes.outputs.standard }}
@@ -73,6 +74,7 @@ jobs:
       head: ${{ github.event.pull_request.head.sha || github.sha }}
       licenses: ${{ needs.scope.outputs.licenses == 'true' }}
       docs: ${{ needs.scope.outputs.docs == 'true' }}
+      lint: ${{ needs.scope.outputs.lint == 'true' }}
       i18n: ${{ needs.scope.outputs.i18n == 'true' }}
       minimal: ${{ needs.scope.outputs.minimal == 'true' }}
       standard: ${{ needs.scope.outputs.standard == 'true' }}

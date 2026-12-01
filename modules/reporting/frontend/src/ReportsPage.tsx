@@ -4,11 +4,11 @@
  * resource API lists them); query reports ship in module YAML and run
  * with a parameter form in the viewer. Strings go through `useI18n`.
  */
-import { useEffect, useState, type JSX } from "react";
-import { useNavigate } from "react-router-dom";
-import { BarChart3, FilePlus2, Play } from "lucide-react";
 import { useI18n } from "@justerp/engine";
 import { Button, Card, CardContent, CardHeader, CardTitle } from "@justerp/ui";
+import { BarChart3, FilePlus2, Play } from "lucide-react";
+import { useEffect, useState, type JSX } from "react";
+import { useNavigate } from "react-router-dom";
 import { apiFetch, fetchQueryReports, type QueryReport, type SavedReport } from "./reportingApi.js";
 
 async function fetchSavedReports(): Promise<SavedReport[]> {
@@ -27,17 +27,19 @@ export function ReportsPage(): JSX.Element {
 
   useEffect(() => {
     let cancelled = false;
-    (async () => {
+    void (async () => {
       try {
         const [savedReports, queryReports] = await Promise.all([
           fetchSavedReports(),
           fetchQueryReports(),
         ]);
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- `cancelled` is flipped by the effect cleanup; TypeScript narrows it to its initial value
         if (!cancelled) {
           setSaved(savedReports);
           setQueries(queryReports);
         }
       } catch (err) {
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- `cancelled` is flipped by the effect cleanup; TypeScript narrows it to its initial value
         if (!cancelled) setError(err instanceof Error ? err.message : "Load failed");
       }
     })();

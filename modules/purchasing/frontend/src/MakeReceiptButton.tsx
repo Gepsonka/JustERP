@@ -1,7 +1,3 @@
-import { useEffect, useState } from "react";
-import type { JSX } from "react";
-import { useNavigate } from "react-router-dom";
-import { ClipboardCheck } from "lucide-react";
 import { recordDocLines, useI18n, type RecordActionSlotProps } from "@justerp/engine";
 import {
   Button,
@@ -15,6 +11,9 @@ import {
   Input,
   Label,
 } from "@justerp/ui";
+import { ClipboardCheck } from "lucide-react";
+import { useEffect, useState, type JSX } from "react";
+import { useNavigate } from "react-router-dom";
 import { listWarehouses, makeReceipt, type WarehouseOption } from "./purchasingApi.js";
 
 interface LineSelection {
@@ -27,6 +26,7 @@ interface LineSelection {
 
 function stringField(row: Record<string, unknown>, field: string): string {
   const value = row[field];
+  // eslint-disable-next-line @typescript-eslint/no-base-to-string -- the value is a JSON scalar at runtime; String() is the intended conversion
   return typeof value === "string" ? value : String(value ?? "");
 }
 
@@ -39,11 +39,11 @@ function stringField(row: Record<string, unknown>, field: string): string {
  */
 function selectionsFromDoc(doc: unknown): LineSelection[] {
   return recordDocLines(doc, "lines")
-    .filter((row) => typeof row["id"] === "string" && (row["id"] as string).length > 0)
+    .filter((row) => typeof row.id === "string" && row.id.length > 0)
     .map((row) => {
       const qty = stringField(row, "qty");
       return {
-        lineId: row["id"] as string,
+        lineId: row.id as string,
         item: stringField(row, "item"),
         orderQty: qty,
         included: true,
@@ -150,7 +150,7 @@ function ReceiptDialog({
       });
       reload?.();
       onClose();
-      navigate(`/app/purchasing.PurchaseReceipt/${created.receipt.id}`);
+      void navigate(`/app/purchasing.PurchaseReceipt/${created.receipt.id}`);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : t("purchasing.receipt.create_failed"));
     } finally {

@@ -42,7 +42,7 @@ describe("accountingApi closing calls", () => {
   });
 
   it("closes a period with POST and surfaces the server detail on failure", async () => {
-    const calls: Array<{ url: string; method: string }> = [];
+    const calls: { url: string; method: string }[] = [];
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string, init?: RequestInit) => {

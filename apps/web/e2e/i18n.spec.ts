@@ -9,16 +9,16 @@
  * navigation, theme mode and features are stubbed per language; the
  * catalogs under test are the real bundled JSON files.
  */
-import { type Page, type Route } from "@playwright/test";
-import { expect, test } from "./hermetic.js";
+import type { Page, Route } from "@playwright/test";
 import { companyMeta, companyRecords } from "../src/test/fixtures.js";
+import { stubAuth } from "./auth-stubs.js";
 import {
   stubFeatureVerdicts,
   stubFrontendModulesEmpty,
   stubBrandingEmpty,
   stubTenantThemeDefault,
 } from "./fixtures.js";
-import { stubAuth } from "./auth-stubs.js";
+import { expect, test } from "./hermetic.js";
 
 function json(route: Route, status: number, body: unknown): Promise<void> {
   return route.fulfill({

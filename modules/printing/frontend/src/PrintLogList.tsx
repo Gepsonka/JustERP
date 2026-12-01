@@ -1,7 +1,6 @@
-import type { JSX } from "react";
-import { useEffect, useState } from "react";
-import { History } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@justerp/ui";
+import { History } from "lucide-react";
+import { type JSX, useEffect, useState } from "react";
 import { createPrintingClient, type PrintLog } from "./printingApi.js";
 
 /**

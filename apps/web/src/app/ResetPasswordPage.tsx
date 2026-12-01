@@ -1,9 +1,8 @@
-import { useState } from "react";
-import type { FormEvent, JSX } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useI18n } from "@justerp/engine";
 import { Button, buttonVariants, cn, Input, Label, toast } from "@justerp/ui";
 import { KeyRound } from "lucide-react";
+import { useState, type SyntheticEvent, type JSX } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { getAuthClient } from "./authClient.js";
 
 /**
@@ -20,7 +19,7 @@ export function ResetPasswordPage(): JSX.Element {
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
-  async function onSubmit(event: FormEvent): Promise<void> {
+  async function onSubmit(event: SyntheticEvent): Promise<void> {
     event.preventDefault();
     setError(null);
     if (token === null) return;
@@ -32,7 +31,7 @@ export function ResetPasswordPage(): JSX.Element {
     try {
       await getAuthClient().resetPassword(token, password);
       toast.success(t("auth.reset.done"));
-      navigate("/login", { replace: true });
+      void navigate("/login", { replace: true });
     } catch (caught) {
       setError(
         caught instanceof Error && caught.message !== "" ? caught.message : t("auth.reset.failed"),

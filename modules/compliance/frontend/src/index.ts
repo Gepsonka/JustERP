@@ -34,19 +34,15 @@ export default defineFrontendModule({
   routes: [
     {
       path: "/compliance/exports",
-      component: ExportList as unknown as import("react").ComponentType<Record<string, unknown>>,
+      component: ExportList,
     },
     {
       path: "/compliance/anonymization",
-      component: AnonymizationWizard as unknown as import("react").ComponentType<
-        Record<string, unknown>
-      >,
+      component: AnonymizationWizard,
     },
     {
       path: "/compliance/subject",
-      component: SubjectRequest as unknown as import("react").ComponentType<
-        Record<string, unknown>
-      >,
+      component: SubjectRequest,
     },
   ],
 

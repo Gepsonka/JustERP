@@ -466,7 +466,7 @@ def retry_delay_seconds(policy: RetryPolicy, failed_attempt: int) -> float:
     else:
         ceiling = policy.base_delay_seconds
     ceiling = min(ceiling, policy.max_delay_seconds)
-    return random.uniform(0, ceiling)
+    return random.uniform(0, ceiling)  # noqa: S311 retry jitter, not a secret
 
 
 @dataclass(frozen=True, slots=True)

@@ -1,6 +1,3 @@
-import { useCallback, useEffect, useState } from "react";
-import type { JSX } from "react";
-import { Copy, FlaskConical, KeyRound, RefreshCw } from "lucide-react";
 import type { SlotProps } from "@justerp/engine";
 import {
   Button,
@@ -11,6 +8,8 @@ import {
   StatusBadge,
   type StatusTone,
 } from "@justerp/ui";
+import { Copy, FlaskConical, KeyRound, RefreshCw } from "lucide-react";
+import { useCallback, useEffect, useState, type JSX } from "react";
 import {
   fetchDeliveries,
   redeliver,
@@ -42,17 +41,20 @@ function formatWhen(iso: string): string {
 export function WebhookDeliveriesPanel(props: SlotProps): JSX.Element | null {
   const entity = props.entity;
   const documentId = props.documentId;
+  if (entity !== "webhooks.WebhookSubscription" || typeof documentId !== "string") {
+    return null;
+  }
+  // A separate component so its hooks never run behind the early return above.
+  return <SubscriptionDeliveries subscriptionId={documentId} />;
+}
+
+function SubscriptionDeliveries({ subscriptionId }: { subscriptionId: string }): JSX.Element {
   const [deliveries, setDeliveries] = useState<DeliveryEntry[] | null>(null);
   const [secretConfigured, setSecretConfigured] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [shownSecret, setShownSecret] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-
-  if (entity !== "webhooks.WebhookSubscription" || typeof documentId !== "string") {
-    return null;
-  }
-  const subscriptionId: string = documentId;
 
   const reload = useCallback(async () => {
     try {
@@ -66,6 +68,7 @@ export function WebhookDeliveriesPanel(props: SlotProps): JSX.Element | null {
   }, [subscriptionId]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- pre-existing state sync from loaded data; deriving it during render changes when the draft resets
     setDeliveries(null);
     setShownSecret(null);
     void reload();

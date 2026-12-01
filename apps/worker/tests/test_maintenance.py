@@ -67,7 +67,7 @@ async def _run_maintenance(pool: asyncpg.Pool, tenant_id: UUID) -> dict[str, Any
         ctx = HandlerContext(
             tenant_id=tenant_id,
             event_id=uuid.uuid4(),
-            connection=cast(asyncpg.Connection, engine_tx.connection),
+            connection=cast("asyncpg.Connection", engine_tx.connection),
         )
         result: dict[str, Any] = await audit_maintenance(ctx)
         return result

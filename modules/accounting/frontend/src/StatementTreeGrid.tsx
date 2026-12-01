@@ -1,12 +1,3 @@
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type JSX,
-  type KeyboardEvent,
-  type ReactNode,
-} from "react";
 import { useI18n } from "@justerp/engine";
 import {
   Button,
@@ -20,6 +11,15 @@ import {
   cn,
 } from "@justerp/ui";
 import { ArrowUpRight, ChevronDown, ChevronRight } from "lucide-react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type JSX,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 
 /** One numeric statement column; grouped columns share a period header. */
 export interface StatementColumn<T> {
@@ -81,7 +81,7 @@ export function StatementTreeGrid<T>({
     for (const column of columns) {
       const label = column.group ?? null;
       const last = result[result.length - 1];
-      if (last !== undefined && last.label === label) last.columns.push(column);
+      if (last?.label === label) last.columns.push(column);
       else result.push({ label, columns: [column] });
     }
     return result;
@@ -104,6 +104,7 @@ export function StatementTreeGrid<T>({
   useEffect(() => {
     const first = visible[0]?.key ?? null;
     if (first === null) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- pre-existing state sync from loaded data; deriving it during render changes when the draft resets
       if (focusedKey !== null) setFocusedKey(null);
       return;
     }
@@ -197,6 +198,7 @@ export function StatementTreeGrid<T>({
                 {groups.map((group, index) =>
                   group.label === null ? (
                     <TableHead
+                      // eslint-disable-next-line react/no-array-index-key -- positional list without a stable id; items are never reordered
                       key={`ungrouped-${index}`}
                       role="columnheader"
                       rowSpan={2}
@@ -206,6 +208,7 @@ export function StatementTreeGrid<T>({
                     </TableHead>
                   ) : (
                     <TableHead
+                      // eslint-disable-next-line react/no-array-index-key -- positional list without a stable id; items are never reordered
                       key={`group-${index}`}
                       role="columnheader"
                       colSpan={group.columns.length}
@@ -348,9 +351,11 @@ export function StatementTreeGrid<T>({
         {footerRows !== undefined && footerRows.length > 0 ? (
           <TableFooter>
             {footerRows.map((cells, index) => (
+              // eslint-disable-next-line react/no-array-index-key -- positional list without a stable id; items are never reordered
               <TableRow key={`footer-${index}`} role="row" className="font-semibold">
                 {cells.map((cell, cellIndex) => (
                   <TableCell
+                    // eslint-disable-next-line react/no-array-index-key -- positional list without a stable id; items are never reordered
                     key={`footer-${index}-${cellIndex}`}
                     role="gridcell"
                     className={cellIndex < 2 ? "pe-4" : "pe-4 text-end tabular-nums"}

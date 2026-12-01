@@ -1,8 +1,6 @@
-import { useState } from "react";
-import type { JSX } from "react";
-import { Link } from "react-router-dom";
 import { toast } from "@justerp/ui";
-import type { NotificationItem } from "./notificationsApi.js";
+import { useState, type JSX } from "react";
+import { Link } from "react-router-dom";
 import {
   NOTIFICATION_PAGE_SIZE,
   notificationTarget,
@@ -13,6 +11,7 @@ import {
   useNotifications,
   useSetEmailPreference,
 } from "./notifications.js";
+import type { NotificationItem } from "./notificationsApi.js";
 
 function NotificationRow({ item }: { item: NotificationItem }): JSX.Element {
   const markRead = useMarkNotificationRead();
@@ -73,6 +72,7 @@ function EmailPreferenceToggle(): JSX.Element {
   const preference = useEmailPreference();
   const update = useSetEmailPreference();
   if (preference.isPending) return <p role="status">Loading email preference…</p>;
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
   if (preference.isError || preference.data === undefined) {
     return <p role="alert">Could not load the email preference.</p>;
   }
@@ -158,7 +158,7 @@ export function NotificationsPage(): JSX.Element {
           ))}
         </ul>
       )}
-      {hasMore === true && (
+      {hasMore && (
         <button
           type="button"
           onClick={() => void inbox.fetchNextPage()}

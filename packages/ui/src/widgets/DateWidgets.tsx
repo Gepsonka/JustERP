@@ -1,8 +1,6 @@
-import type { JSX } from "react";
-import { useState } from "react";
+import { type WidgetProps, fieldLabel } from "@justerp/engine";
 import { CalendarIcon } from "lucide-react";
-import type { WidgetProps } from "@justerp/engine";
-import { fieldLabel } from "@justerp/engine";
+import { type JSX, useState } from "react";
 import { cn } from "../cn.js";
 import { Button } from "../components/ui/button.js";
 import { Calendar } from "../components/ui/calendar.js";

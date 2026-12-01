@@ -57,7 +57,8 @@ def _canonical(tagged: Any) -> Any:
 def test_conformance_vector(vector: dict[str, Any]) -> None:
     expression = vector["expression"]
     context = vector.get("context", {})
-    assert isinstance(expression, str) and isinstance(context, dict)
+    assert isinstance(expression, str)
+    assert isinstance(context, dict)
 
     if "result" in vector:
         assert "error" not in vector, f"{vector['id']}: vector needs exactly one of result/error"

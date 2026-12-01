@@ -41,8 +41,8 @@ def context() -> TaxContext:
 
 def lines() -> tuple[TaxLineInput, ...]:
     return (
-        TaxLineInput(net_amount=Decimal("100.00"), tax_rate=Decimal("10")),
-        TaxLineInput(net_amount=Decimal("50.00"), tax_rate=Decimal("10")),
+        TaxLineInput(net_amount=Decimal("100.00"), tax_rate=Decimal(10)),
+        TaxLineInput(net_amount=Decimal("50.00"), tax_rate=Decimal(10)),
     )
 
 
@@ -161,7 +161,7 @@ async def test_account_role_must_be_output_or_input() -> None:
 async def test_rate_must_stay_between_zero_and_hundred() -> None:
     await _refused(
         lambda result: replace(
-            result, lines=(_line(result, 0, rate=Decimal("101")), result.lines[1])
+            result, lines=(_line(result, 0, rate=Decimal(101)), result.lines[1])
         ),
         field="lines[0].rate",
         message="rate outside 0-100",
@@ -243,8 +243,8 @@ async def test_totals_must_match_the_line_grouping() -> None:
 @pytest.mark.asyncio
 async def test_totals_order_is_deterministic() -> None:
     rows = (
-        TaxLineInput(net_amount=Decimal("100.00"), tax_rate=Decimal("10")),
-        TaxLineInput(net_amount=Decimal("100.00"), tax_rate=Decimal("5")),
+        TaxLineInput(net_amount=Decimal("100.00"), tax_rate=Decimal(10)),
+        TaxLineInput(net_amount=Decimal("100.00"), tax_rate=Decimal(5)),
     )
     await _refused(
         lambda result: replace(result, totals=tuple(reversed(result.totals))),
@@ -297,7 +297,7 @@ async def test_tax_total_sums_only_charged_lines() -> None:
         mutate,
         field="tax_total",
         message="does not equal its charged line taxes",
-        rows=(TaxLineInput(net_amount=Decimal("100.00"), tax_rate=Decimal("10")),),
+        rows=(TaxLineInput(net_amount=Decimal("100.00"), tax_rate=Decimal(10)),),
     )
 
 

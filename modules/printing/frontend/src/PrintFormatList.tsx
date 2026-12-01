@@ -1,8 +1,7 @@
-import type { JSX } from "react";
-import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
-import { Printer } from "lucide-react";
 import { Badge, Card, CardContent, CardHeader, CardTitle } from "@justerp/ui";
+import { Printer } from "lucide-react";
+import { type JSX, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { createPrintingClient, type PrintFormat } from "./printingApi.js";
 
 /**

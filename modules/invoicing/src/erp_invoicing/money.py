@@ -50,7 +50,7 @@ DEFAULT_PLACES: Final = 2
 DEFAULT_ROUNDING: Final = "half_up"
 
 #: Outer bound on invoice money (mirrors the column CHECK constraints).
-MAX_AMOUNT: Final = Decimal("10000000000000000")
+MAX_AMOUNT: Final = Decimal(10000000000000000)
 
 #: Rounding rule names stored on ``masterdata.Currency.rounding`` (shared with the kernel).
 

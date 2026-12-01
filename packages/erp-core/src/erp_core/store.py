@@ -188,7 +188,7 @@ def _coerce_write_value(field_type: str, value: Any, *, field_name: str, entity:
         if isinstance(value, int):
             return Decimal(value)
         if isinstance(value, float):
-            if value != value or value in (float("inf"), float("-inf")):
+            if value != value or value in (float("inf"), float("-inf")):  # noqa: PLR0124 NaN check that also works for Decimal
                 raise errors.ValidationError(
                     f"Invalid {entity} value for {field_name!r}: non-finite numbers are rejected",
                     field_errors=[{"field": field_name, "message": "must be finite"}],

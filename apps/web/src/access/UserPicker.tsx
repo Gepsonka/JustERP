@@ -1,8 +1,6 @@
-import { useState } from "react";
-import type { JSX } from "react";
-import { formatList, useI18n } from "@justerp/engine";
-import type { TenantMember } from "@justerp/engine";
+import { formatList, useI18n, type TenantMember } from "@justerp/engine";
 import { Button, Input, Label } from "@justerp/ui";
+import { useState, type JSX } from "react";
 import { useTenantMembers } from "./useAccess.js";
 
 /**

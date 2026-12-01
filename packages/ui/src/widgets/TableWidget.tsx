@@ -1,8 +1,12 @@
-import type { JSX } from "react";
-import { useState } from "react";
-import type { FieldDef, WidgetProps } from "@justerp/engine";
-import { decimalStringFromValue, fieldLabel, parseDecimalInput } from "@justerp/engine";
+import {
+  type FieldDef,
+  type WidgetProps,
+  decimalStringFromValue,
+  fieldLabel,
+  parseDecimalInput,
+} from "@justerp/engine";
 import { Plus, X } from "lucide-react";
+import { type JSX, useState } from "react";
 import { Button } from "../components/ui/button.js";
 import { Checkbox } from "../components/ui/checkbox.js";
 import { Input } from "../components/ui/input.js";
@@ -21,7 +25,7 @@ import {
   TableHeader,
   TableRow,
 } from "../components/ui/table.js";
-import { FieldShell, errorClass, isLocked } from "./field.js";
+import { FieldShell, isLocked } from "./field.js";
 import { formatNumber, type NumberKind } from "./NumberWidget.js";
 
 type Row = Record<string, unknown>;
@@ -50,8 +54,8 @@ export function TableWidget(props: WidgetProps): JSX.Element {
   const columns: FieldDef[] = Array.isArray(def.options?.fields) ? def.options.fields : [];
   const rows = asRows(value);
   const documentCurrency =
-    typeof props.formValues?.["currency_code"] === "string"
-      ? String(props.formValues["currency_code"])
+    typeof props.formValues?.currency_code === "string"
+      ? props.formValues.currency_code
       : undefined;
 
   const setCell = (rowIndex: number, column: string, cell: unknown): void => {
@@ -92,6 +96,7 @@ export function TableWidget(props: WidgetProps): JSX.Element {
                 </TableHeader>
                 <TableBody>
                   {rows.map((row, rowIndex) => (
+                    // eslint-disable-next-line react/no-array-index-key -- positional list without a stable id; items are never reordered
                     <TableRow key={rowIndex} className="hover:bg-transparent">
                       {columns.map((column) => (
                         <TableCell key={column.name}>

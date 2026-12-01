@@ -83,9 +83,8 @@ export async function callModuleRoute<T = unknown>(
     headers: {
       "content-type": "application/json",
       ...(init?.headers ?? {}),
-      ...(token !== null && token !== undefined && token.length > 0
-        ? { authorization: `Bearer ${token}` }
-        : {}),
+
+      ...(token !== null && token.length > 0 ? { authorization: `Bearer ${token}` } : {}),
     },
   });
   const body = await parseJson(response);

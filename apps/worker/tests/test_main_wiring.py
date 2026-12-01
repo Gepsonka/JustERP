@@ -17,6 +17,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
+# Windows hosts never trust a module store (no POSIX owners or mode bits).
+posix_only = pytest.mark.skipif(sys.platform == "win32", reason="store trust is POSIX-only")
+
 
 def _write_store_module(store: Path, name: str = "workerprobe") -> Path:
     """A fake installed module exposing an ``erp.modules`` entry point."""
@@ -54,9 +59,11 @@ def _run_worker_probe(store: Path, body: str) -> subprocess.CompletedProcess[str
         text=True,
         timeout=300,
         env=env,
+        check=False,
     )
 
 
+@posix_only
 def test_worker_discovery_sees_store_entry_points(tmp_path: Path) -> None:
     """``discover_modules()`` (the worker's first step) finds store entry points."""
     store = tmp_path / "store"
@@ -74,6 +81,7 @@ def test_worker_discovery_sees_store_entry_points(tmp_path: Path) -> None:
     assert "WORKER_DISCOVERY_OK" in proc.stdout
 
 
+@posix_only
 def test_worker_run_registers_store_module(tmp_path: Path) -> None:
     """``erp_worker.main.run()`` registers a module that lives in the store.
 

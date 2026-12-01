@@ -64,7 +64,6 @@ def _entry(
         def register(self, ctx: RegistrationContext) -> None:
             if callable(register):
                 register(ctx)
-            return None
 
     _Stub.name = name
     return ModuleEntry(manifest=ModuleManifest(name=name, version="1.0.0"), module=_Stub())

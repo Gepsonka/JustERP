@@ -6,12 +6,12 @@
  * `role="alert"` fallback with Retry while the rest of the page keeps
  * working, at desktop and mobile widths.
  */
-import { type Page, type Route } from "@playwright/test";
-import { expect, test } from "./hermetic.js";
+import type { Page, Route } from "@playwright/test";
 import { customerFormView, customerListView, customerMeta } from "../src/test/fixtures.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
-import { stubShellBoot, stubThemeMode } from "./fixtures.js";
 import { stubAuth } from "./auth-stubs.js";
+import { stubShellBoot, stubThemeMode } from "./fixtures.js";
+import { expect, test } from "./hermetic.js";
 
 const ENTITY = "crm.Customer";
 const DOC = "11111111-1111-1111-1111-111111111111";
@@ -68,7 +68,7 @@ async function installFormBackend(page: Page): Promise<void> {
       const payload = route.request().postDataJSON() as Record<string, unknown>;
       return json(route, 200, {
         id: DOC,
-        customer_name: payload["customer_name"] ?? "Acme",
+        customer_name: payload.customer_name ?? "Acme",
         email: null,
         phone: null,
         status: "Lead",
@@ -235,14 +235,14 @@ async function runFailedChunk(page: Page, width: number): Promise<void> {
   // Retry re-imports the chunk (the dev-only attempt counter proves the
   // loader ran again) instead of replaying a cached rejection.
   const attemptsBefore = await page.evaluate(
-    () => (window as unknown as Record<string, unknown>)["__JUSTERP_CHUNK_ATTEMPTS__"] ?? 0,
+    () => (window as unknown as Record<string, unknown>).__JUSTERP_CHUNK_ATTEMPTS__ ?? 0,
   );
   expect(typeof attemptsBefore).toBe("number");
   expect(attemptsBefore as number).toBeGreaterThanOrEqual(1);
   await page.getByRole("button", { name: "Retry" }).click();
   await expect(async () => {
     const attempts = (await page.evaluate(
-      () => (window as unknown as Record<string, unknown>)["__JUSTERP_CHUNK_ATTEMPTS__"] ?? 0,
+      () => (window as unknown as Record<string, unknown>).__JUSTERP_CHUNK_ATTEMPTS__ ?? 0,
     )) as number;
     expect(attempts).toBeGreaterThan(attemptsBefore as number);
   }).toPass();

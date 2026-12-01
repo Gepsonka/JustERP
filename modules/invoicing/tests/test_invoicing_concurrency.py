@@ -99,7 +99,7 @@ async def test_concurrent_partial_submits_fit_the_source_line(
             " WHERE il.tenant_id = $1 AND i.docstatus = 1",
             sales_tenant["tenant_id"],
         )
-        assert Decimal(str(billed)) == Decimal("10")
+        assert Decimal(str(billed)) == Decimal(10)
         for invoice in (first, second):
             rows = await admin.fetch(
                 "SELECT debit, credit FROM accounting.gl_entry"

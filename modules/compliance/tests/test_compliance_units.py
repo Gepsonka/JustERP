@@ -69,14 +69,16 @@ def test_scrub_markers_cover_unwritten_fields() -> None:
     personals = _personals()
     columns, custom = _scrub_markers("row-1", personals, {})
     assert columns == {"email": None, "code": columns["code"]}
-    assert isinstance(columns["code"], str) and columns["code"].startswith("redacted-")
+    assert isinstance(columns["code"], str)
+    assert columns["code"].startswith("redacted-")
     assert custom == {"nickname": None}
     # A rewritten unique marker is reused verbatim, never recomputed.
     columns2, _ = _scrub_markers("row-1", personals, {"code": "redacted-abc123"})
     assert columns2["code"] == "redacted-abc123"
     assert columns2["email"] is None
     # Skipped types (links, virtuals) never enter the maps.
-    assert "friend" not in columns2 and "lines" not in columns2
+    assert "friend" not in columns2
+    assert "lines" not in columns2
     # Markers are row-stable: the scrub reproduces the written value.
     again, _ = _scrub_markers("row-1", personals, {})
     assert again["code"] == columns["code"]

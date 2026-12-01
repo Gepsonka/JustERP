@@ -468,7 +468,6 @@ async def delete_custom_field(
     if deleted.split()[-1] == "0":
         raise errors.NotFound(f"Unknown custom field {field_name!r} on {entity!r}")
     invalidate_cached_entity(tenant_id=ctx.tenant_id, entity_key=entity)
-    return None
 
 
 # ---------------------------------------------------------------------------
@@ -981,7 +980,6 @@ async def delete_view_patch(
     if deleted.split()[-1] == "0":
         raise errors.NotFound(f"No patch for view {view_key!r} on {entity!r}")
     invalidate_cached_entity(tenant_id=ctx.tenant_id, entity_key=entity)
-    return None
 
 
 @router.post(
@@ -1118,7 +1116,6 @@ async def delete_property_override(
     if deleted.split()[-1] == "0":
         raise errors.NotFound(f"No override for {field!r}.{prop} on {entity!r}")
     invalidate_cached_entity(tenant_id=ctx.tenant_id, entity_key=entity)
-    return None
 
 
 @router.post(
@@ -1274,7 +1271,6 @@ async def discard_customization(
     if deleted.split()[-1] == "0":
         raise errors.NotFound(f"Unknown customization {customization_id!r} on {entity!r}")
     invalidate_cached_entity(tenant_id=ctx.tenant_id, entity_key=entity)
-    return None
 
 
 class StringOverrideCreate(BaseModel):
@@ -1400,7 +1396,6 @@ async def delete_string_override(
     )
     if deleted.split()[-1] == "0":
         raise errors.NotFound(f"Unknown string override {override_id!r}")
-    return None
 
 
 @router.post(
@@ -1723,4 +1718,3 @@ async def delete_workflow(entity: str, ctx: CurrentContext, tx: TransactionConte
     if deleted.split()[-1] == "0":
         raise errors.NotFound(f"No tenant workflow on {entity!r}")
     invalidate_cached_entity(tenant_id=ctx.tenant_id, entity_key=entity)
-    return None

@@ -1,9 +1,4 @@
-import { parseFeaturesResponse } from "./features.js";
-import type { FeaturesResponse } from "./features.js";
-import { parseNavigationResponse } from "./navigation.js";
-import type { NavigationResponse } from "./navigation.js";
-import { parseFrontendModulesResponse } from "./runtime-modules.js";
-import type { FrontendModulesResponse } from "./runtime-modules.js";
+import { parseFeaturesResponse, type FeaturesResponse } from "./features.js";
 import type {
   DisableResult,
   EnableResult,
@@ -13,6 +8,8 @@ import type {
   PlatformJob,
   UninstallPreview,
 } from "./modules.js";
+import { parseNavigationResponse, type NavigationResponse } from "./navigation.js";
+import { parseFrontendModulesResponse, type FrontendModulesResponse } from "./runtime-modules.js";
 import type {
   CompiledView,
   ConflictDetails,
@@ -452,16 +449,16 @@ export interface SearchLinksOptions {
 function errorMessage(body: unknown, fallback: string): string {
   if (typeof body === "object" && body !== null) {
     const record = body as Record<string, unknown>;
-    if (typeof record["title"] === "string" && record["title"].length > 0) {
-      return record["title"];
+    if (typeof record.title === "string" && record.title.length > 0) {
+      return record.title;
     }
-    if (typeof record["message"] === "string" && record["message"].length > 0) {
-      return record["message"];
+    if (typeof record.message === "string" && record.message.length > 0) {
+      return record.message;
     }
     // FastAPI `HTTPException` serializes as `{ detail }` (notably the
     // tenant-switch 401 for non-members).
-    if (typeof record["detail"] === "string" && record["detail"].length > 0) {
-      return record["detail"];
+    if (typeof record.detail === "string" && record.detail.length > 0) {
+      return record.detail;
     }
   }
   return fallback;
@@ -469,19 +466,19 @@ function errorMessage(body: unknown, fallback: string): string {
 
 function fieldErrorsFrom(body: unknown): FieldValidationError[] {
   if (typeof body !== "object" || body === null) return [];
-  const errors = (body as Record<string, unknown>)["errors"];
+  const errors = (body as Record<string, unknown>).errors;
   if (!Array.isArray(errors)) return [];
   return errors.flatMap((entry): FieldValidationError[] => {
     if (typeof entry !== "object" || entry === null) return [];
     const record = entry as Record<string, unknown>;
-    if (typeof record["field"] !== "string" || typeof record["message"] !== "string") return [];
-    return [{ field: record["field"], message: record["message"] }];
+    if (typeof record.field !== "string" || typeof record.message !== "string") return [];
+    return [{ field: record.field, message: record.message }];
   });
 }
 
 function detailsFrom(body: unknown): ConflictDetails | null {
   if (typeof body !== "object" || body === null) return null;
-  const details = (body as Record<string, unknown>)["details"];
+  const details = (body as Record<string, unknown>).details;
   if (typeof details !== "object" || details === null) return null;
   return details as ConflictDetails;
 }
@@ -523,7 +520,10 @@ export function createApiClient(opts: ApiClientOptions) {
 
   async function request<T>(
     path: string,
-    init?: RequestInit,
+    // Plain-object headers only: they are spread into the merged header
+    // object below, which would silently drop a `Headers` instance or a
+    // tuple list.
+    init?: Omit<RequestInit, "headers"> & { headers?: Record<string, string> },
     options?: { silentUnauthorized?: boolean },
   ): Promise<T> {
     const token = opts.getToken();
@@ -624,7 +624,7 @@ export function createApiClient(opts: ApiClientOptions) {
         ...(token !== undefined && token !== null && token.length > 0
           ? { authorization: `Bearer ${token}` }
           : {}),
-        ...(options?.etag !== undefined && options?.etag !== null
+        ...(options?.etag !== undefined && options.etag !== null
           ? { "if-none-match": options.etag }
           : {}),
       },
@@ -647,6 +647,8 @@ export function createApiClient(opts: ApiClientOptions) {
     }
     if (!res.ok) throw new ApiError(res.status, `Request failed: ${res.status}`);
     const data = (await parseBody(res)) as TenantTheme;
+    // The body is cast, not parsed: keep the fallback for a server that omits `etag`.
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
     return { data, etag: res.headers.get("etag") ?? data.etag ?? null, notModified: false };
   };
 
@@ -729,7 +731,7 @@ export function createApiClient(opts: ApiClientOptions) {
      * member of that tenant" and never signs the still-valid session out.
      */
     switchTenant: (tenantId: string): Promise<void> =>
-      request<void>(
+      request<undefined>(
         "/api/v1/session/switch-tenant",
         {
           method: "POST",
@@ -772,7 +774,7 @@ export function createApiClient(opts: ApiClientOptions) {
 
     /** Deactivate a custom field; stored values stay in the JSONB (#13). */
     deleteCustomField: (entity: string, name: string): Promise<void> =>
-      request<void>(`/api/v1/meta/${entity}/custom-fields/${name}`, {
+      request<undefined>(`/api/v1/meta/${entity}/custom-fields/${name}`, {
         method: "DELETE",
       }),
 
@@ -805,7 +807,7 @@ export function createApiClient(opts: ApiClientOptions) {
 
     /** Reset the tenant theme to the built-in default (Tenant Admin only). */
     deleteTheme: (): Promise<void> =>
-      request<void>("/api/v1/meta/theme", {
+      request<undefined>("/api/v1/meta/theme", {
         method: "DELETE",
       }),
 
@@ -839,7 +841,7 @@ export function createApiClient(opts: ApiClientOptions) {
 
     /** Reset a company to the tenant theme (Tenant Admin only). */
     deleteCompanyTheme: (companyId: string): Promise<void> =>
-      request<void>(`/api/v1/meta/theme/companies/${companyId}`, {
+      request<undefined>(`/api/v1/meta/theme/companies/${companyId}`, {
         method: "DELETE",
       }),
 
@@ -881,7 +883,7 @@ export function createApiClient(opts: ApiClientOptions) {
 
     /** Remove a brand file (Tenant Admin only). */
     deleteBrandAsset: (kind: "logo" | "favicon"): Promise<void> =>
-      request<void>(`/api/v1/meta/branding/${kind}`, {
+      request<undefined>(`/api/v1/meta/branding/${kind}`, {
         method: "DELETE",
       }),
 
@@ -901,7 +903,7 @@ export function createApiClient(opts: ApiClientOptions) {
 
     /** Remove a company's brand file (Tenant Admin only). */
     deleteCompanyBrandAsset: (companyId: string, kind: "logo" | "favicon"): Promise<void> =>
-      request<void>(`/api/v1/meta/branding/companies/${companyId}/${kind}`, {
+      request<undefined>(`/api/v1/meta/branding/companies/${companyId}/${kind}`, {
         method: "DELETE",
       }),
 
@@ -964,7 +966,7 @@ export function createApiClient(opts: ApiClientOptions) {
 
     /** Reset a view to default (delete the tenant's patches for it, #41). */
     deleteViewPatch: (entity: string, view: string): Promise<void> =>
-      request<void>(`/api/v1/meta/${entity}/view-patches/${view}`, {
+      request<undefined>(`/api/v1/meta/${entity}/view-patches/${view}`, {
         method: "DELETE",
       }),
 
@@ -992,7 +994,7 @@ export function createApiClient(opts: ApiClientOptions) {
 
     /** Remove a property override (the module default applies again, #41). */
     deletePropertyOverride: (entity: string, field: string, property: string): Promise<void> =>
-      request<void>(`/api/v1/meta/${entity}/property-overrides/${field}/${property}`, {
+      request<undefined>(`/api/v1/meta/${entity}/property-overrides/${field}/${property}`, {
         method: "DELETE",
       }),
 
@@ -1012,7 +1014,7 @@ export function createApiClient(opts: ApiClientOptions) {
 
     /** Discard one customization row (orphaned or live, #41). */
     discardCustomization: (entity: string, id: string): Promise<void> =>
-      request<void>(`/api/v1/meta/${entity}/customizations/${id}`, {
+      request<undefined>(`/api/v1/meta/${entity}/customizations/${id}`, {
         method: "DELETE",
       }),
 
@@ -1039,7 +1041,7 @@ export function createApiClient(opts: ApiClientOptions) {
           ...(token !== undefined && token !== null && token.length > 0
             ? { authorization: `Bearer ${token}` }
             : {}),
-          ...(options?.etag !== undefined && options?.etag !== null
+          ...(options?.etag !== undefined && options.etag !== null
             ? { "if-none-match": options.etag }
             : {}),
         },
@@ -1074,7 +1076,7 @@ export function createApiClient(opts: ApiClientOptions) {
           ...(token !== undefined && token !== null && token.length > 0
             ? { authorization: `Bearer ${token}` }
             : {}),
-          ...(options?.etag !== undefined && options?.etag !== null
+          ...(options?.etag !== undefined && options.etag !== null
             ? { "if-none-match": options.etag }
             : {}),
         },
@@ -1235,7 +1237,7 @@ export function createApiClient(opts: ApiClientOptions) {
 
     /** Reset the workflow to the module default (Tenant Admin, #44). */
     deleteWorkflow: (entity: string): Promise<void> =>
-      request<void>(`/api/v1/meta/${entity}/workflow`, {
+      request<undefined>(`/api/v1/meta/${entity}/workflow`, {
         method: "DELETE",
       }),
 
@@ -1301,7 +1303,7 @@ export function createApiClient(opts: ApiClientOptions) {
 
     /** Soft-delete a comment; the author or a Tenant Admin may delete. */
     deleteComment: (entity: string, id: string, commentId: string): Promise<void> =>
-      request<void>(`/api/v1/resource/${entity}/${id}/comments/${commentId}`, {
+      request<undefined>(`/api/v1/resource/${entity}/${id}/comments/${commentId}`, {
         method: "DELETE",
       }),
 
@@ -1369,7 +1371,7 @@ export function createApiClient(opts: ApiClientOptions) {
 
     /** Soft-delete one file (write on the parent); the cleanup job purges it. */
     deleteAttachment: (entity: string, attachmentId: string): Promise<void> =>
-      request<void>(`/api/v1/resource/${entity}/attachments/${attachmentId}`, {
+      request<undefined>(`/api/v1/resource/${entity}/attachments/${attachmentId}`, {
         method: "DELETE",
       }),
     /**
@@ -1534,7 +1536,7 @@ export function createApiClient(opts: ApiClientOptions) {
 
     /** Remove a membership (history is kept, sessions revoked). */
     removeUser: (userId: string): Promise<void> =>
-      request<void>(`/api/v1/users/${userId}`, { method: "DELETE" }),
+      request<undefined>(`/api/v1/users/${userId}`, { method: "DELETE" }),
 
     /** Deactivate with immediate effect (reversible). */
     deactivateUser: (userId: string): Promise<TenantUser> =>
@@ -1558,7 +1560,7 @@ export function createApiClient(opts: ApiClientOptions) {
 
     /** Trigger the password-recovery email for a member. */
     forcePasswordReset: (userId: string): Promise<void> =>
-      request<void>(`/api/v1/users/${userId}/force-password-reset`, {
+      request<undefined>(`/api/v1/users/${userId}/force-password-reset`, {
         method: "POST",
       }),
 
@@ -1659,7 +1661,7 @@ export function createApiClient(opts: ApiClientOptions) {
      * signs out locally too. A 401 here means the token is already gone.
      */
     signOutEverywhere: (): Promise<void> =>
-      request<void>(
+      request<undefined>(
         "/api/v1/profile/sign-out-everywhere",
         { method: "POST" },
         { silentUnauthorized: true },
@@ -1711,7 +1713,7 @@ export function createApiClient(opts: ApiClientOptions) {
 
     /** Delete a custom role; standards and the last admin stay put. */
     deleteRole: (roleId: string): Promise<void> =>
-      request<void>(`/api/v1/access/roles/${roleId}`, { method: "DELETE" }),
+      request<undefined>(`/api/v1/access/roles/${roleId}`, { method: "DELETE" }),
 
     /** Every role profile with its roles and assigned-user count. */
     listRoleProfiles: (options?: RequestOptions): Promise<RoleProfile[]> =>
@@ -1746,7 +1748,7 @@ export function createApiClient(opts: ApiClientOptions) {
 
     /** Delete a profile; synced grants go, direct grants stay. */
     deleteRoleProfile: (profileId: string): Promise<void> =>
-      request<void>(`/api/v1/access/role-profiles/${profileId}`, { method: "DELETE" }),
+      request<undefined>(`/api/v1/access/role-profiles/${profileId}`, { method: "DELETE" }),
 
     /** Assign one member; the sync trigger grants the bundle's roles. */
     assignRoleProfile: (profileId: string, userId: string): Promise<{ profile_id: string }> =>
@@ -1757,7 +1759,7 @@ export function createApiClient(opts: ApiClientOptions) {
 
     /** Unassign one member; profile-derived roles go, direct grants stay. */
     unassignRoleProfile: (profileId: string, userId: string): Promise<void> =>
-      request<void>(`/api/v1/access/role-profiles/${profileId}/members/${userId}`, {
+      request<undefined>(`/api/v1/access/role-profiles/${profileId}/members/${userId}`, {
         method: "DELETE",
       }),
 
@@ -1796,7 +1798,7 @@ export function createApiClient(opts: ApiClientOptions) {
 
     /** Delete a module profile; blocked modules return on next request. */
     deleteModuleProfile: (profileId: string): Promise<void> =>
-      request<void>(`/api/v1/access/module-profiles/${profileId}`, { method: "DELETE" }),
+      request<undefined>(`/api/v1/access/module-profiles/${profileId}`, { method: "DELETE" }),
 
     /** Assign one member; their next request enforces the blocked list. */
     assignModuleProfile: (profileId: string, userId: string): Promise<{ profile_id: string }> =>
@@ -1807,7 +1809,7 @@ export function createApiClient(opts: ApiClientOptions) {
 
     /** Unassign one member from a module profile. */
     unassignModuleProfile: (profileId: string, userId: string): Promise<void> =>
-      request<void>(`/api/v1/access/module-profiles/${profileId}/members/${userId}`, {
+      request<undefined>(`/api/v1/access/module-profiles/${profileId}/members/${userId}`, {
         method: "DELETE",
       }),
 
@@ -1855,7 +1857,7 @@ export function createApiClient(opts: ApiClientOptions) {
 
     /** Lift one restriction; the member's next request sees every record. */
     deleteUserPermission: (permissionId: string): Promise<void> =>
-      request<void>(`/api/v1/access/user-permissions/${permissionId}`, {
+      request<undefined>(`/api/v1/access/user-permissions/${permissionId}`, {
         method: "DELETE",
       }),
 
@@ -1958,7 +1960,7 @@ export function createApiClient(opts: ApiClientOptions) {
 
     /** Revoke one share; needs the `share` right on its entity. */
     deleteShare: (shareId: string): Promise<void> =>
-      request<void>(`/api/v1/shares/${shareId}`, { method: "DELETE" }),
+      request<undefined>(`/api/v1/shares/${shareId}`, { method: "DELETE" }),
   };
 }
 

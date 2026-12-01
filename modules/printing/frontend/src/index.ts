@@ -1,8 +1,6 @@
 import { defineFrontendModule } from "@justerp/engine";
-import { PrintBatchButton } from "./PrintBatchButton.js";
 import { PrintFormatEditor } from "./PrintFormatEditor.js";
 import { PrintFormatList } from "./PrintFormatList.js";
-import { PrintButton } from "./PrintButton.js";
 import { PrintLogList } from "./PrintLogList.js";
 
 export { PrintBatchButton } from "./PrintBatchButton.js";
@@ -28,21 +26,17 @@ export default defineFrontendModule({
   routes: [
     {
       path: "/printing/formats",
-      component: PrintFormatList as unknown as import("react").ComponentType<
-        Record<string, unknown>
-      >,
+      component: PrintFormatList,
       permission: "printing.PrintFormat:read",
     },
     {
       path: "/printing/formats/:formatId",
-      component: PrintFormatEditor as unknown as import("react").ComponentType<
-        Record<string, unknown>
-      >,
+      component: PrintFormatEditor,
       permission: "printing.PrintFormat:read",
     },
     {
       path: "/printing/logs",
-      component: PrintLogList as unknown as import("react").ComponentType<Record<string, unknown>>,
+      component: PrintLogList,
       permission: "printing.PrintFormat:write",
     },
   ],

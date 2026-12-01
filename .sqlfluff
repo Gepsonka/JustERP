@@ -1,0 +1,21 @@
+# sqlfluff: parse check plus the capitalisation, convention, structure,
+# aliasing, ambiguity and reference rules for every SQL file (platform and
+# module migrations, pgTAP tests). Run with `pnpm lint:sql`.
+#
+# Module migrations are checksummed once applied (0018_module_migration_
+# checksums.sql), so existing files can never be reformatted. The rules below
+# that would need that are off; each says why.
+[sqlfluff]
+dialect = postgres
+# Lint every file, however large (the default skips files over 20 kB).
+large_file_skip_byte_limit = 0
+# Layout: the files use a hand-aligned style (indentation, spacing, line
+# breaks around keywords and select targets) that cannot be rewritten.
+# LT06: `= any (array)` is written with a space; sqlfluff reads ANY as a call.
+# AL01 / AM05: implicit table aliases (`from t x`) and plain `join` are the
+# house style. AL03 / AM04: pgTAP selects and `returning *` read whole rows.
+# RF01 / RF02: false positives on set-returning functions (`jsonb_each(...) e`)
+# and catalog queries. RF04: `name`, `key`, `type` columns are schema API.
+# RF06: dynamic DDL quotes identifiers on purpose. ST09: join condition order
+# is not a correctness concern.
+exclude_rules = LT01, LT02, LT05, LT06, LT09, LT14, AL01, AL03, AM04, AM05, RF01, RF02, RF04, RF06, ST09

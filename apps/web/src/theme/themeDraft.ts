@@ -83,7 +83,7 @@ export function draftFingerprint(draft: ThemeLayer | null): string | null {
 /** Seed the draft from the stored override; unknown shapes fall back to empty. */
 export function draftFromServer(override: Record<string, unknown> | null): ThemeOverride {
   if (override === null || typeof override !== "object") return emptyDraft();
-  return { ...emptyDraft(), ...override } as ThemeOverride;
+  return { ...emptyDraft(), ...override };
 }
 
 export function perModeOf(value: PerMode | undefined): { light?: string; dark?: string } {
@@ -102,7 +102,9 @@ export function toColorInput(hex: string): string {
 
 /** Best readable candidate for a failing pair (always meets the minimum). */
 export function suggestFix(failure: ContrastFailure, resolved: ResolvedTheme): string {
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
   const ground = resolved.colors[failure.mode]?.[failure.on] ?? "#ffffff";
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
   const current = resolved.colors[failure.mode]?.[failure.text] ?? "#000000";
   return bestForeground(ground, [current, "#ffffff", "#000000"]);
 }
@@ -119,6 +121,7 @@ export function applyShadowPreset(
   baseKeys: string[],
 ): ThemeOverride {
   const shadow = { ...(draft.shadow ?? {}) };
+  // eslint-disable-next-line @typescript-eslint/no-dynamic-delete -- removes a key from a local copy of a string-keyed record
   for (const key of baseKeys) delete shadow[key];
   if (values !== null) Object.assign(shadow, values);
   return { ...draft, shadow };
@@ -127,6 +130,7 @@ export function applyShadowPreset(
 /** Drop one elevation token back to the base theme. */
 export function resetShadowToken(draft: ThemeOverride, token: string): ThemeOverride {
   const shadow = { ...(draft.shadow ?? {}) };
+  // eslint-disable-next-line @typescript-eslint/no-dynamic-delete -- removes a key from a local copy of a string-keyed record
   delete shadow[token];
   return { ...draft, shadow };
 }

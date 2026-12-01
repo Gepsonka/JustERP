@@ -787,7 +787,7 @@ async def _statement_currency(
     provided = registries.services.optional("invoicing.invoices")
     if provided is None:
         return None
-    service = cast(_BaseCurrencyProvider, provided)
+    service = cast("_BaseCurrencyProvider", provided)
     try:
         async with tx.connection.transaction():
             code = await service.base_currency(

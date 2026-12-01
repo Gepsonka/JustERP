@@ -1,6 +1,5 @@
+import { type ThemeOverride, mergeThemeLayers } from "@justerp/ui";
 import { describe, expect, it } from "vitest";
-import type { ThemeOverride } from "@justerp/ui";
-import { mergeThemeLayers } from "@justerp/ui";
 
 /**
  * Layer merging in the theme editor (issue 109): the TypeScript mirror
@@ -31,9 +30,9 @@ describe("mergeThemeLayers", () => {
       colors: { primary: { dark: "#9cc3f5" }, sidebar: "#101010" },
       radius: { "radius-md": "12px" },
     });
-    expect(merged?.colors?.["primary"]).toEqual({ light: "#1d4f91", dark: "#9cc3f5" });
-    expect(merged?.colors?.["highlight"]).toEqual(TENANT.colors?.["highlight"]);
-    expect(merged?.colors?.["sidebar"]).toBe("#101010");
+    expect(merged?.colors?.primary).toEqual({ light: "#1d4f91", dark: "#9cc3f5" });
+    expect(merged?.colors?.highlight).toEqual(TENANT.colors?.highlight);
+    expect(merged?.colors?.sidebar).toBe("#101010");
     expect(merged?.radius).toEqual({ "radius-md": "12px" });
   });
 

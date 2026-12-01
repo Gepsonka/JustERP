@@ -60,7 +60,8 @@ def test_checksum_error_names_module_file_and_both_hashes() -> None:
     message = str(excinfo.value)
     assert "'test'" in message
     assert "'0002_add.sql'" in message
-    assert recorded in message and current in message
+    assert recorded in message
+    assert current in message
     assert excinfo.value.module == "test"
     assert excinfo.value.filename == "0002_add.sql"
     assert excinfo.value.recorded_checksum == recorded

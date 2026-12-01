@@ -1,6 +1,3 @@
-import { useEffect, useState } from "react";
-import type { JSX } from "react";
-import { useQuery } from "@tanstack/react-query";
 import {
   ApiError,
   useI18n,
@@ -20,6 +17,8 @@ import {
   Label,
   Skeleton,
 } from "@justerp/ui";
+import { useQuery } from "@tanstack/react-query";
+import { useEffect, useState, type JSX } from "react";
 import { getApi } from "../app/api.js";
 import { useDisableModule, useEnableModule } from "./useModules.js";
 
@@ -67,6 +66,7 @@ export function ModuleActionDialog({
   // A fresh preview (and a fresh acknowledgement) for every opening.
   useEffect(() => {
     if (open) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- pre-existing state sync from loaded data; deriving it during render changes when the draft resets
       setForceAcknowledged(false);
       void preview.refetch();
     }

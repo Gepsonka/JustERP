@@ -5,11 +5,12 @@
  * a typed form from the report's declared types; runs fire on submit
  * (never per keystroke) with the previous run aborted.
  */
-import { useCallback, useEffect, useRef, useState, type JSX } from "react";
-import { useParams } from "react-router-dom";
-import { BarChart3, Download, LineChart, PieChart, Table2 } from "lucide-react";
 import { useI18n } from "@justerp/engine";
 import { Button, Input, Label } from "@justerp/ui";
+import { BarChart3, Download, LineChart, PieChart, Table2 } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type JSX } from "react";
+import { useParams } from "react-router-dom";
+import { NumberCard, ReportChart, type ReportChartKind } from "./ReportChart.js";
 import {
   apiFetch,
   fetchQueryReports,
@@ -22,7 +23,6 @@ import {
   type QueryParameter,
   type ReportPayload,
 } from "./reportingApi.js";
-import { NumberCard, ReportChart, type ReportChartKind } from "./ReportChart.js";
 import { ReportResultTable } from "./ReportResultTable.js";
 
 function downloadHref(url: string): void {
@@ -196,8 +196,9 @@ export function ReportViewerPage(): JSX.Element {
   // Initial load only: later runs fire from the form submit.
   const initialKey = `${reportId ?? ""}:${key ?? ""}`;
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- pre-existing state sync from loaded data; deriving it during render changes when the draft resets
     void run();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- re-run only when the report key changes, not when `run` is recreated
   }, [initialKey]);
 
   useEffect(() => () => abortRef.current?.abort(), []);

@@ -1,6 +1,3 @@
-import { useEffect, useRef, useState } from "react";
-import type { JSX } from "react";
-import { useQuery } from "@tanstack/react-query";
 import {
   ApiError,
   isPlatformJobActive,
@@ -22,6 +19,8 @@ import {
   Label,
   Skeleton,
 } from "@justerp/ui";
+import { useQuery } from "@tanstack/react-query";
+import { useEffect, useRef, useState, type JSX } from "react";
 import { getApi } from "../app/api.js";
 import {
   useInstallModule,
@@ -84,6 +83,7 @@ export function PlatformActionDialog({
   // A fresh preview (and a fresh job) for every opening.
   useEffect(() => {
     if (open) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- pre-existing state sync from loaded data; deriving it during render changes when the draft resets
       setJobId(null);
       setUninstallAcknowledged(false);
       notifiedJobId.current = null;
@@ -261,7 +261,9 @@ function PreviewBody({
   }
 
   if (mode === "uninstall") {
-    const data = preview.data !== undefined && "dependents" in preview.data ? preview.data : null;
+    const data =
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
+      preview.data !== undefined && "dependents" in preview.data ? preview.data : null;
     const dependents = data?.dependents ?? [];
     const tenants = data?.enabled_tenants ?? [];
     return (
@@ -314,7 +316,9 @@ function PreviewBody({
     );
   }
 
-  const data = preview.data !== undefined && "to_install" in preview.data ? preview.data : null;
+  const data =
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
+    preview.data !== undefined && "to_install" in preview.data ? preview.data : null;
   const toInstall = (data?.to_install ?? []).filter((name) => name !== moduleName);
   const alreadyInstalled = data?.already_installed ?? [];
   const pendingTotal = Object.values(data?.pending_migrations ?? {}).reduce(

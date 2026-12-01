@@ -146,7 +146,8 @@ async def test_default_allocation_uses_its_own_pool() -> None:
 
     Every create holds a request connection while allocating a name; sharing
     one pool of 10 would deadlock 10 concurrent creates waiting on an 11th
-    connection."""
+    connection.
+    """
     from erp_core.db import close_pool, get_naming_pool, get_pool
 
     try:
@@ -163,7 +164,8 @@ async def test_concurrent_requests_never_starve_the_allocator(
     The request pool holds 10 connections, so at least 20 of these
     transactions are waiting for a connection while the first 10 allocate.
     With a shared pool this deadlocks until the allocation timeout; with the
-    dedicated naming pool everything completes in a few seconds."""
+    dedicated naming pool everything completes in a few seconds.
+    """
     tenant_id, user_id = member
 
     async def _create_one(index: int) -> str:
@@ -194,7 +196,7 @@ async def test_gap_free_rollback_burns_no_number(member: tuple[UUID, UUID]) -> N
                 doomed.connection, tenant_id=tenant_id, series="GF-.#####", gap_free=True
             )
             assert doomed_name == "GF-00002"
-            raise _Rollback()
+            raise _Rollback
 
     async with engine_transaction_for(user_id=str(user_id), tenant_id=str(tenant_id)) as third:
         name3 = await naming_module.allocate_name(
@@ -232,7 +234,7 @@ async def test_default_mode_rollback_burns_the_number(
                 None, tenant_id=tenant_id, series="BURN-.#####", pool=pool
             )
             assert burned == "BURN-00002"
-            raise _Rollback()
+            raise _Rollback
 
     second = await naming_module.allocate_name(
         None, tenant_id=tenant_id, series="BURN-.#####", pool=pool

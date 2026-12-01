@@ -9,10 +9,10 @@
  * Auth token or touch the HTTP API. Auth password travels via
  * `process.env.PILOT_PASSWORD` only.
  */
-import { expect, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { expect, type Page } from "@playwright/test";
 
 const thisDir = dirname(fileURLToPath(import.meta.url));
 const outFile = resolve(thisDir, "..", "test-results", "pilot-live.json");
@@ -44,8 +44,8 @@ export function pilotEmail(pilot: PilotSummary, role: string): string {
 
 /** Live password: `process.env` only (global setup inherits it to workers); never on disk. */
 export function pilotPassword(): string {
-  if (process.env["PILOT_PASSWORD"] !== undefined && process.env["PILOT_PASSWORD"] !== "") {
-    return process.env["PILOT_PASSWORD"];
+  if (process.env.PILOT_PASSWORD !== undefined && process.env.PILOT_PASSWORD !== "") {
+    return process.env.PILOT_PASSWORD;
   }
   throw new Error("pilot password missing (set PILOT_PASSWORD)");
 }

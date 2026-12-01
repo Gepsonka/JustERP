@@ -1,12 +1,11 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import * as React from "react";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import * as React from "react";
 import { describe, expect, it } from "vitest";
-import { StatusBadge } from "./status-badge.js";
 import { ConfirmDialog } from "./confirm-dialog.js";
-import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "./ui/dialog.js";
+import { StatusBadge } from "./status-badge.js";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -15,7 +14,6 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "./ui/alert-dialog.js";
-import { Toaster, toast } from "./ui/sonner.js";
 import {
   Command,
   CommandEmpty,
@@ -24,6 +22,8 @@ import {
   CommandItem,
   CommandList,
 } from "./ui/command.js";
+import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "./ui/dialog.js";
+import { Toaster, toast } from "./ui/sonner.js";
 
 // cmdk observes listbox resizes; jsdom does not ship ResizeObserver.
 if (typeof globalThis.ResizeObserver === "undefined") {
@@ -31,8 +31,9 @@ if (typeof globalThis.ResizeObserver === "undefined") {
     observe(): void {}
     unobserve(): void {}
     disconnect(): void {}
-  } as unknown as typeof ResizeObserver;
+  };
 }
+// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- jsdom and older browsers can lack this API although lib.dom types it as always present
 if (typeof Element !== "undefined" && !Element.prototype.scrollIntoView) {
   Element.prototype.scrollIntoView = function scrollIntoView(): void {};
 }

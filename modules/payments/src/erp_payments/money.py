@@ -35,7 +35,7 @@ DEFAULT_PLACES: Final = 2
 #: Fallback rounding rule when master data is unavailable.
 DEFAULT_ROUNDING: Final = "half_up"
 #: Outer bound on payment money (mirrors the column CHECK constraints).
-MAX_AMOUNT: Final = Decimal("10000000000000000")
+MAX_AMOUNT: Final = Decimal(10000000000000000)
 
 ROUNDINGS: Final = {
     "half_up": ROUND_HALF_UP,

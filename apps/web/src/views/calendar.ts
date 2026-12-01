@@ -134,7 +134,8 @@ export function eventTitle(record: Document, meta: EntityMeta, config: CalendarC
     const value = record[field];
     if (typeof value === "string" && value !== "") return value;
   }
-  return String(record["id"] ?? "?");
+  // eslint-disable-next-line @typescript-eslint/no-base-to-string -- the value is a JSON scalar at runtime; String() is the intended conversion
+  return String(record.id ?? "?");
 }
 
 /** `YYYY-MM-DD` prefill for "create on this day" (matches `date` fields). */

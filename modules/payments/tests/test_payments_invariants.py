@@ -103,8 +103,8 @@ async def test_outstanding_plus_allocations_always_equals_the_total(
     total, outstanding, allocated = await _outstanding_and_allocations(
         tenants, entity, invoice["id"]
     )
-    assert total == outstanding + allocated == Decimal("100")
-    assert outstanding == Decimal("25")
+    assert total == outstanding + allocated == Decimal(100)
+    assert outstanding == Decimal(25)
 
     # The ledger party account reconciles with the open amount: invoice
     # debits minus payment credits (or the payable mirror) = outstanding.
@@ -135,8 +135,8 @@ async def test_outstanding_plus_allocations_always_equals_the_total(
     total, outstanding, allocated = await _outstanding_and_allocations(
         tenants, entity, invoice["id"]
     )
-    assert total == outstanding + allocated == Decimal("100")
-    assert outstanding == Decimal("55")
+    assert total == outstanding + allocated == Decimal(100)
+    assert outstanding == Decimal(55)
 
 
 async def test_payment_with_only_an_advance_keeps_invoice_untouched(
@@ -154,7 +154,7 @@ async def test_payment_with_only_an_advance_keeps_invoice_untouched(
     total, outstanding, allocated = await _outstanding_and_allocations(
         tenants, SALES, invoice["id"]
     )
-    assert total == outstanding == Decimal("100")
+    assert total == outstanding == Decimal(100)
     assert allocated == Decimal(0)
     admin = await connect_admin()
     try:
@@ -163,6 +163,6 @@ async def test_payment_with_only_an_advance_keeps_invoice_untouched(
         await admin.close()
     assert any(
         UUID(str(row["account"])) == tenants["accounts"]["6800"]
-        and Decimal(str(row["credit"])) == Decimal("40")
+        and Decimal(str(row["credit"])) == Decimal(40)
         for row in entries
     )

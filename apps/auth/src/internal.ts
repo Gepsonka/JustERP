@@ -10,8 +10,8 @@
  */
 import { timingSafeEqual } from "node:crypto";
 import { generateId } from "better-auth";
-import type { AuthSettings } from "./config.ts";
 import { INVITATION_LINK_SECONDS, passwordLink, type Auth } from "./auth.ts";
+import type { AuthSettings } from "./config.ts";
 import { MailUnavailableError, templates, type Mailer } from "./mailer.ts";
 
 export const INTERNAL_PREFIX = "/internal/v1";
@@ -102,7 +102,7 @@ export function internalHandler(deps: InternalDependencies) {
   async function findUser(id: string): Promise<IdentityUser | null> {
     if (!UUID_PATTERN.test(id)) return null;
     const ctx = await auth.$context;
-    return (await ctx.internalAdapter.findUserById(id)) as IdentityUser | null;
+    return await ctx.internalAdapter.findUserById(id);
   }
 
   async function createUser(
@@ -142,7 +142,7 @@ export function internalHandler(deps: InternalDependencies) {
     return token;
   }
 
-  async function config(): Promise<InternalResponse> {
+  function config(): InternalResponse {
     return json(200, {
       signup_enabled: settings.signupEnabled,
       email_verification_required: settings.requireEmailVerification,

@@ -1,5 +1,3 @@
-import { useState } from "react";
-import type { FormEvent, JSX } from "react";
 import { useI18n } from "@justerp/engine";
 import {
   Badge,
@@ -13,10 +11,11 @@ import {
   Label,
 } from "@justerp/ui";
 import { ScanSearch } from "lucide-react";
+import { useState, type SyntheticEvent, type JSX } from "react";
 import { useNavigation } from "../engine/navigation.js";
-import { UserPicker } from "./UserPicker.js";
 import { ACCESS_RIGHTS } from "./matrix.js";
 import { useInspectPermission, useTenantMembers } from "./useAccess.js";
+import { UserPicker } from "./UserPicker.js";
 
 /** Display label for an enforcement layer (API key falls back to itself). */
 function useLayerLabel(): (layer: string) => string {
@@ -78,7 +77,7 @@ export function InspectorPage(): JSX.Element {
   const labelOf = new Map(members.map((member) => [member.id, member.label]));
   const result = inspect.data ?? null;
 
-  async function onSubmit(event: FormEvent): Promise<void> {
+  async function onSubmit(event: SyntheticEvent): Promise<void> {
     event.preventDefault();
     await inspect.mutateAsync({
       user_id: userId,

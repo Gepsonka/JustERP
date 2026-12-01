@@ -1,5 +1,3 @@
-import { useMemo, useRef, useState } from "react";
-import type { JSX, KeyboardEvent } from "react";
 import { ApiError, formatList, useI18n, type RightsCell } from "@justerp/engine";
 import {
   Badge,
@@ -13,6 +11,7 @@ import {
   Label,
 } from "@justerp/ui";
 import { RotateCcw, Save } from "lucide-react";
+import { useMemo, useRef, useState, type JSX, type KeyboardEvent } from "react";
 import { useNavigation } from "../engine/navigation.js";
 import {
   ACCESS_RIGHTS,
@@ -184,7 +183,8 @@ export function MatrixPage(): JSX.Element {
   const tableRef = useRef<HTMLDivElement>(null);
 
   const groups = useMemo<Map<number, RightsCell[]>>(
-    () => (matrixQuery.data ? groupByLevel(matrixQuery.data.cells) : new Map()),
+    () =>
+      matrixQuery.data ? groupByLevel(matrixQuery.data.cells) : new Map<number, RightsCell[]>(),
     [matrixQuery.data],
   );
   const pending = useMemo(
@@ -248,6 +248,7 @@ export function MatrixPage(): JSX.Element {
   /** Arrow-key travel between cell checkboxes (grid semantics). */
   function onTableKeyDown(event: KeyboardEvent<HTMLDivElement>): void {
     const target = event.target as HTMLElement | null;
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- jsdom and older browsers can lack this API although lib.dom types it as always present
     const box = target?.closest?.("[data-matrix-cell]");
     if (box === null || box === undefined) return;
     const key = box.getAttribute("data-matrix-cell") ?? "";
@@ -258,7 +259,7 @@ export function MatrixPage(): JSX.Element {
     const order: string[] = [];
     const positions = new Map<string, number[]>();
     boxes.forEach((node, index) => {
-      const cellKey = (node as Element).getAttribute("data-matrix-cell") ?? "";
+      const cellKey = node.getAttribute("data-matrix-cell") ?? "";
       if (!positions.has(cellKey)) {
         order.push(cellKey);
         positions.set(cellKey, []);
@@ -327,7 +328,7 @@ export function MatrixPage(): JSX.Element {
               </Button>
             </p>
           )}
-          {matrixQuery.data && matrixQuery.data.cells.length === 0 && (
+          {matrixQuery.data?.cells.length === 0 && (
             <p className="text-sm text-muted-foreground">
               {t("access.matrix.empty", { entity: active })}
             </p>

@@ -1,8 +1,7 @@
-import type { JSX } from "react";
-import { useState } from "react";
 import type { WidgetProps } from "@justerp/engine";
-import { FieldShell, errorClass, isLocked } from "./field.js";
+import { type JSX, useState } from "react";
 import { Input } from "../components/ui/input.js";
+import { FieldShell, errorClass, isLocked } from "./field.js";
 
 /** Format an integer with locale grouping for display. */
 export function formatInt(value: number, locale?: string): string {
@@ -43,9 +42,7 @@ export function IntWidget(props: WidgetProps & { locale?: string }): JSX.Element
                 ? ""
                 : formatInt(current, props.locale)
           }
-          placeholder={
-            def.options?.placeholder !== undefined ? String(def.options.placeholder) : undefined
-          }
+          placeholder={def.options?.placeholder ?? undefined}
           required={def.required}
           aria-required={def.required}
           aria-invalid={error !== undefined}

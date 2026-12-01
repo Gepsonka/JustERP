@@ -1,6 +1,6 @@
 import { z } from "zod";
-import type { EntityMeta } from "./types.js";
 import { decimalFromNumber, decimalToString, parseDecimal } from "./expressions/decimal.js";
+import type { EntityMeta } from "./types.js";
 
 /**
  * Runtime Zod schema built from compiled field metadata (`ARCHITECTURE.md`
@@ -34,24 +34,24 @@ function isRequiredField(f: EntityMeta["fields"][number]): boolean {
  * Required fields reject the empty string with the required message;
  * malformed decimals fail with "Enter a valid number".
  */
-function decimalField(required: boolean, message: string): z.ZodTypeAny {
+function decimalField(required: boolean, message: string): z.ZodType {
   const stringPart = required
     ? z
         .string({ error: message })
         .trim()
         .min(1, message)
         .refine((value) => isDecimalText(value), {
-          message: "Enter a valid number",
+          error: "Enter a valid number",
         })
     : z
         .string({ error: message })
         .trim()
         .refine((value) => isDecimalText(value), {
-          message: "Enter a valid number",
+          error: "Enter a valid number",
         });
   const numberPart = z
     .number()
-    .refine((value) => Number.isFinite(value), { message: "Enter a valid number" })
+    .refine((value) => Number.isFinite(value), { error: "Enter a valid number" })
     .transform((value) => decimalToString(decimalFromNumber(value)));
   if (required) return z.union([stringPart, numberPart], { error: message });
   return z.union([stringPart, numberPart]);
@@ -66,12 +66,12 @@ function isDecimalText(value: string): boolean {
   }
 }
 
-function buildFieldSchema(f: EntityMeta["fields"][number]): z.ZodTypeAny {
+function buildFieldSchema(f: EntityMeta["fields"][number]): z.ZodType {
   const required = isRequiredField(f);
   // `{ error }` makes null/undefined (untouched widgets report cleared as
   // null) fail with "… is required" instead of a type error.
   const message = `${f.label ?? f.name} is required`;
-  let field: z.ZodTypeAny;
+  let field: z.ZodType;
   switch (f.type) {
     case "int":
       field = required ? z.number({ error: message }).int() : z.number().int();
@@ -97,7 +97,7 @@ function buildFieldSchema(f: EntityMeta["fields"][number]): z.ZodTypeAny {
         field = z.array(z.unknown());
         break;
       }
-      const rowShape: Record<string, z.ZodTypeAny> = {};
+      const rowShape: Record<string, z.ZodType> = {};
       for (const column of columns) {
         const columnField = buildFieldSchema(column);
         rowShape[column.name] = isRequiredField(column) ? columnField : columnField.nullish();
@@ -124,8 +124,8 @@ function buildFieldSchema(f: EntityMeta["fields"][number]): z.ZodTypeAny {
   return field;
 }
 
-export function buildZodSchema(meta: EntityMeta): z.ZodObject<Record<string, z.ZodTypeAny>> {
-  const shape: Record<string, z.ZodTypeAny> = {};
+export function buildZodSchema(meta: EntityMeta): z.ZodObject<Record<string, z.ZodType>> {
+  const shape: Record<string, z.ZodType> = {};
   for (const f of meta.fields) {
     const field = buildFieldSchema(f);
     if (isRequiredField(f)) {

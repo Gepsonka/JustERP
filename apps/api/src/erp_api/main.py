@@ -109,6 +109,7 @@ def create_app(
     *,
     module_routers: tuple[RouterRegistration, ...] | list[RouterRegistration] | None = None,
 ) -> FastAPI:
+    """Build the FastAPI application: settings, engine, modules, routers, handlers."""
     resolved = settings or ApiSettings()
     # ReDoc (self-hosted, see erp_api.docs) replaces both of FastAPI's
     # built-in UIs: no Swagger UI, no Swagger OAuth redirect, no CDN Redoc
@@ -449,8 +450,8 @@ def create_app(
         )
 
     @app.exception_handler(Exception)
-    async def unhandled_handler(request: Request, _exc: Exception) -> JSONResponse:
-        logger.exception("unhandled exception")
+    async def unhandled_handler(request: Request, exc: Exception) -> JSONResponse:
+        logger.error("unhandled exception", exc_info=exc)
         language = _handler_language(request)
         return problem_response(
             500,

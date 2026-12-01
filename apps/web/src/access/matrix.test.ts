@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
 import type { RightsCell } from "@justerp/engine";
+import { describe, expect, it } from "vitest";
 import {
   aboveCeiling,
   ceilingMessage,

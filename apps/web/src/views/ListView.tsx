@@ -1,22 +1,14 @@
-import { useDeferredValue, useEffect, useMemo, useState } from "react";
-import type { JSX } from "react";
-import { Link, useNavigate } from "react-router-dom";
-import { ArrowDown, ArrowUp, MoreHorizontal } from "lucide-react";
-import { Slot, fieldLabel, stateStyleTone, frontendRegistry } from "@justerp/engine";
-import type { FrontendRegistry } from "@justerp/engine";
 import {
-  flexRender,
-  getCoreRowModel,
-  useReactTable,
-  type ColumnDef,
-  type SortingState,
-} from "@tanstack/react-table";
-import type {
-  Document,
-  EntityMeta,
-  FieldDef,
-  LayoutNode,
-  WorkflowDefinition,
+  Slot,
+  fieldLabel,
+  stateStyleTone,
+  frontendRegistry,
+  type FrontendRegistry,
+  type Document,
+  type EntityMeta,
+  type FieldDef,
+  type LayoutNode,
+  type WorkflowDefinition,
 } from "@justerp/engine";
 import {
   Badge,
@@ -50,10 +42,20 @@ import {
   TabsTrigger,
   type StatusTone,
 } from "@justerp/ui";
+import {
+  flexRender,
+  getCoreRowModel,
+  useReactTable,
+  type ColumnDef,
+  type SortingState,
+} from "@tanstack/react-table";
+import { ArrowDown, ArrowUp, MoreHorizontal } from "lucide-react";
+import { useDeferredValue, useEffect, useMemo, useState, type JSX } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { reportError } from "../app/reportError.js";
+import { CustomizeButton } from "../customization/CustomizeDialog.js";
 import { useDocumentList, useEntityMeta, useEntityView } from "../engine/metadata.js";
 import { useRealtimeInvalidation } from "../engine/realtime.js";
-import { CustomizeButton } from "../customization/CustomizeDialog.js";
-import { reportError } from "../app/reportError.js";
 
 interface ColumnSpec {
   field: string;
@@ -116,6 +118,7 @@ export function formatCellValue(value: unknown): string {
   if (typeof value === "boolean") return value ? "Yes" : "No";
   if (Array.isArray(value)) return value.map((item) => formatCellValue(item)).join(", ");
   if (typeof value === "object") return JSON.stringify(value);
+  // eslint-disable-next-line @typescript-eslint/no-base-to-string -- the value is a JSON scalar at runtime; String() is the intended conversion
   return String(value);
 }
 
@@ -164,12 +167,12 @@ function buildFilters(
       op: "descendant_of",
       value: ancestor,
     };
-    if (subtree?.includeSelf === true) leaf["include_self"] = true;
+    if (subtree?.includeSelf === true) leaf.include_self = true;
     conditions.push(leaf);
   }
   if (conditions.length === 0) return undefined;
   return conditions.length === 1 && conditions[0] !== undefined
-    ? (conditions[0] as Record<string, unknown>)
+    ? conditions[0]
     : { and: conditions };
 }
 
@@ -191,7 +194,7 @@ function toneForStatus(value: string): StatusTone {
  * absent (older fixtures, partial field selections).
  */
 function recordName(row: Document, fallbackId: string): string {
-  const name: unknown = row["name"];
+  const name: unknown = row.name;
   return typeof name === "string" && name !== "" ? name : fallbackId;
 }
 
@@ -209,6 +212,7 @@ function useMediaQuery(query: string): boolean {
   useEffect(() => {
     if (typeof window.matchMedia !== "function") return;
     const list = window.matchMedia(query);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- pre-existing state sync from loaded data; deriving it during render changes when the draft resets
     setMatches(list.matches);
     const onChange = (event: MediaQueryListEvent): void => setMatches(event.matches);
     list.addEventListener("change", onChange);
@@ -523,7 +527,7 @@ function ListTable({
 
   function openDocument(id: unknown): void {
     if (typeof id === "string" && id !== "") {
-      navigate(`/app/${entity}/${encodeURIComponent(id)}`);
+      void navigate(`/app/${entity}/${encodeURIComponent(id)}`);
     }
   }
 
@@ -564,7 +568,8 @@ function ListTable({
   const items = listQuery.data.items;
   const nextCursor = listQuery.data.next_cursor;
   const rows = table.getRowModel().rows;
-  const rowIds = rows.map((row) => String(row.original["id"] ?? row.id));
+  // eslint-disable-next-line @typescript-eslint/no-base-to-string -- the value is a JSON scalar at runtime; String() is the intended conversion
+  const rowIds = rows.map((row) => String(row.original.id ?? row.id));
   const selectedCount = rowIds.filter((id) => selected.has(id)).length;
   const allSelected = rowIds.length > 0 && selectedCount === rowIds.length;
 
@@ -607,7 +612,8 @@ function ListTable({
           {isMobile ? (
             <ul className="mt-3 flex flex-col gap-3" aria-label={`${entityLabel} records`}>
               {rows.map((row) => {
-                const id = String(row.original["id"] ?? row.id);
+                // eslint-disable-next-line @typescript-eslint/no-base-to-string -- the value is a JSON scalar at runtime; String() is the intended conversion
+                const id = String(row.original.id ?? row.id);
                 const title =
                   titleSpec === undefined ? id : formatCellValue(row.original[titleSpec.field]);
                 const status = statusSpec === undefined ? null : row.original[statusSpec.field];
@@ -720,11 +726,11 @@ function ListTable({
                           key={row.id}
                           data-state={selected.has(id) ? "selected" : undefined}
                           tabIndex={0}
-                          onClick={() => openDocument(row.original["id"])}
+                          onClick={() => openDocument(row.original.id)}
                           onKeyDown={(event) => {
                             if (event.key === "Enter" || event.key === " ") {
                               event.preventDefault();
-                              openDocument(row.original["id"]);
+                              openDocument(row.original.id);
                             }
                           }}
                           className="h-[52px] cursor-pointer data-[state=selected]:bg-primary-soft"
@@ -779,7 +785,7 @@ function ListTable({
                                 </button>
                               </DropdownMenuTrigger>
                               <DropdownMenuContent align="end">
-                                <DropdownMenuItem onSelect={() => openDocument(row.original["id"])}>
+                                <DropdownMenuItem onSelect={() => openDocument(row.original.id)}>
                                   Open
                                 </DropdownMenuItem>
                               </DropdownMenuContent>

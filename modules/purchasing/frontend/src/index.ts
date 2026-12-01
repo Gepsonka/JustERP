@@ -1,5 +1,4 @@
 import { defineFrontendModule, registerModuleCatalogs, type CatalogLoader } from "@justerp/engine";
-import { makeReceipt, listWarehouses } from "./purchasingApi.js";
 import { MakeReceiptButton } from "./MakeReceiptButton.js";
 
 /**

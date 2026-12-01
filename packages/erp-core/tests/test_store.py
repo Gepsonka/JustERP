@@ -248,7 +248,8 @@ async def test_soft_delete_filtering(engine_pool: asyncpg.Pool, tenants: tuple[U
         assert len(visible) == 1
         assert visible[0]["id"] == created["id"]
         revived = await store.find_by_id(UUID(str(created["id"])), include_deleted=True)
-        assert revived is not None and revived.get("deleted_at") is not None
+        assert revived is not None
+        assert revived.get("deleted_at") is not None
     finally:
         await guard.commit()
 
@@ -296,10 +297,12 @@ async def test_filter_dsl_ordering_and_coercion(
             {"field": "price", "op": ">=", "value": "40"},
             order_by=["-price"],
         )
-        assert pricey is not None and pricey["title"] == "pricey"
+        assert pricey is not None
+        assert pricey["title"] == "pricey"
         assert isinstance(pricey["price"], Decimal)
         by_ref = await store.find_one({"field": "ref", "op": "=", "value": str(ref)})
-        assert by_ref is not None and by_ref["title"] == "cheap"
+        assert by_ref is not None
+        assert by_ref["title"] == "cheap"
         cheap_first = await store.find_many(
             {"field": "active", "op": "=", "value": True},
             order_by=["price ASC"],
@@ -385,4 +388,5 @@ async def test_table_store_tenant_isolation(
         )
         assert [row["id"] for row in queued] == [row_a["id"]]
         updated = await jobs_a2.update(UUID(str(row_a["id"])), {"status": "running"})
-        assert updated is not None and updated["status"] == "running"
+        assert updated is not None
+        assert updated["status"] == "running"

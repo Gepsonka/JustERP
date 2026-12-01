@@ -146,7 +146,7 @@ async def read_document(
 
 
 def _escape_like(value: str) -> str:
-    """Escape ``%``, ``_`` and ``\\`` for an ``ILIKE ... ESCAPE '\\'`` match."""
+    r"""Escape ``%``, ``_`` and ``\\`` for an ``ILIKE ... ESCAPE '\\'`` match."""
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
@@ -278,8 +278,7 @@ def _cursor_python(fieldtype: FieldType, value: Any) -> Any:
     if value is None:
         return None
     if fieldtype == "datetime":
-        parsed = datetime.fromisoformat(str(value))
-        return parsed
+        return datetime.fromisoformat(str(value))
     if fieldtype == "date":
         return date.fromisoformat(str(value))
     if fieldtype == "time":

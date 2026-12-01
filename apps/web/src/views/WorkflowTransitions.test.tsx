@@ -1,16 +1,16 @@
-import { http, HttpResponse } from "msw";
+import { useSessionStore, type EntityMeta, type WorkflowDefinition } from "@justerp/engine";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
-import { useSessionStore, type EntityMeta, type WorkflowDefinition } from "@justerp/engine";
-import { server } from "../test/msw/server.js";
-import { fakeBackend } from "../test/msw/handlers.js";
+import { http, HttpResponse } from "msw";
+import { describe, expect, it } from "vitest";
 import {
   customerFormView,
   customerListView,
   customerMeta,
   customerRecords,
 } from "../test/fixtures.js";
+import { fakeBackend } from "../test/msw/handlers.js";
+import { server } from "../test/msw/server.js";
 import { renderWithProviders } from "../test/render.js";
 import { FormView } from "./FormView.js";
 
@@ -66,7 +66,7 @@ function useBackend(state = "Draft") {
     // backend copies `records`, so its GET would otherwise stay stale
     // while the transition handler mutates this array.
     http.get(`/api/v1/resource/${ENTITY}/:id`, ({ params }) => {
-      const found = records.find((record) => record["id"] === params["id"]);
+      const found = records.find((record) => record.id === params.id);
       if (found === undefined) {
         return HttpResponse.json({ title: "not found" }, { status: 404 });
       }
@@ -80,14 +80,14 @@ function useBackend(state = "Draft") {
     }),
     http.post(`/api/v1/resource/${ENTITY}/:id/actions/:action`, async ({ params, request }) => {
       const body = (await request.json()) as Record<string, unknown>;
-      const action = params["action"];
-      const record = records.find((item) => item["id"] === params["id"]);
+      const action = params.action;
+      const record = records.find((item) => item.id === params.id);
       if (record === undefined) {
         return HttpResponse.json({ title: "not found" }, { status: 404 });
       }
-      if (body["version"] !== record["version"]) {
+      if (body.version !== record.version) {
         return HttpResponse.json(
-          { title: "modified concurrently", details: { current_version: record["version"] } },
+          { title: "modified concurrently", details: { current_version: record.version } },
           { status: 409 },
         );
       }
@@ -95,7 +95,7 @@ function useBackend(state = "Draft") {
       if (transition === undefined) {
         return HttpResponse.json({ title: "unknown action" }, { status: 404 });
       }
-      if (transition.require_comment === true && body["comment"] === undefined) {
+      if (transition.require_comment === true && body.comment === undefined) {
         return HttpResponse.json(
           { title: "needs a comment", errors: [{ field: "comment", message: "required" }] },
           { status: 400 },
@@ -103,7 +103,7 @@ function useBackend(state = "Draft") {
       }
       Object.assign(record, {
         workflow_state: transition.to,
-        version: (record["version"] as number) + 1,
+        version: (record.version as number) + 1,
       });
       return HttpResponse.json(record);
     }),

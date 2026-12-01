@@ -4,11 +4,18 @@ const HEX = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
 
 export function isHexColor(value: string): boolean {
   // `$` matches before a trailing newline (`#fff\n`); reject those.
-  return value.indexOf("\n") === -1 && value.indexOf("\r") === -1 && HEX.test(value);
+  return !value.includes("\n") && !value.includes("\r") && HEX.test(value);
 }
 
 function channels(hex: string): [number, number, number] {
-  const h = hex.length === 4 ? [...hex.slice(1)].map((c) => c + c).join("") : hex.slice(1);
+  const h =
+    hex.length === 4
+      ? hex
+          .slice(1)
+          .split("")
+          .map((c) => c + c)
+          .join("")
+      : hex.slice(1);
   return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16) / 255) as [number, number, number];
 }
 

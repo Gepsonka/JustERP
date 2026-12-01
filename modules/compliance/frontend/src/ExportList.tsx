@@ -1,8 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
-import type { JSX } from "react";
-import { Download, Play, Plus, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
 import { useI18n } from "@justerp/engine";
 import { Button, Card, CardContent, CardHeader, CardTitle } from "@justerp/ui";
+import { Download, Play, Plus, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useState, type JSX } from "react";
 import { createComplianceClient, saveDownload, type ExportJob } from "./complianceApi.js";
 
 /**
@@ -29,6 +28,7 @@ export function ExportList(): JSX.Element {
   }, []);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- pre-existing state sync from loaded data; deriving it during render changes when the draft resets
     void refresh();
   }, [refresh]);
 

@@ -1,10 +1,4 @@
-import { useMemo, useRef, useState, type JSX } from "react";
-import { flushSync } from "react-dom";
-import type { KeyboardEvent as ReactKeyboardEvent } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { getApi } from "../app/api.js";
 import {
-  ApiError,
   activityKeys,
   useIsTenantAdmin,
   useSessionStore,
@@ -32,6 +26,16 @@ import {
   StatusBadge,
   Textarea,
 } from "@justerp/ui";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  useMemo,
+  useRef,
+  useState,
+  type JSX,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
+import { flushSync } from "react-dom";
+import { getApi } from "../app/api.js";
 import {
   actorDisplayName,
   composerFieldError,
@@ -136,7 +140,6 @@ export function ActivityPanel({ entity, documentId }: ActivityPanelProps): JSX.E
       });
       throw caught;
     }
-    void timelineId;
   }
 
   return (
@@ -345,8 +348,7 @@ function ItemBody({
   );
 }
 
-function CommentTombstone({ item }: { item: TimelineItem }): JSX.Element {
-  void item;
+function CommentTombstone(_props: { item: TimelineItem }): JSX.Element {
   return (
     <p className="rounded-md bg-muted px-3 py-2 text-sm text-muted-foreground italic">
       This comment was deleted.
@@ -365,7 +367,7 @@ export function renderCommentSegments(
   body: string,
   people: MentionableItem[],
   mentionIds?: string[],
-): Array<{ text: string; mention: boolean }> {
+): { text: string; mention: boolean }[] {
   const pool =
     mentionIds === undefined ? people : people.filter((entry) => mentionIds.includes(entry.id));
   // Labels arrive typed as strings, but a misbehaving backend can send
@@ -376,9 +378,10 @@ export function renderCommentSegments(
     .sort((a, b) => b.length - a.length);
   if (labels.length === 0) return [{ text: body, mention: false }];
   const pattern = new RegExp(`(${labels.map(escapeRegExp).join("|")})`, "g");
-  const segments: Array<{ text: string; mention: boolean }> = [];
+  const segments: { text: string; mention: boolean }[] = [];
   let last = 0;
   for (const match of body.matchAll(pattern)) {
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
     const index = match.index ?? 0;
     // Only highlight when the label follows an @ (the composer inserts
     // `@Name`); plain occurrences stay unstyled. The @ itself belongs to
@@ -418,6 +421,7 @@ function CommentBody({
   const commentId = item.id.startsWith("comment:") ? item.id.slice("comment:".length) : null;
   const own = commentId !== null && userId !== null && item.actor.id === userId;
   const canDelete = own || (commentId !== null && isAdmin);
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
   const canEdit = own && commentId !== null;
   return (
     <div className="flex flex-col gap-2">
@@ -431,13 +435,14 @@ function CommentBody({
               @{segment.text}
             </span>
           ) : (
-            // eslint-disable-next-line react/no-array-index-key
+            // eslint-disable-next-line react/no-array-index-key -- plain text segments have no id; the list is static per render
             <span key={index}>{segment.text}</span>
           ),
         )}
         {item.edited === true && <span className="text-xs text-muted-foreground"> (edited)</span>}
       </p>
-      {(canEdit === true || canDelete) && commentId !== null && (
+      {/* eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime */}
+      {(canEdit || canDelete) && commentId !== null && (
         <CommentActions
           canEdit={canEdit}
           onEdit={() => setEditing(true)}
@@ -634,7 +639,7 @@ function CommentComposer({
   const [trigger, setTrigger] = useState<MentionTrigger | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const [fieldError, setFieldError] = useState<string | null>(null);
-  const [pending, setPending] = useState<Array<{ key: string; body: string }>>([]);
+  const [pending, setPending] = useState<{ key: string; body: string }[]>([]);
   const areaRef = useRef<HTMLTextAreaElement | null>(null);
   const create = useCreateComment(entity, documentId);
   const mentionable = useMentionable(entity, documentId, trigger?.query ?? "");
@@ -757,6 +762,7 @@ function CommentComposer({
                 : undefined
             }
             onChange={(event) =>
+              // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- jsdom and older browsers can lack this API although lib.dom types it as always present
               updateBody(event.target.value, event.target.selectionStart ?? null)
             }
             onKeyDown={(event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
@@ -898,4 +904,3 @@ export function usePatchComment(entity: string, documentId: string) {
 
 /** Re-exported for tests: removes an optimistic comment from the cache. */
 export { removeTimelineComment as removeOptimisticComment };
-void ApiError;

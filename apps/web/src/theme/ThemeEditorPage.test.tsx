@@ -1,12 +1,12 @@
-import userEvent from "@testing-library/user-event";
-import { render, screen, waitFor } from "@testing-library/react";
-import { delay, http, HttpResponse } from "msw";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter } from "react-router-dom";
 import { I18nProvider, useSessionStore } from "@justerp/engine";
-import { testI18nMessages } from "../test/render.js";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { delay, http, HttpResponse } from "msw";
+import { MemoryRouter } from "react-router-dom";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { server } from "../test/msw/server.js";
+import { testI18nMessages } from "../test/render.js";
 import { ThemeEditorPage } from "./ThemeEditorPage.js";
 
 const ADMIN = { tenantId: "tenant-1", userId: "user-1", roles: ["Tenant Admin"] as string[] };
@@ -49,7 +49,7 @@ function stubThemeBackend(handlers?: {
       return HttpResponse.json(storedLogo);
     }),
     http.get("/api/v1/meta/branding/logo/content", () =>
-      HttpResponse.arrayBuffer(new Uint8Array([137, 80, 78, 71]).buffer as ArrayBuffer, {
+      HttpResponse.arrayBuffer(new Uint8Array([137, 80, 78, 71]).buffer, {
         headers: { "content-type": "image/png" },
       }),
     ),
@@ -57,7 +57,7 @@ function stubThemeBackend(handlers?: {
       storedLogo = logoMeta();
       return HttpResponse.json({
         ...storedLogo,
-        url: `/api/v1/meta/branding/companies/${params.id}/logo/content`,
+        url: `/api/v1/meta/branding/companies/${String(params.id)}/logo/content`,
       });
     }),
     http.delete("/api/v1/meta/branding/logo", () => {
@@ -212,6 +212,7 @@ describe("ThemeEditorPage", () => {
     useSessionStore.getState().setSession(ADMIN);
     stubThemeBackend({
       onPut: () => {
+        // eslint-disable-next-line @typescript-eslint/only-throw-error -- MSW resolvers throw a Response to short-circuit a handler
         throw HttpResponse.json(
           {
             errors: [

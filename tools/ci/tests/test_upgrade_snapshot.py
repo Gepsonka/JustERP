@@ -23,8 +23,10 @@ def test_diff_reports_changed_key_with_readable_lines() -> None:
     diffs = snap.diff_snapshots(before, after)
     assert list(diffs) == ["t:e"]
     text = "\n".join(diffs["t:e"])
-    assert '"title": "a"' in text and '"title": "b"' in text
-    assert "before/t:e" in text and "after/t:e" in text
+    assert '"title": "a"' in text
+    assert '"title": "b"' in text
+    assert "before/t:e" in text
+    assert "after/t:e" in text
 
 
 def test_diff_reports_added_and_removed() -> None:
@@ -39,15 +41,18 @@ def test_expected_diff_allows_exact_match_only() -> None:
     ok, problems = snap.expected_diff_allows(diffs, ["a", "b"])
     assert (ok, problems) == (True, [])
     ok, problems = snap.expected_diff_allows(diffs, ["a"])
-    assert not ok and any("unexpected change: b" in p for p in problems)
+    assert not ok
+    assert any("unexpected change: b" in p for p in problems)
     ok, problems = snap.expected_diff_allows(diffs, ["a", "b", "c"])
-    assert not ok and any("expected change missing: c" in p for p in problems)
+    assert not ok
+    assert any("expected change missing: c" in p for p in problems)
 
 
 def test_check_release_diff_exact_match_by_default() -> None:
     assert snap.check_release_diff({}, {}, ()) == (True, [])
     ok, problems = snap.check_release_diff({"t1:e": ["- x"]}, {}, ())
-    assert not ok and problems == ["unexpected change: t1:e"]
+    assert not ok
+    assert problems == ["unexpected change: t1:e"]
 
 
 def test_check_release_diff_matches_expected_lines_per_entity() -> None:
@@ -56,9 +61,11 @@ def test_check_release_diff_matches_expected_lines_per_entity() -> None:
     ok, problems = snap.check_release_diff(diffs, {"e": lines}, ())
     assert (ok, problems) == (True, [])
     ok, problems = snap.check_release_diff({"t1:e": ["- y"]}, {"e": lines}, ())
-    assert not ok and problems == ["changed lines differ: t1:e"]
+    assert not ok
+    assert problems == ["changed lines differ: t1:e"]
     ok, problems = snap.check_release_diff({}, {"e": lines}, ())
-    assert not ok and problems == ["expected change missing: e"]
+    assert not ok
+    assert problems == ["expected change missing: e"]
 
 
 def test_check_release_diff_ignores_tenant_file_headers() -> None:
@@ -70,7 +77,8 @@ def test_check_release_diff_ignores_tenant_file_headers() -> None:
     assert snap._diff_body(["- x"]) == ["- x"]
     diffs = {"t1:e": ["- x"], "t2:e": ["- x"], "t1:other": ["- y"]}
     ok, problems = snap.check_release_diff(diffs, {}, {"e"})
-    assert not ok and problems == ["unexpected change: t1:other"]
+    assert not ok
+    assert problems == ["unexpected change: t1:other"]
 
 
 def test_save_and_load_roundtrip(tmp_path: Path) -> None:

@@ -172,7 +172,7 @@ async def _guard_seeded_rate(doc: Any, ctx: Any) -> None:
         return
     protected: dict[str, tuple[object, Callable[[object], object]]] = {
         "code": (str(stored["code"]), lambda value: str(value).strip()),
-        "category": (str(stored["category"]), lambda value: str(value)),
+        "category": (str(stored["category"]), str),
         "rate": (Decimal(str(stored["rate"])), lambda value: Decimal(str(value))),
         "valid_from": (_as_date(stored["valid_from"]), _as_date),
     }

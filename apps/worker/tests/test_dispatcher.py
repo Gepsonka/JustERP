@@ -343,4 +343,5 @@ async def test_run_forever_dispatches_until_stopped(
     finally:
         stop.set()
         await asyncio.wait_for(task, timeout=10)
-    assert task.done() and not task.cancelled()
+    assert task.done()
+    assert not task.cancelled()

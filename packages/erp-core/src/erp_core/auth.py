@@ -157,6 +157,7 @@ class JwtVerifier:
 
     @property
     def settings(self) -> JwtSettings:
+        """The JWT verification settings in use."""
         return self._settings
 
     async def verify_token(self, token: str) -> dict[str, Any]:

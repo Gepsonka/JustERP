@@ -1,6 +1,3 @@
-import { useEffect, useRef, useState } from "react";
-import type { JSX } from "react";
-import { ShieldAlert } from "lucide-react";
 import { useI18n } from "@justerp/engine";
 import {
   AlertDialog,
@@ -26,6 +23,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@justerp/ui";
+import { ShieldAlert } from "lucide-react";
+import { useEffect, useRef, useState, type JSX } from "react";
 import {
   createComplianceClient,
   type AnonymizationRun,

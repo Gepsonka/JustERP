@@ -457,7 +457,7 @@ def validate_query_report(
 
 
 def _lex_sql(sql: str, *, source: str) -> list[tuple[str, str]]:
-    """Split SQL into ``(kind, text)`` segments (quote-aware, no regex).
+    r"""Split SQL into ``(kind, text)`` segments (quote-aware, no regex).
 
     Kinds are ``code``, ``string`` (``'...'``), ``quoted`` (``\"...\"``),
     ``linecomment`` and ``blockcomment``. The old scrubbing regex paired

@@ -292,7 +292,7 @@ async def test_register_payment_without_reference_and_with_overpay_advance(
         },
     )
     assert overpay.status_code == 200, overpay.text
-    assert Decimal(overpay.json()["payment"]["unallocated_amount"]) == Decimal("10")
+    assert Decimal(overpay.json()["payment"]["unallocated_amount"]) == Decimal(10)
     assert Decimal(overpay.json()["invoice"]["outstanding_amount"]) == Decimal(0)
 
 

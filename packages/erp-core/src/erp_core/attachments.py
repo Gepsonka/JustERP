@@ -18,7 +18,7 @@ Flows:
 
 from __future__ import annotations
 
-import datetime
+import datetime as dt
 import hashlib
 import inspect
 import logging
@@ -123,6 +123,7 @@ class AttachmentSettings:
 
     @property
     def pending_ttl_seconds(self) -> int:
+        """How long an unconfirmed upload is kept, in seconds."""
         return self.pending_ttl_hours * 3600
 
 
@@ -167,7 +168,7 @@ class Attachment:
     checksum_sha256: str | None
     status: str
     uploaded_by: uuid.UUID | None
-    attached_at: datetime.datetime | None = None
+    attached_at: dt.datetime | None = None
 
 
 def sanitize_filename(name: Any) -> str:

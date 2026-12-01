@@ -28,6 +28,7 @@ def _read_yaml(path: Path) -> dict[str, Any]:
 
 
 def list_modules(repo_root: Path) -> list[str]:
+    """Names of the modules found under ``repo_root``."""
     modules_dir = repo_root / "modules"
     return sorted(
         p.name for p in modules_dir.iterdir() if p.is_dir() and (p / "module.yaml").is_file()
@@ -35,6 +36,7 @@ def list_modules(repo_root: Path) -> list[str]:
 
 
 def get_module_manifest(repo_root: Path, module: str) -> dict[str, Any]:
+    """The parsed ``module.yaml`` of one module."""
     from erp_core.kernel import KERNEL_NAME
 
     if module == KERNEL_NAME:
@@ -52,6 +54,7 @@ def _kernel_entities_dir() -> Path:
 
 
 def list_entities(repo_root: Path, module: str) -> list[str]:
+    """Entity names declared by one module's metadata."""
     from erp_core.kernel import KERNEL_NAME
 
     if module == KERNEL_NAME:
@@ -66,6 +69,7 @@ def list_entities(repo_root: Path, module: str) -> list[str]:
 
 
 def get_entity_metadata(repo_root: Path, module: str, entity: str) -> dict[str, Any]:
+    """The parsed metadata document of one entity."""
     from erp_core.kernel import KERNEL_NAME
 
     if module == KERNEL_NAME:

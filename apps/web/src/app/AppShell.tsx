@@ -1,25 +1,3 @@
-import { useEffect, useRef, useState } from "react";
-import type { JSX } from "react";
-import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
-import {
-  Bell,
-  ChevronRight,
-  CircleHelp,
-  GitBranch,
-  House,
-  LayoutGrid,
-  LogOut,
-  Menu,
-  Moon,
-  Palette,
-  Plus,
-  Search,
-  ShieldCheck,
-  Store,
-  Sun,
-  User,
-  Users,
-} from "lucide-react";
 import {
   recordTitle,
   Slot,
@@ -45,18 +23,38 @@ import {
   Toaster,
   toast,
 } from "@justerp/ui";
-import { useAuth } from "./auth.js";
-import { getApi } from "./api.js";
-import { useBranding } from "../theme/branding.js";
-import { useTenantMemberships } from "./useTenantMemberships.js";
-import { useTenantTheme } from "../theme/tenantTheme.js";
-import { CommandPalette } from "./CommandPalette.js";
-import { TenantSwitcher, TenantSwitcherDialog } from "./TenantSwitcher.js";
+import {
+  ChevronRight,
+  CircleHelp,
+  GitBranch,
+  House,
+  LayoutGrid,
+  LogOut,
+  Menu,
+  Moon,
+  Palette,
+  Plus,
+  Search,
+  ShieldCheck,
+  Store,
+  Sun,
+  User,
+  Users,
+} from "lucide-react";
+import { useEffect, useRef, useState, type JSX } from "react";
+import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { useModuleDetail } from "../catalog/useModules.js";
 import { useFeaturesQuery } from "../engine/features.js";
+import { useDocument, useEntityMeta } from "../engine/metadata.js";
 import { useNavigation } from "../engine/navigation.js";
 import { useRuntimeModules } from "../engine/runtime.js";
-import { useDocument, useEntityMeta } from "../engine/metadata.js";
-import { useModuleDetail } from "../catalog/useModules.js";
+import { useBranding } from "../theme/branding.js";
+import { useTenantTheme } from "../theme/tenantTheme.js";
+import { getApi } from "./api.js";
+import { useAuth } from "./auth.js";
+import { CommandPalette } from "./CommandPalette.js";
+import { TenantSwitcher, TenantSwitcherDialog } from "./TenantSwitcher.js";
+import { useTenantMemberships } from "./useTenantMemberships.js";
 
 type ThemeMode = "light" | "dark" | "system";
 
@@ -284,7 +282,7 @@ export function AppShell(): JSX.Element {
     await signOut();
     setMenuOpen(false);
     // Keep the original path so sign-in can return to it.
-    navigate("/login", { replace: true, state: { from: location.pathname } });
+    void navigate("/login", { replace: true, state: { from: location.pathname } });
   }
 
   const crumbs = useCrumbs();
@@ -332,6 +330,7 @@ export function AppShell(): JSX.Element {
         <nav aria-label={t("shell.nav.breadcrumb")} className="min-w-0 overflow-hidden">
           <ol className="flex min-w-0 items-center gap-1 text-sm">
             {crumbs.map((crumb, index) => (
+              // eslint-disable-next-line react/no-array-index-key -- positional list without a stable id; items are never reordered
               <li key={`${crumb.label}-${index}`} className="flex min-w-0 items-center gap-1">
                 {index > 0 && (
                   <ChevronRight
@@ -821,14 +820,7 @@ interface RailFooterProps {
 }
 
 /** Rail bottom: Apps, Profile, Users (admins), divider, user row. */
-function RailFooter({
-  email,
-  isTenantAdmin,
-  onNavigate,
-  onSignOut,
-  onSwitchTenant,
-}: RailFooterProps): JSX.Element {
-  void onSwitchTenant;
+function RailFooter({ email, isTenantAdmin, onNavigate, onSignOut }: RailFooterProps): JSX.Element {
   const { t } = useI18n();
   return (
     <>

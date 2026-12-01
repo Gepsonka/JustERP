@@ -43,6 +43,7 @@ jobs:
       pilot: true
       licenses: true
       docs: true
+      lint: true
       minimal: true
       standard: true
       upgrade: true

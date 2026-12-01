@@ -43,17 +43,19 @@ export const notificationKeys = {
   emailPreference: () => [...notificationKeys.all, "email-preference"] as const,
 };
 
-function authHeaders(extra?: HeadersInit): HeadersInit {
+/** Plain-object headers only: they are spread into the merged header object. */
+type ApiRequestInit = Omit<RequestInit, "headers"> & { headers?: Record<string, string> };
+
+function authHeaders(extra?: Record<string, string>): Record<string, string> {
   const token = useSessionStore.getState().accessToken;
   return {
     ...(extra ?? {}),
-    ...(token !== null && token !== undefined && token.length > 0
-      ? { authorization: `Bearer ${token}` }
-      : {}),
+
+    ...(token !== null && token.length > 0 ? { authorization: `Bearer ${token}` } : {}),
   };
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function request<T>(path: string, init?: ApiRequestInit): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {
     ...init,
     headers: authHeaders(
@@ -115,7 +117,7 @@ export function markAllNotificationsRead(): Promise<{ marked: number }> {
 
 /** Delete one inbox row (the email outbox row is unlinked, never lost). */
 export function deleteNotification(id: string): Promise<void> {
-  return request<void>(`/${encodeURIComponent(id)}`, { method: "DELETE" });
+  return request<undefined>(`/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
 /** Whether notification email is enabled for the caller (default true). */

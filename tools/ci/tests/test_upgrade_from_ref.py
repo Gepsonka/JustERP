@@ -141,11 +141,13 @@ def test_normalize_expected_entry_is_idempotent() -> None:
 def test_scoped_gate_reports_stale_and_tampered_entries() -> None:
     # In-scope entry whose diff no longer occurs is reported, not hidden.
     ok, problems = snap.check_release_diff({}, {"e": ["- x"]}, ())
-    assert not ok and problems == ["expected change missing: e"]
+    assert not ok
+    assert problems == ["expected change missing: e"]
     # A deliberately modified snapshot still fails the gate.
     diffs = {"t:e": ["--- before/t:e", "+++ after/t:e", "@@ -1 +1,2 @@", "+ injected"]}
     ok, problems = snap.check_release_diff(diffs, {"e": ["@@ -1 +1,2 @@", "+ legit"]}, ())
-    assert not ok and problems == ["changed lines differ: t:e"]
+    assert not ok
+    assert problems == ["changed lines differ: t:e"]
 
 
 def test_check_release_verdict() -> None:

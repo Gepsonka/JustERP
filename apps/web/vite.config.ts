@@ -1,7 +1,3 @@
-import react from "@vitejs/plugin-react";
-import { defineConfig, loadEnv } from "vite";
-import { sharedEntries, sharedPaths } from "./scripts/shared-map.js";
-
 // Runtime frontend modules (ARCHITECTURE.md §17.5, Phase 2) import the
 // shared dependencies bare; production serves them from `/shared/`
 // behind the import map, so the app build externalizes the same
@@ -10,17 +6,21 @@ import { sharedEntries, sharedPaths } from "./scripts/shared-map.js";
 // normal pre-bundling: runtime modules there run against a second copy
 // of the shared dependencies, so hook-using modules must be verified in
 // a production build (`vite build && vite preview`).
+import react from "@vitejs/plugin-react";
+import { defineConfig, loadEnv } from "vite";
+import { sharedEntries, sharedPaths } from "./scripts/shared-map.js";
+
 const shared = sharedEntries();
 const sharedUrls = sharedPaths(shared);
 
 export default defineConfig(({ mode }) => {
   // Read the repo-root `.env` so local dev shares one set of URLs/keys.
   const env = loadEnv(mode, "../..", "VITE_");
-  const apiTarget = env["VITE_API_URL"] ?? "http://127.0.0.1:8000";
+  const apiTarget = env.VITE_API_URL ?? "http://127.0.0.1:8000";
   // The auth sidecar (BetterAuth) answers under /auth on the web origin,
   // so its session cookie stays first-party; only the public prefix is
   // forwarded (never the sidecar's /internal admin API).
-  const authTarget = env["VITE_AUTH_URL"] ?? "http://127.0.0.1:8001";
+  const authTarget = env.VITE_AUTH_URL ?? "http://127.0.0.1:8001";
   return {
     plugins: [react()],
     envDir: "../..",
@@ -40,7 +40,7 @@ export default defineConfig(({ mode }) => {
       },
     },
     test: {
-      environment: "jsdom",
+      environment: "justerp-jsdom",
       setupFiles: ["./src/test/setup.ts"],
       include: ["src/**/*.test.{ts,tsx}"],
     },

@@ -1,14 +1,16 @@
 import { useSessionStore } from "@justerp/engine";
 
-async function apiFetch(path: string, init?: RequestInit): Promise<Response> {
+/** Plain-object headers only: they are spread into the merged header object. */
+type ApiRequestInit = Omit<RequestInit, "headers"> & { headers?: Record<string, string> };
+
+async function apiFetch(path: string, init?: ApiRequestInit): Promise<Response> {
   const token = useSessionStore.getState().accessToken;
   return fetch(path, {
     ...init,
     headers: {
       ...(init?.headers ?? {}),
-      ...(token !== null && token !== undefined && token.length > 0
-        ? { authorization: `Bearer ${token}` }
-        : {}),
+
+      ...(token !== null && token.length > 0 ? { authorization: `Bearer ${token}` } : {}),
     },
   });
 }

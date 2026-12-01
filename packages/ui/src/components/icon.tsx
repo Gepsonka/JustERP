@@ -1,6 +1,5 @@
-import type { ReactElement } from "react";
-import type { LucideIcon } from "lucide-react";
 import {
+  type LucideIcon,
   Activity,
   AlarmClock,
   Archive,
@@ -205,6 +204,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
+import type { ReactElement } from "react";
 
 /**
  * The icons bundled with `@justerp/ui`, keyed by PascalCase Lucide name.
@@ -536,11 +536,13 @@ export function Icon({ name, className, "aria-label": ariaLabel, title }: IconPr
   }
   if (ariaLabel !== undefined || title !== undefined) {
     return (
+      // eslint-disable-next-line react-hooks/static-components -- resolves a component from a static registry; the reference is stable across renders
       <Resolved role="img" aria-label={ariaLabel ?? title} className={className}>
         {title !== undefined && ariaLabel === undefined ? <title>{title}</title> : null}
       </Resolved>
     );
   }
+  // eslint-disable-next-line react-hooks/static-components -- resolves a component from a static registry; the reference is stable across renders
   return <Resolved aria-hidden="true" focusable="false" className={className} />;
 }
 

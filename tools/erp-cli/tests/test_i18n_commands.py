@@ -55,6 +55,8 @@ def test_hardcoded_scanner_skips_code_and_symbols(tmp_path: Path) -> None:
     component = tmp_path / "Widget.tsx"
     component.write_text(
         "const t = (s: string): string => s;\n"
+        "type Submit = (values: string) => Promise<void>;\n"
+        "const load = async () => await fetchRows<Row>();\n"
         "export function W(): JSX.Element {\n"
         "  return (\n"
         '    <button type="button" aria-label={t("shell.nav.search")}>\n'

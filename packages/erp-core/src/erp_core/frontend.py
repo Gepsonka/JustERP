@@ -172,12 +172,10 @@ def _check_relative_path(path: str, *, what: str) -> None:
     if not isinstance(path, str) or not path:
         raise BundleError(f"{what}: file path must be a non-empty string")
     if (
-        path.startswith("/")
+        path.startswith(("/", "./", "../"))
         or "\\" in path
         or "\x00" in path
         or path in (".", "..")
-        or path.startswith("./")
-        or path.startswith("../")
         or "/../" in path
         or path.endswith("/..")
     ):

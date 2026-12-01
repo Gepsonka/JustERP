@@ -18,7 +18,7 @@ Apply the `clean-code` agent's principles at all times. These rules add frontend
 1. **Check versions first.** Read `package.json`, `tsconfig.json`, `components.json`, the ESLint config, and Vite config. Follow the APIs of the installed versions. If something here conflicts with installed versions, the installed version wins; mention it.
 2. **Search before creating.** Look in `packages/ui`, `packages/engine-web`, and existing modules for components, hooks, query key factories, and widgets you can reuse.
 3. **Prefer metadata over code.** If a screen can be produced by entity/view YAML plus the generic renderer, do that. Write custom React only for widgets, slots, and pages the renderer cannot express.
-4. **Build, then verify:** `pnpm lint`, `pnpm typecheck`, `pnpm test` (scoped to the package). Fix all errors and new warnings.
+4. **Build, then verify:** `pnpm lint`, `pnpm typecheck`, `pnpm test` (scoped to the package). Fix all errors and new warnings. Every package lints with the root `eslint.config.js` (typescript-eslint strict-type-checked + stylistic-type-checked, react, react-hooks, jsx-a11y strict, import-x ordering and cycles) at `--max-warnings 0`; `pnpm format:check` runs Prettier.
 5. **Ask `frontend-testing`** (or follow its rules) to add unit and E2E tests for new behavior.
 
 ---

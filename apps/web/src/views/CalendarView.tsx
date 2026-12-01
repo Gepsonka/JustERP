@@ -1,12 +1,11 @@
-import { useMemo, useState } from "react";
-import type { JSX } from "react";
-import { Link, useNavigate } from "react-router-dom";
-import { ChevronLeft, ChevronRight } from "lucide-react";
 import type { CalendarConfig, Document, EntityMeta } from "@justerp/engine";
 import { Button } from "@justerp/ui";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import { useMemo, useState, type JSX } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { CustomizeButton } from "../customization/CustomizeDialog.js";
 import { useDocumentList, useEntityMeta, useEntityView } from "../engine/metadata.js";
 import { useRealtimeInvalidation } from "../engine/realtime.js";
-import { CustomizeButton } from "../customization/CustomizeDialog.js";
 import {
   dayKeyOfDate,
   eventTitle,
@@ -299,6 +298,7 @@ function CalendarBody({ entity, meta, config, anchor, mode, records }: BodyProps
             ))}
           </div>
           {weeks.map((week, index) => (
+            // eslint-disable-next-line react/no-array-index-key -- positional list without a stable id; items are never reordered
             <div key={index} role="row" className="grid grid-cols-7 gap-px">
               {week.map((cell) => (
                 <DayCell
@@ -430,12 +430,14 @@ function EventList({
   emptyText: string;
 }): JSX.Element {
   if (events.length === 0) {
+    // eslint-disable-next-line react/jsx-no-useless-fragment -- an empty element keeps the JSX.Element return type
     return emptyText === "" ? <></> : <p className="text-sm text-muted-foreground">{emptyText}</p>;
   }
   return (
     <ul className="flex flex-col gap-1">
       {events.map((record) => {
-        const id = String(record["id"] ?? "");
+        // eslint-disable-next-line @typescript-eslint/no-base-to-string -- the value is a JSON scalar at runtime; String() is the intended conversion
+        const id = String(record.id ?? "");
         const colorBy = config.color_by === undefined ? null : record[config.color_by];
         return (
           <li key={id}>

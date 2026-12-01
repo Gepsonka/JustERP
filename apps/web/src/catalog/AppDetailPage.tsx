@@ -1,7 +1,3 @@
-import { useState } from "react";
-import type { JSX } from "react";
-import { Link, useParams } from "react-router-dom";
-import { LayoutGrid } from "lucide-react";
 import {
   ApiError,
   canDisable,
@@ -20,6 +16,9 @@ import {
   Icon,
   Skeleton,
 } from "@justerp/ui";
+import { LayoutGrid } from "lucide-react";
+import { useState, type JSX } from "react";
+import { Link, useParams } from "react-router-dom";
 import { ModuleActionDialog, type ModuleActionMode } from "./ModuleActionDialog.js";
 import { PlatformActionDialog, type PlatformActionMode } from "./PlatformActionDialog.js";
 import { useModuleDetail } from "./useModules.js";
@@ -66,7 +65,7 @@ export function AppDetailPage(): JSX.Element {
                 ? t("catalog.detail.forbidden")
                 : t("catalog.detail.load_failed")}
           </p>
-          {notFound !== true && forbidden !== true && (
+          {!notFound && !forbidden && (
             <p className="text-muted-foreground">
               {detail.error instanceof Error
                 ? detail.error.message
@@ -352,6 +351,7 @@ export function AppDetailPage(): JSX.Element {
 
       {action !== null && (
         <ModuleActionDialog
+          // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
           open={action !== null}
           onOpenChange={(open) => {
             if (!open) setAction(null);
@@ -363,6 +363,7 @@ export function AppDetailPage(): JSX.Element {
       )}
       {platformAction !== null && (
         <PlatformActionDialog
+          // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
           open={platformAction !== null}
           onOpenChange={(open) => {
             if (!open) setPlatformAction(null);

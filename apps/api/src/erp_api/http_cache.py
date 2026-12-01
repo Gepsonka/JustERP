@@ -21,12 +21,12 @@ IF_MATCH_ANY: Literal["*"] = "*"
 
 
 def entity_etag(version: int) -> str:
-    """Strong ETag for one document version (``\"3\"``)."""
+    r"""Strong ETag for one document version (``\"3\"``)."""
     return f'"{int(version)}"'
 
 
 def list_etag(payload: dict[str, Any]) -> str:
-    """Weak-ish ETag for one list page (content hash, ``\"abc123…\"``)."""
+    r"""Weak-ish ETag for one list page (content hash, ``\"abc123…\"``)."""
     fingerprint = hashlib.sha256(
         json.dumps(payload, sort_keys=True, default=str).encode()
     ).hexdigest()[:16]
@@ -43,7 +43,7 @@ def is_not_modified(request: Request, etag: str) -> bool:
 
 
 def parse_if_match(value: str | None) -> int | Literal["*"] | None:
-    """Parse an ``If-Match`` header to an expected version.
+    r"""Parse an ``If-Match`` header to an expected version.
 
     Accepts ``*`` (any current version), a bare integer (``3``), or a quoted
     ETag as sent back by ``GET`` (``\"3\"``, ``W/\"3\"``). Anything else is a

@@ -268,7 +268,6 @@ async def delete_theme(ctx: CurrentContext, tx: TransactionContext) -> None:
         _TARGET,
         _KIND,
     )
-    return None
 
 
 # ---------------------------------------------------------------------------
@@ -442,7 +441,6 @@ async def delete_company_theme(
     )
     if deleted.split()[-1] == "0":
         raise errors.NotFound(f"No theme is set for company {parsed}")
-    return None
 
 
 def _caller_user_id(ctx: CurrentContext) -> UUID:

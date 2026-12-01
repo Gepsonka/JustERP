@@ -4,7 +4,6 @@
  * attention flags, and the review-step summary the wizard renders.
  */
 import { describe, expect, it } from "vitest";
-import type { ImportPreview } from "../src/transferApi.js";
 import {
   applyMappingOverrides,
   isFullyMapped,
@@ -12,6 +11,7 @@ import {
   unmappedColumns,
   validationSummary,
 } from "../src/mapping.js";
+import type { ImportPreview } from "../src/transferApi.js";
 
 const SUGGESTED = { "Widget name": "widget_name", Email: null, Phone: "phone" };
 

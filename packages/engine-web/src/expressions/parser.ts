@@ -8,8 +8,8 @@
  * `erp_core/expressions/parser.py` exactly.
  */
 
-import { ExpressionSyntaxError } from "./errors.js";
 import type { DecimalValue } from "./decimal.js";
+import { ExpressionSyntaxError } from "./errors.js";
 import { tokenize, type Token, type TokenKind } from "./lexer.js";
 
 export const MAX_EXPRESSION_LENGTH = 1000;

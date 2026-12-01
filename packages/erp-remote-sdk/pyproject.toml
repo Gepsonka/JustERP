@@ -20,17 +20,18 @@ packages = ["src/erp_remote_sdk"]
 dev = ["pytest>=8", "pytest-asyncio>=0.23", "mypy>=1.11", "ruff>=0.6"]
 
 [tool.pyright]
-venvPath = "/Users/macbook/Documents/GitHub/JustERP"
+venvPath = "../.."
 venv = ".venv"
 extraPaths = ["src"]
 
 [tool.basedpyright]
-venvPath = "/Users/macbook/Documents/GitHub/JustERP"
+venvPath = "../.."
 venv = ".venv"
 extraPaths = ["src"]
 
 [tool.mypy]
 python_version = "3.12"
+platform = "linux"
 strict = true
 warn_return_any = true
 warn_unused_ignores = true

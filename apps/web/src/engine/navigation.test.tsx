@@ -1,13 +1,13 @@
+import { I18nProvider, useI18n, useSessionStore } from "@justerp/engine";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import type { JSX, ReactNode } from "react";
 import { describe, expect, it } from "vitest";
-import { I18nProvider, useI18n, useSessionStore } from "@justerp/engine";
-import { legacyEntityEntries, useNavigation } from "./navigation.js";
-import { server } from "../test/msw/server.js";
-import { fakeBackend } from "../test/msw/handlers.js";
 import { customerMeta } from "../test/fixtures.js";
+import { fakeBackend } from "../test/msw/handlers.js";
+import { server } from "../test/msw/server.js";
+import { legacyEntityEntries, useNavigation } from "./navigation.js";
 
 const ENTITY = "test.Customer";
 
@@ -32,6 +32,7 @@ function freshClient(): QueryClient {
 let switchLanguage: ((language: string) => void) | undefined;
 
 function LanguageSwitch(): null {
+  // eslint-disable-next-line react-hooks/globals -- test harness captures the hook setter for the test body
   switchLanguage = useI18n().setLanguage;
   return null;
 }

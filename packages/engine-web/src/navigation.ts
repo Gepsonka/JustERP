@@ -34,10 +34,10 @@ export const navigationResponseSchema = z.object({
   enabled_modules: z.array(z.string().min(1)).optional(),
 });
 
-export type NavigationResponse = {
+export interface NavigationResponse {
   navigation: FrontendNavigationEntry[];
   enabled_modules?: string[];
-};
+}
 
 /**
  * Validate an unknown payload as a navigation response. Returns the typed

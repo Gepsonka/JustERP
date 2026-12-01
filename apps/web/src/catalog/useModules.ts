@@ -1,4 +1,3 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   isPlatformJobActive,
   isPlatformJobSucceeded,
@@ -14,6 +13,7 @@ import {
   type PlatformJob,
   type UninstallPreview,
 } from "@justerp/engine";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getApi } from "../app/api.js";
 
 /**

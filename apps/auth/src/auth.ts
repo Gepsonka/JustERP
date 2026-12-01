@@ -92,6 +92,9 @@ export function authOptions(
     basePath: settings.basePath,
     secret: settings.secret,
     trustedOrigins: settings.trustedOrigins,
+    // typescript-eslint cannot resolve BetterAuth's database option type
+    // (tsc can); the value is passed through unchanged.
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
     ...(deps.database === undefined ? {} : { database: deps.database }),
     telemetry: { enabled: false },
     advanced: {

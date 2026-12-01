@@ -103,8 +103,8 @@ create schema if not exists extensions;
 
 
 def _git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["git", "-C", str(repo), *args],
+    return subprocess.run(  # noqa: S603 fixed argv built from trusted settings, no shell
+        ["git", "-C", str(repo), *args],  # noqa: S607 developer tool resolved from PATH like every other CI step
         capture_output=True,
         text=True,
         check=False,
@@ -112,8 +112,8 @@ def _git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
 
 
 def _git_bytes(repo: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
-    return subprocess.run(
-        ["git", "-C", str(repo), *args],
+    return subprocess.run(  # noqa: S603 fixed argv built from trusted settings, no shell
+        ["git", "-C", str(repo), *args],  # noqa: S607 developer tool resolved from PATH like every other CI step
         capture_output=True,
         check=False,
     )
@@ -448,7 +448,7 @@ asyncio.run(_main())
 
 
 def old_install_command(old_root: Path) -> list[str]:
-    """argv installing the old tree's modules with its own locked env."""
+    """Argv installing the old tree's modules with its own locked env."""
     return [
         "uv",
         "run",

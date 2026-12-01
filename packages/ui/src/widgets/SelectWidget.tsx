@@ -1,6 +1,5 @@
-import type { JSX } from "react";
 import type { FieldChoice, WidgetProps } from "@justerp/engine";
-import { FieldShell, errorClass, isLocked } from "./field.js";
+import type { JSX } from "react";
 import {
   Select,
   SelectContent,
@@ -8,6 +7,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "../components/ui/select.js";
+import { FieldShell, errorClass, isLocked } from "./field.js";
 
 /** Normalize `options.choices` to `{ value, label }` pairs. */
 export function choiceList(def: WidgetProps["def"]): { value: string; label: string }[] {

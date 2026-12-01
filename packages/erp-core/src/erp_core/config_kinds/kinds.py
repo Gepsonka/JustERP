@@ -1089,7 +1089,7 @@ def _column_for_value(
                 field_errors=[{"field": column, "message": "must be a list"}],
             )
         return list(value)
-    if dtype.startswith("timestamp") or dtype.startswith("time"):
+    if dtype.startswith(("timestamp", "time")):
         return str(value)
     if not isinstance(value, str):
         return json.loads(json.dumps(value, default=str))

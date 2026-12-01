@@ -74,17 +74,23 @@ function integer(env: Env, name: string, fallback: number): number {
   return value;
 }
 
+/** The trimmed value, or the fallback when unset or blank. */
+function optional(env: Env, name: string, fallback: string): string {
+  const value = env[name]?.trim() ?? "";
+  return value === "" ? fallback : value;
+}
+
 function smtpSettings(env: Env): SmtpSettings | null {
-  const host = env["JUSTERP_SMTP_HOST"]?.trim() ?? "";
+  const host = env.JUSTERP_SMTP_HOST?.trim() ?? "";
   if (host === "") return null;
   return {
     host,
     port: integer(env, "JUSTERP_SMTP_PORT", 587),
-    username: env["JUSTERP_SMTP_USERNAME"]?.trim() ?? "",
-    password: env["JUSTERP_SMTP_PASSWORD"] ?? "",
+    username: env.JUSTERP_SMTP_USERNAME?.trim() ?? "",
+    password: env.JUSTERP_SMTP_PASSWORD ?? "",
     useStartTls: flag(env, "JUSTERP_SMTP_USE_STARTTLS", true),
-    fromAddress: env["JUSTERP_SMTP_FROM_ADDRESS"]?.trim() || "justerp@localhost",
-    timeoutSeconds: Number(env["JUSTERP_SMTP_TIMEOUT_SECONDS"] ?? "15") || 15,
+    fromAddress: optional(env, "JUSTERP_SMTP_FROM_ADDRESS", "justerp@localhost"),
+    timeoutSeconds: Number(env.JUSTERP_SMTP_TIMEOUT_SECONDS ?? "15") || 15,
   };
 }
 
@@ -95,8 +101,8 @@ function trimSlash(url: string): string {
 /** Parse the sidecar settings; throws with the variable name when one is missing. */
 export function loadSettings(env: Env = process.env): AuthSettings {
   const publicUrl = trimSlash(required(env, "AUTH_PUBLIC_URL"));
-  const webUrl = trimSlash(env["AUTH_WEB_URL"]?.trim() || publicUrl);
-  const origins = (env["AUTH_TRUSTED_ORIGINS"] ?? "")
+  const webUrl = trimSlash(optional(env, "AUTH_WEB_URL", publicUrl));
+  const origins = (env.AUTH_TRUSTED_ORIGINS ?? "")
     .split(",")
     .map((origin) => trimSlash(origin.trim()))
     .filter((origin) => origin !== "");
@@ -108,7 +114,7 @@ export function loadSettings(env: Env = process.env): AuthSettings {
     basePath: DEFAULT_BASE_PATH,
     webUrl,
     trustedOrigins: [...new Set([new URL(webUrl).origin, ...origins])],
-    internalSecret: env["AUTH_INTERNAL_SECRET"] ?? "",
+    internalSecret: env.AUTH_INTERNAL_SECRET ?? "",
     jwtIssuer: required(env, "JWT_ISS"),
     jwtAudience: required(env, "JWT_AUD"),
     signupEnabled: flag(env, "AUTH_SIGNUP_ENABLED", false),

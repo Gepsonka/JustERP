@@ -163,7 +163,7 @@ async def test_pilot_quote_to_delivery_end_to_end(pilot: dict[str, Any]) -> None
         assert shipped.json()["stock_entry"] is not None
         assert await bin_qty(
             admin, tenant_id, masters["warehouse"]["id"], masters["item_a"]["id"]
-        ) == Decimal("7")
+        ) == Decimal(7)
         after = await ledger_rows(admin, tenant_id, masters["item_a"]["id"])
         assert len(after) == len(before) + 1
 
@@ -185,7 +185,7 @@ async def test_pilot_quote_to_delivery_end_to_end(pilot: dict[str, Any]) -> None
         assert cancelled.status_code == 200, cancelled.text
         assert await bin_qty(
             admin, tenant_id, masters["warehouse"]["id"], masters["item_a"]["id"]
-        ) == Decimal("10")
+        ) == Decimal(10)
         # The reversal appends (never edits): one delivery post plus one
         # reversal row, and the completed order reopens to To Deliver.
         reopened = await ledger_rows(admin, tenant_id, masters["item_a"]["id"])
@@ -330,7 +330,7 @@ async def test_pilot_over_delivery_is_refused_without_posting(pilot: dict[str, A
         assert await ledger_rows(admin, tenant_id, masters["item_a"]["id"]) == before
         assert await bin_qty(
             admin, tenant_id, masters["warehouse"]["id"], masters["item_a"]["id"]
-        ) == Decimal("10")
+        ) == Decimal(10)
         # The refused draft cleans up; the order is still open.
         reread = await api_request(admin_app, "GET", f"/api/v1/resource/{ORDER}/{order['id']}")
         assert reread.json()["status"] == "To Deliver"
@@ -387,7 +387,8 @@ async def _delivery_draft(
 ) -> dict[str, Any]:
     """Draft an unlinked delivery note directly (manual lines move stock
     without counting toward the order, so the stock guard — not the
-    order allocation guard — serializes the race)."""
+    order allocation guard — serializes the race).
+    """
     return await create(
         seller,
         DELIVERY,
@@ -435,7 +436,7 @@ async def test_pilot_concurrent_deliveries_serialize(pilot: dict[str, Any]) -> N
         # Never a negative bin, never two postings.
         assert await bin_qty(
             admin, tenant_id, masters["warehouse"]["id"], masters["item_a"]["id"]
-        ) == Decimal("4")
+        ) == Decimal(4)
         assert (
             len(await ledger_rows(admin, tenant_id, masters["item_a"]["id"]))
             == len(rows_before) + 1

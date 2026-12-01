@@ -1,6 +1,3 @@
-import type { JSX } from "react";
-import { useNavigate } from "react-router-dom";
-import { Bell } from "lucide-react";
 import { useFeature } from "@justerp/engine";
 import {
   DropdownMenu,
@@ -11,6 +8,9 @@ import {
   DropdownMenuTrigger,
   toast,
 } from "@justerp/ui";
+import { Bell } from "lucide-react";
+import type { JSX } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   notificationTarget,
   useMarkAllNotificationsRead,

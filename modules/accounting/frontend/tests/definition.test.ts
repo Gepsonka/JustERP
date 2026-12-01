@@ -9,7 +9,7 @@ const manifest = readFileSync(join(here, "..", "..", "module.yaml"), "utf8");
 
 /** `path:` entries in `module.yaml` (the shipped sidebar links). */
 function manifestPaths(): string[] {
-  return [...manifest.matchAll(/^\s*path:\s*(\S+)\s*$/gm)].map((match) => match[1] as string);
+  return [...manifest.matchAll(/^\s*path:\s*(\S+)\s*$/gm)].map((match) => match[1]!);
 }
 
 describe("accounting frontend module", () => {

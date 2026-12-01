@@ -1,13 +1,17 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
+import type { FieldDef } from "@justerp/engine";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { FieldDef } from "@justerp/engine";
 import { DynamicLinkWidget } from "./DynamicLinkWidget.js";
-import { clearLinkLabelCache, LINK_LABEL_TTL_MS, LinkWidget } from "./LinkWidget.js";
-import type { LinkOption } from "./LinkWidget.js";
+import {
+  clearLinkLabelCache,
+  LINK_LABEL_TTL_MS,
+  LinkWidget,
+  type LinkOption,
+} from "./LinkWidget.js";
 
 const customers: LinkOption[] = [
   { id: "c1", label: "Acme Corp", name: "CUST-00001" },

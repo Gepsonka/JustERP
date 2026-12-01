@@ -55,12 +55,12 @@ class FakeS3:
 
     def head_object(self, Bucket: str, Key: str) -> dict[str, Any]:
         if Key not in self.objects:
-            raise FakeMissing()
+            raise FakeMissing
         return {"ContentLength": len(self.objects[Key]), "ETag": '"fake"'}
 
     def get_object(self, Bucket: str, Key: str, Range: str | None = None) -> dict[str, Any]:
         if Key not in self.objects:
-            raise FakeMissing()
+            raise FakeMissing
         data = self.objects[Key]
         if Range is not None:
             _unit, _, span = Range.partition("=")
@@ -362,7 +362,8 @@ async def test_list_and_download_mint_fresh_urls(
     )
     assert len(items) == 1
     assert items[0]["filename"] == "invoice.pdf"
-    assert "storage_key" not in items[0] and "bucket" not in items[0]
+    assert "storage_key" not in items[0]
+    assert "bucket" not in items[0]
     single = await attachments.download_attachment(
         connection,
         tenant_id=tenant,
@@ -518,7 +519,8 @@ async def test_purge_pending_deleted_and_orphans(
     kept_row = await connection.fetchrow(
         "SELECT status FROM core.attachment WHERE id = $1", UUID(kept["id"])
     )
-    assert kept_row is not None and kept_row["status"] == "attached"
+    assert kept_row is not None
+    assert kept_row["status"] == "attached"
     await connection.execute("DROP TABLE public.att_purge_parent")
 
 

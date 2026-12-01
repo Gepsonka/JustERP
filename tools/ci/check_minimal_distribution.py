@@ -761,6 +761,7 @@ def _check_presence(
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Check a built distribution; return the exit code."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build-dir", required=True, help="Directory with generated files")
     parser.add_argument(

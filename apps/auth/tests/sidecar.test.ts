@@ -35,7 +35,7 @@ async function provision(target: TestAuth, email: string, password = "correct-ho
   const call = internal(target);
   const created = await call("POST", "/users", { email, password, email_verified: true });
   expect(created.status).toBe(201);
-  return String(bodyOf(created)["id"]);
+  return String(bodyOf(created).id);
 }
 
 async function signIn(target: TestAuth, email: string, password = "correct-horse-1") {
@@ -53,7 +53,7 @@ describe("internal API authentication", () => {
     const target = memoryAuth({ settings: testSettings({ AUTH_INTERNAL_SECRET: "" }) });
     const response = await internal(target)("GET", "/config", undefined, "");
     expect(response.status).toBe(503);
-    expect(bodyOf(response)["code"]).toBe("internal_api_disabled");
+    expect(bodyOf(response).code).toBe("internal_api_disabled");
   });
 
   it("rejects a missing or wrong secret", async () => {
@@ -149,7 +149,7 @@ describe("invitations", () => {
     const target = memoryAuth({ mail: false });
     const response = await internal(target)("POST", "/invitations", { email: "new@example.com" });
     expect(response.status).toBe(503);
-    expect(bodyOf(response)["code"]).toBe("mail_unavailable");
+    expect(bodyOf(response).code).toBe("mail_unavailable");
     expect((await internal(target)("POST", "/users", { email: "new@example.com" })).status).toBe(
       201,
     );
@@ -159,7 +159,7 @@ describe("invitations", () => {
     const target = memoryAuth();
     const invited = await internal(target)("POST", "/invitations", { email: "new@example.com" });
     expect(invited.status).toBe(201);
-    expect(bodyOf(invited)["email_verified"]).toBe(false);
+    expect(bodyOf(invited).email_verified).toBe(false);
 
     const mail = target.mailer?.sent.at(-1);
     expect(mail?.to).toBe("new@example.com");
@@ -169,8 +169,8 @@ describe("invitations", () => {
       body: { token: target.mailer?.lastToken(), newPassword: "invited-pass-1" },
     });
     expect(reset.status).toBe(200);
-    const id = String(bodyOf(invited)["id"]);
-    expect(bodyOf(await internal(target)("GET", `/users/${id}`))["email_verified"]).toBe(true);
+    const id = String(bodyOf(invited).id);
+    expect(bodyOf(await internal(target)("GET", `/users/${id}`)).email_verified).toBe(true);
     expect((await signIn(target, "new@example.com", "invited-pass-1")).status).toBe(200);
   });
 
@@ -204,7 +204,7 @@ describe("recovery, updates and sessions", () => {
       email: "renamed@example.com",
       password: "brand-new-pass-1",
     });
-    expect(bodyOf(updated)["email"]).toBe("renamed@example.com");
+    expect(bodyOf(updated).email).toBe("renamed@example.com");
     expect((await signIn(target, "renamed@example.com", "brand-new-pass-1")).status).toBe(200);
     expect((await signIn(target, "renamed@example.com")).status).toBe(401);
   });
@@ -223,7 +223,7 @@ describe("recovery, updates and sessions", () => {
     const first = cookieFrom(await signIn(target, "busy@example.com"));
     await signIn(target, "busy@example.com");
     const revoked = await internal(target)("POST", `/users/${id}/revoke-sessions`);
-    expect(bodyOf(revoked)["revoked"]).toBe(2);
+    expect(bodyOf(revoked).revoked).toBe(2);
     expect((await publicCall(target.auth, "/token", { cookie: first })).status).toBe(401);
   });
 });

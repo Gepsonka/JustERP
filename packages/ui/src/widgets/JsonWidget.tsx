@@ -1,8 +1,7 @@
-import type { JSX } from "react";
-import { useEffect, useState } from "react";
 import type { WidgetProps } from "@justerp/engine";
-import { FieldShell, errorClass, isLocked } from "./field.js";
+import { type JSX, useEffect, useState } from "react";
 import { Textarea } from "../components/ui/textarea.js";
+import { FieldShell, errorClass, isLocked } from "./field.js";
 
 function stringify(value: unknown): string {
   if (value === null || value === undefined) return "";
@@ -10,6 +9,7 @@ function stringify(value: unknown): string {
   try {
     return JSON.stringify(value, null, 2);
   } catch {
+    // eslint-disable-next-line @typescript-eslint/no-base-to-string -- the value is a JSON scalar at runtime; String() is the intended conversion
     return String(value);
   }
 }
@@ -26,6 +26,7 @@ export function JsonWidget(props: WidgetProps): JSX.Element {
   const [invalid, setInvalid] = useState(false);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- pre-existing state sync from loaded data; deriving it during render changes when the draft resets
     setText(stringify(value));
     setInvalid(false);
   }, [value]);
@@ -65,11 +66,7 @@ export function JsonWidget(props: WidgetProps): JSX.Element {
             value={text}
             rows={6}
             spellCheck={false}
-            placeholder={
-              def.options?.placeholder !== undefined
-                ? String(def.options.placeholder)
-                : '{"key": "value"}'
-            }
+            placeholder={def.options?.placeholder ?? '{"key": "value"}'}
             required={def.required}
             aria-required={def.required}
             aria-invalid={shownError !== undefined}

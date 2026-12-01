@@ -411,7 +411,8 @@ def user_permission_defaults(
     """Default link values for new documents, keyed by restricted entity.
 
     The ``is_default`` value wins per entity; without one the first listed
-    value applies, so a restricted create form never opens blank."""
+    value applies, so a restricted create form never opens blank.
+    """
     defaults: dict[str, str] = {}
     fallback: dict[str, str] = {}
     for row in rows:

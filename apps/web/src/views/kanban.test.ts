@@ -1,3 +1,4 @@
+import type { EntityMeta, FieldDef, KanbanConfig, LayoutNode } from "@justerp/engine";
 import { describe, expect, it } from "vitest";
 import {
   buildMovePayload,
@@ -8,7 +9,6 @@ import {
   orderColumns,
   parseKanbanConfig,
 } from "./kanban.js";
-import type { EntityMeta, FieldDef, KanbanConfig, LayoutNode } from "@justerp/engine";
 
 const STATUS_FIELD: FieldDef = {
   name: "status",
@@ -116,8 +116,8 @@ describe("records", () => {
       [{ id: "1", status: "Lead" }, { id: "2" }, { id: "3", status: "Lead" }],
       "status",
     );
-    expect(groups.get("Lead")?.map((record) => record["id"])).toEqual(["1", "3"]);
-    expect(groups.get("Unassigned")?.map((record) => record["id"])).toEqual(["2"]);
+    expect(groups.get("Lead")?.map((record) => record.id)).toEqual(["1", "3"]);
+    expect(groups.get("Unassigned")?.map((record) => record.id)).toEqual(["2"]);
   });
 
   it("falls back through title field, name, then id for card titles", () => {

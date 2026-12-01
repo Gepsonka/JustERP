@@ -10,7 +10,8 @@ vi.mock("@justerp/engine", async (importOriginal) => {
     ...mod,
     useI18n: () => ({
       t: (key: string, args?: Record<string, unknown>) =>
-        args?.["period"] !== undefined ? `${key} ${String(args["period"])}` : key,
+        // eslint-disable-next-line @typescript-eslint/no-base-to-string -- the value is a JSON scalar at runtime; String() is the intended conversion
+        args?.period !== undefined ? `${key} ${String(args.period)}` : key,
     }),
     useSessionStore: {
       getState: () => ({ accessToken: "test-token" }),
@@ -139,7 +140,6 @@ describe("FiscalClosePanel", () => {
   });
 
   it("disables the year close while busy or without a retained account", async () => {
-    const user = userEvent.setup();
     stubBackend();
     render(shell());
     await screen.findByText("2026-02");

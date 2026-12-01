@@ -1,8 +1,7 @@
-import type { JSX } from "react";
-import { Button } from "@justerp/ui";
-import { RotateCcw } from "lucide-react";
 import { useI18n } from "@justerp/engine";
-import type { ResolvedTheme, ThemeConfig, ThemeOverride } from "@justerp/ui";
+import { Button, type ResolvedTheme, type ThemeConfig, type ThemeOverride } from "@justerp/ui";
+import { RotateCcw } from "lucide-react";
+import type { JSX } from "react";
 import { SHADOW_PRESETS, applyShadowPreset, baseShadowKeys } from "./themeDraft.js";
 
 /** Corner-radius presets: Sharp / Balanced (= base) / Round. */
@@ -60,6 +59,7 @@ export function ThemeRadiusSection({
               setDraft((current) => {
                 if (current === null) return current;
                 const radius = { ...(current.radius ?? {}) };
+                // eslint-disable-next-line @typescript-eslint/no-dynamic-delete -- removes a key from a local copy of a string-keyed record
                 for (const key of Object.keys(base.radius)) delete radius[key];
                 if (preset.values !== null) Object.assign(radius, preset.values);
                 return { ...current, radius };
@@ -76,6 +76,7 @@ export function ThemeRadiusSection({
             setDraft((current) => {
               if (current === null) return current;
               const radius = { ...(current.radius ?? {}) };
+              // eslint-disable-next-line @typescript-eslint/no-dynamic-delete -- removes a key from a local copy of a string-keyed record
               for (const key of Object.keys(base.radius)) delete radius[key];
               return { ...current, radius };
             })

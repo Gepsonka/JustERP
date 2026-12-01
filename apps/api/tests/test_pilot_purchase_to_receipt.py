@@ -99,14 +99,14 @@ async def test_pilot_po_approval_receipt_end_to_end(pilot: dict[str, Any]) -> No
     try:
         assert await bin_qty(
             admin, tenant_id, masters["warehouse"]["id"], masters["item_b"]["id"]
-        ) == Decimal("0")
+        ) == Decimal(0)
         rows_before = await ledger_rows(admin, tenant_id, masters["item_b"]["id"])
         submitted = await transition(manager, RECEIPT, receipt_id, "submit", receipt["version"])
         assert submitted.status_code == 200, submitted.text
         assert submitted.json()["stock_entry"] is not None
         assert await bin_qty(
             admin, tenant_id, masters["warehouse"]["id"], masters["item_b"]["id"]
-        ) == Decimal("10")
+        ) == Decimal(10)
         assert (
             len(await ledger_rows(admin, tenant_id, masters["item_b"]["id"]))
             == len(rows_before) + 1
@@ -129,7 +129,7 @@ async def test_pilot_po_approval_receipt_end_to_end(pilot: dict[str, Any]) -> No
         assert cancelled.status_code == 200, cancelled.text
         assert await bin_qty(
             admin, tenant_id, masters["warehouse"]["id"], masters["item_b"]["id"]
-        ) == Decimal("0")
+        ) == Decimal(0)
         # The reversal appends (never edits): one receipt post plus one
         # reversal row, and the completed order reopens to To Receive.
         reopened = await ledger_rows(admin, tenant_id, masters["item_b"]["id"])
@@ -300,7 +300,7 @@ async def test_pilot_concurrent_receipts_serialize(pilot: dict[str, Any]) -> Non
         assert "is still open" in refused.text
         assert await bin_qty(
             admin, tenant_id, masters["warehouse"]["id"], masters["item_b"]["id"]
-        ) == Decimal("6")
+        ) == Decimal(6)
     finally:
         await admin.close()
 

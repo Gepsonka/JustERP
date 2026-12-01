@@ -1,8 +1,8 @@
-import type { ReactElement } from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { I18nProvider } from "@justerp/engine";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { ReactElement } from "react";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MakeOrderButton } from "../src/MakeOrderButton.js";
 // Side-effect import: registers the module catalog loaders (issue 254 §5),
 // so these tests prove the real load path, not a stubbed one.
@@ -70,7 +70,7 @@ describe("MakeOrderButton", () => {
 
   it("renders nothing without the write grant", () => {
     mockFetch(() => ({}));
-    const { container } = renderButton(
+    renderButton(
       <MakeOrderButton entity="sales.Quotation" documentId="q1" doc={ACCEPTED} canWrite={false} />,
     );
     // Only the location probe renders: no button, no request.

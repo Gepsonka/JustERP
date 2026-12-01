@@ -78,7 +78,7 @@ async def _run_cleanup(pool: asyncpg.Pool, tenant_id: UUID) -> dict[str, Any]:
         ctx = HandlerContext(
             tenant_id=tenant_id,
             event_id=uuid.uuid4(),
-            connection=cast(asyncpg.Connection, engine_tx.connection),
+            connection=cast("asyncpg.Connection", engine_tx.connection),
         )
         result: dict[str, Any] = await attachment_cleanup(ctx)
         return result
@@ -112,7 +112,7 @@ async def _seed_attachment(
         created_days_ago,
     )
     assert row is not None
-    return cast(UUID, row["id"])
+    return cast("UUID", row["id"])
 
 
 def test_cleanup_schedule_registered() -> None:

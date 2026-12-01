@@ -4,8 +4,8 @@ import { fileURLToPath } from "node:url";
 import postcss from "postcss";
 import tailwindcss from "tailwindcss";
 import { describe, expect, it } from "vitest";
-import preset from "../tailwind-preset.js";
 import type { ThemeConfig } from "../src/theme/index.js";
+import preset from "../tailwind-preset.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const base = JSON.parse(
@@ -33,53 +33,51 @@ const extend = preset.theme?.extend as Record<string, unknown>;
 
 describe("tailwind preset token mapping", () => {
   it("covers every color token with its own variable", () => {
-    expect(new Set(referencedVars(extend["colors"]))).toEqual(new Set(Object.keys(base.colors)));
+    expect(new Set(referencedVars(extend.colors))).toEqual(new Set(Object.keys(base.colors)));
   });
 
   it("covers every radius and shadow token with its own variable", () => {
-    expect(new Set(referencedVars(extend["borderRadius"]))).toEqual(
-      new Set(Object.keys(base.radius)),
-    );
-    expect(new Set(referencedVars(extend["boxShadow"]))).toEqual(new Set(Object.keys(base.shadow)));
+    expect(new Set(referencedVars(extend.borderRadius))).toEqual(new Set(Object.keys(base.radius)));
+    expect(new Set(referencedVars(extend.boxShadow))).toEqual(new Set(Object.keys(base.shadow)));
   });
 
   it("maps fonts to the font tokens", () => {
-    const fonts = extend["fontFamily"] as Record<string, unknown>;
+    const fonts = extend.fontFamily as Record<string, unknown>;
     expect(new Set(referencedVars(fonts))).toEqual(
       new Set(Object.keys(base.fonts).map((key) => `font-${key}`)),
     );
   });
 
   it("maps the spacing scale to the spacing tokens", () => {
-    expect(new Set(referencedVars(extend["spacing"]))).toEqual(new Set(Object.keys(base.spacing)));
+    expect(new Set(referencedVars(extend.spacing))).toEqual(new Set(Object.keys(base.spacing)));
   });
 
   it("spot-checks the shadcn/ui names components use", () => {
-    const colors = extend["colors"] as Record<string, unknown>;
-    expect(colors["background"]).toBe("var(--background)");
-    expect(colors["foreground"]).toBe("var(--foreground)");
-    expect(colors["border"]).toBe("var(--border)");
-    expect(colors["input"]).toBe("var(--input)");
-    expect(colors["ring"]).toBe("var(--ring)");
-    const primary = colors["primary"] as Record<string, string>;
-    expect(primary["DEFAULT"]).toBe("var(--primary)");
-    expect(primary["foreground"]).toBe("var(--primary-foreground)");
-    const destructive = colors["destructive"] as Record<string, string>;
-    expect(destructive["DEFAULT"]).toBe("var(--destructive)");
-    expect(destructive["foreground"]).toBe("var(--destructive-foreground)");
-    const sidebar = colors["sidebar"] as Record<string, string>;
-    expect(sidebar["DEFAULT"]).toBe("var(--sidebar)");
-    expect(sidebar["accent"]).toBe("var(--sidebar-accent)");
-    const chart = colors["chart"] as Record<string, string>;
+    const colors = extend.colors as Record<string, unknown>;
+    expect(colors.background).toBe("var(--background)");
+    expect(colors.foreground).toBe("var(--foreground)");
+    expect(colors.border).toBe("var(--border)");
+    expect(colors.input).toBe("var(--input)");
+    expect(colors.ring).toBe("var(--ring)");
+    const primary = colors.primary as Record<string, string>;
+    expect(primary.DEFAULT).toBe("var(--primary)");
+    expect(primary.foreground).toBe("var(--primary-foreground)");
+    const destructive = colors.destructive as Record<string, string>;
+    expect(destructive.DEFAULT).toBe("var(--destructive)");
+    expect(destructive.foreground).toBe("var(--destructive-foreground)");
+    const sidebar = colors.sidebar as Record<string, string>;
+    expect(sidebar.DEFAULT).toBe("var(--sidebar)");
+    expect(sidebar.accent).toBe("var(--sidebar-accent)");
+    const chart = colors.chart as Record<string, string>;
     expect(chart["1"]).toBe("var(--chart-1)");
     expect(chart["6"]).toBe("var(--chart-6)");
-    const radii = extend["borderRadius"] as Record<string, string>;
-    expect(radii["md"]).toBe("var(--radius-md)");
-    const spacing = extend["spacing"] as Record<string, string>;
+    const radii = extend.borderRadius as Record<string, string>;
+    expect(radii.md).toBe("var(--radius-md)");
+    const spacing = extend.spacing as Record<string, string>;
     expect(spacing["4"]).toBe("var(--space-4)");
     expect(spacing["8"]).toBe("var(--space-8)");
-    const shadows = extend["boxShadow"] as Record<string, string>;
-    expect(shadows["md"]).toBe("var(--shadow-md)");
+    const shadows = extend.boxShadow as Record<string, string>;
+    expect(shadows.md).toBe("var(--shadow-md)");
   });
 
   it("contains no literal values, only var(--…) references", () => {

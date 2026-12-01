@@ -32,14 +32,14 @@ sent back RFC 5987-encoded in the download `Content-Disposition`.
 
 ## Endpoints
 
-| Method & path                                                              | Purpose                        | Success | Notes                                                        |
-| -------------------------------------------------------------------------- | ------------------------------ | ------- | ------------------------------------------------------------ |
-| `POST /api/v1/resource/{entity}/attachments/uploads`                       | Request an upload (new record) | `201`   | Write *or* create grant; `parent_id` stays `NULL` until the document is created |
-| `POST /api/v1/resource/{entity}/{document_id}/attachments/uploads`         | Request an upload              | `201`   | Write grant on the parent                                    |
-| `POST /api/v1/resource/{entity}/attachments/{attachment_id}/finalize`      | Finalize after the PUT         | `200`   | Verifies size, checksum, and image magic bytes               |
-| `GET /api/v1/resource/{entity}/{document_id}/attachments?limit=&field_name=` | List files on a document     | `200`   | `limit` default 100, max 200; `field_name` optional          |
-| `GET /api/v1/resource/{entity}/attachments/{attachment_id}`                | One file + fresh download URL  | `200`   |                                                              |
-| `DELETE /api/v1/resource/{entity}/attachments/{attachment_id}`             | Delete                         | `204`   | Soft delete; purged later                                    |
+| Method & path                                                                | Purpose                        | Success | Notes                                                                           |
+| ---------------------------------------------------------------------------- | ------------------------------ | ------- | ------------------------------------------------------------------------------- |
+| `POST /api/v1/resource/{entity}/attachments/uploads`                         | Request an upload (new record) | `201`   | Write _or_ create grant; `parent_id` stays `NULL` until the document is created |
+| `POST /api/v1/resource/{entity}/{document_id}/attachments/uploads`           | Request an upload              | `201`   | Write grant on the parent                                                       |
+| `POST /api/v1/resource/{entity}/attachments/{attachment_id}/finalize`        | Finalize after the PUT         | `200`   | Verifies size, checksum, and image magic bytes                                  |
+| `GET /api/v1/resource/{entity}/{document_id}/attachments?limit=&field_name=` | List files on a document       | `200`   | `limit` default 100, max 200; `field_name` optional                             |
+| `GET /api/v1/resource/{entity}/attachments/{attachment_id}`                  | One file + fresh download URL  | `200`   |                                                                                 |
+| `DELETE /api/v1/resource/{entity}/attachments/{attachment_id}`               | Delete                         | `204`   | Soft delete; purged later                                                       |
 
 Requesting an upload declares `filename`, `size`, and `content_type` and
 returns `{ id, status: "pending", upload_url, expires_in, filename }`.
@@ -69,16 +69,16 @@ internal URL, only short-lived presigned URLs (see limits below).
 
 ## Limits
 
-| Setting (env)                | Default                                    | Meaning                                                      |
-| ---------------------------- | ------------------------------------------ | ------------------------------------------------------------ |
-| `S3_ENDPOINT_URL`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_REGION` | dev compose values in `.env.example` | S3-compatible storage; the API creates the bucket at boot (best-effort) |
-| `ATTACHMENTS_MAX_BYTES`      | 25,000,000 (25 MB)                         | Largest single file                                          |
-| `ATTACHMENTS_ALLOWED_TYPES`  | PDF, Office, zip, `application/octet-stream`, plain text, CSV, HTML, PNG/JPEG/GIF/WebP, SVG | General allow-list (comma-separated override) |
-| `ATTACHMENTS_IMAGE_TYPES`    | PNG, JPEG, GIF, WebP                       | `image` fields accept only these raster types (never SVG/HTML) |
-| `ATTACHMENTS_URL_EXPIRY_SECONDS` | 900 (15 min)                           | Presigned upload/download URL lifetime                       |
-| `ATTACHMENTS_PENDING_TTL_HOURS` | 24                                      | How long a `pending` upload waits for finalize/claim         |
-| `ATTACHMENTS_RETENTION_DAYS` | 30                                         | How long a soft-deleted file is kept before the hard purge   |
-| `ATTACHMENTS_CLEANUP_BATCH`  | 500                                        | Rows touched per cleanup run, per category                   |
+| Setting (env)                                                                 | Default                                                                                     | Meaning                                                                 |
+| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `S3_ENDPOINT_URL`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_REGION` | dev compose values in `.env.example`                                                        | S3-compatible storage; the API creates the bucket at boot (best-effort) |
+| `ATTACHMENTS_MAX_BYTES`                                                       | 25,000,000 (25 MB)                                                                          | Largest single file                                                     |
+| `ATTACHMENTS_ALLOWED_TYPES`                                                   | PDF, Office, zip, `application/octet-stream`, plain text, CSV, HTML, PNG/JPEG/GIF/WebP, SVG | General allow-list (comma-separated override)                           |
+| `ATTACHMENTS_IMAGE_TYPES`                                                     | PNG, JPEG, GIF, WebP                                                                        | `image` fields accept only these raster types (never SVG/HTML)          |
+| `ATTACHMENTS_URL_EXPIRY_SECONDS`                                              | 900 (15 min)                                                                                | Presigned upload/download URL lifetime                                  |
+| `ATTACHMENTS_PENDING_TTL_HOURS`                                               | 24                                                                                          | How long a `pending` upload waits for finalize/claim                    |
+| `ATTACHMENTS_RETENTION_DAYS`                                                  | 30                                                                                          | How long a soft-deleted file is kept before the hard purge              |
+| `ATTACHMENTS_CLEANUP_BATCH`                                                   | 500                                                                                         | Rows touched per cleanup run, per category                              |
 
 The declared content type is never trusted for rendering: every
 download URL carries `Content-Disposition: attachment`, so files

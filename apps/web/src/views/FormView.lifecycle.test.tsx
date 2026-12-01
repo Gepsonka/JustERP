@@ -1,16 +1,15 @@
-import { delay, http, HttpResponse } from "msw";
+import { useSessionStore, type CompiledView, type EntityMeta, useUiStore } from "@justerp/engine";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { axe } from "vitest-axe";
-import { describe, expect, it, vi } from "vitest";
-import { useSessionStore, type CompiledView, type EntityMeta } from "@justerp/engine";
+import { delay, http, HttpResponse } from "msw";
 import { useLocation } from "react-router-dom";
+import { describe, expect, it } from "vitest";
+import { axe } from "vitest-axe";
+import { useDocumentList } from "../engine/metadata.js";
 import { server } from "../test/msw/server.js";
 import { renderWithProviders } from "../test/render.js";
 import { FormView } from "./FormView.js";
-import { useUiStore } from "@justerp/engine";
 import { docStatusOf } from "./useDocumentActions.js";
-import { useDocumentList } from "../engine/metadata.js";
 
 const ENTITY = "test.Order";
 const OTHER = "test.Other";
@@ -108,7 +107,7 @@ function useOrderBackend(
     }),
     http.get(`/api/v1/resource/${ENTITY}/:id`, ({ params }) => {
       state.gets.detail += 1;
-      const found = state.records.find((record) => record["id"] === params["id"]);
+      const found = state.records.find((record) => record.id === params.id);
       if (found === undefined) return json(404, { title: "not found" });
       return HttpResponse.json(found);
     }),
@@ -126,24 +125,24 @@ function useOrderBackend(
         state.failNextPatch = undefined;
         return json(failure.status, failure.body);
       }
-      const index = state.records.findIndex((record) => record["id"] === params["id"]);
+      const index = state.records.findIndex((record) => record.id === params.id);
       if (index === -1) return json(404, { title: "not found" });
       const body = (await request.json()) as Record<string, unknown>;
       state.patches.push(body);
       if (state.delayPatchMs !== undefined) await delay(state.delayPatchMs);
       const current = state.records[index] as Record<string, unknown>;
-      if (body["version"] !== current["version"]) {
+      if (body.version !== current.version) {
         return json(409, {
           title: "modified concurrently",
-          details: { current_version: current["version"] },
+          details: { current_version: current.version },
         });
       }
-      const next = { ...current, ...body, version: (current["version"] as number) + 1 };
+      const next = { ...current, ...body, version: (current.version as number) + 1 };
       state.records[index] = next;
       return HttpResponse.json(next);
     }),
     http.post(`/api/v1/resource/${ENTITY}/:id/actions/:action`, async ({ params, request }) => {
-      const action = String(params["action"]);
+      const action = String(params.action);
       const key = request.headers.get("Idempotency-Key");
       const body = (await request.json()) as Record<string, unknown>;
       // Log every attempt (including failed ones) so retry tests can
@@ -156,15 +155,15 @@ function useOrderBackend(
         if (failure === "network") return HttpResponse.error();
         return json(failure.status, failure.body);
       }
-      const record = state.records.find((item) => item["id"] === params["id"]);
+      const record = state.records.find((item) => item.id === params.id);
       if (record === undefined) return json(404, { title: "not found" });
-      if (body["version"] !== record["version"]) {
+      if (body.version !== record.version) {
         return json(409, {
           title: "modified concurrently",
-          details: { current_version: record["version"] },
+          details: { current_version: record.version },
         });
       }
-      const status = record["docstatus"] as number;
+      const status = record.docstatus as number;
       if (action === "submit") {
         if (status !== 0) {
           return json(400, {
@@ -172,7 +171,7 @@ function useOrderBackend(
             errors: [{ field: "docstatus", message: "only drafts can be submitted" }],
           });
         }
-        Object.assign(record, { docstatus: 1, version: (record["version"] as number) + 1 });
+        Object.assign(record, { docstatus: 1, version: (record.version as number) + 1 });
         return HttpResponse.json(record);
       }
       if (action === "cancel") {
@@ -182,7 +181,7 @@ function useOrderBackend(
             errors: [{ field: "docstatus", message: "only submitted documents can be cancelled" }],
           });
         }
-        Object.assign(record, { docstatus: 2, version: (record["version"] as number) + 1 });
+        Object.assign(record, { docstatus: 2, version: (record.version as number) + 1 });
         return HttpResponse.json(record);
       }
       if (action === "amend") {
@@ -195,7 +194,7 @@ function useOrderBackend(
         const amended = {
           ...record,
           id: "rec-amended",
-          name: `${record["name"]}-1`,
+          name: `${String(record.name)}-1`,
           docstatus: 0,
           version: 1,
         };
@@ -205,7 +204,7 @@ function useOrderBackend(
       const workflow = meta.workflow;
       const transition = workflow?.transitions.find((item) => item.name === action);
       if (transition === undefined) return json(404, { title: "unknown action" });
-      if (transition.require_comment === true && body["comment"] === undefined) {
+      if (transition.require_comment === true && body.comment === undefined) {
         return json(400, {
           title: "needs a comment",
           errors: [{ field: "comment", message: "required" }],
@@ -213,7 +212,7 @@ function useOrderBackend(
       }
       Object.assign(record, {
         workflow_state: transition.to,
-        version: (record["version"] as number) + 1,
+        version: (record.version as number) + 1,
       });
       return HttpResponse.json(record);
     }),
@@ -396,7 +395,7 @@ describe("<FormView> document lifecycle", () => {
       expect(state.actions).toHaveLength(1);
     });
     expect(state.actions[0]?.action).toBe("submit");
-    expect(state.actions[0]?.body["version"]).toBe(2);
+    expect(state.actions[0]?.body.version).toBe(2);
     expect(typeof state.actions[0]?.key).toBe("string");
     expect(state.actions[0]?.key).not.toBe("");
   });
@@ -407,7 +406,7 @@ describe("<FormView> document lifecycle", () => {
     const user = userEvent.setup();
     renderForm("rec-1");
 
-    const phone = (await screen.findByLabelText(/Phone/)) as HTMLInputElement;
+    const phone = await screen.findByLabelText<HTMLInputElement>(/Phone/);
     await user.clear(phone);
     await user.type(phone, "555-0200");
     await user.click(screen.getByRole("button", { name: "Submit" }));
@@ -420,8 +419,8 @@ describe("<FormView> document lifecycle", () => {
       expect(state.actions).toHaveLength(1);
     });
     // The submit carries the version the save just wrote.
-    expect(state.actions[0]?.body["version"]).toBe(3);
-    expect(state.records[0]?.["phone"]).toBe("555-0200");
+    expect(state.actions[0]?.body.version).toBe(3);
+    expect(state.records[0]?.phone).toBe("555-0200");
   });
 
   it("aborts the submit when the save fails", async () => {
@@ -434,7 +433,7 @@ describe("<FormView> document lifecycle", () => {
     const user = userEvent.setup();
     renderForm("rec-1");
 
-    const phone = (await screen.findByLabelText(/Phone/)) as HTMLInputElement;
+    const phone = await screen.findByLabelText<HTMLInputElement>(/Phone/);
     await user.clear(phone);
     await user.type(phone, "555-0200");
     await user.click(screen.getByRole("button", { name: "Submit" }));
@@ -479,7 +478,7 @@ describe("<FormView> document lifecycle", () => {
     await waitFor(() => {
       expect(state.comments).toHaveLength(1);
     });
-    expect(state.comments[0]?.["body"]).toBe("Duplicate order");
+    expect(state.comments[0]?.body).toBe("Duplicate order");
   });
 
   it("posts no comment for an empty cancel reason", async () => {
@@ -534,9 +533,9 @@ describe("<FormView> document lifecycle", () => {
       expect(state.actions).toHaveLength(1);
     });
     expect(state.actions[0]?.action).toBe("amend");
-    const amended = state.records.find((record) => record["id"] === "rec-amended");
-    expect(amended?.["name"]).toBe("CUST-00001-1");
-    expect(amended?.["docstatus"]).toBe(0);
+    const amended = state.records.find((record) => record.id === "rec-amended");
+    expect(amended?.name).toBe("CUST-00001-1");
+    expect(amended?.docstatus).toBe(0);
     // The cancelled original keeps its own form state (no Draft flip).
     expect(screen.getByTitle("Document state: Cancelled")).toBeInTheDocument();
   });
@@ -575,7 +574,7 @@ describe("<FormView> document lifecycle", () => {
 
     await user.click(await screen.findByRole("button", { name: "Submit" }));
     // Someone else saves first: the submit now carries a stale version.
-    (state.records[0] as Record<string, unknown>)["version"] = 9;
+    state.records[0]!.version = 9;
     await user.click(await screen.findByRole("button", { name: "Submit" }));
 
     expect(
@@ -622,7 +621,7 @@ describe("<FormView> document lifecycle", () => {
 
     await user.click(await screen.findByRole("button", { name: "Submit" }));
     // Someone else submits first: our submit lands on a submitted document.
-    (state.records[0] as Record<string, unknown>)["docstatus"] = 1;
+    state.records[0]!.docstatus = 1;
     await user.click(await screen.findByRole("button", { name: "Submit" }));
 
     expect(await screen.findByText(/only drafts can be submitted/)).toBeInTheDocument();
@@ -689,7 +688,7 @@ describe("<FormView> document lifecycle", () => {
     const user = userEvent.setup();
     renderForm("rec-1");
 
-    const phone = (await screen.findByLabelText(/Phone/)) as HTMLInputElement;
+    const phone = await screen.findByLabelText<HTMLInputElement>(/Phone/);
     await user.clear(phone);
     await user.type(phone, "555-0200");
     await user.click(screen.getByRole("button", { name: "Submit" }));
@@ -701,8 +700,8 @@ describe("<FormView> document lifecycle", () => {
       expect(state.actions).toHaveLength(2);
     });
     // Both attempts carry the post-save version, and the key is identical.
-    expect(state.actions[0]?.body["version"]).toBe(3);
-    expect(state.actions[1]?.body["version"]).toBe(3);
+    expect(state.actions[0]?.body.version).toBe(3);
+    expect(state.actions[1]?.body.version).toBe(3);
     expect(state.actions[1]?.key).toBe(state.actions[0]?.key);
     expect(await screen.findByTitle("Document state: Submitted")).toBeInTheDocument();
   });
@@ -724,7 +723,7 @@ describe("<FormView> document lifecycle", () => {
     await waitFor(() => {
       expect(state.comments).toHaveLength(1);
     });
-    expect(state.comments[0]?.["body"]).toBe("Duplicate order");
+    expect(state.comments[0]?.body).toBe("Duplicate order");
   });
 
   it("navigates to the amendment on amend retry", async () => {
@@ -807,7 +806,7 @@ describe("<FormView> document lifecycle", () => {
     const user = userEvent.setup();
     renderForm("rec-1");
 
-    const phone = (await screen.findByLabelText(/Phone/)) as HTMLInputElement;
+    const phone = await screen.findByLabelText<HTMLInputElement>(/Phone/);
     await user.clear(phone);
     await user.type(phone, "555-0200");
     await user.click(screen.getByRole("button", { name: "Save" }));
@@ -964,7 +963,7 @@ describe("<FormView> lifecycle with workflow", () => {
     await user.click(await screen.findByRole("button", { name: "Send for Approval" }));
     expect(await findToast("Send for Approval done.")).toBeInTheDocument();
     expect(state.actions).toHaveLength(1);
-    expect(state.actions[0]?.body["version"]).toBe(2);
+    expect(state.actions[0]?.body.version).toBe(2);
     await waitFor(() => {
       expect(screen.queryByRole("button", { name: "Send for Approval" })).not.toBeInTheDocument();
     });
@@ -989,7 +988,7 @@ describe("<FormView> lifecycle with workflow", () => {
     await waitFor(() => {
       expect(state.actions).toHaveLength(1);
     });
-    expect(state.actions[0]?.body["comment"]).toBe("Too risky");
+    expect(state.actions[0]?.body.comment).toBe("Too risky");
     expect(await findToast("Reject Back done.")).toBeInTheDocument();
   });
 
