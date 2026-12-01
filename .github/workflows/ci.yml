@@ -22,7 +22,7 @@ concurrency:
 jobs:
   scope:
     name: select scopes
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 5
     outputs:
       python: ${{ steps.scopes.outputs.python }}
@@ -84,7 +84,7 @@ jobs:
     name: CI result
     if: always()
     needs: [scope, tests]
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 2
     steps:
       - name: every selected job passed

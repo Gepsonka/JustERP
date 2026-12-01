@@ -25,7 +25,7 @@ concurrency:
 jobs:
   deploy:
     name: build and deploy docs to Pages
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 15
     environment:
       name: github-pages
@@ -37,7 +37,7 @@ jobs:
       # v4.4.0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
-          node-version: 22
+          node-version: 22.23.2
           cache: pnpm
       # v5
       - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b
