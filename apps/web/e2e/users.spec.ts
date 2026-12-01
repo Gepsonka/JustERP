@@ -284,3 +284,47 @@ test("accept invitation on desktop (light)", async ({ page }) => {
 test("accept invitation at 375px (dark)", async ({ page }) => {
   await runAcceptFlow(page, 375, "dark");
 });
+
+/** Set-password links (invitation, recovery) post their token to the auth sidecar. */
+async function stubResetPassword(page: Page, bodies: unknown[]): Promise<void> {
+  await page.route("**/auth/reset-password**", async (route) => {
+    bodies.push(route.request().postDataJSON());
+    await json(route, 200, { status: true });
+  });
+}
+
+async function runInvitationLinkFlow(page: Page, width: number, scheme: "light" | "dark") {
+  await page.emulateMedia({ colorScheme: scheme });
+  await page.setViewportSize({ width, height: 800 });
+  await installBackend(page);
+  const bodies: unknown[] = [];
+  await stubResetPassword(page, bodies);
+  await page.goto("/accept-invitation?token=e2e-invite");
+  await page.getByLabel("Your email address").fill("test@example.com");
+  await page.getByLabel("Choose a password").fill("invited-secret-1");
+  await page.getByRole("button", { name: "Set password and continue" }).click();
+  await expect(page.getByText("Acme")).toBeVisible();
+  expect(bodies).toEqual([{ token: "e2e-invite", newPassword: "invited-secret-1" }]);
+  await page.getByRole("button", { name: "Accept and join" }).click();
+  await expect(page).toHaveURL("/");
+}
+
+test("invitation link sets a password, then joins (desktop light)", async ({ page }) => {
+  await runInvitationLinkFlow(page, 1280, "light");
+});
+
+test("invitation link sets a password, then joins (375px dark)", async ({ page }) => {
+  await runInvitationLinkFlow(page, 375, "dark");
+});
+
+test("recovery link saves a new password and returns to sign-in", async ({ page }) => {
+  await installBackend(page);
+  const bodies: unknown[] = [];
+  await stubResetPassword(page, bodies);
+  await page.goto("/reset-password?token=e2e-recovery");
+  await expect(page.getByRole("heading", { name: "Choose a new password" })).toBeVisible();
+  await page.getByLabel("New password", { exact: true }).fill("recovered-secret-1");
+  await page.getByRole("button", { name: "Save password" }).click();
+  await expect(page.getByRole("heading", { name: "Sign in to JustERP" })).toBeVisible();
+  expect(bodies).toEqual([{ token: "e2e-recovery", newPassword: "recovered-secret-1" }]);
+});
