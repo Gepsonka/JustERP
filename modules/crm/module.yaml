@@ -5,7 +5,7 @@ version: 0.3.0
 python_package: erp_crm
 frontend_package: "@justerp/module-crm"
 i18n:
-  languages: [de, ja]
+  languages: [de, ja, hu]
 application: true
 category: Sales
 summary: Customer master data and sales pipeline
