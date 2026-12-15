@@ -52,7 +52,7 @@
   "compliance.subject.entity": "Entitás",
   "compliance.subject.entity_placeholder": "pl. crm.Contact",
   "compliance.subject.document_id": "Dokumentum azonosító",
-  "compliance.subject.document_id_placeholder": "Record UUID",
+  "compliance.subject.document_id_placeholder": "Rekord UUID-ja",
   "compliance.subject.done": "Az érintetti export elkészült: {id}",
   "compliance.subject.download": "JSON letöltése",
   "compliance.exports.kind.full": "Teljes bérlői export",

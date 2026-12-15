@@ -115,7 +115,7 @@ def test_i18n_languages_reject_unknown_and_pseudo(tmp_path: Path) -> None:
 def test_crm_manifest_declares_proven_languages() -> None:
     manifest = load_manifest(repo_root() / "modules" / "crm" / "module.yaml")
 
-    assert manifest.i18n_languages == ("de", "ja")
+    assert manifest.i18n_languages == ("de", "ja", "hu")
 
 
 def test_missing_name_fails(tmp_path: Path) -> None:
