@@ -1627,6 +1627,12 @@ COPY --from=builder /src/apps ./apps
 {runtime_modules}
 COPY --from=builder /src/tools/erp-cli ./tools/erp-cli
 COPY --from=builder /src/pyproject.toml /src/uv.lock ./
+# The migrate role applies the platform migrations, then the modules; the
+# CLI lives in the venv and finds db/, modules/ and schemas/ through
+# JUSTERP_REPO_ROOT.
+COPY db/migrations ./db/migrations
+COPY schemas ./schemas
+ENV JUSTERP_REPO_ROOT=/app
 COPY {_ctx_path(out_prefix, "entrypoint.sh")} ./entrypoint.sh
 USER app
 ENTRYPOINT ["/app/entrypoint.sh"]
@@ -1642,7 +1648,7 @@ set -eu
 case "${{ERP_ROLE:-api}}" in
   api) exec uvicorn erp_api.main:app --host 0.0.0.0 --port "${{PORT:-8000}}" ;;
   worker) exec python -m erp_worker.main ;;
-  migrate) exec erp modules upgrade --all "$@" ;;
+  migrate) erp db migrate && exec erp modules upgrade --all "$@" ;;
   *) echo "unknown ERP_ROLE: $ERP_ROLE (want api|worker|migrate)" >&2; exit 1 ;;
 esac
 """
@@ -1729,8 +1735,11 @@ def render_compose(
     out_prefix: str,
     build_context: str | None,
 ) -> str:
-    """Compose stack running the distribution against a local Postgres.
+    """Compose stack running the distribution on its own Postgres 17.
 
+    The bundled ``db`` service is plain ``postgres:17`` (no extension beyond
+    pgcrypto, which every Postgres ships); ``migrate`` applies the platform
+    and module migrations before ``auth``, ``api`` and ``worker`` start.
     Environment variables match the settings classes exactly: the api reads
     ``ENGINE_DATABASE_URL`` (``erp_core.db.EngineSettings``) plus the
     ``JWT_*`` JWKS settings (``erp_core.auth.JwtSettings``); the worker
@@ -1740,10 +1749,10 @@ def render_compose(
     covered by ``test_generated_compose_uses_known_variables``.
     """
     _ = fetched
-    engine_default = "postgresql://erp_engine:postgres@host.docker.internal:54322/postgres"
-    worker_default = "postgresql://erp_worker:postgres@host.docker.internal:54322/postgres"
-    admin_default = "postgresql://postgres:postgres@host.docker.internal:54322/postgres"
-    auth_db_default = "postgresql://erp_auth:postgres@host.docker.internal:54322/postgres"
+    engine_default = "postgresql://erp_engine:postgres@db:5432/justerp"
+    worker_default = "postgresql://erp_worker:postgres@db:5432/justerp"
+    admin_default = "postgresql://postgres:postgres@db:5432/justerp"
+    auth_db_default = "postgresql://erp_auth:postgres@db:5432/justerp"
     # The sidecar believes X-Forwarded-For only from the web container's
     # nginx, which gets a fixed address; never the whole subnet (the Docker
     # gateway browsers may arrive from is in it).
@@ -1774,14 +1783,17 @@ def render_compose(
     store_default = "/data/module-store"
     return f"""# {_header(dist)}
 # Modules: {modules_comment}.
-# Starts a working stack against a local Postgres on the host (port 54322,
-# reached from containers via host.docker.internal). The `auth` sidecar
+# Starts a working stack on its own Postgres 17 (`db`, data in the `pgdata`
+# volume): `migrate` applies the platform and module migrations, then
+# `auth`, `api` and `worker` start. For an external Postgres 17 (RDS, Cloud
+# SQL, Neon, ...; only pgcrypto is needed) set the four *DATABASE_URL
+# variables and drop the `db` service and the dependencies on it. The `auth` sidecar
 # issues the tokens: JWT_ISS must be the same on `auth` and `api`, and
 # JWT_JWKS_URL only needs to be reachable from inside the container.
 # AUTH_SECRET and AUTH_INTERNAL_SECRET have no defaults on purpose: set
 # them (long random values) before `docker compose up`. Passwords below are the
 # `.env.example` local-dev defaults; deployments override every variable
-# from their secrets manager. Run the database upgrade once with
+# from their secrets manager. Re-run the upgrade after a new release with
 # `docker compose run --rm migrate` (never against a shared database).
 # Runtime module installs (Python requirements only — system libraries need
 # a rebuild) land in the shared `module-store` volume both `api` and the
@@ -1804,8 +1816,12 @@ services:
     ports:
       - "8000:8000"
     depends_on:
-      - rustfs
-      - auth
+      migrate:
+        condition: service_completed_successfully
+      rustfs:
+        condition: service_started
+      auth:
+        condition: service_started
     volumes:
       - module-store:{store_default}
   worker:
@@ -1816,7 +1832,10 @@ services:
       ENGINE_DATABASE_URL: ${{ENGINE_DATABASE_URL:-{engine_default}}}
       JUSTERP_MODULE_STORE: {store_default}
     depends_on:
-      - api
+      migrate:
+        condition: service_completed_successfully
+      api:
+        condition: service_started
     volumes:
       - module-store:{store_default}
   auth:
@@ -1832,6 +1851,9 @@ services:
       AUTH_INTERNAL_SECRET: ${{AUTH_INTERNAL_SECRET:?set AUTH_INTERNAL_SECRET}}
       JWT_AUD: ${{JWT_AUD:-authenticated}}
       JWT_ISS: ${{JWT_ISS:-{public_default}/auth}}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
   web:
     image: {web_tag(dist)}
 {web_build}    ports:
@@ -1848,6 +1870,21 @@ services:
       ERP_ROLE: migrate
       DATABASE_URL: ${{DATABASE_URL:-{admin_default}}}
     restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_PASSWORD: ${{POSTGRES_PASSWORD:-postgres}}
+      POSTGRES_DB: justerp
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d justerp"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
   rustfs:
     image: rustfs/rustfs:1.0.4
     command: ["--console-address", ":9001"]
@@ -1861,6 +1898,7 @@ networks:
       config:
         - subnet: ${{JUSTERP_COMPOSE_SUBNET:-{subnet_default}}}
 volumes:
+  pgdata:
   rustfs-data:
   module-store:
 """
