@@ -3,12 +3,12 @@ title: "Localization architecture"
 ---
 
 Issue 254 built the kernel language mechanism end to end; issue 64 adds
-Hungarian (beta, machine-assisted first draft pending native review) for
-the Phase 3 finance application and finance-facing kernel menus, country
-pack hooks, module error codes and the formatting audit. The kernel
-catalog is marked partial: access-role/matrix, user, custom-field and
-theme admin screens still contain English source values, reported honestly
-by `erp i18n stats`.
+Hungarian (beta, machine-assisted draft pending native review) for the
+Phase 3 finance application, country pack hooks, module error codes and
+the formatting audit. Issue 337 filled every remaining Hungarian key, so
+the kernel and every module that ships a `hu.json` are complete; the few
+values still equal to English are codes and examples, reported honestly by
+`erp i18n stats`.
 
 ## The pieces
 
