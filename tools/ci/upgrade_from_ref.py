@@ -186,9 +186,9 @@ def scratch_engine_url_for(admin_url: str, db_name: str) -> str:
 
     The engine pool must connect as ``erp_engine`` (password ``postgres``
     per ``0001_platform.sql``, matching CI's ``ENGINE_DATABASE_URL``),
-    never as the admin superuser: the RLS policies target ``erp_engine``
-    and superusers bypass RLS, so compiling as superuser would leak every
-    tenant's customizations into one document (phantom collisions).
+    never as the admin superuser: the upgrade must exercise the same role
+    and grants the running engine has (the compiler scopes each read to
+    one tenant itself).
     """
     base = scratch_url_for(admin_url, db_name)
     scheme, rest = base.split("://", 1)
