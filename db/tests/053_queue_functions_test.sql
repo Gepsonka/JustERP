@@ -3,7 +3,7 @@
 -- Covers the plain-Postgres transport behind the worker: send/read with a
 -- visibility timeout, delayed sends, archive/delete/pop, create, unknown
 -- queues, claim crash-replay, and the grant edges (the engine cannot read
--- queues, anon/authenticated cannot touch the schema). Everything runs in
+-- queues, public cannot touch the schema). Everything runs in
 -- one rolled-back transaction. True two-session concurrency (two readers
 -- never get the same message via SKIP LOCKED) lives in the Python suite
 -- (`test_concurrent_readers_split_messages` opens two real connections):
