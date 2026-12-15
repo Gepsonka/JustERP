@@ -1,9 +1,11 @@
 """Engine database pool and per-request transaction context.
 
 ``ARCHITECTURE.md`` §6.4, §6.6, §11: every request runs in one transaction on
-the ``erp_engine`` role (which has no ``BYPASSRLS``) with ``app.tenant_id`` /
-``app.user_id`` set transaction-locally. A connection that never sets the
-context sees no rows (RLS).
+the ``erp_engine`` role. Tenant isolation is the engine's job (issue #343):
+the transaction hands out a :class:`~erp_core.data.TenantConnection` scoped to
+the request's tenant, and every statement carries the tenant predicate
+itself. ``app.user_id`` is still set transaction-locally, for the audit
+triggers only; it grants nothing.
 
 Pooler note (§6.6): when connecting through PgBouncer in transaction mode,
 asyncpg prepared statements must be disabled, hence
@@ -25,6 +27,7 @@ import asyncpg
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from erp_core.data.connection import TenantConnection
 from erp_core.outbox import emit_event
 
 if TYPE_CHECKING:  # runtime uses lazy imports to avoid import cycles
@@ -165,13 +168,17 @@ class EngineTransaction:
     """
 
     def __init__(self, connection: EngineConnection, *, tenant_id: UUID | None = None) -> None:
-        self._connection = connection
+        if tenant_id is None and isinstance(connection, TenantConnection):
+            tenant_id = connection.tenant_id
+        self._connection: EngineConnection = (
+            TenantConnection(connection, tenant_id) if tenant_id is not None else connection
+        )
         self._tenant_id = tenant_id
         self._after_commit: list[AfterCommitCallback] = []
 
     @property
     def connection(self) -> EngineConnection:
-        """The underlying tenant-scoped connection (still inside the transaction)."""
+        """The tenant-scoped connection (a :class:`TenantConnection`), inside the transaction."""
         return self._connection
 
     @property
@@ -228,10 +235,6 @@ class EngineTransaction:
         """
         tenant_id = self._tenant_id
         if tenant_id is None:
-            tenant_id = await self._connection.fetchval(
-                "SELECT nullif(current_setting('app.tenant_id', true), '')::uuid"
-            )
-        if tenant_id is None:
             raise MembershipRevokedError("no tenant context set for this transaction")
         return await emit_event(
             self._connection,
@@ -261,9 +264,8 @@ async def _enforce_membership(
 ) -> None:
     """Reject tokens whose tenant access was revoked (§15.1).
 
-    Runs inside the tenant-scoped transaction, so RLS confines every check
-    to the token's own tenant: a user proves membership with a visible
-    ``core.user_role`` row, a service account with an enabled
+    Every check names the token's own tenant: a user proves membership with
+    a ``core.user_role`` row, a service account with an enabled
     ``core.service_account`` row.
     """
     try:
@@ -325,12 +327,10 @@ async def current_roles_for(
     Profile changes apply to the next request without waiting for a token
     refresh. Profile-derived grants live in ``core.user_role`` too (marked
     by ``granted_via_profile_id``), so they are included automatically.
-    The caller must scope the connection first (``app.tenant_id``),
-    because forced RLS hides every row otherwise.
     """
     rows = await connection.fetch(
         "SELECT r.name FROM core.role r"
-        " JOIN core.user_role m ON m.role_id = r.id"
+        " JOIN core.user_role m ON m.tenant_id = r.tenant_id AND m.role_id = r.id"
         " WHERE m.tenant_id = $1 AND m.user_id = $2"
         " ORDER BY r.name",
         UUID(str(tenant_id)),
@@ -349,9 +349,9 @@ async def engine_transaction_for(
 ) -> AsyncIterator[EngineTransaction]:
     """Open one tenant-scoped transaction for ``(user_id, tenant_id)``.
 
-    Sets ``app.tenant_id`` / ``app.user_id`` transaction-locally (§6.4),
-    enforces the §15.1 membership check, then yields an
-    :class:`EngineTransaction`. Commits on clean exit (running
+    Sets ``app.user_id`` transaction-locally (for audit), enforces the
+    §15.1 membership check, then yields an :class:`EngineTransaction` whose
+    connection is scoped to ``tenant_id`` (§6.4). Commits on clean exit (running
     ``after_commit`` callbacks) and rolls back on any exception, in which
     case callbacks never run and the rollback discards everything written in
     the transaction, including audit and outbox rows.
@@ -362,7 +362,6 @@ async def engine_transaction_for(
         transaction = connection.transaction()
         await transaction.start()
         try:
-            await connection.execute("SELECT set_config('app.tenant_id', $1, true)", tenant_id)
             await connection.execute("SELECT set_config('app.user_id', $1, true)", user_id)
             await _enforce_membership(
                 connection,
@@ -391,9 +390,8 @@ async def engine_transaction_for_job(
 ) -> AsyncIterator[EngineTransaction]:
     """Open one tenant-scoped transaction for a worker job or handler.
 
-    Like :func:`engine_transaction_for` it sets ``app.tenant_id``
-    transaction-locally on the ``erp_engine`` role, so forced RLS still
-    confines every query to the job's tenant. Unlike requests, jobs carry
+    Like :func:`engine_transaction_for` its connection is scoped to the
+    job's tenant, so every query carries that tenant. Unlike requests, jobs carry
     no live user session, so there is **no membership check**: the message
     was enqueued from an authorized context (request, schedule, or another
     job) that already proved access. ``user_id`` records the actor for
@@ -406,7 +404,6 @@ async def engine_transaction_for_job(
         transaction = connection.transaction()
         await transaction.start()
         try:
-            await connection.execute("SELECT set_config('app.tenant_id', $1, true)", str(tenant_id))
             await connection.execute(
                 "SELECT set_config('app.user_id', $1, true)", user_id if user_id is not None else ""
             )
@@ -442,20 +439,17 @@ async def update_active_tenant(tx: EngineTransaction, *, user_id: UUID, tenant_i
 async def list_user_tenants(user_id: UUID) -> list[dict[str, Any]]:
     """List the tenants ``user_id`` holds a role in (§15.1).
 
-    Runs on the engine pool outside any tenant scope: a tenant-scoped
-    transaction would hide every other tenant by RLS. The connection sets
-    only ``app.user_id``, so the ``user_role_self_read`` /
-    ``tenant_member_read`` policies (migration 0016) plus
-    ``tenant_member_self_read`` (migration 0062) reveal exactly the
-    caller's own memberships — one row per membership with ``{"id",
-    "name", "slug", "default_company_id"}`` ordered by name. Only
+    Runs on the engine pool outside any tenant scope, the one deliberate
+    cross-tenant read of a request: every row is keyed by the caller's own
+    ``user_id`` (``core.user_role`` / ``core.tenant_member``), so it reveals
+    exactly the caller's own memberships — one row per membership with
+    ``{"id", "name", "slug", "default_company_id"}`` ordered by name. Only
     id/name/slug and the caller's own default company cross the tenant
     boundary, never tenant data. Deactivated memberships (issue #215)
     are hidden, so switching back requires reactivation.
     """
     pool = await get_pool()
     async with pool.acquire() as connection, connection.transaction():
-        await connection.execute("SELECT set_config('app.user_id', $1, true)", str(user_id))
         rows = await connection.fetch(
             "SELECT t.id, t.name, t.slug,"
             " core.my_default_company(t.id, $1) AS default_company_id"

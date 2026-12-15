@@ -1,0 +1,282 @@
+"""Fail when Python code runs tenant-table SQL without a tenant predicate.
+
+Tenant isolation lives in the engine, not in Postgres row-level security
+(issue #343, ``ARCHITECTURE.md`` §6.4). This guard reads every SQL literal
+in the runtime Python sources (kernel, apps, modules, CLI) and proves with
+:func:`erp_core.data.tenant_sql.analyze` that each reference to a tenant
+table is anchored to the tenant (``alias.tenant_id = $n``, a join to an
+anchored table, or a ``tenant_id`` insert column fed from ``$n``).
+
+A "SQL literal" is a maximal string expression — a constant, implicit or
+``+`` concatenation, or f-string — that starts with ``SELECT``/``WITH``/
+``INSERT``/``UPDATE``/``DELETE`` and names a relation. f-string
+placeholders become opaque identifiers, so a dynamic table name counts as a
+tenant table and a dynamic ``WHERE`` cannot prove anything.
+
+Module code must also not reach around the tenant-scoped connection
+(``get_pool()``, ``pool.acquire()``, ``asyncpg.connect()``,
+``TenantConnection.unscoped``): that bypasses the runtime guard.
+
+What the static check cannot prove is listed, per function, in
+``tools/ci/tenant_sql_allowlist.toml`` with a reason. Those functions build
+their SQL dynamically from tenant-scoped pieces (the store, the filter
+compiler, the generic API), run cross-tenant platform work on purpose
+(tenant creation, the worker's dispatcher) or read global tables. Every
+query they run in tests still goes through the runtime guard. An entry
+that no longer matches a finding fails the check, so the list cannot rot.
+
+Run with the project environment::
+
+    uv run python tools/ci/check_tenant_sql.py
+
+Exit codes: ``0`` clean, ``1`` at least one unproven query or stale
+allow-list entry.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import re
+import sys
+import tomllib
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+
+from erp_core.data.tenant_sql import analyze
+
+ROOT = Path(__file__).resolve().parents[2]
+ALLOWLIST = ROOT / "tools" / "ci" / "tenant_sql_allowlist.toml"
+
+#: Runtime sources: tests seed through admin connections on purpose.
+SOURCE_GLOBS = (
+    "packages/*/src/**/*.py",
+    "apps/*/src/**/*.py",
+    "modules/*/src/**/*.py",
+    "tools/erp-cli/src/**/*.py",
+)
+
+_SQL_START = re.compile(r"^\s*\(?\s*(SELECT|WITH|INSERT|UPDATE|DELETE)\b", re.IGNORECASE)
+_SQL_BODY = re.compile(r"\b(FROM|INTO|SET|JOIN)\b", re.IGNORECASE)
+_BYPASS_CALLS = frozenset({"get_pool", "get_naming_pool", "acquire", "connect", "create_pool"})
+
+
+@dataclass(frozen=True)
+class Finding:
+    path: str
+    scope: str
+    line: int
+    message: str
+
+    def render(self) -> str:
+        return f"{self.path}:{self.line} [{self.scope}] {self.message}"
+
+
+def _fold(node: ast.expr) -> str | None:
+    """Text of a string expression, f-string holes as opaque identifiers."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.JoinedStr):
+        parts: list[str] = []
+        for index, value in enumerate(node.values):
+            if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                parts.append(value.value)
+            else:
+                parts.append(f"__fx{index}__")
+        return "".join(parts)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left, right = _fold(node.left), _fold(node.right)
+        if left is not None and right is not None:
+            return left + right
+    return None
+
+
+def _is_string_expr(node: ast.AST) -> bool:
+    if isinstance(node, ast.Constant):
+        return isinstance(node.value, str)
+    if isinstance(node, ast.JoinedStr):
+        return True
+    return (
+        isinstance(node, ast.BinOp)
+        and isinstance(node.op, ast.Add)
+        and _is_string_expr(node.left)
+        and _is_string_expr(node.right)
+    )
+
+
+class _Visitor(ast.NodeVisitor):
+    def __init__(self, path: str, *, module_code: bool) -> None:
+        self.path = path
+        self.module_code = module_code
+        self.stack: list[str] = []
+        self.findings: list[Finding] = []
+        self._inner: set[int] = set()
+        self._docstrings: set[int] = set()
+
+    @property
+    def scope(self) -> str:
+        return ".".join(self.stack) or "<module>"
+
+    def _visit_scope(self, node: ast.AST, name: str) -> None:
+        body = getattr(node, "body", [])
+        if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant):
+            self._docstrings.add(id(body[0].value))
+        self.stack.append(name)
+        self.generic_visit(node)
+        self.stack.pop()
+
+    def visit_Module(self, node: ast.Module) -> None:
+        self._visit_scope(node, "")
+        self.stack.clear()
+
+    def visit_ClassDef(self, node: ast.ClassDef) -> None:
+        self._visit_scope(node, node.name)
+
+    def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+        self._visit_scope(node, node.name)
+
+    def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
+        self._visit_scope(node, node.name)
+
+    def visit_Call(self, node: ast.Call) -> None:
+        if self.module_code:
+            func = node.func
+            name = (
+                func.attr
+                if isinstance(func, ast.Attribute)
+                else func.id
+                if isinstance(func, ast.Name)
+                else ""
+            )
+            if name in _BYPASS_CALLS:
+                self._add(node, f"{name}() bypasses the tenant-scoped connection")
+        self.generic_visit(node)
+
+    def visit_Attribute(self, node: ast.Attribute) -> None:
+        if self.module_code and node.attr == "unscoped":
+            self._add(node, "TenantConnection.unscoped bypasses the tenant guard")
+        self.generic_visit(node)
+
+    def visit_BinOp(self, node: ast.BinOp) -> None:
+        self._maybe_sql(node)
+
+    def visit_JoinedStr(self, node: ast.JoinedStr) -> None:
+        self._maybe_sql(node)
+
+    def visit_Constant(self, node: ast.Constant) -> None:
+        self._maybe_sql(node)
+
+    def _maybe_sql(self, node: ast.expr) -> None:
+        if id(node) in self._inner or id(node) in self._docstrings or not _is_string_expr(node):
+            self.generic_visit(node)
+            return
+        for child in ast.walk(node):
+            if child is not node:
+                self._inner.add(id(child))
+        text = _fold(node)
+        if text is None or not _SQL_START.match(text) or not _SQL_BODY.search(text):
+            return
+        result = analyze(text)
+        for violation in result.violations:
+            self._add(node, violation)
+
+    def _add(self, node: ast.AST, message: str) -> None:
+        line = getattr(node, "lineno", 0)
+        self.findings.append(Finding(self.path, self.scope, line, message))
+
+
+def scan(root: Path) -> list[Finding]:
+    """Every unproven tenant query (before the allow-list) under ``root``."""
+    findings: list[Finding] = []
+    seen: set[Path] = set()
+    for pattern in SOURCE_GLOBS:
+        for file in sorted(root.glob(pattern)):
+            if file in seen or "/tests/" in file.as_posix():
+                continue
+            seen.add(file)
+            relative = file.relative_to(root).as_posix()
+            tree = ast.parse(file.read_text(encoding="utf-8"), filename=relative)
+            visitor = _Visitor(relative, module_code=relative.startswith("modules/"))
+            visitor.visit(tree)
+            findings.extend(visitor.findings)
+    return findings
+
+
+@dataclass(frozen=True)
+class AllowEntry:
+    path: str
+    scope: str
+    reason: str
+
+
+def load_allowlist(path: Path) -> list[AllowEntry]:
+    data = tomllib.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    entries: list[AllowEntry] = []
+    for raw in data.get("allow", []):
+        reason = str(raw.get("reason", "")).strip()
+        entries.append(AllowEntry(str(raw["path"]), str(raw["scope"]), reason))
+    return entries
+
+
+def evaluate(
+    findings: list[Finding], entries: list[AllowEntry]
+) -> tuple[list[Finding], list[AllowEntry], list[AllowEntry]]:
+    """Split into (unallowed findings, stale entries, entries without a reason)."""
+    by_key = {(e.path, e.scope): e for e in entries}
+    used: set[tuple[str, str]] = set()
+    remaining: list[Finding] = []
+    for finding in findings:
+        key = (finding.path, finding.scope)
+        if key in by_key:
+            used.add(key)
+        else:
+            remaining.append(finding)
+    stale = [e for e in entries if (e.path, e.scope) not in used]
+    unreasoned = [e for e in entries if not e.reason]
+    return remaining, stale, unreasoned
+
+
+def _iter_report(
+    remaining: list[Finding], stale: list[AllowEntry], unreasoned: list[AllowEntry]
+) -> Iterator[str]:
+    for finding in remaining:
+        yield f"UNSCOPED {finding.render()}"
+    for entry in stale:
+        yield f"STALE allow-list entry (no finding left): {entry.path} [{entry.scope}]"
+    for entry in unreasoned:
+        yield f"allow-list entry without a reason: {entry.path} [{entry.scope}]"
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--root", type=Path, default=ROOT)
+    parser.add_argument("--allowlist", type=Path, default=ALLOWLIST)
+    parser.add_argument(
+        "--list", action="store_true", help="print every finding, allow-listed or not"
+    )
+    args = parser.parse_args(argv)
+    findings = scan(args.root)
+    if args.list:
+        for finding in findings:
+            print(finding.render())
+        return 0
+    remaining, stale, unreasoned = evaluate(findings, load_allowlist(args.allowlist))
+    lines = list(_iter_report(remaining, stale, unreasoned))
+    for line in lines:
+        print(line)
+    if lines:
+        print(
+            f"\n{len(remaining)} unscoped tenant quer(ies), {len(stale)} stale and "
+            f"{len(unreasoned)} unreasoned allow-list entr(ies). Add the tenant predicate "
+            "(alias.tenant_id = $n), or, when the query is provably scoped another way, an "
+            f"entry with a reason in {ALLOWLIST.relative_to(ROOT)}.",
+            file=sys.stderr,
+        )
+        return 1
+    print(f"tenant SQL guard: {len(findings)} allow-listed finding(s), no unscoped query")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
