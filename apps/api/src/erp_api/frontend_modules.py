@@ -24,7 +24,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-import os
 import time
 from pathlib import Path
 from typing import Any
@@ -50,6 +49,7 @@ from packaging.version import InvalidVersion, Version
 from pydantic import BaseModel, Field
 
 from erp_api.navigation import enabled_modules_for
+from erp_api.owner_db import owner_dsn
 from erp_api.ratelimit import require_rate_limit
 
 router = APIRouter(tags=["frontend-modules"])
@@ -109,13 +109,6 @@ class FrontendModulesResponse(BaseModel):
 
     modules: list[FrontendModuleEntryOut] = Field(default_factory=list)
     signing: FrontendSigningOut = Field(default_factory=FrontendSigningOut)
-
-
-def _owner_dsn() -> str:
-    url = os.environ.get("DATABASE_URL", "")
-    if not url:
-        raise RuntimeError("DATABASE_URL is not configured for the platform API")
-    return url
 
 
 def _not_found() -> JSONResponse:
@@ -291,7 +284,7 @@ async def _bundle_index() -> _BundleIndex:
         cached = _bundle_index_cache
         if cached is not None and cached[0] > time.monotonic():
             return cached[1]
-        conn = await asyncpg.connect(_owner_dsn())
+        conn = await asyncpg.connect(owner_dsn())
         try:
             rows = await conn.fetch(
                 "select b.module, b.version, b.files from meta.frontend_bundle b"

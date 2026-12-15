@@ -72,6 +72,23 @@ transaction mode; the engine already disables prepared-statement caching.
 Run the migrate URL directly or in session mode: `erp db migrate` holds a
 session-level advisory lock.
 
+### Owner connection for the api (opt-in)
+
+A few platform paths run on the owner connection, like the CLI: runtime
+module installs, module catalog changes and runtime frontend bundles. By
+default the api pods get **no** owner URL, and those paths answer `503`
+`feature_unavailable` ("no owner database connection configured"); modules
+built into the image work as usual. Setting `database.ownerUrl` enables
+them, at the cost of owner privileges in every api pod (a compromised api
+pod could then bypass row-level security). The owner URL is the migrate
+one, so the simplest setting, ExternalSecrets included, is:
+
+```yaml
+database:
+  ownerUrl:
+    existingSecret: { name: justerp-migrate, key: databaseUrl }
+```
+
 ## Secrets
 
 Secrets never live in values. Every secret env var references an
@@ -87,6 +104,7 @@ existing Secret via `secretKeyRef`:
 | auth `AUTH_SECRET`, `AUTH_INTERNAL_SECRET`   | `auth.secretRef` (all keys, as env vars)          | `justerp-auth`                                   |
 | api `AUTH_INTERNAL_SECRET`                   | `auth.secretRef`                                  | `justerp-auth` / `AUTH_INTERNAL_SECRET`          |
 | migrate `DATABASE_URL`                       | `database.migrateUrl.existingSecret`              | `justerp-migrate` / `databaseUrl`                |
+| api `DATABASE_URL` (opt-in owner URL)        | `database.ownerUrl.existingSecret`                | none (unset)                                     |
 
 Pre-create the Secrets (or set `externalSecrets.enabled: true` with
 External Secrets Operator installed — the chart then creates

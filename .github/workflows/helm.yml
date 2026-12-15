@@ -109,6 +109,18 @@ jobs:
             --set service.auth.type=LoadBalancer)
           echo "$out" | grep -A14 "name: justerp-auth-internal" \
             | grep -q "type: ClusterIP"
+      - name: owner URL is opt-in for the api
+        run: |
+          api=$(helm template justerp "$CHART_DIR" \
+            -f "$CHART_DIR/ci/kind-values.yaml" \
+            --show-only templates/api-deployment.yaml)
+          echo "$api" | grep -q "name: DATABASE_URL" && exit 1
+          api=$(helm template justerp "$CHART_DIR" \
+            -f "$CHART_DIR/ci/kind-values.yaml" \
+            --set database.ownerUrl.existingSecret.name=justerp-migrate \
+            --show-only templates/api-deployment.yaml)
+          echo "$api" | grep -A4 "name: DATABASE_URL" \
+            | grep -q "name: justerp-migrate"
       - name: schema rejects bad values
         run: |
           if helm template justerp "$CHART_DIR" \

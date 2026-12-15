@@ -51,6 +51,23 @@ CREATE ROLE erp_auth   LOGIN NOBYPASSRLS PASSWORD '<strong secret>';
 Put the role URLs in the Secrets below. Behind PgBouncer use transaction
 mode.
 
+### Owner connection for the api (opt-in)
+
+A few platform paths run on the owner connection, like the CLI: runtime
+module installs, module catalog changes and runtime frontend bundles. By
+default the api pods get **no** owner URL, and those paths answer `503`
+`feature_unavailable` ("no owner database connection configured"); modules
+built into the image work as usual. Setting `database.ownerUrl` enables
+them, at the cost of owner privileges in every api pod (a compromised api
+pod could then bypass row-level security). The owner URL is the migrate
+one, so the simplest setting, ExternalSecrets included, is:
+
+```yaml
+database:
+  ownerUrl:
+    existingSecret: { name: justerp-migrate, key: databaseUrl }
+```
+
 ## Secrets
 
 Secrets are never in values. Pre-create them (key names are

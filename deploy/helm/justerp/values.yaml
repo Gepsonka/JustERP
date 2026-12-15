@@ -97,6 +97,17 @@ database:
     existingSecret:
       name: justerp-migrate
       key: databaseUrl
+  # -- Opt-in owner URL for the api (`DATABASE_URL`). Unset (the default),
+  # the api pods hold no owner credentials, and the platform paths that need
+  # them (runtime module installs, module catalog changes, runtime frontend
+  # bundles) answer 503 `feature_unavailable`. Set it to enable those paths,
+  # at the cost of owner privileges in every api pod. The owner URL is the
+  # migrate one, so the simplest value (ExternalSecrets included) is
+  # `{name: justerp-migrate, key: databaseUrl}`.
+  ownerUrl:
+    existingSecret:
+      name: ""
+      key: databaseUrl
 
 # -- Auth sidecar (apps/auth, BetterAuth): sign-in, sessions, password
 # recovery mail and the ES256 tokens the api verifies through its JWKS.
