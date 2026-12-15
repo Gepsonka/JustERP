@@ -80,15 +80,11 @@ begin
     end if;
   end if;
 
-  -- Tenant-scoped rows carry their own tenant; global catalog rows
-  -- (meta.permission, meta.record_rule) borrow the acting tenant so the
-  -- forced tenant_isolation policy still holds. Outside any tenant context
-  -- (module sync) there is nothing attributable: skip instead of breaking
-  -- the write.
+  -- Tenant rows carry their own tenant. Global catalog rows
+  -- (meta.permission, meta.record_rule) are written only by module sync,
+  -- outside any tenant: there is nothing attributable, so skip instead of
+  -- breaking the write.
   v_tenant := (coalesce(v_new, v_old) ->> 'tenant_id')::uuid;
-  if v_tenant is null then
-    v_tenant := nullif(current_setting('app.tenant_id', true), '')::uuid;
-  end if;
   if v_tenant is null then
     return coalesce(new, old);
   end if;

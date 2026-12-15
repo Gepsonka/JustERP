@@ -26,12 +26,6 @@ comment on table meta.frontend_bundle is
   'configured bundles directory, this row records what the serving route '
   'may hand out. One row per module; uninstall deletes the row and the files.';
 
-alter table meta.frontend_bundle enable row level security;
-alter table meta.frontend_bundle force row level security;
-drop policy if exists engine_all on meta.frontend_bundle;
-create policy engine_all on meta.frontend_bundle
-  for all to erp_engine using (true) with check (true);
-
 -- Read only for the engine role (tenant requests list and serve bundles): this table decides which
 -- JavaScript every tenant loads, so only the platform's owner-level jobs (install, upgrade, uninstall,
 -- `erp modules publish-frontend`) write it.

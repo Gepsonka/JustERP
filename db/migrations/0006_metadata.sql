@@ -4,7 +4,7 @@
 -- `erp modules install` (tracked per module, see erp_core.metadata.sync).
 -- Global module metadata is shared by every tenant, so the catalog tables
 -- carry no tenant_id; tenant layering lives in meta.customization and
--- meta.tenant_module, which are tenant-scoped with forced RLS like the core
+-- meta.tenant_module, which are tenant-scoped (tenant_id column) like the core
 -- tables. Only the engine touches any of these tables.
 set lock_timeout = '5s';
 
@@ -92,7 +92,7 @@ create table meta.patch (
 create index ix_patch_module on meta.patch (module);
 create index ix_patch_target on meta.patch (target);
 
--- Tenant customizations (§8 layer 3). Tenant-scoped: forced RLS below.
+-- Tenant customizations (§8 layer 3). Tenant-scoped.
 create table meta.customization (
   id uuid constraint pk_customization primary key default core.uuid_v7(),
   tenant_id uuid not null
@@ -122,7 +122,7 @@ create table meta.installed_module (
   updated_at timestamptz not null default now()
 );
 
--- Per-tenant module activation (§9.7). Tenant-scoped: forced RLS below.
+-- Per-tenant module activation (§9.7). Tenant-scoped.
 -- Disabling keeps all data; dropping schema is a platform-level uninstall,
 -- allowed only when no tenant has the module enabled.
 create table meta.tenant_module (
@@ -159,53 +159,9 @@ begin
   return v_version;
 end $$;
 
--- RLS: enabled and forced on every metadata table. Global catalog tables
--- have no tenant to scope by, so the engine policy admits erp_engine
--- unconditionally; tenant tables use the standard tenant isolation policy.
--- Client roles get no grants at all (single write path, §6.4).
-alter table meta.entity enable row level security;
-alter table meta.entity force row level security;
-create policy engine_all on meta.entity
-  for all to erp_engine using (true) with check (true);
-
-alter table meta.field enable row level security;
-alter table meta.field force row level security;
-create policy engine_all on meta.field
-  for all to erp_engine using (true) with check (true);
-
-alter table meta.view enable row level security;
-alter table meta.view force row level security;
-create policy engine_all on meta.view
-  for all to erp_engine using (true) with check (true);
-
-alter table meta.patch enable row level security;
-alter table meta.patch force row level security;
-create policy engine_all on meta.patch
-  for all to erp_engine using (true) with check (true);
-
-alter table meta.installed_module enable row level security;
-alter table meta.installed_module force row level security;
-create policy engine_all on meta.installed_module
-  for all to erp_engine using (true) with check (true);
-
-alter table meta.metadata_version enable row level security;
-alter table meta.metadata_version force row level security;
-create policy engine_all on meta.metadata_version
-  for all to erp_engine using (true) with check (true);
-
-alter table meta.customization enable row level security;
-alter table meta.customization force row level security;
-create policy tenant_isolation on meta.customization
-  for all to erp_engine
-  using (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
-  with check (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
-
-alter table meta.tenant_module enable row level security;
-alter table meta.tenant_module force row level security;
-create policy tenant_isolation on meta.tenant_module
-  for all to erp_engine
-  using (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
-  with check (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
+-- Grants: global catalog tables have no tenant to scope by; tenant tables
+-- are scoped by the engine on tenant_id. Client roles get no grants at all
+-- (single write path, §6.4).
 
 grant select, insert, update, delete on
   meta.entity, meta.field, meta.view, meta.patch,

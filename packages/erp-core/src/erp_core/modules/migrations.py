@@ -109,8 +109,8 @@ async def ensure_migrations_table(conn: asyncpg.Connection) -> None:
 
     New tables are created with the checksum column; tables created by
     older installers gain the nullable column and the checksum-shape
-    check constraint. RLS stays forced with the engine-only policy and no
-    client grants (same posture as ``db/migrations/0011_*``).
+    check constraint. Engine-only grants and no client grants (same
+    posture as ``db/migrations/0011_*``).
     """
     await conn.execute(
         """
@@ -133,13 +133,6 @@ async def ensure_migrations_table(conn: asyncpg.Connection) -> None:
         "alter table meta.module_migrations"
         " add constraint ck_module_migrations_checksum"
         " check (checksum is null or checksum ~ '^[0-9a-f]{64}$')"
-    )
-    await conn.execute("alter table meta.module_migrations enable row level security")
-    await conn.execute("alter table meta.module_migrations force row level security")
-    await conn.execute("drop policy if exists engine_all on meta.module_migrations")
-    await conn.execute(
-        "create policy engine_all on meta.module_migrations"
-        " for all to erp_engine using (true) with check (true)"
     )
     await conn.execute(
         "grant select, insert, update, delete on meta.module_migrations to erp_engine"

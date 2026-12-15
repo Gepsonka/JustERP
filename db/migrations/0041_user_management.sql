@@ -203,11 +203,11 @@ end $$;
 -- ---------------------------------------------------------------------------
 -- 4. Privileged identity helpers (SECURITY DEFINER, fixed search_path).
 -- ---------------------------------------------------------------------------
--- The engine role has no grants on identity.* (and never will: RLS there is not
--- tenant-scoped), so directory reads and session revocation go through
--- these helpers. Each one scopes itself: directory reads filter by the
--- caller's app.tenant_id (set by the engine transaction), session helpers
--- touch exactly the user id passed in.
+-- The engine role has no grants on identity.* (and never will: the identity
+-- tables are not tenant data), so directory reads and session revocation go
+-- through these helpers. Each one scopes itself: directory reads filter by
+-- the tenant id the engine passes in, session helpers touch exactly the
+-- user id passed in.
 
 -- Resolve an identity user id by email (invite flow: is this address
 -- already a user?). Executed by Tenant Admins only, through the users API.
@@ -226,9 +226,9 @@ begin
   return v_id;
 end $$;
 
--- Tenant member directory: one row per membership in the caller's tenant,
+-- Tenant member directory: one row per membership in p_tenant_id,
 -- with the contact fields (email, last sign-in) the engine cannot read.
-create or replace function core.list_tenant_users()
+create or replace function core.list_tenant_users(p_tenant_id uuid)
 returns table (
   user_id uuid,
   email text,
@@ -257,7 +257,7 @@ begin
         select distinct r.name
         from core.user_role ur
         join core.role r on r.id = ur.role_id
-        where ur.tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid
+        where ur.tenant_id = p_tenant_id
           and ur.user_id = u.id
       ) s
     ), '{}'),
@@ -267,7 +267,7 @@ begin
         select distinct rp.name
         from core.user_role_profile urp
         join core.role_profile rp on rp.id = urp.profile_id
-        where urp.tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid
+        where urp.tenant_id = p_tenant_id
           and urp.user_id = u.id
       ) s
     ), '{}'),
@@ -277,7 +277,7 @@ begin
         select distinct mp.name
         from core.user_module_profile ump
         join core.module_profile mp on mp.id = ump.profile_id
-        where ump.tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid
+        where ump.tenant_id = p_tenant_id
           and ump.user_id = u.id
       ) s
     ), '{}'),
@@ -287,11 +287,11 @@ begin
   from core."user" u
   join identity."user" au on au.id = u.id
   left join core.tenant_member m
-    on m.tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid
+    on m.tenant_id = p_tenant_id
     and m.user_id = u.id
   where exists (
     select 1 from core.user_role ur
-    where ur.tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid
+    where ur.tenant_id = p_tenant_id
       and ur.user_id = u.id
   )
   order by au.email;
@@ -334,9 +334,9 @@ begin
 end $$;
 
 -- Accept an invitation: the caller proves ownership of the invited address
--- with their verified JWT email (p_email). The function sets the tenant
--- context itself (the accepter may not be a member of any tenant yet), so
--- forced RLS and the audit trigger see an attributable tenant.
+-- with their verified JWT email (p_email). The function sets the audit
+-- actor itself (the accepter may not be a member of any tenant yet), so
+-- the audit trigger sees an attributable user.
 create or replace function core.accept_invitation(
   p_invitation_id uuid, p_user_id uuid, p_email text
 )
@@ -373,8 +373,7 @@ begin
     raise exception 'invitation has expired'
       using errcode = 'check_violation';
   end if;
-  -- Attributable context for RLS and the audit trigger (see above).
-  perform set_config('app.tenant_id', v_inv.tenant_id::text, true);
+  -- The audit trigger's actor (the rows below carry their own tenant).
   perform set_config('app.user_id', p_user_id::text, true);
   -- The user row (one per auth account) plus membership state; a
   -- re-invited deactivated user is reactivated by accepting.
@@ -462,21 +461,8 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------------
--- 5. RLS (forced, tenant-scoped, engine-only) + audit.
+-- 5. Grants (engine-only) + audit.
 -- ---------------------------------------------------------------------------
-alter table core.tenant_member enable row level security;
-alter table core.tenant_member force row level security;
-create policy tenant_isolation on core.tenant_member
-  for all to erp_engine
-  using (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
-  with check (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
-
-alter table core.invitation enable row level security;
-alter table core.invitation force row level security;
-create policy tenant_isolation on core.invitation
-  for all to erp_engine
-  using (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
-  with check (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
 
 grant usage on schema core to erp_engine;
 grant select, insert, update on core.tenant_member to erp_engine;
@@ -486,7 +472,7 @@ revoke all on core.tenant_member, core.invitation from public;
 revoke all on function core.ensure_tenant_member() from public;
 revoke all on function core.protect_last_active_administrator() from public;
 revoke all on function core.find_auth_user_id_by_email(text) from public;
-revoke all on function core.list_tenant_users() from public;
+revoke all on function core.list_tenant_users(uuid) from public;
 revoke all on function core.list_user_sessions(uuid) from public;
 revoke all on function core.revoke_user_sessions(uuid) from public;
 revoke all on function core.accept_invitation(uuid, uuid, text) from public;
@@ -494,7 +480,7 @@ revoke all on function core.my_pending_invitations(text) from public;
 grant execute on function core.ensure_tenant_member() to erp_engine;
 grant execute on function core.protect_last_active_administrator() to erp_engine;
 grant execute on function core.find_auth_user_id_by_email(text) to erp_engine;
-grant execute on function core.list_tenant_users() to erp_engine;
+grant execute on function core.list_tenant_users(uuid) to erp_engine;
 grant execute on function core.list_user_sessions(uuid) to erp_engine;
 grant execute on function core.revoke_user_sessions(uuid) to erp_engine;
 grant execute on function core.accept_invitation(uuid, uuid, text) to erp_engine;

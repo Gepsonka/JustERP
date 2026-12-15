@@ -26,7 +26,7 @@
 -- live on the row: only the storage key does.
 --
 -- Forward-only: created through core.create_entity_table so standard
--- columns, indexes, RLS, grants and the audit trigger stay consistent.
+-- columns, indexes, grants and the audit trigger stay consistent.
 set lock_timeout = '5s';
 
 create schema if not exists reporting;
@@ -91,8 +91,9 @@ create unique index if not exists uq_dashboard_tenant_id_title
 select core.create_entity_table('reporting', 'report_run', false);
 
 alter table reporting.report_run
-  add column report_id uuid
-    constraint fk_report_run_report_id references reporting.report (id) on delete set null,
+  add column report_id uuid,
+  add constraint fk_report_run_report_id foreign key (tenant_id, report_id)
+    references reporting.report (tenant_id, id) on delete set null (report_id),
   add column query_name text
     constraint ck_report_run_query_name_length
     check (query_name is null or char_length(query_name) between 1 and 300),

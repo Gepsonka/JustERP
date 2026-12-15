@@ -1318,6 +1318,10 @@ async def _sync_in_transaction(
 
     await _sync_field_indexes(conn, metadata, existing_fields, deactivated_fields)
     await _sync_tree_standards(conn, metadata, existing_entities)
+    # Link fields may not point at another tenant's rows (issue #343): the
+    # kernel reinstalls the check on every entity table, including tables of
+    # modules synced earlier whose link targets this module just added.
+    await conn.execute("select core.sync_link_tenant_checks()")
 
     desired_views = {view.key: view for view in metadata.views}
     for view in metadata.views:

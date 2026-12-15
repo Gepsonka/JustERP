@@ -1,12 +1,12 @@
 -- Core tenancy tables (ARCHITECTURE.md §5, §6.1, §15.1). Forward-only (never edit 0001–0003).
 --
 -- Platform tables, not documents: they get no tenant_id-on-every-row helper
--- (core.create_entity_table), but RLS is still enabled and forced on each of
--- them, client roles get no grants, and only erp_engine is granted access.
+-- (core.create_entity_table); client roles get no grants, and only erp_engine
+-- is granted access.
 set lock_timeout = '5s';
 
--- Tenants. A row's own id is the tenant, so the policy matches id (not
--- tenant_id) against app.tenant_id: the engine reads only the current tenant.
+-- Tenants. A row's own id is the tenant, so the engine scopes this table by
+-- id (not tenant_id).
 create table core.tenant (
   id uuid constraint pk_tenant primary key default core.uuid_v7(),
   name text not null constraint ck_tenant_name_length check (char_length(name) between 1 and 200),
@@ -63,9 +63,9 @@ create table core.platform_admin (
   granted_at timestamptz not null default now()
 );
 
--- A membership must reference a role of the same tenant. RLS already scopes
--- engine writes to the current tenant; this trigger also protects
--- owner-level writes (migrations, backfills) that bypass RLS.
+-- A membership must reference a role of the same tenant. The engine
+-- scopes its writes to the current tenant; this trigger also protects
+-- owner-level writes (migrations, backfills) that bypass the engine.
 create or replace function core.check_user_role_tenant()
 returns trigger language plpgsql set search_path = '' as $$
 declare
@@ -87,62 +87,15 @@ create trigger trg_user_role_before_check_tenant
   before insert or update on core.user_role
   for each row execute function core.check_user_role_tenant();
 
--- RLS: enabled and forced everywhere; engine-only policies.
-alter table core.tenant enable row level security;
-alter table core.tenant force row level security;
-create policy tenant_isolation on core.tenant
-  for all to erp_engine
-  using (id = nullif(current_setting('app.tenant_id', true), '')::uuid)
-  with check (id = nullif(current_setting('app.tenant_id', true), '')::uuid);
-
-alter table core."user" enable row level security;
-alter table core."user" force row level security;
--- A user row is visible in a tenant when it is that tenant's active row or
--- the user holds a role there. Writes must keep the row visible here, so a
--- write can never silently move a user out of the caller's tenant; switching
+-- A user row belongs to a tenant when it is that tenant's active row or the
+-- user holds a role there; the engine scopes user queries that way. Switching
 -- the active tenant additionally requires target membership, which the
 -- session/switch-tenant endpoint verifies before updating.
-create policy tenant_membership on core."user"
-  for all to erp_engine
-  using (
-    active_tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid
-    or exists (
-      select 1 from core.user_role m
-      where m.tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid
-        and m.user_id = "user".id
-    )
-  )
-  with check (
-    active_tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid
-    or exists (
-      select 1 from core.user_role m
-      where m.tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid
-        and m.user_id = "user".id
-    )
-  );
 
-alter table core.role enable row level security;
-alter table core.role force row level security;
-create policy tenant_isolation on core.role
-  for all to erp_engine
-  using (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
-  with check (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
-
-alter table core.user_role enable row level security;
-alter table core.user_role force row level security;
-create policy tenant_isolation on core.user_role
-  for all to erp_engine
-  using (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
-  with check (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
-
-alter table core.platform_admin enable row level security;
-alter table core.platform_admin force row level security;
 -- An engine session acts for one user (app.user_id); it may read only that
--- user's own admin flag. There is deliberately no insert/update/delete policy:
--- platform admins are provisioned by the database owner, never by engine writes.
-create policy platform_admin_self_read on core.platform_admin
-  for select to erp_engine
-  using (user_id = nullif(current_setting('app.user_id', true), '')::uuid);
+-- user's own admin flag. The engine is granted select only on
+-- core.platform_admin: platform admins are provisioned by the database
+-- owner, never by engine writes.
 
 -- Grants: only what the engine needs. Tenant admins manage tenants, users,
 -- roles and memberships through the engine; tenant deletion and platform

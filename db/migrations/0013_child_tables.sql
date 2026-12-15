@@ -117,15 +117,6 @@ begin
       'ix_' || p_table || '_parent', p_schema, p_table);
   end if;
 
-  execute format('alter table %I.%I enable row level security', p_schema, p_table);
-  execute format('alter table %I.%I force row level security', p_schema, p_table);
-  execute format('drop policy if exists tenant_isolation on %I.%I', p_schema, p_table);
-  execute format(
-    $p$create policy tenant_isolation on %I.%I
-         using (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
-         with check (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)$p$,
-    p_schema, p_table);
-
   -- Single data path (§6.4, §23): only the engine touches business tables.
   execute format('grant usage on schema %I to erp_engine', p_schema);
   execute format('grant select, insert, update, delete on %I.%I to erp_engine', p_schema, p_table);

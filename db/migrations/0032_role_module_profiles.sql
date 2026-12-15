@@ -271,7 +271,7 @@ language plpgsql security definer set search_path = '' as $$
 begin
   -- SECURITY DEFINER so tenant creation succeeds whatever tenant the
   -- creating session is scoped to: the seed rows belong to the NEW tenant,
-  -- which the caller's RLS context cannot see yet. Grants stay explicit:
+  -- which the caller's current tenant does not cover yet. Grants stay explicit:
   -- the creator (or a backfill) inserts core.user_role rows.
   insert into core.role (tenant_id, name, description)
   values
@@ -380,42 +380,8 @@ create trigger trg_user_role_protect_last_administrator
   for each row execute function core.protect_last_administrator();
 
 -- ---------------------------------------------------------------------------
--- 7. RLS (forced, tenant-scoped, engine-only) + audit.
+-- 7. Grants (engine-only) + audit.
 -- ---------------------------------------------------------------------------
-alter table core.role_profile enable row level security;
-alter table core.role_profile force row level security;
-create policy tenant_isolation on core.role_profile
-  for all to erp_engine
-  using (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
-  with check (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
-
-alter table core.role_profile_role enable row level security;
-alter table core.role_profile_role force row level security;
-create policy tenant_isolation on core.role_profile_role
-  for all to erp_engine
-  using (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
-  with check (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
-
-alter table core.user_role_profile enable row level security;
-alter table core.user_role_profile force row level security;
-create policy tenant_isolation on core.user_role_profile
-  for all to erp_engine
-  using (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
-  with check (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
-
-alter table core.module_profile enable row level security;
-alter table core.module_profile force row level security;
-create policy tenant_isolation on core.module_profile
-  for all to erp_engine
-  using (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
-  with check (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
-
-alter table core.user_module_profile enable row level security;
-alter table core.user_module_profile force row level security;
-create policy tenant_isolation on core.user_module_profile
-  for all to erp_engine
-  using (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
-  with check (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
 
 grant usage on schema core to erp_engine;
 grant select, insert, update, delete on

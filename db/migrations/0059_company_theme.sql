@@ -6,8 +6,8 @@
 -- ``target = 'theme/company/<company uuid>'``. The partial unique index
 -- below backs the company ``PUT`` upsert the same way, so two concurrent
 -- writes cannot fork a company's row. Additive only: no existing object
--- is touched. Tenant isolation still comes from RLS on
--- ``meta.customization`` plus the API's live-company-in-tenant check;
+-- is touched. Tenant isolation still comes from the engine scoping
+-- ``meta.customization`` by tenant_id plus the API's live-company-in-tenant check;
 -- any tenant member may read any company's theme (writes need Tenant
 -- Admin), which is intended: a company's brand is tenant-internal.
 

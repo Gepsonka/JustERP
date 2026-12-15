@@ -1,6 +1,6 @@
 -- CRM POC: Customer entity table (ARCHITECTURE.md §6.2, §6.3; issue #8).
 -- Forward-only: created through core.create_entity_table so standard
--- columns, indexes, RLS, grants and the audit trigger stay consistent.
+-- columns, indexes, grants and the audit trigger stay consistent.
 create schema if not exists crm;
 
 select core.create_entity_table('crm', 'customer', false);

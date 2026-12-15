@@ -5,7 +5,7 @@
 -- platform migrations. Item, Warehouse, StockEntry (+ its child
 -- StockEntryLine) are ordinary metadata-driven entities. The stock
 -- ledger is the append-only `stock_ledger_entry` table wired through
--- `core.apply_ledger_standards` (forced RLS, tenant isolation, engine
+-- `core.apply_ledger_standards` (tenant_id column, engine
 -- grants, audit trigger, posting-link columns, and the ledger_immutable
 -- trigger that rejects UPDATE and DELETE for every role), with the
 -- generated `stock_ledger_entry_balance` cache exposed as the read-only
@@ -15,7 +15,7 @@
 -- event until the balance recovers.
 --
 -- Forward-only: created through `core.create_entity_table` so standard
--- columns, indexes, RLS, grants and the audit trigger stay consistent.
+-- columns, indexes, grants and the audit trigger stay consistent.
 
 create schema if not exists inventory;
 
@@ -132,13 +132,6 @@ create table if not exists inventory.reorder_state (
   detected_at timestamptz not null default now(),
   constraint pk_reorder_state primary key (tenant_id, item_id, warehouse_id)
 );
-
-alter table inventory.reorder_state enable row level security;
-alter table inventory.reorder_state force row level security;
-drop policy if exists tenant_isolation on inventory.reorder_state;
-create policy tenant_isolation on inventory.reorder_state
-  using (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
-  with check (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
 
 grant usage on schema inventory to erp_engine;
 grant select, insert, update, delete on inventory.reorder_state to erp_engine;

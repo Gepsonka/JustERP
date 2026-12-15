@@ -6,7 +6,7 @@
 -- `apply_tenant_permission_rules` are preserved: a tenant still cannot
 -- exceed the module grant). The `share` right gates document sharing
 -- (slice 1 item 3); amend/email/report/import/set_user_permissions round
--- out the Role Permission Manager matrix. RLS stays forced engine-only;
+-- out the Role Permission Manager matrix. The table stays engine-only;
 -- the existing `meta_changed` triggers already cover this table (0021),
 -- so no new trigger is needed.
 set lock_timeout = '5s';

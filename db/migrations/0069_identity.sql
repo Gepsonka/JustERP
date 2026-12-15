@@ -107,20 +107,14 @@ create table identity.rate_limit (
   last_request bigint not null
 );
 
--- Only the sidecar may touch these rows. RLS is forced as a backstop: a
--- grant given by mistake to another role still sees nothing.
+-- Only the sidecar may touch these rows: erp_auth is the only role granted
+-- access, and erp_engine has no grants on identity.*.
 do $$
 declare
   v_table text;
 begin
   foreach v_table in array array['user', 'session', 'account', 'verification', 'jwks', 'rate_limit']
   loop
-    execute format('alter table identity.%I enable row level security', v_table);
-    execute format('alter table identity.%I force row level security', v_table);
-    execute format(
-      'create policy sidecar_only on identity.%I for all to erp_auth using (true) with check (true)',
-      v_table
-    );
     execute format('revoke all on identity.%I from public', v_table);
     execute format('grant select, insert, update, delete on identity.%I to erp_auth', v_table);
   end loop;
@@ -148,7 +142,7 @@ alter table core.service_account
 -- memberships the token carries no tenant_id and the API rejects it.
 --
 -- Security definer owned by the migration owner, so the membership reads
--- are unaffected by the forced RLS on core tables; erp_auth may execute
+-- need no table grants for erp_auth; erp_auth may execute
 -- this function only, never read the membership tables directly.
 create or replace function core.token_claims(p_user_id uuid)
 returns jsonb

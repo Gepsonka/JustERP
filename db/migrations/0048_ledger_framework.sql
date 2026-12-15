@@ -8,7 +8,7 @@
 --   append reversal entries through `erp_core.ledger.reverse_entries`,
 --   never UPDATE or DELETE.
 -- * `core.apply_ledger_standards` wires a table as a ledger: standard
---   entity guarantees (forced RLS, tenant isolation, engine grants, audit
+--   entity guarantees (engine grants, audit
 --   trigger) plus the service-managed link columns
 --   (`source_entity`, `source_id`, `reversal_of`, `is_reversal`) and the
 --   ledger immutability trigger. The lifecycle trigger is dropped:
@@ -43,8 +43,7 @@ end $$;
 create or replace function core.apply_ledger_standards(p_schema text, p_table text)
 returns void language plpgsql as $$
 begin
-  -- Standard guarantees first: forced RLS, tenant isolation policy,
-  -- engine grants, audit trigger, tenant access-path index.
+  -- Standard guarantees first: engine grants, audit trigger, tenant access-path index.
   perform core.apply_entity_standards(p_schema, p_table, false);
 
   -- Ledger rows have no draft/submitted/cancelled lifecycle.

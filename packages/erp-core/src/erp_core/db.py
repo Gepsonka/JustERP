@@ -177,6 +177,11 @@ class EngineTransaction:
         self._after_commit: list[AfterCommitCallback] = []
 
     @property
+    def tenant_id(self) -> UUID | None:
+        """The tenant this transaction is scoped to (``None`` only for platform work)."""
+        return self._tenant_id
+
+    @property
     def connection(self) -> EngineConnection:
         """The tenant-scoped connection (a :class:`TenantConnection`), inside the transaction."""
         return self._connection

@@ -1,9 +1,9 @@
 -- Caller-scoped default company lookup (issue #109).
 --
--- `GET /api/v1/session/tenants` runs on the engine pool outside any
--- tenant scope (a tenant-scoped transaction would hide every other
--- tenant by RLS), and `core.company` is tenant-isolated, so a plain
--- join can never see the company row there. This helper resolves the
+-- `GET /api/v1/session/tenants` lists every tenant the caller
+-- belongs to rather than running in one tenant scope, and `core.company`
+-- is tenant-scoped, so a plain query would need a tenant filter per row.
+-- This helper resolves the
 -- caller's own live default company per tenant instead: it only ever
 -- returns the row for the given `(tenant, user)` pair, and NULL when
 -- the reference is unset, points at another tenant, or the company is

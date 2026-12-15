@@ -61,15 +61,6 @@ begin
       'ix_' || p_table || '_parent', p_schema, p_table);
   end if;
 
-  execute format('alter table %I.%I enable row level security', p_schema, p_table);
-  execute format('alter table %I.%I force row level security', p_schema, p_table);
-  execute format('drop policy if exists tenant_isolation on %I.%I', p_schema, p_table);
-  execute format(
-    $p$create policy tenant_isolation on %I.%I
-         using (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
-         with check (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)$p$,
-    p_schema, p_table);
-
   -- Single data path (§6.4, §23): only the engine touches business tables.
   execute format('grant usage on schema %I to erp_engine', p_schema);
   execute format('grant select, insert, update, delete on %I.%I to erp_engine', p_schema, p_table);
@@ -78,8 +69,9 @@ begin
   execute format('create index if not exists %I on %I.%I (tenant_id)', 'ix_' || p_table || '_tenant_id', p_schema, p_table);
 
   -- Keyset paging (§24, ADR 0006): the cursor predicate always scopes the
-  -- tenant, so the index leads with tenant_id.
-  execute format('create index if not exists %I on %I.%I (tenant_id, id)',
+  -- tenant, so the index leads with tenant_id. Unique, so composite
+  -- (tenant_id, <link>) foreign keys can target it (issue #343).
+  execute format('create unique index if not exists %I on %I.%I (tenant_id, id)',
     'ix_' || p_table || '_tenant_id_id', p_schema, p_table);
   -- Default sort is modified_at desc (never null: plain desc matches).
   execute format('create index if not exists %I on %I.%I (tenant_id, modified_at desc, id)',
@@ -122,8 +114,7 @@ $$;
 create or replace function core.apply_ledger_standards(p_schema text, p_table text)
 returns void language plpgsql as $$
 begin
-  -- Standard guarantees first: forced RLS, tenant isolation policy,
-  -- engine grants, audit trigger, tenant access-path index.
+  -- Standard guarantees first: engine grants, audit trigger, tenant access-path index.
   perform core.apply_entity_standards(p_schema, p_table, false);
 
   -- No version invariant on append-only tables (see above).

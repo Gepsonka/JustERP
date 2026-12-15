@@ -80,5 +80,5 @@ update meta.customization c
    )
    and not c.is_orphaned;
 
--- RLS is unchanged: no policy or grant statements here. The table keeps
--- its forced tenant_isolation policy and engine-only grants from 0006.
+-- Grants are unchanged: no grant statements here. The table keeps its
+-- engine-only grants from 0006.

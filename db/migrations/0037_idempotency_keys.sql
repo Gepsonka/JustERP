@@ -38,18 +38,10 @@ create table core.idempotency_key (
 create index ix_idempotency_expiry on core.idempotency_key (expires_at);
 
 -- ---------------------------------------------------------------------------
--- RLS (forced, tenant-scoped, engine-only). Keys are additionally scoped to
+-- Grants (engine-only). Keys are additionally scoped to
 -- the user in the primary key; the API always reads with
 -- (tenant_id, user_id, key) so one user's key never replays another's.
 -- ---------------------------------------------------------------------------
-alter table core.idempotency_key enable row level security;
-alter table core.idempotency_key force row level security;
-
-drop policy if exists tenant_isolation on core.idempotency_key;
-create policy tenant_isolation on core.idempotency_key
-  for all to erp_engine
-  using (tenant_id = current_setting('app.tenant_id', true)::uuid)
-  with check (tenant_id = current_setting('app.tenant_id', true)::uuid);
 
 grant select, insert, update, delete on core.idempotency_key to erp_engine;
 revoke all on core.idempotency_key from public;

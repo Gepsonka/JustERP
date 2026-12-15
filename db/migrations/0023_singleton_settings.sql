@@ -8,7 +8,7 @@
 -- ``(tenant_id)`` that the settings API's ``INSERT ... ON CONFLICT DO
 -- NOTHING`` relies on for idempotent concurrent first reads. Module
 -- migrations call the helper right after ``core.create_entity_table``;
--- RLS is unchanged (the helper creates an index only).
+-- grants are unchanged (the helper creates an index only).
 set lock_timeout = '5s';
 
 alter table meta.entity

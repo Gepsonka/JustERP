@@ -39,20 +39,14 @@ select core.apply_entity_standards('webhooks', 'webhook_subscription', false);
 
 -- Signing secrets: engine-only, tenant-scoped, no generic API surface.
 create table if not exists webhooks.webhook_secret (
-  subscription_id uuid primary key
-    references webhooks.webhook_subscription (id) on delete cascade,
+  subscription_id uuid primary key,
   tenant_id uuid not null,
   secret_cipher text not null,
   created_at timestamptz not null default now(),
-  rotated_at timestamptz
+  rotated_at timestamptz,
+  constraint fk_webhook_secret_subscription foreign key (tenant_id, subscription_id)
+    references webhooks.webhook_subscription (tenant_id, id) on delete cascade
 );
-
-alter table webhooks.webhook_secret enable row level security;
-alter table webhooks.webhook_secret force row level security;
-drop policy if exists tenant_isolation on webhooks.webhook_secret;
-create policy tenant_isolation on webhooks.webhook_secret
-  using (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
-  with check (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
 
 grant usage on schema webhooks to erp_engine;
 grant select, insert, update, delete on webhooks.webhook_secret to erp_engine;
@@ -80,13 +74,6 @@ create table if not exists webhooks.delivery_log (
   updated_at timestamptz not null default now(),
   unique (subscription_id, event_id)
 );
-
-alter table webhooks.delivery_log enable row level security;
-alter table webhooks.delivery_log force row level security;
-drop policy if exists tenant_isolation on webhooks.delivery_log;
-create policy tenant_isolation on webhooks.delivery_log
-  using (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
-  with check (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
 
 grant select, insert, update, delete on webhooks.delivery_log to erp_engine;
 revoke all on webhooks.delivery_log from public;

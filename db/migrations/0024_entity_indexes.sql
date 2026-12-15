@@ -33,7 +33,7 @@
 set lock_timeout = '5s';
 
 -- ---------------------------------------------------------------------------
--- Registry and quota/proposal tables (admin-only; deny-by-default RLS).
+-- Registry and quota/proposal tables (admin-only; no role holds grants).
 -- ---------------------------------------------------------------------------
 
 create table if not exists core.managed_index (
@@ -85,35 +85,15 @@ create unique index if not exists uq_custom_field_index_proposal_pending
   on core.custom_field_index_proposal (tenant_id, schema_name, table_name, field_name)
   where status = 'pending';
 
--- Deny-by-default: RLS enabled and forced with no policies, all access
--- goes through SECURITY DEFINER helpers below.
-alter table core.managed_index enable row level security;
-alter table core.managed_index force row level security;
-alter table core.custom_field_index_quota enable row level security;
-alter table core.custom_field_index_quota force row level security;
-alter table core.custom_field_index_proposal enable row level security;
-alter table core.custom_field_index_proposal force row level security;
-
+-- Deny-by-default: no role holds grants, all access goes through
+-- SECURITY DEFINER helpers below.
 revoke all on core.managed_index from public;
 revoke all on core.custom_field_index_quota from public;
 revoke all on core.custom_field_index_proposal from public;
 
--- Inert tenant scoping (no role holds privileges on these tables; every
--- access goes through the SECURITY DEFINER helpers). The 009 safety net
--- requires every in-scope table to carry a policy mentioning
--- app.tenant_id, and a future grant would then scope correctly.
--- Field-kind registry rows are global (tenant_id null) and stay visible.
-create policy tenant_isolation on core.managed_index
-  using (tenant_id is null
-    or tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
-  with check (tenant_id is null
-    or tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
-create policy tenant_isolation on core.custom_field_index_quota
-  using (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
-  with check (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
-create policy tenant_isolation on core.custom_field_index_proposal
-  using (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
-  with check (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
+-- No role holds privileges on these tables; every access goes through the
+-- SECURITY DEFINER helpers, which filter by tenant_id explicitly.
+-- Field-kind registry rows are global (tenant_id null).
 
 -- ---------------------------------------------------------------------------
 -- Naming helpers (immutable, no DB access).
@@ -578,15 +558,6 @@ begin
       'ix_' || p_table || '_parent', p_schema, p_table);
   end if;
 
-  execute format('alter table %I.%I enable row level security', p_schema, p_table);
-  execute format('alter table %I.%I force row level security', p_schema, p_table);
-  execute format('drop policy if exists tenant_isolation on %I.%I', p_schema, p_table);
-  execute format(
-    $p$create policy tenant_isolation on %I.%I
-         using (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
-         with check (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)$p$,
-    p_schema, p_table);
-
   -- Single data path (§6.4, §23): only the engine touches business tables.
   execute format('grant usage on schema %I to erp_engine', p_schema);
   execute format('grant select, insert, update, delete on %I.%I to erp_engine', p_schema, p_table);
@@ -595,8 +566,9 @@ begin
   execute format('create index if not exists %I on %I.%I (tenant_id)', 'ix_' || p_table || '_tenant_id', p_schema, p_table);
 
   -- Keyset paging (§24, ADR 0006): the cursor predicate always scopes the
-  -- tenant, so the index leads with tenant_id.
-  execute format('create index if not exists %I on %I.%I (tenant_id, id)',
+  -- tenant, so the index leads with tenant_id. Unique, so composite
+  -- (tenant_id, <link>) foreign keys can target it (issue #343).
+  execute format('create unique index if not exists %I on %I.%I (tenant_id, id)',
     'ix_' || p_table || '_tenant_id_id', p_schema, p_table);
   -- Default sort is modified_at desc (never null: plain desc matches).
   execute format('create index if not exists %I on %I.%I (tenant_id, modified_at desc, id)',

@@ -11,7 +11,7 @@
 -- document version, template version).
 --
 -- Forward-only: created through core.create_entity_table so standard
--- columns, indexes, RLS, grants and the audit trigger stay consistent.
+-- columns, indexes, grants and the audit trigger stay consistent.
 --
 -- Manual rollback: drop table printing.print_job, printing.print_format.
 set lock_timeout = '5s';
@@ -70,8 +70,9 @@ create index if not exists ix_print_format_tenant_entity
 select core.create_entity_table('printing', 'print_job', false);
 
 alter table printing.print_job
-  add column format_id uuid not null
-    constraint fk_print_job_format_id references printing.print_format (id),
+  add column format_id uuid not null,
+  add constraint fk_print_job_format_id foreign key (tenant_id, format_id)
+    references printing.print_format (tenant_id, id),
   add column entity_key text not null
     constraint ck_print_job_entity_key_length
     check (char_length(entity_key) between 1 and 300),

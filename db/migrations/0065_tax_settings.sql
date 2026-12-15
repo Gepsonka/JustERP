@@ -8,7 +8,7 @@
 -- minimal database is fully working without any country pack.
 --
 -- Forward-only: created through `core.create_entity_table` so the standard
--- columns, RLS, grants and audit trigger stay consistent.
+-- columns, grants and audit trigger stay consistent.
 set lock_timeout = '5s';
 
 select core.create_entity_table('core', 'tax_settings', false);

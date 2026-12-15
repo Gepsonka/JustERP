@@ -81,7 +81,7 @@ begin
       from meta.field
       where entity_key = v_entity_key and personal_data and is_active;
     -- Tenant-declared custom fields (meta.customization, tenant-scoped by
-    -- RLS) flagged personal_data join the allowed custom keys.
+    -- the engine) flagged personal_data join the allowed custom keys.
     select coalesce(array_agg(payload->>'name'), '{}')
       into v_tenant_personal_custom
       from meta.customization

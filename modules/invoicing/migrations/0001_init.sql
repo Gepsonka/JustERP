@@ -10,7 +10,7 @@
 -- posting accounts and the base currency.
 --
 -- Forward-only: created through `core.create_entity_table` so standard
--- columns, indexes, RLS, grants and the audit trigger stay consistent.
+-- columns, indexes, grants and the audit trigger stay consistent.
 -- No foreign keys to other modules' tables: Sales, Purchasing, CRM and
 -- Inventory are optional feature dependencies (§9.12), so invoice lines
 -- keep their source references as plain UUID text (the engine refuses

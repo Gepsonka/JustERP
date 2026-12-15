@@ -11,7 +11,7 @@
 -- or disabling a neighbour can never break this schema.
 --
 -- Forward-only: created through `core.create_entity_table` so standard
--- columns, indexes, RLS, grants and the audit trigger stay consistent.
+-- columns, indexes, grants and the audit trigger stay consistent.
 -- Totals (`subtotal`, `discount_total`, `tax_total`, `grand_total`) and
 -- line `amount` stay nullable with no defaults: the metadata marks them
 -- `read_only`, so the write model rejects client-supplied values and the

@@ -406,8 +406,8 @@ def _iso(value: Any) -> str | None:
 
 
 async def _directory(tx: TransactionContext) -> list[dict[str, Any]]:
-    """Every membership in the caller's tenant (RLS-scoped by the helper)."""
-    rows = await tx.connection.fetch("SELECT * FROM core.list_tenant_users()")
+    """Every membership in the caller's tenant (the helper filters by it)."""
+    rows = await tx.connection.fetch("SELECT * FROM core.list_tenant_users($1)", tx.tenant_id)
     return [dict(row) for row in rows]
 
 
@@ -464,7 +464,9 @@ async def _require_member(
 ) -> dict[str, Any]:
     """Directory row for a member of the caller's tenant (404 otherwise)."""
     row = await tx.connection.fetchrow(
-        "SELECT * FROM core.list_tenant_users() WHERE user_id = $1", user_id
+        "SELECT * FROM core.list_tenant_users($1) WHERE user_id = $2",
+        tenant_id,
+        user_id,
     )
     if row is None:
         raise errors.NotFound(f"Unknown user {user_id} in this tenant")

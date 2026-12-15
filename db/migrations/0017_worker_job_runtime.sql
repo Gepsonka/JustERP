@@ -1,11 +1,10 @@
 -- Worker job runtime: idempotency, dead letters, schedule state (issue #30,
 -- ARCHITECTURE.md §10.5, §13.3). The runner executes handlers inside engine
--- transactions (erp_engine role, app.tenant_id set, forced RLS); the worker
+-- transactions (erp_engine role, queries scoped to the tenant); the worker
 -- role itself never touches business tables (see 0008 and its pgTAP).
 --
 -- Manual rollback: drop tables events.schedule_state, events.dead_letters,
--- events.handler_deliveries; drop policy worker_tenant_list on core.tenant;
--- revoke select on core.tenant from erp_worker.
+-- events.handler_deliveries; revoke select on core.tenant from erp_worker.
 set lock_timeout = '5s';
 
 -- Idempotency: one row per (tenant, handler, event), inserted in the same
@@ -27,12 +26,6 @@ create table events.handler_deliveries (
 );
 create index ix_handler_deliveries_tenant_id_finished_at
   on events.handler_deliveries (tenant_id, finished_at);
-alter table events.handler_deliveries enable row level security;
-alter table events.handler_deliveries force row level security;
-create policy tenant_isolation on events.handler_deliveries
-  for all to erp_engine
-  using (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
-  with check (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
 grant select, insert, update, delete on events.handler_deliveries to erp_engine;
 revoke all on events.handler_deliveries from public;
 
@@ -60,14 +53,6 @@ create table events.dead_letters (
 );
 create index ix_dead_letters_tenant_id_failed_at
   on events.dead_letters (tenant_id, failed_at desc);
-alter table events.dead_letters enable row level security;
-alter table events.dead_letters force row level security;
-create policy tenant_isolation on events.dead_letters
-  for all to erp_engine
-  using (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
-  with check (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
-create policy worker_dead_letters on events.dead_letters
-  for all to erp_worker using (true) with check (true);
 grant select, insert, update, delete on events.dead_letters to erp_engine;
 grant select, insert, update, delete on events.dead_letters to erp_worker;
 revoke all on events.dead_letters from public;
@@ -87,22 +72,11 @@ create table events.schedule_state (
 );
 create index ix_schedule_state_tenant_id
   on events.schedule_state (tenant_id);
-alter table events.schedule_state enable row level security;
-alter table events.schedule_state force row level security;
-create policy tenant_isolation on events.schedule_state
-  for all to erp_engine
-  using (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
-  with check (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
-create policy worker_schedule_state on events.schedule_state
-  for all to erp_worker using (true) with check (true);
 grant select, insert, update, delete on events.schedule_state to erp_engine;
 grant select, insert, update, delete on events.schedule_state to erp_worker;
 revoke all on events.schedule_state from public;
 
 -- Scheduler fan-out (per-tenant enqueue) needs the tenant list. The worker
--- role reads id + status only: no names, no slugs, no writes. The engine
--- policy on core.tenant is untouched.
+-- role reads id + status only: no names, no slugs, no writes.
 grant usage on schema core to erp_worker;
 grant select (id, status) on core.tenant to erp_worker;
-create policy worker_tenant_list on core.tenant
-  for select to erp_worker using (true);

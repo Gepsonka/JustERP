@@ -6,8 +6,8 @@
 -- log, and the audit trail (who requested it, when, what happened).
 --
 -- The table is platform-global on purpose: it has no tenant column, and
--- RLS is forced with NO engine policy, so tenant-scoped engine sessions
--- (and therefore tenant admins) see no rows. Only the owner role used by
+-- the engine role has no grants on it, so engine sessions (and therefore
+-- tenant admins) cannot read it. Only the owner role used by
 -- the platform API/CLI paths (guarded by the platform_admin claim, §15.1)
 -- reads and writes it. That is also why there are no grants to
 -- erp_engine/erp_worker: any engine read must fail closed.
@@ -49,8 +49,5 @@ create index ix_platform_job_state_created
   on core.platform_job (state, created_at desc);
 create index ix_platform_job_module_created
   on core.platform_job (module, created_at desc);
-
-alter table core.platform_job enable row level security;
-alter table core.platform_job force row level security;
 
 revoke all on core.platform_job from public;

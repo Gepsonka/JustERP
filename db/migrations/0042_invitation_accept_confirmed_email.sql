@@ -69,8 +69,7 @@ begin
         using errcode = 'insufficient_privilege';
     end if;
   end if;
-  -- Attributable context for RLS and the audit trigger (see above).
-  perform set_config('app.tenant_id', v_inv.tenant_id::text, true);
+  -- The audit trigger's actor (the rows below carry their own tenant).
   perform set_config('app.user_id', p_user_id::text, true);
   -- The user row (one per auth account) plus membership state; a
   -- re-invited deactivated user is reactivated by accepting.
