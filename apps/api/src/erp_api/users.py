@@ -1346,8 +1346,9 @@ async def resend_invitation(
             email_sent = False
     if auth_user_id is not None:
         await tx.connection.execute(
-            "UPDATE core.invitation SET auth_user_id = $1 WHERE id = $2",
+            "UPDATE core.invitation SET auth_user_id = $1 WHERE tenant_id = $2 AND id = $3",
             auth_user_id,
+            tenant_id,
             invitation_id,
         )
         row = await tx.connection.fetchrow(

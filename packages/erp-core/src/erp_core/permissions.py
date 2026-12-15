@@ -690,7 +690,8 @@ class PermissionStore:
             str(item)
             for record in await connection.fetch(
                 "SELECT mp.blocked_modules FROM core.module_profile mp"
-                " JOIN core.user_module_profile ump ON ump.profile_id = mp.id"
+                " JOIN core.user_module_profile ump"
+                " ON ump.tenant_id = mp.tenant_id AND ump.profile_id = mp.id"
                 " WHERE ump.tenant_id = $1 AND ump.user_id = $2",
                 tenant_id,
                 user_id,

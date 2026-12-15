@@ -248,5 +248,7 @@ async def delete_share(
     await get_compiled_entity(tx, tenant_id=engine.tenant_id, entity_key=entity_key)
     grants = await _bundle_for(engine, entity_key)
     await _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="share")
-    await tx.connection.execute("DELETE FROM core.doc_share WHERE id = $1", share_id)
+    await tx.connection.execute(
+        "DELETE FROM core.doc_share WHERE tenant_id = $1 AND id = $2", engine.tenant_id, share_id
+    )
     return Response(status_code=204)

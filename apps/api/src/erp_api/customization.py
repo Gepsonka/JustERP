@@ -306,9 +306,10 @@ async def list_custom_fields(
     await _require_read(entity, ctx, tx)
     rows = await tx.connection.fetch(
         "select payload, is_orphaned from meta.customization"
-        " where target = $1 and kind = $2 order by created_at",
+        " where tenant_id = $3::uuid and target = $1 and kind = $2 order by created_at",
         entity,
         _CUSTOMIZATION_KIND,
+        ctx.tenant_id,
     )
     fields: list[CustomFieldResponse] = []
     for row in rows:
@@ -395,10 +396,11 @@ async def update_custom_field(
     await _compiled_for_customization(entity, ctx, tx)
     row = await tx.connection.fetchrow(
         "select id, payload from meta.customization"
-        " where target = $1 and kind = $2 and payload->>'name' = $3",
+        " where tenant_id = $4::uuid and target = $1 and kind = $2 and payload->>'name' = $3",
         entity,
         _CUSTOMIZATION_KIND,
         field_name,
+        ctx.tenant_id,
     )
     if row is None:
         raise errors.NotFound(f"Unknown custom field {field_name!r} on {entity!r}")
@@ -435,9 +437,11 @@ async def update_custom_field(
         else current.help_text,
     )
     await tx.connection.execute(
-        "update meta.customization set payload = $1::jsonb, updated_at = now() where id = $2",
+        "update meta.customization set payload = $1::jsonb, updated_at = now()"
+        " where id = $2 and tenant_id = $3::uuid",
         json.dumps(_response_to_payload(updated)),
         row["id"],
+        ctx.tenant_id,
     )
     invalidate_cached_entity(tenant_id=ctx.tenant_id, entity_key=entity)
     return updated
@@ -459,10 +463,12 @@ async def delete_custom_field(
     await _require_admin(entity, ctx, tx)
     await _compiled_for_customization(entity, ctx, tx)
     deleted = await tx.connection.execute(
-        "delete from meta.customization where target = $1 and kind = $2 and payload->>'name' = $3",
+        "delete from meta.customization where tenant_id = $4::uuid"
+        " and target = $1 and kind = $2 and payload->>'name' = $3",
         entity,
         _CUSTOMIZATION_KIND,
         field_name,
+        ctx.tenant_id,
     )
     # asyncpg DELETE returns e.g. "DELETE 1".
     if deleted.split()[-1] == "0":
@@ -838,11 +844,12 @@ async def list_customizations(
         raise _field_error("kind", f"unknown customization kind {kind!r}")
     query = (
         "select id, kind, target, payload, is_orphaned, orphan_reason"
-        " from meta.customization where (target = $1 or target like $1 || '.%')"
+        " from meta.customization where tenant_id = $2::uuid"
+        " and (target = $1 or target like $1 || '.%')"
     )
-    args: list[Any] = [entity]
+    args: list[Any] = [entity, ctx.tenant_id]
     if kind is not None:
-        query += " and kind = $2"
+        query += " and kind = $3"
         args.append(kind)
     query += " order by created_at"
     rows = await tx.connection.fetch(query, *args)
@@ -881,9 +888,11 @@ async def create_view_patch(
     view_key = _view_key(entity, body.view)
     document = await _compiled_view(entity, view_key, ctx, tx)
     existing = await tx.connection.fetch(
-        "select id from meta.customization where target = $1 and kind = $2",
+        "select id from meta.customization"
+        " where tenant_id = $3::uuid and target = $1 and kind = $2",
         view_key,
         _VIEW_PATCH_KIND,
+        ctx.tenant_id,
     )
     if existing:
         raise errors.ValidationError(
@@ -928,9 +937,10 @@ async def update_view_patch(
     view_key = _view_key(entity, view)
     rows = await tx.connection.fetch(
         "select id, payload, is_orphaned from meta.customization"
-        " where target = $1 and kind = $2 order by created_at",
+        " where tenant_id = $3::uuid and target = $1 and kind = $2 order by created_at",
         view_key,
         _VIEW_PATCH_KIND,
+        ctx.tenant_id,
     )
     if not rows:
         raise errors.NotFound(f"No patch for view {view_key!r} on {entity!r}")
@@ -942,7 +952,10 @@ async def update_view_patch(
         raise _field_error("view", f"unknown view {view_key!r} for {entity!r}")
     _dry_run_view_patch(base, view_key, stored["operations"], source=f"view patch for {view_key!r}")
     await tx.connection.execute(
-        "delete from meta.customization where target = $1 and kind = $2", view_key, _VIEW_PATCH_KIND
+        "delete from meta.customization where tenant_id = $3::uuid and target = $1 and kind = $2",
+        view_key,
+        _VIEW_PATCH_KIND,
+        ctx.tenant_id,
     )
     created = await tx.connection.fetchrow(
         "insert into meta.customization (tenant_id, target, kind, payload, created_by)"
@@ -975,7 +988,10 @@ async def delete_view_patch(
     view_key = _view_key(entity, view)
     await _compiled_for_customization(entity, ctx, tx)
     deleted = await tx.connection.execute(
-        "delete from meta.customization where target = $1 and kind = $2", view_key, _VIEW_PATCH_KIND
+        "delete from meta.customization where tenant_id = $3::uuid and target = $1 and kind = $2",
+        view_key,
+        _VIEW_PATCH_KIND,
+        ctx.tenant_id,
     )
     if deleted.split()[-1] == "0":
         raise errors.NotFound(f"No patch for view {view_key!r} on {entity!r}")
@@ -1012,12 +1028,13 @@ async def create_property_override(
     assert isinstance(stored, dict)
     _check_override(prop, _override_base_value(prop, field), body.value, source=source)
     existing = await tx.connection.fetchval(
-        "select id from meta.customization where target = $1 and kind = $2"
-        " and payload->>'field' = $3 and payload->>'property' = $4",
+        "select id from meta.customization where tenant_id = $5::uuid and target = $1"
+        " and kind = $2 and payload->>'field' = $3 and payload->>'property' = $4",
         entity,
         _PROPERTY_OVERRIDE_KIND,
         body.field,
         prop,
+        ctx.tenant_id,
     )
     if existing is not None:
         raise errors.ValidationError(
@@ -1060,12 +1077,14 @@ async def update_property_override(
     await _require_admin(entity, ctx, tx)
     prop = _check_overridable(prop)
     row = await tx.connection.fetchrow(
-        "select id, payload, is_orphaned from meta.customization where target = $1 and kind = $2"
+        "select id, payload, is_orphaned from meta.customization"
+        " where tenant_id = $5::uuid and target = $1 and kind = $2"
         " and payload->>'field' = $3 and payload->>'property' = $4",
         entity,
         _PROPERTY_OVERRIDE_KIND,
         field,
         prop,
+        ctx.tenant_id,
     )
     if row is None:
         raise errors.NotFound(f"No override for {field!r}.{prop} on {entity!r}")
@@ -1082,9 +1101,11 @@ async def update_property_override(
     base_field = _compiled_field(base, field, source=source)
     _check_override(prop, _override_base_value(prop, base_field), body.value, source=source)
     await tx.connection.execute(
-        "update meta.customization set payload = $1::jsonb, updated_at = now() where id = $2",
+        "update meta.customization set payload = $1::jsonb, updated_at = now()"
+        " where id = $2 and tenant_id = $3::uuid",
         json.dumps(stored),
         row["id"],
+        ctx.tenant_id,
     )
     invalidate_cached_entity(tenant_id=ctx.tenant_id, entity_key=entity)
     return _override_to_response(row["id"], stored, orphaned=bool(row["is_orphaned"]))
@@ -1106,12 +1127,13 @@ async def delete_property_override(
     await _require_admin(entity, ctx, tx)
     await _compiled_for_customization(entity, ctx, tx)
     deleted = await tx.connection.execute(
-        "delete from meta.customization where target = $1 and kind = $2"
-        " and payload->>'field' = $3 and payload->>'property' = $4",
+        "delete from meta.customization where tenant_id = $5::uuid and target = $1"
+        " and kind = $2 and payload->>'field' = $3 and payload->>'property' = $4",
         entity,
         _PROPERTY_OVERRIDE_KIND,
         field,
         prop,
+        ctx.tenant_id,
     )
     if deleted.split()[-1] == "0":
         raise errors.NotFound(f"No override for {field!r}.{prop} on {entity!r}")
@@ -1137,9 +1159,11 @@ async def preview_customization(
             raise _field_error("kind", "view_patch preview needs 'view' and 'operations'")
         view_key = _view_key(entity, body.view)
         rows = await tx.connection.fetch(
-            "select id from meta.customization where target = $1 and kind = $2",
+            "select id from meta.customization"
+            " where tenant_id = $3::uuid and target = $1 and kind = $2",
             view_key,
             _VIEW_PATCH_KIND,
+            ctx.tenant_id,
         )
         base = await _document_without(entity, ctx, tx, skip_ids=[str(row["id"]) for row in rows])
         if all(item.key != view_key for item in base.views.values()):
@@ -1224,9 +1248,11 @@ async def list_orphans(
     await _require_read(entity, ctx, tx)
     rows = await tx.connection.fetch(
         "select id, kind, target, payload, is_orphaned, orphan_reason"
-        " from meta.customization where (target = $1 or target like $1 || '.%')"
+        " from meta.customization where tenant_id = $2::uuid"
+        " and (target = $1 or target like $1 || '.%')"
         " and is_orphaned order by created_at",
         entity,
+        ctx.tenant_id,
     )
     items: list[CustomizationItem] = []
     for row in rows:
@@ -1264,9 +1290,11 @@ async def discard_customization(
     except ValueError:
         raise errors.NotFound(f"Unknown customization {customization_id!r} on {entity!r}") from None
     deleted = await tx.connection.execute(
-        "delete from meta.customization where id = $1 and (target = $2 or target like $2 || '.%')",
+        "delete from meta.customization where tenant_id = $3::uuid and id = $1"
+        " and (target = $2 or target like $2 || '.%')",
         row_id,
         entity,
+        ctx.tenant_id,
     )
     if deleted.split()[-1] == "0":
         raise errors.NotFound(f"Unknown customization {customization_id!r} on {entity!r}")
@@ -1326,7 +1354,8 @@ async def list_string_overrides(
     await _require_tenant_admin(ctx)
     rows = await tx.connection.fetch(
         "select id, target, payload from meta.customization"
-        " where kind = 'string_override' order by created_at"
+        " where tenant_id = $1::uuid and kind = 'string_override' order by created_at",
+        ctx.tenant_id,
     )
     return [_string_override_to_response(row) for row in rows]
 
@@ -1391,8 +1420,10 @@ async def delete_string_override(
     except ValueError:
         raise errors.NotFound(f"Unknown string override {override_id!r}") from None
     deleted = await tx.connection.execute(
-        "delete from meta.customization where id = $1 and kind = 'string_override'",
+        "delete from meta.customization"
+        " where tenant_id = $2::uuid and id = $1 and kind = 'string_override'",
         row_id,
+        ctx.tenant_id,
     )
     if deleted.split()[-1] == "0":
         raise errors.NotFound(f"Unknown string override {override_id!r}")
@@ -1428,9 +1459,10 @@ async def repoint_customization(
         raise errors.NotFound(f"Unknown customization {customization_id!r} on {entity!r}") from None
     row = await tx.connection.fetchrow(
         "select id, kind, target, payload, is_orphaned, orphan_reason from meta.customization"
-        " where id = $1 and (target = $2 or target like $2 || '.%')",
+        " where tenant_id = $3::uuid and id = $1 and (target = $2 or target like $2 || '.%')",
         row_id,
         entity,
+        ctx.tenant_id,
     )
     if row is None:
         raise errors.NotFound(f"Unknown customization {customization_id!r} on {entity!r}")
@@ -1458,10 +1490,11 @@ async def repoint_customization(
         await tx.connection.execute(
             "update meta.customization set target = $1, payload = $2::jsonb,"
             " is_orphaned = false, orphan_reason = null, orphaned_at = null,"
-            " updated_at = now() where id = $3",
+            " updated_at = now() where id = $3 and tenant_id = $4::uuid",
             new_key,
             json.dumps(stored),
             row["id"],
+            ctx.tenant_id,
         )
     elif kind == _PROPERTY_OVERRIDE_KIND:
         if body.field is None:
@@ -1482,15 +1515,19 @@ async def repoint_customization(
         await tx.connection.execute(
             "update meta.customization set payload = $1::jsonb,"
             " is_orphaned = false, orphan_reason = null, orphaned_at = null,"
-            " updated_at = now() where id = $2",
+            " updated_at = now() where id = $2 and tenant_id = $3::uuid",
             json.dumps(stored),
             row["id"],
+            ctx.tenant_id,
         )
     else:
         raise _field_error("kind", f"customizations of kind {kind!r} cannot be re-pointed here")
     invalidate_cached_entity(tenant_id=ctx.tenant_id, entity_key=entity)
     refreshed = await tx.connection.fetchrow(
-        "select kind, target, payload from meta.customization where id = $1", row["id"]
+        "select kind, target, payload from meta.customization"
+        " where id = $1 and tenant_id = $2::uuid",
+        row["id"],
+        ctx.tenant_id,
     )
     assert refreshed is not None
     live_payload = _coerce_payload(refreshed["payload"]) or {}
@@ -1599,9 +1636,11 @@ async def _workflow_response(
     base = await _fetch_module_workflow(entity, tx)
     row = await tx.connection.fetchrow(
         "select id, payload, is_orphaned, orphan_reason from meta.customization"
-        " where target = $1 and kind = $2 order by created_at desc limit 1",
+        " where tenant_id = $3::uuid and target = $1 and kind = $2"
+        " order by created_at desc limit 1",
         entity,
         _WORKFLOW_KIND,
+        ctx.tenant_id,
     )
     orphaned = bool(row["is_orphaned"]) if row else False
     orphan_reason = row["orphan_reason"] if row else None
@@ -1671,10 +1710,11 @@ async def put_workflow(
     )
     assert isinstance(stored, dict)
     existing = await tx.connection.fetchrow(
-        "select id from meta.customization where target = $1 and kind = $2"
-        " order by created_at desc limit 1",
+        "select id from meta.customization where tenant_id = $3::uuid and target = $1"
+        " and kind = $2 order by created_at desc limit 1",
         entity,
         _WORKFLOW_KIND,
+        ctx.tenant_id,
     )
     if existing is None:
         await tx.connection.execute(
@@ -1689,9 +1729,11 @@ async def put_workflow(
     else:
         await tx.connection.execute(
             "update meta.customization set payload = $1::jsonb, updated_at = now(),"
-            " is_orphaned = false, orphan_reason = null, orphaned_at = null where id = $2",
+            " is_orphaned = false, orphan_reason = null, orphaned_at = null"
+            " where id = $2 and tenant_id = $3::uuid",
             json.dumps(stored),
             existing["id"],
+            ctx.tenant_id,
         )
     invalidate_cached_entity(tenant_id=ctx.tenant_id, entity_key=entity)
     return await _workflow_response(entity, ctx, tx)
@@ -1711,9 +1753,10 @@ async def delete_workflow(entity: str, ctx: CurrentContext, tx: TransactionConte
     await _require_admin(entity, ctx, tx)
     await _compiled_for_customization(entity, ctx, tx)
     deleted = await tx.connection.execute(
-        "delete from meta.customization where target = $1 and kind = $2",
+        "delete from meta.customization where tenant_id = $3::uuid and target = $1 and kind = $2",
         entity,
         _WORKFLOW_KIND,
+        ctx.tenant_id,
     )
     if deleted.split()[-1] == "0":
         raise errors.NotFound(f"No tenant workflow on {entity!r}")

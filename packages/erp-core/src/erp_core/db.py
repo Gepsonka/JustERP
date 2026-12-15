@@ -177,8 +177,10 @@ class EngineTransaction:
         self._after_commit: list[AfterCommitCallback] = []
 
     @property
-    def tenant_id(self) -> UUID | None:
-        """The tenant this transaction is scoped to (``None`` only for platform work)."""
+    def tenant_id(self) -> UUID:
+        """The tenant this transaction (and its connection) is scoped to."""
+        if self._tenant_id is None:
+            raise MembershipRevokedError("no tenant context set for this transaction")
         return self._tenant_id
 
     @property

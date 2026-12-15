@@ -506,7 +506,9 @@ async def _apply_customization(ctx: ApplyContext, data: Mapping[str, Any], actio
         for index, row in enumerate(rows):
             if assigned[index] == wanted or _customization_identifier(candidates[index]) == wanted:
                 await ctx.connection.execute(
-                    "delete from meta.customization where id = $1", row["id"]
+                    "delete from meta.customization where tenant_id = $1 and id = $2",
+                    ctx.tenant_id,
+                    row["id"],
                 )
         from erp_core.metadata.compiler import invalidate_cached_entity
 
@@ -546,7 +548,11 @@ async def _apply_customization(ctx: ApplyContext, data: Mapping[str, Any], actio
             if _customization_identifier(candidate) == wanted
         ]
     for row in matched:
-        await ctx.connection.execute("delete from meta.customization where id = $1", row["id"])
+        await ctx.connection.execute(
+            "delete from meta.customization where tenant_id = $1 and id = $2",
+            ctx.tenant_id,
+            row["id"],
+        )
     await ctx.connection.execute(
         "insert into meta.customization (tenant_id, target, kind, payload, created_by)"
         " values ($1, $2, $3, $4::jsonb, $5)",
@@ -617,7 +623,10 @@ async def _apply_role(ctx: ApplyContext, data: Mapping[str, Any], action: str) -
         )
         return "created"
     await ctx.connection.execute(
-        "update core.role set description = $1 where id = $2", description, existing
+        "update core.role set description = $1 where tenant_id = $2 and id = $3",
+        description,
+        ctx.tenant_id,
+        existing,
     )
     return "updated"
 
@@ -635,7 +644,7 @@ async def _export_role_profiles(
         " from core.role_profile p"
         " left join core.role_profile_role pr on pr.profile_id = p.id"
         " and pr.tenant_id = p.tenant_id"
-        " left join core.role r on r.id = pr.role_id"
+        " left join core.role r on r.id = pr.role_id and r.tenant_id = p.tenant_id"
         " where p.tenant_id = $1 order by p.name, r.name",
         tenant_id,
     )
@@ -722,7 +731,10 @@ async def _apply_role_profile(ctx: ApplyContext, data: Mapping[str, Any], action
         profile_id = row["id"]
     else:
         await ctx.connection.execute(
-            "update core.role_profile set description = $1 where id = $2", description, profile_id
+            "update core.role_profile set description = $1 where tenant_id = $2 and id = $3",
+            description,
+            ctx.tenant_id,
+            profile_id,
         )
         await ctx.connection.execute(
             "delete from core.role_profile_role where tenant_id = $1 and profile_id = $2",
@@ -811,9 +823,11 @@ async def _apply_module_profile(ctx: ApplyContext, data: Mapping[str, Any], acti
         )
         return "created"
     await ctx.connection.execute(
-        "update core.module_profile set description = $1, blocked_modules = $2 where id = $3",
+        "update core.module_profile set description = $1, blocked_modules = $2"
+        " where tenant_id = $3 and id = $4",
         description,
         blocked,
+        ctx.tenant_id,
         profile_id,
     )
     return "updated"

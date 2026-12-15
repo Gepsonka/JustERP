@@ -155,7 +155,9 @@ async def read_strings(
         user_id=user_id,
         accept_language=request.headers.get("accept-language"),
     )
-    overrides = await fetch_string_overrides(tx.connection, entity_key="", language=resolved)
+    overrides = await fetch_string_overrides(
+        tx.connection, tenant_id=tx.tenant_id, entity_key="", language=resolved
+    )
     payload = StringsOut(language=resolved, strings=overrides)
     body = payload.model_dump(mode="json")
     etag = hashlib.sha256(

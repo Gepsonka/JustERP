@@ -1558,6 +1558,7 @@ async def _enabled_patch_modules(connection: EngineConnection, *, tenant_id: UUI
 async def _fetch_customization_rows(
     connection: EngineConnection,
     *,
+    tenant_id: UUID,
     entity_key: str,
 ) -> list[dict[str, Any]]:
     """Read one entity's customization rows, tolerating a missing orphan patch.
@@ -1573,15 +1574,19 @@ async def _fetch_customization_rows(
     try:
         records = await connection.fetch(
             "select id, target, kind, payload, updated_at, is_orphaned, orphan_reason"
-            " from meta.customization where target = $1 or target like $1 || '.%'"
+            " from meta.customization"
+            " where tenant_id = $2 and (target = $1 or target like $1 || '.%')"
             " order by created_at",
             entity_key,
+            tenant_id,
         )
     except asyncpg.UndefinedColumnError:
         records = await connection.fetch(
             "select id, target, kind, payload, updated_at from meta.customization"
-            " where target = $1 or target like $1 || '.%' order by created_at",
+            " where tenant_id = $2 and (target = $1 or target like $1 || '.%')"
+            " order by created_at",
             entity_key,
+            tenant_id,
         )
     return [_row_dict(row) for row in records]
 
@@ -1609,7 +1614,9 @@ async def get_compiled_entity(
     """
     connection = tx.connection
     version = await _fetch_version(connection)
-    customization_rows = await _fetch_customization_rows(connection, entity_key=entity_key)
+    customization_rows = await _fetch_customization_rows(
+        connection, tenant_id=tenant_id, entity_key=entity_key
+    )
     skipped = {str(item) for item in (skip_customization_ids or ())}
     live_rows: list[dict[str, Any]] = []
     for row in customization_rows:
