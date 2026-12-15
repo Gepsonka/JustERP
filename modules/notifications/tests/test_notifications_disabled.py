@@ -217,9 +217,6 @@ async def test_mentions_still_work_without_the_module(disabled_seed: dict[str, A
     assert posted.json()["mentions"] == [str(other_id)]
     engine = await asyncpg.connect(ENGINE_DSN)
     try:
-        await engine.execute(
-            "SELECT set_config('app.tenant_id', $1, false)", str(member["tenant_id"])
-        )
         count = await engine.fetchval(
             "SELECT count(*) FROM notifications.notification WHERE tenant_id = $1",
             member["tenant_id"],

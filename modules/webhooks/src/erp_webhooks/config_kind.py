@@ -291,16 +291,19 @@ async def _apply_webhook(ctx: ApplyContext, data: Mapping[str, Any], action: str
     await ctx.connection.execute(
         "update webhooks.webhook_subscription set title = $1, target_url = $2,"
         " event_types = $3, active = $4, modified_at = now(), version = version + 1"
-        " where id = $5",
+        " where id = $5 and tenant_id = $6",
         validated["title"],
         validated["target_url"],
         validated["event_types"],
         validated["active"],
         row["id"],
+        ctx.tenant_id,
     )
     has_secret = await ctx.connection.fetchval(
-        "select exists (select 1 from webhooks.webhook_secret where subscription_id = $1)",
+        "select exists (select 1 from webhooks.webhook_secret"
+        " where subscription_id = $1 and tenant_id = $2)",
         row["id"],
+        ctx.tenant_id,
     )
     if not bool(has_secret):
         # Adopt the target store's secret for subscriptions that never had

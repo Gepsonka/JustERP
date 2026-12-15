@@ -1,7 +1,8 @@
 """Isolation suite for the optional webhooks module (issues #55, #222).
 
-Proves tenant isolation for the module's routes on top of the RLS safety
-net, mirroring ``apps/api/tests/test_isolation.py`` for the kernel: every
+Proves tenant isolation for the module's routes (the engine scopes every
+statement to the request tenant, issue #343), mirroring
+``apps/api/tests/test_isolation.py`` for the kernel: every
 route the module serves (both the stable ``api_prefix`` mount and the
 default ``/api/v1/m/webhooks`` mount) is either covered by a scenario in
 :data:`ISOLATION_SCENARIOS` or listed in :data:`ISOLATION_ALLOWLIST`, or

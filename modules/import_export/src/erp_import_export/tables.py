@@ -1,8 +1,8 @@
 """``import_export.transfer_job`` row access (issues #52, #223).
 
-Every helper takes the request's engine connection, so the forced RLS
-tenant policy applies exactly as for business tables: a job id from
-another tenant reads as missing (404), never as forbidden.
+Every helper takes the request's tenant-scoped engine connection and the
+tenant id, and filters by ``tenant_id`` exactly as for business tables: a
+job id from another tenant reads as missing (404), never as forbidden.
 """
 
 from __future__ import annotations
@@ -118,8 +118,8 @@ async def get_job_result(
     return dict(row) if row is not None else None
 
 
-async def update_job(connection: Any, *, job_id: UUID, **fields: Any) -> None:
-    """Update whitelisted job columns (the row is already tenant-scoped)."""
+async def update_job(connection: Any, *, tenant_id: UUID, job_id: UUID, **fields: Any) -> None:
+    """Update whitelisted job columns of one job of ``tenant_id``."""
     allowed = {
         "status",
         "params",
@@ -133,7 +133,7 @@ async def update_job(connection: Any, *, job_id: UUID, **fields: Any) -> None:
         "expires_at",
     }
     assignments: list[str] = []
-    values: list[Any] = []
+    values: list[Any] = [tenant_id]
     for key, value in fields.items():
         if key not in allowed:
             raise ValueError(f"transfer_job: cannot update {key!r}")
@@ -144,6 +144,6 @@ async def update_job(connection: Any, *, job_id: UUID, **fields: Any) -> None:
     values.append(job_id)
     await connection.execute(
         f"UPDATE import_export.transfer_job SET {', '.join(assignments)},"
-        f" updated_at = now() WHERE id = ${len(values)}",
+        f" updated_at = now() WHERE tenant_id = $1 AND id = ${len(values)}",
         *values,
     )

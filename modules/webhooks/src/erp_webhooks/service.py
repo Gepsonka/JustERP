@@ -1,8 +1,8 @@
 """Database operations for webhook subscriptions and deliveries.
 
-All queries run inside the caller's engine transaction with forced RLS,
-so tenant isolation holds for the API, hooks, fan-out and the deliver
-job alike. Nothing here logs secrets: plaintext appears only as a
+All queries run inside the caller's tenant-scoped engine transaction and
+filter by ``tenant_id``, so tenant isolation holds for the API, hooks,
+fan-out and the deliver job alike. Nothing here logs secrets: plaintext appears only as a
 return value of :func:`provision_secret`, shown once by the API.
 """
 
@@ -59,7 +59,7 @@ def delivery_id_for(subscription_id: UUID, event_id: UUID) -> UUID:
 async def get_subscription(
     connection: EngineConnection, *, tenant_id: UUID, subscription_id: UUID
 ) -> dict[str, Any] | None:
-    """One subscription row for this tenant (RLS enforced), or ``None``."""
+    """One subscription row for this tenant, or ``None``."""
     row = await connection.fetchrow(
         "SELECT id, tenant_id, name, title, target_url, event_types, active"
         " FROM webhooks.webhook_subscription WHERE id = $1 AND tenant_id = $2",
@@ -187,9 +187,10 @@ async def create_delivery(
     if row is None:
         existing = await connection.fetchval(
             "SELECT delivery_id FROM webhooks.delivery_log"
-            " WHERE subscription_id = $1 AND event_id = $2",
+            " WHERE subscription_id = $1 AND event_id = $2 AND tenant_id = $3",
             subscription_id,
             event_id,
+            tenant_id,
         )
         return UUID(str(existing)), False
     return UUID(str(row["delivery_id"])), True
@@ -217,6 +218,7 @@ async def lock_delivery(
 async def mark_attempt(
     connection: EngineConnection,
     *,
+    tenant_id: UUID,
     delivery_row_id: UUID,
     status_code: int | None,
     error: str | None,
@@ -233,18 +235,20 @@ async def mark_attempt(
         "     last_response = $4,"
         "     next_attempt_at = COALESCE($5::timestamptz, next_attempt_at),"
         "     updated_at = now()"
-        " WHERE id = $1",
+        " WHERE id = $1 AND tenant_id = $6",
         delivery_row_id,
         status_code,
         (error or "")[:1000],
         (response_body or b"")[:4000].decode("utf-8", errors="replace"),
         next_attempt_at,
+        tenant_id,
     )
 
 
 async def mark_terminal(
     connection: EngineConnection,
     *,
+    tenant_id: UUID,
     delivery_row_id: UUID,
     status: str,
     status_code: int | None = None,
@@ -263,12 +267,13 @@ async def mark_terminal(
         "     last_response = $5,"
         "     next_attempt_at = NULL,"
         "     updated_at = now()"
-        " WHERE id = $1",
+        " WHERE id = $1 AND tenant_id = $6",
         delivery_row_id,
         status,
         status_code,
         (error or "")[:1000],
         (response_body or b"")[:4000].decode("utf-8", errors="replace"),
+        tenant_id,
     )
 
 
@@ -354,13 +359,16 @@ async def cancel_subscription_deliveries(
     return int(status.split()[-1])
 
 
-async def prune_deliveries(connection: EngineConnection, *, retention_days: int) -> int:
-    """Delete terminal delivery rows older than ``retention_days``."""
+async def prune_deliveries(
+    connection: EngineConnection, *, tenant_id: UUID, retention_days: int
+) -> int:
+    """Delete the tenant's terminal delivery rows older than ``retention_days``."""
     status = await connection.execute(
         "DELETE FROM webhooks.delivery_log"
-        " WHERE status IN ('succeeded', 'dead')"
+        " WHERE tenant_id = $2 AND status IN ('succeeded', 'dead')"
         "   AND updated_at < now() - make_interval(days => $1)",
         retention_days,
+        tenant_id,
     )
     return int(status.split()[-1])
 

@@ -121,7 +121,7 @@ async def _role_user_ids(connection: Any, *, tenant_id: UUID, role: str) -> list
     """Every current member holding ``role`` in the tenant."""
     rows = await connection.fetch(
         "SELECT ur.user_id AS user_id FROM core.user_role ur"
-        " JOIN core.role r ON r.id = ur.role_id"
+        " JOIN core.role r ON r.id = ur.role_id AND r.tenant_id = ur.tenant_id"
         " WHERE ur.tenant_id = $1 AND r.name = $2",
         tenant_id,
         role,

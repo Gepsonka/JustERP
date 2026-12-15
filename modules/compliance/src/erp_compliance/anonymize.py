@@ -1061,9 +1061,10 @@ async def _scrub_audit_diffs(
             new_diff, changed = _scrub_one(str(row["action"]), diff, column_ph, custom_ph)
             if changed:
                 await connection.execute(
-                    "UPDATE audit.change_log SET diff = $1::jsonb WHERE id = $2",
+                    "UPDATE audit.change_log SET diff = $1::jsonb WHERE id = $2 AND tenant_id = $3",
                     json.dumps(new_diff),
                     row["id"],
+                    tenant_id,
                 )
                 rewritten += 1
     return rewritten
@@ -1153,7 +1154,8 @@ async def _delete_scope_attachments(
     if deleted:
         await connection.execute(
             "UPDATE core.attachment SET status = 'deleted', deleted_at = now()"
-            " WHERE id = ANY($1::uuid[])",
+            " WHERE id = ANY($1::uuid[]) AND tenant_id = $2",
             deleted,
+            engine.tenant_id,
         )
     return [str(item) for item in deleted], failed

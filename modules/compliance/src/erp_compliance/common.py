@@ -309,10 +309,11 @@ async def side_connection(tenant_id: UUID) -> AsyncIterator[EngineConnection]:
 
     The request transaction stays invisible to pollers until it commits,
     so progress and the cancel flag live on this autocommitted side
-    channel (tenant-scoped like the request: the same RLS policies
-    apply). The pool is the module's own (never the request pool), so a
-    request holding its connection while the side channel works cannot
-    deadlock or starve the engine pool; acquisition fails fast with a
+    channel (tenant-scoped like the request: every statement goes through
+    the same tenant guard and carries the tenant predicate). The pool is
+    the module's own (never the request pool), so a request holding its
+    connection while the side channel works cannot deadlock or starve the
+    engine pool; acquisition fails fast with a
     503 instead of queueing. Yields a connection inside an explicit
     transaction, scoped to the tenant (a ``TenantConnection``), plus short
     lock/statement timeouts so a lock wait can never hang the request.
@@ -403,7 +404,7 @@ async def fetch_child_rows(
     parent_field: str,
     include_deleted: bool = False,
 ) -> list[dict[str, Any]]:
-    """Child rows of one parent through the request connection (RLS)."""
+    """Child rows of one parent through the request connection (tenant-scoped)."""
     query = (
         "SELECT * FROM " + qi(schema) + "." + qi(table) + " WHERE tenant_id = $1"
         " AND parent_id = $2 AND parent_field = $3"

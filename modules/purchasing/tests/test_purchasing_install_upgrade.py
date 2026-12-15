@@ -19,6 +19,7 @@ from typing import Any
 import asyncpg
 import pytest
 import pytest_asyncio
+from erp_core.data import TenantConnection
 from erp_core.metadata.sync import sync_module_metadata
 from erp_core.modules.migrations import apply_module_migrations, verify_module_migrations
 from erp_core.testing import create_identity_user, delete_identity_user
@@ -83,8 +84,9 @@ async def test_on_install_seeds_formats_but_no_business_data(
     admin = await asyncpg.connect(ADMIN_DSN)
     try:
         async with admin.transaction():
-            await admin.execute("SELECT set_config('app.tenant_id', $1, true)", str(tenant_id))
-            ctx = SimpleNamespace(connection=admin, tenant_id=tenant_id)
+            ctx = SimpleNamespace(
+                connection=TenantConnection(admin, tenant_id), tenant_id=tenant_id
+            )
             first = await purchasing_module.on_install(ctx)
             assert first is None
             await purchasing_module.on_install(ctx)
@@ -116,9 +118,8 @@ async def test_on_install_seeds_formats_but_no_business_data(
                 tenant_id,
             )
         async with admin.transaction():
-            await admin.execute("SELECT set_config('app.tenant_id', $1, true)", str(tenant_id))
             await purchasing_module.on_install(
-                SimpleNamespace(connection=admin, tenant_id=tenant_id)
+                SimpleNamespace(connection=TenantConnection(admin, tenant_id), tenant_id=tenant_id)
             )
             rows = await admin.fetch(
                 "SELECT title, disabled FROM printing.print_format"

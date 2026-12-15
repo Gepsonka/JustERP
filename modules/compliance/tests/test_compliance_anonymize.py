@@ -825,7 +825,6 @@ async def _assert_pool_window_shut(
     try:
         for conn in conns:
             async with conn.transaction():
-                await conn.execute("SELECT set_config('app.tenant_id', $1, true)", str(tenant_id))
                 leaked = await conn.fetchval(
                     "SELECT nullif(current_setting('app.anonymize_entity', true), '')"
                 )
@@ -921,9 +920,6 @@ async def test_audit_scrub_guard_rejects_unsafe_updates(seed: dict[str, Any]) ->
         async with admin.transaction():
             # Everything below rolls back: the fixture stays pristine.
             await admin.execute("SET ROLE erp_engine")
-            await admin.execute(
-                "SELECT set_config('app.tenant_id', $1, true)", str(tenant_a["tenant_id"])
-            )
             row = await admin.fetchrow(
                 "SELECT id, action FROM audit.change_log WHERE tenant_id = $1 LIMIT 1",
                 tenant_a["tenant_id"],

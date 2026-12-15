@@ -8,11 +8,13 @@ user SQL. SECURITY IS THE POINT:
   single ``SELECT``/``WITH`` statement (no ``;`` multi-statements, no
   write/DDL/transaction verbs), call only allowlisted functions, never
   reference the ``meta``, ``core``, ``audit`` or ``auth`` schemas, and
-  scope rows by ``tenant_id``.
-- At run time the SQL executes in the request transaction with the
-  tenant context and RLS exactly like every other query (engine role,
-  no owner connections), with a statement timeout, a row cap and a
-  read-only transaction. Parameters travel ONLY as bound values,
+  provably scope rows by ``tenant_id``: with ``:name`` mapped to ``$n``
+  the statement must pass :func:`erp_core.data.tenant_sql.analyze` (every
+  tenant table anchored to ``:tenant_id``, the request tenant at ``$1``).
+- At run time the SQL executes in the request transaction on the
+  tenant-scoped connection exactly like every other query (engine role,
+  tenant guard, no owner connections), with a statement timeout, a row
+  cap and a read-only transaction. Parameters travel ONLY as bound values,
   type-checked against the declared types — never interpolated.
 - Record rules wrap every row-scoped report (`` scope: rows``): the
   report declares the document-id column (``record_id_column``) of its
@@ -27,8 +29,7 @@ user SQL. SECURITY IS THE POINT:
   every declared entity. ``reads:`` declares the entities the SQL
   touches: every table reference must resolve to a declared entity's
   real table (or a same-statement CTE), checked against the AST — an
-  undeclared table is rejected at registration, with RLS as the safety
-  net underneath.
+  undeclared table is rejected at registration.
 - Field permission levels are NOT applied to query reports (record
   rules are): the author is responsible for what ``columns`` reveals,
   so every query report carries ``allowed_roles`` (YAML-declared,
@@ -58,6 +59,7 @@ from erp_api.resource.reporting import (
     record_clause,
 )
 from erp_core import errors
+from erp_core.data.tenant_sql import analyze
 from erp_core.permissions import record_filter
 from sqlglot import exp as _exp
 from sqlglot.errors import SqlglotError
@@ -439,6 +441,7 @@ def validate_query_report(
     undeclared = sorted(used - declared - {"tenant_id"})
     if undeclared:
         raise _fail(f"{source}: undeclared parameter {undeclared[0]!r} in sql")
+    _check_tenant_scope(sql, source=source, types={param.name: param.type for param in parameters})
     return QueryReport(
         name=name,
         title=title.strip(),
@@ -697,7 +700,8 @@ def _validate_sql(
                 )
     # NOTE: the tenant scope is a bound ``:tenant_id`` predicate, not a
     # substring: selecting a column merely named ``tenant_id`` without
-    # filtering on it is rejected (RLS stays the safety net underneath).
+    # filtering on it is rejected (``_check_tenant_scope`` then proves
+    # every table reference is anchored to it).
     if "tenant_id" not in placeholders:
         raise _fail(f"{source}: sql must scope rows by tenant_id")
     _check_produced_columns(branches, expected_columns, source=source)
@@ -834,17 +838,34 @@ def _bind_parameters(report: QueryReport, params: Any) -> tuple[str, list[Any]]:
     # Values still travel only as bound parameters — never interpolated.
     # The rewrite walks the token stream (``_lex_sql``): a ``:name``
     # inside a string literal or a comment is text, never a placeholder.
+    sql, order = _positional_sql(
+        report.sql,
+        source=f"report {report.key}",
+        types={param.name: param.type for param in report.parameters},
+    )
+    return sql, [None, *(values[name] for name in order[1:])]
+
+
+def _positional_sql(sql: str, *, source: str, types: dict[str, str]) -> tuple[str, list[str]]:
+    """Rewrite ``:name`` placeholders to ``CAST($n AS type)`` (the executed text).
+
+    ``:tenant_id`` is always ``$1``; every other name takes the next
+    position on first use (``:status`` twice is still ``$2`` twice).
+    Returns the text and the parameter names in position order. Used both
+    to run a report and to prove its tenant scope at registration, so the
+    proven text is exactly the executed text.
+    """
     positions: dict[str, int] = {"tenant_id": 1}
     casts: dict[str, str] = {"tenant_id": "uuid"}
-    bound: list[Any] = [None]
-    for param in report.parameters:
-        casts[param.name] = _PG_TYPES[param.type]
+    order: list[str] = ["tenant_id"]
+    for name, type_ in types.items():
+        casts[name] = _PG_TYPES[type_]
 
     def _replace(match: re.Match[str]) -> str:
         name = match.group(1)
         if name not in positions:
-            bound.append(values[name])
-            positions[name] = len(bound)
+            order.append(name)
+            positions[name] = len(order)
         return f"CAST(${positions[name]} AS {casts[name]})"
 
     # NOTE: comments are dropped from the executed text (strings and
@@ -853,12 +874,38 @@ def _bind_parameters(report: QueryReport, params: Any) -> tuple[str, list[Any]]:
     # Comments never change semantics, so validated SQL still runs as
     # validated — only without its commentary.
     parts: list[str] = []
-    for kind, text in _lex_sql(report.sql, source=f"report {report.key}"):
+    for kind, text in _lex_sql(sql, source=source):
         if kind == "code":
             parts.append(_PLACEHOLDER_RE.sub(_replace, text))
         elif kind in ("string", "quoted"):
             parts.append(text)
-    return "".join(parts), bound
+    return "".join(parts), order
+
+
+def _check_tenant_scope(sql: str, *, source: str, types: dict[str, str]) -> None:
+    """Reject report SQL whose tenant scope the engine cannot prove.
+
+    Tenant isolation lives in the engine (issue #343): the executed text
+    (``:name`` mapped to ``$n``) must pass
+    :func:`erp_core.data.tenant_sql.analyze` — every tenant table anchored
+    by ``alias.tenant_id = :tenant_id`` or a join on ``tenant_id`` to an
+    anchored table — and every tenant anchor must be ``:tenant_id`` itself,
+    never a caller-supplied parameter.
+    """
+    text, order = _positional_sql(sql, source=source, types=types)
+    analysis = analyze(text)
+    if analysis.violations:
+        raise _fail(
+            f"{source}: sql is not provably tenant-scoped: {analysis.violations[0]}"
+            " (anchor every table with <alias>.tenant_id = :tenant_id, or join it on"
+            " tenant_id to an anchored table)"
+        )
+    foreign = sorted(position for position in analysis.tenant_params if position != 1)
+    if foreign:
+        raise _fail(
+            f"{source}: sql scopes tenant_id by parameter {order[foreign[0] - 1]!r};"
+            " tenant predicates must use :tenant_id"
+        )
 
 
 async def _assert_tables_match(engine: EngineHandle, report: QueryReport) -> None:
@@ -926,21 +973,19 @@ async def _run_rows_scope(
     """Wrap the report SQL in the caller's record-rule predicate."""
     assert report.record_id_column is not None
     column = check_identifier("record_id_column", report.record_id_column)
-    # NOTE: positional placeholders do not care that the wrapper's tenant
-    # predicate textually follows the report SQL: the inner tenant takes
-    # the next position after the report's bound values, then the record
-    # predicate, then the row cap.
-    inner_tenant_pos = len(bound) + 1
+    # NOTE: the wrapper's tenant predicate reuses the report's ``$1``
+    # (``:tenant_id``, the request tenant); the record predicate takes the
+    # positions after the report's bound values, then the row cap.
     clause, record_params = await record_clause(
         engine,
         await bundle_for(engine, report.entity),
         entity_bundle.spec,
         report.entity,
         "read",
-        offset=len(bound) + 1,
+        offset=len(bound),
     )
-    inner_where = f"tenant_id = ${inner_tenant_pos} AND deleted_at IS NULL"
-    inner_params: list[Any] = [engine.tenant_id]
+    inner_where = "deleted_at IS NULL"
+    inner_params: list[Any] = []
     if clause is not None:
         inner_where += f" AND {clause}"
         inner_params.extend(record_params)
@@ -951,8 +996,8 @@ async def _run_rows_scope(
     query = (
         f"SELECT r.* FROM ({sql}) r"
         f' WHERE r."{column}" IN ('
-        f"SELECT id FROM {qualified(entity_bundle)}"
-        f" WHERE {inner_where}"
+        f"SELECT e.id FROM {qualified(entity_bundle)} e"
+        f" WHERE e.tenant_id = $1 AND {inner_where}"
         f") LIMIT ${limit_pos}"
     )
     rows = await engine.tx.connection.fetch(query, *bound, *inner_params, QUERY_MAX_ROWS + 1)

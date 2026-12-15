@@ -308,6 +308,7 @@ async def run_import(
         on_error = "fail"
     await tables.update_job(
         engine.tx.connection,
+        tenant_id=engine.tenant_id,
         job_id=job_id,
         status="running",
         total_rows=len(parsed.rows),
@@ -414,6 +415,7 @@ async def run_import(
     }
     await tables.update_job(
         engine.tx.connection,
+        tenant_id=engine.tenant_id,
         job_id=job_id,
         status="done",
         result_name="errors.csv" if error_report else None,
@@ -541,7 +543,12 @@ async def start_export(
             "limit": limit,
         },
     )
-    await tables.update_job(engine.tx.connection, job_id=UUID(str(job["id"])), status="running")
+    await tables.update_job(
+        engine.tx.connection,
+        tenant_id=engine.tenant_id,
+        job_id=UUID(str(job["id"])),
+        status="running",
+    )
     header: list[str] = list(columns or [])
     rows: list[list[str]] = []
     cursor: str | None = None
@@ -579,6 +586,7 @@ async def start_export(
     except Exception as exc:
         await tables.update_job(
             engine.tx.connection,
+            tenant_id=engine.tenant_id,
             job_id=UUID(str(job["id"])),
             status="failed",
             done_rows=total,
@@ -588,6 +596,7 @@ async def start_export(
     result_name = f"{entity_key}-export.{file_format}"
     await tables.update_job(
         engine.tx.connection,
+        tenant_id=engine.tenant_id,
         job_id=UUID(str(job["id"])),
         status="done",
         result_name=result_name,

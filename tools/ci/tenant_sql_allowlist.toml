@@ -13,3 +13,48 @@
 # --- Kernel ------------------------------------------------------------------
 
 # --- Modules -----------------------------------------------------------------
+
+[[allow]]
+path = "modules/compliance/src/erp_compliance/api.py"
+scope = "_heavy_slot"
+reason = "acquire() is a threading.BoundedSemaphore (heavy-request cap), not a database connection"
+
+[[allow]]
+path = "modules/compliance/src/erp_compliance/common.py"
+scope = "_side_pool"
+reason = "the side-channel pool is only handed out through side_connection(), which wraps every connection in a TenantConnection for the request tenant"
+
+[[allow]]
+path = "modules/compliance/src/erp_compliance/common.py"
+scope = "side_connection"
+reason = "acquires a side-pool connection and yields it only as TenantConnection(conn, tenant_id), so every statement on it passes the tenant guard"
+
+[[allow]]
+path = "modules/config_as_code/src/erp_config_as_code/cli.py"
+scope = "_tenant_id"
+reason = "operator CLI resolves the --tenant slug to its id on the platform-owner connection; it reads one core.tenant row by slug, nothing else"
+
+[[allow]]
+path = "modules/config_as_code/src/erp_config_as_code/cli.py"
+scope = "_export_flow"
+reason = "operator CLI connections: the owner connection only resolves the slug, the engine connection is wrapped in a TenantConnection by export_tenant()"
+
+[[allow]]
+path = "modules/config_as_code/src/erp_config_as_code/cli.py"
+scope = "_plan_flow"
+reason = "operator CLI connections: the owner connection only resolves the slug, the engine connection is wrapped in a TenantConnection by plan_for_apply()"
+
+[[allow]]
+path = "modules/config_as_code/src/erp_config_as_code/cli.py"
+scope = "_apply_flow"
+reason = "operator CLI engine connection, wrapped in a TenantConnection for the plan's tenant by apply_plan()"
+
+[[allow]]
+path = "modules/reporting/src/erp_reporting/query_reports.py"
+scope = "_run_rows_scope"
+reason = "wraps registered report SQL that validate_query_report proved tenant-scoped with analyze() (every anchor :tenant_id = $1, bound to the request tenant); the wrapper's own table is anchored to $1"
+
+[[allow]]
+path = "modules/reporting/src/erp_reporting/query_reports.py"
+scope = "_run_aggregate_scope"
+reason = "wraps registered report SQL that validate_query_report proved tenant-scoped with analyze() (every anchor :tenant_id = $1, bound to the request tenant)"

@@ -285,6 +285,7 @@ async def deliver(ctx: Any, delivery_id: str) -> None:
     if not row["subscription_active"]:
         await mark_terminal(
             connection,
+            tenant_id=ctx.tenant_id,
             delivery_row_id=UUID(str(row["id"])),
             status=STATUS_DEAD,
             error="subscription is disabled or deleted",
@@ -300,6 +301,7 @@ async def deliver(ctx: Any, delivery_id: str) -> None:
     except ValueError as exc:
         await mark_terminal(
             connection,
+            tenant_id=ctx.tenant_id,
             delivery_row_id=UUID(str(row["id"])),
             status=STATUS_DEAD,
             error=f"target_url refused at delivery: {exc}",
@@ -315,6 +317,7 @@ async def deliver(ctx: Any, delivery_id: str) -> None:
     if secret is None:
         await mark_terminal(
             connection,
+            tenant_id=ctx.tenant_id,
             delivery_row_id=UUID(str(row["id"])),
             status=STATUS_DEAD,
             error="no secret provisioned for this subscription",
@@ -365,6 +368,7 @@ async def deliver(ctx: Any, delivery_id: str) -> None:
     if 200 <= status_code <= 299:
         await mark_terminal(
             connection,
+            tenant_id=ctx.tenant_id,
             delivery_row_id=UUID(str(row["id"])),
             status=STATUS_SUCCEEDED,
             status_code=status_code,
@@ -396,6 +400,7 @@ async def _record_failure(
     if attempts >= MAX_ATTEMPTS or not should_retry_status(status_code):
         await mark_terminal(
             connection,
+            tenant_id=ctx.tenant_id,
             delivery_row_id=delivery_row_id,
             status=STATUS_DEAD,
             status_code=status_code,
@@ -406,6 +411,7 @@ async def _record_failure(
     delay = delivery_backoff(attempts)
     await mark_attempt(
         connection,
+        tenant_id=ctx.tenant_id,
         delivery_row_id=delivery_row_id,
         status_code=status_code,
         error=error,
@@ -438,6 +444,8 @@ async def prune_delivery_log(ctx: Any) -> None:
     """Delete terminal delivery rows past the retention window (daily)."""
     settings = get_webhook_settings()
     deleted = await prune_deliveries(
-        ctx.connection, retention_days=settings.delivery_log_retention_days
+        ctx.connection,
+        tenant_id=ctx.tenant_id,
+        retention_days=settings.delivery_log_retention_days,
     )
     logger.info("pruned %d terminal webhook deliveries", deleted)

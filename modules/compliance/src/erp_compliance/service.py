@@ -7,7 +7,7 @@ enablement), plus an explicit list of non-entity tenant tables (identity,
 RBAC, module enablement, tenant customizations, notification and print
 logs, transfer jobs); everything deliberately left out is named in the
 manifest under ``excluded`` with its reason. Reads run inside the
-request-scoped tenant transaction/RLS in keyset-paged chunks and stream
+request-scoped tenant transaction (tenant-guarded) in keyset-paged chunks and stream
 into a ZIP in S3 (bounded memory: rows and attachment blobs are never
 loaded whole); progress and cancellation are reported through the side
 channel between files, because the request transaction itself stays
@@ -667,7 +667,7 @@ async def run_full_export(
 
     Created by ``POST /compliance/exports`` and executed by
     ``POST /compliance/exports/{id}/run`` in the request: keyset-paged
-    reads inside the request transaction/RLS stream into a ZIP on local
+    reads inside the tenant-scoped request transaction stream into a ZIP on local
     disk (bounded memory), progress and cancellation flow through the side
     channel between files, and the finished ZIP uploads to the tenant
     prefix. Raises :class:`ExportCancelled` when the tenant cancels (the
@@ -799,7 +799,7 @@ async def run_subject_export(
     foreign-tenant id reads as 404 and field permissions apply; rows that
     link to it page through the list endpoint with the caller's grants,
     record rules and field levels. Child rows ride with the document (raw
-    SQL under RLS, like the full export). Sizes accumulate per section so
+    SQL scoped by tenant_id, like the full export). Sizes accumulate per section so
     an oversized history aborts before the 10 MB cap is hit.
     """
     from erp_api.resource.read import read_document

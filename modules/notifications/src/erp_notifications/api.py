@@ -157,7 +157,7 @@ async def list_notifications(
     since_id: UUID | None = None
     if cursor is not None:
         since_at, since_id = _decode_cursor(cursor)
-    clauses = ["tenant_id = $1::uuid", "user_id = $2"]
+    clauses = ["user_id = $2"]
     args: list[Any] = [ctx.tenant_id, user_id]
     if unread_only:
         clauses.append("read_at IS NULL")
@@ -169,7 +169,7 @@ async def list_notifications(
     args.append(limit + 1)
     rows = await tx.connection.fetch(
         f"SELECT {_NOTIFICATION_COLUMNS} FROM notifications.notification"
-        f" WHERE {' AND '.join(clauses)}"
+        f" WHERE tenant_id = $1::uuid AND {' AND '.join(clauses)}"
         f" ORDER BY created_at DESC, id DESC LIMIT ${len(args)}",
         *args,
     )

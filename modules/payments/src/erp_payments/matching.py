@@ -101,7 +101,7 @@ async def _matched_totals(
     connection: asyncpg.Connection, *, tenant_id: UUID, payment_ids: list[UUID] | None = None
 ) -> dict[UUID, Decimal]:
     """Amount already matched to each payment from statement lines."""
-    clauses = ["tenant_id = $1", "payment_entry IS NOT NULL", "deleted_at IS NULL"]
+    clauses = ["payment_entry IS NOT NULL", "deleted_at IS NULL"]
     params: list[Any] = [tenant_id]
     if payment_ids is not None:
         params.append(payment_ids)
@@ -109,7 +109,7 @@ async def _matched_totals(
     rows = await connection.fetch(
         "SELECT payment_entry, COALESCE(SUM(matched_amount), 0) AS matched"
         " FROM payments.bank_statement_line"
-        f" WHERE {' AND '.join(clauses)} GROUP BY payment_entry",
+        f" WHERE tenant_id = $1 AND {' AND '.join(clauses)} GROUP BY payment_entry",
         *params,
     )
     return {UUID(str(row["payment_entry"])): to_decimal(row["matched"]) for row in rows}

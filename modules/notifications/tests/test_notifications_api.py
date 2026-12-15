@@ -26,6 +26,7 @@ import pytest_asyncio
 from erp_api.main import create_app
 from erp_api.module_routers import clear_module_enabled_cache
 from erp_core import errors
+from erp_core.data import TenantConnection
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.testing import create_identity_user, delete_identity_user
@@ -237,17 +238,20 @@ async def _close_engine_pool() -> AsyncIterator[None]:
 
 
 class _EngineScope:
-    """An engine-role connection with the tenant GUC set (request-tx stand-in)."""
+    """An engine-role connection scoped to one tenant (request-tx stand-in).
+
+    Yields a :class:`TenantConnection`, so every statement (module code and
+    the test's own reads) must carry the tenant predicate, as in a request.
+    """
 
     def __init__(self, tenant_id: UUID) -> None:
         self.tenant_id = tenant_id
         self.conn: asyncpg.Connection | None = None
 
-    async def __aenter__(self) -> asyncpg.Connection:
+    async def __aenter__(self) -> TenantConnection:
         conn = await asyncpg.connect(ENGINE_DSN)
-        await conn.execute("SELECT set_config('app.tenant_id', $1, false)", str(self.tenant_id))
         self.conn = conn
-        return conn
+        return TenantConnection(conn, self.tenant_id)
 
     async def __aexit__(self, *exc: object) -> None:
         assert self.conn is not None
@@ -422,8 +426,9 @@ async def test_notify_user_targeting(notify_seed: dict[str, Any]) -> None:
         row = await conn.fetchrow(
             "SELECT template, subject, body_text, body_html, read_at"
             " FROM notifications.notification"
-            " WHERE id = $1",
+            " WHERE id = $1 AND tenant_id = $2",
             _nids(result)[0],
+            tenant_id,
         )
         assert row is not None
     assert row is not None
@@ -448,7 +453,9 @@ async def test_notify_role_targeting(notify_seed: dict[str, Any]) -> None:
     assert len(_nids(result)) == 1
     async with _EngineScope(tenant_id) as conn:
         owners = await conn.fetch(
-            "SELECT user_id FROM notifications.notification WHERE template = 'comment_mentioned'"
+            "SELECT user_id FROM notifications.notification"
+            " WHERE tenant_id = $1 AND template = 'comment_mentioned'",
+            tenant_id,
         )
     assert [row["user_id"] for row in owners] == [seller_id]
 
@@ -472,7 +479,9 @@ async def test_notify_user_and_role_union_without_dupes(
     assert len(_nids(result)) == 2
     async with _EngineScope(tenant_id) as conn:
         count = await conn.fetchval(
-            "SELECT count(*) FROM notifications.notification WHERE user_id = $1", seller_id
+            "SELECT count(*) FROM notifications.notification WHERE user_id = $1 AND tenant_id = $2",
+            seller_id,
+            tenant_id,
         )
     assert count == 1
 
@@ -500,7 +509,9 @@ async def test_notify_rejects_foreign_and_unknown_users(
                 context=_MENTION_CONTEXT,
                 recipients=[uuid.uuid4()],
             )
-        count = await conn.fetchval("SELECT count(*) FROM notifications.notification")
+        count = await conn.fetchval(
+            "SELECT count(*) FROM notifications.notification WHERE tenant_id = $1", tenant_id
+        )
     assert count == 0
 
 
@@ -516,7 +527,9 @@ async def test_notify_recipient_cap(notify_seed: dict[str, Any]) -> None:
                 context=_MENTION_CONTEXT,
                 recipients=[uuid.uuid4() for _ in range(101)],
             )
-        count = await conn.fetchval("SELECT count(*) FROM notifications.notification")
+        count = await conn.fetchval(
+            "SELECT count(*) FROM notifications.notification WHERE tenant_id = $1", tenant_id
+        )
     assert count == 0
 
 
@@ -555,9 +568,9 @@ async def test_notify_rolls_back_with_caller_transaction(
     """
     tenant_id = notify_seed["member"]["tenant_id"]
     seller_id = notify_seed["seller_id"]
-    conn = await asyncpg.connect(ENGINE_DSN)
+    raw = await asyncpg.connect(ENGINE_DSN)
+    conn = TenantConnection(raw, tenant_id)
     try:
-        await conn.execute("SELECT set_config('app.tenant_id', $1, false)", str(tenant_id))
         tr = conn.transaction()
         await tr.start()
         try:
@@ -569,14 +582,27 @@ async def test_notify_rolls_back_with_caller_transaction(
                 recipients=[seller_id],
                 channels=["in_app", "email"],
             )
-            inside = await conn.fetchval("SELECT count(*) FROM notifications.notification")
+            inside = await conn.fetchval(
+                "SELECT count(*) FROM notifications.notification WHERE tenant_id = $1", tenant_id
+            )
             assert inside == 1
         finally:
             await tr.rollback()
-        assert await conn.fetchval("SELECT count(*) FROM notifications.notification") == 0
-        assert await conn.fetchval("SELECT count(*) FROM notifications.notification_email") == 0
+        assert (
+            await conn.fetchval(
+                "SELECT count(*) FROM notifications.notification WHERE tenant_id = $1", tenant_id
+            )
+            == 0
+        )
+        assert (
+            await conn.fetchval(
+                "SELECT count(*) FROM notifications.notification_email WHERE tenant_id = $1",
+                tenant_id,
+            )
+            == 0
+        )
     finally:
-        await conn.close()
+        await raw.close()
 
 
 async def test_notify_email_channel_queues_outbox(notify_seed: dict[str, Any]) -> None:
@@ -594,8 +620,9 @@ async def test_notify_email_channel_queues_outbox(notify_seed: dict[str, Any]) -
         )
         email = await conn.fetchrow(
             "SELECT to_email, subject, status, attempts FROM notifications.notification_email"
-            " WHERE notification_id = $1",
+            " WHERE notification_id = $1 AND tenant_id = $2",
             _nids(result)[0],
+            tenant_id,
         )
         assert email is not None
     assert email is not None
@@ -637,8 +664,10 @@ async def test_notify_templates_see_theme_tokens(notify_seed: dict[str, Any]) ->
             )
         async with _EngineScope(tenant_id) as conn:
             row = await conn.fetchrow(
-                "SELECT subject, body_text FROM notifications.notification WHERE id = $1",
+                "SELECT subject, body_text FROM notifications.notification"
+                " WHERE id = $1 AND tenant_id = $2",
                 _nids(result)[0],
+                tenant_id,
             )
         assert row is not None
         assert row["subject"] == "#1d4f91"
@@ -655,8 +684,9 @@ async def test_notify_templates_see_theme_tokens(notify_seed: dict[str, Any]) ->
             )
         async with _EngineScope(tenant_id) as conn:
             row = await conn.fetchrow(
-                "SELECT subject FROM notifications.notification WHERE id = $1",
+                "SELECT subject FROM notifications.notification WHERE id = $1 AND tenant_id = $2",
                 _nids(result)[0],
+                tenant_id,
             )
         assert row is not None
         assert row["subject"] == "#8a2be2"
@@ -715,7 +745,13 @@ async def test_notify_respects_email_opt_out(notify_seed: dict[str, Any]) -> Non
             channels=["in_app", "email"],
         )
         assert len(_nids(result)) == 1
-        assert await conn.fetchval("SELECT count(*) FROM notifications.notification_email") == 0
+        assert (
+            await conn.fetchval(
+                "SELECT count(*) FROM notifications.notification_email WHERE tenant_id = $1",
+                tenant_id,
+            )
+            == 0
+        )
         await notify_service.set_email_opt_out(
             conn, tenant_id=tenant_id, user_id=seller_id, opted_out=False
         )
@@ -922,7 +958,9 @@ async def test_template_override_replaces_default_subject(
             recipients=[notify_seed["seller_id"]],
         )
         subject = await conn.fetchval(
-            "SELECT subject FROM notifications.notification WHERE id = $1", _nids(result)[0]
+            "SELECT subject FROM notifications.notification WHERE id = $1 AND tenant_id = $2",
+            _nids(result)[0],
+            tenant_id,
         )
     assert subject == "Custom ping for Admin User"
 
@@ -973,6 +1011,8 @@ async def test_mention_creates_inapp_notification_for_mentioned_user(
     async with _EngineScope(tenant_id) as conn:
         rows = await conn.fetch(
             "SELECT user_id, link_entity, link_id, template FROM notifications.notification"
+            " WHERE tenant_id = $1",
+            tenant_id,
         )
     assert [(row["user_id"], row["link_entity"], row["template"]) for row in rows] == [
         (seller_id, NOTE, "comment_mentioned")
@@ -1004,8 +1044,10 @@ async def _queued_email_id(tenant_id: UUID, seller_id: UUID) -> UUID:
             channels=["email"],
         )
         email_id = await conn.fetchval(
-            "SELECT id FROM notifications.notification_email WHERE notification_id = $1",
+            "SELECT id FROM notifications.notification_email"
+            " WHERE notification_id = $1 AND tenant_id = $2",
             _nids(result)[0],
+            tenant_id,
         )
         assert isinstance(email_id, UUID)
         return email_id
@@ -1020,8 +1062,9 @@ async def test_send_email_success_marks_sent(notify_seed: dict[str, Any], smtp_e
         await send_email(_handler_ctx(tenant_id, conn), str(email_id))
         row = await conn.fetchrow(
             "SELECT status, attempts, last_error"
-            " FROM notifications.notification_email WHERE id = $1",
+            " FROM notifications.notification_email WHERE id = $1 AND tenant_id = $2",
             email_id,
+            tenant_id,
         )
         assert row is not None
     assert (row["status"], row["attempts"], row["last_error"]) == ("sent", 1, None)
@@ -1043,16 +1086,20 @@ async def test_send_email_transient_then_success(
             async with _EngineScope(tenant_id) as conn:
                 await send_email(_handler_ctx(tenant_id, conn), str(email_id))
                 failed = await conn.fetchrow(
-                    "SELECT status, attempts FROM notifications.notification_email WHERE id = $1",
+                    "SELECT status, attempts FROM notifications.notification_email"
+                    " WHERE id = $1 AND tenant_id = $2",
                     email_id,
+                    tenant_id,
                 )
                 assert failed is not None
             assert (failed["status"], failed["attempts"]) == ("failed", 1)
             async with _EngineScope(tenant_id) as conn:
                 await send_email(_handler_ctx(tenant_id, conn), str(email_id))
                 done = await conn.fetchrow(
-                    "SELECT status, attempts FROM notifications.notification_email WHERE id = $1",
+                    "SELECT status, attempts FROM notifications.notification_email"
+                    " WHERE id = $1 AND tenant_id = $2",
                     email_id,
+                    tenant_id,
                 )
                 assert done is not None
         finally:
@@ -1079,8 +1126,9 @@ async def test_send_email_permanent_refusal_goes_dead(
                 await send_email(_handler_ctx(tenant_id, conn), str(email_id))
                 row = await conn.fetchrow(
                     "SELECT status, attempts, last_error FROM notifications.notification_email"
-                    " WHERE id = $1",
+                    " WHERE id = $1 AND tenant_id = $2",
                     email_id,
+                    tenant_id,
                 )
                 assert row is not None
         finally:
@@ -1099,9 +1147,11 @@ async def test_send_email_dead_after_max_attempts(
     email_id = await _queued_email_id(tenant_id, seller_id)
     async with _EngineScope(tenant_id) as conn:
         await conn.execute(
-            "UPDATE notifications.notification_email SET attempts = $1 WHERE id = $2",
+            "UPDATE notifications.notification_email SET attempts = $1"
+            " WHERE id = $2 AND tenant_id = $3",
             MAX_ATTEMPTS - 1,
             email_id,
+            tenant_id,
         )
     import socket as _socket
 
@@ -1116,8 +1166,9 @@ async def test_send_email_dead_after_max_attempts(
             await send_email(_handler_ctx(tenant_id, conn), str(email_id))
             row = await conn.fetchrow(
                 "SELECT status, attempts, last_error"
-                " FROM notifications.notification_email WHERE id = $1",
+                " FROM notifications.notification_email WHERE id = $1 AND tenant_id = $2",
                 email_id,
+                tenant_id,
             )
             assert row is not None
     finally:
@@ -1141,8 +1192,10 @@ async def test_send_email_opt_out_goes_dead_without_sending(
         )
         await send_email(_handler_ctx(tenant_id, conn), str(email_id))
         row = await conn.fetchrow(
-            "SELECT status, last_error FROM notifications.notification_email WHERE id = $1",
+            "SELECT status, last_error FROM notifications.notification_email"
+            " WHERE id = $1 AND tenant_id = $2",
             email_id,
+            tenant_id,
         )
         assert row is not None
     assert row["status"] == "dead"

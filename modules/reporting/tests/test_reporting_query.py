@@ -119,7 +119,7 @@ def test_valid_report_loads(repo: Any) -> None:
             "forbidden function 'pg_sleep'",
         ),
         (
-            "SELECT set_config('app.tenant_id', 'x', true)",
+            "SELECT set_config('app.some_setting', 'x', true)",
             "forbidden function 'set_config'",
         ),
         (
@@ -210,7 +210,7 @@ def _crm_doc(**overrides: Any) -> Any:
         (
             (
                 'select id, 1 as "x\'",'
-                " set_config('app.tenant_id','00000000-0000-0000-0000-000000000000',true)"
+                " set_config('app.some_setting','00000000-0000-0000-0000-000000000000',true)"
                 " from crm.customer where tenant_id = :tenant_id"
             ),
             "quoted identifiers must not contain quotes",
@@ -244,8 +244,8 @@ def _crm_doc(**overrides: Any) -> Any:
             'select U&"\\0070g_sleep"(1) from crm.customer where tenant_id = :tenant_id',
             "must not use U& strings",
         ),
-        # set_config/current_setting smuggling (would switch off RLS's
-        # tenant GUC and the read-only transaction when it runs).
+        # set_config/current_setting smuggling (would read or change session
+        # settings such as the read-only transaction when it runs).
         (
             (
                 "select id, (select set_config('x','y',true))"
@@ -255,7 +255,7 @@ def _crm_doc(**overrides: Any) -> Any:
         ),
         (
             (
-                "select current_setting('app.tenant_id')"
+                "select current_setting('app.some_setting')"
                 " from crm.customer where tenant_id = :tenant_id"
             ),
             "forbidden function 'current_setting'",
@@ -366,6 +366,33 @@ def test_registration_rejects_ast_smuggling(sql: str, reason: str) -> None:
 def test_registration_rejects_missing_tenant_scope(repo: Any) -> None:
     with pytest.raises(reports.QueryReportError):
         _validate(sql="SELECT id FROM t99.widget")
+
+
+def test_registration_rejects_unanchored_second_table(repo: Any) -> None:
+    """Every table must be tenant-anchored, not just the first (issue #343)."""
+    with pytest.raises(reports.QueryReportError, match="not provably tenant-scoped"):
+        _validate(
+            sql="SELECT w.id, w.widget_name, o.status FROM t99.widget w"
+            " JOIN t99.widget o ON o.id = w.id"
+            " WHERE w.tenant_id = :tenant_id AND (:status IS NULL OR o.status = :status)"
+        )
+    # The same join anchored to the first table's tenant registers.
+    report = _validate(
+        sql="SELECT w.id, w.widget_name, o.status FROM t99.widget w"
+        " JOIN t99.widget o ON o.id = w.id AND o.tenant_id = w.tenant_id"
+        " WHERE w.tenant_id = :tenant_id AND (:status IS NULL OR o.status = :status)"
+    )
+    assert report.key == "t99.widgets_by_status"
+
+
+def test_registration_rejects_tenant_scope_from_a_parameter(repo: Any) -> None:
+    """Only the engine-bound ``:tenant_id`` may anchor a tenant table."""
+    with pytest.raises(reports.QueryReportError, match="tenant predicates must use :tenant_id"):
+        _validate(
+            parameters=[{"name": "other", "type": "uuid"}],
+            sql="SELECT id, widget_name, status FROM t99.widget"
+            " WHERE tenant_id = :other AND :tenant_id IS NOT NULL",
+        )
 
 
 def test_registration_rejects_undeclared_parameter(repo: Any) -> None:
@@ -687,7 +714,7 @@ async def test_readonly_transaction_cannot_be_switched_off(
     seed: dict[str, Any], tmp_path: Any, monkeypatch: Any
 ) -> None:
     """Every ``set_config`` spelling is rejected, so the read-only
-    transaction, the statement timeout and RLS cannot be switched off
+    transaction and the statement timeout cannot be switched off
     from inside an accepted report — there is no accepted report that
     carries one.
     """

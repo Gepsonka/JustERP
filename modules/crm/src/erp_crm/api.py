@@ -151,7 +151,7 @@ async def customer_summary(
         entity_key=CUSTOMER,
         right="read",
     )
-    clauses = ["tenant_id = $1", "deleted_at IS NULL"]
+    clauses = ["c.deleted_at IS NULL"]
     params: list[Any] = [tenant_id]
     if node is not None:
         # Same compilation as ``compiled._record_clause``: hidden rows are
@@ -163,8 +163,8 @@ async def customer_summary(
             params.extend(bound.values())
     schema, table = _split_table(bundle.entity.table)
     rows = await tx.connection.fetch(
-        f'SELECT status, COUNT(*) AS n FROM "{schema}"."{table}"'
-        f" WHERE {' AND '.join(clauses)} GROUP BY status",
+        f'SELECT c.status, COUNT(*) AS n FROM "{schema}"."{table}" c'
+        f" WHERE c.tenant_id = $1 AND {' AND '.join(clauses)} GROUP BY c.status",
         *params,
     )
     counts = {str(row["status"]): int(row["n"]) for row in rows}
