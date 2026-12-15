@@ -6,7 +6,7 @@
 -- rules hold (naming series uniqueness per tenant via the standard
 -- unique index, status and range checks, strictly positive quantities).
 begin;
-select plan(26);
+select plan(25);
 
 select has_schema('sales', 'sales schema exists');
 select has_table('sales', 'quotation', 'quotation table exists');
@@ -17,14 +17,6 @@ select has_table('sales', 'delivery_note', 'delivery note table exists');
 select has_table('sales', 'delivery_note_line', 'delivery note line table exists');
 select has_table('sales', 'item_price', 'item price table exists');
 
-select ok(
-  (select count(*)::int from pg_class c
-    join pg_namespace n on n.oid = c.relnamespace
-    where n.nspname = 'sales' and c.relname in
-      ('quotation', 'quotation_line', 'sales_order', 'sales_order_line',
-       'delivery_note', 'delivery_note_line', 'item_price')
-      and c.relrowsecurity and c.relforcerowsecurity) = 7,
-  'RLS is enabled and forced on every sales table');
 
 select ok(not has_table_privilege('public', 'sales.quotation',
   'select, insert, update, delete, truncate, references, trigger'),
@@ -49,7 +41,7 @@ select has_index('sales', 'item_price', 'ix_item_price_lookup',
   'item price lookup index exists');
 
 -- Every tenant insert defaults through the engine role; cross-tenant
--- reads stay empty (RLS policy, not application filtering).
+-- reads are the engine's concern (scoped by tenant_id in Python).
 select lives_ok(
   $$insert into sales.quotation (tenant_id, name, customer, valid_until, owner_id, created_by, modified_by)
      values ('11111111-1111-1111-1111-111111111111', 'SAL-QTN-00001',

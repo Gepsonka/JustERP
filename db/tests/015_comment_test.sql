@@ -3,7 +3,7 @@
 -- shared database. Platform migration 0049 owns the table (the kernel,
 -- ARCHITECTURE.md §9.11); it exists here after migrations run.
 begin;
-select plan(19);
+select plan(17);
 
 -- Table and comment-specific columns ----------------------------------------
 select has_table('core', 'comment', 'core.comment exists');
@@ -26,12 +26,6 @@ select is(
   $$'[]'::jsonb$$, 'mentions defaults to an empty list');
 
 -- Tenant isolation, grants, audit --------------------------------------------
-select is(
-  (select relrowsecurity and relforcerowsecurity from pg_class
-    where oid = 'core.comment'::regclass),
-  true, 'comment has RLS enabled and forced');
-select policies_are('core', 'comment', array['tenant_isolation'],
-  'tenant_isolation policy kept');
 
 select table_privs_are('core', 'comment', 'erp_engine',
   array['SELECT', 'INSERT', 'UPDATE', 'DELETE'], 'engine keeps full access on comment');

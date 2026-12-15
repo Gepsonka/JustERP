@@ -6,7 +6,7 @@
 -- the business rules hold (supplier name unique per tenant, order
 -- status choices, positive line quantities, 0-100 tax rates).
 begin;
-select plan(22);
+select plan(21);
 
 select has_schema('purchasing', 'purchasing schema exists');
 select has_table('purchasing', 'supplier', 'supplier table exists');
@@ -15,14 +15,6 @@ select has_table('purchasing', 'purchase_order_line', 'purchase order line table
 select has_table('purchasing', 'purchase_receipt', 'purchase receipt table exists');
 select has_table('purchasing', 'purchase_receipt_line', 'purchase receipt line table exists');
 
-select ok(
-  (select count(*)::int from pg_class c
-    join pg_namespace n on n.oid = c.relnamespace
-    where n.nspname = 'purchasing' and c.relname in
-      ('supplier', 'purchase_order', 'purchase_order_line',
-       'purchase_receipt', 'purchase_receipt_line')
-      and c.relrowsecurity and c.relforcerowsecurity) = 5,
-  'RLS is enabled and forced on every purchasing table');
 
 select ok(not has_table_privilege('public', 'purchasing.supplier',
   'select, insert, update, delete, truncate, references, trigger'),

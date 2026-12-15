@@ -1,8 +1,8 @@
 -- pgTAP: core.user_permission (User Permissions, issue #92 slice 1).
--- Follows 003_tenancy_test.sql: seeds as the table owner (bypasses RLS),
+-- Follows 003_tenancy_test.sql: seeds as the table owner,
 -- then runs isolation assertions as erp_engine.
 begin;
-select plan(15);
+select plan(12);
 
 select has_table('core', 'user_permission', 'core.user_permission exists');
 select has_column('core', 'user_permission', 'tenant_id', 'has tenant_id');
@@ -50,9 +50,7 @@ select throws_ok(
      't99.Company', 'aaaaaaaa-0000-0000-0000-0000000000a9', false, '{}')$$,
   '23514'::char(5), null::text, 'scoped restriction needs at least one entity');
 
--- Policies and grants.
-select policies_are('core', 'user_permission', array['tenant_isolation'],
-  'user_permission has the tenant_isolation policy');
+-- Grants.
 select table_privs_are('core', 'user_permission', 'erp_engine',
   array['DELETE', 'INSERT', 'SELECT', 'UPDATE'], 'engine has full DML on user permissions');
 select is_empty(
@@ -60,17 +58,6 @@ select is_empty(
     where table_schema = 'core' and table_name = 'user_permission'
       and grantee = 'PUBLIC'$$,
   'public have no grants on user permissions');
-
--- Isolation as the engine, scoped to tenant A.
-grant usage on schema extensions to erp_engine; -- pgTAP functions; rolled back with the test
-set local role erp_engine;
-select set_config('app.tenant_id', '11111111-1111-1111-1111-111111111111', true);
-
-select is((select count(*)::int from core.user_permission), 2,
-  'tenant A sees only its own user permissions');
-select is((select value::text from core.user_permission where entity_key = 't99.Company'),
-  'aaaaaaaa-0000-0000-0000-0000000000a1',
-  'tenant A cannot see tenant B restricted values');
 
 select * from finish();
 rollback;

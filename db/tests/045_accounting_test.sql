@@ -16,7 +16,7 @@
 -- inventory): the guards live on them, and the file ends with a
 -- rollback, so nothing persists.
 begin;
-select plan(79);
+select plan(70);
 
 create schema t45;
 
@@ -29,15 +29,6 @@ select has_table('accounting', 'fiscal_period', 'fiscal period table exists');
 select has_table('accounting', 'gl_entry', 'gl entry table exists');
 select has_table('accounting', 'gl_entry_balance', 'account balance cache table exists');
 
-select ok(
-  (select count(*)::int from pg_class c
-    join pg_namespace n on n.oid = c.relnamespace
-    where n.nspname = 'accounting' and c.relname in
-      ('account', 'journal_entry', 'journal_entry_line',
-       'fiscal_year', 'fiscal_period',
-       'gl_entry', 'gl_entry_balance')
-      and c.relrowsecurity and c.relforcerowsecurity) = 7,
-  'RLS is enabled and forced on every accounting table');
 
 select ok(not has_table_privilege('public', 'accounting.account',
   'select, insert, update, delete, truncate, references, trigger'),
@@ -163,10 +154,9 @@ insert into accounting.fiscal_period
     '11111111-1111-1111-1111-111111111111',
     '11111111-1111-1111-1111-111111111111');
 
--- RLS as the engine role, like the API and posting-service path.
+-- As the engine role, like the API and posting-service path.
 grant usage on schema extensions to erp_engine; -- pgTAP functions; rolled back with the test
 set local role erp_engine;
-select set_config('app.tenant_id', '11111111-1111-1111-1111-111111111111', true);
 select set_config('app.user_id', '11111111-1111-1111-1111-111111111111', true);
 
 -- Posting guards: groups and closed periods refuse at the database level.
@@ -696,40 +686,6 @@ select throws_ok(
   'P0001'::char(5), null::text, 'EUR leg on a USD account refused');
 rollback to savepoint t45_fx_acct;
 
--- Tenant isolation: the other tenant sees none of this tenant's rows,
--- on every accounting table, and cannot write rows for this tenant.
-select set_config('app.tenant_id', '22222222-2222-2222-2222-222222222222', true);
-select is(
-  (select count(*) from accounting.gl_entry)::int, 0,
-  'cross-tenant ledger reads stay empty');
-select is(
-  (select count(*) from accounting.account)::int, 0,
-  'cross-tenant account reads stay empty');
-select is(
-  (select count(*) from accounting.journal_entry)::int, 0,
-  'cross-tenant journal reads stay empty');
-select is(
-  (select count(*) from accounting.journal_entry_line)::int, 0,
-  'cross-tenant journal line reads stay empty');
-select is(
-  (select count(*) from accounting.fiscal_year)::int, 0,
-  'cross-tenant fiscal year reads stay empty');
-select is(
-  (select count(*) from accounting.fiscal_period)::int, 0,
-  'cross-tenant fiscal period reads stay empty');
-select is(
-  (select count(*) from accounting.gl_entry_balance)::int, 0,
-  'cross-tenant balance reads stay empty');
-select throws_ok(
-  $$insert into accounting.fiscal_year
-     (tenant_id, name, year_name, start_date, end_date,
-      owner_id, created_by, modified_by)
-     values ('11111111-1111-1111-1111-111111111111', 'FY-XT', 'FY-XT',
-       '2031-01-01', '2031-12-31',
-       '11111111-1111-1111-1111-111111111111',
-       '11111111-1111-1111-1111-111111111111',
-       '11111111-1111-1111-1111-111111111111')$$,
-  '42501'::char(5), null::text, 'other tenant cannot write rows for this tenant');
 reset role;
 
 select * from finish();

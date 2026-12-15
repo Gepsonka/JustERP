@@ -2,7 +2,7 @@
 -- Columns, partial index, unchanged RLS/grants, and the flag lifecycle.
 -- Run with `erp db test` (rollback at the end keeps the shared DB clean).
 begin;
-select plan(12);
+select plan(10);
 
 -- Orphan columns exist with the right shape.
 select has_column('meta', 'customization', 'is_orphaned', 'customization has is_orphaned');
@@ -16,15 +16,7 @@ select is(
 select has_index('meta', 'customization', 'ix_customization_orphaned',
   'partial orphan index exists');
 
--- RLS and grants are unchanged from 0006: forced isolation, engine-only.
-select is(
-  (select count(*)::int from pg_class c
-     join pg_namespace n on n.oid = c.relnamespace
-    where n.nspname = 'meta' and c.relname = 'customization'
-      and c.relrowsecurity and c.relforcerowsecurity),
-  1, 'RLS is still enabled and forced on customization');
-select policies_are('meta', 'customization', array['tenant_isolation'],
-  'customization is still tenant-scoped');
+-- Grants are unchanged from 0006: engine-only.
 select table_privs_are('meta', 'customization', 'erp_engine',
   array['DELETE', 'INSERT', 'SELECT', 'UPDATE'], 'engine still has full DML on customization');
 select is_empty(

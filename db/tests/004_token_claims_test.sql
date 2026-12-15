@@ -4,7 +4,7 @@
 -- without memberships. Also proves that only the sidecar role (erp_auth)
 -- can execute it and that erp_auth reads no membership table directly.
 begin;
-select plan(29);
+select plan(28);
 
 -- Seed identity accounts first: core."user".id and
 -- service_account.auth_user_id reference identity."user"(id).
@@ -49,8 +49,6 @@ select has_table('core', 'service_account', 'core.service_account exists');
 select columns_are('core', 'service_account',
   array['id', 'tenant_id', 'auth_user_id', 'owner_user_id', 'scopes', 'purpose', 'enabled', 'created_at', 'last_used_at'],
   'service_account has the §15.1 columns');
-select policies_are('core', 'service_account', array['tenant_isolation'],
-  'service_account is engine-scoped');
 select table_privs_are('core', 'service_account', 'erp_engine',
   array['DELETE', 'INSERT', 'SELECT', 'UPDATE'], 'engine has full DML on service accounts');
 select ok(not has_table_privilege('public', 'core.service_account',

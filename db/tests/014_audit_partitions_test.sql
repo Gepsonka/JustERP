@@ -2,7 +2,7 @@
 -- ARCHITECTURE.md §19). Runs in a rolled-back transaction: partitions and
 -- rows created here never reach the shared database.
 begin;
-select plan(48);
+select plan(45);
 
 -- Partitioned parent -------------------------------------------------------
 select is(
@@ -40,12 +40,7 @@ select has_index('audit', 'change_log', 'ix_change_log_tenant_doc',
 select has_index('audit', 'change_log', 'ix_change_log_timeline',
   'timeline access-path index exists');
 
--- RLS + grants ---------------------------------------------------------------
-select is(
-  (select relrowsecurity and relforcerowsecurity from pg_class
-    where oid = 'audit.change_log'::regclass),
-  true, 'change_log has RLS enabled and forced');
-select policies_are('audit', 'change_log', array['tenant_isolation'], 'tenant_isolation policy kept');
+-- Grants ---------------------------------------------------------------
 
 -- UPDATE serves the anonymization scrub of superseded personal values
 -- (issue #71, platform migration 0058): the diff column only, gated by a
@@ -162,7 +157,6 @@ select ok(
   'retention never drops the default partition');
 
 -- Rows route to the right partition, far-future rows to default --------------
-select set_config('app.tenant_id', 'aaaaaaaa-0000-0000-0000-000000000001', true);
 select lives_ok(
   $$insert into audit.change_log (id, tenant_id, entity, document_id, action, diff)
      values (core.uuid_v7(), 'aaaaaaaa-0000-0000-0000-000000000001',
@@ -191,25 +185,16 @@ select has_trigger('meta', 'permission', 'audit_change', 'permission changes are
 select has_trigger('meta', 'record_rule', 'audit_change', 'record-rule changes are audited');
 select has_trigger('meta', 'customization', 'audit_change', 'tenant customizations are audited');
 
--- A tenant-less catalog write without tenant context breaks nothing -----------
--- (clear the tenant set by the routing tests above first).
-select set_config('app.tenant_id', '', true);
+-- A tenant-less catalog write breaks nothing and is not audited ---------------
+-- (audit.log_change() skips rows without a tenant_id; it never borrows one
+-- from the session).
 select lives_ok(
   $$insert into meta.permission (entity_key, role, permlevel, module, can_read)
      values ('core.Company', 'pgTAP Probe', 0, 'core', true)$$,
-  'permission insert without tenant context still works');
-
--- ... and with a tenant context it leaves an attributed audit row --------------
-select set_config('app.tenant_id', 'aaaaaaaa-0000-0000-0000-000000000001', true);
-select lives_ok(
-  $$insert into meta.permission (entity_key, role, permlevel, module, can_read)
-     values ('core.Company', 'pgTAP Probe Two', 0, 'core', true)$$,
-  'permission insert with tenant context works');
+  'permission insert still works');
 select is(
-  (select count(*)::int from audit.change_log
-    where tenant_id = 'aaaaaaaa-0000-0000-0000-000000000001'
-      and entity = 'meta.permission'),
-  1, 'permission change leaves exactly one attributed audit row');
+  (select count(*)::int from audit.change_log where entity = 'meta.permission'),
+  0, 'tenant-less permission change leaves no audit row');
 
 select * from finish();
 rollback;

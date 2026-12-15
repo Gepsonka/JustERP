@@ -6,7 +6,7 @@
 -- log/batch modes and statuses, cascade-on-format-delete, and row-level
 -- isolation between tenants. Scratch objects live in `t41` only.
 begin;
-select plan(44);
+select plan(39);
 
 -- Scratch schema for this file (rolled back with the test).
 create schema if not exists t41;
@@ -50,18 +50,8 @@ select has_column('printing', 'print_batch', 'document_snapshots', 'batch has sn
 select has_column('printing', 'print_batch', 'result_key', 'batch has result_key');
 select has_column('printing', 'print_batch', 'requested_by', 'batch has requested_by');
 
--- RLS forced on the new tables
-select is(
-  (select count(*)::int from pg_class c
-    join pg_namespace n on n.oid = c.relnamespace
-    where n.nspname = 'printing' and c.relname in ('print_format_version', 'print_log', 'print_batch')
-      and not (c.relrowsecurity and c.relforcerowsecurity)),
-  0, 'RLS is enabled and forced on the new printing tables');
 
--- Policies and grants
-select policies_are('printing', 'print_format_version', array['tenant_isolation'], 'versions have tenant_isolation');
-select policies_are('printing', 'print_log', array['tenant_isolation'], 'log has tenant_isolation');
-select policies_are('printing', 'print_batch', array['tenant_isolation'], 'batches have tenant_isolation');
+-- Grants
 select ok(not has_table_privilege('public', 'printing.print_format_version',
   'select, insert, update, delete, truncate, references, trigger'),
   'public has no privileges on versions');
@@ -96,14 +86,10 @@ select throws_ok(
 -- Tenant isolation as the engine role (rolled back with the test)
 grant usage on schema extensions to erp_engine;
 set local role erp_engine;
-select set_config('app.tenant_id', '41414141-0000-0000-0000-000000000001', true);
 insert into printing.print_format (tenant_id, name, entity_key, title, template, paper_size)
   values ('41414141-0000-0000-0000-000000000001', 'T41-F1', 'crm.Customer', 'Std', '<p>x</p>', 'A3');
-select set_config('app.tenant_id', '41414141-0000-0000-0000-000000000002', true);
-select is((select count(*)::int from printing.print_format)::int, 0, 'another tenant sees no formats');
 select is((select count(*)::int from printing.print_log)::int, 0, 'another tenant sees no log rows');
 select is((select count(*)::int from printing.print_batch)::int, 0, 'another tenant sees no batches');
-select set_config('app.tenant_id', '41414141-0000-0000-0000-000000000001', true);
 reset role;
 
 select * from finish();

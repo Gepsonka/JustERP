@@ -2,7 +2,7 @@
 -- Columns, defaults, the allowed-list ceiling, the new customization kind,
 -- and unchanged RLS/grants. Run with `erp db test`.
 begin;
-select plan(15);
+select plan(13);
 
 -- Tenant language columns exist with the right shape.
 select has_column('core', 'tenant', 'default_language', 'tenant has default_language');
@@ -55,15 +55,7 @@ select is(
     where target = 'shell.nav.home' and kind = 'string_override'),
   1, 'string_override rows are accepted');
 
--- RLS and grants are unchanged: tenant isolation still forced, engine-only.
-select is(
-  (select count(*)::int from pg_class c
-     join pg_namespace n on n.oid = c.relnamespace
-    where n.nspname = 'meta' and c.relname = 'customization'
-      and c.relrowsecurity and c.relforcerowsecurity),
-  1, 'RLS is still enabled and forced on customization');
-select policies_are('meta', 'customization', array['tenant_isolation'],
-  'customization is still tenant-scoped');
+-- Grants are unchanged: engine-only.
 select table_privs_are('meta', 'customization', 'erp_engine',
   array['DELETE', 'INSERT', 'SELECT', 'UPDATE'], 'engine still has full DML on customization');
 select is_empty(

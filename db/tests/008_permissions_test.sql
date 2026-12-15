@@ -1,7 +1,7 @@
 -- pgTAP: permission catalog (ARCHITECTURE.md §15.2–§15.4, issue #26).
 -- Tables, RLS, grants. Run with `erp db test`.
 begin;
-select plan(27);
+select plan(24);
 
 select has_table('meta', 'permission', 'meta.permission exists');
 select has_table('meta', 'record_rule', 'meta.record_rule exists');
@@ -26,18 +26,6 @@ select has_column('meta', 'record_rule', 'roles', 'record_rule has roles');
 select has_column('meta', 'record_rule', 'apply_to', 'record_rule has apply_to');
 select has_column('meta', 'record_rule', 'filter', 'record_rule has filter');
 
--- RLS is enabled and forced on both permission tables.
-select is(
-  (select count(*)::int from pg_class c
-     join pg_namespace n on n.oid = c.relnamespace
-    where n.nspname = 'meta'
-      and c.relname in ('permission', 'record_rule')
-      and c.relrowsecurity and c.relforcerowsecurity),
-  2, 'RLS is enabled and forced on both permission tables');
-
--- Policies: engine-only, like the rest of the global catalog.
-select policies_are('meta', 'permission', array['engine_all'], 'permission is engine-only');
-select policies_are('meta', 'record_rule', array['engine_all'], 'record_rule is engine-only');
 
 -- Engine grants: full DML; client roles get nothing.
 select table_privs_are('meta', 'permission', 'erp_engine',

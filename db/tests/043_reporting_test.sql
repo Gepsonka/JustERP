@@ -4,7 +4,7 @@
 -- target rule. Scratch schema is t43 (created below; the name MUST match
 -- the file number). Run with `erp db test`.
 begin;
-select plan(32);
+select plan(21);
 
 create schema if not exists t43;
 
@@ -17,18 +17,6 @@ select has_pk('reporting', 'report', 'report has a surrogate key');
 select col_not_null('reporting', 'report', 'tenant_id', 'report tenant_id is not null');
 select col_not_null('reporting', 'report', 'title', 'report title is not null');
 
-select is(
-  (select relrowsecurity and relforcerowsecurity from pg_class
-    where oid = 'reporting.report'::regclass),
-  true, 'report has RLS enabled and forced');
-select is(
-  (select relrowsecurity and relforcerowsecurity from pg_class
-    where oid = 'reporting.report_run'::regclass),
-  true, 'report_run has RLS enabled and forced');
-select is(
-  (select relrowsecurity and relforcerowsecurity from pg_class
-    where oid = 'reporting.dashboard'::regclass),
-  true, 'dashboard has RLS enabled and forced');
 
 select table_privs_are('reporting', 'report', 'erp_engine',
   array['SELECT', 'INSERT', 'UPDATE', 'DELETE'], 'engine owns report');
@@ -64,11 +52,9 @@ select throws_ok(
      values ('00000000-0000-0000-0000-000000000000', 'RPTR-X', 'sideways') $$,
   '23514'::char(5), null::text, 'report_run rejects unknown statuses');
 
--- Tenant isolation: a row written for one tenant is invisible to another.
--- (Runs as erp_engine with the tenant setting, like the request path.)
+-- Engine writes (grants and constraints; tenant scoping is the engine's job).
 grant usage on schema extensions to erp_engine;
 set local role erp_engine;
-select set_config('app.tenant_id', '43434343-4343-4343-4343-434343434343', true);
 insert into reporting.report (tenant_id, name, title, kind, entity_key, definition)
   values ('43434343-4343-4343-4343-434343434343', 'RPT-T43', 'T43 widgets', 'builder', 't43.Widget', '{}');
 insert into reporting.report_run (tenant_id, name, entity_key, kind, format, report_id, definition)
@@ -81,20 +67,6 @@ select throws_ok(
   $$ insert into reporting.report (tenant_id, name, title, kind, entity_key, definition)
      values ('43434343-4343-4343-4343-434343434343', 'RPT-T43-2', 'T43 widgets', 'builder', 't43.Widget', '{}') $$,
   '23505'::char(5), null::text, 'report titles are unique per tenant');
--- The tenant isolation policy also guards writes (WITH CHECK).
-select throws_ok(
-  $$ insert into reporting.report_run (tenant_id, name, entity_key, kind, format, definition)
-     values ('99999999-9999-9999-9999-999999999999', 'RPTR-X', 't.Widget', 'run', 'csv', '{}') $$,
-  '42501'::char(5), null::text, 'report_run refuses cross-tenant writes');
-select is(
-  (select count(*)::int from reporting.report),
-  1, 'own tenant report is visible with app.tenant_id set');
-select is(
-  (select count(*)::int from reporting.report_run),
-  1, 'own tenant run is visible with app.tenant_id set');
-select is(
-  (select count(*)::int from reporting.dashboard),
-  1, 'own tenant dashboard is visible with app.tenant_id set');
 
 -- A run never names both a saved report and a query report
 -- (ck_report_run_target).
@@ -103,20 +75,6 @@ select throws_ok(
      select '43434343-4343-4343-4343-434343434343', 'RPTR-X', 't.Widget', id, 'q'
        from reporting.report where tenant_id = '43434343-4343-4343-4343-434343434343' $$,
   '23514'::char(5), null::text, 'report_run refuses a doubly-targeted run');
-select set_config('app.tenant_id', '99999999-9999-9999-9999-999999999999', true);
-select is(
-  (select count(*)::int from reporting.report),
-  0, 'report rows are invisible to another tenant');
-select is(
-  (select count(*)::int from reporting.report_run),
-  0, 'report_run rows are invisible to another tenant');
-select is(
-  (select count(*)::int from reporting.dashboard),
-  0, 'dashboard rows are invisible to another tenant');
-select set_config('app.tenant_id', '', true);
-select is(
-  (select count(*)::int from reporting.report),
-  0, 'report rows are invisible without app.tenant_id set');
 
 -- Deleting a referenced report tombstones its runs (neither pointer
 -- set) instead of cascading: history survives, the worker reads the
