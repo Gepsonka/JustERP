@@ -42,8 +42,8 @@ modules/<name>/frontend/src/index.ts   defineFrontendModule({...})
 
 **Data flow rules:**
 
-- All reads and writes go through the **FastAPI generic API** via the shared `api` client. Never write to Supabase tables from the browser.
-- The Supabase JS client is used only for **Auth** (session, token refresh). Live updates arrive over the API's server-sent events stream (`GET /api/v1/realtime/stream`) and are **invalidation hints**: invalidate the relevant TanStack Query keys and refetch through the API.
+- All reads and writes go through the **FastAPI generic API** via the shared `api` client. The browser never talks to the database.
+- The auth client (`apps/web/src/app/authClient.ts`, the BetterAuth sidecar) is used only for **Auth** (session, token refresh). Live updates arrive over the API's server-sent events stream (`GET /api/v1/realtime/stream`) and are **invalidation hints**: invalidate the relevant TanStack Query keys and refetch through the API.
 - Server state lives in **TanStack Query**. URL state lives in **TanStack Router search params**. Form state lives in **React Hook Form**. Local UI state lives in `useState`/`useReducer`. Client-only shared state (session/tenant, toasts, command palette, presence) lives in **Zustand** stores in `packages/engine-web/src/store/`. Never put server data in Zustand — read it from TanStack Query.
 
 ---
@@ -343,7 +343,7 @@ never a raw stack trace in production).
 - `"use client"` / `"use server"` directives
 - Hard-coded colors, inline styles for layout
 - Index keys on dynamic lists
-- Direct Supabase table writes from the browser
+- Direct database or auth-admin calls from the browser
 - Importing another module's internals
 - `eval` / `new Function` for expressions
 
