@@ -25,10 +25,10 @@ Follow the `clean-code` principles. Production code conventions are owned by `re
 
 # Test Pyramid for This Project
 
-| Level                | Tool                                                               | What it covers                                                                                                                                  | Share           |
-| -------------------- | ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
-| **Unit**             | Vitest                                                             | Pure functions: metadata → Zod builder, filter DSL serialization, expression evaluator, formatters, query key factories, view patch application | Many            |
-| **Component / hook** | Vitest + Testing Library + MSW                                     | Widgets, FormView/ListView with fixture metadata, custom hooks, slots, actions                                                                  | Many            |
+| Level                | Tool                                                                        | What it covers                                                                                                                                  | Share           |
+| -------------------- | --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
+| **Unit**             | Vitest                                                                      | Pure functions: metadata → Zod builder, filter DSL serialization, expression evaluator, formatters, query key factories, view patch application | Many            |
+| **Component / hook** | Vitest + Testing Library + MSW                                              | Widgets, FormView/ListView with fixture metadata, custom hooks, slots, actions                                                                  | Many            |
 | **E2E**              | Playwright against the real stack (Postgres + auth sidecar + FastAPI + web) | Critical business flows and cross-module extensions                                                                                             | Few, high value |
 
 **Do not** E2E-test what a component test can prove. **Do not** unit-test framework behavior (that React renders, that Zod parses strings).
