@@ -31,7 +31,7 @@ two fails a test.
   result, so contrast runs on what the company's users actually see. A
   `PUT` with no token changes deletes the row instead of storing an
   empty layer.
-- Rows are tenant-scoped by forced row-level security, so one tenant's
+- Every query binds the caller's `tenant_id`, so one tenant's
   theme is invisible to every other tenant. Company reads and writes
   additionally check the company row (`core.company`, live i.e.
   `deleted_at is null`) in the caller's tenant — another tenant's

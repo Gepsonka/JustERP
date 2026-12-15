@@ -348,7 +348,25 @@ ALTER TABLE quality.check
 
 `core.create_entity_table(schema, table, is_child)` creates the table with
 the platform columns (id, name, owner, tenant, version, docstatus,
-timestamps). Your migration only adds business columns. Keep the
+timestamps) and a unique `(tenant_id, id)` index. Your migration only adds
+business columns.
+
+The database does **not** filter rows by tenant (there is no row-level
+security); your code scopes every query (see
+[Tenant scoping](#tenant-scoping-required)). The schema still keeps
+references inside one tenant: a reference to another tenant table is a
+composite foreign key, and a plain (non-entity) table that others reference
+needs its own `unique (tenant_id, id)`:
+
+```sql
+ALTER TABLE quality.check
+  ADD COLUMN item_id uuid NOT NULL,
+  ADD CONSTRAINT fk_check_item_id
+    FOREIGN KEY (tenant_id, item_id) REFERENCES inventory.item (tenant_id, id);
+```
+
+Metadata link fields whose target may live in an optional module stay
+plain `uuid` columns; the engine validates them in the tenant. Keep the
 expand/contract discipline for later changes: first add the new
 column/table (expand), migrate data, then remove the old one in a later
 migration (contract) — never rename or drop in the same migration that
@@ -543,6 +561,45 @@ This mirrors `modules/crm/src/erp_crm/api.py`, the reference router.
 (403); the tenant comes from the authenticated session, never from the
 request body.
 
+### Tenant scoping (required)
+
+Postgres does not isolate tenants: the engine does, and your module runs
+inside the engine. **Every statement on a tenant table must carry
+`tenant_id = <request tenant>` as a bound parameter.**
+
+- Prefer `EntityStore` (metadata entities) or `TableStore` (plain module
+  tables): they add the predicate for you (next section).
+- Run raw SQL only on the transaction's connection, `tx.connection` (in a
+  lifecycle hook, `tenant_ctx.connection`), a tenant-scoped
+  `TenantConnection`, and anchor every tenant table in the statement:
+  `alias.tenant_id = $1` with `tx.connection.tenant_id` bound to `$1`, a
+  join to an anchored table, `USING (tenant_id)`, or an `INSERT` whose
+  `tenant_id` comes from a parameter.
+- Never open your own connection (`get_pool()`, `pool.acquire()`,
+  `asyncpg.connect()`) or use `TenantConnection.unscoped`.
+
+```python
+rows = await tx.connection.fetch(
+    """
+    SELECT c.id, c.title
+      FROM quality.check c
+      JOIN inventory.item i ON i.tenant_id = c.tenant_id AND i.id = c.item_id
+     WHERE c.tenant_id = $1 AND c.result = $2
+    """,
+    tx.connection.tenant_id,
+    "fail",
+)
+```
+
+This is enforced. In every pytest run (`ERP_TENANT_SQL_GUARD=enforce`, set
+by the `erp_core` pytest plugin) the connection raises `TenantScopeError`
+for a statement it cannot prove confined to the tenant, or one whose tenant
+parameter is another tenant's id. In CI, `tools/ci/check_tenant_sql.py`
+checks every SQL literal in your module statically. Write SQL the check can
+prove; a statement that is scoped but cannot be proven (SQL assembled at
+runtime) needs a reviewed entry with a reason in
+`tools/ci/tenant_sql_allowlist.toml`.
+
 ### Tenant-scoped data access without hand SQL (`EntityStore`)
 
 Custom logic — price lookups, posting rules, compliance helpers — used to
@@ -626,9 +683,9 @@ await store.soft_delete(row_id)
 
 Rules for the store:
 
-- The connection must already be tenant-scoped (`app.tenant_id` set by the
-  request or job transaction); RLS still applies, the store adds the
-  manual predicate as defense in depth, like the SQL it replaces.
+- Pass the transaction's tenant-scoped connection (`tx.connection`) and its
+  tenant; the store adds `tenant_id = $1` to every query it builds. That
+  predicate is the isolation: the database does not filter by tenant.
 - `where` is the same filter DSL as the generic list endpoint
   (`erp_core.filters`); unknown fields are a 400, values bind as
   parameters, tree operators stay tenant-scoped.
@@ -823,7 +880,10 @@ itself — with pytest:
   harness; keep database tests in the module's own `tests/` directory.
 
 At minimum, assert that your entity compiles, your hook rejects the case
-it guards, and your router is mounted under `/api/v1/m/<module>`.
+it guards, and your router is mounted under `/api/v1/m/<module>`. Add an
+isolation test (`tests/test_<module>_isolation.py`): call every route with
+tenant A's token against tenant B's ids and expect `404`. The tenant SQL
+guard is on in every pytest run, so an unscoped query fails your tests.
 
 ## 11. Ship it
 
@@ -921,8 +981,10 @@ class QualityModule(Module):
 
 Rules: hooks must be idempotent (a retried upgrade re-runs them) and
 tenant-scoped (never read or write another tenant's rows). The hook
-sees the enable/upgrade transaction's connection with `app.tenant_id`
-set, so `current_setting('app.tenant_id')` is its own tenant.
+gets the enable/upgrade transaction's tenant-scoped connection
+(`tenant_ctx.connection`); bind `tenant_ctx.tenant_id` in every statement,
+as above. The [tenant scoping](#tenant-scoping-required) rules and guards
+apply.
 
 ## Not yet supported
 

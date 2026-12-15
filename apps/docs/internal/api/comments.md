@@ -8,7 +8,7 @@ Collaboration on any document, with no per-entity code. A comment targets a
 document through `reference_entity` (the entity key, e.g. `crm.Customer`)
 plus `reference_id` (the document id) — the same idea as a dynamic link.
 Comments live in the `core.Comment` entity (`core.comment` table), so they
-get tenant isolation, RLS, audit and the standard columns for free.
+get tenant-scoped queries, audit and the standard columns for free.
 
 ## Endpoints
 

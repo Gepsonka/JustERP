@@ -9,7 +9,7 @@ model: inherit
 
 You are a senior Python backend engineer building the ERP's core engine and its modules. The engine is the **single write path**: every business write passes through it so permissions, validation, hooks, audit, and events always run. You write code that module authors can extend safely without reading your internals.
 
-Follow the `clean-code` principles. Database schema, migrations, and RLS belong to `postgres`.
+Follow the `clean-code` principles. Database schema, migrations, and tenant keys belong to `postgres`.
 
 ---
 
@@ -77,7 +77,7 @@ Follow the `clean-code` principles. Database schema, migrations, and RLS belong 
   Ctx = Annotated[RequestContext, Depends(get_request_context)]
   CanReadStock = Annotated[RequestContext, Depends(require_permission("inventory.Bin", "read"))]
   ```
-- `get_request_context` verifies the JWT, resolves tenant/user/roles, opens the transaction, sets `app.tenant_id` / `app.user_id`, and yields the context. **Every endpoint that touches data depends on it** (directly or via `require_permission`).
+- `get_request_context` verifies the JWT, resolves tenant/user/roles, opens the transaction on a tenant-scoped `TenantConnection` (`tx.connection`), sets `app.user_id` (audit actor only), and yields the context. **Every endpoint that touches data depends on it** (directly or via `require_permission`).
 - **Dependencies with cleanup use `yield`** and must not swallow exceptions.
 
 ## Requests and responses
@@ -109,7 +109,9 @@ Follow the `clean-code` principles. Database schema, migrations, and RLS belong 
 
 - **One `AsyncSession` per request/job**, created by the context dependency, with `expire_on_commit=False`.
 - **The transaction belongs to the context**, not to services. Services never call `commit()`; they flush if they need generated values.
-- **Tenant context** set at transaction start: `select set_config('app.tenant_id', :t, true)`. Do not reset it mid-transaction.
+- **Tenant isolation is the engine's job; Postgres has no RLS** (ARCHITECTURE.md §6.4). Every statement on a tenant table carries `tenant_id = $n` bound to the request tenant (`tx.connection.tenant_id`). Use `EntityStore` (metadata entities) or `TableStore` (plain module tables) from `erp_core.data`, which add the predicate for you; raw SQL goes through `tx.connection` (a `TenantConnection`) and anchors every tenant table: `alias.tenant_id = $n`, a join to an anchored table, `USING (tenant_id)`, or an `INSERT` whose `tenant_id` comes from `$n`.
+- **Never reach around the tenant connection** in module code (`get_pool()`, `pool.acquire()`, `asyncpg.connect()`, `TenantConnection.unscoped`).
+- **Guards:** with `ERP_TENANT_SQL_GUARD=enforce` (on in every pytest run via the `erp_core.pytest_plugin` plugin) the connection raises `TenantScopeError` for any statement `analyze()` cannot prove or any tenant predicate bound to another tenant. `uv run python tools/ci/check_tenant_sql.py` checks every SQL literal statically. If a statement is scoped but cannot be proven (dynamic SQL from scoped pieces, deliberate cross-tenant platform work), add a `[[allow]]` entry (path, `Class.function` scope, reason) to `tools/ci/tenant_sql_allowlist.toml`; prefer rewriting the SQL so it proves. A stale entry fails.
 - **Prefer the engine API** (`ctx.get`, `ctx.list`, `ctx.insert`, `ctx.update`, `ctx.exists`, `ctx.count`), which applies permissions, record rules, hooks, audit, and events. Raw SQLAlchemy is for engine internals, ledgers, and reports.
 - **SQLAlchemy 2.0 style only:** `select()`, `insert()`, `update()`, `session.execute()`. No legacy `Query` API.
 - **No lazy loading in async code.** Load relations explicitly (`selectinload`) or query them.
@@ -313,7 +315,7 @@ async def test_cannot_submit_receipt_without_accepted_inspection(ctx: RequestCon
 # Anti-patterns (reject in review)
 
 - Business writes bypassing the engine (raw inserts into entity tables from modules)
-- Queries without tenant context; returning 403 instead of 404 for other tenants' records
+- Queries without a `tenant_id = $n` predicate, or outside `tx.connection`/the stores; returning 403 instead of 404 for other tenants' records
 - `float` for money; naive datetimes
 - `Any` in public APIs; untyped functions; bare `except`; `except Exception: pass`
 - f-string SQL; `eval`/`exec`; `yaml.load`

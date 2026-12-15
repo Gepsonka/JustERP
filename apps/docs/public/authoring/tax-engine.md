@@ -131,7 +131,8 @@ date and whose `valid_to` is empty or on/after it. A submitted document
 keeps its stored tax rows, so history is never recalculated.
 
 Use a `tax_hu.is_finite_amount(numeric)`-style predicate in migration
-CHECKs, force RLS, keep client roles without grants, and seed tenant
+CHECKs, use composite `(tenant_id, x)` foreign keys, scope every query by
+`tenant_id`, keep client roles without grants, and seed tenant
 rows from `on_install` idempotently. Add a module migration, never a
 platform migration.
 

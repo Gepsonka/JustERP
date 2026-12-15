@@ -50,8 +50,8 @@ select core.make_singleton('billing', 'settings');
 
 `core.make_singleton(schema, table)` adds a unique index on
 `(tenant_id)` (idempotent), so at most one live document exists per
-tenant. It revokes nothing and grants nothing: table creation (RLS,
-`erp_engine` grants, audit trigger) stays in `create_entity_table`.
+tenant. It revokes nothing and grants nothing: table creation (standard
+indexes, `erp_engine` grants, audit trigger) stays in `create_entity_table`.
 
 ## Endpoints
 

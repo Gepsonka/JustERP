@@ -33,8 +33,8 @@ information_schema.triggers WHERE trigger_name = 'audit_change'`):
 
 Pure-global identity tables have no `tenant_id` to attribute and are
 skipped: `core.tenant`, `core."user"`, `core.platform_admin`. The trigger
-falls back to `app.tenant_id` for tenant-less catalog rows, so module
-syncs never break.
+also skips tenant-less catalog rows (`meta.permission`, `meta.record_rule`
+written by module sync), so module syncs never break.
 
 ## Monthly partitioning
 
@@ -129,7 +129,7 @@ a `child` marker (`{"entity", "field", "id"}`). Visibility rules:
   (`custom` is expanded to its own keys); system columns are never shown,
   and an update whose changes are all hidden is omitted, not emptied.
 - `system` (sudo) entries are visible only to the Tenant Admin role.
-- Other tenants' rows are never visible (tenant isolation + RLS).
+- Other tenants' rows are never visible (every audit query binds the caller's `tenant_id`).
 
 Comments appear interleaved as `kind: "comment"` items carrying `body`,
 `mentions` and an `edited` flag; deleted comments appear as tombstones

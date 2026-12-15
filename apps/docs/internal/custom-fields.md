@@ -14,8 +14,8 @@ behind the dialog, and the limits.
 ## Storage
 
 - A custom field is a `meta.customization` row with `kind = 'custom_field'`
-  and `target = '<module>.<Entity>'`. The row is tenant-scoped by forced
-  row-level security, so one tenant's fields are invisible to every other
+  and `target = '<module>.<Entity>'`. Every query on it binds the
+  caller's `tenant_id`, so one tenant's fields are invisible to every other
   tenant.
 - Values live in the record's `custom` JSONB column, keyed by field name.
   Standard columns never change shape, and no DDL runs when a field is

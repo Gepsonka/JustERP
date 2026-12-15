@@ -48,7 +48,7 @@ translation pass pending)`, never as `FAIL`. Wave-1 translations are
 /api/v1/meta/languages` and the `GET /api/v1/meta/strings` merge the
   shell layers over static catalogs.
 - **Tenant overrides**: the `string_override` customization kind
-  (display-only, tenant-admin writes, RLS-scoped, orphan-tracked).
+  (display-only, tenant-admin writes, tenant-scoped, orphan-tracked).
 - **Frontend**: `I18nProvider` (previous language paints until the next
   catalog lands), `LanguageSwitcher`, `dir`/`lang` on the document from
   day one, logical CSS properties in the shell chrome.

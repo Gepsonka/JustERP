@@ -6,9 +6,10 @@ sidebar_position: 7
 Module developers ship parameterized SQL reports in
 `modules/<name>/metadata/reports/*.yaml`. Tenants never write SQL:
 the builder is their tool. Query reports execute in the request
-transaction with the tenant context and RLS exactly like every other
-query, with parameters as bound values only — and with the caller's
-record rules wrapped around every row.
+transaction on the tenant-scoped connection exactly like every other
+query (the database does not filter by tenant; the SQL must), with
+parameters as bound values only — and with the caller's record rules
+wrapped around every row.
 
 ## The YAML shape
 
@@ -94,9 +95,11 @@ rejected outright), then checks the `sqlglot` AST (Postgres dialect):
   case,
 - placeholders are rewritten from the token stream, so a `:name`
   inside a string literal or a comment stays text and never binds,
-- the SQL must filter on the `:tenant_id` predicate (selecting a
-  column merely named `tenant_id` is refused; RLS stays the safety
-  net underneath),
+- the SQL must provably scope every table to the request tenant: each
+  table is anchored by `<alias>.tenant_id = :tenant_id` or joined on
+  `tenant_id` to an anchored table (the engine's tenant SQL analysis;
+  selecting a column merely named `tenant_id` proves nothing), and a
+  tenant predicate bound to any other parameter is refused,
 - every selected column is checked against the AST: a declared
   `record_id_column` or `columns` entry the SQL never produces is
   rejected at registration instead of failing at run time.

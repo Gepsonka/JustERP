@@ -25,10 +25,9 @@ is down or unreachable — restart it (`erp dev` locally; redeploy/restart the
 API deployment in production) and check its logs for startup errors
 (missing env, database unreachable). If `/health` answers but requests fail:
 
-- 401/403 on every call: the caller's JWT or the `app.tenant_id` context is
+- 401/403 on every call: the caller's JWT or its tenant claim is
   wrong, not the data. Check the token hook and
-  [§15](/root/ARCHITECTURE#15-authentication-and-permissions) before
-  suspecting RLS.
+  [§15](/root/ARCHITECTURE#15-authentication-and-permissions) first.
 - 500s mentioning `MigrationChecksumError`: a module migration file changed
   after applying — follow the [migrations runbook](migrations.md), do not
   restart-loop the API.
@@ -70,8 +69,9 @@ select handler, attempts, first_seen_at, finished_at
   `erp db status` **(not run here)**); never reset or drop the shared local
   database to "fix" it.
 - One tenant affected, others fine: tenant data or context problem, not an
-  outage. Confirm with `erp tenant show demo`, then check RLS policies and
-  the tenant's enabled modules.
+  outage. Confirm with `erp tenant show demo`, then check the tenant's enabled
+  modules. A `TenantScopeError` in the logs means a query the tenant SQL
+  guard could not prove ([tenant isolation](../tenant-isolation.md)).
 - Writes blocked after a migration: check for a migration that took a strong
   lock (new `NOT NULL`, rewrites) in violation of expand/contract — fix
   forward with a new migration per the [migrations runbook](migrations.md).

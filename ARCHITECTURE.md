@@ -49,10 +49,10 @@ A modern ERP where **every business object is described by metadata**, rendered 
 - **Metadata first.** Entities, fields, views, workflows, and permissions are data. The UI, API, validation, and reports are generated from that data.
 - **Extend, never fork.** Modules add to or modify other modules through declared extension points (patches, hooks, controller mixins, slots). Core code is never edited by modules.
 - **Customizations survive upgrades.** Tenant customizations are stored as separate layers on top of module definitions, so module upgrades never overwrite them.
-- **The database is the source of truth.** Integrity rules that must never break (tenant isolation, balanced ledgers, non-negative stock where required) are enforced in PostgreSQL, not only in application code.
+- **The database is the source of truth.** Integrity rules that must never break (keys and references that cannot cross tenants, balanced ledgers, non-negative stock where required) are enforced in PostgreSQL with constraints and keys, not only in application code. Tenant isolation itself is enforced by the engine, which scopes every statement by tenant and refuses SQL it cannot prove scoped (6.4).
 - **One write path.** Every write goes through the core engine so hooks, permissions, audit, and events always run. No direct client writes to business tables.
 - **Append-only for money and stock.** Financial and inventory effects are ledger entries. Balances are derived, never edited.
-- **Boring infrastructure.** Prefer PostgreSQL features (queues, cron, LISTEN/NOTIFY, RLS) over adding new infrastructure until scale demands it.
+- **Boring infrastructure.** Prefer PostgreSQL features (queues, cron, LISTEN/NOTIFY) over adding new infrastructure until scale demands it.
 - **One codebase, two ways to run it.** JustERP must be easy to self-host (a few commands, one tenant, no outside accounts) and must also run as a hosted multi-tenant service operated by the maintainer for everyone, with modules installed at runtime. Neither is a fork or a special case of the other (9.15).
 
 ---
@@ -128,7 +128,7 @@ A modern ERP where **every business object is described by metadata**, rendered 
 +--------------------------------------------------------------------+
 |           PostgreSQL 17 (plain; only the pgcrypto extension)       |
 |  meta.*  core.*  identity.*  <module schemas>  audit.*  events.*   |
-|  RLS (tenant isolation safety net)   triggers   queue   notify     |
+|  constraints + composite tenant keys   triggers   queue   notify   |
 +----------------+---------------------------------------------------+
                  | queue / outbox
                  v
@@ -173,17 +173,17 @@ A modern ERP where **every business object is described by metadata**, rendered 
 
 ### Decision: shared database, shared schema, `tenant_id` on every row
 
-| Option                          | Pros                                                       | Cons                                                | Verdict                         |
-| ------------------------------- | ---------------------------------------------------------- | --------------------------------------------------- | ------------------------------- |
-| **Shared schema + `tenant_id`** | One migration path, cheap, simple ops, one database to run | Custom fields cannot be real per-tenant columns     | **Chosen**                      |
-| Schema per tenant               | Real per-tenant columns possible                           | Grants and policies per schema, migrations multiply | Rejected                        |
-| Database per tenant             | Full isolation, real columns                               | Expensive, heavy ops, cross-tenant tooling is hard  | Offer later as "dedicated" tier |
+| Option                          | Pros                                                       | Cons                                               | Verdict                         |
+| ------------------------------- | ---------------------------------------------------------- | -------------------------------------------------- | ------------------------------- |
+| **Shared schema + `tenant_id`** | One migration path, cheap, simple ops, one database to run | Custom fields cannot be real per-tenant columns    | **Chosen**                      |
+| Schema per tenant               | Real per-tenant columns possible                           | Grants per schema, migrations multiply             | Rejected                        |
+| Database per tenant             | Full isolation, real columns                               | Expensive, heavy ops, cross-tenant tooling is hard | Offer later as "dedicated" tier |
 
 ### Consequences
 
 - **Module-defined fields** are real columns (created by module migrations, same for all tenants).
 - **Tenant custom fields** live in a `custom` JSONB column, described by metadata, with optional per-tenant partial expression indexes (see Section 6).
-- **Isolation** is enforced twice: in the engine (every query filtered) and in PostgreSQL via RLS (safety net).
+- **Isolation** is enforced by the engine: every statement on a tenant table carries `tenant_id = <request tenant>`, proven by a SQL analysis at runtime (tests) and in CI (6.4). PostgreSQL has no row-level security; it keeps cross-tenant references impossible with composite `(tenant_id, …)` keys.
 - A **dedicated tier** (one database per large customer) can run the same code later, because nothing in the design assumes multiple tenants share a database.
 - **Self-hosting is the one-tenant case** of the same system, and the hosted service is the many-tenant case: nothing may assume either a single tenant or a fixed, build-time module set (9.15).
 
@@ -227,44 +227,42 @@ A modern ERP where **every business object is described by metadata**, rendered 
 Modules call a helper in their migrations so every table is consistent:
 
 ```sql
--- Provided by core. Creates standard columns, indexes, RLS, and audit trigger.
+-- Provided by core. Creates standard columns, indexes (incl. unique (tenant_id, id)), and audit trigger.
 select core.create_entity_table(
   p_schema   => 'sales',
   p_table    => 'sales_order',
   p_is_child => false
 );
 
--- The module then adds its own real columns.
+-- The module then adds its own real columns. References to other tenant
+-- tables are composite, so they can never point into another tenant.
 alter table sales.sales_order
-  add column customer_id   uuid not null references crm.customer(id),
+  add column customer_id   uuid not null,
   add column order_date    date not null,
   add column currency      char(3) not null,
-  add column grand_total   numeric(18,4) not null default 0;
+  add column grand_total   numeric(18,4) not null default 0,
+  add foreign key (tenant_id, customer_id) references crm.customer (tenant_id, id);
 ```
 
-### 6.4 Row Level Security (safety net)
+### 6.4 Tenant isolation in the engine
 
-The engine connects with a dedicated database role (`erp_engine`) that **does not** have `BYPASSRLS`. Every transaction sets the tenant context:
+PostgreSQL has **no row-level security and no policies**: the engine isolates tenants. Every request or job transaction runs on a `TenantConnection` (`tx.connection`, package `erp_core.data`) that carries the tenant, and every statement on a tenant table carries `tenant_id = <request tenant>` as a bound parameter:
 
-```sql
-select set_config('app.tenant_id', :tenant_id, true);  -- true = transaction-local
-select set_config('app.user_id',   :user_id,   true);
+```python
+await tx.connection.fetch(
+    "SELECT id FROM sales.sales_order WHERE tenant_id = $1 AND status = $2",
+    tx.connection.tenant_id,
+    "open",
+)
 ```
 
-Policy applied by `core.create_entity_table`:
-
-```sql
-alter table sales.sales_order enable row level security;
-alter table sales.sales_order force row level security;  -- applies to table owner too
-
-create policy tenant_isolation on sales.sales_order
-  using (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
-  with check (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
-
-grant select, insert, update, delete on sales.sales_order to erp_engine;
-```
-
-- **Engine connections** get isolation from `app.tenant_id`. A connection that has not set it sees no rows.
+- **Scoped query builders.** `EntityStore` (metadata entities) and `TableStore` (plain module tables) add `tenant_id = $1` (and `deleted_at IS NULL`) to every query they build; the generic API, the filter compiler and reports go through them. Raw SQL is for what they cannot express.
+- **Proof, not convention.** `erp_core.data.analyze()` (sqlglot) proves that each tenant-table reference is anchored: `alias.tenant_id = $n`, a join to an anchored table, `USING (tenant_id)`, or an `INSERT` whose `tenant_id` comes from `$n`. `core."user"` is reachable only by `id = $n` or through an anchored membership table; `core.tenant` is keyed by `id`. `GLOBAL_TABLES` lists the relations without tenant data (a test keeps it in sync with the catalogue).
+- **Runtime guard.** With `ERP_TENANT_SQL_GUARD=enforce` the connection refuses (`TenantScopeError`) any statement the analysis cannot prove and any tenant predicate bound to another tenant. Every pytest run enables it (the `erp_core.pytest_plugin` pytest plugin); it is off by default elsewhere.
+- **CI guard.** `tools/ci/check_tenant_sql.py` runs the same analysis on every SQL literal in runtime Python (kernel, apps, modules, CLI) and fails on module code that bypasses the tenant connection (`get_pool()`, `asyncpg.connect()`, `unscoped`). What it cannot prove (dynamic SQL built from scoped pieces, deliberate cross-tenant platform work) is listed per function, with a reason, in `tools/ci/tenant_sql_allowlist.toml`; a stale entry fails.
+- **Integrity stays in the schema.** Every entity table has a unique `(tenant_id, id)` index, references between tenant tables are composite `(tenant_id, x)` foreign keys (`0070_tenant_integrity.sql`, module migrations), and the tenant-consistency triggers remain. Metadata link fields are plain `uuid` columns validated by the engine in the tenant, because their target may live in an optional module.
+- **Actor context.** Each transaction sets `app.user_id` (transaction-local) as the audit trigger's actor. It grants nothing.
+- **Roles today.** The engine role has no grants on `identity.*` or `core.platform_job`; `erp_auth` sees only `identity.*` and `core.token_claims`. Grants, triggers and functions are what is in place today; moving them into Python too is planned (#364).
 - **Only the engine reads or writes business tables.** No other role (`public`, `erp_worker`, `erp_auth`) gets **any grant** (not even `select`) on module schemas, and no client ever connects to the database: the API is the only way in. A read grant to another role would let its holder read every column of a tenant's rows directly, skipping field permissions and record rules (Section 15.4).
 - **Realtime does not read business tables** either. Live updates use the API's server-sent events stream on private, tenant-scoped subscriptions, published by the worker from the outbox (Section 17.3).
 
@@ -294,7 +292,7 @@ create index concurrently if not exists ix_sales_order_t_<tenant>_loyalty_tier
 
 ### 6.6 Connection pooling note
 
-Put **PgBouncer in transaction mode** in front of Postgres when many API and worker replicas share it. asyncpg prepared statements must then be disabled (`statement_cache_size=0`, which the engine and worker pools already set); session mode and direct connections work too. Every request runs in one transaction and sets its tenant context transaction-locally (`set_config(..., true)`), so transaction pooling never leaks context between clients. The sidecar (`erp_auth`) and the migrate job connect the same way; run `erp db migrate` through a direct connection or session mode, because its advisory lock is session-level.
+Put **PgBouncer in transaction mode** in front of Postgres when many API and worker replicas share it. asyncpg prepared statements must then be disabled (`statement_cache_size=0`, which the engine and worker pools already set); session mode and direct connections work too. Every request runs in one transaction and binds its tenant as a query parameter; the only session setting, the audit actor `app.user_id`, is transaction-local (`set_config(..., true)`), so transaction pooling never leaks context between clients. The sidecar (`erp_auth`) and the migrate job connect the same way; run `erp db migrate` through a direct connection or session mode, because its advisory lock is session-level.
 
 ---
 
@@ -890,7 +888,7 @@ The kernel's own entities (Company, Comment, UserViewSettings, ...) live in the 
 **What is a module.** Webhooks, notifications, import and export, configuration as code, reporting, printing, integrations and the business applications (CRM, sales, inventory, accounting, HR, ...) are modules, as is shared master data (Currency, UOM, Country in a `masterdata` module).
 
 - **The build is the switch.** A distribution (9.13) lists the modules a deployment wants. A module that is not listed is not fetched, not copied into the images, not installed or migrated, not loaded by the API or the worker, not bundled into the web app, and absent from navigation, the OpenAPI documents, the CLI and the sample data. Dependencies are added automatically; excluding a module excludes whatever hard-depends on it.
-- **Strict absence.** A module's tables, functions, policies and seed data live in its own migrations (schema `<module>`), never in the platform migrations. A build without the module contains none of its tables, routes, jobs, event handlers, entities, navigation entries, OpenAPI paths or UI code.
+- **Strict absence.** A module's tables, functions and seed data live in its own migrations (schema `<module>`), never in the platform migrations. A build without the module contains none of its tables, routes, jobs, event handlers, entities, navigation entries, OpenAPI paths or UI code.
 - **API paths.** Module routes mount under `/api/v1/m/{module}/` by default. A manifest may declare a stable top-level prefix (`api_prefix: /api/v1/webhooks`); the build checks it against the kernel's routes and every other module's prefix and fails on a collision.
 - **OpenAPI contract.** The committed snapshot and the breaking-change gate cover the kernel API; each module with an `api_prefix` or routes has its own snapshot and version, so excluding a module cannot break the kernel contract.
 - **Configurable everywhere.** The manifest is the source of truth; `erp build --distribution NAME --modules a,b --without x` overrides it for one build, and `erp dev --modules a,b` selects what a development stack loads. Per-tenant enablement (9.7) stays a second, runtime switch within what the build contains.
@@ -931,7 +929,7 @@ Directive: JustERP is delivered in two ways from **one codebase and the same ima
 **Hosted service, operated by the maintainer for everyone.** The same platform as a multi-tenant SaaS.
 
 - Self-service tenant sign-up and provisioning; tenant lifecycle (create, suspend, export, delete) with per-tenant data export and erasure; plans and quotas (users, storage, API rate, job concurrency) with metering hooks; a platform-admin operator console on the Platform API, separate from tenant administration; the optional dedicated tier (5).
-- Tenants cannot affect each other: tenant-scoped storage prefixes, queues, caches, logs and metrics, per-tenant rate limits and job concurrency, and RLS as the safety net (5).
+- Tenants cannot affect each other: tenant-scoped storage prefixes, queues, caches, logs and metrics, per-tenant rate limits and job concurrency, and every statement scoped by tenant in the engine, proven at runtime and in CI (5, 6.4).
 - Customers enable modules for themselves at runtime from a catalog (per-tenant enablement, 9.7), and **modules are installed at runtime**: the operator adds or upgrades a module without rebuilding the platform image.
 - Hosted-only concerns (sign-up, plans, billing, the operator console UI) are optional modules of their own, absent from self-hosted builds (strict absence, 9.11). The hosted service is the platform plus a distribution plus operations configuration, never a fork.
 
@@ -1190,7 +1188,7 @@ See Section 14.
 
 ```
  1. Middleware     Verify JWT (auth sidecar JWKS), resolve user, tenant, roles
- 2. Transaction    BEGIN; set_config('app.tenant_id'), set_config('app.user_id')
+ 2. Transaction    BEGIN; set_config('app.user_id') (audit actor); tx.connection scoped to the tenant
  3. Metadata       Load compiled definition (cache hit in most cases)
  4. Permission     Check role permission: create on sales.SalesOrder
  5. Field filter   Drop fields the user cannot write (permlevel); reject unknown fields
@@ -1200,7 +1198,7 @@ See Section 14.
  9. Links          Verify link targets exist and are visible to the user
 10. Naming         Allocate name from naming series (row-locked counter)
 11. Controller     before_insert
-12. Write          INSERT parent + child rows (RLS check applies)
+12. Write          INSERT parent + child rows (tenant_id from the request; composite keys apply)
 13. Controller     after_insert
 14. Audit          Audit trigger records the change (same transaction)
 15. Outbox         Insert event 'sales.SalesOrder.created' (same transaction)
@@ -1460,7 +1458,7 @@ The SDK handles signature verification, token refresh, retries, and idempotency.
 | **Role permissions**  | Can this role read/create/write/delete/submit/cancel/export/print this entity? | `meta.permission`                          |
 | **Field permissions** | Can this role see or edit fields at permlevel N?                               | `meta.field.permlevel` + `meta.permission` |
 | **Record rules**      | Which rows can this user see or change?                                        | `meta.record_rule`                         |
-| **Tenant isolation**  | Is this row in the user's tenant?                                              | Engine filter + RLS                        |
+| **Tenant isolation**  | Is this row in the user's tenant?                                              | Engine filter (`tx.connection`, stores)    |
 
 ### 15.3 Record rules
 
@@ -1482,7 +1480,7 @@ Record rules are **added to every query** by the query builder (lists, reports, 
 ### 15.4 Where permissions are enforced
 
 - **Engine:** all four layers, for every read and write.
-- **Database (RLS):** tenant isolation only. Encoding role and record rules into RLS would make policies complex and slow. Engine enforcement is sufficient because the engine is the **only** path to business tables, for reads as well as writes: client roles have no grants and Realtime does not read those tables (6.4, 17.3).
+- **Database:** integrity only: composite `(tenant_id, x)` keys keep references inside one tenant, and constraints and triggers guard ledgers and documents. It filters no rows. Engine enforcement is sufficient because the engine is the **only** path to business tables, for reads as well as writes: client roles have no grants and Realtime does not read those tables (6.4, 17.3); every engine statement carries the tenant predicate, proven by the runtime and CI guards (6.4).
 - **Frontend:** only hides what the user cannot use. Never trusted.
 
 ---
@@ -1695,12 +1693,12 @@ tenant theme JSON   ->  resolveTheme(base, override)  ->  same checks  ->  CSS s
 
 ## 18. Reporting
 
-| Report type                  | Built by               | How it runs                                                                                                         |
-| ---------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| **Report builder** (no code) | Admins and power users | Entity + fields + filters + group by + aggregates, compiled through the query builder (permissions apply)           |
-| **Query reports**            | Module developers      | Parameterized SQL in YAML, executed with tenant context and RLS; record rules applied via a required filter wrapper |
-| **Script reports**           | Module developers      | Python function returning columns and rows (for complex logic like aging, financial statements)                     |
-| **Dashboards**               | Admins                 | Charts and number cards built on saved reports                                                                      |
+| Report type                  | Built by               | How it runs                                                                                                                                                        |
+| ---------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Report builder** (no code) | Admins and power users | Entity + fields + filters + group by + aggregates, compiled through the query builder (permissions apply)                                                          |
+| **Query reports**            | Module developers      | Parameterized SQL in YAML; refused at registration unless every table is proven anchored to `:tenant_id` (6.4); record rules applied via a required filter wrapper |
+| **Script reports**           | Module developers      | Python function returning columns and rows (for complex logic like aging, financial statements)                                                                    |
+| **Dashboards**               | Admins                 | Charts and number cards built on saved reports                                                                                                                     |
 
 **Performance:**
 
@@ -1839,16 +1837,16 @@ The `deploy/helm/justerp` chart runs a distribution built by `erp build` (9.8):
 
 ## 22. Testing Strategy
 
-| Level               | Tooling                      | What it covers                                                                           |
-| ------------------- | ---------------------------- | ---------------------------------------------------------------------------------------- |
-| **SQL**             | pgTAP                        | Constraints, RLS isolation, ledger triggers, immutability                                |
-| **Engine unit**     | pytest                       | Metadata compiler, patch engine, filter DSL, expression language                         |
-| **Module**          | pytest + test tenant fixture | Controllers, hooks, workflows against a real database (transaction rollback per test)    |
-| **Contract**        | pytest + SDK test harness    | Remote module manifests, signatures, event payload schemas                               |
-| **Frontend**        | Vitest + Testing Library     | Renderer, widgets, Zod generation                                                        |
-| **End to end**      | Playwright                   | Critical flows: order to cash, procure to pay, stock movements                           |
-| **Isolation suite** | pytest                       | Every endpoint called with tenant A's token against tenant B's IDs must fail             |
-| **Upgrade tests**   | CI                           | Install previous release, add customizations, upgrade, verify customizations still apply |
+| Level               | Tooling                      | What it covers                                                                                                         |
+| ------------------- | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| **SQL**             | pgTAP                        | Constraints, composite tenant keys, grants, no-RLS assertion, ledger triggers, immutability                            |
+| **Engine unit**     | pytest                       | Metadata compiler, patch engine, filter DSL, expression language                                                       |
+| **Module**          | pytest + test tenant fixture | Controllers, hooks, workflows against a real database (transaction rollback per test)                                  |
+| **Contract**        | pytest + SDK test harness    | Remote module manifests, signatures, event payload schemas                                                             |
+| **Frontend**        | Vitest + Testing Library     | Renderer, widgets, Zod generation                                                                                      |
+| **End to end**      | Playwright                   | Critical flows: order to cash, procure to pay, stock movements                                                         |
+| **Isolation suite** | pytest                       | Every endpoint called with tenant A's token against tenant B's IDs must fail; this, not the database, proves isolation |
+| **Upgrade tests**   | CI                           | Install previous release, add customizations, upgrade, verify customizations still apply                               |
 
 Standalone module repositories run the same levels with `erp test` (9.10), including a compatibility run against the lowest and highest platform versions in their declared range.
 
@@ -1857,7 +1855,7 @@ Standalone module repositories run the same levels with `erp test` (9.10), inclu
 ## 23. Security Considerations
 
 - **Single data path:** no role but `erp_engine` gets grants on business tables (no reads either); no client connects to the database; live updates are hint-only SSE (no row data, refetch through the API).
-- **RLS forced** on all tenant tables, including for the table owner.
+- **Tenant scoping proven, not assumed:** every statement on a tenant table carries `tenant_id = <request tenant>`; the runtime guard (`ERP_TENANT_SQL_GUARD=enforce`, on in every test run) refuses unproven or cross-tenant SQL and the CI guard checks every SQL literal, with an allow-list that names each exception and its reason (6.4). Composite `(tenant_id, x)` keys make cross-tenant references impossible in the schema.
 - **No raw SQL from users:** filters and reports compile from whitelisted metadata.
 - **Expressions are parsed,** never `eval`'d (frontend and backend).
 - **Module trust:** only first-party code runs in-process. Third-party code runs as remote modules or in the script sandbox. On the hosted multi-tenant service only first-party or vetted, signed modules are installed in-process, because in-process code can read every tenant's data (9.15).
@@ -2126,7 +2124,7 @@ erp tenant enable acme quality
 
 ### Phase 0: Proof of concept (3 to 4 weeks)
 
-- Tenancy, RLS, JWT verification, engine transaction context
+- Tenancy (engine-scoped queries), JWT verification, engine transaction context
 - Metadata for one entity (Customer) rendered by generic Form and List views
 - One custom field added via UI, flowing to form, list, filter, and API
 - **Exit criteria:** isolation tests pass; performance targets in Section 24 met with seeded data

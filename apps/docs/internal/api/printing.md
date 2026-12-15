@@ -19,7 +19,7 @@ that module.
 ## Data model
 
 Both tables are created through `core.create_entity_table` (tenant
-`name` unique, forced RLS, audit trigger) in
+`name` unique, unique `(tenant_id, id)`, audit trigger) in
 `modules/printing/migrations/0001_init.sql`, with a follow-up
 (`0002_index_names.sql`) that keeps custom index names out of the
 engine-managed `ix_<table>_tenant_id_<column>` shape the metadata sync

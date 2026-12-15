@@ -7,7 +7,7 @@ Shared rules live in [`skills/`](/root/skills/CLEAN_CODE):
 
 - [`CLEAN_CODE.md`](/root/skills/CLEAN_CODE): language-agnostic rules and ERP invariants
 - [`FASTAPI.md`](/root/skills/FASTAPI): Python via uv, pytest
-- [`POSTGRES.md`](/root/skills/POSTGRES): schema, RLS, ledgers, pgTAP
+- [`POSTGRES.md`](/root/skills/POSTGRES): schema, tenant keys, ledgers, pgTAP
 - [`REACT.md`](/root/skills/REACT): TypeScript and pnpm, Vitest
 - [`FRONTEND_TESTING.md`](/root/skills/FRONTEND_TESTING): Vitest unit tests and Playwright E2E
 - [`MCP.md`](/root/skills/MCP): the MCP server for AI agents
@@ -16,8 +16,9 @@ Plus the rules that apply to every change:
 
 - **Database:** migrations are **forward-only** — never edit an applied file;
   add a new numbered file instead and follow expand/contract (new shape first,
-  old shape removed one release later). Keep RLS forced and tenant-scoped, and
-  keep every role but `erp_engine` without grants on business tables. Never
+  old shape removed one release later). Never add row-level security or
+  policies: scope every query by `tenant_id` ([tenant isolation](../tenant-isolation.md)),
+  give tenant references composite `(tenant_id, x)` keys, and keep every role but `erp_engine` without grants on business tables. Never
   run `erp db reset` against a database you share with others, and never stop
   or reset the shared local Postgres instance. Details: [migrations runbook](../runbooks/migrations.md).
 - **Checksums:** module migrations are recorded with SHA-256 in

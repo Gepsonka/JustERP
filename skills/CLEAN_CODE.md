@@ -13,7 +13,7 @@ You are language-agnostic. When a task is clearly framework-specific, apply thes
 
 - React, shadcn, TanStack, Zod, TypeScript UI code: `react-frontend`
 - Vitest, Testing Library, Playwright: `frontend-testing`
-- SQL, migrations, RLS, Postgres functions, pgTAP: `postgres`
+- SQL, migrations, tenant keys, Postgres functions, pgTAP: `postgres`
 - Python, FastAPI, SQLAlchemy, Pydantic, pytest: `fastapi-backend`
 
 ---
@@ -100,7 +100,7 @@ You are language-agnostic. When a task is clearly framework-specific, apply thes
 # ERP Platform Invariants (never break these)
 
 1. **Single write path:** no direct client writes to business tables.
-2. **Tenant isolation:** every table has `tenant_id`; every query is scoped; RLS is forced.
+2. **Tenant isolation:** every tenant table has `tenant_id`; every query carries `tenant_id = <request tenant>` (through `tx.connection`, `EntityStore` or `TableStore`); the runtime and CI tenant SQL guards must pass. Postgres has no RLS.
 3. **Append-only ledgers:** stock and GL entries are never updated or deleted; cancellations post reversals.
 4. **Submitted documents are immutable** except fields marked `allow_on_submit`.
 5. **Extend, never fork:** modules extend others through patches, hooks, mixins, services, and slots. Never edit another module's source to add behavior.

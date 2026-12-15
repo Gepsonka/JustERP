@@ -10,7 +10,7 @@ parent document through `parent_entity` (the entity key, e.g.
 one field (`field_name`, e.g. `files`, or `NULL` for the plain
 Attachments section). Files live in the `core.attachment` table
 (migration `0036_attachments.sql`) and their bytes in RustFS/S3, so they
-get tenant isolation, forced RLS, and per-tenant cleanup for free. `image`
+get tenant-scoped queries, composite tenant keys, and per-tenant cleanup for free. `image`
 fields (one picture) and `attachment` fields (many files) are virtual
 metadata types: the document row only carries attachment ids, never
 bytes.
@@ -94,8 +94,8 @@ parent document is gone (resolved through `meta.entity`; unknown or
 inactive entities are skipped, never purged blind), and soft-deleted rows
 past the retention window. The storage object is deleted before its row;
 a storage failure skips the row for the next run instead of leaking an
-orphan object. The job runs on the handler's engine transaction, so
-forced RLS confines every query to the tenant, and it skips gracefully
+orphan object. The job runs on the handler's tenant-scoped engine
+transaction and binds the tenant in every query, and it skips gracefully
 when S3 is not configured.
 
 ## Testing

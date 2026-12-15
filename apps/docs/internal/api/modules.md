@@ -69,7 +69,7 @@ Applying goes through the activation service
 rows are inserted in dependency order and `Module.on_install` runs for
 every module the tenant never had, all in one transaction inside a
 tenant-scoped `TenantContext` (tenant id plus the transaction's
-connection, `app.tenant_id` set). A failing hook rolls everything back
+connection; every hook statement binds that tenant id). A failing hook rolls everything back
 and returns problem+json naming the module (`400` with the module name).
 Re-enabling a disabled module keeps its data and runs no hook unless the
 module sets `reinstall_on_enable = True`. Hooks must be idempotent and

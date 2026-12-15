@@ -109,7 +109,7 @@ request handling: drains are deferred to `loop.call_soon`.
 1. Compare the `ETag` on `GET /api/v1/meta/{entity}`
    (`"version:fingerprint"`) against `meta.metadata_version` and the
    tenant's `meta.customization` rows. A tenant write that never moved
-   the fingerprint went to another tenant (RLS) or another target.
+   the fingerprint went to another tenant or another target.
 2. A version bump no replica picked up means the `meta-changed-listener`
    task is down — check API/worker logs for `meta_changed listener`.
 3. `erp metadata compile --check` compiles every installed entity for

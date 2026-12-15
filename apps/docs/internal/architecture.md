@@ -18,7 +18,7 @@ section, linking to the section anchor.
 ## Data and tenancy
 
 - [§5. Tenancy Model](/root/ARCHITECTURE#5-tenancy-model): shared database and schema with `tenant_id` on every row (chosen over per-tenant schemas or projects).
-- [§6. Data Layer](/root/ARCHITECTURE#6-data-layer): schemas, standard columns, the `create_entity_table` helper, forced RLS, custom-field JSONB, pooler notes.
+- [§6. Data Layer](/root/ARCHITECTURE#6-data-layer): schemas, standard columns, the `create_entity_table` helper, tenant isolation in the engine (tenant SQL guards, composite keys; contributor guide: [Tenant isolation](./tenant-isolation.md)), custom-field JSONB, pooler notes.
 
 ## Metadata and customization
 
@@ -47,7 +47,7 @@ section, linking to the section anchor.
 
 - [§21. Repository Layout and Developer Workflow](/root/ARCHITECTURE#21-repository-layout-and-developer-workflow): monorepo layout, daily commands, and Kubernetes deployment.
 - [§22. Testing Strategy](/root/ARCHITECTURE#22-testing-strategy): pgTAP, pytest unit/module/contract/isolation suites, Vitest, Playwright, upgrade tests.
-- [§23. Security Considerations](/root/ARCHITECTURE#23-security-considerations): single data path, forced RLS, module trust, secrets, signed webhooks.
+- [§23. Security Considerations](/root/ARCHITECTURE#23-security-considerations): single data path, proven tenant scoping, module trust, secrets, signed webhooks.
 - [§24. Performance and Scaling](/root/ARCHITECTURE#24-performance-and-scaling): compiled-metadata caching, keyset pagination, partial indexes, worker pools, p95 targets.
 - [§25. Worked Example: Building a Module End to End](/root/ARCHITECTURE#25-worked-example-building-a-module-end-to-end): a `quality` module built in nine steps without touching `inventory`.
 - [§26. Roadmap](/root/ARCHITECTURE#26-roadmap): Phase 0 through Phase 4 with exit criteria.
