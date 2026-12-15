@@ -255,15 +255,10 @@ jobs:
           cp .env.example .env
           docker compose up -d --wait db
           uv run erp db migrate
-      - name: install every module (core first)
+      - name: install every module (the kernel syncs first)
         env:
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55432/justerp
-        run: |
-          uv run erp modules install core
-          for dir in modules/*/; do
-            name="$(basename "$dir")"
-            [ "$name" = core ] || uv run erp modules install "$name"
-          done
+        run: uv run erp modules install --all
       # pg_prove runs in the db/Dockerfile image compose built above.
       - name: pgTAP
         env:
@@ -306,15 +301,10 @@ jobs:
           cp .env.example .env
           docker compose up -d --wait db
           uv run erp db migrate
-      - name: install every module (core first)
+      - name: install every module (the kernel syncs first)
         env:
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55432/justerp
-        run: |
-          uv run erp modules install core
-          for dir in modules/*/; do
-            name="$(basename "$dir")"
-            [ "$name" = core ] || uv run erp modules install "$name"
-          done
+        run: uv run erp modules install --all
       - name: previous-release upgrade (oldest v* tag -> this checkout)
         env:
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55432/justerp
@@ -490,15 +480,9 @@ jobs:
           done
           cat "$RUNNER_TEMP/auth.log"
           exit 1
-      # Same install loop as the db/upgrade jobs (kept inline: no
-      # composite-step pattern exists in this file yet).
-      - name: install every module (core first)
-        run: |
-          uv run erp modules install core
-          for dir in modules/*/; do
-            name="$(basename "$dir")"
-            [ "$name" = core ] || uv run erp modules install "$name"
-          done
+      # Same install step as the db/upgrade jobs.
+      - name: install every module (the kernel syncs first)
+        run: uv run erp modules install --all
       # Pytest pilot flows already run in the db job (all of
       # apps/api/tests -m db); the pilot job owns only the live e2e.
       - run: |
