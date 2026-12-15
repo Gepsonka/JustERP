@@ -133,7 +133,11 @@ def test_pg_prove_runs_locally_when_installed(tmp_path: Path) -> None:
     test_file = _write(tmp_path, "001_test.sql")
 
     command = pg_prove_command(
-        "postgresql://u:p@127.0.0.1:55432/db", [test_file], pg_prove="/usr/bin/pg_prove", image="x"
+        "postgresql://u:p@127.0.0.1:55432/db",
+        [test_file],
+        pg_prove="/usr/bin/pg_prove",
+        image="x",
+        host_network=True,
     )
 
     assert command == [
@@ -144,18 +148,22 @@ def test_pg_prove_runs_locally_when_installed(tmp_path: Path) -> None:
     ]
 
 
-def test_pg_prove_falls_back_to_the_image_and_reaches_the_host(tmp_path: Path) -> None:
+def test_pg_prove_in_the_image_reaches_the_host_through_docker_desktop(tmp_path: Path) -> None:
     (tmp_path / "a").mkdir()
     (tmp_path / "b").mkdir()
     one = _write(tmp_path / "a", "001_one.sql")
     two = _write(tmp_path / "b", "002_two.sql")
 
     command = pg_prove_command(
-        "postgresql://u:p@127.0.0.1:55432/db", [one, two], pg_prove=None, image="img:17"
+        "postgresql://u:p@127.0.0.1:55432/db",
+        [one, two],
+        pg_prove=None,
+        image="img:17",
+        host_network=False,
     )
 
     assert command[:3] == ["docker", "run", "--rm"]
-    assert "--add-host=host.docker.internal:host-gateway" in command
+    assert "--network=host" not in command
     assert f"{(tmp_path / 'a').resolve()}:/tests/0:ro" in command
     assert f"{(tmp_path / 'b').resolve()}:/tests/1:ro" in command
     image_at = command.index("img:17")
@@ -169,10 +177,23 @@ def test_pg_prove_falls_back_to_the_image_and_reaches_the_host(tmp_path: Path) -
     ]
 
 
+def test_pg_prove_in_the_image_shares_the_host_network_on_linux(tmp_path: Path) -> None:
+    one = _write(tmp_path, "001_one.sql")
+
+    command = pg_prove_command(
+        "postgresql://u:p@127.0.0.1:5432/x", [one], pg_prove=None, image="img", host_network=True
+    )
+
+    assert "--network=host" in command
+    assert "postgresql://u:p@127.0.0.1:5432/x" in command
+
+
 def test_pg_prove_in_the_image_keeps_a_non_local_host(tmp_path: Path) -> None:
     one = _write(tmp_path, "001_one.sql")
 
-    command = pg_prove_command("postgresql://u:p@db:5432/x", [one], pg_prove=None, image="img")
+    command = pg_prove_command(
+        "postgresql://u:p@db:5432/x", [one], pg_prove=None, image="img", host_network=False
+    )
 
     assert "postgresql://u:p@db:5432/x" in command
 

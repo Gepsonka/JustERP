@@ -23,6 +23,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -313,7 +314,7 @@ async def reset_database(database_url: str) -> None:
 
 
 def _db_root() -> Path:
-    """``db/`` of ``$JUSTERP_REPO_ROOT`` (images install the CLI outside the tree), else this checkout."""
+    """``db/`` under ``$JUSTERP_REPO_ROOT`` (set in images), else under this checkout."""
     override = os.environ.get("JUSTERP_REPO_ROOT", "")
     return (Path(override).expanduser() if override else repo_root()) / "db"
 
@@ -356,7 +357,7 @@ _DATABASE_URL_OPTION = typer.Option(
 _MIGRATIONS_DIR_OPTION = typer.Option(
     "",
     "--migrations-dir",
-    help="Platform migrations directory (default: db/migrations of $JUSTERP_REPO_ROOT or this checkout).",
+    help="Platform migrations directory (default: db/migrations of the repo root).",
 )
 
 
@@ -446,12 +447,14 @@ def pg_prove_command(
     *,
     pg_prove: str | None,
     image: str,
+    host_network: bool,
 ) -> list[str]:
     """``pg_prove`` argv: the local binary, or a throwaway container of ``image``.
 
-    The container mounts each test file's directory read-only and reaches a
-    loopback database through ``host.docker.internal`` (Linux included,
-    through ``host-gateway``).
+    The container mounts each test file's directory read-only. On Linux it
+    shares the host's network (``host_network``), so a loopback URL works
+    as is; Docker Desktop (macOS, Windows) reaches the host's loopback
+    through ``host.docker.internal`` instead.
     """
     if pg_prove is not None:
         return [pg_prove, "--dbname", database_url, *[str(path) for path in test_files]]
@@ -461,24 +464,12 @@ def pg_prove_command(
         directory = path.resolve().parent
         target = mounts.setdefault(directory, f"/tests/{len(mounts)}")
         container_files.append(f"{target}/{path.name}")
-    command = [
-        "docker",
-        "run",
-        "--rm",
-        "--add-host=host.docker.internal:host-gateway",
-        "-e",
-        "PGOPTIONS",
-    ]
+    network = ["--network=host"] if host_network else []
+    command = ["docker", "run", "--rm", *network, "-e", "PGOPTIONS"]
     for directory, target in mounts.items():
         command += ["-v", f"{directory}:{target}:ro"]
-    return [
-        *command,
-        image,
-        "pg_prove",
-        "--dbname",
-        _docker_reachable_url(database_url),
-        *container_files,
-    ]
+    url = database_url if host_network else _docker_reachable_url(database_url)
+    return [*command, image, "pg_prove", "--dbname", url, *container_files]
 
 
 def _ensure_image(image: str) -> None:
@@ -541,7 +532,9 @@ def run_tests(
     local = shutil.which("pg_prove")
     if local is None:
         _ensure_image(image)
-    command = pg_prove_command(url, files, pg_prove=local, image=image)
+    command = pg_prove_command(
+        url, files, pg_prove=local, image=image, host_network=sys.platform.startswith("linux")
+    )
     env = {**os.environ, "PGOPTIONS": "-c search_path=public,extensions"}
     completed = subprocess.run(command, env=env, check=False)  # noqa: S603 argv built above, no shell
     raise typer.Exit(completed.returncode)
