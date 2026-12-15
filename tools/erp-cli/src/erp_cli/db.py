@@ -68,7 +68,9 @@ _PROTECTED_DATABASES: Final[frozenset[str]] = frozenset({"postgres", "template0"
 #: The image ``erp db test`` runs ``pg_prove`` in when it is not installed.
 DEFAULT_PGTAP_IMAGE: Final[str] = "justerp-postgres:17"
 
-_FILENAME_RE: Final[re.Pattern[str]] = re.compile(r"^(?P<version>\d{4,})_(?P<name>[a-z0-9_]+)\.sql$")
+_FILENAME_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?P<version>\d{4,})_(?P<name>[a-z0-9_]+)\.sql$"
+)
 _SAFE_DATABASE_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
 
 _TRACKING_DDL: Final[str] = """
@@ -193,7 +195,9 @@ def migration_status(
     return sorted(rows, key=lambda row: row.version)
 
 
-def _refuse_changed(files: Sequence[PlatformMigration], applied: dict[str, tuple[str, str]]) -> None:
+def _refuse_changed(
+    files: Sequence[PlatformMigration], applied: dict[str, tuple[str, str]]
+) -> None:
     for migration in files:
         recorded = applied.get(migration.version)
         if recorded is None:
@@ -502,7 +506,7 @@ async def _install_pgtap(database_url: str) -> None:
 
 
 @db_app.command("test")
-def test(
+def run_tests(
     paths: list[Path] = typer.Argument(  # noqa: B008 typer declares arguments through defaults
         None, help="pgTAP files or directories (default: db/tests of this checkout)."
     ),
