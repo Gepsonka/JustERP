@@ -290,6 +290,23 @@ paths = [
 ]
 deps = ["db", "e2e"]
 
+[scopes.selfhost]
+kind = "selfhost"
+# The docker compose quick start (ARCHITECTURE.md §9.15): its files, the
+# images it builds, the smoke script, plus the platform migrations and the
+# auth sidecar, which decide whether a fresh install signs in. Module
+# changes do not pull it in (the db job covers their migrations): it builds
+# every image and is the slowest job.
+paths = [
+  "docker-compose.yml",
+  ".env.example",
+  "db/**",
+  "apps/auth/**",
+  "apps/api/Dockerfile",
+  "apps/web/Dockerfile",
+  "tools/ci/selfhost-smoke.sh",
+]
+
 [scopes.licenses]
 kind = "licenses"
 # Python sources trigger the license job too: the platform-dependency gate

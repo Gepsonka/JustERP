@@ -30,7 +30,14 @@ on:
           Run the Phase 2 pilot flows (issue #58): the pytest
           quote-to-delivery, purchase-to-receipt and combined scenarios
           plus the live-stack Playwright project against the CI
-          Supabase stack
+          database (the compose `db` service) and auth sidecar
+        type: boolean
+        default: false
+      selfhost:
+        description: >
+          Run the self-hosting smoke test (ARCHITECTURE.md §9.15): the
+          docker compose quick start on plain Postgres 17, module install,
+          tenant creation and a sign-in through the web origin
         type: boolean
         default: false
       licenses:
@@ -233,35 +240,39 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      # v1.7.3
-      - uses: supabase/setup-cli@1dedf2c611547ede7232d26866dd3c56ab903bbb
-        with:
-          version: 2.98.2
       # v10.3.0
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
         with:
           version: 0.13.11
           enable-cache: true
       - run: uv sync --all-packages --all-groups
+      # Plain Postgres 17 plus pgTAP: the `db` service of docker-compose.yml
+      # (db/Dockerfile), published on 127.0.0.1:55432.
       - name: start Postgres and apply platform migrations
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55432/justerp
         run: |
-          supabase db start
-          supabase migration up --local
+          cp .env.example .env
+          docker compose up -d --wait db
+          uv run erp db migrate
       - name: install every module (core first)
         env:
-          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55432/justerp
         run: |
           uv run erp modules install core
           for dir in modules/*/; do
             name="$(basename "$dir")"
             [ "$name" = core ] || uv run erp modules install "$name"
           done
+      # pg_prove runs in the db/Dockerfile image compose built above.
       - name: pgTAP
-        run: supabase test db
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55432/justerp
+        run: uv run erp db test
       - name: Python database tests
         env:
-          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
-          ENGINE_DATABASE_URL: postgresql://erp_engine:postgres@127.0.0.1:54322/postgres
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55432/justerp
+          ENGINE_DATABASE_URL: postgresql://erp_engine:postgres@127.0.0.1:55432/justerp
         # The metadata upgrade suite (test_module_upgrade.py) runs in the
         # dedicated `upgrade` job below on its own fresh database.
         run: >
@@ -280,23 +291,24 @@ jobs:
           # The previous-release mode archives an older tag: it needs
           # the full history, not a shallow checkout.
           fetch-depth: 0
-      # v1.7.3
-      - uses: supabase/setup-cli@1dedf2c611547ede7232d26866dd3c56ab903bbb
-        with:
-          version: 2.98.2
       # v10.3.0
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
         with:
           version: 0.13.11
           enable-cache: true
       - run: uv sync --all-packages --all-groups
+      # Plain Postgres 17 plus pgTAP: the `db` service of docker-compose.yml
+      # (db/Dockerfile), published on 127.0.0.1:55432.
       - name: start Postgres and apply platform migrations
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55432/justerp
         run: |
-          supabase db start
-          supabase migration up --local
+          cp .env.example .env
+          docker compose up -d --wait db
+          uv run erp db migrate
       - name: install every module (core first)
         env:
-          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55432/justerp
         run: |
           uv run erp modules install core
           for dir in modules/*/; do
@@ -305,21 +317,21 @@ jobs:
           done
       - name: previous-release upgrade (oldest v* tag -> this checkout)
         env:
-          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55432/justerp
         run: >
           uv run python tools/ci/upgrade_from_ref.py
           --database-url "$DATABASE_URL"
           --out-dir /tmp/prev-release
       - name: metadata upgrade suite (v1 + all customization kinds -> v2)
         env:
-          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
-          ENGINE_DATABASE_URL: postgresql://erp_engine:postgres@127.0.0.1:54322/postgres
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55432/justerp
+          ENGINE_DATABASE_URL: postgresql://erp_engine:postgres@127.0.0.1:55432/justerp
         run: >
           uv run pytest -m db
           packages/erp-core/tests/test_module_upgrade.py -q
       - name: snapshot every entity on the real database (compile --check style)
         env:
-          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55432/justerp
         run: >
           uv run python tools/ci/upgrade_snapshot.py
           --out /tmp/upgrade-snapshot.json
@@ -412,10 +424,6 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      # v1.7.3
-      - uses: supabase/setup-cli@1dedf2c611547ede7232d26866dd3c56ab903bbb
-        with:
-          version: 2.98.2
       # v10.3.0
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
         with:
@@ -434,8 +442,11 @@ jobs:
       # (apps/auth, issue #327), started below against this database.
       - name: start the database and apply platform migrations
         run: |
-          supabase db start
-          supabase migration up --local
+          cp .env.example .env
+          docker compose up -d --wait db
+          uv run erp db migrate
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55432/justerp
       - name: export stack env (secrets masked, never logged)
         run: |
           AUTH_SECRET="$(openssl rand -hex 32)"
@@ -445,9 +456,9 @@ jobs:
           echo "::add-mask::$INTERNAL_SECRET"
           echo "::add-mask::$PASSWORD"
           {
-            echo "DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres"
-            echo "ENGINE_DATABASE_URL=postgresql://erp_engine:postgres@127.0.0.1:54322/postgres"
-            echo "AUTH_DATABASE_URL=postgresql://erp_auth:postgres@127.0.0.1:54322/postgres"
+            echo "DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:55432/justerp"
+            echo "ENGINE_DATABASE_URL=postgresql://erp_engine:postgres@127.0.0.1:55432/justerp"
+            echo "AUTH_DATABASE_URL=postgresql://erp_auth:postgres@127.0.0.1:55432/justerp"
             echo "AUTH_PORT=8001"
             echo "AUTH_URL=http://127.0.0.1:8001"
             echo "AUTH_INTERNAL_URL=http://127.0.0.1:8002"
@@ -497,8 +508,8 @@ jobs:
       # arrive via $GITHUB_ENV from the export step above (masked, never
       # logged). Web/API ports come from playwright.live.config.ts defaults.
       # The throwaway CI runner has no shared dev stack, so the pilot
-      # seed guard is explicitly allowed (it refuses :54321/:54322
-      # otherwise to protect a developer's shared database).
+      # seed guard is explicitly allowed (it refuses the databases named
+      # justerp and justerp_dev otherwise, to protect a developer's data).
       - name: pilot live Playwright (real API, database and UI, no mocks)
         env:
           CI: "true"
@@ -513,6 +524,21 @@ jobs:
             apps/web/playwright-report
             apps/web/test-results
           retention-days: 7
+
+  selfhost:
+    if: inputs.selfhost
+    name: self-hosting smoke test (docker compose quick start)
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # Fresh checkout, no Supabase CLI, no host toolchain: everything runs
+      # in the compose services (tools/ci/selfhost-smoke.sh).
+      - name: quick start, sign in, read sample data
+        run: tools/ci/selfhost-smoke.sh
+      - name: compose logs
+        if: failure()
+        run: docker compose logs --no-color --tail 200
 
   i18n:
     if: inputs.i18n

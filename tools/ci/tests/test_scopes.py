@@ -91,7 +91,7 @@ def test_lockfiles_run_their_kind_and_licenses() -> None:
 def test_migrations_and_modules_run_db() -> None:
     # Platform migrations also reselect the upgrade suite (issue #42)
     # and the pilot flows (issue #58, via the db scope).
-    assert run("db/migrations/0004_x.sql") == {"db", "pilot", "upgrade", "lint"}
+    assert run("db/migrations/0004_x.sql") == {"db", "pilot", "upgrade", "lint", "selfhost"}
     selected = run("modules/crm/migrations/0003_x.sql")
     assert {"module-crm", "db", "upgrade"} <= selected
     assert "mcp" not in selected
@@ -315,6 +315,32 @@ def test_upgrade_scope_selection() -> None:
     assert "upgrade" not in run("apps/api/src/erp_api/main.py")
     assert "upgrade" not in run("apps/worker/src/erp_worker/dispatcher.py")
     assert "upgrade" not in run("packages/ui/src/theme/css.ts")
+
+
+def test_selfhost_scope_selection() -> None:
+    # Issue #328: the compose quick start reruns when its files, the images
+    # it builds, the platform migrations or the auth sidecar change, never
+    # for a business module or an unrelated platform change.
+    for path in (
+        "docker-compose.yml",
+        ".env.example",
+        "db/Dockerfile",
+        "db/migrations/0004_x.sql",
+        "apps/auth/src/main.ts",
+        "apps/api/Dockerfile",
+        "apps/web/Dockerfile",
+        "tools/ci/selfhost-smoke.sh",
+    ):
+        assert "selfhost" in run(path), path
+    assert "selfhost" not in run("modules/crm/backend/src/erp_crm/service.py")
+    assert "selfhost" not in run("modules/crm/migrations/0003_x.sql")
+    assert "selfhost" not in run("apps/api/src/erp_api/main.py")
+    assert "selfhost" not in run("README.md")
+
+
+def test_outputs_include_selfhost_flag() -> None:
+    assert ci.outputs({"selfhost"}, SCOPES)["selfhost"] == "true"
+    assert ci.outputs({"api"}, SCOPES)["selfhost"] == "false"
 
 
 def test_outputs_include_upgrade_flag() -> None:

@@ -9,8 +9,8 @@ This fails on any backslash+space inside a `run:` value (correct ``|``
 blocks keep ``\\`` + newline, never ``\\ ``).
 
 Plus the pilot live pin: the pilot job sets ``PILOT_ALLOW_SHARED_STACK=1``
-so the seed guard (which refuses the default stack ports) lets the
-throwaway CI runner seed.
+so the seed guard (which refuses the shared development databases) lets
+the throwaway CI runner seed.
 """
 
 from __future__ import annotations
@@ -57,8 +57,9 @@ def test_pilot_live_pins_shared_stack_override() -> None:
     """The pilot live job sets ``PILOT_ALLOW_SHARED_STACK=1``.
 
     The seed guard (``apps/api/tests/pilot_seed.py``) refuses the
-    default stack ports the throwaway CI runner uses, so without the
-    pin the live Playwright run could never seed. Pinned here so a
+    shared development database name (``justerp``) the throwaway CI
+    runner uses, so without the pin the live Playwright run could never
+    seed. Pinned here so a
     workflow edit that drops the variable fails fast instead of
     failing the pilot job at seed time.
     """
