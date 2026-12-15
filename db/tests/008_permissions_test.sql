@@ -1,5 +1,5 @@
 -- pgTAP: permission catalog (ARCHITECTURE.md §15.2–§15.4, issue #26).
--- Tables, RLS, grants. Run with `supabase test db`.
+-- Tables, RLS, grants. Run with `erp db test`.
 begin;
 select plan(27);
 
@@ -44,10 +44,12 @@ select table_privs_are('meta', 'permission', 'erp_engine',
   array['DELETE', 'INSERT', 'SELECT', 'UPDATE'], 'engine has full DML on permission');
 select table_privs_are('meta', 'record_rule', 'erp_engine',
   array['DELETE', 'INSERT', 'SELECT', 'UPDATE'], 'engine has full DML on record_rule');
-select table_privs_are('meta', 'permission', 'anon', array[]::text[],
-  'anon has no grants on permission');
-select table_privs_are('meta', 'record_rule', 'authenticated', array[]::text[],
-  'authenticated has no grants on record_rule');
+select ok(not has_table_privilege('public', 'meta.permission',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no grants on permission');
+select ok(not has_table_privilege('public', 'meta.record_rule',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no grants on record_rule');
 
 select * from finish();
 rollback;

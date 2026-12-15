@@ -5,7 +5,7 @@
 -- rejects, in the same transaction, a parent from another tenant (or a
 -- missing/deleted parent), a parent equal to the row itself, a cycle,
 -- and a depth beyond the limit. Inserts of roots and plain column
--- updates stay open. Run with `supabase test db`.
+-- updates stay open. Run with `erp db test`.
 begin;
 select plan(19);
 
@@ -17,14 +17,14 @@ select has_function('core', 'apply_tree_standards', '{text, text, text, integer}
 select has_function('core', 'drop_tree_standards', '{text, text}',
   'tree drop helper exists');
 select ok(
-  not has_function_privilege('anon', 'core.enforce_tree_integrity()', 'execute'),
-  'anon cannot execute the tree guard');
+  not has_function_privilege('public', 'core.enforce_tree_integrity()', 'execute'),
+  'public cannot execute the tree guard');
 select ok(
-  not has_function_privilege('anon', 'core.apply_tree_standards(text, text, text, integer)', 'execute'),
-  'anon cannot execute the tree standards helper');
+  not has_function_privilege('public', 'core.apply_tree_standards(text, text, text, integer)', 'execute'),
+  'public cannot execute the tree standards helper');
 select ok(
-  not has_function_privilege('anon', 'core.drop_tree_standards(text, text)', 'execute'),
-  'anon cannot execute the tree drop helper');
+  not has_function_privilege('public', 'core.drop_tree_standards(text, text)', 'execute'),
+  'public cannot execute the tree drop helper');
 
 -- Scratch tree table (rolled back): neutral nodes, never a business
 -- entity. Mirrors what the metadata sync wires for `tree` entities.

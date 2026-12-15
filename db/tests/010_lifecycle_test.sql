@@ -5,7 +5,7 @@
 -- stay fully editable, submitted documents (1) accept only docstatus
 -- transitions, bookkeeping, and `allow_on_submit` fields, and cancelled
 -- documents (2) are frozen except for the soft-delete stamp. Deletes are
--- draft-only. Run with `supabase test db`.
+-- draft-only. Run with `erp db test`.
 begin;
 select plan(21);
 
@@ -20,8 +20,8 @@ select has_trigger('crm', 'customer', 'lifecycle_immutable',
 select has_trigger('core', 'company', 'lifecycle_immutable',
   'core.company carries the lifecycle trigger');
 select ok(
-  not has_function_privilege('anon', 'core.enforce_lifecycle_immutable()', 'execute'),
-  'anon cannot execute the lifecycle guard');
+  not has_function_privilege('public', 'core.enforce_lifecycle_immutable()', 'execute'),
+  'public cannot execute the lifecycle guard');
 
 -- Mark `phone` editable-after-submit for this tenant fixture (rolled back).
 update meta.field set allow_on_submit = true

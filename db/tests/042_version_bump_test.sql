@@ -11,7 +11,7 @@
 -- Contract, on scratch tables (rolled back): explicit bumps are respected
 -- (never doubled), bookkeeping-only and no-op writes leave the version,
 -- child rows bump like parents, ledger entry tables stay exempt.
--- Run with `supabase test db`.
+-- Run with `erp db test`.
 begin;
 select plan(15);
 
@@ -19,8 +19,8 @@ select plan(15);
 select has_function('core', 'bump_version_on_change', '{}',
   'version bump function exists');
 select ok(
-  not has_function_privilege('anon', 'core.bump_version_on_change()', 'execute'),
-  'anon cannot execute the version bump function');
+  not has_function_privilege('public', 'core.bump_version_on_change()', 'execute'),
+  'public cannot execute the version bump function');
 
 -- Scratch tables (rolled back): a parent and a child, wired exactly like
 -- module tables through `core.create_entity_table`.

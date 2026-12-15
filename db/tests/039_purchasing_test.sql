@@ -24,12 +24,15 @@ select ok(
       and c.relrowsecurity and c.relforcerowsecurity) = 5,
   'RLS is enabled and forced on every purchasing table');
 
-select table_privs_are('purchasing', 'supplier', 'anon', array[]::text[],
-  'anon has no privileges on purchasing.supplier');
-select table_privs_are('purchasing', 'purchase_order', 'authenticated', array[]::text[],
-  'authenticated has no privileges on purchasing.purchase_order');
-select table_privs_are('purchasing', 'purchase_receipt', 'authenticated', array[]::text[],
-  'authenticated has no privileges on purchasing.purchase_receipt');
+select ok(not has_table_privilege('public', 'purchasing.supplier',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on purchasing.supplier');
+select ok(not has_table_privilege('public', 'purchasing.purchase_order',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on purchasing.purchase_order');
+select ok(not has_table_privilege('public', 'purchasing.purchase_receipt',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on purchasing.purchase_receipt');
 
 -- Supplier name stays unique per tenant (soft-deleted rows stay out).
 select has_index('purchasing', 'supplier', 'uq_supplier_tenant_id_name',

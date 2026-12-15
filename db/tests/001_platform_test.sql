@@ -1,4 +1,4 @@
--- pgTAP platform tests: run with `supabase test db` (Phase 0 suite grows here).
+-- pgTAP platform tests: run with `erp db test` (Phase 0 suite grows here).
 begin;
 select plan(2);
 select has_table('core', 'company', 'core.company exists');

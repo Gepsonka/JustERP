@@ -42,8 +42,9 @@ select table_privs_are('identity', 'jwks', 'erp_engine', array[]::text[],
   'erp_engine has no grants on signing keys');
 select table_privs_are('identity', 'user', 'erp_worker', array[]::text[],
   'erp_worker has no grants on identity users');
-select table_privs_are('identity', 'user', 'authenticated', array[]::text[],
-  'authenticated has no grants on identity users');
+select ok(not has_table_privilege('public', 'identity.user',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no grants on identity users');
 
 grant usage on schema extensions to erp_engine; -- pgTAP functions; rolled back with the test
 set local role erp_engine;

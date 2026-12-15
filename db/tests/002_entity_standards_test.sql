@@ -1,6 +1,6 @@
 -- pgTAP: entity table standards (§6.2–§6.4), audit trigger (§19), outbox shape (§13.1).
 begin;
-select plan(20);
+select plan(19);
 
 create schema if not exists tst;
 select core.create_entity_table('tst', 'doc', false);
@@ -19,9 +19,12 @@ select has_column('core', 'company', 'deleted_at', 'core.company upgraded with d
 select policies_are('tst', 'doc', array['tenant_isolation'], 'parent has tenant_isolation policy');
 select policies_are('core', 'company', array['tenant_isolation'], 'core.company has tenant_isolation policy');
 select table_privs_are('tst', 'doc', 'erp_engine', array['SELECT', 'INSERT', 'UPDATE', 'DELETE'], 'engine has DML');
-select table_privs_are('tst', 'doc', 'authenticated', array[]::text[], 'authenticated has no privileges');
-select table_privs_are('tst', 'doc', 'anon', array[]::text[], 'anon has no privileges');
-select table_privs_are('core', 'company', 'authenticated', array[]::text[], 'authenticated has no privileges on core.company');
+select ok(not has_table_privilege('public', 'tst.doc',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges');
+select ok(not has_table_privilege('public', 'core.company',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on core.company');
 
 -- uuid v7
 select is(substr(core.uuid_v7()::text, 15, 1), '7', 'uuid_v7 sets version 7');

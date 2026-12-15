@@ -4,7 +4,7 @@
 -- database backstop behind the API child flows: child rows resolve their
 -- parent through the metadata catalog and accept writes only while the
 -- parent is a draft (docstatus 0). Orphan rows are rejected, and tables with
--- no catalog mapping stay permissive. Run with `supabase test db`.
+-- no catalog mapping stay permissive. Run with `erp db test`.
 begin;
 select plan(15);
 
@@ -26,8 +26,8 @@ select has_trigger('tst', 'kid_order', 'lifecycle_immutable',
 select has_trigger('tst', 'kid_order_item', 'child_lifecycle_immutable',
   'child table carries the child lifecycle trigger');
 select ok(
-  not has_function_privilege('anon', 'core.enforce_child_parent_lifecycle()', 'execute'),
-  'anon cannot execute the child lifecycle guard');
+  not has_function_privilege('public', 'core.enforce_child_parent_lifecycle()', 'execute'),
+  'public cannot execute the child lifecycle guard');
 
 -- RLS as the engine role, like the API path.
 grant usage on schema extensions to erp_engine; -- pgTAP functions; rolled back with the test

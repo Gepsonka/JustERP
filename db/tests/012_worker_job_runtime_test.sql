@@ -40,12 +40,15 @@ select table_privs_are('events', 'dead_letters', 'erp_worker',
 select table_privs_are('events', 'schedule_state', 'erp_worker',
   array['SELECT', 'INSERT', 'UPDATE', 'DELETE'], 'worker manages schedule_state');
 
-select table_privs_are('events', 'handler_deliveries', 'anon',
-  array[]::text[], 'anon has no privileges on handler_deliveries');
-select table_privs_are('events', 'dead_letters', 'anon',
-  array[]::text[], 'anon has no privileges on dead_letters');
-select table_privs_are('events', 'schedule_state', 'anon',
-  array[]::text[], 'anon has no privileges on schedule_state');
+select ok(not has_table_privilege('public', 'events.handler_deliveries',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on handler_deliveries');
+select ok(not has_table_privilege('public', 'events.dead_letters',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on dead_letters');
+select ok(not has_table_privilege('public', 'events.schedule_state',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on schedule_state');
 
 -- Scheduler fan-out reads tenant ids only.
 select ok(

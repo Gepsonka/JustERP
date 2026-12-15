@@ -6,7 +6,7 @@
 -- invoices and locks matched statement lines. Real tables are used and
 -- the file ends with a rollback, so nothing persists.
 begin;
-select plan(41);
+select plan(40);
 
 select has_schema('payments', 'payments schema exists');
 select has_table('payments', 'payment_entry', 'payment entry table exists');
@@ -25,14 +25,15 @@ select ok(
       and c.relrowsecurity and c.relforcerowsecurity) = 6,
   'RLS is enabled and forced on every payments table');
 
-select table_privs_are('payments', 'payment_entry', 'anon', array[]::text[],
-  'anon has no privileges on payment entries');
-select table_privs_are('payments', 'payment_entry', 'authenticated', array[]::text[],
-  'authenticated has no privileges on payment entries');
-select table_privs_are('payments', 'bank_statement_line', 'authenticated', array[]::text[],
-  'authenticated has no privileges on statement lines');
-select table_privs_are('payments', 'payment_settings', 'anon', array[]::text[],
-  'anon has no privileges on payment settings');
+select ok(not has_table_privilege('public', 'payments.payment_entry',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on payment entries');
+select ok(not has_table_privilege('public', 'payments.bank_statement_line',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on statement lines');
+select ok(not has_table_privilege('public', 'payments.payment_settings',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on payment settings');
 
 select has_index('payments', 'payment_settings', 'ux_payment_settings_singleton_tenant',
   'payment settings are one row per tenant');
@@ -50,8 +51,8 @@ select has_function('payments', 'check_payment_allocation', '{}',
 select has_function('payments', 'lock_matched_statement_line', '{}',
   'matched line guard function exists');
 select ok(
-  not has_function_privilege('anon', 'payments.is_finite_amount(numeric)', 'execute'),
-  'anon cannot execute the money predicate');
+  not has_function_privilege('public', 'payments.is_finite_amount(numeric)', 'execute'),
+  'public cannot execute the money predicate');
 
 select has_trigger('payments', 'payment_entry', 'lifecycle_immutable',
   'payment entries carry the lifecycle trigger');
@@ -267,13 +268,14 @@ select ok(
   'payment writes are audited');
 
 reset role;
-set local role authenticated;
+grant usage on schema extensions to erp_auth; -- pgTAP functions; rolled back with the test
+set local role erp_auth;
 select throws_ok(
   $$insert into payments.payment_entry
      (tenant_id, name, payment_type, party, posting_date, payment_account, amount)
      values ('11111111-1111-1111-1111-111111111111', 'PAY-48-CLIENT', 'Receive',
        'ACME', '2026-02-15', 'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e202', 10)$$,
-  '42501'::char(5), null::text, 'authenticated cannot write payment tables');
+  '42501'::char(5), null::text, 'a role without business grants (erp_auth) cannot write payment tables');
 
 select * from finish();
 rollback;

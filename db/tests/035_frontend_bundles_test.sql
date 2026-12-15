@@ -5,7 +5,7 @@
 -- no grants, and one row per module records the validated bundle the
 -- serving route may hand out.
 begin;
-select plan(13);
+select plan(12);
 
 select has_table('meta', 'frontend_bundle', 'frontend_bundle table exists');
 select has_column('meta', 'frontend_bundle', 'module', 'module column exists');
@@ -24,10 +24,9 @@ select ok(
       and c.relrowsecurity and c.relforcerowsecurity) = 1,
   'RLS is enabled and forced on meta.frontend_bundle');
 
-select table_privs_are('meta', 'frontend_bundle', 'anon', array[]::text[],
-  'anon has no privileges on meta.frontend_bundle');
-select table_privs_are('meta', 'frontend_bundle', 'authenticated', array[]::text[],
-  'authenticated has no privileges on meta.frontend_bundle');
+select ok(not has_table_privilege('public', 'meta.frontend_bundle',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on meta.frontend_bundle');
 
 select table_privs_are('meta', 'frontend_bundle', 'erp_engine', array['SELECT'],
   'the engine role can only read meta.frontend_bundle (writes are owner-level jobs)');

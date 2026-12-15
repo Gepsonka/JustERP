@@ -60,8 +60,8 @@ select table_privs_are('core', 'invitation', 'erp_engine',
 select is_empty(
   $$select 1 from information_schema.role_table_grants
     where table_schema = 'core' and table_name in ('tenant_member', 'invitation')
-      and grantee in ('anon', 'authenticated')$$,
-  'anon and authenticated have no grants on membership tables');
+      and grantee = 'PUBLIC'$$,
+  'public have no grants on membership tables');
 
 -- Helpers exist with the engine grant.
 select has_function('core', 'find_auth_user_id_by_email', array['text'],

@@ -3,7 +3,7 @@
 -- shared database. Platform migration 0049 owns the table (the kernel,
 -- ARCHITECTURE.md §9.11); it exists here after migrations run.
 begin;
-select plan(20);
+select plan(19);
 
 -- Table and comment-specific columns ----------------------------------------
 select has_table('core', 'comment', 'core.comment exists');
@@ -37,10 +37,9 @@ select table_privs_are('core', 'comment', 'erp_engine',
   array['SELECT', 'INSERT', 'UPDATE', 'DELETE'], 'engine keeps full access on comment');
 select table_privs_are('core', 'comment', 'erp_worker',
   array[]::text[], 'worker has no privileges on comment');
-select table_privs_are('core', 'comment', 'anon',
-  array[]::text[], 'anon has no privileges on comment');
-select table_privs_are('core', 'comment', 'authenticated',
-  array[]::text[], 'authenticated has no privileges on comment');
+select ok(not has_table_privilege('public', 'core.comment',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on comment');
 
 select has_trigger('core', 'comment', 'audit_change', 'audit trigger kept');
 select has_trigger('core', 'comment', 'lifecycle_immutable', 'lifecycle trigger kept');

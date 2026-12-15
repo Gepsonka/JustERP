@@ -2,7 +2,7 @@
 -- ARCHITECTURE.md §19). Runs in a rolled-back transaction: partitions and
 -- rows created here never reach the shared database.
 begin;
-select plan(49);
+select plan(48);
 
 -- Partitioned parent -------------------------------------------------------
 select is(
@@ -69,10 +69,9 @@ select has_trigger('audit', 'change_log', 'change_log_scrub_guard',
   'change_log carries the scrub guard');
 select table_privs_are('audit', 'change_log', 'erp_worker',
   array[]::text[], 'worker has no privileges on change_log');
-select table_privs_are('audit', 'change_log', 'anon',
-  array[]::text[], 'anon has no privileges on change_log');
-select table_privs_are('audit', 'change_log', 'authenticated',
-  array[]::text[], 'authenticated has no privileges on change_log');
+select ok(not has_table_privilege('public', 'audit.change_log',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on change_log');
 
 -- Maintenance functions ------------------------------------------------------
 select has_function('audit', 'ensure_partitions', array['integer'],
@@ -101,10 +100,10 @@ select function_privs_are('audit', 'ensure_partitions', array['integer'], 'erp_e
   array[]::text[], 'engine cannot run ensure_partitions');
 select function_privs_are('audit', 'drop_expired_partitions', array['integer'], 'erp_engine',
   array[]::text[], 'engine cannot run drop_expired_partitions');
-select function_privs_are('audit', 'ensure_partitions', array['integer'], 'anon',
-  array[]::text[], 'anon cannot run ensure_partitions');
-select function_privs_are('audit', 'drop_expired_partitions', array['integer'], 'authenticated',
-  array[]::text[], 'authenticated cannot run drop_expired_partitions');
+select ok(not has_function_privilege('public', 'audit.ensure_partitions(integer)', 'execute'),
+  'public cannot run ensure_partitions');
+select ok(not has_function_privilege('public', 'audit.drop_expired_partitions(integer)', 'execute'),
+  'public cannot run drop_expired_partitions');
 select ok(
   (select has_schema_privilege('erp_worker', 'audit', 'USAGE')),
   'worker has usage on the audit schema (needed to resolve the function names)');

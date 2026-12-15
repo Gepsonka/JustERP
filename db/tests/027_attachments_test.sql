@@ -3,7 +3,7 @@
 -- constraint. Uses throwaway tenants; rolled back at the end so the
 -- shared database stays clean.
 begin;
-select plan(13);
+select plan(12);
 
 select has_table('core', 'attachment', 'core.attachment exists');
 select columns_are('core', 'attachment',
@@ -16,10 +16,9 @@ select policies_are('core', 'attachment', array['tenant_isolation'],
   'attachment has the tenant_isolation policy');
 select table_privs_are('core', 'attachment', 'erp_engine',
   array['SELECT', 'INSERT', 'UPDATE', 'DELETE'], 'engine has full DML');
-select table_privs_are('core', 'attachment', 'authenticated', array[]::text[],
-  'authenticated has no privileges');
-select table_privs_are('core', 'attachment', 'anon', array[]::text[],
-  'anon has no privileges');
+select ok(not has_table_privilege('public', 'core.attachment',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges');
 
 -- Lifecycle constraint
 select throws_ok(

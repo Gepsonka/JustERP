@@ -58,8 +58,8 @@ select table_privs_are('core', 'user_permission', 'erp_engine',
 select is_empty(
   $$select 1 from information_schema.role_table_grants
     where table_schema = 'core' and table_name = 'user_permission'
-      and grantee in ('anon', 'authenticated')$$,
-  'anon and authenticated have no grants on user permissions');
+      and grantee = 'PUBLIC'$$,
+  'public have no grants on user permissions');
 
 -- Isolation as the engine, scoped to tenant A.
 grant usage on schema extensions to erp_engine; -- pgTAP functions; rolled back with the test

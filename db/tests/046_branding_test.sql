@@ -36,8 +36,8 @@ select table_privs_are('core', 'tenant_asset', 'erp_engine',
 select is_empty(
   $$select 1 from information_schema.role_table_grants
     where table_schema = 'core' and table_name = 'tenant_asset'
-      and grantee in ('anon', 'authenticated')$$,
-  'anon and authenticated have no grants on brand assets');
+      and grantee = 'PUBLIC'$$,
+  'public have no grants on brand assets');
 select has_index('core', 'tenant_asset', 'uq_tenant_asset_tenant_kind',
   'tenant-level assets are unique per kind');
 select has_index('core', 'tenant_asset', 'uq_tenant_asset_company_kind',
@@ -59,8 +59,8 @@ select function_privs_are('core', 'my_default_company', array['uuid', 'uuid'], '
 select is_empty(
   $$select 1 from information_schema.role_routine_grants
     where routine_schema = 'core' and routine_name = 'my_default_company'
-      and grantee in ('anon', 'authenticated')$$,
-  'anon and authenticated cannot resolve default companies');
+      and grantee = 'PUBLIC'$$,
+  'public cannot resolve default companies');
 
 -- Scratch tenants, users and a company (rolled back with the test).
 select identity.provision_user(v.id::uuid, v.email) from (values

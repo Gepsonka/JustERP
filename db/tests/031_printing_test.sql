@@ -55,10 +55,18 @@ select is(
 -- Policies and grants
 select policies_are('printing', 'print_format', array['tenant_isolation'], 'format has tenant_isolation policy');
 select policies_are('printing', 'print_job', array['tenant_isolation'], 'job has tenant_isolation policy');
-select table_privs_are('printing', 'print_format', 'authenticated', array[]::text[], 'authenticated has no privileges on formats');
-select table_privs_are('printing', 'print_job', 'authenticated', array[]::text[], 'authenticated has no privileges on jobs');
-select table_privs_are('printing', 'print_format', 'anon', array[]::text[], 'anon has no privileges on formats');
-select table_privs_are('printing', 'print_job', 'anon', array[]::text[], 'anon has no privileges on jobs');
+select ok(not has_table_privilege('public', 'printing.print_format',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on formats');
+select ok(not has_table_privilege('public', 'printing.print_job',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on jobs');
+select ok(not has_table_privilege('public', 'printing.print_format',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on formats');
+select ok(not has_table_privilege('public', 'printing.print_job',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on jobs');
 
 -- Uniqueness indexes
 select has_index('printing', 'print_format', 'uq_print_format_tenant_entity_title', 'format title unique per entity');

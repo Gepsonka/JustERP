@@ -26,14 +26,18 @@ select ok(
       and c.relrowsecurity and c.relforcerowsecurity) = 7,
   'RLS is enabled and forced on every sales table');
 
-select table_privs_are('sales', 'quotation', 'anon', array[]::text[],
-  'anon has no privileges on sales.quotation');
-select table_privs_are('sales', 'sales_order', 'authenticated', array[]::text[],
-  'authenticated has no privileges on sales.sales_order');
-select table_privs_are('sales', 'delivery_note_line', 'anon', array[]::text[],
-  'anon has no privileges on sales.delivery_note_line');
-select table_privs_are('sales', 'item_price', 'authenticated', array[]::text[],
-  'authenticated has no privileges on sales.item_price');
+select ok(not has_table_privilege('public', 'sales.quotation',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on sales.quotation');
+select ok(not has_table_privilege('public', 'sales.sales_order',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on sales.sales_order');
+select ok(not has_table_privilege('public', 'sales.delivery_note_line',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on sales.delivery_note_line');
+select ok(not has_table_privilege('public', 'sales.item_price',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on sales.item_price');
 
 select has_index('sales', 'quotation', 'quotation_tenant_id_name_key',
   'quotation naming uniqueness index exists');

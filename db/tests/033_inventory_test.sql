@@ -28,14 +28,18 @@ select ok(
       and c.relrowsecurity and c.relforcerowsecurity) = 7,
   'RLS is enabled and forced on every inventory table');
 
-select table_privs_are('inventory', 'item', 'anon', array[]::text[],
-  'anon has no privileges on inventory.item');
-select table_privs_are('inventory', 'stock_ledger_entry', 'authenticated', array[]::text[],
-  'authenticated has no privileges on the ledger table');
-select table_privs_are('inventory', 'stock_ledger_entry_balance', 'authenticated', array[]::text[],
-  'authenticated has no privileges on the bin cache table');
-select table_privs_are('inventory', 'reorder_state', 'anon', array[]::text[],
-  'anon has no privileges on the reorder state table');
+select ok(not has_table_privilege('public', 'inventory.item',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on inventory.item');
+select ok(not has_table_privilege('public', 'inventory.stock_ledger_entry',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on the ledger table');
+select ok(not has_table_privilege('public', 'inventory.stock_ledger_entry_balance',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on the bin cache table');
+select ok(not has_table_privilege('public', 'inventory.reorder_state',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on the reorder state table');
 
 -- Business-key uniqueness (soft-deleted rows stay out).
 select has_index('inventory', 'item', 'uq_item_tenant_id_code',

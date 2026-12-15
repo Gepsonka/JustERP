@@ -5,7 +5,7 @@
 -- columns, and the `ledger_immutable` trigger that rejects UPDATE and
 -- DELETE for every role (engine included). Inserts stay open, and the
 -- lifecycle trigger is gone (ledger rows have no docstatus lifecycle).
--- Run with `supabase test db`.
+-- Run with `erp db test`.
 begin;
 select plan(16);
 
@@ -15,11 +15,11 @@ select has_function('core', 'enforce_ledger_immutable', '{}',
 select has_function('core', 'apply_ledger_standards', '{text, text}',
   'ledger standards helper exists');
 select ok(
-  not has_function_privilege('anon', 'core.enforce_ledger_immutable()', 'execute'),
-  'anon cannot execute the ledger guard');
+  not has_function_privilege('public', 'core.enforce_ledger_immutable()', 'execute'),
+  'public cannot execute the ledger guard');
 select ok(
-  not has_function_privilege('anon', 'core.apply_ledger_standards(text, text)', 'execute'),
-  'anon cannot execute the ledger standards helper');
+  not has_function_privilege('public', 'core.apply_ledger_standards(text, text)', 'execute'),
+  'public cannot execute the ledger standards helper');
 
 -- Scratch ledger table (rolled back): a neutral movement entry, never a
 -- business entity. Mirrors what a module migration writes by hand.

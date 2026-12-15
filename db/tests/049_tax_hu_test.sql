@@ -7,7 +7,7 @@
 -- engine role cannot read or write another tenant. Real tables are used
 -- and the file ends with a rollback.
 begin;
-select plan(49);
+select plan(48);
 
 select has_schema('tax_hu', 'tax_hu schema exists');
 select has_table('tax_hu', 'tax_category', 'tax category table exists');
@@ -24,19 +24,22 @@ select ok(
       and c.relrowsecurity and c.relforcerowsecurity) = 5,
   'RLS is enabled and forced on every tax table');
 
-select table_privs_are('tax_hu', 'tax_category', 'anon', array[]::text[],
-  'anon has no privileges on tax categories');
-select table_privs_are('tax_hu', 'tax_rate', 'authenticated', array[]::text[],
-  'authenticated has no privileges on tax rates');
-select table_privs_are('tax_hu', 'tax_settings', 'authenticated', array[]::text[],
-  'authenticated has no privileges on tax settings');
-select table_privs_are('invoicing', 'sales_invoice_tax', 'authenticated', array[]::text[],
-  'authenticated has no privileges on invoice tax rows');
+select ok(not has_table_privilege('public', 'tax_hu.tax_category',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on tax categories');
+select ok(not has_table_privilege('public', 'tax_hu.tax_rate',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on tax rates');
+select ok(not has_table_privilege('public', 'tax_hu.tax_settings',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on tax settings');
+select ok(not has_table_privilege('public', 'invoicing.sales_invoice_tax',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on invoice tax rows');
 
-select table_privs_are('core', 'tax_settings', 'anon', array[]::text[],
-  'anon has no privileges on kernel tax settings');
-select table_privs_are('core', 'tax_settings', 'authenticated', array[]::text[],
-  'authenticated has no privileges on kernel tax settings');
+select ok(not has_table_privilege('public', 'core.tax_settings',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on kernel tax settings');
 select ok(
   (select relrowsecurity and relforcerowsecurity from pg_class c
     join pg_namespace n on n.oid = c.relnamespace

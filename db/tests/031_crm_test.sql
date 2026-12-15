@@ -23,10 +23,12 @@ select ok(
       and c.relrowsecurity and c.relforcerowsecurity) = 5,
   'RLS is enabled and forced on every CRM table');
 
-select table_privs_are('crm', 'customer', 'anon', array[]::text[],
-  'anon has no privileges on crm.customer');
-select table_privs_are('crm', 'opportunity', 'authenticated', array[]::text[],
-  'authenticated has no privileges on crm.opportunity');
+select ok(not has_table_privilege('public', 'crm.customer',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on crm.customer');
+select ok(not has_table_privilege('public', 'crm.opportunity',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on crm.opportunity');
 
 -- One primary contact per customer (partial unique index).
 select has_index('crm', 'contact', 'uq_contact_primary_per_customer',

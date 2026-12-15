@@ -1,6 +1,6 @@
 -- pgTAP: migration 0049 tenant language defaults and string overrides (issue #254).
 -- Columns, defaults, the allowed-list ceiling, the new customization kind,
--- and unchanged RLS/grants. Run with `supabase test db`.
+-- and unchanged RLS/grants. Run with `erp db test`.
 begin;
 select plan(15);
 
@@ -69,8 +69,8 @@ select table_privs_are('meta', 'customization', 'erp_engine',
 select is_empty(
   $$select 1 from information_schema.role_table_grants
     where table_schema = 'meta' and table_name = 'customization'
-      and grantee in ('anon', 'authenticated')$$,
-  'anon and authenticated still have no grants on customization');
+      and grantee = 'PUBLIC'$$,
+  'public still have no grants on customization');
 
 select * from finish();
 rollback;

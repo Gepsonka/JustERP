@@ -10,7 +10,7 @@
 -- pgTAP flows may run as a non-superuser, where dblink cannot authenticate
 -- a second session, so it is not used here.
 begin;
-select plan(39);
+select plan(38);
 
 -- A fresh queue is usable end to end, and creating it twice is safe.
 select lives_ok(
@@ -196,11 +196,8 @@ select throws_ok(
   '42501', null, 'engine cannot read queues');
 reset role;
 select ok(
-  not has_schema_privilege('anon', 'queue', 'USAGE'),
-  'anon cannot touch the queue schema');
-select ok(
-  not has_schema_privilege('authenticated', 'queue', 'USAGE'),
-  'authenticated cannot touch the queue schema');
+  not has_schema_privilege('public', 'queue', 'USAGE'),
+  'public cannot touch the queue schema');
 
 select * from finish();
 rollback;

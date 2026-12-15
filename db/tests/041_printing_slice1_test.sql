@@ -62,12 +62,24 @@ select is(
 select policies_are('printing', 'print_format_version', array['tenant_isolation'], 'versions have tenant_isolation');
 select policies_are('printing', 'print_log', array['tenant_isolation'], 'log has tenant_isolation');
 select policies_are('printing', 'print_batch', array['tenant_isolation'], 'batches have tenant_isolation');
-select table_privs_are('printing', 'print_format_version', 'authenticated', array[]::text[], 'authenticated has no privileges on versions');
-select table_privs_are('printing', 'print_log', 'authenticated', array[]::text[], 'authenticated has no privileges on the log');
-select table_privs_are('printing', 'print_batch', 'authenticated', array[]::text[], 'authenticated has no privileges on batches');
-select table_privs_are('printing', 'print_format_version', 'anon', array[]::text[], 'anon has no privileges on versions');
-select table_privs_are('printing', 'print_log', 'anon', array[]::text[], 'anon has no privileges on the log');
-select table_privs_are('printing', 'print_batch', 'anon', array[]::text[], 'anon has no privileges on batches');
+select ok(not has_table_privilege('public', 'printing.print_format_version',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on versions');
+select ok(not has_table_privilege('public', 'printing.print_log',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on the log');
+select ok(not has_table_privilege('public', 'printing.print_batch',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on batches');
+select ok(not has_table_privilege('public', 'printing.print_format_version',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on versions');
+select ok(not has_table_privilege('public', 'printing.print_log',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on the log');
+select ok(not has_table_privilege('public', 'printing.print_batch',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on batches');
 
 -- Uniqueness and guards
 select has_index('printing', 'print_format_version', 'uq_print_format_version_format_version', 'versions unique per format and number');

@@ -1,6 +1,6 @@
 -- pgTAP: migration 0022 orphan flags on meta.customization (§8, issue #16).
 -- Columns, partial index, unchanged RLS/grants, and the flag lifecycle.
--- Run with `supabase test db` (rollback at the end keeps the shared DB clean).
+-- Run with `erp db test` (rollback at the end keeps the shared DB clean).
 begin;
 select plan(12);
 
@@ -30,8 +30,8 @@ select table_privs_are('meta', 'customization', 'erp_engine',
 select is_empty(
   $$select 1 from information_schema.role_table_grants
     where table_schema = 'meta' and table_name = 'customization'
-      and grantee in ('anon', 'authenticated')$$,
-  'anon and authenticated still have no grants on customization');
+      and grantee = 'PUBLIC'$$,
+  'public still have no grants on customization');
 
 -- Flag lifecycle: rows land live, flag on with a reason, clear cleanly.
 insert into core.tenant (id, name, slug) values

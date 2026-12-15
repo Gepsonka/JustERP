@@ -2,13 +2,13 @@
 --
 -- notifications.notification (one row per recipient) and notifications.notification_email
 -- (the worker's outbox) are plain engine tables: tenant-scoped with
--- forced RLS, writable only by erp_engine, invisible to anon and
--- authenticated. notifications.notification_template is a metadata entity with
+-- forced RLS, writable only by erp_engine, invisible to every
+-- other role. notifications.notification_template is a metadata entity with
 -- the shared entity standards. notifications.recipient_email resolves a
 -- member's address from identity.user without exposing it: it only
 -- answers for users holding a role in the given tenant.
 begin;
-select plan(28);
+select plan(26);
 
 select has_table('notifications', 'notification_template', 'templates table exists');
 select has_table('notifications', 'notification', 'inbox table exists');
@@ -29,14 +29,12 @@ select table_privs_are('notifications', 'notification', 'erp_engine',
 select table_privs_are('notifications', 'notification_email', 'erp_engine',
   array['SELECT', 'INSERT', 'UPDATE', 'DELETE'],
   'engine owns the outbox lifecycle');
-select table_privs_are('notifications', 'notification', 'anon',
-  array[]::text[], 'anon has no inbox privileges');
-select table_privs_are('notifications', 'notification', 'authenticated',
-  array[]::text[], 'authenticated has no inbox privileges');
-select table_privs_are('notifications', 'notification_email', 'anon',
-  array[]::text[], 'anon has no outbox privileges');
-select table_privs_are('notifications', 'notification_email', 'authenticated',
-  array[]::text[], 'authenticated has no outbox privileges');
+select ok(not has_table_privilege('public', 'notifications.notification',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no inbox privileges');
+select ok(not has_table_privilege('public', 'notifications.notification_email',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no outbox privileges');
 select table_privs_are('queue', 'q_default', 'erp_engine',
   array['INSERT'],
   'engine holds only INSERT on the default queue table (plus a'
@@ -45,8 +43,8 @@ select ok(
   has_function_privilege('erp_engine', 'notifications.recipient_email(uuid, uuid)', 'EXECUTE'),
   'engine can resolve member emails');
 select ok(
-  not has_function_privilege('anon', 'notifications.recipient_email(uuid, uuid)', 'EXECUTE'),
-  'anon cannot resolve member emails');
+  not has_function_privilege('public', 'notifications.recipient_email(uuid, uuid)', 'EXECUTE'),
+  'public cannot resolve member emails');
 
 select is(
   (select count(*)::int from meta.entity where key = 'notifications.NotificationTemplate'),

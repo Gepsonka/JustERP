@@ -2,7 +2,7 @@
 -- The job table is tenant-scoped infrastructure: engine-only access, forced
 -- RLS, no client-role grants, size caps on the stored payloads.
 begin;
-select plan(14);
+select plan(13);
 
 select has_table('import_export', 'transfer_job', 'transfer_job exists');
 select has_pk('import_export', 'transfer_job', 'transfer_job has a surrogate key');
@@ -20,10 +20,9 @@ select table_privs_are('import_export', 'transfer_job', 'erp_engine',
   array['SELECT', 'INSERT', 'UPDATE', 'DELETE'], 'engine owns transfer_job');
 select table_privs_are('import_export', 'transfer_job', 'erp_worker',
   array[]::text[], 'worker has no privileges on transfer_job');
-select table_privs_are('import_export', 'transfer_job', 'anon',
-  array[]::text[], 'anon has no privileges on transfer_job');
-select table_privs_are('import_export', 'transfer_job', 'authenticated',
-  array[]::text[], 'authenticated has no privileges on transfer_job');
+select ok(not has_table_privilege('public', 'import_export.transfer_job',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on transfer_job');
 
 -- Kind and status accept only the documented values.
 select throws_ok(

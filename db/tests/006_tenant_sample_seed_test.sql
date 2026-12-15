@@ -1,5 +1,5 @@
 -- pgTAP: tenant sample-data seed tracking (issue #20).
--- Table, RLS, grants, and tenant isolation. Run with `supabase test db`.
+-- Table, RLS, grants, and tenant isolation. Run with `erp db test`.
 begin;
 select plan(9);
 
@@ -24,8 +24,8 @@ select is_empty(
   $$select 1 from information_schema.role_table_grants
     where table_schema = 'meta'
       and table_name = 'tenant_sample_seed'
-      and grantee in ('anon', 'authenticated')$$,
-  'anon and authenticated have no grants on seed');
+      and grantee = 'PUBLIC'$$,
+  'public have no grants on seed');
 
 -- Tenant isolation: seed two tenants as the table owner (bypasses RLS).
 insert into core.tenant (id, name, slug) values

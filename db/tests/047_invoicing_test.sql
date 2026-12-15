@@ -9,7 +9,7 @@
 -- the invoice storage and guards. Real invoice tables are used and the
 -- file ends with a rollback, so nothing persists.
 begin;
-select plan(47);
+select plan(46);
 
 select has_schema('invoicing', 'invoicing schema exists');
 select has_table('invoicing', 'sales_invoice', 'sales invoice table exists');
@@ -27,16 +27,18 @@ select ok(
       and c.relrowsecurity and c.relforcerowsecurity) = 5,
   'RLS is enabled and forced on every invoicing table');
 
-select table_privs_are('invoicing', 'sales_invoice', 'anon', array[]::text[],
-  'anon has no privileges on sales invoices');
-select table_privs_are('invoicing', 'sales_invoice', 'authenticated', array[]::text[],
-  'authenticated has no privileges on sales invoices');
-select table_privs_are('invoicing', 'invoice_settings', 'anon', array[]::text[],
-  'anon has no privileges on invoice settings');
-select table_privs_are('invoicing', 'sales_invoice_line', 'authenticated', array[]::text[],
-  'authenticated has no privileges on sales invoice lines');
-select table_privs_are('invoicing', 'purchase_invoice', 'authenticated', array[]::text[],
-  'authenticated has no privileges on purchase invoices');
+select ok(not has_table_privilege('public', 'invoicing.sales_invoice',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on sales invoices');
+select ok(not has_table_privilege('public', 'invoicing.invoice_settings',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on invoice settings');
+select ok(not has_table_privilege('public', 'invoicing.sales_invoice_line',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on sales invoice lines');
+select ok(not has_table_privilege('public', 'invoicing.purchase_invoice',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on purchase invoices');
 
 -- Singleton + lookup indexes.
 select has_index('invoicing', 'invoice_settings', 'ux_invoice_settings_singleton_tenant',
@@ -60,8 +62,8 @@ select has_column('invoicing', 'sales_invoice_line', 'tax_rate',
 select has_function('invoicing', 'is_finite_amount', '{numeric}',
   'money finiteness predicate exists');
 select ok(
-  not has_function_privilege('anon', 'invoicing.is_finite_amount(numeric)', 'execute'),
-  'anon cannot execute the money predicate');
+  not has_function_privilege('public', 'invoicing.is_finite_amount(numeric)', 'execute'),
+  'public cannot execute the money predicate');
 
 -- Lifecycle and audit wiring.
 select has_trigger('invoicing', 'sales_invoice', 'lifecycle_immutable',
@@ -285,7 +287,8 @@ select ok(
   'purchase invoice writes are audited');
 
 reset role;
-set local role authenticated;
+grant usage on schema extensions to erp_auth; -- pgTAP functions; rolled back with the test
+set local role erp_auth;
 select throws_ok(
   $$insert into invoicing.sales_invoice
      (tenant_id, name, customer, posting_date, owner_id, created_by, modified_by)
@@ -294,7 +297,7 @@ select throws_ok(
        '11111111-1111-1111-1111-111111111111',
        '11111111-1111-1111-1111-111111111111',
        '11111111-1111-1111-1111-111111111111')$$,
-  '42501'::char(5), null::text, 'authenticated cannot write business tables');
+  '42501'::char(5), null::text, 'a role without business grants (erp_auth) cannot write business tables');
 
 select * from finish();
 rollback;

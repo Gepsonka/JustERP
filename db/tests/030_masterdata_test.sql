@@ -65,16 +65,36 @@ select policies_are('masterdata', 'currency_rate', array['tenant_isolation'], 'r
 select policies_are('masterdata', 'uom', array['tenant_isolation'], 'uom has tenant_isolation policy');
 select policies_are('masterdata', 'uom_conversion', array['tenant_isolation'], 'conversion has tenant_isolation policy');
 select policies_are('masterdata', 'country', array['tenant_isolation'], 'country has tenant_isolation policy');
-select table_privs_are('masterdata', 'currency', 'authenticated', array[]::text[], 'authenticated has no privileges on currency');
-select table_privs_are('masterdata', 'currency_rate', 'authenticated', array[]::text[], 'authenticated has no privileges on rates');
-select table_privs_are('masterdata', 'uom', 'authenticated', array[]::text[], 'authenticated has no privileges on uom');
-select table_privs_are('masterdata', 'uom_conversion', 'authenticated', array[]::text[], 'authenticated has no privileges on conversions');
-select table_privs_are('masterdata', 'country', 'authenticated', array[]::text[], 'authenticated has no privileges on country');
-select table_privs_are('masterdata', 'currency', 'anon', array[]::text[], 'anon has no privileges on currency');
-select table_privs_are('masterdata', 'currency_rate', 'anon', array[]::text[], 'anon has no privileges on rates');
-select table_privs_are('masterdata', 'uom', 'anon', array[]::text[], 'anon has no privileges on uom');
-select table_privs_are('masterdata', 'uom_conversion', 'anon', array[]::text[], 'anon has no privileges on conversions');
-select table_privs_are('masterdata', 'country', 'anon', array[]::text[], 'anon has no privileges on country');
+select ok(not has_table_privilege('public', 'masterdata.currency',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on currency');
+select ok(not has_table_privilege('public', 'masterdata.currency_rate',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on rates');
+select ok(not has_table_privilege('public', 'masterdata.uom',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on uom');
+select ok(not has_table_privilege('public', 'masterdata.uom_conversion',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on conversions');
+select ok(not has_table_privilege('public', 'masterdata.country',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on country');
+select ok(not has_table_privilege('public', 'masterdata.currency',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on currency');
+select ok(not has_table_privilege('public', 'masterdata.currency_rate',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on rates');
+select ok(not has_table_privilege('public', 'masterdata.uom',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on uom');
+select ok(not has_table_privilege('public', 'masterdata.uom_conversion',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on conversions');
+select ok(not has_table_privilege('public', 'masterdata.country',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on country');
 
 -- Uniqueness indexes
 select has_index('masterdata', 'currency', 'uq_currency_tenant_id_code', 'currency code unique per tenant');

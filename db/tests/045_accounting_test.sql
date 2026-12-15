@@ -39,14 +39,18 @@ select ok(
       and c.relrowsecurity and c.relforcerowsecurity) = 7,
   'RLS is enabled and forced on every accounting table');
 
-select table_privs_are('accounting', 'account', 'anon', array[]::text[],
-  'anon has no privileges on accounting.account');
-select table_privs_are('accounting', 'gl_entry', 'authenticated', array[]::text[],
-  'authenticated has no privileges on the ledger table');
-select table_privs_are('accounting', 'gl_entry_balance', 'authenticated', array[]::text[],
-  'authenticated has no privileges on the balance cache table');
-select table_privs_are('accounting', 'fiscal_year', 'anon', array[]::text[],
-  'anon has no privileges on fiscal years');
+select ok(not has_table_privilege('public', 'accounting.account',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on accounting.account');
+select ok(not has_table_privilege('public', 'accounting.gl_entry',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on the ledger table');
+select ok(not has_table_privilege('public', 'accounting.gl_entry_balance',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on the balance cache table');
+select ok(not has_table_privilege('public', 'accounting.fiscal_year',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on fiscal years');
 
 -- Business-key uniqueness (soft-deleted rows stay out).
 select has_index('accounting', 'account', 'uq_account_tenant_id_code',
@@ -91,8 +95,8 @@ select has_function('accounting', 'enforce_gl_voucher_balanced', '{}',
 select has_function('accounting', 'enforce_fiscal_year_no_overlap', '{}',
   'fiscal year overlap guard function exists');
 select ok(
-  not has_function_privilege('anon', 'accounting.enforce_gl_voucher_balanced()', 'execute'),
-  'anon cannot execute the voucher balance guard');
+  not has_function_privilege('public', 'accounting.enforce_gl_voucher_balanced()', 'execute'),
+  'public cannot execute the voucher balance guard');
 
 -- Seed masters: a group with two leaves, an income account, one fiscal
 -- year and one open plus one closed period.

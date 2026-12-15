@@ -193,10 +193,7 @@ async def test_only_worker_role_may_execute_maintenance_functions(
             "SELECT has_function_privilege('erp_engine', $1, 'EXECUTE')", signature
         )
         assert not await admin.fetchval(
-            "SELECT has_function_privilege('anon', $1, 'EXECUTE')", signature
-        )
-        assert not await admin.fetchval(
-            "SELECT has_function_privilege('authenticated', $1, 'EXECUTE')", signature
+            "SELECT has_function_privilege('public', $1, 'EXECUTE')", signature
         )
     # The denial is real, not just catalog metadata: the engine role gets
     # permission denied when it tries. The passing runs above therefore

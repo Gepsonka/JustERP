@@ -8,9 +8,9 @@
 -- engine may only send to the queues it sends to now (``default`` and
 -- ``webhooks``, granted by the notifications and webhooks module
 -- migrations — every pgTAP flow installs all modules before running);
--- anon/authenticated touch nothing.
+-- no other role (public) touches anything.
 begin;
-select plan(60);
+select plan(56);
 
 -- Queues: one table pair per consumer type, logged tables that survive a
 -- crash, registered in queue.queues. No extension beyond pgcrypto.
@@ -55,8 +55,9 @@ select ok(
 select ok(
   has_column_privilege('erp_worker', 'events.outbox', 'payload', 'SELECT'),
   'worker can read the payload column');
-select table_privs_are('events', 'outbox', 'anon',
-  array[]::text[], 'anon has no outbox privileges');
+select ok(not has_table_privilege('public', 'events.outbox',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no outbox privileges');
 select table_privs_are('core', 'company', 'erp_worker',
   array[]::text[], 'worker has no privileges on core.company');
 select table_privs_are('crm', 'customer', 'erp_worker',
@@ -164,26 +165,18 @@ select ok(
   'engine cannot execute queue.create');
 
 select ok(
-  not has_function_privilege('anon', 'queue.send(text, jsonb, integer)', 'EXECUTE'),
-  'anon cannot execute queue.send');
+  not has_function_privilege('public', 'queue.send(text, jsonb, integer)', 'EXECUTE'),
+  'public cannot execute queue.send');
 select ok(
-  not has_function_privilege('authenticated', 'queue.send(text, jsonb, integer)', 'EXECUTE'),
-  'authenticated cannot execute queue.send');
-select ok(
-  not has_schema_privilege('anon', 'queue', 'USAGE'),
-  'anon cannot use the queue schema');
-select ok(
-  not has_schema_privilege('authenticated', 'queue', 'USAGE'),
-  'authenticated cannot use the queue schema');
+  not has_schema_privilege('public', 'queue', 'USAGE'),
+  'public cannot use the queue schema');
 
-select table_privs_are('queue', 'q_events', 'anon',
-  array[]::text[], 'anon has no privileges on queue tables');
-select table_privs_are('queue', 'q_events', 'authenticated',
-  array[]::text[], 'authenticated has no privileges on queue tables');
-select table_privs_are('queue', 'a_events', 'anon',
-  array[]::text[], 'anon has no privileges on archive tables');
-select table_privs_are('queue', 'a_events', 'authenticated',
-  array[]::text[], 'authenticated has no privileges on archive tables');
+select ok(not has_table_privilege('public', 'queue.q_events',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on queue tables');
+select ok(not has_table_privilege('public', 'queue.a_events',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on archive tables');
 select table_privs_are('queue', 'q_events', 'erp_engine',
   array[]::text[], 'engine has no privileges on the events queue');
 select table_privs_are('queue', 'q_long', 'erp_engine',

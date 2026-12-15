@@ -13,7 +13,7 @@
 -- set_config, and every API write runs as erp_engine after the permission
 -- check, never as the client role). The child-table guard carries the
 -- same exception for child rows of submitted parents.
--- Run with `supabase test db`.
+-- Run with `erp db test`.
 begin;
 select plan(28);
 
@@ -74,8 +74,8 @@ select is(
 select has_trigger('audit', 'change_log', 'change_log_scrub_guard',
   'change_log carries the scrub guard');
 select ok(
-  not has_function_privilege('anon', 'audit.reject_unsafe_change_log_update()', 'execute'),
-  'anon cannot execute the scrub guard');
+  not has_function_privilege('public', 'audit.reject_unsafe_change_log_update()', 'execute'),
+  'public cannot execute the scrub guard');
 
 -- RLS as the engine role, like the API path.
 grant usage on schema extensions to erp_engine; -- pgTAP functions; rolled back with the test
@@ -216,16 +216,18 @@ select throws_ok(
   'P0001', null, 'anonymization: ledger amount stays immutable on cancelled rows');
 select set_config('app.anonymize_entity', '', true);
 
--- Client roles hold no grants on business tables: even WITH the setting,
--- the write fails on grants, so the setting is unreachable through the API
--- (no endpoint exposes set_config, and every API write runs as erp_engine
--- after the permission check, never as the client role).
-set local role authenticated;
+-- Roles other than the engine hold no grants on business tables: even WITH
+-- the setting, the write fails on grants, so the setting is unreachable
+-- through the API (no endpoint exposes set_config, and every API write runs
+-- as erp_engine after the permission check).
+reset role;
+grant usage on schema extensions to erp_auth; -- pgTAP functions; rolled back with the test
+set local role erp_auth;
 select set_config('app.tenant_id', '00000000-0000-0000-0000-000000000044', true);
 select set_config('app.anonymize_entity', 't44.Doc', true);
 select throws_ok(
   $$update t44.doc set email = 'mallory@example.com' where name = 'DOC-44-1'$$,
-  '42501', null, 'client role cannot write business tables even with the setting');
+  '42501', null, 'a role without business grants (erp_auth) cannot write business tables even with the setting');
 reset role;
 -- Clear the deliberately-set client window: the probe below pins the
 -- reset discipline (every set pairs with a reset; a fresh window rejects).

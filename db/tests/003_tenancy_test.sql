@@ -102,8 +102,8 @@ select is_empty(
   $$select 1 from information_schema.role_table_grants
     where table_schema = 'core'
       and table_name in ('tenant', 'user', 'role', 'user_role', 'platform_admin')
-      and grantee in ('anon', 'authenticated')$$,
-  'anon and authenticated have no grants on tenancy tables');
+      and grantee = 'PUBLIC'$$,
+  'public have no grants on tenancy tables');
 
 -- Isolation as the engine, scoped to tenant A on behalf of u1.
 grant usage on schema extensions to erp_engine; -- pgTAP functions; rolled back with the test

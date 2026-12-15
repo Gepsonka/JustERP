@@ -7,12 +7,12 @@
 -- DEFINER function, or module schema that is not tenant-isolated.
 --
 -- Scope is discovered dynamically from pg_namespace, so a new module
--- schema is covered automatically. New Supabase platform schemas are NOT
--- covered automatically: they land in scope and fail until the next
--- developer classifies them in iso_excluded_schema below with a reason.
--- `public` is intentionally NOT excluded: PostgREST exposes it
--- (api.schemas stays ["public"]), so tenant data must never land there,
--- and including it keeps that guarantee checked.
+-- schema is covered automatically. New platform schemas are NOT covered
+-- automatically: they land in scope and fail until the next developer
+-- classifies them in iso_excluded_schema below with a reason.
+-- `public` is intentionally NOT excluded: every role can reach it by
+-- default, so tenant data must never land there, and including it keeps
+-- that guarantee checked.
 --
 -- Debugging: each test's offender set is its inner query — copy the
 -- FROM/WHERE body out of this file and run it to list the offenders.
@@ -20,13 +20,11 @@ begin;
 select plan(13);
 
 -- Platform schemas: infrastructure with no tenant business data
--- (identity and auth accounts, storage objects, realtime internals, extension helpers,
--- vault secrets, migration bookkeeping). queue transport/client isolation is
--- covered by 007_queues_and_worker_test.sql.
+-- (identity accounts, extension helpers, platform migration bookkeeping).
+-- queue transport/client isolation is covered by
+-- 007_queues_and_worker_test.sql, identity by 054_identity_test.sql.
 create temporary view iso_excluded_schema(name) as
-values ('_realtime'), ('auth'), ('identity'), ('extensions'), ('graphql'),
-       ('net'), ('pgbouncer'), ('queue'), ('realtime'), ('storage'),
-       ('supabase_functions'), ('supabase_migrations'), ('vault');
+values ('identity'), ('extensions'), ('migrations'), ('queue');
 
 create temporary view iso_scope_class(relid, schema_name, object_name, kind) as
 select c.oid, n.nspname, c.relname, c.relkind::text
@@ -89,8 +87,8 @@ select is_empty(
   $$select 1 from information_schema.role_table_grants g
     join iso_scope_class s on s.schema_name = g.table_schema
                           and s.object_name = g.table_name
-   where s.kind in ('r', 'p') and g.grantee in ('anon', 'authenticated')$$,
-  'anon and authenticated have no privileges on in-scope tables');
+   where s.kind in ('r', 'p') and g.grantee = 'PUBLIC'$$,
+  'public have no privileges on in-scope tables');
 
 -- ... nor on in-scope sequences (USAGE/SELECT/UPDATE would hand out naming
 -- values or let clients drive sequences). Sequence privileges surface in
@@ -99,14 +97,14 @@ select is_empty(
   $$select 1 from information_schema.role_table_grants g
     join iso_scope_class s on s.schema_name = g.table_schema
                           and s.object_name = g.table_name
-   where s.kind = 'S' and g.grantee in ('anon', 'authenticated')$$,
-  'anon and authenticated have no table privileges on in-scope sequences');
+   where s.kind = 'S' and g.grantee = 'PUBLIC'$$,
+  'public have no table privileges on in-scope sequences');
 select is_empty(
   $$select 1 from information_schema.role_usage_grants g
     join iso_scope_class s on s.schema_name = g.object_schema
                           and s.object_name = g.object_name
-   where s.kind = 'S' and g.grantee in ('anon', 'authenticated')$$,
-  'anon and authenticated have no usage on in-scope sequences');
+   where s.kind = 'S' and g.grantee = 'PUBLIC'$$,
+  'public have no usage on in-scope sequences');
 
 -- Every SECURITY DEFINER function in an in-scope schema pins search_path:
 -- an unpinned definer function runs with the caller's search_path and

@@ -53,8 +53,9 @@ select policies_are('core', 'service_account', array['tenant_isolation'],
   'service_account is engine-scoped');
 select table_privs_are('core', 'service_account', 'erp_engine',
   array['DELETE', 'INSERT', 'SELECT', 'UPDATE'], 'engine has full DML on service accounts');
-select table_privs_are('core', 'service_account', 'authenticated',
-  array[]::text[], 'authenticated has no grants on service accounts');
+select ok(not has_table_privilege('public', 'core.service_account',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no grants on service accounts');
 
 -- Function contract: exists, definer, fixed search_path, stable, executability.
 select has_function('core', 'token_claims', array['uuid'], 'token_claims exists');
@@ -77,8 +78,8 @@ select is(
   has_function_privilege('erp_engine', 'core.token_claims(uuid)', 'execute'),
   false, 'erp_engine cannot execute token_claims');
 select is(
-  has_function_privilege('authenticated', 'core.token_claims(uuid)', 'execute'),
-  false, 'authenticated cannot execute token_claims');
+  has_function_privilege('public', 'core.token_claims(uuid)', 'execute'),
+  false, 'public cannot execute token_claims');
 
 -- The sidecar role has no direct table access: its membership reads go only
 -- through the security definer function.

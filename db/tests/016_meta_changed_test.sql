@@ -1,5 +1,5 @@
 -- pgTAP: migration 0021 fans ``meta_changed`` out from every compilation input.
--- Run with `supabase test db` (rollback at the end keeps the shared DB clean).
+-- Run with `erp db test` (rollback at the end keeps the shared DB clean).
 begin;
 select plan(11);
 

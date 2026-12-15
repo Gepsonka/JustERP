@@ -74,8 +74,8 @@ select is_empty(
     where table_schema = 'core' and table_name in
       ('role_profile', 'role_profile_role', 'user_role_profile',
        'module_profile', 'user_module_profile')
-      and grantee in ('anon', 'authenticated')$$,
-  'anon and authenticated have no grants on profile tables');
+      and grantee = 'PUBLIC'$$,
+  'public have no grants on profile tables');
 
 -- Standard roles are seeded with every tenant.
 select results_eq(

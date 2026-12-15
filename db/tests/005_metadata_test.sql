@@ -1,6 +1,6 @@
 -- pgTAP: metadata catalog (ARCHITECTURE.md §7.1, §7.5, §8, §9.5, §9.7, issue #7).
 -- Tables, RLS, grants, the version counter, and tenant isolation for the
--- tenant-scoped tables. Run with `supabase test db`.
+-- tenant-scoped tables. Run with `erp db test`.
 begin;
 select plan(40);
 
@@ -69,8 +69,8 @@ select is_empty(
     where table_schema = 'meta'
       and table_name in ('entity', 'field', 'view', 'patch', 'customization',
                          'installed_module', 'tenant_module', 'metadata_version')
-      and grantee in ('anon', 'authenticated')$$,
-  'anon and authenticated have no grants on metadata tables');
+      and grantee = 'PUBLIC'$$,
+  'public have no grants on metadata tables');
 
 -- Version counter: singleton row, bump returns and persists the new version.
 select is((select count(*)::int from meta.metadata_version), 1,

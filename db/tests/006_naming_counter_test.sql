@@ -1,5 +1,5 @@
 -- pgTAP: naming counter table (issue #10).
--- Forced RLS, tenant isolation, engine-only grants. Run with `supabase test db`.
+-- Forced RLS, tenant isolation, engine-only grants. Run with `erp db test`.
 begin;
 select plan(11);
 
@@ -32,8 +32,8 @@ select table_privs_are('core', 'naming_counter', 'erp_engine',
 select is_empty(
   $$select grantee from information_schema.role_table_grants
      where table_schema = 'core' and table_name = 'naming_counter'
-       and grantee in ('public', 'anon', 'authenticated')$$,
-  'no grants on naming_counter for public/anon/authenticated');
+       and grantee = 'PUBLIC'$$,
+  'no grants on naming_counter for public/public');
 
 -- Series keys are per-tenant: the same key may exist for two tenants.
 select col_not_null('core', 'naming_counter', 'tenant_id', 'tenant_id is required');
