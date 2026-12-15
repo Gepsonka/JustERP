@@ -25,7 +25,7 @@ catalog change, and every catalog (the kernel and each module that ships a
 `hu.json`) is complete key-for-key with a Hungarian value for every key.
 The values that still equal the English text (`erp i18n stats` reports
 them as identical) are codes, symbols and example identifiers such as
-`IBAN`, `Favicon` or `CUST-00001`, and a few words spelled the same in
+`IBAN`, `Favicon`, `CUST-00001` or `loyalty_tier`, and a few words spelled the same in
 both languages. ICU placeholders, plurals and selects are identical to
 English.
 
@@ -77,7 +77,7 @@ native speaker has reviewed it.
 
 | Namespace  | English | Hungarian keys | Translated values | Notes                                      |
 | ---------- | ------: | -------------: | ----------------: | ------------------------------------------ |
-| kernel     |     947 |            947 |               941 | shell, auth, admin screens, catalog, theme |
+| kernel     |     947 |            947 |               936 | shell, auth, admin screens, catalog, theme |
 | accounting |     194 |            194 |               192 | chart, statements, closing, labels         |
 | invoicing  |     153 |            153 |               153 | invoice labels, conversions, errors        |
 | payments   |     143 |            143 |               143 | payments, banks, reconciliation, errors    |
