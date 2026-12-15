@@ -47,7 +47,7 @@ __all__ = [
 ]
 
 ADMIN_DSN = os.environ.get(
-    "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+    "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55432/justerp"
 )
 
 PERSON = "t71.Person"

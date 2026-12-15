@@ -126,7 +126,7 @@ async def test_currency_places_lookup(fx_tenant: dict[str, Any]) -> None:
     tenant_id = fx_tenant["tenant_id"]
     engine_dsn = os.environ.get(
         "ENGINE_DATABASE_URL",
-        "postgresql://erp_engine:postgres@127.0.0.1:54322/postgres",
+        "postgresql://erp_engine:postgres@127.0.0.1:55432/justerp",
     )
     pool = await asyncpg.create_pool(engine_dsn, min_size=1, max_size=2, statement_cache_size=0)
     try:

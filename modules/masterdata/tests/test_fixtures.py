@@ -23,7 +23,7 @@ from erp_masterdata import module as masterdata_module
 from erp_masterdata.fixtures import ensure_fixtures, load_fixture_data
 
 ADMIN_DSN = os.environ.get(
-    "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+    "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55432/justerp"
 )
 
 pytestmark = pytest.mark.db

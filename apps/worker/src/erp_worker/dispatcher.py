@@ -64,7 +64,7 @@ class DispatcherSettings(BaseSettings):
     model_config = SettingsConfigDict(populate_by_name=True, env_prefix="WORKER_")
 
     database_url: SecretStr = Field(
-        default=SecretStr("postgresql://erp_worker:postgres@127.0.0.1:54322/postgres"),
+        default=SecretStr("postgresql://erp_worker:postgres@127.0.0.1:55432/justerp"),
     )
     batch_size: int = Field(default=100, ge=1, le=10_000)
     poll_interval_seconds: float = Field(default=1.0, ge=0.05, le=300.0)

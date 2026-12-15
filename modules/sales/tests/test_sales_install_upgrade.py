@@ -24,7 +24,7 @@ from erp_core.modules.migrations import apply_module_migrations, verify_module_m
 from erp_core.testing import create_identity_user, delete_identity_user
 
 ADMIN_DSN = os.environ.get(
-    "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+    "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55432/justerp"
 )
 REPO_ROOT = Path(__file__).resolve().parents[3]
 

@@ -40,13 +40,13 @@ class BenchConfig:
 
     admin_dsn: str = field(
         default_factory=lambda: os.environ.get(
-            "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/erp_bench"
+            "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55432/erp_bench"
         )
     )
     engine_dsn: str = field(
         default_factory=lambda: os.environ.get(
             "ENGINE_DATABASE_URL",
-            "postgresql://erp_engine:postgres@127.0.0.1:54322/erp_bench",
+            "postgresql://erp_engine:postgres@127.0.0.1:55432/erp_bench",
         )
     )
     seed: int = 42

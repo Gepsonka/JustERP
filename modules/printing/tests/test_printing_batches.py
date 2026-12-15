@@ -37,7 +37,7 @@ from erp_worker.runner import HandlerContext
 from fastapi import FastAPI
 
 ADMIN_DSN = os.environ.get(
-    "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+    "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55432/justerp"
 )
 
 pytestmark = pytest.mark.db

@@ -35,11 +35,11 @@ from erp_webhooks.signing import parse_signature_header
 from erp_worker.runner import HandlerContext, process_message
 
 ADMIN_DSN = os.environ.get(
-    "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+    "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55432/justerp"
 )
 WORKER_DSN = os.environ.get(
     "WORKER_DATABASE_URL",
-    "postgresql://erp_worker:postgres@127.0.0.1:54322/postgres",
+    "postgresql://erp_worker:postgres@127.0.0.1:55432/justerp",
 )
 
 pytestmark = pytest.mark.db
