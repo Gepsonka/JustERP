@@ -38,6 +38,7 @@ from erp_core.config_kinds import (
     registered_config_kinds,
     resolve_secret,
 )
+from erp_core.data.connection import TenantConnection
 from erp_core.db import EngineConnection, EngineTransaction
 from erp_core.metadata.compiler import get_compiled_entity
 
@@ -67,9 +68,9 @@ __all__ = [
 ]
 
 
-async def _scope(connection: EngineConnection, tenant_id: UUID) -> None:
-    """Set the tenant context transaction-locally (compiler reads via RLS)."""
-    await connection.execute("select set_config('app.tenant_id', $1, true)", str(tenant_id))
+def _scope(connection: EngineConnection, tenant_id: UUID) -> EngineConnection:
+    """The connection scoped to ``tenant_id`` (every statement names the tenant)."""
+    return TenantConnection(connection, tenant_id)
 
 
 def _ordered_kinds() -> tuple[tuple[str, ConfigKind], ...]:
@@ -114,7 +115,7 @@ def _combined_hash(hashes: Mapping[str, str]) -> str:
 async def export_tenant(connection: EngineConnection, *, tenant_id: UUID) -> TenantConfig:
     """Export one tenant's whole configuration (reads only, never secrets)."""
     async with connection.transaction():
-        await _scope(connection, tenant_id)
+        connection = _scope(connection, tenant_id)
         slug = await connection.fetchval("select slug from core.tenant where id = $1", tenant_id)
         kinds: dict[str, tuple[ConfigItem, ...]] = {}
         for kind_name, kind in _ordered_kinds():
@@ -319,7 +320,7 @@ async def plan_for_apply(
     otherwise they are reported with ``will_apply=False``.
     """
     async with connection.transaction():
-        await _scope(connection, tenant_id)
+        connection = _scope(connection, tenant_id)
         current = await _export_current(connection, tenant_id=tenant_id)
     actions: list[ConfigPlanAction] = []
     errors: list[str] = []
@@ -453,7 +454,7 @@ async def apply_plan(
             continue
         try:
             async with connection.transaction():
-                await _scope(connection, tenant_id)
+                connection = _scope(connection, tenant_id)
                 for action in todo:
                     if action.action == "delete":
                         current = await kind.export(connection, tenant_id)

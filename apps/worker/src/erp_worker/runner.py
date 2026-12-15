@@ -2,8 +2,8 @@
 
 The dispatcher moves outbox rows to the queue transport; this module runs the other half:
 per-queue consumer pools read messages and execute handlers inside engine
-transactions (``erp_engine`` role, ``app.tenant_id`` set, forced RLS), so
-the worker role itself never touches business tables.
+transactions (``erp_engine`` role, a connection scoped to the message's
+tenant), so the worker role itself never touches business tables.
 
 Message bodies come in two shapes. Outbox events keep the dispatcher's
 flat shape (``event_type`` present); direct job enqueues carry ``handler``::

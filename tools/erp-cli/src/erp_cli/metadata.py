@@ -173,9 +173,8 @@ async def _compile_tenant(
     conn = await asyncpg.connect(engine_url)
     try:
         async with conn.transaction():
-            await conn.execute("select set_config('app.tenant_id', $1, true)", str(tenant["id"]))
-            tx = EngineTransaction(conn)
             tenant_id = UUID(str(tenant["id"]))
+            tx = EngineTransaction(conn, tenant_id=tenant_id)
             for key in keys:
                 try:
                     await get_compiled_entity(tx, tenant_id=tenant_id, entity_key=key)

@@ -116,7 +116,7 @@ class _Visitor(ast.NodeVisitor):
 
     @property
     def scope(self) -> str:
-        return ".".join(self.stack) or "<module>"
+        return ".".join(name for name in self.stack if name) or "<module>"
 
     def _visit_scope(self, node: ast.AST, name: str) -> None:
         body = getattr(node, "body", [])

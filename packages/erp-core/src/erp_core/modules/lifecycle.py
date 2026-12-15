@@ -22,6 +22,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from uuid import UUID
 
+from erp_core.data.connection import TenantConnection
 from erp_core.db import EngineConnection
 from erp_core.modules.activation import DisablePlan, EnablePlan
 from erp_core.modules.errors import ModuleActivationError
@@ -44,9 +45,9 @@ class EngineTenantContext:
     """Concrete :class:`TenantContext`: tenant id plus the transaction connection.
 
     The connection is the same one the enable/upgrade transaction runs on,
-    with ``app.tenant_id`` set transaction-locally (tenant-scoped like the
-    engine's ``RequestContext``). Hooks use ``tenant_id`` to scope every
-    write and ``connection`` to run it.
+    scoped to the tenant (a :class:`~erp_core.data.TenantConnection`, like
+    the engine's request transaction). Hooks use ``tenant_id`` to scope
+    every write and ``connection`` to run it.
     """
 
     tenant_id: UUID
@@ -70,9 +71,9 @@ class UpgradeTenantOutcome:
     error: str | None = None
 
 
-async def _scope(connection: EngineConnection, tenant_id: UUID) -> None:
-    """Set the tenant context transaction-locally for hooks (RLS reads it)."""
-    await connection.execute("select set_config('app.tenant_id', $1, true)", str(tenant_id))
+def _scope(connection: EngineConnection, tenant_id: UUID) -> EngineConnection:
+    """The connection scoped to ``tenant_id`` for the plan's statements and hooks."""
+    return TenantConnection(connection, tenant_id)
 
 
 async def apply_enable_plan(
@@ -93,7 +94,7 @@ async def apply_enable_plan(
     """
     first_time: list[str] = []
     async with connection.transaction():
-        await _scope(connection, tenant_id)
+        connection = _scope(connection, tenant_id)
         existing: dict[str, str] = {}
         if plan.to_enable:
             rows = await connection.fetch(
@@ -142,7 +143,7 @@ async def apply_disable_plan(
 ) -> tuple[str, ...]:
     """Disable ``plan.to_disable`` for ``tenant_id`` (data kept, no hooks)."""
     async with connection.transaction():
-        await _scope(connection, tenant_id)
+        connection = _scope(connection, tenant_id)
         for name in plan.to_disable:
             await connection.execute(
                 "update meta.tenant_module set state = 'disabled', updated_at = now()"
@@ -176,7 +177,7 @@ async def run_upgrade_for_tenant(
     """
     name = module.name or "<unknown>"
     async with connection.transaction():
-        await _scope(connection, tenant_id)
+        connection = _scope(connection, tenant_id)
         ctx = EngineTenantContext(tenant_id=tenant_id, connection=connection)
         try:
             await module.on_upgrade(ctx, from_version)

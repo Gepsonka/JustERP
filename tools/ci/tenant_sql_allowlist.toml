@@ -1,0 +1,15 @@
+# Functions whose tenant-table SQL the CI guard (tools/ci/check_tenant_sql.py)
+# cannot prove scoped statically, each with the reason it is scoped anyway
+# (issue #343). Every query these functions run in tests still passes the
+# runtime guard (erp_core.data.TenantConnection), which checks the final SQL
+# and that every tenant predicate is bound to the transaction's tenant.
+# An entry that no longer matches a finding fails the guard: remove it.
+#
+# [[allow]]
+# path = "<repository-relative file>"
+# scope = "<Class.function as the guard prints it, without the brackets>"
+# reason = "<why every statement there is confined to one tenant>"
+
+# --- Kernel ------------------------------------------------------------------
+
+# --- Modules -----------------------------------------------------------------

@@ -28,6 +28,7 @@ from uuid import UUID
 import asyncpg
 from erp_api.resource.compiled import EngineHandle
 from erp_core import errors
+from erp_core.data.connection import TenantConnection
 from erp_core.db import EngineConnection
 from erp_core.storage import attachment_key
 
@@ -313,7 +314,7 @@ async def side_connection(tenant_id: UUID) -> AsyncIterator[EngineConnection]:
     request holding its connection while the side channel works cannot
     deadlock or starve the engine pool; acquisition fails fast with a
     503 instead of queueing. Yields a connection inside an explicit
-    transaction with the tenant GUC set transaction-locally, plus short
+    transaction, scoped to the tenant (a ``TenantConnection``), plus short
     lock/statement timeouts so a lock wait can never hang the request.
     """
     pool = await _side_pool()
@@ -327,10 +328,9 @@ async def side_connection(tenant_id: UUID) -> AsyncIterator[EngineConnection]:
         ) from exc
     try:
         async with conn.transaction():
-            await conn.execute("SELECT set_config('app.tenant_id', $1, true)", str(tenant_id))
             await conn.execute("SET LOCAL lock_timeout = '10s'")
             await conn.execute("SET LOCAL statement_timeout = '30s'")
-            yield conn
+            yield TenantConnection(conn, tenant_id)
     finally:
         await pool.release(conn)
 
