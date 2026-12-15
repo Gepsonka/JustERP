@@ -88,6 +88,7 @@ native speaker has reviewed it.
 | compliance |      53 |             53 |                53 | exports and anonymization                  |
 | inventory  |      42 |             42 |                42 | items, warehouses, stock entries           |
 | masterdata |      45 |             45 |                45 | countries, currencies, units of measure    |
+| crm        |      83 |             83 |                82 | customers, contacts, leads, opportunities  |
 
 Spanish, French, German, Portuguese (Brazil), Chinese (Simplified) and
 Japanese keep their existing kernel coverage; the finance modules are
