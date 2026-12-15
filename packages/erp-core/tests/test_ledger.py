@@ -558,7 +558,6 @@ async def test_ledger_rows_reject_update_and_delete(
     # statements after the first failure.
     async def _owner_denied(statement: str) -> None:
         async with admin.transaction():
-            await admin.execute("SELECT set_config('app.tenant_id', $1, true)", str(tenant_a))
             with pytest.raises(asyncpg.RaiseError, match="append-only"):
                 await admin.execute(statement, tenant_a)
 

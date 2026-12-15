@@ -79,8 +79,11 @@ GLOBAL_TABLES: frozenset[str] = frozenset(
     }
 )
 
-#: Schemas that hold no tenant data at all (system catalogues, queues).
-GLOBAL_SCHEMAS: frozenset[str] = frozenset({"pg_catalog", "information_schema", "queue"})
+#: Schemas that hold no tenant data at all (system catalogues, queues,
+#: extension objects such as pgTAP).
+GLOBAL_SCHEMAS: frozenset[str] = frozenset(
+    {"pg_catalog", "information_schema", "queue", "extensions"}
+)
 
 #: Directories shared by every tenant (no ``tenant_id``) whose rows a tenant
 #: may only reach through its own memberships: a reference must be joined to

@@ -387,12 +387,7 @@ def test_sample_data_uses_naming_series(
         engine = await asyncpg.connect(engine_dsn)
         try:
             async with engine.transaction():
-                await engine.execute(
-                    "select set_config('app.tenant_id', $1, true),"
-                    " set_config('app.user_id', $2, true)",
-                    str(tenant_id),
-                    str(user_id),
-                )
+                await engine.execute("select set_config('app.user_id', $1, true)", str(user_id))
                 allocated = await naming.allocate_name(
                     engine,
                     tenant_id=tenant_id,

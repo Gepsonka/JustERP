@@ -15,6 +15,7 @@ from uuid import UUID
 import asyncpg
 import pytest
 import pytest_asyncio
+from erp_core.data import TenantConnection
 from erp_core.db import EngineTransaction, close_pool, engine_transaction_for, get_pool
 from erp_core.outbox import (
     emit_event,
@@ -131,8 +132,9 @@ async def test_emit_event_inserts_row_inside_transaction(
             assert isinstance(event_id, UUID)
             row = await tx.connection.fetchrow(
                 "SELECT tenant_id, event_type, entity_key, document_id, payload,"
-                " dispatched_at FROM events.outbox WHERE id = $1",
+                " dispatched_at FROM events.outbox WHERE id = $1 AND tenant_id = $2",
                 event_id,
+                tenant_id,
             )
             assert row is not None
             assert row["tenant_id"] == tenant_id
@@ -159,8 +161,9 @@ async def test_emit_event_defaults_payload_and_custom_event_shape(
             event_id = await tx.emit("inventory.stock.below_reorder")
             row = await tx.connection.fetchrow(
                 "SELECT event_type, entity_key, document_id, payload"
-                " FROM events.outbox WHERE id = $1",
+                " FROM events.outbox WHERE id = $1 AND tenant_id = $2",
                 event_id,
+                tenant_id,
             )
             assert row is not None
             assert row["event_type"] == "inventory.stock.below_reorder"
@@ -209,14 +212,13 @@ async def test_rollback_discards_emitted_event(
 async def test_emit_reads_tenant_from_connection_context(
     admin: asyncpg.Connection, _pool_teardown: None
 ) -> None:
-    """A directly built EngineTransaction falls back to app.tenant_id."""
+    """A directly built EngineTransaction takes its tenant from a TenantConnection."""
     tenant_id, user_id = await _make_member(admin)
     try:
         pool = await get_pool()
         async with pool.acquire() as connection, connection.transaction():
-            await connection.execute("SELECT set_config('app.tenant_id', $1, true)", str(tenant_id))
             await connection.execute("SELECT set_config('app.user_id', $1, true)", str(user_id))
-            tx = EngineTransaction(connection)
+            tx = EngineTransaction(TenantConnection(connection, tenant_id))
             event_id = await tx.emit(event_type("test.Widget", "updated"))
             assert isinstance(event_id, UUID)
         assert (

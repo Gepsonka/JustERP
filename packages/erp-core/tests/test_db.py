@@ -15,6 +15,7 @@ from uuid import UUID
 import asyncpg
 import pytest
 import pytest_asyncio
+from erp_core.data import TenantConnection, TenantScopeError
 from erp_core.db import (
     MembershipRevokedError,
     close_pool,
@@ -143,7 +144,7 @@ async def _pool_teardown() -> AsyncIterator[None]:
     await close_pool()
 
 
-async def test_transaction_sets_tenant_and_user_context(
+async def test_transaction_scopes_connection_to_tenant_and_sets_user(
     seed: SeedState, _pool_teardown: None
 ) -> None:
     member = await seed.make_user_tenant()
@@ -152,29 +153,46 @@ async def test_transaction_sets_tenant_and_user_context(
         tenant_id=str(member.tenant_id),
         principal_type="user",
     ) as tx:
-        tenant_setting = await tx.connection.fetchval("SELECT current_setting('app.tenant_id')")
-        user_setting = await tx.connection.fetchval("SELECT current_setting('app.user_id')")
+        connection = tx.connection
+        user_setting = await connection.fetchval("SELECT current_setting('app.user_id')")
+        tenant_setting = await connection.fetchval(
+            "SELECT current_setting('app.tenant_id', true)"
+        )
 
-    assert tenant_setting == str(member.tenant_id)
+    # Isolation is the connection's tenant (issue #343): no session setting
+    # scopes anything; app.user_id only names the audit actor.
+    assert isinstance(connection, TenantConnection)
+    assert connection.tenant_id == member.tenant_id
+    assert tx.tenant_id == member.tenant_id
     assert user_setting == str(member.user_id)
+    assert tenant_setting in (None, "")
 
 
-async def test_connection_without_context_sees_no_rows(
+async def test_tenant_connection_refuses_unscoped_and_foreign_statements(
     seed: SeedState, _pool_teardown: None
 ) -> None:
     member = await seed.make_user_tenant()
-    pool = await get_pool()
-    # No transaction, no set_config: RLS hides everything, even a known id.
-    async with pool.acquire() as connection:
-        count = await connection.fetchval(
-            "SELECT count(*) FROM core.tenant WHERE id = $1", member.tenant_id
-        )
-        company_count = await connection.fetchval(
+    other = await seed.make_user_tenant()
+    async with engine_transaction_for(
+        user_id=str(member.user_id),
+        tenant_id=str(member.tenant_id),
+        principal_type="user",
+    ) as tx:
+        own = await tx.connection.fetchval(
             "SELECT count(*) FROM core.company WHERE tenant_id = $1", member.tenant_id
         )
+        with pytest.raises(TenantScopeError, match="no tenant predicate"):
+            await tx.connection.fetchval("SELECT count(*) FROM core.company")
+        with pytest.raises(TenantScopeError, match="not the scoped tenant"):
+            await tx.connection.fetchval(
+                "SELECT count(*) FROM core.company WHERE tenant_id = $1", other.tenant_id
+            )
+        with pytest.raises(TenantScopeError, match="not the scoped tenant"):
+            await tx.connection.fetchval(
+                "SELECT count(*) FROM core.tenant WHERE id = $1", other.tenant_id
+            )
 
-    assert count == 0
-    assert company_count == 0
+    assert own is not None
 
 
 async def test_rollback_discards_document_audit_and_outbox(
@@ -358,9 +376,9 @@ async def test_enabled_service_account_is_accepted(seed: SeedState, _pool_teardo
         tenant_id=str(member.tenant_id),
         principal_type="service",
     ) as tx:
-        tenant_setting = await tx.connection.fetchval("SELECT current_setting('app.tenant_id')")
+        scoped_to = tx.connection.tenant_id
 
-    assert tenant_setting == str(member.tenant_id)
+    assert scoped_to == member.tenant_id
 
 
 async def test_disabled_service_account_is_rejected(seed: SeedState, _pool_teardown: None) -> None:

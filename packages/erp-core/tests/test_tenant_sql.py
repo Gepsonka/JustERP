@@ -146,7 +146,7 @@ async def test_global_tables_match_the_catalogue() -> None:
             "SELECT n.nspname || '.' || c.relname AS name"
             " FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
             " WHERE c.relkind IN ('r', 'p', 'v', 'm') AND NOT c.relispartition"
-            " AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'queue', 'pg_toast')"
+            " AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'queue', 'pg_toast', 'extensions')"
             " AND n.nspname NOT LIKE 'pg\\_%'"
             " AND NOT EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid"
             " AND a.attname = 'tenant_id' AND NOT a.attisdropped)"

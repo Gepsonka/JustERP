@@ -343,12 +343,12 @@ async def test_tenant_context_is_restored_per_message(
     engine_pool: asyncpg.Pool,
     seed: RunnerSeed,
 ) -> None:
-    """Handlers run under the engine role with the message's tenant set."""
+    """Handlers run under the engine role on a connection scoped to the message's tenant."""
     seen: list[tuple[str, str]] = []
     handlers = EventHandlerRegistry()
 
     async def check(event: WorkerEvent, ctx: HandlerContext) -> None:
-        setting = await ctx.connection.fetchval("SELECT current_setting('app.tenant_id')")
+        setting = ctx.connection.tenant_id
         seen.append((str(ctx.tenant_id), str(setting)))
 
     handlers.register(
@@ -444,7 +444,7 @@ async def test_job_success_claims_delivery_and_skips_redelivery(
         registry=jobs,
     )
     async def reconcile(ctx: HandlerContext, warehouse_id: str) -> None:
-        setting = await ctx.connection.fetchval("SELECT current_setting('app.tenant_id')")
+        setting = ctx.connection.tenant_id
         calls.append(f"{warehouse_id}:{ctx.tenant_id}:{setting}")
 
     reconcile_id = await enqueue_job(

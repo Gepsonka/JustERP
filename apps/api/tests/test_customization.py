@@ -150,12 +150,8 @@ async def _request(app: FastAPI, method: str, path: str, **kwargs: Any) -> httpx
 
 
 async def _admin(tenant_id: UUID | None = None) -> asyncpg.Connection:
-    conn = await asyncpg.connect(ADMIN_DSN)
-    # Business and audit tables enforce forced tenant RLS, so reads need the
-    # tenant setting even on a direct admin connection.
-    if tenant_id is not None:
-        await conn.execute("SELECT set_config('app.tenant_id', $1, false)", str(tenant_id))
-    return conn
+    del tenant_id  # every read names its tenant; the admin connection needs no setting
+    return await asyncpg.connect(ADMIN_DSN)
 
 
 def _loyalty_body() -> dict[str, Any]:

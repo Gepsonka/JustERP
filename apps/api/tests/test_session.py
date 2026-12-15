@@ -374,8 +374,7 @@ async def test_transaction_dependency_scopes_and_rejects(
 
         @app.get("/_tx_probe")
         async def _probe(tx: TransactionContext) -> dict[str, str]:
-            tenant = await tx.connection.fetchval("SELECT current_setting('app.tenant_id')")
-            return {"tenant_id": str(tenant)}
+            return {"tenant_id": str(tx.connection.tenant_id)}
 
         # Prove the CurrentContext annotation still resolves for the probe.
         @app.get("/_ctx_probe")
