@@ -38,10 +38,10 @@ from erp_worker.dispatcher import dispatch_batch
 from erp_worker.runner import HandlerContext, resolve_engine_dsn, run_event_handler
 from fastapi import FastAPI
 
-ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55432/justerp")
+ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 WORKER_DSN = os.environ.get(
     "WORKER_DATABASE_URL",
-    "postgresql://erp_worker:postgres@127.0.0.1:55432/justerp",
+    "postgresql://erp_worker:postgres@127.0.0.1:55433/justerp",
 )
 ENGINE_DSN = resolve_engine_dsn(WORKER_DSN)
 

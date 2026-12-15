@@ -61,15 +61,18 @@ distribution.justerp.io/version: {{ .Values.distribution.version | quote }}
 
 {{/*
 Public URL users open: `publicUrl`, else the first ingress host (https
-when the ingress has TLS). Empty when neither is set.
+when the ingress has TLS). Required: the sidecar issues tokens for
+`<publicUrl>/auth` and links emails to it, so an empty one fails the render.
 */}}
 {{- define "justerp.publicUrl" -}}
+{{- $url := "" -}}
 {{- if .Values.publicUrl -}}
-{{- .Values.publicUrl | trimSuffix "/" -}}
+{{- $url = .Values.publicUrl | trimSuffix "/" -}}
 {{- else if and .Values.ingress.enabled .Values.ingress.hosts -}}
 {{- $scheme := ternary "https" "http" (not (empty .Values.ingress.tls)) -}}
-{{- printf "%s://%s" $scheme (index .Values.ingress.hosts 0).host -}}
+{{- $url = printf "%s://%s" $scheme (index .Values.ingress.hosts 0).host -}}
 {{- end -}}
+{{- required "set publicUrl (or enable the ingress with a host): the auth sidecar issues tokens for <publicUrl>/auth" $url -}}
 {{- end -}}
 
 {{/* In-cluster base URLs of the sidecar's public and internal listeners. */}}
@@ -78,7 +81,7 @@ when the ingress has TLS). Empty when neither is set.
 {{- end -}}
 
 {{- define "justerp.authInternalService" -}}
-{{- printf "http://%s-auth:%v" (include "justerp.fullname" .) .Values.service.auth.internalPort -}}
+{{- printf "http://%s-auth-internal:%v" (include "justerp.fullname" .) .Values.service.auth.internalPort -}}
 {{- end -}}
 
 {{/*

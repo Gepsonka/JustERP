@@ -1,10 +1,7 @@
 {{- /* NOTES.txt: post-install pointers. Keep short; details live in README.md. */ -}}
 {{ include "justerp.fullname" . }} ({{ .Values.distribution.name }} {{ .Values.distribution.version }}) installed.
 
-{{- if eq (include "justerp.publicUrl" .) "" }}
-WARNING: no public URL. Set publicUrl (or an ingress host): the auth
-sidecar issues tokens for <publicUrl>/auth and links emails to it.
-{{- end }}
+Public URL: {{ include "justerp.publicUrl" . }} (tokens are issued for its /auth)
 
 Next steps:
   1. Secrets (never in values). The database URLs point at any PostgreSQL 17

@@ -12,7 +12,7 @@ modules::
     @job(queue="long", timeout=600)
     async def rebuild_stock_balances(ctx, warehouse_id: str): ...
 
-    @scheduled(cron="0 2 * * *")          # registered with pg_cron, executed by worker
+    @scheduled(cron="0 2 * * *")          # ticked by the worker scheduler, run by a worker
     async def nightly_reorder_check(ctx): ...
 
 Job names are namespaced by module (``inventory.nightly_reorder_check``);

@@ -38,7 +38,7 @@ class SchedulerSettings(BaseSettings):
     model_config = SettingsConfigDict(populate_by_name=True, env_prefix="WORKER_")
 
     database_url: SecretStr = Field(
-        default=SecretStr("postgresql://erp_worker:postgres@127.0.0.1:55432/justerp"),
+        default=SecretStr("postgresql://erp_worker:postgres@127.0.0.1:55433/justerp"),
     )
     schedule_interval_seconds: float = Field(default=30.0, ge=5.0, le=3600.0)
     pool_max_size: int = Field(default=5, ge=1, le=50)

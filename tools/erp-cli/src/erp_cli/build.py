@@ -1745,7 +1745,9 @@ def render_compose(
     ``JWT_*`` JWKS settings (``erp_core.auth.JwtSettings``); the worker
     reads ``WORKER_*`` (``erp_worker.dispatcher.DispatcherSettings``) plus
     the engine DB its job handlers use; ``migrate`` takes the admin
-    ``DATABASE_URL`` (``erp modules upgrade --database-url``). Every name is
+    ``DATABASE_URL`` (``erp modules upgrade --database-url``), which the
+    api and the worker also get for the platform paths (module catalog,
+    runtime installs, frontend bundles) that run on owner connections. Every name is
     covered by ``test_generated_compose_uses_known_variables``.
     """
     _ = fetched
@@ -1806,6 +1808,7 @@ services:
     image: {backend_tag(dist)}
 {api_build}    environment:
       ERP_ROLE: api
+      DATABASE_URL: ${{DATABASE_URL:-{admin_default}}}
       ENGINE_DATABASE_URL: ${{ENGINE_DATABASE_URL:-{engine_default}}}
       AUTH_INTERNAL_URL: ${{AUTH_INTERNAL_URL:-http://auth:8002}}
       AUTH_INTERNAL_SECRET: ${{AUTH_INTERNAL_SECRET:?set AUTH_INTERNAL_SECRET}}
@@ -1828,6 +1831,7 @@ services:
     image: {backend_tag(dist)}
     environment:
       ERP_ROLE: worker
+      DATABASE_URL: ${{DATABASE_URL:-{admin_default}}}
       WORKER_DATABASE_URL: ${{WORKER_DATABASE_URL:-{worker_default}}}
       ENGINE_DATABASE_URL: ${{ENGINE_DATABASE_URL:-{engine_default}}}
       JUSTERP_MODULE_STORE: {store_default}

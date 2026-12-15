@@ -17,7 +17,6 @@
 import { expect, test } from "@playwright/test";
 import {
   binQty,
-  moneyValue,
   pilotEmail,
   pilotPassword,
   readPilot,
@@ -26,6 +25,7 @@ import {
   signIn,
   submitThroughUi,
 } from "./helpers.js";
+import { moneyValue } from "./money.js";
 
 test("pilot quote to delivery", async ({ page }) => {
   const pilot = readPilot();

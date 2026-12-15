@@ -201,3 +201,31 @@ def test_cli_reset_recreates_a_local_database(
     assert result.exit_code == 0, result.output
     assert "recreated" in result.output
     assert [row["id"] for row in asyncio.run(_fetch(scratch_url, "select id from t"))] == [1]
+
+
+def test_a_renamed_applied_file_stops_the_run(scratch_url: str, tmp_path: Path) -> None:
+    directory = _tiny(tmp_path)
+    asyncio.run(_apply(scratch_url, directory))
+    (directory / "0002_seed.sql").rename(directory / "0002_renamed.sql")
+
+    with pytest.raises(PlatformMigrationError, match=re.escape("was applied as 'seed'")):
+        asyncio.run(_apply(scratch_url, directory))
+
+
+def test_an_applied_file_missing_on_disk_only_warns(scratch_url: str, tmp_path: Path) -> None:
+    directory = _tiny(tmp_path)
+    asyncio.run(_apply(scratch_url, directory))
+    (directory / "0002_seed.sql").unlink()
+    (directory / "0003_more.sql").write_text("insert into t values (3);")
+
+    async def _run() -> list[str]:
+        conn = await asyncpg.connect(scratch_url)
+        try:
+            return (await apply_platform_migrations(conn, directory)).warnings
+        finally:
+            await conn.close()
+
+    warnings = asyncio.run(_run())
+
+    assert warnings == ["migration 0002_seed.sql is recorded as applied but missing on disk"]
+    assert len(asyncio.run(_fetch(scratch_url, "select 1 from t"))) == 2

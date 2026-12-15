@@ -17,7 +17,7 @@ Follow the `clean-code` principles. Application logic in Python belongs to `fast
 
 1. **Read the current schema first:** `db/migrations/`, the relevant `modules/<name>/migrations/`, and `core.create_entity_table`. Check the Postgres and extension versions available (`select version();`, `\dx`) before using newer features.
 2. **Design** the change: tables, constraints, indexes, RLS, triggers, grants. Think about tenant scoping, locking impact, and rollback.
-3. **Write a new migration file.** Never edit a migration that has been applied anywhere.
+3. **Write a new migration file.** Never edit a migration that has been applied anywhere (pre-release exception, epic #329: until the first tagged release, historical platform migrations may be edited and development databases are recreated).
 4. **Test locally:** `erp db reset --yes` (a local database only: drops, recreates and migrates it from scratch), then `erp modules install --all`, then `erp db test` (pgTAP through `pg_prove`). `erp db status` lists applied, pending and changed platform migrations. `pnpm lint:files sql` runs sqlfluff (Postgres dialect, `.sqlfluff`) over migrations and pgTAP tests; never reformat an applied migration to satisfy it.
 5. **Check plans** for new or changed queries with `explain (analyze, buffers)` on realistic seeded data.
 6. **Report:** migration summary, locks taken, backfill strategy, tests run, follow-ups.

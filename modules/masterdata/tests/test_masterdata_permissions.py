@@ -15,7 +15,7 @@ import asyncpg
 import pytest
 from erp_core.metadata.sync import sync_module_metadata
 
-ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55432/justerp")
+ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 pytestmark = pytest.mark.db

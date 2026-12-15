@@ -39,7 +39,7 @@ git clone <justerp-url> && cd justerp
 cp .env.example .env
 ```
 
-Start plain Postgres 17 (with pgTAP, `127.0.0.1:55432`) and RustFS from
+Start plain Postgres 17 (with pgTAP, `127.0.0.1:55433`) and RustFS from
 `docker-compose.yml`, install the dependencies and apply the platform
 migrations **(not run here)**:
 

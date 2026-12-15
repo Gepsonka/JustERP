@@ -10,7 +10,8 @@
 # migrations (`erp db migrate`) before auth, api and worker start, and runs
 # any other `erp` command with the admin database URL. Inside the compose
 # network every service reaches Postgres as `db:5432`; the host-side URLs in
-# .env (127.0.0.1:55432) are for running the apps outside Docker. Passwords
+# .env (127.0.0.1:55433) are for running the apps outside Docker; every
+# service that reads DATABASE_URL gets the in-network one here. Passwords
 # are the local-dev defaults of the migrations and .env.example: change them
 # for anything reachable from another machine.
 x-backend: &backend
@@ -28,7 +29,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
       POSTGRES_DB: justerp
     ports:
-      - "127.0.0.1:${POSTGRES_PORT:-55432}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-55433}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -56,6 +57,9 @@ services:
     ports:
       - "127.0.0.1:${API_PORT:-8000}:8000"
     environment:
+      # Owner URL: the platform API (module catalog, runtime frontend
+      # bundles) works on owner connections, like the CLI.
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@db:5432/justerp
       ENGINE_DATABASE_URL: postgresql://erp_engine:postgres@db:5432/justerp
       AUTH_INTERNAL_URL: http://auth:8002
       JWT_JWKS_URL: http://auth:8001/auth/jwks
@@ -87,6 +91,7 @@ services:
   worker:
     <<: *backend
     environment:
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@db:5432/justerp
       WORKER_DATABASE_URL: postgresql://erp_worker:postgres@db:5432/justerp
       ENGINE_DATABASE_URL: postgresql://erp_engine:postgres@db:5432/justerp
       WORKER_ENGINE_DATABASE_URL: postgresql://erp_engine:postgres@db:5432/justerp

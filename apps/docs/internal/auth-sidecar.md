@@ -97,7 +97,7 @@ production. To add a plugin (two-factor and passkeys are planned, #133):
 
    ```bash
    cd apps/auth
-   SCHEMA_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:55432/scratch \
+   SCHEMA_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:55433/scratch \
      node scripts/generate-schema.ts
    ```
 

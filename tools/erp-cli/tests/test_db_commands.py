@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import erp_cli.db as db_module
 import pytest
 from erp_cli.cli import app
 from erp_cli.common import repo_root
@@ -106,11 +107,71 @@ def test_reset_accepts_local_databases(url: str) -> None:
         "postgresql://postgres:secret@10.0.0.5/justerp",
         "postgresql://postgres:secret@db:5432/justerp",
         "postgresql://postgres:secret@127.0.0.1/justerp?host=prod.example.com",
+        # asyncpg connects to the netloc host and ignores ?host= then (#328 review).
+        "postgresql://u:p@db.prod.example.com/justerp?host=localhost",
+        "postgresql://u:p@127.0.0.1,db.example.com/justerp",
     ],
 )
 def test_reset_refuses_every_other_host(url: str) -> None:
     with pytest.raises(PlatformMigrationError, match="local development databases only"):
         require_local_database(url)
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("postgresql://u:p@db.prod.example.com/x?host=localhost", ["db.prod.example.com"]),
+        ("postgresql://u:p@localhost/x", ["localhost"]),
+        ("postgresql://u@/x?host=/var/run/postgresql", ["/var/run/postgresql/.s.PGSQL.5432"]),
+    ],
+)
+def test_guard_reads_the_host_asyncpg_connects_to(url: str, expected: list[str]) -> None:
+    """The guard uses asyncpg's own DSN parsing, so the two cannot disagree."""
+    assert db_module._connect_hosts(url) == expected
+
+
+def test_reset_accepts_a_query_host_that_repeats_the_netloc_host() -> None:
+    assert require_local_database("postgresql://u:p@localhost/justerp?host=localhost") == "justerp"
+
+
+def test_reset_without_a_host_follows_pghost(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PGHOST", "db.prod.example.com")
+    with pytest.raises(PlatformMigrationError, match="local development databases only"):
+        require_local_database("postgresql://u:p@/justerp")
+    monkeypatch.setenv("PGHOST", "127.0.0.1")
+    assert require_local_database("postgresql://u:p@/justerp") == "justerp"
+
+
+def test_reset_asks_before_dropping_and_aborts_on_no(runner: CliRunner) -> None:
+    # Port 1 on loopback: nothing listens, so a connection attempt would fail loudly.
+    result = runner.invoke(
+        app,
+        ["db", "reset", "--database-url", "postgresql://u:p@127.0.0.1:1/justerp_scratch"],
+        input="n\n",
+    )
+
+    assert result.exit_code == 1
+    assert "Drop and recreate database 'justerp_scratch'?" in result.output
+    assert "Aborted" in result.output
+    assert "cannot reset" not in result.output
+
+
+def test_status_reports_an_unreachable_database(runner: CliRunner) -> None:
+    result = runner.invoke(
+        app, ["db", "status", "--database-url", "postgresql://u:p@127.0.0.1:1/justerp"]
+    )
+
+    assert result.exit_code == 1
+    assert "cannot reach the database" in result.output
+
+
+def test_discovery_orders_versions_numerically(tmp_path: Path) -> None:
+    _write(tmp_path, "10000_later.sql")
+    _write(tmp_path, "9999_earlier.sql")
+
+    found = discover_platform_migrations(tmp_path)
+
+    assert [item.version for item in found] == ["9999", "10000"]
 
 
 @pytest.mark.parametrize("database", ["postgres", "template1", "bad-name", ""])

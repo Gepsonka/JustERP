@@ -27,40 +27,74 @@ S3_KEY="justerp"; S3_SECRET="justerp-local-dev-only"
 # One lock per machine (not per checkout: every worktree's harness shares the instance). Held while the shared
 # services are created and while a database is migrated, so two tickets' first `up` cannot both create the
 # container or race on the cluster-wide roles the first migration creates. mkdir is atomic; the holder's pid is
-# recorded so a lock left by a killed process is broken instead of blocking forever.
+# recorded so a lock left by a killed process is broken instead of blocking forever. A lock without a pid file is
+# stale after 60 s (its holder died between mkdir and writing the pid). Breaking is atomic too: the lock is renamed
+# to a unique name first, so of two waiters only one removes it and the other just retries.
 INSTANCE_LOCK="${ORCH_INSTANCE_LOCK:-$HOME/.cache/justerp/instance.lock}"
+lock_is_stale() {
+  local holder age
+  holder="$(cat "$INSTANCE_LOCK/pid" 2>/dev/null || true)"
+  if [[ -n "$holder" ]]; then
+    ! kill -0 "$holder" 2>/dev/null
+    return
+  fi
+  [[ -d "$INSTANCE_LOCK" ]] || return 1
+  age=$(( $(date +%s) - $(stat -f %m "$INSTANCE_LOCK" 2>/dev/null || stat -c %Y "$INSTANCE_LOCK" 2>/dev/null || date +%s) ))
+  [[ "$age" -gt 60 ]]
+}
 instance_lock() {
-  local waited=0 holder
+  local waited=0 broken seen
   mkdir -p "$(dirname "$INSTANCE_LOCK")"
   until mkdir "$INSTANCE_LOCK" 2>/dev/null; do
-    holder="$(cat "$INSTANCE_LOCK/pid" 2>/dev/null || true)"
-    if [[ -n "$holder" ]] && ! kill -0 "$holder" 2>/dev/null; then
-      echo "breaking a stale instance lock of pid $holder" >&2
-      rm -rf "$INSTANCE_LOCK"
+    if lock_is_stale; then
+      seen="$(cat "$INSTANCE_LOCK/pid" 2>/dev/null || true)"
+      broken="$INSTANCE_LOCK.stale.$$.$RANDOM"
+      if mv "$INSTANCE_LOCK" "$broken" 2>/dev/null; then
+        if [[ "$(cat "$broken/pid" 2>/dev/null || true)" == "$seen" ]]; then
+          echo "broke a stale instance lock" >&2
+          rm -rf "$broken"
+        elif [[ ! -e "$INSTANCE_LOCK" ]]; then
+          # Another waiter broke it first and a live holder took it since: put that lock back.
+          mv "$broken" "$INSTANCE_LOCK" 2>/dev/null || rm -rf "$broken"
+        fi
+      fi
       continue
     fi
     waited=$((waited + 1))
-    [[ "$waited" -lt 600 ]] || { echo "instance lock still held by pid ${holder:-?} after 10 minutes" >&2; return 1; }
+    [[ "$waited" -lt 600 ]] || { echo "instance lock still held after 10 minutes ($INSTANCE_LOCK)" >&2; return 1; }
     sleep 1
   done
   echo "$$" > "$INSTANCE_LOCK/pid"
 }
-instance_unlock() { rm -rf "$INSTANCE_LOCK"; }
+# Only the holder removes the lock (a lock that was broken and retaken belongs to someone else by then).
+instance_unlock() {
+  [[ "$(cat "$INSTANCE_LOCK/pid" 2>/dev/null || true)" == "$$" ]] && rm -rf "$INSTANCE_LOCK"
+  return 0
+}
 
 container_running() { docker ps --format '{{.Names}}' | grep -qx "$1"; }
 container_exists() { docker ps -a --format '{{.Names}}' | grep -qx "$1"; }
 port_in_use() { lsof -nP -iTCP:"$1" -sTCP:LISTEN > /dev/null 2>&1; }
 
-# Start (or reuse) the shared Postgres. $1: a checkout whose db/Dockerfile builds the image the first time.
+# The image, rebuilt when db/Dockerfile changed: it carries the Dockerfile's hash as a label. A running instance
+# keeps its container (it is never reset); the new image is used the next time the container is created.
+ensure_pg_image() {
+  local src="$1" want have
+  want="$(shasum -a 256 "$src/db/Dockerfile" | cut -c1-16)"
+  have="$(docker image inspect -f '{{ index .Config.Labels "justerp.dockerfile-sha" }}' "$PG_IMAGE" 2>/dev/null || true)"
+  [[ "$have" == "$want" ]] && return 0
+  docker build -q --label "justerp.dockerfile-sha=$want" -t "$PG_IMAGE" "$src/db" > /dev/null \
+    || { echo "cannot build $PG_IMAGE" >&2; return 1; }
+}
+
+# Start (or reuse) the shared Postgres. $1: a checkout whose db/Dockerfile builds the image.
 ensure_pg_instance() {
   local src="${1:-$ROOT}" i
   if ! container_running "$PG_CONTAINER"; then
     if container_exists "$PG_CONTAINER"; then
       docker start "$PG_CONTAINER" > /dev/null
     else
-      if ! docker image inspect "$PG_IMAGE" > /dev/null 2>&1; then
-        docker build -q -t "$PG_IMAGE" "$src/db" > /dev/null || { echo "cannot build $PG_IMAGE" >&2; return 1; }
-      fi
+      ensure_pg_image "$src" || return 1
       port_in_use "$PG_PORT" && { echo "port $PG_PORT is in use" >&2; return 1; }
       # Another ticket may be creating it at the same moment: losing that race is fine.
       docker run -d --name "$PG_CONTAINER" --restart unless-stopped -p "127.0.0.1:$PG_PORT:5432" \

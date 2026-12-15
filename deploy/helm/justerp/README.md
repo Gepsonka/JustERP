@@ -54,12 +54,23 @@ Service port only: never route it. The api reaches it as
 
 The `migrate` hook applies the platform migrations (`erp db migrate`)
 and then the module migrations (`erp modules upgrade --all`) with the
-owner URL. The platform migrations create the three login roles
-(`erp_engine`, `erp_worker`, `erp_auth`) with a local-development
-password: set strong ones from your secrets manager after the first
-install (`ALTER ROLE erp_engine WITH PASSWORD '…'`), then put the URLs in
-the Secrets below. Behind PgBouncer use transaction mode; the engine
-already disables prepared-statement caching.
+owner URL. **Create the three login roles with strong passwords before the
+first install**, as that owner role. The platform migrations create
+`erp_engine`, `erp_worker` and `erp_auth` only when they are missing, and
+then with the local-development password `postgres`; roles that already
+exist keep yours, so there is never a window with a known password:
+
+```sql
+-- As the owner role the migrate URL uses, before `helm install`:
+CREATE ROLE erp_engine LOGIN NOBYPASSRLS PASSWORD '<strong secret>';
+CREATE ROLE erp_worker LOGIN NOBYPASSRLS PASSWORD '<strong secret>';
+CREATE ROLE erp_auth   LOGIN NOBYPASSRLS PASSWORD '<strong secret>';
+```
+
+Then put the role URLs in the Secrets below. Behind PgBouncer use
+transaction mode; the engine already disables prepared-statement caching.
+Run the migrate URL directly or in session mode: `erp db migrate` holds a
+session-level advisory lock.
 
 ## Secrets
 

@@ -6,7 +6,7 @@
 -- log/batch modes and statuses, cascade-on-format-delete, and row-level
 -- isolation between tenants. Scratch objects live in `t41` only.
 begin;
-select plan(47);
+select plan(44);
 
 -- Scratch schema for this file (rolled back with the test).
 create schema if not exists t41;
@@ -62,15 +62,6 @@ select is(
 select policies_are('printing', 'print_format_version', array['tenant_isolation'], 'versions have tenant_isolation');
 select policies_are('printing', 'print_log', array['tenant_isolation'], 'log has tenant_isolation');
 select policies_are('printing', 'print_batch', array['tenant_isolation'], 'batches have tenant_isolation');
-select ok(not has_table_privilege('public', 'printing.print_format_version',
-  'select, insert, update, delete, truncate, references, trigger'),
-  'public has no privileges on versions');
-select ok(not has_table_privilege('public', 'printing.print_log',
-  'select, insert, update, delete, truncate, references, trigger'),
-  'public has no privileges on the log');
-select ok(not has_table_privilege('public', 'printing.print_batch',
-  'select, insert, update, delete, truncate, references, trigger'),
-  'public has no privileges on batches');
 select ok(not has_table_privilege('public', 'printing.print_format_version',
   'select, insert, update, delete, truncate, references, trigger'),
   'public has no privileges on versions');

@@ -29,6 +29,13 @@ def test_seed_guard_refuses_shared_databases(monkeypatch: pytest.MonkeyPatch) ->
             _check_database_url(f"postgresql://postgres:postgres@127.0.0.1:55432/{database}")
 
 
+def test_seed_guard_refuses_the_legacy_dev_stack_port(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The legacy dev stack (port 54322) is refused whatever the database name."""
+    monkeypatch.delenv("PILOT_ALLOW_SHARED_STACK", raising=False)
+    with pytest.raises(SystemExit, match="shared dev stack port 54322"):
+        _check_database_url("postgresql://postgres:postgres@127.0.0.1:54322/postgres")
+
+
 def test_seed_guard_allows_private_stacks(monkeypatch: pytest.MonkeyPatch) -> None:
     """Any other loopback database (per-ticket databases, scratch databases) passes."""
     monkeypatch.delenv("PILOT_ALLOW_SHARED_STACK", raising=False)
@@ -40,5 +47,5 @@ def test_seed_guard_allows_private_stacks(monkeypatch: pytest.MonkeyPatch) -> No
 def test_seed_guard_override_allows_shared_stack(monkeypatch: pytest.MonkeyPatch) -> None:
     """``PILOT_ALLOW_SHARED_STACK=1`` opts explicitly into the shared databases."""
     monkeypatch.setenv("PILOT_ALLOW_SHARED_STACK", "1")
-    _check_database_url("postgresql://postgres:postgres@127.0.0.1:55432/justerp")
+    _check_database_url("postgresql://postgres:postgres@127.0.0.1:55433/justerp")
     _check_database_url("postgresql://postgres:postgres@db.example.com:5432/postgres")

@@ -67,7 +67,7 @@ remoteModules: []
 # -- Public URL of the installation (scheme and host users open, no
 # path). The auth sidecar issues tokens for `<publicUrl>/auth` and links
 # emails to it. Empty: derived from the first ingress host (https when
-# `ingress.tls` is set).
+# `ingress.tls` is set); with the ingress off it is required.
 publicUrl: ""
 
 # -- External PostgreSQL 17 (self-managed, RDS, Cloud SQL, Neon, ...;
@@ -261,8 +261,9 @@ service:
   web:
     type: ClusterIP
     port: 80
-  # -- The sidecar's two listeners: `public` (behind the ingress at
-  # `/auth`) and `internal` (cluster-only, never exposed).
+  # -- The sidecar's two listeners: `port` (Service `<name>-auth` of
+  # `type`, behind the ingress at `/auth`) and `internalPort` (Service
+  # `<name>-auth-internal`, always ClusterIP, never exposed).
   auth:
     type: ClusterIP
     port: 8001

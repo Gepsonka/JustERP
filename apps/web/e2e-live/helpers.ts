@@ -60,17 +60,6 @@ export async function signIn(page: Page, email: string, password: string): Promi
 }
 
 /** Record id from the current form URL (`/app/{entity}/{id}`). */
-/**
- * A money input's display value: exactly `amount` (grouped, with the
- * currency decimals) plus an optional currency symbol before or after it,
- * as locale-aware formatting renders it (`$127.50`, `127,50 Ft`, ...). The
- * number itself must match exactly.
- */
-export function moneyValue(amount: string): RegExp {
-  const escaped = amount.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`^[^\\d-]*${escaped}[^\\d]*$`);
-}
-
 export function recordIdFromUrl(url: string): string {
   const id = new URL(url).pathname.split("/").filter(Boolean).pop() ?? "";
   expect(id).not.toBe("");

@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 from typing import Final
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import parse_qs, urlsplit, urlunsplit
 
 import asyncpg
 import typer
@@ -138,13 +138,19 @@ class PlatformMigrationResult:
     total_files: int = 0
 
 
+def _apply_order(path: Path) -> tuple[int, str]:
+    """Numeric version first (``10000_x`` after ``9999_y``), then the name."""
+    match = _FILENAME_RE.match(path.name)
+    return (int(match["version"]) if match else -1, path.name)
+
+
 def discover_platform_migrations(migrations_dir: Path) -> list[PlatformMigration]:
     """Platform migration files in apply order; reject bad names and duplicate versions."""
     if not migrations_dir.is_dir():
         raise PlatformMigrationError(f"no migrations directory at {migrations_dir}")
     found: list[PlatformMigration] = []
     seen: dict[str, str] = {}
-    for path in sorted(migrations_dir.glob("*.sql"), key=lambda item: item.name):
+    for path in sorted(migrations_dir.glob("*.sql"), key=_apply_order):
         match = _FILENAME_RE.match(path.name)
         if match is None:
             raise PlatformMigrationError(
@@ -264,14 +270,46 @@ async def apply_platform_migrations(
     return result
 
 
-def _host_of(database_url: str) -> str:
-    """Host of a ``postgresql://`` URL (``host=`` query parameter wins, like libpq)."""
+def _connect_hosts(database_url: str) -> list[str]:
+    """The hosts asyncpg will really connect to for ``database_url``.
+
+    Uses asyncpg's own DSN parser, so the guard and the connection can
+    never disagree: the URL's netloc host wins over ``?host=`` there, and
+    with neither asyncpg falls back to ``$PGHOST`` or the local socket.
+    Unix sockets come back as their path.
+    """
+    from asyncpg import connect_utils
+
+    addresses, _params = connect_utils._parse_connect_dsn_and_args(  # noqa: SLF001 asyncpg's parser is the source of truth for where a DSN connects
+        dsn=database_url,
+        host=None,
+        port=None,
+        user=None,
+        password=None,
+        passfile=None,
+        database=None,
+        ssl=None,
+        service=None,
+        servicefile=None,
+        direct_tls=None,
+        server_settings=None,
+        target_session_attrs=None,
+        krbsrvname=None,
+        gsslib=None,
+    )
+    return [
+        str(address[0]) if isinstance(address, tuple) else str(address) for address in addresses
+    ]
+
+
+def _ambiguous_host(database_url: str) -> str | None:
+    """``?host=`` when the URL also names a different host in its netloc."""
     parts = urlsplit(database_url)
-    for pair in parts.query.split("&"):
-        key, _, value = pair.partition("=")
-        if key == "host" and value:
+    netloc_host = parts.hostname or ""
+    for value in parse_qs(parts.query).get("host", []):
+        if netloc_host and value and value != netloc_host:
             return value
-    return parts.hostname or ""
+    return None
 
 
 def _database_of(database_url: str) -> str:
@@ -285,10 +323,23 @@ def _with_database(database_url: str, database: str) -> str:
 
 def require_local_database(database_url: str) -> str:
     """The database name of a local, droppable development database, or an error."""
-    host = _host_of(database_url)
-    if host not in LOCAL_HOSTS and not host.startswith("/"):
+    query_host = _ambiguous_host(database_url)
+    if query_host is not None:
         raise PlatformMigrationError(
-            f"refusing to reset a database on {host or 'an unknown host'!r}:"
+            f"refusing to reset: the URL names host {urlsplit(database_url).hostname!r} and"
+            f" ?host={query_host!r}; give one host (`erp db reset` is for local development"
+            " databases only)"
+        )
+    try:
+        hosts = _connect_hosts(database_url)
+    except ValueError as exc:  # asyncpg.ClientConfigurationError is a ValueError
+        raise PlatformMigrationError(
+            f"refusing to reset: cannot parse the database URL ({exc})"
+        ) from exc
+    remote = [host for host in hosts if host not in LOCAL_HOSTS and not host.startswith("/")]
+    if remote or not hosts:
+        raise PlatformMigrationError(
+            f"refusing to reset a database on {', '.join(remote) or 'an unknown host'}:"
             " `erp db reset` is for local development databases only"
         )
     database = _database_of(database_url)

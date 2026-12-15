@@ -130,3 +130,35 @@ def test_tool_versions_are_pinned() -> None:
         for step in _steps_using(document, "actions/setup-node"):
             node = str(step.get("with", {}).get("node-version", ""))
             assert re.fullmatch(r"\d+\.\d+\.\d+", node), f"{name}: node-version {node!r} not exact"
+
+
+def _workflow(name: str) -> dict[str, Any]:
+    document = yaml.safe_load((_workflows_root() / name).read_text())
+    assert isinstance(document, dict)
+    return document
+
+
+def test_selfhost_smoke_test_is_wired_end_to_end() -> None:
+    """Issue #328: the compose quick start runs as the ``selfhost`` job.
+
+    The reusable workflow declares the input and the job (gated on it, running
+    the smoke script); ci.yml forwards the scope output, and release.yml always
+    runs it.
+    """
+    tests = _workflow("tests.yml")
+    # YAML 1.1 reads the bare `on` key as True.
+    trigger = tests.get("on") or tests[True]
+    inputs = trigger["workflow_call"]["inputs"]
+    assert inputs["selfhost"]["type"] == "boolean"
+    job = tests["jobs"]["selfhost"]
+    assert job["if"] == "inputs.selfhost"
+    assert any(step.get("run") == "tools/ci/selfhost-smoke.sh" for step in job["steps"])
+
+    ci = _workflow("ci.yml")
+    assert ci["jobs"]["scope"]["outputs"]["selfhost"] == "${{ steps.scopes.outputs.selfhost }}"
+    assert (
+        ci["jobs"]["tests"]["with"]["selfhost"] == "${{ needs.scope.outputs.selfhost == 'true' }}"
+    )
+
+    release = _workflow("release.yml")
+    assert release["jobs"]["tests"]["with"]["selfhost"] is True

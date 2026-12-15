@@ -90,7 +90,7 @@ uv run pytest -m db packages/erp-core/tests/test_module_upgrade.py -q
 uv run pytest -m db packages/erp-core/tests/test_previous_release_flow.py -q
 uv run python tools/ci/upgrade_snapshot.py --out /tmp/upgrade-snapshot.json
 uv run python tools/ci/upgrade_from_ref.py \
-  --database-url postgresql://postgres:postgres@127.0.0.1:55432/justerp \
+  --database-url postgresql://postgres:postgres@127.0.0.1:55433/justerp \
   --out-dir /tmp/prev-release
 ```
 

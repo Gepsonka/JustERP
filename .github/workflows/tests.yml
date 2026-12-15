@@ -247,27 +247,27 @@ jobs:
           enable-cache: true
       - run: uv sync --all-packages --all-groups
       # Plain Postgres 17 plus pgTAP: the `db` service of docker-compose.yml
-      # (db/Dockerfile), published on 127.0.0.1:55432.
+      # (db/Dockerfile), published on 127.0.0.1:55433.
       - name: start Postgres and apply platform migrations
         env:
-          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55432/justerp
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55433/justerp
         run: |
           cp .env.example .env
           docker compose up -d --wait db
           uv run erp db migrate
       - name: install every module (the kernel syncs first)
         env:
-          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55432/justerp
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55433/justerp
         run: uv run erp modules install --all
       # pg_prove runs in the db/Dockerfile image compose built above.
       - name: pgTAP
         env:
-          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55432/justerp
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55433/justerp
         run: uv run erp db test
       - name: Python database tests
         env:
-          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55432/justerp
-          ENGINE_DATABASE_URL: postgresql://erp_engine:postgres@127.0.0.1:55432/justerp
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55433/justerp
+          ENGINE_DATABASE_URL: postgresql://erp_engine:postgres@127.0.0.1:55433/justerp
         # The metadata upgrade suite (test_module_upgrade.py) runs in the
         # dedicated `upgrade` job below on its own fresh database.
         run: >
@@ -293,35 +293,35 @@ jobs:
           enable-cache: true
       - run: uv sync --all-packages --all-groups
       # Plain Postgres 17 plus pgTAP: the `db` service of docker-compose.yml
-      # (db/Dockerfile), published on 127.0.0.1:55432.
+      # (db/Dockerfile), published on 127.0.0.1:55433.
       - name: start Postgres and apply platform migrations
         env:
-          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55432/justerp
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55433/justerp
         run: |
           cp .env.example .env
           docker compose up -d --wait db
           uv run erp db migrate
       - name: install every module (the kernel syncs first)
         env:
-          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55432/justerp
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55433/justerp
         run: uv run erp modules install --all
       - name: previous-release upgrade (oldest v* tag -> this checkout)
         env:
-          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55432/justerp
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55433/justerp
         run: >
           uv run python tools/ci/upgrade_from_ref.py
           --database-url "$DATABASE_URL"
           --out-dir /tmp/prev-release
       - name: metadata upgrade suite (v1 + all customization kinds -> v2)
         env:
-          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55432/justerp
-          ENGINE_DATABASE_URL: postgresql://erp_engine:postgres@127.0.0.1:55432/justerp
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55433/justerp
+          ENGINE_DATABASE_URL: postgresql://erp_engine:postgres@127.0.0.1:55433/justerp
         run: >
           uv run pytest -m db
           packages/erp-core/tests/test_module_upgrade.py -q
       - name: snapshot every entity on the real database (compile --check style)
         env:
-          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55432/justerp
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55433/justerp
         run: >
           uv run python tools/ci/upgrade_snapshot.py
           --out /tmp/upgrade-snapshot.json
@@ -436,7 +436,7 @@ jobs:
           docker compose up -d --wait db
           uv run erp db migrate
         env:
-          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55432/justerp
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55433/justerp
       - name: export stack env (secrets masked, never logged)
         run: |
           AUTH_SECRET="$(openssl rand -hex 32)"
@@ -446,9 +446,9 @@ jobs:
           echo "::add-mask::$INTERNAL_SECRET"
           echo "::add-mask::$PASSWORD"
           {
-            echo "DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:55432/justerp"
-            echo "ENGINE_DATABASE_URL=postgresql://erp_engine:postgres@127.0.0.1:55432/justerp"
-            echo "AUTH_DATABASE_URL=postgresql://erp_auth:postgres@127.0.0.1:55432/justerp"
+            echo "DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:55433/justerp"
+            echo "ENGINE_DATABASE_URL=postgresql://erp_engine:postgres@127.0.0.1:55433/justerp"
+            echo "AUTH_DATABASE_URL=postgresql://erp_auth:postgres@127.0.0.1:55433/justerp"
             echo "AUTH_PORT=8001"
             echo "AUTH_URL=http://127.0.0.1:8001"
             echo "AUTH_INTERNAL_URL=http://127.0.0.1:8002"

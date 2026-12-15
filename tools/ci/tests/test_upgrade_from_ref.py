@@ -71,16 +71,16 @@ def test_explicit_ref_verified(repo: Path, tmp_path: Path) -> None:
 
 
 def test_scratch_url_for_swaps_database() -> None:
-    url = "postgresql://postgres:postgres@127.0.0.1:55432/justerp"
+    url = "postgresql://postgres:postgres@127.0.0.1:55433/justerp"
     assert ufr.scratch_url_for(url, "uprel_abc") == (
-        "postgresql://postgres:postgres@127.0.0.1:55432/uprel_abc"
+        "postgresql://postgres:postgres@127.0.0.1:55433/uprel_abc"
     )
 
 
 def test_scratch_engine_url_uses_engine_role() -> None:
-    url = "postgresql://postgres:postgres@127.0.0.1:55432/justerp"
+    url = "postgresql://postgres:postgres@127.0.0.1:55433/justerp"
     assert ufr.scratch_engine_url_for(url, "uprel_abc") == (
-        "postgresql://erp_engine:postgres@127.0.0.1:55432/uprel_abc"
+        "postgresql://erp_engine:postgres@127.0.0.1:55433/uprel_abc"
     )
 
 

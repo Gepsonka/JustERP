@@ -75,7 +75,7 @@ class EngineSettings(BaseSettings):
     model_config = SettingsConfigDict(populate_by_name=True)
 
     database_url: SecretStr = Field(
-        default=SecretStr("postgresql://erp_engine:postgres@127.0.0.1:55432/justerp"),
+        default=SecretStr("postgresql://erp_engine:postgres@127.0.0.1:55433/justerp"),
         validation_alias="ENGINE_DATABASE_URL",
     )
 

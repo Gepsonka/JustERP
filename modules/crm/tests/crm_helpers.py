@@ -19,7 +19,7 @@ from erp_core.deps import RequestContext, get_request_context
 from erp_core.testing import create_identity_user
 from fastapi import FastAPI
 
-ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55432/justerp")
+ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 
 CRM_TABLES = ("customer", "contact", "address", "lead", "opportunity")
 

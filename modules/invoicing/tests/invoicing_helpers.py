@@ -21,7 +21,7 @@ from erp_core.testing import create_identity_user, delete_identity_user
 from fastapi import FastAPI
 
 #: The CI job's local stack address (the default DSN there IS the stack).
-DEFAULT_DSN = "postgresql://postgres:postgres@127.0.0.1:55432/justerp"
+DEFAULT_DSN = "postgresql://postgres:postgres@127.0.0.1:55433/justerp"
 
 #: Module-level value only: resolving without a URL is lazy so collection and
 #: the non-db tests work everywhere (the CI job sets no DATABASE_URL).

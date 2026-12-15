@@ -6,7 +6,7 @@
 -- between tenants. The dynamic 009 suite covers these tables too; this
 -- file pins the module's own contracts.
 begin;
-select plan(58);
+select plan(53);
 
 -- Tables
 select has_table('masterdata', 'currency', 'masterdata.currency exists');
@@ -65,21 +65,6 @@ select policies_are('masterdata', 'currency_rate', array['tenant_isolation'], 'r
 select policies_are('masterdata', 'uom', array['tenant_isolation'], 'uom has tenant_isolation policy');
 select policies_are('masterdata', 'uom_conversion', array['tenant_isolation'], 'conversion has tenant_isolation policy');
 select policies_are('masterdata', 'country', array['tenant_isolation'], 'country has tenant_isolation policy');
-select ok(not has_table_privilege('public', 'masterdata.currency',
-  'select, insert, update, delete, truncate, references, trigger'),
-  'public has no privileges on currency');
-select ok(not has_table_privilege('public', 'masterdata.currency_rate',
-  'select, insert, update, delete, truncate, references, trigger'),
-  'public has no privileges on rates');
-select ok(not has_table_privilege('public', 'masterdata.uom',
-  'select, insert, update, delete, truncate, references, trigger'),
-  'public has no privileges on uom');
-select ok(not has_table_privilege('public', 'masterdata.uom_conversion',
-  'select, insert, update, delete, truncate, references, trigger'),
-  'public has no privileges on conversions');
-select ok(not has_table_privilege('public', 'masterdata.country',
-  'select, insert, update, delete, truncate, references, trigger'),
-  'public has no privileges on country');
 select ok(not has_table_privilege('public', 'masterdata.currency',
   'select, insert, update, delete, truncate, references, trigger'),
   'public has no privileges on currency');

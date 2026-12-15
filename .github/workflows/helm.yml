@@ -80,7 +80,7 @@ jobs:
           echo "$out" | grep -q "name: justerp-auth"
           echo "$out" | grep -q 'JWT_ISS: "https://erp.example.com/auth"'
           echo "$out" | grep -q 'JWT_JWKS_URL: "http://justerp-auth:8001/auth/jwks"'
-          echo "$out" | grep -q 'AUTH_INTERNAL_URL: "http://justerp-auth:8002"'
+          echo "$out" | grep -q 'AUTH_INTERNAL_URL: "http://justerp-auth-internal:8002"'
           # The ingress routes /auth to the public listener, never the internal one.
           echo "$out" | grep -A6 'path: "/auth"' | grep -q "number: 8001"
           echo "$out" | grep -q "number: 8002" && exit 1 || true
@@ -97,6 +97,18 @@ jobs:
           echo "$out" | grep -q "kind: ExternalSecret"
           echo "$out" | grep -q "name: \"justerp-auth\""
           echo "$out" | grep -q "kind: Deployment"
+      - name: publicUrl is required and the internal listener stays private
+        run: |
+          if helm template justerp "$CHART_DIR" \
+            --set ingress.enabled=false 2>/tmp/public-url.log; then
+            echo "::error::rendered without publicUrl or an ingress host"
+            exit 1
+          fi
+          grep -q "set publicUrl" /tmp/public-url.log
+          out=$(helm template justerp "$CHART_DIR" \
+            --set service.auth.type=LoadBalancer)
+          echo "$out" | grep -A14 "name: justerp-auth-internal" \
+            | grep -q "type: ClusterIP"
       - name: schema rejects bad values
         run: |
           if helm template justerp "$CHART_DIR" \

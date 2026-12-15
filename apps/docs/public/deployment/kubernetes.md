@@ -32,11 +32,24 @@ for the full values reference.
 
 PostgreSQL stays external: any Postgres 17 (self-managed, RDS, Cloud SQL,
 Neon, ...) with the `pgcrypto` extension available. The `migrate` hook
-connects with the owner URL and applies the platform migrations, which
-create the `erp_engine`, `erp_worker` and `erp_auth` roles, then the module
-migrations. Set strong passwords for those roles after the first install
-(`ALTER ROLE erp_engine WITH PASSWORD '…'`) and put the role URLs in the
-Secrets below. Behind PgBouncer use transaction mode.
+connects with the owner URL and applies the platform migrations, then the
+module migrations.
+
+**Create the three login roles with strong passwords before the first
+install**, connected as that owner role. The platform migrations only
+create `erp_engine`, `erp_worker` and `erp_auth` when they are missing (and
+then with the local-development password `postgres`); existing roles keep
+your passwords:
+
+```sql
+-- As the owner role the migrate URL uses, before `helm install`:
+CREATE ROLE erp_engine LOGIN NOBYPASSRLS PASSWORD '<strong secret>';
+CREATE ROLE erp_worker LOGIN NOBYPASSRLS PASSWORD '<strong secret>';
+CREATE ROLE erp_auth   LOGIN NOBYPASSRLS PASSWORD '<strong secret>';
+```
+
+Put the role URLs in the Secrets below. Behind PgBouncer use transaction
+mode.
 
 ## Secrets
 

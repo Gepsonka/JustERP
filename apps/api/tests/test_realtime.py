@@ -34,10 +34,10 @@ from erp_core.testing import create_identity_user, delete_identity_user
 from live_server import dispatch_until_drained, live_server, next_data_payload, next_line
 from scratch import disable_modules, drop_widget, enable_modules, ensure_widget
 
-ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55432/justerp")
+ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 WORKER_DSN = os.environ.get(
     "WORKER_DATABASE_URL",
-    "postgresql://erp_worker:postgres@127.0.0.1:55432/justerp",
+    "postgresql://erp_worker:postgres@127.0.0.1:55433/justerp",
 )
 
 WIDGET = "t99.Widget"

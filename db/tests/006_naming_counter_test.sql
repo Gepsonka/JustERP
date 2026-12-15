@@ -33,7 +33,7 @@ select is_empty(
   $$select grantee from information_schema.role_table_grants
      where table_schema = 'core' and table_name = 'naming_counter'
        and grantee = 'PUBLIC'$$,
-  'no grants on naming_counter for public/public');
+  'no grants on naming_counter for public');
 
 -- Series keys are per-tenant: the same key may exist for two tenants.
 select col_not_null('core', 'naming_counter', 'tenant_id', 'tenant_id is required');

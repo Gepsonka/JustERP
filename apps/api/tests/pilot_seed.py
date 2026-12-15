@@ -66,6 +66,8 @@ def _env(name: str) -> str:
 
 #: Development databases other work shares: never seeded without the override.
 SHARED_DATABASES = frozenset({"justerp", "justerp_dev"})
+#: The legacy dev stack's database port, refused until that stack is retired.
+LEGACY_DEV_STACK_PORT = 54322
 
 
 def _check_database_url(database_url: str) -> None:
@@ -73,7 +75,8 @@ def _check_database_url(database_url: str) -> None:
 
     A shell that exports the main checkout's ``.env`` would otherwise
     seed into the shared dev database (``justerp`` from ``.env.example``,
-    ``justerp_dev`` on the shared instance); set
+    ``justerp_dev`` on the shared instance, or anything on the legacy dev
+    stack's port 54322); set
     ``PILOT_ALLOW_SHARED_STACK=1`` to override explicitly.
     """
     if os.environ.get("PILOT_ALLOW_SHARED_STACK") == "1":
@@ -82,6 +85,11 @@ def _check_database_url(database_url: str) -> None:
     host = (parsed.hostname or "").lower()
     if host not in ("localhost", "127.0.0.1", "::1"):
         raise SystemExit(f"refusing non-local DATABASE_URL host {host!r}")
+    if parsed.port == LEGACY_DEV_STACK_PORT:
+        raise SystemExit(
+            f"refusing shared dev stack port {parsed.port} (the legacy dev database;"
+            " set PILOT_ALLOW_SHARED_STACK=1 to override)"
+        )
     database = parsed.path.lstrip("/")
     if database in SHARED_DATABASES:
         raise SystemExit(

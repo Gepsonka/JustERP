@@ -97,7 +97,7 @@ configurable in `.env` (`POSTGRES_PORT`, `API_PORT`, `WEB_PORT`,
 **Prerequisites:** Docker, [uv](https://docs.astral.sh/uv/) with Python 3.12+ (`uv python install 3.12`), Node.js and pnpm 10.
 
 Start only the database and storage in Docker (Postgres on
-`127.0.0.1:55432`, the URLs in `.env.example`) and run the apps from source:
+`127.0.0.1:55433`, the URLs in `.env.example`) and run the apps from source:
 
 ```bash
 cp .env.example .env

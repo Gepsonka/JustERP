@@ -6,7 +6,7 @@
 -- and row-level isolation between tenants. Follows the 030 masterdata
 -- suite shape.
 begin;
-select plan(42);
+select plan(40);
 
 -- Tables
 select has_table('printing', 'print_format', 'printing.print_format exists');
@@ -55,12 +55,6 @@ select is(
 -- Policies and grants
 select policies_are('printing', 'print_format', array['tenant_isolation'], 'format has tenant_isolation policy');
 select policies_are('printing', 'print_job', array['tenant_isolation'], 'job has tenant_isolation policy');
-select ok(not has_table_privilege('public', 'printing.print_format',
-  'select, insert, update, delete, truncate, references, trigger'),
-  'public has no privileges on formats');
-select ok(not has_table_privilege('public', 'printing.print_job',
-  'select, insert, update, delete, truncate, references, trigger'),
-  'public has no privileges on jobs');
 select ok(not has_table_privilege('public', 'printing.print_format',
   'select, insert, update, delete, truncate, references, trigger'),
   'public has no privileges on formats');

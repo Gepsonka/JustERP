@@ -72,7 +72,7 @@ class RunnerSettings(BaseSettings):
     model_config = SettingsConfigDict(populate_by_name=True, env_prefix="WORKER_")
 
     database_url: SecretStr = Field(
-        default=SecretStr("postgresql://erp_worker:postgres@127.0.0.1:55432/justerp"),
+        default=SecretStr("postgresql://erp_worker:postgres@127.0.0.1:55433/justerp"),
     )
     engine_database_url: SecretStr | None = Field(default=None)
     queues: tuple[str, ...] = Field(default=("events", "default", "long"))
