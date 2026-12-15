@@ -24,6 +24,29 @@ S3_IMAGE="rustfs/rustfs:1.0.4"   # the version docker-compose.yml pins
 # The dev credentials of docker-compose.yml (not secrets; the container listens on 127.0.0.1 only).
 S3_KEY="justerp"; S3_SECRET="justerp-local-dev-only"
 
+# One lock per machine (not per checkout: every worktree's harness shares the instance). Held while the shared
+# services are created and while a database is migrated, so two tickets' first `up` cannot both create the
+# container or race on the cluster-wide roles the first migration creates. mkdir is atomic; the holder's pid is
+# recorded so a lock left by a killed process is broken instead of blocking forever.
+INSTANCE_LOCK="${ORCH_INSTANCE_LOCK:-$HOME/.cache/justerp/instance.lock}"
+instance_lock() {
+  local waited=0 holder
+  mkdir -p "$(dirname "$INSTANCE_LOCK")"
+  until mkdir "$INSTANCE_LOCK" 2>/dev/null; do
+    holder="$(cat "$INSTANCE_LOCK/pid" 2>/dev/null || true)"
+    if [[ -n "$holder" ]] && ! kill -0 "$holder" 2>/dev/null; then
+      echo "breaking a stale instance lock of pid $holder" >&2
+      rm -rf "$INSTANCE_LOCK"
+      continue
+    fi
+    waited=$((waited + 1))
+    [[ "$waited" -lt 600 ]] || { echo "instance lock still held by pid ${holder:-?} after 10 minutes" >&2; return 1; }
+    sleep 1
+  done
+  echo "$$" > "$INSTANCE_LOCK/pid"
+}
+instance_unlock() { rm -rf "$INSTANCE_LOCK"; }
+
 container_running() { docker ps --format '{{.Names}}' | grep -qx "$1"; }
 container_exists() { docker ps -a --format '{{.Names}}' | grep -qx "$1"; }
 port_in_use() { lsof -nP -iTCP:"$1" -sTCP:LISTEN > /dev/null 2>&1; }

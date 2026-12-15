@@ -31,6 +31,8 @@ if [[ "$cmd" == status && -z "${2:-}" ]]; then
   exit 0
 fi
 if [[ "$cmd" == dev ]]; then
+  instance_lock || exit 1
+  trap instance_unlock EXIT
   ensure_pg_instance "$ROOT" || exit 1
   database_exists justerp_dev || create_database justerp_dev
   ( cd "$ROOT" && export DATABASE_URL="$PG_ADMIN/justerp_dev" ENGINE_DATABASE_URL="postgresql://erp_engine:postgres@$PG_HOST/justerp_dev" \
@@ -175,6 +177,10 @@ case "$cmd" in
     for arg in "$@"; do
       case "$arg" in --demo) demo=1 ;; --fresh) fresh=1 ;; *) echo "unknown flag $arg" >&2; exit 2 ;; esac
     done
+    # Serialized with every other user of the instance (instance.sh): creating the containers and the first
+    # migration (which creates the cluster-wide roles) must not race another ticket's first start.
+    instance_lock || exit 1
+    trap instance_unlock EXIT
     ensure_pg_instance "$SRC" || exit 1
     ensure_s3_instance || { echo "could not start RustFS" >&2; exit 1; }
     write_env
@@ -197,6 +203,8 @@ case "$cmd" in
         tail -n 10 "$STATE/stack-migrate.log" >&2; echo "migrations failed" >&2; exit 1
       fi
     fi
+    instance_unlock
+    trap - EXIT
     s3_bucket create "$BUCKET" "$SRC" || echo "warning: could not create the bucket (RustFS not ready yet?)" >&2
     start_sidecar || { echo "could not start the auth sidecar" >&2; exit 1; }
     erp modules install --all > "$STATE/stack-modules.log" 2>&1 \

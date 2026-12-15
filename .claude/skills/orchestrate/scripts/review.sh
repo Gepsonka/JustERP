@@ -139,10 +139,14 @@ want() { [[ -z "$ONLY" || "$ONLY" == "$1" ]]; }
 REVIEW_DB="justerp_review_$ISSUE"
 drop_review_db() { container_running "$PG_CONTAINER" && drop_database "$REVIEW_DB" > /dev/null 2>&1 || true; }
 setup_review_db() {
-  ensure_pg_instance "$WT" || return 1
-  drop_database "$REVIEW_DB" > /dev/null || return 1
-  create_database "$REVIEW_DB" || return 1
-  uv run --all-packages --all-groups erp db migrate > /dev/null || return 1
+  # Runs in check's subshell: the lock (instance.sh) covers the instance start and the migration that may create
+  # the cluster-wide roles, and is released however that ends.
+  instance_lock || return 1
+  local migrated=0
+  ensure_pg_instance "$WT" && drop_database "$REVIEW_DB" > /dev/null && create_database "$REVIEW_DB" \
+    && uv run --all-packages --all-groups erp db migrate > /dev/null && migrated=1
+  instance_unlock
+  [[ "$migrated" == 1 ]] || return 1
   uv run --all-packages --all-groups erp modules install --all
 }
 # Exported here, not inside setup_review_db: `check` runs its command in a subshell.
