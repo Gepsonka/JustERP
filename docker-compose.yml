@@ -3,7 +3,8 @@
 #   cp .env.example .env
 #   docker compose up -d                                   # db, migrate, auth, api, worker, web, rustfs
 #   docker compose run --rm migrate erp modules install --all
-#   docker compose run --rm migrate erp tenant create demo --admin-email admin@example.com --with-sample-data
+#   docker compose run --rm migrate erp tenant create demo --admin-email admin@example.com \
+#     --with-sample-data --allow-remote     # the sidecar is the compose service `auth`
 #
 # `migrate` is the one-shot operator container: it applies the platform
 # migrations (`erp db migrate`) before auth, api and worker start, and runs
@@ -73,6 +74,15 @@ services:
       auth:
         condition: service_started
     command: uvicorn erp_api.main:app --host 0.0.0.0 --port 8000
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')
+      interval: 5s
+      timeout: 3s
+      retries: 30
 
   worker:
     <<: *backend

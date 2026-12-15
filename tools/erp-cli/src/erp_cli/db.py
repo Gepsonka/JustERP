@@ -314,9 +314,7 @@ async def reset_database(database_url: str) -> None:
 
 
 def _db_root() -> Path:
-    """``db/`` under ``$JUSTERP_REPO_ROOT`` (set in images), else under this checkout."""
-    override = os.environ.get("JUSTERP_REPO_ROOT", "")
-    return (Path(override).expanduser() if override else repo_root()) / "db"
+    return repo_root() / "db"
 
 
 def _migrations_dir(value: str) -> Path:

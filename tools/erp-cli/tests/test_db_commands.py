@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from erp_cli.cli import app
+from erp_cli.common import repo_root
 from erp_cli.db import (
     MigrationState,
     PlatformMigrationError,
@@ -220,3 +221,12 @@ def test_migrate_reads_the_repo_root_override(
 
     assert result.exit_code == 1
     assert "'1_bad.sql' must be named" in result.output
+
+
+def test_repo_root_prefers_the_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("JUSTERP_REPO_ROOT", str(tmp_path))
+
+    assert repo_root() == tmp_path.resolve()
+
+    monkeypatch.delenv("JUSTERP_REPO_ROOT")
+    assert (repo_root() / "db" / "migrations").is_dir()

@@ -15,7 +15,14 @@ _VALID_MODULE_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789_")
 
 
 def repo_root() -> Path:
-    """Repo root (tools/erp-cli/src/erp_cli/common.py -> root, 4 levels up)."""
+    """Repo root: ``$JUSTERP_REPO_ROOT``, else this checkout (common.py, 4 levels up).
+
+    Images install the CLI into a virtualenv outside the tree and set
+    ``JUSTERP_REPO_ROOT`` to where ``db/``, ``modules/`` and ``schemas/`` are.
+    """
+    override = os.environ.get("JUSTERP_REPO_ROOT", "")
+    if override:
+        return Path(override).expanduser().resolve()
     return Path(__file__).resolve().parents[4]
 
 

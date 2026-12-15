@@ -8,6 +8,8 @@ dependencies = [
   "fastapi>=0.115",
   "uvicorn[standard]>=0.30",
   "pydantic-settings>=2.5",
+  # File uploads (UploadFile/File in erp_api.branding) need FastAPI's form parser.
+  "python-multipart>=0.0.9",
 ]
 
 [tool.uv.sources]
