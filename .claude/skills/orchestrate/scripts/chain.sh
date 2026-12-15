@@ -4,6 +4,7 @@
 # Usage: chain.sh <issue-number>   (run in the background)
 source "$(dirname "$0")/common.sh"
 require_issue "${1:-}"
+set +e  # common.sh sets -e: a failing part must not stop the chain
 [[ -f ~/.config/justerp/harness-env.sh ]] && source ~/.config/justerp/harness-env.sh
 R="$SKILL_DIR/scripts/review.sh"; L="$STATE/chain.log"
 : > "$L"
