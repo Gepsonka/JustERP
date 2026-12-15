@@ -76,27 +76,25 @@ describe("AcceptInvitationPage", () => {
     expect(useSessionStore.getState().tenantId).toBe("tenant-9");
   });
 
-  it("sets a password from the invitation link, then signs in", async () => {
+  it("sets a password with only the link's token and is signed in", async () => {
     stubBackend();
     sidecar.signedIn = false;
     sidecar.account.password = "";
-    sidecar.resetTokens.add("invite-token");
+    sidecar.invitationTokens.add("invite-token");
     const user = userEvent.setup();
     renderPage("/accept-invitation?token=invite-token");
 
-    await user.type(await screen.findByLabelText("Your email address"), "test@example.com");
-    await user.type(screen.getByLabelText("Choose a password"), "new-secret-1");
+    await user.type(await screen.findByLabelText("Choose a password"), "new-secret-1");
     await user.click(screen.getByRole("button", { name: "Set password and continue" }));
 
     expect(await screen.findByText("Acme")).toBeInTheDocument();
-    expect(sidecar.callsTo("reset-password")[0]?.body).toEqual({
+    // Only the token and the new password are sent; the address is never asked for.
+    expect(screen.queryByLabelText("Your email address")).toBeNull();
+    expect(sidecar.callsTo("invitation-set-password")[0]?.body).toEqual({
       token: "invite-token",
       newPassword: "new-secret-1",
     });
-    expect(sidecar.callsTo("sign-in")[0]?.body).toEqual({
-      email: "test@example.com",
-      password: "new-secret-1",
-    });
+    expect(sidecar.callsTo("sign-in")).toHaveLength(0);
   });
 
   it("rejects a short password before calling the sidecar", async () => {
@@ -104,12 +102,11 @@ describe("AcceptInvitationPage", () => {
     const user = userEvent.setup();
     renderPage("/accept-invitation?token=invite-token");
 
-    await user.type(await screen.findByLabelText("Your email address"), "test@example.com");
-    await user.type(screen.getByLabelText("Choose a password"), "short");
+    await user.type(await screen.findByLabelText("Choose a password"), "short");
     await user.click(screen.getByRole("button", { name: "Set password and continue" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Use at least 8 characters.");
-    expect(sidecar.callsTo("reset-password")).toHaveLength(0);
+    expect(sidecar.callsTo("invitation-set-password")).toHaveLength(0);
   });
 
   it("shows the sidecar's error for a used or expired link", async () => {
@@ -117,12 +114,11 @@ describe("AcceptInvitationPage", () => {
     const user = userEvent.setup();
     renderPage("/accept-invitation?token=stale-token");
 
-    await user.type(await screen.findByLabelText("Your email address"), "test@example.com");
-    await user.type(screen.getByLabelText("Choose a password"), "new-secret-1");
+    await user.type(await screen.findByLabelText("Choose a password"), "new-secret-1");
     await user.click(screen.getByRole("button", { name: "Set password and continue" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Invalid token");
-    expect(sidecar.callsTo("sign-in")).toHaveLength(0);
+    expect(sidecar.signedIn).toBe(false);
   });
 
   it("asks a signed-out visitor without a link to sign in", async () => {

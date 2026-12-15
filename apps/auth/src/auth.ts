@@ -16,6 +16,7 @@ import { betterAuth, type BetterAuthOptions } from "better-auth";
 import { jwt } from "better-auth/plugins/jwt";
 import type { Pool } from "pg";
 import type { AuthSettings } from "./config.ts";
+import { INVITATION_SET_PASSWORD_PATH, invitationPlugin } from "./invitation.ts";
 import { MailUnavailableError, templates, type Mailer } from "./mailer.ts";
 import {
   accountFields,
@@ -130,6 +131,10 @@ export function authOptions(
       fields: rateLimitFields,
       customRules: {
         "/sign-in/email": { window: SIGN_IN_RATE_LIMIT_WINDOW, max: settings.signInRateLimit },
+        [INVITATION_SET_PASSWORD_PATH]: {
+          window: SIGN_IN_RATE_LIMIT_WINDOW,
+          max: settings.signInRateLimit,
+        },
       },
     },
     emailAndPassword: {
@@ -171,6 +176,7 @@ export function authOptions(
       },
     },
     plugins: [
+      invitationPlugin(),
       jwt({
         jwks: { keyPairConfig: { alg: "ES256" } },
         jwt: {

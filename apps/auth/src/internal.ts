@@ -12,6 +12,7 @@ import { timingSafeEqual } from "node:crypto";
 import { generateId } from "better-auth";
 import { INVITATION_LINK_SECONDS, passwordLink, type Auth } from "./auth.ts";
 import type { AuthSettings } from "./config.ts";
+import { invitationIdentifier } from "./invitation.ts";
 import { MailUnavailableError, templates, type Mailer } from "./mailer.ts";
 
 export const INTERNAL_PREFIX = "/internal/v1";
@@ -154,13 +155,13 @@ export function internalHandler(deps: InternalDependencies) {
     return user;
   }
 
-  /** A set-password token in BetterAuth's own reset format (single use). */
+  /** A single-use invitation token (redeemed by `POST /auth/invitation/set-password`). */
   async function setPasswordToken(userId: string, seconds: number): Promise<string> {
     const ctx = await auth.$context;
     const token = generateId(24);
     await ctx.internalAdapter.createVerificationValue({
       value: userId,
-      identifier: `reset-password:${token}`,
+      identifier: invitationIdentifier(token),
       expiresAt: new Date(Date.now() + seconds * 1000),
     });
     return token;

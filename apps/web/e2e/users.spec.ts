@@ -297,9 +297,10 @@ async function runInvitationLinkFlow(page: Page, width: number, scheme: "light" 
   await page.setViewportSize({ width, height: 800 });
   await installBackend(page);
   const bodies: unknown[] = [];
-  await stubResetPassword(page, bodies);
+  // Signed out, then the link's token alone signs the invitee in.
+  await stubAuth(page, { invitationToken: "e2e-invite", invitationBodies: bodies });
   await page.goto("/accept-invitation?token=e2e-invite");
-  await page.getByLabel("Your email address").fill("test@example.com");
+  await expect(page.getByLabel("Your email address")).toHaveCount(0);
   await page.getByLabel("Choose a password").fill("invited-secret-1");
   await page.getByRole("button", { name: "Set password and continue" }).click();
   await expect(page.getByText("Acme")).toBeVisible();
@@ -307,6 +308,16 @@ async function runInvitationLinkFlow(page: Page, width: number, scheme: "light" 
   await page.getByRole("button", { name: "Accept and join" }).click();
   await expect(page).toHaveURL("/");
 }
+
+test("a used invitation link shows the error and signs nobody in", async ({ page }) => {
+  await installBackend(page);
+  await stubAuth(page, { invitationToken: "e2e-invite" });
+  await page.goto("/accept-invitation?token=e2e-used");
+  await page.getByLabel("Choose a password").fill("invited-secret-1");
+  await page.getByRole("button", { name: "Set password and continue" }).click();
+  await expect(page.getByRole("alert")).toContainText("Invalid token");
+  await expect(page.getByText("Acme")).toHaveCount(0);
+});
 
 test("invitation link sets a password, then joins (desktop light)", async ({ page }) => {
   await runInvitationLinkFlow(page, 1280, "light");

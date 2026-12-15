@@ -164,7 +164,7 @@ async function mirrorTokenFor(user: AuthUser): Promise<void> {
   state.setSession({ tenantId: "", userId: user.id, email: user.email, accessToken: token });
 }
 
-/** First visit from the invitation email: choose a password, then sign in. */
+/** First visit from the invitation email: choose a password; the link's token signs the invitee in. */
 function SetPasswordForm({
   token,
   onSignedIn,
@@ -173,15 +173,13 @@ function SetPasswordForm({
   onSignedIn: () => void;
 }): JSX.Element {
   const { t } = useI18n();
-  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   const setPasswordMutation = useMutation({
     mutationFn: async () => {
-      const client = getAuthClient();
-      await client.resetPassword(token, password);
-      await mirrorTokenFor(await client.signIn(email.trim(), password));
+      // The token alone identifies the invitee; the sidecar signs them in.
+      await mirrorTokenFor(await getAuthClient().acceptInvitation(token, password));
     },
     onSuccess: () => {
       toast.success(t("users.accept.password_set"));
@@ -216,17 +214,6 @@ function SetPasswordForm({
           <p className="mt-1 text-sm text-muted-foreground">{t("users.accept.password_hint")}</p>
         </div>
         <form onSubmit={onSubmit} className="flex flex-col gap-3">
-          <div className="flex flex-col gap-1">
-            <Label htmlFor="accept-email">{t("users.accept.email_label")}</Label>
-            <Input
-              id="accept-email"
-              type="email"
-              autoComplete="email"
-              required
-              value={email}
-              onChange={(event) => setEmail(event.target.value)}
-            />
-          </div>
           <div className="flex flex-col gap-1">
             <Label htmlFor="accept-password">{t("users.accept.password_label")}</Label>
             <Input

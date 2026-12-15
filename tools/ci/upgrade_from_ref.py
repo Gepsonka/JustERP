@@ -99,6 +99,7 @@ _SHIM_SQL = """\
 create schema if not exists extensions;
 """
 
+
 def _git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(  # noqa: S603 fixed argv built from trusted settings, no shell
         ["git", "-C", str(repo), *args],  # noqa: S607 developer tool resolved from PATH like every other CI step

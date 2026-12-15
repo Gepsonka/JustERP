@@ -944,7 +944,6 @@
   "nav.section.print_formats": "Nyomtatási formátumok",
   "profile.current_password": "Jelenlegi jelszó",
   "users.accept.password_hint": "Válasszon jelszót az új fiókjához. Ezentúl ezzel jelentkezik be.",
-  "users.accept.email_label": "Az Ön e-mail-címe",
   "auth.sign_in.no_tenant": "Ez a fiók még egyetlen bérlőhöz sem tartozik. A csatlakozáshoz nyissa meg a meghívó e-mailben kapott linket.",
   "auth.reset.title": "Új jelszó választása",
   "auth.reset.password": "Új jelszó",

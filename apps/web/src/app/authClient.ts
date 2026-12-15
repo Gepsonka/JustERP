@@ -35,6 +35,11 @@ export interface AuthClient {
   changeEmail(newEmail: string): Promise<void>;
   /** Sets a password with the token from an invitation or recovery email. */
   resetPassword(token: string, newPassword: string): Promise<void>;
+  /**
+   * Redeems an invitation link: the sidecar finds the invitee from the token,
+   * sets the password and signs them in (the address is never typed or sent).
+   */
+  acceptInvitation(token: string, newPassword: string): Promise<AuthUser>;
 }
 
 interface Failure {
@@ -109,6 +114,14 @@ function createClient(): AuthClient {
         callbackURL: `${window.location.origin}/app/profile`,
       });
       if (error !== null) raise(error, "The email address could not be changed");
+    },
+    async acceptInvitation(token, newPassword) {
+      const { data, error } = await client.$fetch<{ user: AuthUser }>("/invitation/set-password", {
+        method: "POST",
+        body: { token, newPassword },
+      });
+      if (error !== null) raise(error, "The password could not be set");
+      return data.user;
     },
     async resetPassword(token, newPassword) {
       const { error } = await client.resetPassword({ token, newPassword });

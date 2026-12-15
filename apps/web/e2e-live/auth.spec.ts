@@ -102,7 +102,8 @@ test.describe("identity through the auth sidecar", () => {
     await signOut(page);
 
     await page.goto(link);
-    await page.getByLabel("Your email address").fill(invitee.email);
+    // The link's token alone identifies the invitee: no email field.
+    await expect(page.getByLabel("Your email address")).toHaveCount(0);
     await page.getByLabel("Choose a password").fill(invitee.password);
     await page.getByRole("button", { name: "Set password and continue" }).click();
     await page.getByRole("button", { name: "Accept and join" }).click();

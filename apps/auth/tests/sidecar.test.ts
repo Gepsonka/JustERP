@@ -155,7 +155,7 @@ describe("invitations", () => {
     );
   });
 
-  it("mails a set-password link that verifies the address and enables sign-in", async () => {
+  it("mails a link whose token alone sets the password and signs the invitee in", async () => {
     const target = memoryAuth();
     const invited = await internal(target)("POST", "/invitations", { email: "new@example.com" });
     expect(invited.status).toBe(201);
@@ -164,14 +164,64 @@ describe("invitations", () => {
     const mail = target.mailer?.sent.at(-1);
     expect(mail?.to).toBe("new@example.com");
     expect(mail?.text).toContain(`${WEB_URL}/accept-invitation?token=`);
+    // The address never travels in the link.
+    expect(mail?.text).not.toContain("email=");
+    expect(mail?.text.match(/https?:\/\/\S+/)?.[0]).not.toContain("new%40example.com");
 
-    const reset = await publicCall(target.auth, "/reset-password", {
-      body: { token: target.mailer?.lastToken(), newPassword: "invited-pass-1" },
+    const token = target.mailer?.lastToken();
+    const accepted = await publicCall(target.auth, "/invitation/set-password", {
+      body: { token, newPassword: "invited-pass-1" },
     });
-    expect(reset.status).toBe(200);
+    expect(accepted.status).toBe(200);
+    expect(((await accepted.json()) as { user: { email: string } }).user.email).toBe(
+      "new@example.com",
+    );
+    // Signed in by the same response: the cookie mints an access token.
+    expect((await publicCall(target.auth, "/token", { cookie: cookieFrom(accepted) })).status).toBe(
+      200,
+    );
     const id = String(bodyOf(invited).id);
     expect(bodyOf(await internal(target)("GET", `/users/${id}`)).email_verified).toBe(true);
     expect((await signIn(target, "new@example.com", "invited-pass-1")).status).toBe(200);
+
+    // Single use: the same token is refused afterwards.
+    const reused = await publicCall(target.auth, "/invitation/set-password", {
+      body: { token, newPassword: "another-pass-1" },
+    });
+    expect(reused.status).toBe(400);
+  });
+
+  it("refuses a wrong token, a short password and recovery-only use of the token", async () => {
+    const target = memoryAuth();
+    await internal(target)("POST", "/invitations", { email: "new@example.com" });
+    const token = target.mailer?.lastToken();
+    const wrong = await publicCall(target.auth, "/invitation/set-password", {
+      body: { token: "not-the-token", newPassword: "invited-pass-1" },
+    });
+    expect(wrong.status).toBe(400);
+    const short = await publicCall(target.auth, "/invitation/set-password", {
+      body: { token, newPassword: "short" },
+    });
+    expect(short.status).toBe(400);
+    // An invitation token is not a recovery token.
+    const asRecovery = await publicCall(target.auth, "/reset-password", {
+      body: { token, newPassword: "invited-pass-1" },
+    });
+    expect(asRecovery.status).toBe(400);
+  });
+
+  it("refuses an expired invitation token", async () => {
+    const target = memoryAuth();
+    await internal(target)("POST", "/invitations", { email: "late@example.com" });
+    const token = target.mailer?.lastToken() ?? "";
+    const context = await target.auth.$context;
+    await context.internalAdapter.updateVerificationByIdentifier(`invitation:${token}`, {
+      expiresAt: new Date(Date.now() - 1000),
+    });
+    const late = await publicCall(target.auth, "/invitation/set-password", {
+      body: { token, newPassword: "invited-pass-1" },
+    });
+    expect(late.status).toBe(400);
   });
 
   it("refuses to invite a registered address", async () => {

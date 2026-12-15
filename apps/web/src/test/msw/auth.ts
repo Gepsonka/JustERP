@@ -37,6 +37,8 @@ export class FakeAuthSidecar {
   signedIn: boolean;
   /** Valid set-password tokens (invitation or recovery links). */
   resetTokens = new Set<string>();
+  /** Valid invitation tokens (each signs the account in once). */
+  invitationTokens = new Set<string>();
   calls: FakeAuthCall[] = [];
   /** Counts tokens issued, so tests can tell refreshes apart. */
   issued = 0;
@@ -146,6 +148,20 @@ export class FakeAuthSidecar {
         await this.record("change-email", request);
         if (!this.signedIn) return this.unauthorized();
         return HttpResponse.json({ status: true });
+      }),
+      http.post("*/auth/invitation/set-password", async ({ request }) => {
+        const body = await this.record("invitation-set-password", request);
+        const token = typeof body?.token === "string" ? body.token : "";
+        if (!this.invitationTokens.delete(token)) {
+          return HttpResponse.json(
+            { code: "INVALID_TOKEN", message: "Invalid token" },
+            { status: 400 },
+          );
+        }
+        const newPassword = body?.newPassword;
+        this.account.password = typeof newPassword === "string" ? newPassword : "";
+        this.signedIn = true;
+        return HttpResponse.json({ user: { id: this.account.id, email: this.account.email } });
       }),
       http.post("*/auth/reset-password", async ({ request }) => {
         const body = await this.record("reset-password", request);

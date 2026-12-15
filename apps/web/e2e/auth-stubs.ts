@@ -15,6 +15,13 @@ export interface StubAuthOptions {
   tenantId?: string;
   /** Start signed in (no login form needed). */
   signedIn?: boolean;
+  /**
+   * Invitation token `POST /auth/invitation/set-password` accepts once
+   * (signing the account in); each accepted request body is pushed to
+   * `invitationBodies`.
+   */
+  invitationToken?: string;
+  invitationBodies?: unknown[];
 }
 
 function base64Url(value: string): string {
@@ -83,6 +90,15 @@ export async function stubAuth(page: Page, options: StubAuthOptions = {}): Promi
   await page.route("**/auth/token**", (route) =>
     signedIn ? json(route, 200, { token }) : json(route, 401, { message: "Unauthorized" }),
   );
+  await page.route("**/auth/invitation/set-password**", (route) => {
+    const posted = route.request().postDataJSON() as { token?: string } | null;
+    if (options.invitationToken === undefined || posted?.token !== options.invitationToken) {
+      return json(route, 400, { code: "INVALID_TOKEN", message: "Invalid token" });
+    }
+    options.invitationBodies?.push(posted);
+    signedIn = true;
+    return json(route, 200, { user: { id: E2E_USER.id, email: E2E_USER.email } });
+  });
   await page.route("**/auth/sign-out**", (route) => {
     signedIn = false;
     return json(route, 200, { success: true });

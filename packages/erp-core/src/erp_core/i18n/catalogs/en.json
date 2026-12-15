@@ -944,7 +944,6 @@
   "nav.section.print_formats": "Print Formats",
   "profile.current_password": "Current password",
   "users.accept.password_hint": "Choose a password for your new account. You sign in with it from now on.",
-  "users.accept.email_label": "Your email address",
   "auth.sign_in.no_tenant": "This account does not belong to any tenant yet. Open the link in your invitation email to join one.",
   "auth.reset.title": "Choose a new password",
   "auth.reset.password": "New password",

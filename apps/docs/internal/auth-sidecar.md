@@ -164,7 +164,16 @@ the web proxies never route it to browsers.
 | `POST /users/{id}/revoke-sessions`   | Revoke every session of the user                              |
 
 Invitation mail links to `/accept-invitation?token=…`, recovery mail to
-`/reset-password?token=…`, both on `AUTH_WEB_URL`.
+`/reset-password?token=…`, both on `AUTH_WEB_URL`. The invitation token
+(stored as the verification `invitation:<token>`, value = the user id,
+single use, 7 days) is redeemed by the public endpoint
+`POST /auth/invitation/set-password` with `{token, newPassword}` only
+(`src/invitation.ts`): the sidecar resolves the user from the token,
+sets the password, marks the address verified, ends any other session
+and sets a new session cookie. The address never travels in the link or
+the request. A wrong, reused or expired token gets 400. Recovery tokens
+(`reset-password:<token>`) cannot be used there, nor invitation tokens
+on `/auth/reset-password`.
 
 ## Environment
 

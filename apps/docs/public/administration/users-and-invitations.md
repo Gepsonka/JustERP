@@ -14,10 +14,12 @@ found".
 **Invite user** sends an invitation email through the auth sidecar and
 stores the invitation with the tenant and the initial roles (or a role
 profile). The email links to `/accept-invitation?token=…`: the invitee
-enters their email address and chooses a password (which proves they own
-the address and marks it verified), is signed in, sees their pending
-invitations, and accepts to join the tenant with exactly the roles you
-chose. Inviting someone who already uses JustERP in another
+only chooses a password. The token in the link identifies them (the
+address never appears in the link or on the page), proves they own the
+address and marks it verified, and signs them in; they then see their
+pending invitations and accept to join the tenant with exactly the roles
+you chose. A link works once and for 7 days: a used, wrong or expired
+link shows an error and signs nobody in. Inviting someone who already uses JustERP in another
 tenant works the same way: they accept with their existing account and
 gain a second membership — no new login needed.
 
