@@ -280,7 +280,7 @@ async def _side_pool() -> Any:
             # still created lazily on first side-channel use.
             min_size=1,
             max_size=limits.SIDE_POOL_MAX_SIZE,
-            # Same Supavisor caveat as the engine pool (see erp_core.db).
+            # Same PgBouncer caveat as the engine pool (see erp_core.db).
             statement_cache_size=0,
         )
         with _side_pool_lock:

@@ -1,47 +1,95 @@
+# Development and self-hosting quick start on plain Postgres 17.
+#
+#   cp .env.example .env
+#   docker compose up -d                                   # db, migrate, auth, api, worker, web, rustfs
+#   docker compose run --rm migrate erp modules install --all
+#   docker compose run --rm migrate erp tenant create demo --admin-email admin@example.com --with-sample-data
+#
+# `migrate` is the one-shot operator container: it applies the platform
+# migrations (`erp db migrate`) before auth, api and worker start, and runs
+# any other `erp` command with the admin database URL. Inside the compose
+# network every service reaches Postgres as `db:5432`; the host-side URLs in
+# .env (127.0.0.1:55432) are for running the apps outside Docker. Passwords
+# are the local-dev defaults of the migrations and .env.example: change them
+# for anything reachable from another machine.
+x-backend: &backend
+  build:
+    context: .
+    dockerfile: apps/api/Dockerfile
+  env_file: .env
+
 services:
-  api:
+  db:
     build:
-      context: .
-      dockerfile: apps/api/Dockerfile
-    ports:
-      - "${API_PORT:-8000}:8000"
-    env_file: .env
+      context: db
+    image: justerp-postgres:17
     environment:
-      ENGINE_DATABASE_URL: >-
-        ${ENGINE_DATABASE_URL:-postgresql://erp_engine:postgres@db:5432/postgres}
-      AUTH_INTERNAL_URL: ${AUTH_INTERNAL_URL:-http://auth:8002}
-      JWT_JWKS_URL: ${JWT_JWKS_URL:-http://auth:8001/auth/jwks}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: justerp
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-55432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      # Over TCP: the first-start init runs a socket-only server that must
+      # not count as ready.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d justerp"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  migrate:
+    <<: *backend
+    environment:
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@db:5432/justerp
+      ENGINE_DATABASE_URL: postgresql://erp_engine:postgres@db:5432/justerp
+      AUTH_INTERNAL_URL: http://auth:8002
+    command: ["erp", "db", "migrate"]
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    <<: *backend
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    environment:
+      ENGINE_DATABASE_URL: postgresql://erp_engine:postgres@db:5432/justerp
+      AUTH_INTERNAL_URL: http://auth:8002
+      JWT_JWKS_URL: http://auth:8001/auth/jwks
       JWT_AUD: ${JWT_AUD:-authenticated}
       JWT_ISS: ${JWT_ISS:-http://127.0.0.1:5173/auth}
-      S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-http://rustfs:9000}
+      S3_ENDPOINT_URL: http://rustfs:9000
       S3_BUCKET: ${S3_BUCKET:-justerp}
       S3_ACCESS_KEY: ${S3_ACCESS_KEY:-justerp}
       S3_SECRET_KEY: ${S3_SECRET_KEY:-justerp-local-dev-only}
       S3_REGION: ${S3_REGION:-us-east-1}
     depends_on:
-      - db
-      - rustfs
-      - auth
+      migrate:
+        condition: service_completed_successfully
+      rustfs:
+        condition: service_started
+      auth:
+        condition: service_started
     command: uvicorn erp_api.main:app --host 0.0.0.0 --port 8000
 
   worker:
-    build:
-      context: .
-      dockerfile: apps/api/Dockerfile
-    env_file: .env
+    <<: *backend
     environment:
-      WORKER_DATABASE_URL: >-
-        ${WORKER_DATABASE_URL:-postgresql://erp_worker:postgres@db:5432/postgres}
-      ENGINE_DATABASE_URL: >-
-        ${ENGINE_DATABASE_URL:-postgresql://erp_engine:postgres@db:5432/postgres}
-      S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-http://rustfs:9000}
+      WORKER_DATABASE_URL: postgresql://erp_worker:postgres@db:5432/justerp
+      ENGINE_DATABASE_URL: postgresql://erp_engine:postgres@db:5432/justerp
+      WORKER_ENGINE_DATABASE_URL: postgresql://erp_engine:postgres@db:5432/justerp
+      S3_ENDPOINT_URL: http://rustfs:9000
       S3_BUCKET: ${S3_BUCKET:-justerp}
       S3_ACCESS_KEY: ${S3_ACCESS_KEY:-justerp}
       S3_SECRET_KEY: ${S3_SECRET_KEY:-justerp-local-dev-only}
       S3_REGION: ${S3_REGION:-us-east-1}
     depends_on:
-      - db
-      - rustfs
+      migrate:
+        condition: service_completed_successfully
+      rustfs:
+        condition: service_started
     command: python -m erp_worker.main
 
   # Identity (BetterAuth sidecar, issue #327): sign-in, sessions, mail, JWKS.
@@ -63,34 +111,37 @@ services:
       # whole subnet, which also holds the Docker gateway that browsers
       # arrive from behind Docker Desktop or the userland proxy.
       AUTH_TRUSTED_PROXIES: ${JUSTERP_WEB_ADDRESS:-172.29.27.10}
-      AUTH_DATABASE_URL: >-
-        ${AUTH_DATABASE_URL:-postgresql://erp_auth:postgres@db:5432/postgres}
+      AUTH_DATABASE_URL: postgresql://erp_auth:postgres@db:5432/justerp
       AUTH_PUBLIC_URL: ${AUTH_PUBLIC_URL:-http://127.0.0.1:5173}
       AUTH_WEB_URL: ${AUTH_WEB_URL:-http://127.0.0.1:5173}
       JWT_AUD: ${JWT_AUD:-authenticated}
       JWT_ISS: ${JWT_ISS:-http://127.0.0.1:5173/auth}
     depends_on:
-      - db
+      migrate:
+        condition: service_completed_successfully
 
   web:
     build:
       context: .
       dockerfile: apps/web/Dockerfile
     ports:
-      - "5173:5173"
+      - "127.0.0.1:${WEB_PORT:-5173}:5173"
     environment:
-      VITE_API_URL: ${VITE_API_URL:-http://api:8000}
-      VITE_AUTH_URL: ${VITE_AUTH_URL:-http://auth:8001}
+      VITE_API_URL: http://api:8000
+      VITE_AUTH_URL: http://auth:8001
     networks:
       default:
         ipv4_address: ${JUSTERP_WEB_ADDRESS:-172.29.27.10}
+    depends_on:
+      - api
+      - auth
     command: pnpm --filter @justerp/web dev --host
 
   rustfs:
     image: rustfs/rustfs:1.0.4
     ports:
-      - "9000:9000"
-      - "9001:9001"
+      - "127.0.0.1:${RUSTFS_PORT:-9000}:9000"
+      - "127.0.0.1:${RUSTFS_CONSOLE_PORT:-9001}:9001"
     environment:
       RUSTFS_ADDRESS: ":9000"
       RUSTFS_CONSOLE_ADDRESS: ":9001"
@@ -99,15 +150,6 @@ services:
       RUSTFS_SECRET_KEY: ${S3_SECRET_KEY:-justerp-local-dev-only}
     volumes:
       - rustfsdata:/data
-
-  db:
-    image: postgres:17
-    environment:
-      POSTGRES_PASSWORD: postgres
-    ports:
-      - "54322:5432"
-    volumes:
-      - pgdata:/var/lib/postgresql/data
 
 # A fixed subnet so the web container has a known address the auth sidecar
 # trusts as its only proxy (change both if the range collides on your host).

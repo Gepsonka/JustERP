@@ -21,12 +21,16 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 FROM python:${PYTHON_VERSION}-slim-bookworm AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PATH="/app/.venv/bin:$PATH"
+# The CLI is installed into the venv, outside the tree: `erp db migrate` and
+# `erp modules install` find db/ and modules/ here.
+ENV JUSTERP_REPO_ROOT=/app
 RUN useradd --uid 10000 --create-home --shell /usr/sbin/nologin app
 WORKDIR /app
 COPY --from=builder /app/.venv ./.venv
 COPY --from=builder /src/packages ./packages
 COPY --from=builder /src/apps ./apps
 COPY --from=builder /src/modules ./modules
+COPY db/migrations ./db/migrations
 COPY --from=builder /src/tools ./tools
 COPY --from=builder /src/pyproject.toml /src/uv.lock ./
 USER app

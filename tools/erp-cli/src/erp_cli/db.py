@@ -312,8 +312,14 @@ async def reset_database(database_url: str) -> None:
         await maintenance.close()
 
 
+def _db_root() -> Path:
+    """``db/`` of ``$JUSTERP_REPO_ROOT`` (images install the CLI outside the tree), else this checkout."""
+    override = os.environ.get("JUSTERP_REPO_ROOT", "")
+    return (Path(override).expanduser() if override else repo_root()) / "db"
+
+
 def _migrations_dir(value: str) -> Path:
-    return Path(value) if value else repo_root() / "db" / "migrations"
+    return Path(value) if value else _db_root() / "migrations"
 
 
 async def _migrate(database_url: str, migrations_dir: Path) -> PlatformMigrationResult:
@@ -350,7 +356,7 @@ _DATABASE_URL_OPTION = typer.Option(
 _MIGRATIONS_DIR_OPTION = typer.Option(
     "",
     "--migrations-dir",
-    help="Platform migrations directory (default: db/migrations of this checkout).",
+    help="Platform migrations directory (default: db/migrations of $JUSTERP_REPO_ROOT or this checkout).",
 )
 
 
@@ -486,7 +492,7 @@ def _ensure_image(image: str) -> None:
         return
     typer.echo(f"building {image} from db/Dockerfile")
     build = subprocess.run(  # noqa: S603 fixed argv, no shell
-        ["docker", "build", "-t", image, str(repo_root() / "db")],  # noqa: S607 docker from PATH
+        ["docker", "build", "-t", image, str(_db_root())],  # noqa: S607 docker from PATH
         check=False,
     )
     if build.returncode != 0:
@@ -520,7 +526,7 @@ def run_tests(
 ) -> None:
     """Run the pgTAP suite with pg_prove (installs the pgtap extension first)."""
     url = resolve_database_url(database_url)
-    targets = paths or [repo_root() / "db" / "tests"]
+    targets = paths or [_db_root() / "tests"]
     files: list[Path] = []
     for target in targets:
         files.extend(sorted(target.glob("*.sql")) if target.is_dir() else [target])

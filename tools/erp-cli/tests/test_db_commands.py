@@ -183,3 +183,19 @@ def test_db_group_is_part_of_the_kernel_cli(runner: CliRunner) -> None:
     assert result.exit_code == 0
     for command in ("migrate", "status", "reset", "test"):
         assert command in result.output
+
+
+def test_migrate_reads_the_repo_root_override(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Images install the CLI outside the tree and point $JUSTERP_REPO_ROOT at it."""
+    (tmp_path / "db" / "migrations").mkdir(parents=True)
+    _write(tmp_path / "db" / "migrations", "1_bad.sql")
+    monkeypatch.setenv("JUSTERP_REPO_ROOT", str(tmp_path))
+
+    result = runner.invoke(
+        app, ["db", "status", "--database-url", "postgresql://u:p@127.0.0.1:1/x"]
+    )
+
+    assert result.exit_code == 1
+    assert "'1_bad.sql' must be named" in result.output

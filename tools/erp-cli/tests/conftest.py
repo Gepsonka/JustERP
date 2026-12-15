@@ -18,9 +18,7 @@ from erp_cli.common import repo_root
 from erp_cli.modules import _ensure_many
 from typer.testing import CliRunner
 
-ADMIN_DSN = os.environ.get(
-    "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55432/justerp"
-)
+ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55432/justerp")
 ENGINE_DSN = os.environ.get(
     "ENGINE_DATABASE_URL",
     "postgresql://erp_engine:postgres@127.0.0.1:55432/justerp",
