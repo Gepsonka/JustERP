@@ -236,7 +236,7 @@ select lives_ok(
   'accepting twice is a harmless replay');
 
 -- A pre-existing account accepts only with a confirmed email (issue #215
--- follow-up): UM2's address already had a Supabase user when invited.
+-- follow-up): UM2's address already had an identity user when invited.
 -- Owner writes need the owner role back briefly (auth.* is owner-only).
 reset role;
 insert into core.invitation (tenant_id, email, role_ids, preexisting_auth_user)

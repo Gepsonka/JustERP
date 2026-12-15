@@ -17,17 +17,16 @@ Start with the [architecture index](../architecture.md) and the
 > (`README.md`, `pyproject.toml`, root `package.json`, `tools/erp-cli`,
 > `.github/workflows`). Commands marked **(not run here)** are documented from
 > those sources but were not executed in a live environment while writing this
-> guide — `supabase` commands because they need Docker and touch the shared
-> local database, database-backed commands because they need a running stack.
+> guide — Docker commands because they start local services, database-backed
+> commands because they need a running database.
 
 ## Prerequisites
 
-| Tool           | Version                                 | Check                |
-| -------------- | --------------------------------------- | -------------------- |
-| Docker         | running daemon                          | `docker info`        |
-| Supabase CLI   | current                                 | `supabase --version` |
-| uv + Python    | Python 3.12+ (`uv python install 3.12`) | `uv --version`       |
-| Node.js + pnpm | pnpm 10 (`packageManager: pnpm@10.0.0`) | `pnpm --version`     |
+| Tool           | Version                                 | Check            |
+| -------------- | --------------------------------------- | ---------------- |
+| Docker         | running daemon, Compose v2              | `docker info`    |
+| uv + Python    | Python 3.12+ (`uv python install 3.12`) | `uv --version`   |
+| Node.js + pnpm | pnpm 10 (`packageManager: pnpm@10.0.0`) | `pnpm --version` |
 
 Install the orchestration-harness skills referenced under
 [Conventions](conventions.md) if your agent setup does not provide them; the
@@ -40,19 +39,21 @@ git clone <justerp-url> && cd justerp
 cp .env.example .env
 ```
 
-Start Postgres, Auth, Storage and Realtime **(not run here)**:
+Start plain Postgres 17 (with pgTAP, `127.0.0.1:55432`) and RustFS from
+`docker-compose.yml`, install the dependencies and apply the platform
+migrations **(not run here)**:
 
 ```bash
-supabase start
-supabase migration up --local
-```
-
-Install dependencies:
-
-```bash
+docker compose up -d --wait db rustfs
 uv sync --all-packages --all-groups
 pnpm install
+set -a; . ./.env; set +a
+uv run erp db migrate
 ```
+
+`erp db status` lists applied and pending platform migrations; `erp db reset`
+drops, recreates and migrates a local database (it refuses any other host).
+To run everything in containers instead, see the quick start in `README.md`.
 
 Install every module (migrations + metadata sync, in dependency order)
 **(not run here — needs the local database)**:

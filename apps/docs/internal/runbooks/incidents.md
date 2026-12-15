@@ -66,9 +66,9 @@ select handler, attempts, first_seen_at, finished_at
 ## Is it the database?
 
 - Every query failing, API and worker both down: Postgres or the pooler is
-  unreachable. Check the Supabase stack status locally (`supabase status`
-  **(not run here)**); never `supabase db reset` or `supabase stop` on the
-  shared local database to "fix" it.
+  unreachable. Check the database locally (`docker compose ps db`, then
+  `erp db status` **(not run here)**); never reset or drop the shared local
+  database to "fix" it.
 - One tenant affected, others fine: tenant data or context problem, not an
   outage. Confirm with `erp tenant show demo`, then check RLS policies and
   the tenant's enabled modules.

@@ -21,7 +21,8 @@ instead of documenting the plan — see [Not yet supported](#not-yet-supported).
 
 - The JustERP repository checked out with its Python and Node toolchains
   installed (`uv sync`, `pnpm install`).
-- A running local stack (`supabase start` plus the API), because installing
+- A running local stack (`docker compose up -d --wait db rustfs`, `erp db migrate`
+  and the API), because installing
   a module writes to the database. The commands below use the shared local
   database; nothing here touches production.
 - The conventions in `ARCHITECTURE.md` §9 (modules), §10 (extension

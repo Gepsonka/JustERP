@@ -9,9 +9,19 @@ contains.
 
 ## Prerequisites
 
-Docker, the [Supabase CLI](https://supabase.com/docs/guides/cli),
-[uv](https://docs.astral.sh/uv/) with Python 3.12+
-(`uv python install 3.12`), and Node.js with pnpm 10.
+Docker with Compose v2, [uv](https://docs.astral.sh/uv/) with Python 3.12+
+(`uv python install 3.12`), and Node.js with pnpm 10. The database is plain
+PostgreSQL 17: the generated compose file bundles one, or point it at any
+Postgres 17 host (self-managed, RDS, Cloud SQL, Neon, ...); JustERP needs
+no extension but `pgcrypto`.
+
+To try JustERP without building a distribution, the repository's own
+`docker-compose.yml` is the quick start (every module, development images):
+`cp .env.example .env`, `docker compose up -d --wait`, then
+`docker compose run --rm migrate erp modules install --all` and
+`docker compose run --rm migrate erp tenant create demo --admin-email admin@example.com --with-sample-data --allow-remote`;
+sign in on http://127.0.0.1:5173. CI runs exactly this as its self-hosting
+smoke test.
 
 ## The distribution manifest
 
@@ -79,18 +89,20 @@ the lock. The build generates, under the out directory:
 - An `auth` image (`<registry>/<name>-auth:<version>`, from
   `apps/auth/Dockerfile`): the BetterAuth sidecar that owns sign-in,
   sessions and tokens.
-- A compose file running the distribution against Postgres: `api`,
-  `worker`, `migrate`, `auth`, and `web`. It refuses to start until
-  `AUTH_SECRET` and `AUTH_INTERNAL_SECRET` are set. The sidecar's ports
-  are not published: `web` reaches the public listener (8001) and `api`
-  the internal one (8002) on the compose network.
+- A compose file running the distribution on its own `postgres:17`
+  (`db`, data in the `pgdata` volume): `migrate` applies the platform
+  migrations (`erp db migrate`) and the module migrations before `api`,
+  `worker` and `auth` start; `web` and `rustfs` complete it. It refuses to
+  start until `AUTH_SECRET` and `AUTH_INTERNAL_SECRET` are set. The
+  sidecar's ports are not published: `web` reaches the public listener
+  (8001) and `api` the internal one (8002) on the compose network. For an
+  external Postgres set the four `*DATABASE_URL` variables and drop the
+  `db` service.
 - Helm values for the `deploy/helm/justerp` chart (distribution name and
   version, backend/web image repositories and tags, the locked module
-  list, modules enabled for new tenants, remote modules, and the database
-  connection). **The Helm chart is not yet migrated to the auth sidecar**
-  (tracked in #328): it has no `auth` workload, and the generated `auth:`
-  values are not used by it yet. Use the compose file to run the sidecar
-  until then.
+  list, modules enabled for new tenants, remote modules, and the auth
+  sidecar image). The chart runs the sidecar as its own Deployment; see
+  [Kubernetes](kubernetes.md).
 
 ## Module Python and system dependencies
 
@@ -174,15 +186,17 @@ matter when pointing at a real stack:
 
 ## First boot
 
-Against a local `supabase start` (Postgres on 54322, reached from
-containers via `host.docker.internal`; the CLI's own auth service is
-disabled and the `auth` sidecar handles identity):
-
 ```bash
-docker compose up --build       # starts api, worker, auth, web
-docker compose run --rm migrate # module migrations, once (never against a shared database)
-erp tenant create demo --admin-email admin@example.com --with-sample-data
+docker compose up -d --build --wait   # db, migrate (platform + modules), auth, api, worker, web
+# The CLI from the backend image, on the compose network (the sidecar is `auth`):
+docker compose run --rm --entrypoint erp \
+  -e ENGINE_DATABASE_URL=postgresql://erp_engine:postgres@db:5432/justerp \
+  -e AUTH_INTERNAL_URL=http://auth:8002 -e AUTH_INTERNAL_SECRET \
+  migrate tenant create demo --admin-email admin@example.com --with-sample-data --allow-remote
 ```
+
+After a new release, `docker compose run --rm migrate` upgrades the database
+again (platform first, then modules; never against a shared database).
 
 `erp tenant create` provisions the admin user through the sidecar, so it
 needs `AUTH_INTERNAL_URL` and `AUTH_INTERNAL_SECRET` (or

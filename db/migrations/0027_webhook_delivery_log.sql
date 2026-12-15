@@ -6,7 +6,7 @@
 -- `modules/webhooks/migrations/0001_init.sql` (schema `webhooks`). The
 -- project has no release, so rewriting this file as a no-op is allowed
 -- this once (renumbered nothing else); databases provisioned before the
--- move must reset (`supabase db reset --local`, then
+-- move must reset (`erp db reset`, then
 -- `erp modules install --all`). The kernel keeps emitting outbox events
 -- regardless; the `webhooks` queue itself stays kernel transport
 -- (platform migration 0008).

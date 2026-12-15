@@ -8,7 +8,7 @@ from [Setup](index.md#setup-clone-to-green) (`DATABASE_URL` pointing at it);
 pure suites run anywhere.
 
 ```bash
-supabase test db                                   # pgTAP: constraints, RLS, triggers
+uv run erp db test                                 # pgTAP: constraints, RLS, triggers
 ```
 
 ```bash
@@ -27,11 +27,11 @@ pnpm e2e                                            # Playwright (Chromium, herm
 PILOT_PASSWORD='…' pnpm test:e2e:live                # live pilot flows (real API/DB/UI)
 ```
 
-The live pilot flows need a Supabase stack and a pilot password; see
+The live pilot flows need a database, the auth sidecar and a pilot password; see
 [Pilot tenant](pilot.md) for the stack bring-up, the required
 environment, and what each failure maps to.
 
-A full green run is: `supabase test db`, both pytest invocations, `pnpm
+A full green run is: `erp db test`, both pytest invocations, `pnpm
 test:unit`, `pnpm e2e`. **(Not run here end to end**: this guide's environment
 had no live database; `pnpm typecheck` was run and passes. Say which suites
 you ran in your PR description.)

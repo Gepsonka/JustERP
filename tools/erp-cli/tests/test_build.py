@@ -648,7 +648,7 @@ def _known_env_vars() -> set[str]:
 def test_generated_compose_uses_known_variables(tmp_path: Path) -> None:
     """Every generated service variable must be read by the backend.
 
-    Catches drift like `DATABASE_URL`/`SUPABASE_JWT_SECRET`, which no
+    Catches drift like `DATABASE_URL`/`JWT_SECRET`, which no
     settings class reads (the api needs `ENGINE_DATABASE_URL` + `JWT_*`).
     """
     run_demo_build(tmp_path)
@@ -681,7 +681,6 @@ def test_compose_runs_on_its_own_plain_postgres() -> None:
         ("auth", "AUTH_DATABASE_URL"),
     ):
         assert "@db:5432/justerp}" in services[name]["environment"][variable]
-    assert "supabase" not in text.lower()
     assert "54322" not in text
 
 

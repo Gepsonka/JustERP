@@ -32,8 +32,8 @@ step, so relative imports carry their `.ts` extension.
 
 ## Running it
 
-After `supabase start` (the local Postgres until #328) and
-`supabase migration up --local`:
+After `docker compose up -d --wait db` (plain Postgres 17) and
+`uv run erp db migrate`:
 
 ```bash
 set -a; . ./.env; set +a
@@ -97,7 +97,7 @@ production. To add a plugin (two-factor and passkeys are planned, #133):
 
    ```bash
    cd apps/auth
-   SCHEMA_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/scratch \
+   SCHEMA_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:55432/scratch \
      node scripts/generate-schema.ts
    ```
 

@@ -38,11 +38,11 @@ are created through its internal API). Never print the secrets; mask
 them if your CI echoes the environment:
 
 ```bash
-supabase db start
-supabase migration up --local
-export DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:54322/postgres"
-export ENGINE_DATABASE_URL="postgresql://erp_engine:postgres@127.0.0.1:54322/postgres"
-export AUTH_DATABASE_URL="postgresql://erp_auth:postgres@127.0.0.1:54322/postgres"
+docker compose up -d --wait db   # plain Postgres 17 on 127.0.0.1:55432
+export DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:55432/justerp"
+export ENGINE_DATABASE_URL="postgresql://erp_engine:postgres@127.0.0.1:55432/justerp"
+export AUTH_DATABASE_URL="postgresql://erp_auth:postgres@127.0.0.1:55432/justerp"
+uv run erp db migrate
 export AUTH_PORT=8001 AUTH_URL="http://127.0.0.1:8001" VITE_AUTH_URL="http://127.0.0.1:8001"
 export AUTH_PUBLIC_URL="http://127.0.0.1:5258" AUTH_WEB_URL="http://127.0.0.1:5258"
 export AUTH_SECRET="$(openssl rand -hex 32)" AUTH_INTERNAL_SECRET="$(openssl rand -hex 32)"
@@ -52,10 +52,10 @@ export JWT_ISS="http://127.0.0.1:8001/auth" JWT_AUD="authenticated"
 pnpm --filter @justerp/auth start &  # waits on GET http://127.0.0.1:8001/health
 ```
 
-The seed script refuses the shared dev stack's default ports
-(`:54321`, `:54322`) unless `PILOT_ALLOW_SHARED_STACK=1` is set:
-plain `supabase start` and the CI runner are throwaway stacks, so
-export the flag there — never against a database that holds real
+The seed script refuses the shared development databases (`justerp`,
+the `.env.example` default, and `justerp_dev`) unless
+`PILOT_ALLOW_SHARED_STACK=1` is set: a throwaway compose `db` and the CI
+runner are disposable, so export the flag there — never against a database that holds real
 data, since seeding creates a tenant and eight identity users.
 
 Seed one tenant (password via env only, never printed, logged or written):

@@ -17,7 +17,7 @@ const sidebars: SidebarsConfig = {
         "skills/FRONTEND_TESTING",
         "skills/MCP",
         "skills/REACT",
-        "skills/SUPABASE",
+        "skills/POSTGRES",
       ],
     },
   ],

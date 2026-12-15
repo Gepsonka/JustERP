@@ -6,5 +6,5 @@
 -- `import_export`). The project has no release, so rewriting this file as
 -- a no-op is allowed this once (renumbered nothing else); databases
 -- provisioned before the move keep the old table as an orphan and must
--- reset (`supabase db reset --local`, then `erp modules install --all`).
+-- reset (`erp db reset`, then `erp modules install --all`).
 select 1;

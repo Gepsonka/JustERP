@@ -532,7 +532,7 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      # Fresh checkout, no Supabase CLI, no host toolchain: everything runs
+      # Fresh checkout, no host toolchain: everything runs
       # in the compose services (tools/ci/selfhost-smoke.sh).
       - name: quick start, sign in, read sample data
         run: tools/ci/selfhost-smoke.sh

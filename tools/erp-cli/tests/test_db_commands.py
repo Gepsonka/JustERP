@@ -61,7 +61,6 @@ def test_the_repository_migrations_are_well_formed() -> None:
     found = discover_platform_migrations(root / "db" / "migrations")
 
     assert found[0].path.name == "0001_platform.sql"
-    assert not (root / "supabase").exists()
 
 
 def test_status_classifies_applied_pending_changed_and_missing(tmp_path: Path) -> None:
