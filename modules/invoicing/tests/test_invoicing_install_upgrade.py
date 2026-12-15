@@ -84,6 +84,7 @@ async def test_invoicing_install_and_resync_are_idempotent() -> None:
             row["filename"]
             for row in await admin.fetch(
                 "SELECT filename FROM meta.module_migrations WHERE module = 'invoicing'"
+                " ORDER BY filename"
             )
         ]
         assert files == [
