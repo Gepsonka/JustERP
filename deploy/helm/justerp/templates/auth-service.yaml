@@ -1,0 +1,23 @@
+# Both sidecar listeners. Only `http` is routed by the ingress (`/auth`);
+# `internal` is the engine-only admin API and stays inside the cluster.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "justerp.fullname" . }}-auth
+  labels:
+    {{- include "justerp.labels" . | nindent 4 }}
+    app.kubernetes.io/component: auth
+spec:
+  type: {{ .Values.service.auth.type }}
+  ports:
+    - port: {{ .Values.service.auth.port }}
+      targetPort: http
+      protocol: TCP
+      name: http
+    - port: {{ .Values.service.auth.internalPort }}
+      targetPort: internal
+      protocol: TCP
+      name: internal
+  selector:
+    {{- include "justerp.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: auth

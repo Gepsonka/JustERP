@@ -1,4 +1,8 @@
-"""Stub api server: `GET /health` -> 200 `{"status": "ok"}`, else 404."""
+"""Stub api/auth server: `GET /health` -> 200 `{"status": "ok"}`, else 404.
+
+Listens on `$PORT` (the backend stub's api role) or `$AUTH_PORT` (the auth
+stub, configured like the real sidecar), default 8000.
+"""
 
 import json
 import os
@@ -27,7 +31,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def _port() -> int:
     try:
-        return int(os.environ.get("PORT", "8000"))
+        return int(os.environ.get("PORT") or os.environ.get("AUTH_PORT") or "8000")
     except ValueError:
         return 8000
 

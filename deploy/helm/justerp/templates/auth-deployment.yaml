@@ -1,0 +1,133 @@
+# Auth sidecar (apps/auth, BetterAuth): sign-in, sessions, recovery mail and
+# the JWKS the api verifies tokens against. Its tables come from the
+# platform migrations (the migrate hook runs first); it never migrates.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "justerp.fullname" . }}-auth
+  labels:
+    {{- include "justerp.labels" . | nindent 4 }}
+    app.kubernetes.io/component: auth
+spec:
+  replicas: {{ .Values.auth.replicaCount }}
+  strategy:
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      {{- include "justerp.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: auth
+  template:
+    metadata:
+      labels:
+        {{- include "justerp.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: auth
+    spec:
+      serviceAccountName: {{ include "justerp.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: auth
+          image: {{ include "justerp.authImage" . | quote }}
+          imagePullPolicy: {{ .Values.auth.pullPolicy }}
+          env:
+            - name: AUTH_HOST
+              value: 0.0.0.0
+            - name: AUTH_PORT
+              value: {{ .Values.service.auth.port | quote }}
+            - name: AUTH_INTERNAL_HOST
+              value: 0.0.0.0
+            - name: AUTH_INTERNAL_PORT
+              value: {{ .Values.service.auth.internalPort | quote }}
+            - name: AUTH_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.database.authUrl.existingSecret.name }}
+                  key: {{ .Values.database.authUrl.existingSecret.key }}
+            - name: AUTH_PUBLIC_URL
+              value: {{ include "justerp.publicUrl" . | quote }}
+            - name: AUTH_WEB_URL
+              value: {{ include "justerp.publicUrl" . | quote }}
+            - name: AUTH_TRUSTED_ORIGINS
+              value: {{ .Values.auth.trustedOrigins | quote }}
+            - name: AUTH_TRUSTED_PROXIES
+              value: {{ .Values.auth.trustedProxies | quote }}
+            - name: AUTH_SIGNUP_ENABLED
+              value: {{ .Values.auth.signupEnabled | quote }}
+            - name: AUTH_REQUIRE_EMAIL_VERIFICATION
+              value: {{ .Values.auth.requireEmailVerification | quote }}
+            - name: AUTH_SIGN_IN_RATE_LIMIT
+              value: {{ .Values.auth.signInRateLimit | quote }}
+            - name: JWT_ISS
+              value: {{ printf "%s/auth" (include "justerp.publicUrl" .) | quote }}
+            - name: JWT_AUD
+              value: {{ .Values.auth.jwtAudience | quote }}
+            {{- with .Values.auth.smtp }}
+            {{- if .host }}
+            - name: JUSTERP_SMTP_HOST
+              value: {{ .host | quote }}
+            - name: JUSTERP_SMTP_PORT
+              value: {{ .port | quote }}
+            - name: JUSTERP_SMTP_USE_STARTTLS
+              value: {{ .useStartTls | quote }}
+            {{- if .fromAddress }}
+            - name: JUSTERP_SMTP_FROM_ADDRESS
+              value: {{ .fromAddress | quote }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+          # AUTH_SECRET, AUTH_INTERNAL_SECRET (and optional SMTP credentials).
+          envFrom:
+            - secretRef:
+                name: {{ .Values.auth.secretRef }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.service.auth.port }}
+              protocol: TCP
+            - name: internal
+              containerPort: {{ .Values.service.auth.internalPort }}
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: {{ .Values.auth.livenessProbe.path }}
+              port: http
+            initialDelaySeconds: {{ .Values.auth.livenessProbe.initialDelaySeconds }}
+            periodSeconds: {{ .Values.auth.livenessProbe.periodSeconds }}
+            timeoutSeconds: {{ .Values.auth.livenessProbe.timeoutSeconds }}
+            failureThreshold: {{ .Values.auth.livenessProbe.failureThreshold }}
+          readinessProbe:
+            httpGet:
+              path: {{ .Values.auth.readinessProbe.path }}
+              port: http
+            initialDelaySeconds: {{ .Values.auth.readinessProbe.initialDelaySeconds }}
+            periodSeconds: {{ .Values.auth.readinessProbe.periodSeconds }}
+            timeoutSeconds: {{ .Values.auth.readinessProbe.timeoutSeconds }}
+            failureThreshold: {{ .Values.auth.readinessProbe.failureThreshold }}
+          {{- with .Values.auth.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+      {{- with .Values.auth.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.auth.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.auth.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

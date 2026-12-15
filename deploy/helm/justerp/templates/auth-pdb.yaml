@@ -1,0 +1,15 @@
+{{- if .Values.auth.pdb.enabled -}}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "justerp.fullname" . }}-auth
+  labels:
+    {{- include "justerp.labels" . | nindent 4 }}
+    app.kubernetes.io/component: auth
+spec:
+  minAvailable: {{ .Values.auth.pdb.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "justerp.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: auth
+{{- end -}}

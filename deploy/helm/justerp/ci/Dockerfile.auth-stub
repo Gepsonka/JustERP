@@ -1,0 +1,6 @@
+# Test fixture for kind acceptance (CI + local): mimics the auth sidecar
+# image just enough to prove chart mechanics (`/health` on $AUTH_PORT; the
+# internal listener is not served). NEVER published or used outside tests.
+FROM python:3.12-slim-bookworm
+COPY health-stub.py /srv/health-stub.py
+CMD ["python", "/srv/health-stub.py"]

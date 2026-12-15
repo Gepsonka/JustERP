@@ -57,6 +57,8 @@ jobs:
             --set database.workerUrl.existingSecret.key=worker-url \
             --set database.migrateUrl.existingSecret.name=custom-migrate \
             --set database.migrateUrl.existingSecret.key=database-url \
+            --set database.authUrl.existingSecret.name=custom-auth-db \
+            --set database.authUrl.existingSecret.key=auth-url \
             --set s3.accessKey.existingSecret.name=custom-s3 \
             --set s3.accessKey.existingSecret.key=access-key \
             --set s3.secretKey.existingSecret.name=custom-s3 \
@@ -66,15 +68,22 @@ jobs:
           echo "$out" | grep -q "key: worker-url"
           echo "$out" | grep -q "name: custom-migrate"
           echo "$out" | grep -q "key: database-url"
+          echo "$out" | grep -q "name: custom-auth-db"
+          echo "$out" | grep -q "key: auth-url"
           echo "$out" | grep -q "name: custom-s3"
           echo "$out" | grep -q "key: secret-key"
-      - name: default render has HPA, PDBs, hook and Ingress
+      - name: default render has HPA, PDBs, hook, Ingress and the sidecar
         run: |
-          # The chart still uses its pre-sidecar Supabase values until #328.
           out=$(helm template justerp "$CHART_DIR" \
-            --set supabase.url=https://xyz.supabase.co \
-            --set ingress.hosts[0].host=erp.example.com)
+            --set publicUrl=https://erp.example.com)
           echo "$out" | grep -q "kind: HorizontalPodAutoscaler"
+          echo "$out" | grep -q "name: justerp-auth"
+          echo "$out" | grep -q 'JWT_ISS: "https://erp.example.com/auth"'
+          echo "$out" | grep -q 'JWT_JWKS_URL: "http://justerp-auth:8001/auth/jwks"'
+          echo "$out" | grep -q 'AUTH_INTERNAL_URL: "http://justerp-auth:8002"'
+          # The ingress routes /auth to the public listener, never the internal one.
+          echo "$out" | grep -A6 'path: "/auth"' | grep -q "number: 8001"
+          echo "$out" | grep -q "number: 8002" && exit 1 || true
           echo "$out" | grep -q "kind: PodDisruptionBudget"
           echo "$out" | grep -q "helm.sh/hook"
           echo "$out" | grep -q "kind: Ingress"
@@ -86,6 +95,7 @@ jobs:
             --set externalSecrets.enabled=true \
             --set rustfs.enabled=true)
           echo "$out" | grep -q "kind: ExternalSecret"
+          echo "$out" | grep -q "name: \"justerp-auth\""
           echo "$out" | grep -q "kind: Deployment"
       - name: schema rejects bad values
         run: |
@@ -115,23 +125,25 @@ jobs:
             -t justerp-backend-stub:test "$CHART_DIR/ci"
           docker build -f "$CHART_DIR/ci/Dockerfile.web-stub" \
             -t justerp-web-stub:test "$CHART_DIR/ci"
+          docker build -f "$CHART_DIR/ci/Dockerfile.auth-stub" \
+            -t justerp-auth-stub:test "$CHART_DIR/ci"
           kind load docker-image justerp-backend-stub:test \
             --name justerp-helm
           kind load docker-image justerp-web-stub:test \
+            --name justerp-helm
+          kind load docker-image justerp-auth-stub:test \
             --name justerp-helm
       - name: pre-create secrets
         run: |
           kubectl create secret generic justerp-backend \
             --from-literal=engineUrl='postgresql://engine:x@db/postgres' \
             --from-literal=workerUrl='postgresql://worker:x@db/postgres' \
-            --from-literal=anonKey='dummy' \
-            --from-literal=serviceRoleKey='dummy' \
             --from-literal=s3AccessKey='dummy' \
             --from-literal=s3SecretKey='dummy'
-          kubectl create secret generic supabase-jwt \
-            --from-literal=JWT_JWKS_URL='http://sts:54321/jwks.json' \
-            --from-literal=JWT_AUD='authenticated' \
-            --from-literal=JWT_ISS='http://sts:54321/auth/v1'
+          kubectl create secret generic justerp-auth \
+            --from-literal=databaseUrl='postgresql://auth:x@db/postgres' \
+            --from-literal=AUTH_SECRET='dummy' \
+            --from-literal=AUTH_INTERNAL_SECRET='dummy'
           kubectl create secret generic justerp-migrate \
             --from-literal=databaseUrl='postgresql://dba:x@db/postgres'
       - name: fresh install
@@ -139,6 +151,7 @@ jobs:
           helm install justerp "$CHART_DIR" \
             -f "$CHART_DIR/ci/kind-values.yaml" --wait --timeout 5m
           kubectl rollout status deployment/justerp-api --timeout=180s
+          kubectl rollout status deployment/justerp-auth --timeout=180s
           kubectl wait --for=condition=complete \
             job/justerp-migrate --timeout=180s
           kubectl get hpa,pdb -l app.kubernetes.io/instance=justerp
@@ -150,6 +163,9 @@ jobs:
           kubectl run probe-web --image=curlimages/curl:8.5.0 \
             --restart=Never --rm -i \
             -- curl -sf http://justerp-web/health
+          kubectl run probe-auth --image=curlimages/curl:8.5.0 \
+            --restart=Never --rm -i \
+            -- curl -sf http://justerp-auth:8001/health
       - name: upgrade re-runs migrations first
         run: |
           before=$(kubectl get job justerp-migrate \

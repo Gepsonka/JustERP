@@ -55,6 +55,32 @@ distribution.justerp.io/version: {{ .Values.distribution.version | quote }}
 {{- printf "%s:%s" .Values.web.repository (.Values.web.tag | toString) -}}
 {{- end -}}
 
+{{- define "justerp.authImage" -}}
+{{- printf "%s:%s" .Values.auth.repository (.Values.auth.tag | toString) -}}
+{{- end -}}
+
+{{/*
+Public URL users open: `publicUrl`, else the first ingress host (https
+when the ingress has TLS). Empty when neither is set.
+*/}}
+{{- define "justerp.publicUrl" -}}
+{{- if .Values.publicUrl -}}
+{{- .Values.publicUrl | trimSuffix "/" -}}
+{{- else if and .Values.ingress.enabled .Values.ingress.hosts -}}
+{{- $scheme := ternary "https" "http" (not (empty .Values.ingress.tls)) -}}
+{{- printf "%s://%s" $scheme (index .Values.ingress.hosts 0).host -}}
+{{- end -}}
+{{- end -}}
+
+{{/* In-cluster base URLs of the sidecar's public and internal listeners. */}}
+{{- define "justerp.authPublicService" -}}
+{{- printf "http://%s-auth:%v" (include "justerp.fullname" .) .Values.service.auth.port -}}
+{{- end -}}
+
+{{- define "justerp.authInternalService" -}}
+{{- printf "http://%s-auth:%v" (include "justerp.fullname" .) .Values.service.auth.internalPort -}}
+{{- end -}}
+
 {{/*
 S3 endpoint: the RustFS subchart service when enabled and no external
 endpoint is set, otherwise the external endpoint from values.
