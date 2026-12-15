@@ -113,5 +113,5 @@ and invoice pickers. Every table has forced RLS and no client grants;
 `payments_*` tests prove tenant isolation with the other tenant's real
 ids, the abuse paths (foreign/invalid/cancelled invoices, double submit,
 stale drafts), JPY/KWD rounding, statement idempotency and matching
-locks. `supabase/tests/048_payments_test.sql` proves the storage and
+locks. `db/tests/048_payments_test.sql` proves the storage and
 database guards.

@@ -11,8 +11,6 @@ __pycache__/
 *.pyc
 .venv/
 .uv/
-supabase/.branches/
-supabase/.temp/
 .pi/tasks/
 .orchestrator/
 .claude/launch.json

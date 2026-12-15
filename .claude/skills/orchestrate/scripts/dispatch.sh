@@ -36,13 +36,13 @@ echo "installing dependencies in $WT"
   ( cd "$WT" && uv sync --all-packages --all-groups --quiet )
 } > "$STATE/setup.log" 2>&1 || { echo "dependency setup failed, see $STATE/setup.log" >&2; exit 1; }
 
-# A private Supabase stack for this branch (own database with the real auth schema, Auth, realtime), so
-# nothing the agent applies or breaks touches the shared dev stack or another branch.
+# A private stack for this branch (its own database in the shared Postgres, its auth sidecar and bucket), so
+# nothing the agent applies or breaks touches the dev database or another branch.
 stack_note=""
 if [[ "${ORCH_STACK:-1}" == 1 ]] && "$SKILL_DIR/scripts/branch-stack.sh" up "$ISSUE" > "$STATE/stack-up.log" 2>&1; then
-  stack_note="A private Supabase stack for this branch is running. Load its settings with: set -a; . $WT/.stack.env; set +a (database, Auth and API URLs; every command that touches a database must run with them). It already has the branch's migrations and all modules installed."
+  stack_note="A private stack for this branch is running (its own database in the shared local Postgres, its auth sidecar and S3 bucket). Load its settings with: set -a; . $WT/.stack.env; set +a (database, Auth and API URLs; every command that touches a database must run with them). It already has the branch's migrations and all modules installed."
 else
-  stack_note="No private Supabase stack could be started (see $STATE/stack-up.log); create your own scratch database as described in your instructions and never use the shared dev database."
+  stack_note="No private stack could be started (see $STATE/stack-up.log); create your own scratch database as described in your instructions and never use the shared dev database."
 fi
 
 # The repo's own skills (coding conventions, in skills/): an index, not their content, so the context stays small.

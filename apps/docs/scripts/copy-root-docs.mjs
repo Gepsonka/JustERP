@@ -35,7 +35,7 @@ for (const file of rootFiles) {
   copyFileSync(join(repoRoot, file), join(outDir, file));
 }
 
-const skills = ["CLEAN_CODE", "DOCS", "FASTAPI", "SUPABASE", "REACT", "FRONTEND_TESTING", "MCP"];
+const skills = ["CLEAN_CODE", "DOCS", "FASTAPI", "POSTGRES", "REACT", "FRONTEND_TESTING", "MCP"];
 for (const skill of skills) {
   const raw = readFileSync(join(repoRoot, "skills", `${skill}.md`), "utf8");
   writeFileSync(join(outDir, "skills", `${skill}.md`), stripHarnessFrontMatter(raw));

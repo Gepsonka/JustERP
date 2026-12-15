@@ -726,7 +726,7 @@ export function createApiClient(opts: ApiClientOptions) {
 
     /**
      * Switch the active tenant (`ARCHITECTURE.md` §15.1). Resolves with
-     * no body (204); the caller must then refresh the Supabase session so
+     * no body (204); the caller must then refresh the auth session so
      * the next JWT carries the new `tenant_id` claim. A 403 means "not a
      * member of that tenant" and never signs the still-valid session out.
      */
@@ -1603,7 +1603,7 @@ export function createApiClient(opts: ApiClientOptions) {
 
     /**
      * Accept an invitation: join its tenant with the invited roles. The
-     * caller then refreshes the Supabase session so the next token
+     * caller then refreshes the auth session so the next token
      * carries the new tenant.
      */
     acceptInvitation: (invitationId: string): Promise<{ tenant_id: string }> =>
@@ -1657,7 +1657,7 @@ export function createApiClient(opts: ApiClientOptions) {
       }),
 
     /**
-     * Sign the caller out everywhere through Supabase, then the caller
+     * Sign the caller out everywhere through the auth sidecar, then the caller
      * signs out locally too. A 401 here means the token is already gone.
      */
     signOutEverywhere: (): Promise<void> =>

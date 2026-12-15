@@ -14,7 +14,7 @@ pkill -f -- "--port $serve_web --strictPort" 2>/dev/null || true
 pkill -f -- "uvicorn erp_api.main:app --host 127.0.0.1 --port $serve_api" 2>/dev/null || true
 sleep 1
 
-# Free the ticket's private Supabase stack (containers and data); best effort.
+# Free the ticket's private stack (its sidecar, database and bucket); best effort.
 "$SKILL_DIR/scripts/branch-stack.sh" down "$ISSUE" > /dev/null 2>&1 || true
 
 if [[ -d "$WT" ]]; then

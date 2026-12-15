@@ -56,7 +56,7 @@ create policy tenant_isolation on webhooks.webhook_secret
 
 grant usage on schema webhooks to erp_engine;
 grant select, insert, update, delete on webhooks.webhook_secret to erp_engine;
-revoke all on webhooks.webhook_secret from public, anon, authenticated;
+revoke all on webhooks.webhook_secret from public;
 
 create index if not exists ix_webhook_secret_tenant
   on webhooks.webhook_secret (tenant_id);
@@ -89,7 +89,7 @@ create policy tenant_isolation on webhooks.delivery_log
   with check (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
 
 grant select, insert, update, delete on webhooks.delivery_log to erp_engine;
-revoke all on webhooks.delivery_log from public, anon, authenticated;
+revoke all on webhooks.delivery_log from public;
 
 create index if not exists ix_delivery_log_subscription
   on webhooks.delivery_log (tenant_id, subscription_id, created_at desc, delivery_id desc);

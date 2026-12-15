@@ -35,4 +35,4 @@ packages = ["src/erp_printing"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
-markers = ["db: needs a live Supabase Postgres (local `supabase start`)"]
+markers = ["db: needs a live Postgres database (`erp db migrate`, then `erp modules install --all`)"]

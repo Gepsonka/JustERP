@@ -33,7 +33,7 @@ from erp_core.metadata.indexes import (
 
 
 def _database_url() -> str:
-    return os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres")
+    return os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 
 
 async def _connect() -> asyncpg.Connection:
@@ -63,7 +63,7 @@ def test_tenant_suffix_is_first_eight_hex() -> None:
 
 
 def test_naming_vectors_match_sql_helpers() -> None:
-    # Shared vectors with supabase/tests/019_entity_indexes_test.sql: the
+    # Shared vectors with db/tests/019_entity_indexes_test.sql: the
     # Python and SQL helpers must produce byte-identical names.
     assert field_index_name("sales_order_item", "posting_date") == (
         "ix_sales_order_item_tenant_id_posting_date"

@@ -22,9 +22,7 @@ from erp_masterdata.errors import MissingRateError, UnknownCurrencyError
 from erp_masterdata.fixtures import ensure_fixtures
 from erp_masterdata.money import convert_currency, get_rate
 
-ADMIN_DSN = os.environ.get(
-    "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
-)
+ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 
 pytestmark = pytest.mark.db
 

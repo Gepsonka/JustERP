@@ -1,0 +1,44 @@
+"""The repository's docker-compose.yml quick start (issue #328).
+
+Every service reaches Postgres inside the compose network: a URL from the
+host-side ``.env`` (``127.0.0.1``) points at the container itself there and
+breaks the platform API's owner connections. The compose ``db`` publishes a
+different default host port than the orchestrate harness's shared instance
+(``justerp-pg`` on 55432), so both run on one machine.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+yaml = pytest.importorskip("yaml")
+
+ROOT = Path(__file__).resolve().parents[3]
+
+
+def _compose() -> dict[str, Any]:
+    document = yaml.safe_load((ROOT / "docker-compose.yml").read_text())
+    assert isinstance(document, dict)
+    return document
+
+
+def test_every_database_url_points_at_the_compose_db() -> None:
+    services = _compose()["services"]
+    seen = set()
+    for name, service in services.items():
+        for variable, value in (service.get("environment") or {}).items():
+            if variable.endswith("DATABASE_URL"):
+                seen.add((name, variable))
+                assert "@db:5432/justerp" in str(value), f"{name}.{variable} = {value}"
+    # The platform API paths need the owner URL in the api and the worker.
+    assert {("api", "DATABASE_URL"), ("worker", "DATABASE_URL")} <= seen
+    assert {("migrate", "DATABASE_URL"), ("auth", "AUTH_DATABASE_URL")} <= seen
+
+
+def test_compose_db_port_differs_from_the_harness_instance() -> None:
+    ports = _compose()["services"]["db"]["ports"]
+    assert ports == ["127.0.0.1:${POSTGRES_PORT:-55433}:5432"]
+    assert "127.0.0.1:55433/justerp" in (ROOT / ".env.example").read_text()

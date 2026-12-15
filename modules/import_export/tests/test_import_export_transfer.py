@@ -39,9 +39,7 @@ from erp_import_export import limits, mapping, parse
 from fastapi import FastAPI
 from scratch import drop_widget, ensure_widget
 
-ADMIN_DSN = os.environ.get(
-    "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
-)
+ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 
 pytestmark = pytest.mark.db
 

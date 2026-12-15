@@ -46,16 +46,22 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.database.engineUrl.existingSecret.name }}
                   key: {{ .Values.database.engineUrl.existingSecret.key }}
-            - name: SUPABASE_ANON_KEY
+            {{- with .Values.database.ownerUrl.existingSecret }}
+            {{- if .name }}
+            # Opt-in owner URL (database.ownerUrl): runtime installs and bundles.
+            - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Values.secrets.backend }}
-                  key: anonKey
-            - name: SUPABASE_SERVICE_ROLE_KEY
+                  name: {{ .name }}
+                  key: {{ .key }}
+            {{- end }}
+            {{- end }}
+            # The engine's credential for the sidecar's internal listener.
+            - name: AUTH_INTERNAL_SECRET
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Values.secrets.backend }}
-                  key: serviceRoleKey
+                  name: {{ .Values.auth.secretRef }}
+                  key: AUTH_INTERNAL_SECRET
             - name: S3_ACCESS_KEY
               valueFrom:
                 secretKeyRef:
@@ -69,8 +75,6 @@ spec:
           envFrom:
             - configMapRef:
                 name: {{ include "justerp.fullname" . }}-config
-            - secretRef:
-                name: {{ .Values.supabase.jwtSecretRef }}
           ports:
             - name: http
               containerPort: 8000

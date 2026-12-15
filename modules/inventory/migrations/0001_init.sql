@@ -142,7 +142,7 @@ create policy tenant_isolation on inventory.reorder_state
 
 grant usage on schema inventory to erp_engine;
 grant select, insert, update, delete on inventory.reorder_state to erp_engine;
-revoke all on inventory.reorder_state from public, anon, authenticated;
+revoke all on inventory.reorder_state from public;
 
 create index if not exists ix_reorder_state_tenant
   on inventory.reorder_state (tenant_id);

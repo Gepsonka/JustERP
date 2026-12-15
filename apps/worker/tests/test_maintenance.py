@@ -29,12 +29,10 @@ from erp_worker.maintenance import (
 )
 from erp_worker.runner import HandlerContext, resolve_engine_dsn
 
-ADMIN_DSN = os.environ.get(
-    "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
-)
+ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 WORKER_DSN = os.environ.get(
     "WORKER_DATABASE_URL",
-    "postgresql://erp_worker:postgres@127.0.0.1:54322/postgres",
+    "postgresql://erp_worker:postgres@127.0.0.1:55433/justerp",
 )
 ENGINE_DSN = resolve_engine_dsn(WORKER_DSN)
 
@@ -193,10 +191,7 @@ async def test_only_worker_role_may_execute_maintenance_functions(
             "SELECT has_function_privilege('erp_engine', $1, 'EXECUTE')", signature
         )
         assert not await admin.fetchval(
-            "SELECT has_function_privilege('anon', $1, 'EXECUTE')", signature
-        )
-        assert not await admin.fetchval(
-            "SELECT has_function_privilege('authenticated', $1, 'EXECUTE')", signature
+            "SELECT has_function_privilege('public', $1, 'EXECUTE')", signature
         )
     # The denial is real, not just catalog metadata: the engine role gets
     # permission denied when it tries. The passing runs above therefore

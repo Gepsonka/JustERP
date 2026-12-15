@@ -6,7 +6,7 @@
 -- moved out of the kernel; the project has no release, so no data
 -- migration: a build without this module has none of these tables, and a
 -- database provisioned before the move keeps the old `core.transfer_job`
--- table as an orphan — reset with `supabase db reset --local`, then
+-- table as an orphan — reset with `erp db reset`, then
 -- `erp modules install --all`).
 --
 -- Bulk data moves through the single write path, so large files cannot run
@@ -73,4 +73,4 @@ create policy tenant_isolation on import_export.transfer_job
   using (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
   with check (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
 grant select, insert, update, delete on import_export.transfer_job to erp_engine;
-revoke all on import_export.transfer_job from public, anon, authenticated;
+revoke all on import_export.transfer_job from public;

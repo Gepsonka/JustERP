@@ -805,9 +805,7 @@ async def test_burst_invalidations_coalesce_and_stay_bounded(monkeypatch: Any) -
 # Database tests: cached fetch, tenant isolation, unknown entities.
 # ---------------------------------------------------------------------------
 
-ADMIN_DSN = os.environ.get(
-    "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
-)
+ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 
 
 @pytest_asyncio.fixture

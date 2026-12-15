@@ -13,8 +13,12 @@ web:
   tag: test
   pullPolicy: Never
   replicaCount: 1
-supabase:
-  url: http://supabase-stub:54321
+auth:
+  repository: justerp-auth-stub
+  tag: test
+  pullPolicy: Never
+  replicaCount: 1
+publicUrl: http://justerp.kind.test
 moduleStore:
   accessModes: [ReadWriteOnce]
 api:

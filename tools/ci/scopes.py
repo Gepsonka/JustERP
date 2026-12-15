@@ -175,6 +175,7 @@ def outputs(selected: set[str], scopes: dict[str, Scope]) -> dict[str, str]:
         "minimal": flag("minimal"),
         "standard": flag("standard"),
         "upgrade": flag("upgrade"),
+        "selfhost": flag("selfhost"),
         "summary": ", ".join(s.name for s in chosen) or "nothing to test",
     }
 

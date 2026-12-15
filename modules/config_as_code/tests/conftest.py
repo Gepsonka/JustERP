@@ -28,12 +28,10 @@ _API_TESTS = Path(__file__).resolve().parents[3] / "apps" / "api" / "tests"
 if str(_API_TESTS) not in sys.path:
     sys.path.insert(0, str(_API_TESTS))
 
-ADMIN_DSN = os.environ.get(
-    "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
-)
+ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 ENGINE_DSN = os.environ.get(
     "ENGINE_DATABASE_URL",
-    "postgresql://erp_engine:postgres@127.0.0.1:54322/postgres",
+    "postgresql://erp_engine:postgres@127.0.0.1:55433/justerp",
 )
 AUTH_URL = os.environ.get("AUTH_INTERNAL_URL", "http://127.0.0.1:8002").rstrip("/")
 INTERNAL_SECRET = os.environ.get("AUTH_INTERNAL_SECRET", "")

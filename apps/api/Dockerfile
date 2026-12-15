@@ -15,18 +15,26 @@ COPY apps/api ./apps/api
 COPY apps/mcp ./apps/mcp
 COPY apps/worker ./apps/worker
 COPY tools/erp-cli ./tools/erp-cli
+# Every uv workspace member, or `uv sync --locked` sees a different workspace.
+COPY tools/bench ./tools/bench
 COPY modules ./modules
 RUN --mount=type=cache,target=/root/.cache/uv \
   uv sync --locked --no-dev --no-editable --package erp-api --package erp-worker --package erp-cli
 
 FROM python:${PYTHON_VERSION}-slim-bookworm AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PATH="/app/.venv/bin:$PATH"
+# The CLI is installed into the venv, outside the tree: `erp db migrate`,
+# `erp modules install` and `erp tenant create` find db/, modules/ and
+# schemas/ here.
+ENV JUSTERP_REPO_ROOT=/app
 RUN useradd --uid 10000 --create-home --shell /usr/sbin/nologin app
 WORKDIR /app
 COPY --from=builder /app/.venv ./.venv
 COPY --from=builder /src/packages ./packages
 COPY --from=builder /src/apps ./apps
 COPY --from=builder /src/modules ./modules
+COPY db/migrations ./db/migrations
+COPY schemas ./schemas
 COPY --from=builder /src/tools ./tools
 COPY --from=builder /src/pyproject.toml /src/uv.lock ./
 USER app

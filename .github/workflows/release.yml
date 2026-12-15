@@ -47,6 +47,7 @@ jobs:
       minimal: true
       standard: true
       upgrade: true
+      selfhost: true
       openapi: true
       base: ""
       head: ""

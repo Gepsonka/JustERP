@@ -32,9 +32,7 @@ from erp_core.modules.lifecycle import (
 from erp_core.modules.manifest import ModuleManifest
 from erp_core.modules.registration import Module, TenantContext
 
-ADMIN_DSN = os.environ.get(
-    "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
-)
+ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 
 pytestmark = pytest.mark.db
 

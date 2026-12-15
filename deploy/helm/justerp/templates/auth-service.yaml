@@ -1,0 +1,39 @@
+# The sidecar's public listener, the one the ingress routes `/auth` to.
+# The internal listener has its own Service below.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "justerp.fullname" . }}-auth
+  labels:
+    {{- include "justerp.labels" . | nindent 4 }}
+    app.kubernetes.io/component: auth
+spec:
+  type: {{ .Values.service.auth.type }}
+  ports:
+    - port: {{ .Values.service.auth.port }}
+      targetPort: http
+      protocol: TCP
+      name: http
+  selector:
+    {{- include "justerp.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: auth
+---
+# The engine-only admin API. Always ClusterIP, whatever `service.auth.type`
+# says: it must never be reachable from outside the cluster.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "justerp.fullname" . }}-auth-internal
+  labels:
+    {{- include "justerp.labels" . | nindent 4 }}
+    app.kubernetes.io/component: auth
+spec:
+  type: ClusterIP
+  ports:
+    - port: {{ .Values.service.auth.internalPort }}
+      targetPort: internal
+      protocol: TCP
+      name: internal
+  selector:
+    {{- include "justerp.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: auth

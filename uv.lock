@@ -730,6 +730,7 @@ dependencies = [
     { name = "erp-core" },
     { name = "fastapi" },
     { name = "pydantic-settings" },
+    { name = "python-multipart" },
     { name = "uvicorn", extra = ["standard"] },
 ]
 
@@ -747,6 +748,7 @@ requires-dist = [
     { name = "erp-core", editable = "packages/erp-core" },
     { name = "fastapi", specifier = ">=0.115" },
     { name = "pydantic-settings", specifier = ">=2.5" },
+    { name = "python-multipart", specifier = ">=0.0.9" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.30" },
 ]
 

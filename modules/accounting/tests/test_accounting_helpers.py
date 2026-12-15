@@ -22,9 +22,7 @@ from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.testing import create_identity_user, delete_identity_user
 from fastapi import FastAPI
 
-ADMIN_DSN = os.environ.get(
-    "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
-)
+ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 
 
 async def make_member(admin: asyncpg.Connection, tag: str, roles: list[str]) -> dict[str, Any]:

@@ -114,7 +114,7 @@ not cache. Result links stop working after the 7-day expiry; rows
 themselves are kept until a maintenance job deletes them. Heavy
 reports belong on a read replica (a `reporting.read_replica_url`
 setting, documented but not wired); expensive repeating aggregates
-belong in a materialized view refreshed by pg_cron (a documented
+belong in a materialized view refreshed by a scheduled worker job (a documented
 follow-up).
 
 ## Testing a report

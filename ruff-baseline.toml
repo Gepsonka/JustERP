@@ -46,7 +46,6 @@
 "apps/api/src/erp_api/resource/timeline.py" = ["C901", "PLR0912", "PLR0915", "PLR2004", "S608"]
 "apps/api/src/erp_api/resource/write.py" = ["C901", "PLR0912", "PLR0915", "PLR2004", "S101", "S608"]
 "apps/api/src/erp_api/shares.py" = ["S101"]
-"apps/api/src/erp_api/supabase_admin.py" = ["PLR2004", "PLW0603"]
 "apps/api/src/erp_api/tenants.py" = ["D205"]
 "apps/api/src/erp_api/users.py" = ["ARG001", "C901", "PLR0917", "PLR2004", "S101", "S608", "TRY301"]
 "apps/api/tests/pilot_fixture.py" = ["S608"]

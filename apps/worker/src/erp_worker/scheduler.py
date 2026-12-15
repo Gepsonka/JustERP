@@ -1,7 +1,7 @@
 """``@scheduled`` loop (issue #30, ``ARCHITECTURE.md`` §13.3).
 
-pg_cron is not available in the local Supabase image, so the worker
-itself ticks schedules: one iteration per ``interval_seconds`` takes a
+JustERP needs no database extension but pgcrypto (no pg_cron), so the
+worker itself ticks schedules: one iteration per ``interval_seconds`` takes a
 session-level advisory lock (``SCHEDULER_LOCK_KEY``) so two workers never
 fan out the same tick, then enqueues one job message per active tenant
 for every schedule whose cron fired since its last tick.
@@ -38,7 +38,7 @@ class SchedulerSettings(BaseSettings):
     model_config = SettingsConfigDict(populate_by_name=True, env_prefix="WORKER_")
 
     database_url: SecretStr = Field(
-        default=SecretStr("postgresql://erp_worker:postgres@127.0.0.1:54322/postgres"),
+        default=SecretStr("postgresql://erp_worker:postgres@127.0.0.1:55433/justerp"),
     )
     schedule_interval_seconds: float = Field(default=30.0, ge=5.0, le=3600.0)
     pool_max_size: int = Field(default=5, ge=1, le=50)

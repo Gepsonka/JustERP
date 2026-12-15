@@ -1,6 +1,6 @@
 """Transport-level tests for the built-in Postgres queue (issue #325).
 
-``supabase/tests/053_queue_functions_test.sql`` covers send/read/vt/archive
+``db/tests/053_queue_functions_test.sql`` covers send/read/vt/archive
 and crash-replay in pgTAP; two-session concurrency lives here: these tests
 exercise the transport the way the worker uses it (worker/engine connections,
 ``asyncio.gather`` concurrency) and guard the exact SQL the worker sends.
@@ -24,12 +24,10 @@ import pytest
 import pytest_asyncio
 from erp_worker.runner import resolve_engine_dsn
 
-ADMIN_DSN = os.environ.get(
-    "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
-)
+ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 WORKER_DSN = os.environ.get(
     "WORKER_DATABASE_URL",
-    "postgresql://erp_worker:postgres@127.0.0.1:54322/postgres",
+    "postgresql://erp_worker:postgres@127.0.0.1:55433/justerp",
 )
 ENGINE_DSN = resolve_engine_dsn(WORKER_DSN)
 

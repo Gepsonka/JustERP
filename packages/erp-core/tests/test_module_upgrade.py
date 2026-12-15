@@ -43,9 +43,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools" / "ci"))
 import upgrade_fixtures as uf
 import upgrade_snapshot as snap
 
-ADMIN_DSN = os.environ.get(
-    "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
-)
+ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 

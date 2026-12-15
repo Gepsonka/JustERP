@@ -28,12 +28,10 @@ from erp_worker.indexes import (
 )
 from erp_worker.runner import HandlerContext, resolve_engine_dsn
 
-ADMIN_DSN = os.environ.get(
-    "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
-)
+ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 WORKER_DSN = os.environ.get(
     "WORKER_DATABASE_URL",
-    "postgresql://erp_worker:postgres@127.0.0.1:54322/postgres",
+    "postgresql://erp_worker:postgres@127.0.0.1:55433/justerp",
 )
 ENGINE_DSN = resolve_engine_dsn(WORKER_DSN)
 

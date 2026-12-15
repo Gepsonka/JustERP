@@ -20,11 +20,9 @@ import pytest_asyncio
 from erp_core.db import close_pool, engine_transaction_for
 from erp_core.testing import create_identity_user, delete_identity_user
 
-ADMIN_DSN = os.environ.get(
-    "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
-)
+ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 ENGINE_DSN = os.environ.get(
-    "ENGINE_DATABASE_URL", "postgresql://erp_engine:postgres@127.0.0.1:54322/postgres"
+    "ENGINE_DATABASE_URL", "postgresql://erp_engine:postgres@127.0.0.1:55433/justerp"
 )
 
 pytestmark = pytest.mark.db

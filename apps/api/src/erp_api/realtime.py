@@ -1,6 +1,6 @@
 """Server-sent events stream for live invalidation hints (``ARCHITECTURE.md`` §17.3).
 
-Replaces Supabase Realtime Broadcast: the worker dispatcher notifies the
+The worker dispatcher notifies the
 ``realtime_hints`` channel per entity event (``apps/worker``), and this
 module fans hints out to SSE subscribers in memory. Hints are
 ``{entity, id, version, event}`` with no field values; clients refetch

@@ -20,7 +20,7 @@ from erp_core.deps import RequestContext, get_request_context
 from erp_core.testing import create_identity_user, delete_identity_user
 from fastapi import FastAPI
 
-DEFAULT_DSN = "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+DEFAULT_DSN = "postgresql://postgres:postgres@127.0.0.1:55433/justerp"
 ADMIN_DSN = os.environ.get("DATABASE_URL")
 
 

@@ -9,7 +9,7 @@ paths.
 Supported paths only (the point is to prove the setup works):
 
 * tenant, roles and memberships: the same ``core``/``auth`` rows the
-  ``erp tenant create`` CLI writes (no Supabase network in pytest: the
+  ``erp tenant create`` CLI writes (no auth sidecar network in pytest: the
   JWT layer is stubbed via ``dependency_overrides`` like the other
   suites);
 * module enablement: the activation service
@@ -55,11 +55,9 @@ from erp_core.modules.manifest import ModuleManifest
 from erp_core.testing import create_identity_user, delete_identity_user
 from fastapi import FastAPI
 
-ADMIN_DSN = os.environ.get(
-    "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
-)
+ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 ENGINE_DSN = os.environ.get(
-    "ENGINE_DATABASE_URL", "postgresql://erp_engine:postgres@127.0.0.1:54322/postgres"
+    "ENGINE_DATABASE_URL", "postgresql://erp_engine:postgres@127.0.0.1:55433/justerp"
 )
 
 #: The pilot enables exactly these modules (strict enablement).

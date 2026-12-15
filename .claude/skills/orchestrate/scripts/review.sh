@@ -5,7 +5,7 @@
 #        review.sh <issue-number> --only static|tests|e2e [--db] [--docs]     one part of the review (see below)
 #        review.sh <issue-number> --waive-e2e "<reason>"                       record the e2e part as waived (test/doc-only change)
 #        review.sh <issue-number> --finalize                                   re-check whether every part passed for this commit
-#   --db    also start the branch's own Supabase stack (migrations, modules) and run pgTAP against it
+#   --db    also bring up the branch's own stack (database, sidecar, bucket) and run pgTAP against it
 #   --e2e   also run every Playwright spec (on this issue's own port)
 #   --docs  also build the Docusaurus site
 # The Python tests always run in a private database built from the branch's migrations (see below).
@@ -20,6 +20,7 @@
 # reviewed-sha is written, which is what merge.sh --local-green checks. Without --only everything selected runs in one
 # go and reviewed-sha is written directly (the verdicts are not required then).
 source "$(dirname "$0")/common.sh"
+source "$(dirname "$0")/instance.sh"
 require_issue "${1:-}"
 DB=""; E2E=""; DOCS=""; ONLY=""; PREPARE=""; WAIVE=""; FINALIZE=""
 shift
@@ -131,28 +132,27 @@ export FORCE_COLOR=1
 
 want() { [[ -z "$ONLY" || "$ONLY" == "$1" ]]; }
 
-# A private database per review, built like CI's: shim for the supabase-managed schemas, every
-# migration of this branch in order, then `erp modules install --all`. The shared dev database is
-# used by every agent at once, and its fixed-name scratch tables (t99.widget) and unmerged
-# migrations made reviews fail whenever an agent ran its own tests at the same moment.
-DB_BASE="${ORCH_DB_BASE:-postgresql://postgres:postgres@127.0.0.1:54322}"
-REVIEW_DB="erp_review_$ISSUE"
-drop_review_db() { psql "$DB_BASE/postgres" -q -c "drop database if exists $REVIEW_DB with (force)" > /dev/null 2>&1 || true; }
+# A private database per review, built like CI's in the shared instance (instance.sh): every migration of this
+# branch from scratch with `erp db migrate`, then `erp modules install --all`. Other databases in the instance
+# (the ticket's own, other reviews, the dev database) are never touched, so an agent running its own tests at the
+# same moment cannot make the review fail.
+REVIEW_DB="justerp_review_$ISSUE"
+drop_review_db() { container_running "$PG_CONTAINER" && drop_database "$REVIEW_DB" > /dev/null 2>&1 || true; }
 setup_review_db() {
-  drop_review_db
-  psql "$DB_BASE/postgres" -q -v ON_ERROR_STOP=1 -c "create database $REVIEW_DB" || return 1
-  psql "$DB_BASE/$REVIEW_DB" -q -v ON_ERROR_STOP=1 -f "$SKILL_DIR/scripts/review-db-shim.sql" || return 1
-  local f
-  for f in supabase/migrations/*.sql; do
-    psql "$DB_BASE/$REVIEW_DB" -q -v ON_ERROR_STOP=1 -f "$f" > /dev/null || { echo "migration $f failed"; return 1; }
-  done
+  # Runs in check's subshell: the lock (instance.sh) covers the instance start and the migration that may create
+  # the cluster-wide roles, and is released however that ends.
+  instance_lock || return 1
+  local migrated=0
+  ensure_pg_instance "$WT" && drop_database "$REVIEW_DB" > /dev/null && create_database "$REVIEW_DB" \
+    && uv run --all-packages --all-groups erp db migrate > /dev/null && migrated=1
+  instance_unlock
+  [[ "$migrated" == 1 ]] || return 1
   uv run --all-packages --all-groups erp modules install --all
 }
 # Exported here, not inside setup_review_db: `check` runs its command in a subshell.
-REVIEW_HOST="${DB_BASE#postgresql://postgres:postgres@}"
-export DATABASE_URL="$DB_BASE/$REVIEW_DB"
-export ENGINE_DATABASE_URL="postgresql://erp_engine:postgres@$REVIEW_HOST/$REVIEW_DB"
-export WORKER_DATABASE_URL="postgresql://erp_worker:postgres@$REVIEW_HOST/$REVIEW_DB"
+export DATABASE_URL="$PG_ADMIN/$REVIEW_DB"
+export ENGINE_DATABASE_URL="postgresql://erp_engine:postgres@$PG_HOST/$REVIEW_DB"
+export WORKER_DATABASE_URL="postgresql://erp_worker:postgres@$PG_HOST/$REVIEW_DB"
 # Only the part that builds the database may drop it again (parts of one ticket run side by side).
 if want tests; then trap drop_review_db EXIT; fi
 failed=0
@@ -192,9 +192,9 @@ fi
 if want tests; then
   check "private database (all migrations from scratch + modules install)" setup_review_db
   if [[ "$DB" == "--db" ]]; then
-    # The branch's own stack first: pytest then also runs the storage integration tests against the stack's private
-    # RustFS (S3_TEST_ENDPOINT). Never another project's S3 on this machine.
-    check "branch stack up (migrations applied, modules installed, private RustFS)" "$SKILL_DIR/scripts/branch-stack.sh" up "$ISSUE"
+    # The branch's own stack first: pytest then also runs the storage integration tests against the stack's own
+    # bucket in the shared RustFS (S3_TEST_ENDPOINT). Never another project's S3 on this machine.
+    check "branch stack up (migrations applied, modules installed, own bucket)" "$SKILL_DIR/scripts/branch-stack.sh" up "$ISSUE"
     if [[ -f "$STATE/stack.env" ]]; then
       while IFS='=' read -r key value; do
         case "$key" in S3_ENDPOINT_URL|S3_TEST_ENDPOINT|S3_BUCKET|S3_ACCESS_KEY|S3_SECRET_KEY|S3_REGION) export "$key=$value" ;; esac
@@ -209,9 +209,9 @@ if want tests; then
   done
   check "unit tests" pnpm test:unit
   if [[ "$DB" == "--db" ]]; then
-    # The branch's own Supabase stack (see branch-stack.sh): its migrations are applied from scratch on the first
-    # start and incrementally afterwards, the modules are installed, and pgTAP runs against a real auth schema.
-    # The shared dev stack is never touched.
+    # The branch's own database (see branch-stack.sh): its migrations are applied from scratch on the first start
+    # and incrementally afterwards (recreated when an applied one changed), the modules are installed, and pgTAP
+    # runs against it with `erp db test`. The dev database is never touched.
     check "pgTAP (branch stack)" "$SKILL_DIR/scripts/branch-stack.sh" test "$ISSUE"
   fi
 fi

@@ -102,7 +102,7 @@ def release_repo(tmp_path: Path) -> Path:
     ]
     _write_tree(repo, v2, extra_migration=True)
     (repo / "modules" / "aaaflow" / "metadata" / "views" / "Widget.list.yaml").unlink()
-    (repo / "supabase" / "migrations" / PLATFORM_PROBE).write_text(
+    (repo / "db" / "migrations" / PLATFORM_PROBE).write_text(
         "-- previous-release flow probe (issue #42): trivial platform file\nselect 1;\n"
     )
     _git(repo, "add", ".")

@@ -25,11 +25,11 @@ Follow the `clean-code` principles. Production code conventions are owned by `re
 
 # Test Pyramid for This Project
 
-| Level                | Tool                                                               | What it covers                                                                                                                                  | Share           |
-| -------------------- | ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
-| **Unit**             | Vitest                                                             | Pure functions: metadata → Zod builder, filter DSL serialization, expression evaluator, formatters, query key factories, view patch application | Many            |
-| **Component / hook** | Vitest + Testing Library + MSW                                     | Widgets, FormView/ListView with fixture metadata, custom hooks, slots, actions                                                                  | Many            |
-| **E2E**              | Playwright against the real stack (local Supabase + FastAPI + web) | Critical business flows and cross-module extensions                                                                                             | Few, high value |
+| Level                | Tool                                                                        | What it covers                                                                                                                                  | Share           |
+| -------------------- | --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
+| **Unit**             | Vitest                                                                      | Pure functions: metadata → Zod builder, filter DSL serialization, expression evaluator, formatters, query key factories, view patch application | Many            |
+| **Component / hook** | Vitest + Testing Library + MSW                                              | Widgets, FormView/ListView with fixture metadata, custom hooks, slots, actions                                                                  | Many            |
+| **E2E**              | Playwright against the real stack (Postgres + auth sidecar + FastAPI + web) | Critical business flows and cross-module extensions                                                                                             | Few, high value |
 
 **Do not** E2E-test what a component test can prove. **Do not** unit-test framework behavior (that React renders, that Zod parses strings).
 
@@ -108,7 +108,7 @@ it("shows a conflict prompt when the document changed on the server", async () =
 - Fake timers (`vi.useFakeTimers({ shouldAdvanceTime: true })`) for debounce and polling; always restore.
 - Freeze dates with `vi.setSystemTime` for date defaults (`today`) and naming previews.
 - Seed or stub UUID generation when IDs appear in output.
-- No real network, no real Supabase, no `setTimeout` waits.
+- No real network, no real database or auth sidecar, no `setTimeout` waits.
 
 ## What to cover for engine and module code
 
@@ -201,7 +201,7 @@ test("sales user submits an order and stock is reserved", async ({ api, salesOrd
 - `trace: "on-first-retry"`, `screenshot: "only-on-failure"`, `video: "retain-on-failure"`.
 - `retries` only in CI (max 2). A test that needs retries to pass is flaky: open a ticket and fix it.
 - `fullyParallel: true`. Projects for Chromium at minimum; add Firefox/WebKit for release pipelines.
-- `webServer` starts the web app; the API and local Supabase start in CI setup.
+- `webServer` starts the web app; the database, auth sidecar and API start in CI setup.
 
 ---
 

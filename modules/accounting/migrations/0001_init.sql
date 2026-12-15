@@ -34,7 +34,7 @@ returns boolean language sql immutable as $$
 $$;
 
 revoke all on function accounting.is_finite_amount(numeric)
-  from public, anon, authenticated;
+  from public;
 
 -- CHECK constraints evaluate as the calling role, so the engine needs
 -- execute rights (trigger functions need none: firing a trigger never
@@ -317,7 +317,7 @@ create trigger fiscal_year_no_overlap
   for each row execute function accounting.enforce_fiscal_year_no_overlap();
 
 revoke all on function accounting.enforce_fiscal_year_no_overlap()
-  from public, anon, authenticated;
+  from public;
 
 -- GL posting guards: the account must be a live leaf of the same tenant
 -- (reversals skip only the group/disabled checks — posted history must
@@ -475,7 +475,7 @@ create trigger gl_posting_guards
   for each row execute function accounting.enforce_gl_posting_guards();
 
 revoke all on function accounting.enforce_gl_posting_guards()
-  from public, anon, authenticated;
+  from public;
 
 -- Balanced-voucher guard: sum(debit) = sum(credit) per voucher at
 -- commit (issue #59 acceptance criterion). A CONSTRAINT trigger,
@@ -526,7 +526,7 @@ create constraint trigger gl_voucher_balanced
   for each row execute function accounting.enforce_gl_voucher_balanced();
 
 revoke all on function accounting.enforce_gl_voucher_balanced()
-  from public, anon, authenticated;
+  from public;
 
 -- Account guards: posted accounts keep their shape, parents are groups,
 -- and nothing with history or children disappears (hard delete and
@@ -639,7 +639,7 @@ create trigger account_guards_delete
   for each row execute function accounting.enforce_account_guards();
 
 revoke all on function accounting.enforce_account_guards()
-  from public, anon, authenticated;
+  from public;
 
 -- Period guards: closing state changes only through the module routes
 -- (period `is_closed` is read-only in metadata and periods have no
@@ -688,7 +688,7 @@ create trigger period_guards_delete
   for each row execute function accounting.enforce_period_guards();
 
 revoke all on function accounting.enforce_period_guards()
-  from public, anon, authenticated;
+  from public;
 
 -- Fiscal years with periods cannot be deleted (hard or soft): the
 -- periods would orphan. A closed year's dates are frozen as well:
@@ -715,7 +715,7 @@ create trigger fiscal_year_delete_guard
   for each row execute function accounting.enforce_fiscal_year_delete_guard();
 
 revoke all on function accounting.enforce_fiscal_year_delete_guard()
-  from public, anon, authenticated;
+  from public;
 
 -- A closed year's dates are frozen: moving them would detach posted
 -- entries and periods from the close. Reopen first.
@@ -739,7 +739,7 @@ create trigger fiscal_year_frozen_dates
   for each row execute function accounting.enforce_fiscal_year_frozen_dates();
 
 revoke all on function accounting.enforce_fiscal_year_frozen_dates()
-  from public, anon, authenticated;
+  from public;
 
 -- Period date guard: monthly periods of one tenant never overlap and
 -- always sit inside their fiscal year. Dates stay editable through the
@@ -799,4 +799,4 @@ create trigger period_dates
   for each row execute function accounting.enforce_period_dates();
 
 revoke all on function accounting.enforce_period_dates()
-  from public, anon, authenticated;
+  from public;

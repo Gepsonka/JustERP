@@ -1,6 +1,6 @@
 # Non-secret configuration for every backend container. Secrets arrive
-# via SecretKeyRefs (see the Deployments); JWT keys arrive via the
-# `supabase.jwtSecretRef` Secret (keys JWT_JWKS_URL/AUD/ISS).
+# via SecretKeyRefs (see the Deployments). The api verifies the auth
+# sidecar's tokens through its JWKS, in-cluster.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -8,7 +8,10 @@ metadata:
   labels:
     {{- include "justerp.labels" . | nindent 4 }}
 data:
-  SUPABASE_URL: {{ .Values.supabase.url | quote }}
+  JWT_JWKS_URL: {{ printf "%s/auth/jwks" (include "justerp.authPublicService" .) | quote }}
+  JWT_ISS: {{ printf "%s/auth" (include "justerp.publicUrl" .) | quote }}
+  JWT_AUD: {{ .Values.auth.jwtAudience | quote }}
+  AUTH_INTERNAL_URL: {{ include "justerp.authInternalService" . | quote }}
   S3_ENDPOINT_URL: {{ include "justerp.s3endpoint" . | quote }}
   S3_BUCKET: {{ .Values.s3.bucket | quote }}
   S3_REGION: {{ .Values.s3.region | quote }}

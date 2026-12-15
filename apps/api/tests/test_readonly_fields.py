@@ -35,9 +35,7 @@ from erp_core.testing import create_identity_user, delete_identity_user
 from fastapi import FastAPI
 from scratch import delete_gauge_rows, drop_gauge, ensure_gauge
 
-ADMIN_DSN = os.environ.get(
-    "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
-)
+ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 
 pytestmark = pytest.mark.db
 

@@ -21,7 +21,7 @@ from erp_core.testing import create_identity_user, delete_identity_user
 from fastapi import FastAPI
 
 #: The CI job's local stack address (the default DSN there IS the stack).
-DEFAULT_DSN = "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+DEFAULT_DSN = "postgresql://postgres:postgres@127.0.0.1:55433/justerp"
 
 #: Module-level value only: resolving without a URL is lazy so collection and
 #: the non-db tests work everywhere (the CI job sets no DATABASE_URL).
@@ -37,7 +37,7 @@ def admin_dsn() -> str:
     """Resolve the test database URL, or refuse to guess across stacks.
 
     A developer machine without the ticket ``.stack.env`` must never fall
-    back to the shared dev database at :54322; CI has no URL in the
+    back to the default (shared) dev database; CI has no URL in the
     per-module job, and there the default DSN *is* the job's stack, so it
     stays allowed. Resolved lazily so importing the helpers (and
     collecting the non-db tests) never touches the environment.

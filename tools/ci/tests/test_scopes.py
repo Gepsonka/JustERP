@@ -91,7 +91,7 @@ def test_lockfiles_run_their_kind_and_licenses() -> None:
 def test_migrations_and_modules_run_db() -> None:
     # Platform migrations also reselect the upgrade suite (issue #42)
     # and the pilot flows (issue #58, via the db scope).
-    assert run("supabase/migrations/0004_x.sql") == {"db", "pilot", "upgrade", "lint"}
+    assert run("db/migrations/0004_x.sql") == {"db", "pilot", "upgrade", "lint", "selfhost"}
     selected = run("modules/crm/migrations/0003_x.sql")
     assert {"module-crm", "db", "upgrade"} <= selected
     assert "mcp" not in selected
@@ -121,7 +121,7 @@ def test_docs_only_change_runs_only_the_docs_check() -> None:
         "web",
     }
     # The identity migration also runs the sidecar's schema-drift test.
-    assert "auth" in run("supabase/migrations/0069_identity.sql")
+    assert "auth" in run("db/migrations/0069_identity.sql")
     # Docs plus code: both run (bench, api-reference and openapi-contract
     # follow the API change; licenses follows the Python change for the
     # platform-dependency gate).
@@ -307,7 +307,7 @@ def test_upgrade_scope_selection() -> None:
     # itself changes -- and nothing else pulls it in.
     assert "upgrade" in run("packages/erp-core/src/erp_core/metadata/compiler.py")
     assert "upgrade" in run("tools/erp-cli/src/erp_cli/modules.py")
-    assert "upgrade" in run("supabase/migrations/0004_x.sql")
+    assert "upgrade" in run("db/migrations/0004_x.sql")
     assert "upgrade" in run("modules/crm/backend/src/erp_crm/service.py")
     assert "upgrade" in run("modules/crm/metadata/entities/customer.yaml")
     assert "upgrade" in run("tools/ci/upgrade_snapshot.py")
@@ -315,6 +315,32 @@ def test_upgrade_scope_selection() -> None:
     assert "upgrade" not in run("apps/api/src/erp_api/main.py")
     assert "upgrade" not in run("apps/worker/src/erp_worker/dispatcher.py")
     assert "upgrade" not in run("packages/ui/src/theme/css.ts")
+
+
+def test_selfhost_scope_selection() -> None:
+    # Issue #328: the compose quick start reruns when its files, the images
+    # it builds, the platform migrations or the auth sidecar change, never
+    # for a business module or an unrelated platform change.
+    for path in (
+        "docker-compose.yml",
+        ".env.example",
+        "db/Dockerfile",
+        "db/migrations/0004_x.sql",
+        "apps/auth/src/main.ts",
+        "apps/api/Dockerfile",
+        "apps/web/Dockerfile",
+        "tools/ci/selfhost-smoke.sh",
+    ):
+        assert "selfhost" in run(path), path
+    assert "selfhost" not in run("modules/crm/backend/src/erp_crm/service.py")
+    assert "selfhost" not in run("modules/crm/migrations/0003_x.sql")
+    assert "selfhost" not in run("apps/api/src/erp_api/main.py")
+    assert "selfhost" not in run("README.md")
+
+
+def test_outputs_include_selfhost_flag() -> None:
+    assert ci.outputs({"selfhost"}, SCOPES)["selfhost"] == "true"
+    assert ci.outputs({"api"}, SCOPES)["selfhost"] == "false"
 
 
 def test_outputs_include_upgrade_flag() -> None:
@@ -353,7 +379,7 @@ def test_outputs_include_i18n_flag() -> None:
 def test_lint_scope_selection() -> None:
     # Non-code files and the lint configs run the repository-wide lint job...
     for path in (
-        "supabase/migrations/0004_x.sql",
+        "db/migrations/0004_x.sql",
         ".github/workflows/tests.yml",
         "modules/crm/metadata/entities/customer.yaml",
         "schemas/module.schema.json",

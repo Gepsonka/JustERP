@@ -2,20 +2,14 @@
 
 Deploys a distribution built by `erp build` (ARCHITECTURE.md §21) to
 Kubernetes: `api` Deployment + HPA, one `worker` Deployment per queue
-pool, `web` Deployment, `migrate` Job as a pre-install/pre-upgrade
-hook, Ingress with TLS, probes on `/health`, PodDisruptionBudgets.
-Supabase and S3 stay external values; RustFS ships as an optional
-subchart. Secrets come from existing Secrets or External Secrets —
-never from values.
-
-> **Not yet migrated to the auth sidecar (#328).** JustERP now issues
-> identity and tokens from the BetterAuth sidecar (`apps/auth`). This
-> chart still carries its pre-sidecar Supabase values (`supabase.*`, the
-> `anonKey` / `serviceRoleKey` secret keys, the `supabase-jwt` secret):
-> it has no `auth` workload, and the `auth:` values `erp build` generates
-> are not used by it. The Supabase examples below describe that legacy
-> wiring only; until #328 lands, run the sidecar yourself and point the
-> JWT settings at it.
+pool, the `auth` sidecar Deployment (BetterAuth: sign-in, sessions,
+recovery mail, the JWKS the api verifies tokens against), `web`
+Deployment, `migrate` Job as a pre-install/pre-upgrade hook, Ingress with
+TLS, probes on `/health`, PodDisruptionBudgets. PostgreSQL 17 and S3 stay
+external values (any Postgres 17 host works: self-managed, RDS, Cloud SQL,
+Neon, ...; only the `pgcrypto` extension is needed); RustFS ships as an
+optional subchart. Secrets come from existing Secrets or External
+Secrets — never from values.
 
 ## Install
 
@@ -32,17 +26,67 @@ helm install justerp deploy/helm/justerp \
 `my-env-values.yaml` holds everything `erp build` cannot know:
 
 ```yaml
-supabase: # legacy pre-sidecar value, removed by #328
-  url: https://xyzcompany.supabase.co
+publicUrl: https://erp.example.com # tokens are issued for <publicUrl>/auth
+auth:
+  smtp:
+    host: smtp.example.com # verification and recovery mail
+    fromAddress: erp@example.com
 ingress:
   hosts:
     - host: erp.example.com
       paths:
         - { path: /api, pathType: Prefix }
+        - { path: /auth, pathType: Prefix }
         - { path: /, pathType: Prefix }
   tls:
     - secretName: erp-tls
       hosts: [erp.example.com]
+```
+
+The ingress sends `/api` to the api, `/auth` to the sidecar's public
+listener and everything else to the web app. The sidecar's internal
+listener (the engine-only admin API, port 8002) is a cluster-internal
+Service port only: never route it. The api reaches it as
+`AUTH_INTERNAL_URL` and verifies tokens through the in-cluster JWKS
+(`JWT_JWKS_URL`); `JWT_ISS` is `<publicUrl>/auth` on both.
+
+## Database
+
+The `migrate` hook applies the platform migrations (`erp db migrate`)
+and then the module migrations (`erp modules upgrade --all`) with the
+owner URL. **Create the three login roles with strong passwords before the
+first install**, as that owner role. The platform migrations create
+`erp_engine`, `erp_worker` and `erp_auth` only when they are missing, and
+then with the local-development password `postgres`; roles that already
+exist keep yours, so there is never a window with a known password:
+
+```sql
+-- As the owner role the migrate URL uses, before `helm install`:
+CREATE ROLE erp_engine LOGIN NOBYPASSRLS PASSWORD '<strong secret>';
+CREATE ROLE erp_worker LOGIN NOBYPASSRLS PASSWORD '<strong secret>';
+CREATE ROLE erp_auth   LOGIN NOBYPASSRLS PASSWORD '<strong secret>';
+```
+
+Then put the role URLs in the Secrets below. Behind PgBouncer use
+transaction mode; the engine already disables prepared-statement caching.
+Run the migrate URL directly or in session mode: `erp db migrate` holds a
+session-level advisory lock.
+
+### Owner connection for the api (opt-in)
+
+A few platform paths run on the owner connection, like the CLI: runtime
+module installs, module catalog changes and runtime frontend bundles. By
+default the api pods get **no** owner URL, and those paths answer `503`
+`feature_unavailable` ("no owner database connection configured"); modules
+built into the image work as usual. Setting `database.ownerUrl` enables
+them, at the cost of owner privileges in every api pod (a compromised api
+pod could then bypass row-level security). The owner URL is the migrate
+one, so the simplest setting, ExternalSecrets included, is:
+
+```yaml
+database:
+  ownerUrl:
+    existingSecret: { name: justerp-migrate, key: databaseUrl }
 ```
 
 ## Secrets
@@ -50,45 +94,46 @@ ingress:
 Secrets never live in values. Every secret env var references an
 existing Secret via `secretKeyRef`:
 
-| Consumer                                              | Value                                             | Default Secret / key                             |
-| ----------------------------------------------------- | ------------------------------------------------- | ------------------------------------------------ |
-| api `ENGINE_DATABASE_URL`                             | `database.engineUrl.existingSecret`               | `justerp-backend` / `engineUrl`                  |
-| worker `WORKER_DATABASE_URL`                          | `database.workerUrl.existingSecret`               | `justerp-backend` / `workerUrl`                  |
-| worker `ENGINE_DATABASE_URL`                          | `database.engineUrl.existingSecret`               | `justerp-backend` / `engineUrl`                  |
-| api `SUPABASE_*` keys (legacy until #328, never read) | `secrets.backend`                                 | `justerp-backend` / `anonKey`, `serviceRoleKey`  |
-| api/worker `S3_ACCESS_KEY` / `S3_SECRET_KEY`          | `s3.accessKey` / `s3.secretKey` `.existingSecret` | `justerp-backend` / `s3AccessKey`, `s3SecretKey` |
-| migrate `DATABASE_URL`                                | `database.migrateUrl.existingSecret`              | `justerp-migrate` / `databaseUrl`                |
-| api JWT keys (`JWT_JWKS_URL`, `JWT_AUD`, `JWT_ISS`)   | `supabase.jwtSecretRef`                           | `supabase-jwt`                                   |
+| Consumer                                     | Value                                             | Default Secret / key                             |
+| -------------------------------------------- | ------------------------------------------------- | ------------------------------------------------ |
+| api `ENGINE_DATABASE_URL`                    | `database.engineUrl.existingSecret`               | `justerp-backend` / `engineUrl`                  |
+| worker `WORKER_DATABASE_URL`                 | `database.workerUrl.existingSecret`               | `justerp-backend` / `workerUrl`                  |
+| worker `ENGINE_DATABASE_URL`                 | `database.engineUrl.existingSecret`               | `justerp-backend` / `engineUrl`                  |
+| api/worker `S3_ACCESS_KEY` / `S3_SECRET_KEY` | `s3.accessKey` / `s3.secretKey` `.existingSecret` | `justerp-backend` / `s3AccessKey`, `s3SecretKey` |
+| auth `AUTH_DATABASE_URL`                     | `database.authUrl.existingSecret`                 | `justerp-auth` / `databaseUrl`                   |
+| auth `AUTH_SECRET`, `AUTH_INTERNAL_SECRET`   | `auth.secretRef` (all keys, as env vars)          | `justerp-auth`                                   |
+| api `AUTH_INTERNAL_SECRET`                   | `auth.secretRef`                                  | `justerp-auth` / `AUTH_INTERNAL_SECRET`          |
+| migrate `DATABASE_URL`                       | `database.migrateUrl.existingSecret`              | `justerp-migrate` / `databaseUrl`                |
+| api `DATABASE_URL` (opt-in owner URL)        | `database.ownerUrl.existingSecret`                | none (unset)                                     |
 
 Pre-create the Secrets (or set `externalSecrets.enabled: true` with
 External Secrets Operator installed — the chart then creates
-ExternalSecret objects that materialize `secrets.backend` /
-`secrets.migrate` from your `SecretStore`, matching the defaults
-above, so no extra config is needed). `anonKey` and `serviceRoleKey` are
-legacy keys the chart still references until #328; the engine no longer
-reads them, so any placeholder works:
+ExternalSecret objects that materialize `secrets.backend`,
+`secrets.migrate` and `auth.secretRef` from your `SecretStore`, matching
+the defaults above, so no extra config is needed):
 
 ```bash
 kubectl create secret generic justerp-backend \
-  --from-literal=engineUrl='postgresql://erp_engine:…@…/postgres' \
-  --from-literal=workerUrl='postgresql://erp_worker:…@…/postgres' \
-  --from-literal=anonKey='unused' \
-  --from-literal=serviceRoleKey='unused' \
+  --from-literal=engineUrl='postgresql://erp_engine:…@…/justerp' \
+  --from-literal=workerUrl='postgresql://erp_worker:…@…/justerp' \
   --from-literal=s3AccessKey='…' \
   --from-literal=s3SecretKey='…'
-# Legacy secret name (pre-#328); the values point at the auth sidecar.
-kubectl create secret generic supabase-jwt \
-  --from-literal=JWT_JWKS_URL='http://<auth-sidecar>:8001/auth/jwks' \
-  --from-literal=JWT_AUD='authenticated' \
-  --from-literal=JWT_ISS='https://erp.example.com/auth'
+kubectl create secret generic justerp-auth \
+  --from-literal=databaseUrl='postgresql://erp_auth:…@…/justerp' \
+  --from-literal=AUTH_SECRET="$(openssl rand -hex 32)" \
+  --from-literal=AUTH_INTERNAL_SECRET="$(openssl rand -hex 32)"
 kubectl create secret generic justerp-migrate \
-  --from-literal=databaseUrl='postgresql://postgres:…@…/postgres'
+  --from-literal=databaseUrl='postgresql://postgres:…@…/justerp'
 ```
 
+SMTP credentials, when the relay needs them, go into the same `justerp-auth`
+Secret as `JUSTERP_SMTP_USERNAME` / `JUSTERP_SMTP_PASSWORD`.
+
 To use your own Secrets, point the `database.*.existingSecret` /
-`s3.*.existingSecret` entries (and `supabase.jwtSecretRef`) at them —
-the Deployments and the migrate Job pick up whatever names you set.
-Keep them pointed at `secrets.*` while `externalSecrets.enabled: true`.
+`s3.*.existingSecret` entries (and `auth.secretRef`) at them — the
+Deployments and the migrate Job pick up whatever names you set. Keep them
+pointed at `secrets.*` / `auth.secretRef` while
+`externalSecrets.enabled: true`.
 
 ## Upgrade
 
@@ -100,7 +145,8 @@ helm upgrade justerp deploy/helm/justerp \
 
 The `migrate` Job re-runs first (pre-upgrade hook, weight -5); Helm
 waits for it to complete before the new `api`/`worker` pods roll out,
-so migrations land before new pods take traffic. Drops and renames
+so migrations land before new pods take traffic (the platform's first,
+then the modules'). Drops and renames
 must still follow the expand/contract rule (ARCH 9.6).
 
 ## Object storage
@@ -121,7 +167,7 @@ Secret so the app logs in with matching credentials.
 ## Dedicated tenant tier (ARCH §5)
 
 One Helm release per dedicated customer, each pointing at that
-customer's Supabase project:
+customer's own database:
 
 ```bash
 helm install tenant-acme deploy/helm/justerp \

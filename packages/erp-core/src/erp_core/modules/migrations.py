@@ -110,7 +110,7 @@ async def ensure_migrations_table(conn: asyncpg.Connection) -> None:
     New tables are created with the checksum column; tables created by
     older installers gain the nullable column and the checksum-shape
     check constraint. RLS stays forced with the engine-only policy and no
-    client grants (same posture as ``supabase/migrations/0011_*``).
+    client grants (same posture as ``db/migrations/0011_*``).
     """
     await conn.execute(
         """
@@ -144,7 +144,7 @@ async def ensure_migrations_table(conn: asyncpg.Connection) -> None:
     await conn.execute(
         "grant select, insert, update, delete on meta.module_migrations to erp_engine"
     )
-    await conn.execute("revoke all on meta.module_migrations from public, anon, authenticated")
+    await conn.execute("revoke all on meta.module_migrations from public")
 
 
 async def read_applied(conn: asyncpg.Connection, module: str) -> dict[str, str | None]:

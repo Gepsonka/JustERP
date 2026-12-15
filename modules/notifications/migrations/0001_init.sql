@@ -64,7 +64,7 @@ create policy tenant_isolation on notifications.notification
 
 grant usage on schema notifications to erp_engine;
 grant select, insert, update, delete on notifications.notification to erp_engine;
-revoke all on notifications.notification from public, anon, authenticated;
+revoke all on notifications.notification from public;
 
 create index if not exists ix_notification_inbox
   on notifications.notification (tenant_id, user_id, created_at desc, id desc);
@@ -102,7 +102,7 @@ create policy tenant_isolation on notifications.notification_email
   with check (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
 
 grant select, insert, update, delete on notifications.notification_email to erp_engine;
-revoke all on notifications.notification_email from public, anon, authenticated;
+revoke all on notifications.notification_email from public;
 
 create index if not exists ix_notification_email_outbox
   on notifications.notification_email (tenant_id, status, next_attempt_at, id);
@@ -123,7 +123,7 @@ set search_path = pg_catalog, public as $$
      )
 $$;
 
-revoke all on function notifications.recipient_email(uuid, uuid) from public, anon, authenticated;
+revoke all on function notifications.recipient_email(uuid, uuid) from public;
 grant execute on function notifications.recipient_email(uuid, uuid) to erp_engine;
 
 -- Notification retry enqueue: engine rights on the default queue

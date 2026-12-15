@@ -8,19 +8,27 @@ sidebar_position: 1
 Two migration streams, one rule: **forward-only**. Never edit a file that has
 already applied anywhere shared; add a new numbered file instead.
 
-## Platform migrations (`supabase/migrations/`)
+## Platform migrations (`db/migrations/`)
 
 - Files `0001_*.sql` through `0018_*.sql` create schemas, standard-column
   helpers, tenancy, metadata, queues, permissions, and the checksummed module
   ledger. They apply database-wide, not per tenant.
-- Apply locally **(not run here)** with `supabase migration up`. CI applies
-  them with `supabase db start` plus `supabase migration up --local`
-  (see the `db` job in `.github/workflows/tests.yml`).
-- pgTAP coverage lives in `supabase/tests/*.sql` and runs with
-  `supabase test db`.
+- `erp db migrate` applies them in filename order on any Postgres 17 (only
+  pgcrypto is needed), each file in its own transaction under an advisory
+  lock, and records it in `migrations.platform_migrations` (version, name,
+  SHA-256 checksum, applied_at). A file whose bytes changed after it was
+  applied stops the run before anything is applied, like module migrations.
+  `erp db status` lists applied, pending, changed and missing files. CI,
+  the compose `migrate` service and the Helm `migrate` hook all run it (see
+  the `db` job in `.github/workflows/tests.yml`).
+- pgTAP coverage lives in `db/tests/*.sql` and runs with `erp db test`
+  (`pg_prove` from `PATH`, or in the `db/Dockerfile` image).
 - New platform migration: add the next `NNNN_name.sql`, following
-  expand/contract below. Platform files have no checksum ledger, so a bad
-  platform migration can only be fixed by another migration.
+  expand/contract below. A bad platform migration can only be fixed by
+  another migration.
+- Pre-release exception (epic #329): until the first `v*` tag, historical
+  platform migrations may be edited; development databases are then
+  recreated with `erp db reset` (local hosts only).
 
 ## Module migrations (`modules/<name>/migrations/`)
 
@@ -58,8 +66,8 @@ old code keeps serving while the new schema rolls out
 2. Put the intended change in a **new** numbered migration file instead.
 3. Run `erp modules upgrade <name>` and confirm the new file applies.
 4. If the tampered file applied only on a local database that no other
-   environment shares, you may reset that database — but never `supabase db
-reset` on the shared local database.
+   environment shares, you may reset that database (`erp db reset`) — but
+   never one that others use.
 
 ## Upgrade tests in CI
 
@@ -71,9 +79,10 @@ diff per the guide before touching the migration.
 
 ## Never reset a shared database
 
-`supabase db reset`, `supabase stop`, and anything that wipes the local
-database affect every agent and developer sharing the stack. If your change
-needs a stack restart (for example a `supabase/config.toml` change), stop and
+`erp db reset` and anything that drops or wipes a database affect everyone
+who uses it, and stopping or resetting the shared local Postgres instance
+affects every database in it. Recreate only your own database. If your change
+needs a change to the shared services (for example `db/Dockerfile`), stop and
 say so in your report instead of doing it.
 
 ## Table-wide backfills

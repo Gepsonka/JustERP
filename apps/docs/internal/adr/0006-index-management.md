@@ -97,7 +97,7 @@ latency if done inline.
   tenant gone) are dropped by the worker job. `ANALYZE` runs after every
   creation.
 - Roles: `ensure_*` is executable by the admin path only (revoked from
-  `erp_engine`, `erp_worker`, `anon`, `authenticated`); the worker gets
+  `public`, `erp_engine` and `erp_worker`); the worker gets
   `EXECUTE` on the `drop_*` functions only, for orphan cleanup.
 
 ### 4. Extended statistics for the JSONB estimate miss, no query rewrite

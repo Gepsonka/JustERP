@@ -9,8 +9,8 @@ This fails on any backslash+space inside a `run:` value (correct ``|``
 blocks keep ``\\`` + newline, never ``\\ ``).
 
 Plus the pilot live pin: the pilot job sets ``PILOT_ALLOW_SHARED_STACK=1``
-so the seed guard (which refuses the default stack ports) lets the
-throwaway CI runner seed.
+so the seed guard (which refuses the shared development databases) lets
+the throwaway CI runner seed.
 """
 
 from __future__ import annotations
@@ -57,8 +57,9 @@ def test_pilot_live_pins_shared_stack_override() -> None:
     """The pilot live job sets ``PILOT_ALLOW_SHARED_STACK=1``.
 
     The seed guard (``apps/api/tests/pilot_seed.py``) refuses the
-    default stack ports the throwaway CI runner uses, so without the
-    pin the live Playwright run could never seed. Pinned here so a
+    shared development database name (``justerp``) the throwaway CI
+    runner uses, so without the pin the live Playwright run could never
+    seed. Pinned here so a
     workflow edit that drops the variable fails fast instead of
     failing the pilot job at seed time.
     """
@@ -129,3 +130,35 @@ def test_tool_versions_are_pinned() -> None:
         for step in _steps_using(document, "actions/setup-node"):
             node = str(step.get("with", {}).get("node-version", ""))
             assert re.fullmatch(r"\d+\.\d+\.\d+", node), f"{name}: node-version {node!r} not exact"
+
+
+def _workflow(name: str) -> dict[Any, Any]:
+    document = yaml.safe_load((_workflows_root() / name).read_text())
+    assert isinstance(document, dict)
+    return document
+
+
+def test_selfhost_smoke_test_is_wired_end_to_end() -> None:
+    """Issue #328: the compose quick start runs as the ``selfhost`` job.
+
+    The reusable workflow declares the input and the job (gated on it, running
+    the smoke script); ci.yml forwards the scope output, and release.yml always
+    runs it.
+    """
+    tests = _workflow("tests.yml")
+    # YAML 1.1 reads the bare `on` key as True.
+    trigger = tests.get("on") or tests[True]
+    inputs = trigger["workflow_call"]["inputs"]
+    assert inputs["selfhost"]["type"] == "boolean"
+    job = tests["jobs"]["selfhost"]
+    assert job["if"] == "inputs.selfhost"
+    assert any(step.get("run") == "tools/ci/selfhost-smoke.sh" for step in job["steps"])
+
+    ci = _workflow("ci.yml")
+    assert ci["jobs"]["scope"]["outputs"]["selfhost"] == "${{ steps.scopes.outputs.selfhost }}"
+    assert (
+        ci["jobs"]["tests"]["with"]["selfhost"] == "${{ needs.scope.outputs.selfhost == 'true' }}"
+    )
+
+    release = _workflow("release.yml")
+    assert release["jobs"]["tests"]["with"]["selfhost"] is True

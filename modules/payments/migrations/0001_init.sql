@@ -29,7 +29,7 @@ returns boolean language sql immutable as $$
 $$;
 
 revoke all on function payments.is_finite_amount(numeric)
-  from public, anon, authenticated;
+  from public;
 grant execute on function payments.is_finite_amount(numeric) to erp_engine;
 
 -- Payment Settings: the per-tenant singleton with the account the
@@ -305,7 +305,7 @@ begin
 end $$;
 
 revoke all on function payments.lock_matched_statement_line()
-  from public, anon, authenticated;
+  from public;
 
 create trigger lock_matched_statement_line
   before update or delete on payments.bank_statement_line

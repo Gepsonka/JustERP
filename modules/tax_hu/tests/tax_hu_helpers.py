@@ -11,7 +11,7 @@ import asyncpg
 from erp_core.testing import create_identity_user, delete_identity_user
 
 #: The CI job's local stack address (the default DSN there IS the stack).
-DEFAULT_DSN = "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+DEFAULT_DSN = "postgresql://postgres:postgres@127.0.0.1:55433/justerp"
 
 ADMIN_DSN = os.environ.get("DATABASE_URL")
 

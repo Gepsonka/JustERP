@@ -108,7 +108,7 @@ Events only: notifications live in a later module.
   isolation, `on_install`, and the migration-plus-sync upgrade contract.
   Ledger and balance rows stay behind by design (append-only,
   lifecycle-frozen) — teardown deletes drafts and the tenant.
-- `supabase/tests/033_inventory_test.sql` — pgTAP: forced RLS, client
+- `db/tests/033_inventory_test.sql` — pgTAP: forced RLS, client
   roles without grants, business-key uniqueness, the entry-type and
   positive-qty checks, and the ledger immutability trigger on the module
   table.

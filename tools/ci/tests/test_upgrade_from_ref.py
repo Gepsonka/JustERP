@@ -71,16 +71,16 @@ def test_explicit_ref_verified(repo: Path, tmp_path: Path) -> None:
 
 
 def test_scratch_url_for_swaps_database() -> None:
-    url = "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+    url = "postgresql://postgres:postgres@127.0.0.1:55433/justerp"
     assert ufr.scratch_url_for(url, "uprel_abc") == (
-        "postgresql://postgres:postgres@127.0.0.1:54322/uprel_abc"
+        "postgresql://postgres:postgres@127.0.0.1:55433/uprel_abc"
     )
 
 
 def test_scratch_engine_url_uses_engine_role() -> None:
-    url = "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+    url = "postgresql://postgres:postgres@127.0.0.1:55433/justerp"
     assert ufr.scratch_engine_url_for(url, "uprel_abc") == (
-        "postgresql://erp_engine:postgres@127.0.0.1:54322/uprel_abc"
+        "postgresql://erp_engine:postgres@127.0.0.1:55433/uprel_abc"
     )
 
 
@@ -192,8 +192,8 @@ def test_old_install_command_uses_old_root_only(tmp_path: Path) -> None:
 
 def test_run_old_install_runs_from_old_root_with_scratch_db(tmp_path: Path) -> None:
     old_root = tmp_path / "export"
-    scratch = "postgresql://postgres:postgres@127.0.0.1:54322/uprel_x"
-    engine = "postgresql://erp_engine:postgres@127.0.0.1:54322/uprel_x"
+    scratch = "postgresql://postgres:postgres@127.0.0.1:55432/uprel_x"
+    engine = "postgresql://erp_engine:postgres@127.0.0.1:55432/uprel_x"
     runner = _recorder(_Proc())
     ufr.run_old_install(old_root, scratch, engine, progress=lambda *a: None, runner=runner)
     (call,) = runner.calls

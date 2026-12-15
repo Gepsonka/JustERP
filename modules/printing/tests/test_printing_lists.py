@@ -31,9 +31,7 @@ from erp_printing.jobs import render_batch
 from erp_worker.runner import HandlerContext
 from fastapi import FastAPI
 
-ADMIN_DSN = os.environ.get(
-    "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
-)
+ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 
 pytestmark = pytest.mark.db
 

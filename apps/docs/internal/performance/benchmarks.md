@@ -267,24 +267,21 @@ Never against the shared `postgres` database. Use a scratch database in
 the same instance, then drop it:
 
 ```bash
-psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" \
+psql "postgresql://postgres:postgres@127.0.0.1:55433/postgres" \
   -c "CREATE DATABASE erp_bench"
-# Fresh databases lack the `extensions` schema `supabase start` provisions
-# on the shared database. The identity tables come from the platform
-# migrations; the bench app uses a stubbed request context (never the auth
-# sidecar) and seeds its users with `identity.provision_user`.
-psql "postgresql://postgres:postgres@127.0.0.1:54322/erp_bench" \
-  -c "CREATE SCHEMA extensions"
-supabase migration up --db-url postgresql://postgres:postgres@127.0.0.1:54322/erp_bench
-DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/erp_bench \
-ENGINE_DATABASE_URL=postgresql://erp_engine:postgres@127.0.0.1:54322/erp_bench \
-WORKER_DATABASE_URL=postgresql://erp_worker:postgres@127.0.0.1:54322/erp_bench \
-  erp modules install --all
+# The platform migrations create everything on the fresh database, identity
+# tables included; the bench app uses a stubbed request context (never the
+# auth sidecar) and seeds its users with `identity.provision_user`.
+export DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:55433/erp_bench
+export ENGINE_DATABASE_URL=postgresql://erp_engine:postgres@127.0.0.1:55433/erp_bench
+export WORKER_DATABASE_URL=postgresql://erp_worker:postgres@127.0.0.1:55433/erp_bench
+uv run erp db migrate
+uv run erp modules install --all
 uv run erp-bench seed                      # ~1M rows, a minute or two
 uv run erp-bench bench --out my-run.json   # scenarios + slowest plan
 uv run erp-bench index-experiment          # before/after, index dropped
 uv run erp-bench seed --cleanup            # remove bench tenants + rows
-psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" \
+psql "postgresql://postgres:postgres@127.0.0.1:55433/postgres" \
   -c "DROP DATABASE erp_bench WITH (FORCE)"
 ```
 

@@ -24,7 +24,7 @@ The `GITHUB_TOKEN` environment variable holds a fine-grained token that can read
 
 - Run at most 3 agents at once.
 - Never run two agents in parallel that are likely to touch the same files: same package, same module, or both adding migrations.
-- Tickets that need the database (migrations, pgTAP, anything under `supabase/`) run one at a time. All worktrees share one local Supabase database.
+- Tickets that change platform migrations (anything under `db/`) run one at a time: they collide on migration numbers. Every ticket has its own database in the one local Postgres instance, so their tests never share data.
 
 ## 2. Dispatch
 
@@ -56,36 +56,37 @@ Never poll in a loop. Wait for the background-task notification.
 
 A run that makes no progress (its session and log stop growing) for 20 minutes is killed and retried once in a fresh session (`ORCH_STALL_SECONDS`). Even so, check `status.sh` whenever no notification has arrived for a long time.
 
-## Private Supabase stack per branch
+## Private stack per branch
 
-Every ticket gets its own local Supabase stack (database with the real auth schema, Auth, the REST gateway and realtime; about 400 MB) on private ports, so a branch's migrations, pgTAP, API and UI can be tested without touching the shared dev stack or another ticket. `scripts/branch-stack.sh` manages it:
+The maintainer's database rule (1 Dec 2026): **one Postgres instance on this machine** for every ticket, review and the dev setup, and **one database per use** in it. `scripts/instance.sh` owns the shared services: the container `justerp-pg` (built from `db/Dockerfile`: plain Postgres 17 plus pgTAP; `127.0.0.1:55432`, volume `justerp-pg-data`) and the RustFS container `justerp-rustfs` (`127.0.0.1:55400`, one bucket per ticket). A stale database is dropped and recreated; the instance itself is never reset, and the platform roles (`erp_engine`, `erp_worker`, `erp_auth`) are cluster-wide and never dropped. Every ticket's stack is its database `justerp_issue_<n>`, its bucket `justerp-issue-<n>` and its own auth sidecar, so a branch's migrations, pgTAP, API and UI can be tested without touching the dev database or another ticket. `scripts/branch-stack.sh` manages it:
 
 ```bash
-.claude/skills/orchestrate/scripts/branch-stack.sh up <issue> [--demo]   # start or reuse, apply new migrations, install modules; --demo adds a demo tenant and login
-.claude/skills/orchestrate/scripts/branch-stack.sh test <issue>          # pgTAP against it (all of it, including the auth hook test)
+.claude/skills/orchestrate/scripts/branch-stack.sh up <issue> [--demo] [--fresh]  # create or reuse the database (recreated when an applied migration changed; --fresh always), migrate, install modules; --demo adds a demo tenant and login
+.claude/skills/orchestrate/scripts/branch-stack.sh test <issue>          # pgTAP against it (erp db test)
 .claude/skills/orchestrate/scripts/branch-stack.sh status [<issue>]
-.claude/skills/orchestrate/scripts/branch-stack.sh down <issue>          # stop and delete its data
+.claude/skills/orchestrate/scripts/branch-stack.sh down <issue>          # stop the sidecar, drop the database, remove the bucket
+.claude/skills/orchestrate/scripts/branch-stack.sh dev                   # create (once) and migrate justerp_dev from the main checkout
 ```
 
 - `setup-ticket.sh` starts it before the implementer is spawned, and the brief tells it to load `<worktree>/.stack.env` (database, Auth and API URLs); set `ORCH_STACK=0` to skip it.
-- `review.sh --db` uses it (migrations from scratch on first start, pgTAP, modules) instead of the shared database.
+- `review.sh --db` uses it (migrations from scratch on first start, pgTAP, modules) instead of the dev database.
 - `serve.sh <issue>` runs the ticket's API and web app against it and prints where the demo login is (`.orchestrator/issue-<n>/stack-demo.env`, mode 600; never print or paste the password).
 - `cleanup.sh` removes it after the merge.
-- Ports: ten per issue from 56000 (`56000 + (issue % 300) * 10`: API first, database second). Tokens from one stack are rejected by every other one (different issuer), which is how isolation shows.
-- The shared dev stack (`supabase start` in the main checkout, ports 54321/54322) is for the orchestrator's own `erp dev` only.
+- Ports: the shared Postgres on 55432 and RustFS on 55400; per issue the sidecar on `17200 + issue % 700` (internal listener `18200 + issue % 700`) and the web app on `5200 + issue % 700`. Tokens from one stack are rejected by every other one (different issuer and keys), which is how isolation shows.
+- The dev database `justerp_dev` (`branch-stack.sh dev`; the main checkout's `.env` points at it) is for the orchestrator's own `erp dev` only.
 
 ## Docker housekeeping (regular, to save disk space and load)
 
-Every ticket stack (Supabase containers, its RustFS, their volumes and network) costs disk and load, and a busy Docker daemon makes every command slow. So **clear unused JustERP Docker containers regularly, with their volumes**:
+Every ticket database and bucket costs disk, and a busy Docker daemon makes every command slow. So **clear unused JustERP leftovers regularly**:
 
-- `cleanup.sh` already removes a ticket's stack, volumes and network after the merge.
-- `scripts/prune-docker.sh [--dry-run] [--df]` removes the stacks of tickets that no longer have an active state directory (finished, archived, dropped, crashed) and any exited JustERP container, together with their volumes and networks, in a few batched Docker calls. It never touches other projects' containers (the user's chapek-platform and anything not named `justerp-b<N>` / `supabase_*_justerp-b<N>`), never the main dev stack `justerp` (only with `--include-main`, on the user's say-so), and keeps the stack of every ticket that is running, in review, failed or held.
+- `cleanup.sh` already removes a ticket's stack (sidecar, database, bucket) after the merge.
+- `scripts/prune-docker.sh [--dry-run] [--df]` drops the databases (`justerp_issue_<n>`, `justerp_review_<n>`) and buckets of tickets that no longer have an active state directory (finished, archived, dropped, crashed), and removes the legacy per-ticket Supabase stacks of the harness before #328 (`justerp-b<N>`), with their volumes and networks, in a few batched Docker calls. It never touches other projects' containers (the user's chapek-platform and anything not named like a JustERP resource), never the shared instance, RustFS or `justerp_dev`, never the legacy main dev stack `justerp` (only with `--include-main`, on the user's say-so: that retires the old `supabase_db_justerp` and its data), and keeps the database of every ticket that is running, in review, failed or held.
 - Run it as part of every 40-minute check (step 2 of `check-prompt.md`) and whenever a ticket is cleaned up or dropped. Stop a held ticket's stack only if the machine is struggling and say so.
 - Implementers are told in their brief to leave nothing behind and never to prune, stop or remove anything that is not theirs.
 
 ## Repository skills
 
-The repo's conventions live in `skills/*.md` (clean code, FastAPI, Supabase, React, frontend testing, MCP, docs) and are also exposed to the main agent as Claude skills under `.claude/skills/<name>/SKILL.md` (symlinks to the same files, so there is one copy). Implementer subagents read the matching `skills/*.md` files on demand, in ranges (`agent-brief.md` tells them which). When you review, check the work against the same files. The `orchestrate` skill itself is never listed to workers. To add a skill, add `skills/NAME.md` with `name:` and `description:` front matter and a symlink `.claude/skills/NAME/SKILL.md` (`ln -s ../../../skills/NAME.md`).
+The repo's conventions live in `skills/*.md` (clean code, FastAPI, Postgres, React, frontend testing, MCP, docs) and are also exposed to the main agent as Claude skills under `.claude/skills/<name>/SKILL.md` (symlinks to the same files, so there is one copy). Implementer subagents read the matching `skills/*.md` files on demand, in ranges (`agent-brief.md` tells them which). When you review, check the work against the same files. The `orchestrate` skill itself is never listed to workers. To add a skill, add `skills/NAME.md` with `name:` and `description:` front matter and a symlink `.claude/skills/NAME/SKILL.md` (`ln -s ../../../skills/NAME.md`).
 
 ## The 40-minute check timer (always armed)
 
@@ -123,11 +124,11 @@ When an agent finishes, read its final report at the end of `.orchestrator/issue
 .claude/skills/orchestrate/scripts/review.sh <issue-number> [--db] [--docs] [--e2e]
 ```
 
-The Python tests (erp-core, remote-sdk, api, mcp, worker, erp-cli, ci tools) run in a **private database** built per review like CI's: the supabase shim (`review-db-shim.sql`), every migration of the branch from scratch, then `erp modules install --all`; it is dropped afterwards. Never run them against the shared dev database while agents work: its fixed-name scratch tables (`t99.widget`) and any agent's unmerged migrations make reviews fail at random.
+The Python tests (erp-core, remote-sdk, api, mcp, worker, erp-cli, ci tools) run in a **private database** `justerp_review_<n>` in the shared instance, built per review like CI's: `erp db migrate` from scratch, then `erp modules install --all`; it is dropped afterwards. Never run them against the dev database while agents work: its fixed-name scratch tables (`t99.widget`) and any agent's unmerged migrations make reviews fail at random.
 
 Flags:
 
-- `--db` for tickets that touch the database: also applies the branch's migrations to the shared local Supabase database, reinstalls `core` there and runs pgTAP (transactional, so it is safe to share). It never resets the shared database.
+- `--db` for tickets that touch the database: also brings up the branch's own stack (`branch-stack.sh up`: its database, sidecar and bucket) and runs pgTAP against it with `erp db test`.
 - `--docs` builds the Docusaurus site (docs tickets).
 - `--e2e` runs every Playwright spec on the issue's own port (`PLAYWRIGHT_PORT`, the one `serve.sh` uses), so it neither needs the dev server stopped nor collides with other runs.
 

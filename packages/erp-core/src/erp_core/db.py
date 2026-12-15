@@ -5,7 +5,7 @@ the ``erp_engine`` role (which has no ``BYPASSRLS``) with ``app.tenant_id`` /
 ``app.user_id`` set transaction-locally. A connection that never sets the
 context sees no rows (RLS).
 
-Pooler note (§6.6): when connecting through Supavisor in transaction mode,
+Pooler note (§6.6): when connecting through PgBouncer in transaction mode,
 asyncpg prepared statements must be disabled, hence
 ``statement_cache_size=0`` below. With session mode / a direct connection
 the setting is harmless.
@@ -75,7 +75,7 @@ class EngineSettings(BaseSettings):
     model_config = SettingsConfigDict(populate_by_name=True)
 
     database_url: SecretStr = Field(
-        default=SecretStr("postgresql://erp_engine:postgres@127.0.0.1:54322/postgres"),
+        default=SecretStr("postgresql://erp_engine:postgres@127.0.0.1:55433/justerp"),
         validation_alias="ENGINE_DATABASE_URL",
     )
 
@@ -103,7 +103,7 @@ async def _create_engine_pool(
         resolved.database_url.get_secret_value(),
         min_size=min_size,
         max_size=max_size,
-        # §6.6: prepared statements break under Supavisor in
+        # §6.6: prepared statements break under PgBouncer in
         # transaction mode; harmless for session/direct connections.
         statement_cache_size=0,
     )

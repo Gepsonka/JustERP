@@ -28,9 +28,7 @@ from erp_core.metadata import compiler as compiler_module
 from erp_core.metadata.compiler import get_compiled_entity
 from erp_core.testing import create_identity_user, delete_identity_user
 
-ADMIN_DSN = os.environ.get(
-    "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
-)
+ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 
 pytestmark = pytest.mark.db
 

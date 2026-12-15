@@ -10,7 +10,7 @@ upgrades to v2 through the real module upgrade path, and compares the compiled
 metadata before and after. It runs on every release branch (`release.yml` on
 `v*` tags, `release/**` branches, and manual dispatch) and on any PR that
 touches `packages/erp-core/**`, `tools/erp-cli/**`, `modules/**`,
-`supabase/**`, or the tool itself (see [CI scopes](ci-scopes.md)).
+`db/**`, or the tool itself (see [CI scopes](ci-scopes.md)).
 
 ## What is covered
 
@@ -84,13 +84,13 @@ packages/erp-core/tests/test_upgrade_fixtures.py -q` — it fails until the
 ## How to run locally
 
 ```bash
-supabase db start && supabase migration up --local
+docker compose up -d --wait db && uv run erp db migrate   # DATABASE_URL from .env
 uv run --project tools/ci pytest tools/ci/tests/ -q   # snapshot + from-ref + scopes
 uv run pytest -m db packages/erp-core/tests/test_module_upgrade.py -q
 uv run pytest -m db packages/erp-core/tests/test_previous_release_flow.py -q
 uv run python tools/ci/upgrade_snapshot.py --out /tmp/upgrade-snapshot.json
 uv run python tools/ci/upgrade_from_ref.py \
-  --database-url postgresql://postgres:postgres@127.0.0.1:54322/postgres \
+  --database-url postgresql://postgres:postgres@127.0.0.1:55433/justerp \
   --out-dir /tmp/prev-release
 ```
 
@@ -122,18 +122,17 @@ upgrade (unexpected orphan, collision, or dropped customization).
 
 ## Limits
 
-- Scratch databases carry a minimal shim (the `extensions` schema) because
-  the Supabase CLI creates it outside `supabase/migrations`. The identity
-  schema (`identity."user"`, the FK target of `core."user"`) comes from the
-  platform migrations themselves, so no auth shim is needed. Platform files
-  run unmodified.
+- Scratch databases need no shim: the platform migrations create
+  everything they use on plain Postgres (the `extensions` schema for
+  pgcrypto, the identity schema `identity."user"`, the FK target of
+  `core."user"`). Platform files run unmodified.
 - The old side needs `uv` plus network or a warm cache: the old ref's
   locked environment is built with `uv sync --frozen --all-packages
 --all-groups` (workspace members included, like the repo's own sync)
   before its installer and snapshotter run. The old ref must be new
   enough to carry the pieces the flow uses: a uv workspace with an `erp`
   script (`tools/erp-cli`), `modules/`, `schemas/`, and
-  `supabase/migrations/`. Older refs fail fast with the sync/install
+  `db/migrations/`. Older refs fail fast with the sync/install
   error naming the ref.
 - Engine connections use `erp_engine`, never the admin superuser:
   RLS policies target `erp_engine` and superusers bypass RLS, so compiling

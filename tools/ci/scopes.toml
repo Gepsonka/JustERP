@@ -189,7 +189,7 @@ package = "vitest-environment-justerp-jsdom"
 [scopes.auth]
 kind = "node"
 # The schema-drift test reads the identity migration.
-paths = ["apps/auth/**", "supabase/migrations/0069_identity.sql"]
+paths = ["apps/auth/**", "db/migrations/0069_identity.sql"]
 package = "@justerp/auth"
 
 [scopes.web]
@@ -236,7 +236,7 @@ paths = ["apps/docs/**", "ARCHITECTURE.md", "README.md", "skills/**", "pnpm-lock
 [scopes.db]
 kind = "db"
 # Platform migrations and pgTAP tests; module migrations are added by discovery.
-paths = ["supabase/**"]
+paths = ["db/**"]
 # The db job also runs the Python database tests (pytest -m db), so engine
 # and API changes retest it; erp-cli owns `erp modules install` used there.
 deps = ["erp-cli", "erp-core", "api", "worker"]
@@ -250,7 +250,7 @@ kind = "upgrade"
 # changes arrive via the per-module dep added in scopes.py; erp-core and
 # erp-cli changes arrive via `deps`; the tool itself
 # (tools/ci/upgrade_*.py) is covered by the global `all` above.
-paths = ["supabase/**"]
+paths = ["db/**"]
 deps = ["erp-core", "erp-cli"]
 
 [scopes.openapi-contract]
@@ -289,6 +289,23 @@ paths = [
   "apps/web/playwright.live.config.ts",
 ]
 deps = ["db", "e2e"]
+
+[scopes.selfhost]
+kind = "selfhost"
+# The docker compose quick start (ARCHITECTURE.md §9.15): its files, the
+# images it builds, the smoke script, plus the platform migrations and the
+# auth sidecar, which decide whether a fresh install signs in. Module
+# changes do not pull it in (the db job covers their migrations): it builds
+# every image and is the slowest job.
+paths = [
+  "docker-compose.yml",
+  ".env.example",
+  "db/**",
+  "apps/auth/**",
+  "apps/api/Dockerfile",
+  "apps/web/Dockerfile",
+  "tools/ci/selfhost-smoke.sh",
+]
 
 [scopes.licenses]
 kind = "licenses"

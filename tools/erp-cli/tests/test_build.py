@@ -409,7 +409,7 @@ def test_example_distribution(tmp_path: Path) -> None:
         cache_dir=tmp_path / "cache",
     )
     compose = yaml.safe_load(written["compose"].read_text(encoding="utf-8"))
-    assert set(compose["services"]) == {"api", "worker", "auth", "web", "migrate", "rustfs"}
+    assert set(compose["services"]) == {"api", "worker", "auth", "web", "migrate", "db", "rustfs"}
     index = written["frontend_index"].read_text(encoding="utf-8")
     assert 'from "@justerp/module-notes"' in index
     lock = load_lock(tmp_path / "justerp.lock")
@@ -482,7 +482,7 @@ def test_build_outputs_content(tmp_path: Path) -> None:
     run_demo_build(tmp_path)
     out = tmp_path / "build"
     compose = yaml.safe_load((out / "docker-compose.yml").read_text(encoding="utf-8"))
-    assert set(compose["services"]) == {"api", "worker", "auth", "web", "migrate", "rustfs"}
+    assert set(compose["services"]) == {"api", "worker", "auth", "web", "migrate", "db", "rustfs"}
     assert compose["services"]["api"]["environment"]["ERP_ROLE"] == "api"
     # The demo out dir is outside its repo: compose is deploy-only, no build.
     assert "build" not in compose["services"]["api"]
@@ -648,7 +648,7 @@ def _known_env_vars() -> set[str]:
 def test_generated_compose_uses_known_variables(tmp_path: Path) -> None:
     """Every generated service variable must be read by the backend.
 
-    Catches drift like `DATABASE_URL`/`SUPABASE_JWT_SECRET`, which no
+    Catches drift like `DATABASE_URL`/`JWT_SECRET`, which no
     settings class reads (the api needs `ENGINE_DATABASE_URL` + `JWT_*`).
     """
     run_demo_build(tmp_path)
@@ -660,6 +660,44 @@ def test_generated_compose_uses_known_variables(tmp_path: Path) -> None:
     for service in ("api", "worker", "migrate", "auth"):
         variables = set(compose["services"][service]["environment"])
         assert variables <= known, f"{service} uses unknown variables: {sorted(variables - known)}"
+
+
+def test_compose_runs_on_its_own_plain_postgres() -> None:
+    """Issue #328: a bundled postgres:17, migrated before anything else starts."""
+    text = build_module.render_compose(_demo_distribution(), [], {}, "build", "..")
+    services = yaml.safe_load(text)["services"]
+    assert services["db"]["image"] == "postgres:17"
+    assert "pg_isready" in " ".join(services["db"]["healthcheck"]["test"])
+    assert "ports" not in services["db"]
+    assert services["migrate"]["depends_on"] == {"db": {"condition": "service_healthy"}}
+    for name in ("api", "worker", "auth"):
+        assert services[name]["depends_on"]["migrate"] == {
+            "condition": "service_completed_successfully"
+        }
+    for name, variable in (
+        ("api", "ENGINE_DATABASE_URL"),
+        ("worker", "WORKER_DATABASE_URL"),
+        ("migrate", "DATABASE_URL"),
+        ("auth", "AUTH_DATABASE_URL"),
+        # The platform API paths (catalog, runtime installs, frontend
+        # bundles) need the owner URL inside the network too (#328 review).
+        ("api", "DATABASE_URL"),
+        ("worker", "DATABASE_URL"),
+    ):
+        assert "@db:5432/justerp}" in services[name]["environment"][variable]
+    assert "54322" not in text
+
+
+def test_migrate_role_applies_platform_then_module_migrations(tmp_path: Path) -> None:
+    run_demo_build(tmp_path)
+    out = tmp_path / "build"
+    entrypoint = (out / "entrypoint.sh").read_text(encoding="utf-8")
+    assert 'migrate) erp db migrate && exec erp modules upgrade --all "$@" ;;' in entrypoint
+    backend = (out / "Dockerfile.backend").read_text(encoding="utf-8")
+    runtime = backend.split(" AS runtime", 1)[1]
+    assert "COPY db/migrations ./db/migrations" in runtime
+    assert "COPY schemas ./schemas" in runtime
+    assert "ENV JUSTERP_REPO_ROOT=/app" in runtime
 
 
 def test_compose_module_store_is_fixed_and_shared() -> None:

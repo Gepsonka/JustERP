@@ -31,7 +31,7 @@ def _link_dir(link: Path, target: Path) -> None:
 
 
 def _database_url() -> str:
-    return os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres")
+    return os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 
 
 async def _connect() -> asyncpg.Connection:

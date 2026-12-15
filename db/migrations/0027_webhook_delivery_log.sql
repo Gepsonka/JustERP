@@ -1,0 +1,13 @@
+-- Outbound webhook delivery log: MOVED to the optional `webhooks` module
+-- (issue #222, ARCHITECTURE.md §9.11 strict absence).
+--
+-- This migration originally created `events.delivery_log` plus the engine
+-- `queue.send` grants for webhook fan-out. That storage now lives in
+-- `modules/webhooks/migrations/0001_init.sql` (schema `webhooks`). The
+-- project has no release, so rewriting this file as a no-op is allowed
+-- this once (renumbered nothing else); databases provisioned before the
+-- move must reset (`erp db reset`, then
+-- `erp modules install --all`). The kernel keeps emitting outbox events
+-- regardless; the `webhooks` queue itself stays kernel transport
+-- (platform migration 0008).
+select 1;

@@ -6,46 +6,131 @@
     "backend": {
       "type": "object",
       "properties": {
-        "repository": { "type": "string", "minLength": 1 },
-        "tag": { "type": "string" },
-        "pullPolicy": { "type": "string" }
+        "repository": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tag": {
+          "type": "string"
+        },
+        "pullPolicy": {
+          "type": "string"
+        }
       },
       "required": ["repository", "tag"]
     },
     "web": {
       "type": "object",
       "properties": {
-        "repository": { "type": "string", "minLength": 1 },
-        "tag": { "type": "string" },
-        "pullPolicy": { "type": "string" }
+        "repository": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tag": {
+          "type": "string"
+        },
+        "pullPolicy": {
+          "type": "string"
+        }
       },
       "required": ["repository", "tag"]
     },
-    "supabase": {
+    "publicUrl": {
+      "type": "string",
+      "pattern": "^(https?://[^/]+)?$"
+    },
+    "auth": {
       "type": "object",
       "properties": {
-        "url": { "type": "string" },
-        "jwtSecretRef": { "type": "string", "minLength": 1 }
+        "repository": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tag": {
+          "type": "string"
+        },
+        "pullPolicy": {
+          "type": "string"
+        },
+        "secretRef": {
+          "type": "string",
+          "minLength": 1
+        },
+        "jwtAudience": {
+          "type": "string",
+          "minLength": 1
+        },
+        "signupEnabled": {
+          "type": "boolean"
+        },
+        "requireEmailVerification": {
+          "type": "boolean"
+        },
+        "signInRateLimit": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "replicaCount": {
+          "type": "integer",
+          "minimum": 0
+        }
       },
-      "required": ["jwtSecretRef"]
+      "required": ["repository", "tag", "secretRef", "jwtAudience"]
     },
     "database": {
       "type": "object",
       "properties": {
-        "engineUrl": { "$ref": "#/$defs/existingSecretRef" },
-        "workerUrl": { "$ref": "#/$defs/existingSecretRef" },
-        "migrateUrl": { "$ref": "#/$defs/existingSecretRef" }
+        "engineUrl": {
+          "$ref": "#/$defs/existingSecretRef"
+        },
+        "workerUrl": {
+          "$ref": "#/$defs/existingSecretRef"
+        },
+        "authUrl": {
+          "$ref": "#/$defs/existingSecretRef"
+        },
+        "migrateUrl": {
+          "$ref": "#/$defs/existingSecretRef"
+        },
+        "ownerUrl": {
+          "type": "object",
+          "properties": {
+            "existingSecret": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "key": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": ["name", "key"]
+            }
+          }
+        }
       },
-      "required": ["engineUrl", "workerUrl", "migrateUrl"]
+      "required": ["engineUrl", "workerUrl", "authUrl", "migrateUrl"]
     },
     "s3": {
       "type": "object",
       "properties": {
-        "endpointUrl": { "type": "string" },
-        "bucket": { "type": "string" },
-        "region": { "type": "string" },
-        "accessKey": { "$ref": "#/$defs/existingSecretRef" },
-        "secretKey": { "$ref": "#/$defs/existingSecretRef" }
+        "endpointUrl": {
+          "type": "string"
+        },
+        "bucket": {
+          "type": "string"
+        },
+        "region": {
+          "type": "string"
+        },
+        "accessKey": {
+          "$ref": "#/$defs/existingSecretRef"
+        },
+        "secretKey": {
+          "$ref": "#/$defs/existingSecretRef"
+        }
       },
       "required": ["accessKey", "secretKey"]
     },
@@ -55,19 +140,28 @@
       "items": {
         "type": "object",
         "properties": {
-          "name": { "type": "string", "minLength": 1 },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
           "queues": {
             "type": "array",
             "minItems": 1,
-            "items": { "type": "string", "minLength": 1 }
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
           },
-          "replicaCount": { "type": "integer", "minimum": 0 }
+          "replicaCount": {
+            "type": "integer",
+            "minimum": 0
+          }
         },
         "required": ["name", "queues"]
       }
     }
   },
-  "required": ["backend", "web"],
+  "required": ["backend", "web", "auth", "database"],
   "$defs": {
     "existingSecretRef": {
       "type": "object",
@@ -75,8 +169,14 @@
         "existingSecret": {
           "type": "object",
           "properties": {
-            "name": { "type": "string", "minLength": 1 },
-            "key": { "type": "string", "minLength": 1 }
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "key": {
+              "type": "string",
+              "minLength": 1
+            }
           },
           "required": ["name", "key"]
         }

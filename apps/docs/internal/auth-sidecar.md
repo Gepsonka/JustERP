@@ -32,8 +32,8 @@ step, so relative imports carry their `.ts` extension.
 
 ## Running it
 
-After `supabase start` (the local Postgres until #328) and
-`supabase migration up --local`:
+After `docker compose up -d --wait db` (plain Postgres 17) and
+`uv run erp db migrate`:
 
 ```bash
 set -a; . ./.env; set +a
@@ -69,7 +69,7 @@ endpoints include `/auth/sign-in/email`, `/auth/get-session`,
 
 - Tables `identity.user`, `session`, `account`, `verification`, `jwks` and
   `rate_limit` (uuid ids, snake_case columns) come from the platform
-  migration `supabase/migrations/0069_identity.sql`. The sidecar never
+  migration `db/migrations/0069_identity.sql`. The sidecar never
   migrates at runtime.
 - The sidecar connects as `erp_auth`: grants on `identity.*` and execute
   on `core.token_claims` only. The local-dev password is `postgres`;
@@ -97,12 +97,12 @@ production. To add a plugin (two-factor and passkeys are planned, #133):
 
    ```bash
    cd apps/auth
-   SCHEMA_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/scratch \
+   SCHEMA_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:55433/scratch \
      node scripts/generate-schema.ts
    ```
 
 3. Put the new tables and columns in a **new** platform migration under
-   `supabase/migrations/` (never edit released migrations), with grants to
+   `db/migrations/` (never edit released migrations), with grants to
    `erp_auth` and none to `erp_engine`.
 4. Point the drift test at the new migration as well and run
    `pnpm --filter @justerp/auth test`.

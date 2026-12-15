@@ -24,7 +24,7 @@ Parity is measured by what the software can do, not by its code. JustERP is desi
 
 | Layer          | Technology                                                                     |
 | -------------- | ------------------------------------------------------------------------------ |
-| Database       | PostgreSQL (RLS, built-in queues, pg_cron; Supabase CLI locally), pgTAP tests  |
+| Database       | Plain PostgreSQL 17 (RLS, built-in queues; only pgcrypto), pgTAP tests         |
 | Auth           | BetterAuth sidecar (`apps/auth`), ES256 JWT verified by the API via JWKS       |
 | Files          | RustFS (S3-compatible), presigned URLs                                         |
 | Backend        | FastAPI engine + worker, Python 3.12, uv workspaces, ruff, mypy strict, pytest |
@@ -54,7 +54,7 @@ modules/
   masterdata/     shared reference data (currencies, UOM, countries)
   webhooks/       optional outbound webhooks
 schemas/          JSON schemas for module and entity YAML
-supabase/         platform migrations and pgTAP tests
+db/               platform migrations, pgTAP tests, the dev Postgres image
 tools/
   erp-cli/        `erp` command (modules, tenants, metadata)
   license-check/  dependency license checker
@@ -63,18 +63,48 @@ skills/           coding conventions (see below)
 
 ## Getting started
 
-**Prerequisites:** Docker, [Supabase CLI](https://supabase.com/docs/guides/cli), [uv](https://docs.astral.sh/uv/) with Python 3.12+ (`uv python install 3.12`), Node.js and pnpm 10.
+### Quick start (Docker only)
+
+Everything runs in containers: plain Postgres 17, the platform migrations,
+the auth sidecar, API, worker, web app and RustFS.
 
 ```bash
 cp .env.example .env
 ```
 
 ```bash
-supabase start
+docker compose up -d --wait
+```
+
+The one-shot `migrate` service applies the platform migrations before the
+rest starts. Install the modules and create a tenant through it (the
+sidecar is the compose service `auth`, hence `--allow-remote`):
+
+```bash
+docker compose run --rm migrate erp modules install --all
 ```
 
 ```bash
-supabase migration up --local
+docker compose run --rm migrate erp tenant create demo --admin-email admin@example.com --with-sample-data --allow-remote
+```
+
+Sign in at http://127.0.0.1:5173 with the printed password. Every port is
+configurable in `.env` (`POSTGRES_PORT`, `API_PORT`, `WEB_PORT`,
+`RUSTFS_PORT`).
+
+### Development
+
+**Prerequisites:** Docker, [uv](https://docs.astral.sh/uv/) with Python 3.12+ (`uv python install 3.12`), Node.js and pnpm 10.
+
+Start only the database and storage in Docker (Postgres on
+`127.0.0.1:55433`, the URLs in `.env.example`) and run the apps from source:
+
+```bash
+cp .env.example .env
+```
+
+```bash
+docker compose up -d --wait db rustfs
 ```
 
 ```bash
@@ -85,9 +115,16 @@ uv sync --all-packages --all-groups
 pnpm install
 ```
 
+Apply the platform migrations (`erp db status` lists them; `erp db reset`
+recreates a local database):
+
+```bash
+set -a; . ./.env; set +a; uv run erp db migrate
+```
+
 Start the auth sidecar (sign-in, sessions and tokens on port 8001; the web app
 forwards `/auth/` to it). It reads its settings from the environment, so export
-`.env` first; keep it running in its own terminal, or use `docker compose up auth`:
+`.env` first; keep it running in its own terminal:
 
 ```bash
 set -a; . ./.env; set +a; pnpm --filter @justerp/auth dev
@@ -128,7 +165,7 @@ uv run erp metadata compile --check     # compile every entity for every tenant
 ## Testing
 
 ```bash
-supabase test db
+uv run erp db test
 ```
 
 ```bash
@@ -214,7 +251,7 @@ Shared rules live in `skills/`:
 
 - `CLEAN_CODE.md`: language-agnostic rules and ERP invariants
 - `FASTAPI.md`: Python via uv, pytest
-- `SUPABASE.md`: schema, RLS, ledgers, pgTAP
+- `POSTGRES.md`: schema, RLS, ledgers, pgTAP
 - `REACT.md`: TypeScript and pnpm, Vitest
 - `FRONTEND_TESTING.md`: Vitest unit tests and Playwright E2E
 - `DOCS.md`: documentation is written in Docusaurus

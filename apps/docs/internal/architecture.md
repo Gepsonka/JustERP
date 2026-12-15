@@ -11,7 +11,7 @@ section, linking to the section anchor.
 ## Product and principles
 
 - [§1. Vision and Design Principles](/root/ARCHITECTURE#1-vision-and-design-principles): metadata first, extend-never-fork, one write path, boring infrastructure.
-- [§2. Technology Stack](/root/ARCHITECTURE#2-technology-stack): Supabase Postgres plus RustFS, FastAPI, React/shadcn, and the test tooling per layer.
+- [§2. Technology Stack](/root/ARCHITECTURE#2-technology-stack): plain Postgres 17 plus RustFS and the BetterAuth sidecar, FastAPI, React/shadcn, and the test tooling per layer.
 - [§3. High-Level Architecture](/root/ARCHITECTURE#3-high-level-architecture): engine, worker, Realtime, and remote modules with the responsibility split.
 - [§4. Core Concepts (Glossary)](/root/ARCHITECTURE#4-core-concepts-glossary): entities, documents, modules, controllers, hooks, patches, docstatus.
 
