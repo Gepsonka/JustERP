@@ -72,13 +72,21 @@ class FakeAdminClient:
             raise self.auth_config_value
         return self.auth_config_value
 
+    def register(self, email: str, user_id: UUID | str) -> None:
+        """Record an existing account WITH a password (the sidecar answers 409)."""
+        self.users[email] = {"id": str(user_id), "email": email, "password": True}
+
     async def invite_user(self, email: str) -> str | None:
-        if email in self.users:
+        # Like the sidecar: a registered account (with a password) is refused;
+        # a new or passwordless user gets a fresh link (same id when known).
+        known = self.users.get(email)
+        if known is not None and known.get("password"):
             raise AuthUserExistsError(email)
-        user_id = str(uuid.uuid4())
-        self.users[email] = {"id": user_id, "email": email}
+        if known is None:
+            known = {"id": str(uuid.uuid4()), "email": email, "password": False}
+            self.users[email] = known
         self.invite_calls.append(email)
-        return user_id
+        return str(known["id"])
 
     async def create_user(
         self, email: str, *, password: str | None = None, email_verified: bool = False
@@ -86,7 +94,7 @@ class FakeAdminClient:
         if email in self.users:
             raise AuthUserExistsError(email)
         user_id = str(uuid.uuid4())
-        self.users[email] = {"id": user_id, "email": email}
+        self.users[email] = {"id": user_id, "email": email, "password": password is not None}
         return user_id
 
     async def get_user(self, user_id: str) -> AuthUserInfo:
@@ -407,6 +415,7 @@ async def test_invite_existing_user_just_records_membership(
         # The real address of tenant B's member: already an identity user, so
         # no email goes out and the invitation only records the second membership.
         member_mail = f"u215-b-member-{tenant_b['member_id'].hex}@test.example"
+        admin_client.register(member_mail, tenant_b["member_id"])
         response = await client_a.post(
             "/api/v1/users/invite",
             json={"email": member_mail, "role_ids": [str(tenant_a["sales_role"])]},
@@ -1055,6 +1064,8 @@ async def test_unconfirmed_preexisting_account_cannot_accept(
     finally:
         await conn.close()
     setup.setdefault("extra_auth_ids", []).append(attacker_id)
+    # The attacker registered the address with a password of their own.
+    admin_client.register(victim, attacker_id)
     async with _client_for(_ctx_for(tenant["tenant_id"], tenant["admin_id"])) as admin:
         created = await admin.post(
             "/api/v1/users/invite",
@@ -1206,3 +1217,80 @@ async def test_revoking_the_last_pending_invitation_ends_the_link(
             await admin_b.post(f"/api/v1/invitations/{invite_b['id']}/revoke")
         ).status_code == 200
         assert admin_client.revoked_invitations == [str(identity_id)]
+
+
+async def _preexisting_flag(invitation_id: str) -> bool:
+    conn = await asyncpg.connect(ADMIN_DSN)
+    try:
+        return bool(
+            await conn.fetchval(
+                "SELECT preexisting_auth_user FROM core.invitation WHERE id = $1",
+                UUID(invitation_id),
+            )
+        )
+    finally:
+        await conn.close()
+
+
+async def test_reinvite_after_revoke_mails_a_fresh_link(
+    setup: dict[str, Any], admin_client: FakeAdminClient
+) -> None:
+    """A passwordless invitee is invited like a new user again (new link, not pre-existing)."""
+    tenant = setup["a"]
+    email = f"reinvite-{uuid.uuid4().hex[:8]}@test.example"
+    async with _client_for(_ctx_for(tenant["tenant_id"], tenant["admin_id"])) as admin:
+        first = (
+            await admin.post(
+                "/api/v1/users/invite",
+                json={"email": email, "role_ids": [str(tenant["sales_role"])]},
+            )
+        ).json()
+        identity_id = UUID(admin_client.users[email]["id"])
+        await _register_auth_user(setup, identity_id, email)
+        assert (await admin.post(f"/api/v1/invitations/{first['id']}/revoke")).status_code == 200
+        assert admin_client.revoked_invitations == [str(identity_id)]
+
+        again = await admin.post(
+            "/api/v1/users/invite",
+            json={"email": email, "role_ids": [str(tenant["sales_role"])]},
+        )
+        assert again.status_code == 201, again.text
+        assert again.json()["email_sent"] is True
+        assert admin_client.invite_calls == [email, email]
+        assert await _preexisting_flag(again.json()["id"]) is False
+
+
+async def test_resend_mints_a_link_for_a_passwordless_invitee_only(
+    setup: dict[str, Any], admin_client: FakeAdminClient
+) -> None:
+    tenant = setup["a"]
+    fresh = f"resend-fresh-{uuid.uuid4().hex[:8]}@test.example"
+    registered = f"resend-reg-{uuid.uuid4().hex[:8]}@test.example"
+    registered_id = uuid.uuid4()
+    async with _client_for(_ctx_for(tenant["tenant_id"], tenant["admin_id"])) as admin:
+        created = (
+            await admin.post(
+                "/api/v1/users/invite",
+                json={"email": fresh, "role_ids": [str(tenant["sales_role"])]},
+            )
+        ).json()
+        await _register_auth_user(setup, UUID(admin_client.users[fresh]["id"]), fresh)
+        resent = await admin.post(f"/api/v1/invitations/{created['id']}/resend")
+        assert resent.status_code == 200, resent.text
+        assert resent.json()["email_sent"] is True
+        assert admin_client.invite_calls == [fresh, fresh]
+
+        # A registered account (with a password) gets no link, on invite or resend.
+        await _register_auth_user(setup, registered_id, registered)
+        admin_client.register(registered, registered_id)
+        invited = (
+            await admin.post(
+                "/api/v1/users/invite",
+                json={"email": registered, "role_ids": [str(tenant["sales_role"])]},
+            )
+        ).json()
+        assert invited["email_sent"] is False
+        assert await _preexisting_flag(invited["id"]) is True
+        resent_registered = await admin.post(f"/api/v1/invitations/{invited['id']}/resend")
+        assert resent_registered.json()["email_sent"] is False
+        assert admin_client.invite_calls == [fresh, fresh]

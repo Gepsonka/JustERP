@@ -22,7 +22,9 @@ you chose. A link works once and for 7 days: a used, wrong or expired
 link shows an error and signs nobody in. The link only ever sets the
 first password: once the account has one (through recovery or an
 admin), every unused invitation link of it stops working, and revoking
-the last pending invitation for the address ends its link too. Inviting someone who already uses JustERP in another
+the last pending invitation for the address ends its link too. Inviting
+the address again (or resending) before they have a password mails a
+fresh link that replaces the old one. Inviting someone who already uses JustERP in another
 tenant works the same way: they accept with their existing account and
 gain a second membership — no new login needed.
 

@@ -502,3 +502,59 @@ describe("invitation link hardening", () => {
     ).toBe(404);
   });
 });
+
+describe("re-inviting", () => {
+  async function redeem(target: TestAuth, token: string): Promise<Response> {
+    return publicCall(target.auth, "/invitation/set-password", {
+      body: { token, newPassword: "invited-pass-1" },
+    });
+  }
+
+  it("mails a fresh link to a passwordless user after a revoke; the old link stays dead", async () => {
+    const target = memoryAuth();
+    const first = await internal(target)("POST", "/invitations", { email: "again@example.com" });
+    const oldToken = target.mailer?.lastToken() ?? "";
+    const id = String(bodyOf(first).id);
+    expect((await internal(target)("DELETE", `/users/${id}/invitation`)).status).toBe(204);
+
+    const again = await internal(target)("POST", "/invitations", { email: "again@example.com" });
+    expect(again.status).toBe(200);
+    expect(bodyOf(again).id).toBe(id);
+    expect(target.mailer?.sent).toHaveLength(2);
+    const newToken = target.mailer?.lastToken() ?? "";
+    expect(newToken).not.toBe(oldToken);
+
+    expect((await redeem(target, oldToken)).status).toBe(400);
+    expect((await redeem(target, newToken)).status).toBe(200);
+  });
+
+  it("replaces an unused link when re-invited without a revoke", async () => {
+    const target = memoryAuth();
+    await internal(target)("POST", "/invitations", { email: "twice@example.com" });
+    const oldToken = target.mailer?.lastToken() ?? "";
+    expect(
+      (await internal(target)("POST", "/invitations", { email: "twice@example.com" })).status,
+    ).toBe(200);
+    const newToken = target.mailer?.lastToken() ?? "";
+    expect((await redeem(target, oldToken)).status).toBe(400);
+    expect((await redeem(target, newToken)).status).toBe(200);
+  });
+
+  it("keeps the existing-account path for a user with a password (no link, even without mail)", async () => {
+    const target = memoryAuth();
+    await provision(target, "has-password@example.com");
+    const sent = target.mailer?.sent.length ?? 0;
+    expect(
+      (await internal(target)("POST", "/invitations", { email: "has-password@example.com" }))
+        .status,
+    ).toBe(409);
+    expect(target.mailer?.sent.length).toBe(sent);
+
+    const noMail = memoryAuth({ mail: false });
+    await provision(noMail, "has-password@example.com");
+    expect(
+      (await internal(noMail)("POST", "/invitations", { email: "has-password@example.com" }))
+        .status,
+    ).toBe(409);
+  });
+});

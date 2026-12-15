@@ -182,28 +182,46 @@ export function internalHandler(deps: InternalDependencies) {
     return user === null ? userExists() : json(201, userOut(user));
   }
 
+  /**
+   * Invite an address. A new address gets a passwordless identity user; an
+   * existing user WITHOUT a password (invited before, link revoked or never
+   * used) is treated the same way: a fresh single-use link replaces any old
+   * one (200 instead of 201). A user who already has a password is
+   * "registered" (409) and keeps the existing-account path. The password
+   * check comes before the mailer check, so a missing relay never turns a
+   * registered account into a new one.
+   */
   async function invite(body: unknown): Promise<InternalResponse> {
     const email = emailField(body);
     if (email === null) return problem(422, "invalid_email", "email is missing or malformed");
-    // Nothing is created without a mailer: the caller provisions instead.
+    const ctx = await auth.$context;
+    const found = (await ctx.internalAdapter.findUserByEmail(email)) as {
+      user: IdentityUser;
+    } | null;
+    if (found !== null && (await ctx.internalAdapter.findCredentialAccount(found.user.id))) {
+      return userExists();
+    }
+    // Nothing is created or re-minted without a mailer: the caller provisions instead.
     if (mailer === null)
       return problem(503, "mail_unavailable", new MailUnavailableError().message);
-    const user = await createUser(email, undefined, false);
+    const existing = found?.user ?? null;
+    const user = existing ?? (await createUser(email, undefined, false));
     if (user === null) return userExists();
-    // Anything failing after creation removes the user again, so a retry
-    // starts clean instead of hitting "already registered".
     try {
+      if (existing !== null) await purgeInvitationTokens(ctx.adapter, existing.id);
       const token = await setPasswordToken(user.id, INVITATION_LINK_SECONDS);
       await mailer.send({
         to: email,
         ...templates.invitation(passwordLink(settings, "accept-invitation", token)),
       });
     } catch (error) {
-      await (await auth.$context).internalAdapter.deleteUser(user.id);
+      // A user created here is removed again, so a retry starts clean; an
+      // existing passwordless user stays (with no live link).
+      if (existing === null) await ctx.internalAdapter.deleteUser(user.id);
       console.warn("invitation failed", error instanceof Error ? error.message : error);
       return problem(503, "mail_failed", "the invitation email could not be sent");
     }
-    return json(201, userOut(user));
+    return json(existing === null ? 201 : 200, userOut(user));
   }
 
   async function recover(id: string): Promise<InternalResponse> {

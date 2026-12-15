@@ -154,14 +154,15 @@ The engine calls `/internal/v1` server to server on the internal listener
 <AUTH_INTERNAL_SECRET>`; the API is refused while the secret is unset, and
 the web proxies never route it to browsers.
 
-| Endpoint                             | Purpose                                                       |
-| ------------------------------------ | ------------------------------------------------------------- |
-| `GET /config`                        | Sign-up and email-verification settings (invitation gate)     |
-| `POST /invitations`                  | Provision a user and mail the set-password link (503 no SMTP) |
-| `POST /users`                        | Create a user without mail                                    |
-| `GET`, `PATCH`, `DELETE /users/{id}` | Read, update (email, password) and delete a user              |
-| `POST /users/{id}/recovery`          | Send a password-recovery email                                |
-| `POST /users/{id}/revoke-sessions`   | Revoke every session of the user                              |
+| Endpoint                             | Purpose                                                                           |
+| ------------------------------------ | --------------------------------------------------------------------------------- |
+| `GET /config`                        | Sign-up and email-verification settings (invitation gate)                         |
+| `POST /invitations`                  | Mail a fresh link to a new or passwordless user (409 has a password, 503 no SMTP) |
+| `POST /users`                        | Create a user without mail                                                        |
+| `GET`, `PATCH`, `DELETE /users/{id}` | Read, update (email, password) and delete a user                                  |
+| `POST /users/{id}/recovery`          | Send a password-recovery email                                                    |
+| `POST /users/{id}/revoke-sessions`   | Revoke every session of the user                                                  |
+| `DELETE /users/{id}/invitation`      | End the user's unused set-password (invitation) link                              |
 
 Invitation mail links to `/accept-invitation?token=…`, recovery mail to
 `/reset-password?token=…`, both on `AUTH_WEB_URL`. The invitation token

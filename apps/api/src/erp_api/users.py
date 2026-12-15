@@ -1178,34 +1178,43 @@ async def invite_user(body: InviteIn, ctx: CurrentContext, tx: TransactionContex
         )
     client = get_admin_client()
     raw_auth_id = await tx.connection.fetchval("SELECT core.find_auth_user_id_by_email($1)", email)
-    # Whether the address already had an identity user at creation: acceptance
-    # later requires that account's email to be confirmed. Set once here, so
-    # a re-invited provisioned account keeps its original (safe) value.
-    preexisting_auth_user = raw_auth_id is not None
+    # Whether the address belonged to a registered account (one with a
+    # password) at creation: acceptance then requires that account's email
+    # to be confirmed. Set once here, so a re-invited account keeps its
+    # original (safe) value. A passwordless identity user (invited before,
+    # link revoked or unused) is not "registered": the sidecar mints it a
+    # fresh link and it accepts like a new user.
+    preexisting_auth_user = False
     email_sent = False
-    if raw_auth_id is None:
+    try:
+        invited_id = await client.invite_user(email)
+    except AuthUserExistsError:
+        # A registered account: no link, the existing-account path.
+        invited_id = None
+        preexisting_auth_user = True
+        raw_auth_id = raw_auth_id or await tx.connection.fetchval(
+            "SELECT core.find_auth_user_id_by_email($1)", email
+        )
+        if raw_auth_id is None:
+            raise errors.ValidationError("This address was just registered; invite again") from None
+    if invited_id is not None:
+        raw_auth_id = UUID(invited_id)
+        email_sent = True
+    elif raw_auth_id is None:
+        # No mailer (local stacks): provision without email, or resolve a
+        # user registered in the meantime.
         try:
-            invited_id = await client.invite_user(email)
+            raw_auth_id = UUID(await client.create_user(email))
         except AuthUserExistsError:
-            invited_id = None
-        if invited_id is not None:
-            raw_auth_id = UUID(invited_id)
-            email_sent = True
-        else:
-            # No mailer (local stacks) or a registration race: provision
-            # without email, or resolve the now-existing user.
-            try:
-                raw_auth_id = UUID(await client.create_user(email))
-            except AuthUserExistsError:
-                raw_auth_id = await tx.connection.fetchval(
-                    "SELECT core.find_auth_user_id_by_email($1)", email
-                )
-                if raw_auth_id is None:
-                    raise errors.ValidationError(
-                        "This address was just registered; invite again"
-                    ) from None
-                # Registered by someone else in the meantime: treat as pre-existing.
-                preexisting_auth_user = True
+            raw_auth_id = await tx.connection.fetchval(
+                "SELECT core.find_auth_user_id_by_email($1)", email
+            )
+            if raw_auth_id is None:
+                raise errors.ValidationError(
+                    "This address was just registered; invite again"
+                ) from None
+            # Registered by someone else in the meantime: treat as pre-existing.
+            preexisting_auth_user = True
     # Only link the id once its core.user row exists (created at accept).
     auth_user_id = await _invitation_auth_user(tx, raw_auth_id)
     try:
@@ -1321,12 +1330,16 @@ async def resend_invitation(
         ),
     )
     if auth_user_id is None:
+        # Not a member anywhere yet: the sidecar mails a fresh single-use link
+        # to a new or passwordless invitee (any older link dies) and refuses
+        # (409) a registered account, which keeps the existing-account path.
         try:
             invited_id = await get_admin_client().invite_user(invitation.email)
         except AuthUserExistsError:
             invited_id = None
         if invited_id is not None:
-            auth_user_id = UUID(invited_id)
+            # Linked only once its core.user row exists (created at accept).
+            auth_user_id = await _invitation_auth_user(tx, UUID(invited_id))
         else:
             email_sent = False
     if auth_user_id is not None:
@@ -1348,12 +1361,22 @@ async def resend_invitation(
     "/invitations/{invitation_id}/revoke",
     response_model=InvitationOut,
     summary="Revoke an invitation",
-    description="Tenant Admins only. A revoked invitation can never be accepted.",
+    description=(
+        "Tenant Admins only. A revoked invitation can never be accepted. Once "
+        "no invitation for the address is pending in any tenant, the invitee's "
+        "set-password link ends too (a later invitation mails a fresh one)."
+    ),
     responses={
         200: {"description": "The revoked invitation."},
         400: {"description": "Not a pending invitation."},
         403: {"description": "Caller is not a tenant admin."},
         404: {"description": "Unknown invitation in this tenant."},
+        500: {
+            "description": (
+                "The auth sidecar could not end the invitee's set-password link;"
+                " the revocation is rolled back and can be retried."
+            )
+        },
     },
 )
 async def revoke_invitation(

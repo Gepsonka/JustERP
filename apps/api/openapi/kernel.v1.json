@@ -6300,7 +6300,7 @@
     },
     "/api/v1/invitations/{invitation_id}/revoke": {
       "post": {
-        "description": "Tenant Admins only. A revoked invitation can never be accepted.",
+        "description": "Tenant Admins only. A revoked invitation can never be accepted. Once no invitation for the address is pending in any tenant, the invitee's set-password link ends too (a later invitation mails a fresh one).",
         "operationId": "revoke_invitation_api_v1_invitations__invitation_id__revoke_post",
         "parameters": [
           {
@@ -6343,6 +6343,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "500": {
+            "description": "The auth sidecar could not end the invitee's set-password link; the revocation is rolled back and can be retried."
           }
         },
         "security": [
