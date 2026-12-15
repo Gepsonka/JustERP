@@ -11,11 +11,11 @@ select has_table('core', 'module_profile', 'core.module_profile exists');
 select has_table('core', 'user_module_profile', 'core.user_module_profile exists');
 select has_column('core', 'user_role', 'granted_via_profile_id', 'user_role tracks profile provenance');
 
--- Seed auth accounts first: core.user.id references auth.users(id).
-insert into auth.users (id, email, encrypted_password) values
+-- Seed identity accounts first: core.user.id references identity."user"(id).
+select identity.provision_user(v.id::uuid, v.email) from (values
   ('aaaaaaaa-0000-0000-0000-000000000001', 'rp1@example.com', 'x'),
   ('bbbbbbbb-0000-0000-0000-000000000002', 'rp2@example.com', 'x'),
-  ('cccccccc-0000-0000-0000-000000000003', 'rp3@example.com', 'x');
+  ('cccccccc-0000-0000-0000-000000000003', 'rp3@example.com', 'x')) as v(id, email, encrypted_password);
 
 insert into core.tenant (id, name, slug) values
   ('11111111-1111-1111-1111-111111111111', 'Acme', 'acme'),

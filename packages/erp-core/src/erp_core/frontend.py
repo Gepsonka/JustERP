@@ -20,7 +20,7 @@ frontend *bundle* at runtime, without rebuilding the platform image:
   through the same ``defineFrontendModule`` registry as bundled modules.
 
 Only pure validation, hashing, signing and storage-path helpers live
-here — never HTTP, never Supabase calls. Both the API and the CLI plan
+here — never HTTP, never auth calls. Both the API and the CLI plan
 through this module so they cannot diverge.
 """
 

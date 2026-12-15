@@ -34,16 +34,17 @@ import asyncpg
 import httpx
 import pytest
 import pytest_asyncio
+from erp_api.auth_admin import AuthConfig, AuthUserInfo, set_admin_client
 from erp_api.main import create_app
 from erp_api.realtime import hub
 from erp_api.resource.attachments import attachment_store
-from erp_api.supabase_admin import AuthSettings, AuthUserInfo, set_admin_client
 from erp_api.users import VerifiedClaims, get_verified_claims
 from erp_core import errors
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.storage import S3Settings
+from erp_core.testing import create_identity_user, delete_identity_user
 from fastapi import FastAPI
 from scratch import (
     delete_node_rows,
@@ -489,11 +490,7 @@ async def _make_member(admin: asyncpg.Connection, tag: str) -> dict[str, UUID]:
     role_id = uuid.uuid4()
     email = f"iso6-{tag}-{user_id.hex}@test.example"
     slug = f"iso6-{tag}-{tenant_id.hex[:12]}"
-    await admin.execute(
-        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-        user_id,
-        email,
-    )
+    await create_identity_user(admin, user_id, email)
     await admin.execute(
         "INSERT INTO core.tenant (id, name, slug) VALUES ($1, $2, $3)",
         tenant_id,
@@ -580,7 +577,7 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
                 await admin.execute('DELETE FROM core."user" WHERE id = $1', tenant["user_id"])
                 await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant["tenant_id"])
             for tenant in (tenant_a, tenant_b):
-                await admin.execute("DELETE FROM auth.users WHERE id = $1", tenant["user_id"])
+                await delete_identity_user(admin, tenant["user_id"])
         finally:
             await drop_widget(admin)
             invalidate_all_cached()
@@ -2289,7 +2286,7 @@ async def catalog_members() -> AsyncIterator[dict[str, Any]]:
                 await admin.execute('DELETE FROM core."user" WHERE id = $1', tenant["user_id"])
                 await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant["tenant_id"])
             for tenant in (tenant_a, tenant_b):
-                await admin.execute("DELETE FROM auth.users WHERE id = $1", tenant["user_id"])
+                await delete_identity_user(admin, tenant["user_id"])
         finally:
             await admin.close()
 
@@ -2807,21 +2804,23 @@ async def test_realtime_stream_is_tenant_isolated(seed: dict[str, Any]) -> None:
 
 
 class _FakeAdminClient:
-    """Minimal Auth Admin fake for isolation: fresh ids, no email delivery."""
+    """Minimal auth sidecar fake for isolation: fresh ids, no email delivery."""
 
     def __init__(self) -> None:
         self.sent_recovery: list[str] = []
+        self.revoked: list[str] = []
+        self.revoked_invitations: list[str] = []
 
     async def invite_user(self, email: str) -> str | None:
         return str(uuid.uuid4())
 
     async def create_user(
-        self, email: str, *, password: str | None = None, email_confirm: bool = False
+        self, email: str, *, password: str | None = None, email_verified: bool = False
     ) -> str:
         return str(uuid.uuid4())
 
-    async def auth_settings(self) -> AuthSettings:
-        return AuthSettings(disable_signup=True, mailer_autoconfirm=False)
+    async def auth_config(self) -> AuthConfig:
+        return AuthConfig(signup_enabled=False, email_verification_required=True)
 
     async def get_user(self, user_id: str) -> AuthUserInfo:
         raise errors.NotFound(f"Unknown user {user_id} in this tenant")
@@ -2829,8 +2828,20 @@ class _FakeAdminClient:
     async def delete_user(self, user_id: str) -> None:
         return None
 
-    async def send_recovery_email(self, email: str) -> None:
-        self.sent_recovery.append(email)
+    async def update_user(
+        self, user_id: str, *, email: str | None = None, password: str | None = None
+    ) -> AuthUserInfo:
+        raise errors.NotFound(f"Unknown user {user_id} in this tenant")
+
+    async def send_recovery_email(self, user_id: str) -> None:
+        self.sent_recovery.append(user_id)
+
+    async def revoke_invitation(self, user_id: str) -> None:
+        self.revoked_invitations.append(user_id)
+
+    async def revoke_sessions(self, user_id: str) -> int:
+        self.revoked.append(user_id)
+        return 0
 
 
 def _claims_app_for(user_id: UUID, email: str) -> FastAPI:
@@ -2923,17 +2934,18 @@ async def test_users_routes_are_tenant_scoped(seed: dict[str, Any]) -> None:
 
 
 @pytest_asyncio.fixture
-async def _stubbed_safe_auth() -> AsyncIterator[None]:
-    """Stub the Auth Admin client with safe settings (isolation, not the gate)."""
-    set_admin_client(_FakeAdminClient())
+async def _stubbed_safe_auth() -> AsyncIterator[_FakeAdminClient]:
+    """Stub the auth sidecar client with safe settings (isolation, not the gate)."""
+    fake = _FakeAdminClient()
+    set_admin_client(fake)
     try:
-        yield
+        yield fake
     finally:
         set_admin_client(None)
 
 
 async def test_users_self_service_is_caller_scoped(
-    seed: dict[str, Any], monkeypatch: Any, _stubbed_safe_auth: None
+    seed: dict[str, Any], monkeypatch: Any, _stubbed_safe_auth: _FakeAdminClient
 ) -> None:
     """Profile, pending invitations and acceptance are caller-scoped (#215).
 
@@ -3001,21 +3013,10 @@ async def test_users_self_service_is_caller_scoped(
         finally:
             await admin.close()
 
-    async def _no_sign_out(base_url: str, anon_key: str, token: str) -> None:
-        return None
-
-    # The route checks these before it reaches the (stubbed) Supabase call: set them so the test
-    # does not depend on the environment it runs in.
-    monkeypatch.setenv("SUPABASE_URL", "http://auth.test")
-    monkeypatch.setenv("SUPABASE_ANON_KEY", "anon-test")
-    monkeypatch.setattr("erp_api.users._supabase_global_sign_out", _no_sign_out)
-    signed_out = await _request(
-        app_a,
-        "POST",
-        "/api/v1/profile/sign-out-everywhere",
-        headers={"Authorization": "Bearer iso-token"},
-    )
+    signed_out = await _request(app_a, "POST", "/api/v1/profile/sign-out-everywhere")
     assert signed_out.status_code == 204, signed_out.text
+    # Only the caller's own sessions are revoked, never another tenant's user.
+    assert _stubbed_safe_auth.revoked == [str(seed["tenant_a"]["user_id"])]
 
 
 # ---------------------------------------------------------------------------

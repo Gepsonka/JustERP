@@ -17,6 +17,7 @@ import asyncpg
 import httpx
 from erp_api.main import create_app
 from erp_core.deps import RequestContext, get_request_context
+from erp_core.testing import create_identity_user, delete_identity_user
 from fastapi import FastAPI
 
 DEFAULT_DSN = "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
@@ -59,11 +60,7 @@ CHART = (
 async def make_member(admin: asyncpg.Connection, tag: str, roles: list[str]) -> dict[str, Any]:
     tenant_id = uuid.uuid4()
     user_id = uuid.uuid4()
-    await admin.execute(
-        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-        user_id,
-        f"pay61-{tag}-{user_id.hex}@test.example",
-    )
+    await create_identity_user(admin, user_id, f"pay61-{tag}-{user_id.hex}@test.example")
     await admin.execute(
         "INSERT INTO core.tenant (id, name, slug) VALUES ($1, $2, $3)",
         tenant_id,
@@ -96,11 +93,7 @@ async def add_user(
     admin: asyncpg.Connection, tenant_id: UUID, tag: str, role: str
 ) -> dict[str, UUID]:
     user_id = uuid.uuid4()
-    await admin.execute(
-        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-        user_id,
-        f"pay61-{tag}-{user_id.hex}@test.example",
-    )
+    await create_identity_user(admin, user_id, f"pay61-{tag}-{user_id.hex}@test.example")
     await admin.execute(
         'INSERT INTO core."user" (id, active_tenant_id) VALUES ($1, $2)', user_id, tenant_id
     )
@@ -384,4 +377,4 @@ async def cleanup_tenant(admin: asyncpg.Connection, tenant_id: UUID, user_ids: l
         await admin.execute('DELETE FROM core."user" WHERE id = $1', user_id)
     await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant_id)
     for user_id in user_ids:
-        await admin.execute("DELETE FROM auth.users WHERE id = $1", user_id)
+        await delete_identity_user(admin, user_id)

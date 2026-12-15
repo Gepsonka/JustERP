@@ -409,7 +409,7 @@ def test_example_distribution(tmp_path: Path) -> None:
         cache_dir=tmp_path / "cache",
     )
     compose = yaml.safe_load(written["compose"].read_text(encoding="utf-8"))
-    assert set(compose["services"]) == {"api", "worker", "web", "migrate", "rustfs"}
+    assert set(compose["services"]) == {"api", "worker", "auth", "web", "migrate", "rustfs"}
     index = written["frontend_index"].read_text(encoding="utf-8")
     assert 'from "@justerp/module-notes"' in index
     lock = load_lock(tmp_path / "justerp.lock")
@@ -482,7 +482,7 @@ def test_build_outputs_content(tmp_path: Path) -> None:
     run_demo_build(tmp_path)
     out = tmp_path / "build"
     compose = yaml.safe_load((out / "docker-compose.yml").read_text(encoding="utf-8"))
-    assert set(compose["services"]) == {"api", "worker", "web", "migrate", "rustfs"}
+    assert set(compose["services"]) == {"api", "worker", "auth", "web", "migrate", "rustfs"}
     assert compose["services"]["api"]["environment"]["ERP_ROLE"] == "api"
     # The demo out dir is outside its repo: compose is deploy-only, no build.
     assert "build" not in compose["services"]["api"]
@@ -656,9 +656,8 @@ def test_generated_compose_uses_known_variables(tmp_path: Path) -> None:
         (tmp_path / "build" / "docker-compose.yml").read_text(encoding="utf-8")
     )
     known = _known_env_vars()
-    assert "ENGINE_DATABASE_URL" in known
-    assert "JWT_JWKS_URL" in known
-    for service in ("api", "worker", "migrate"):
+    assert "ENGINE_DATABASE_URL" in known and "JWT_JWKS_URL" in known
+    for service in ("api", "worker", "migrate", "auth"):
         variables = set(compose["services"][service]["environment"])
         assert variables <= known, f"{service} uses unknown variables: {sorted(variables - known)}"
 
@@ -2120,3 +2119,22 @@ def test_lock_records_python_and_system_dependencies(tmp_path: Path) -> None:
         dist=dist,
         fetched=fetched,
     )
+
+
+def test_compose_auth_trusts_only_the_web_proxy() -> None:
+    """The sidecar believes X-Forwarded-For only from nginx's fixed address.
+
+    Trusting the whole compose subnet would include the Docker gateway that
+    browsers arrive from behind Docker Desktop or the userland proxy.
+    """
+    text = build_module.render_compose(_demo_distribution(), [], {}, "build", "..")
+    rendered = yaml.safe_load(text)
+    services = rendered["services"]
+    web_address = build_module.COMPOSE_WEB_ADDRESS
+    assert services["web"]["networks"]["default"]["ipv4_address"].endswith(f":-{web_address}}}")
+    trusted = services["auth"]["environment"]["AUTH_TRUSTED_PROXIES"]
+    assert trusted.endswith(f":-{web_address}}}")
+    assert "/" not in trusted
+    subnet = rendered["networks"]["default"]["ipam"]["config"][0]["subnet"]
+    assert subnet.endswith(f":-{build_module.COMPOSE_SUBNET}}}")
+    assert "auth" not in {name for name, svc in services.items() if svc.get("ports")}

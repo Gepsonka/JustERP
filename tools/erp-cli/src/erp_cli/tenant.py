@@ -1,8 +1,8 @@
 """Tenant provisioning: create tenants with a login, enable modules, inspect.
 
 ``erp tenant create`` is the fastest path to a working tenant: it creates
-the ``core.tenant`` row, a ``Tenant Admin`` role, an admin user as a
-**Supabase Auth user through the Auth Admin API** plus the ``core."user"``
+the ``core.tenant`` row, a ``Tenant Admin`` role, an admin user as an
+**identity user through the auth sidecar's internal API** plus the ``core."user"``
 row and membership, enables the requested modules (dependencies and
 auto-install bridges first), and optionally loads demo data. The initial
 password is generated and printed ONCE (never stored, never logged);
@@ -62,16 +62,14 @@ def _validate_slug(slug: str) -> str:
     return slug
 
 
-def _supabase_settings(
-    supabase_url: str, service_role_key: str, allow_remote: bool
-) -> tuple[str, str]:
-    """Auth Admin API base URL and key; refuse non-local stacks unless allowed."""
-    url = supabase_url or os.environ.get("SUPABASE_URL", "")
-    key = service_role_key or os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
+def _auth_settings(auth_url: str, allow_remote: bool) -> tuple[str, str]:
+    """Auth sidecar URL and internal secret (environment only); local unless allowed."""
+    url = auth_url or os.environ.get("AUTH_INTERNAL_URL", "")
+    key = os.environ.get("AUTH_INTERNAL_SECRET", "")
     if not url:
-        raise typer.BadParameter("set SUPABASE_URL or pass --supabase-url")
+        raise typer.BadParameter("set AUTH_INTERNAL_URL or pass --auth-internal-url")
     if not key:
-        raise typer.BadParameter("set SUPABASE_SERVICE_ROLE_KEY or pass --service-role-key")
+        raise typer.BadParameter("set AUTH_INTERNAL_SECRET")
     host = (urllib.parse.urlparse(url).hostname or "").lower()
     if host not in _LOCAL_HOSTS and not allow_remote:
         raise typer.BadParameter(
@@ -84,14 +82,13 @@ def _supabase_settings(
 def _auth_request(
     base_url: str, key: str, method: str, path: str, payload: dict[str, object] | None = None
 ) -> dict[str, object]:
-    """One Supabase Auth Admin API call (stdlib only: no new dependencies)."""
+    """One auth sidecar internal API call (stdlib only: no new dependencies)."""
     data = json.dumps(payload or {}).encode() if payload is not None else None
     request = urllib.request.Request(  # noqa: S310 URL built from the configured API base, http(s) only
-        f"{base_url}/auth/v1/admin{path}",
+        f"{base_url}/internal/v1{path}",
         data=data,
         method=method,
         headers={
-            "apikey": key,
             "Authorization": f"Bearer {key}",
             "Content-Type": "application/json",
         },
@@ -116,7 +113,7 @@ def _create_auth_user(base_url: str, key: str, email: str, password: str) -> str
         key,
         "POST",
         "/users",
-        {"email": email, "password": password, "email_confirm": True},
+        {"email": email, "password": password, "email_verified": True},
     )
     user_id = response.get("id")
     if not isinstance(user_id, str) or not user_id:
@@ -378,9 +375,7 @@ async def _load_sample_data(
 def create(
     slug: str = typer.Argument(..., help="Tenant slug, e.g. demo"),
     name: str = typer.Option("", "--name", help="Display name (defaults to the slug)"),
-    admin_email: str = typer.Option(
-        ..., "--admin-email", help="Admin user email (Supabase Auth user)"
-    ),
+    admin_email: str = typer.Option(..., "--admin-email", help="Admin user email (identity user)"),
     with_sample_data: bool = typer.Option(
         False, "--with-sample-data", help="Load each enabled module's demo/*.yaml rows once"
     ),
@@ -395,7 +390,7 @@ def create(
         help="Read the admin password from stdin instead of generating one",
     ),
     allow_remote: bool = typer.Option(
-        False, "--allow-remote", help="Allow auth user creation against a non-local Supabase URL"
+        False, "--allow-remote", help="Allow user creation against a non-local auth sidecar"
     ),
     database_url: str = typer.Option(
         "", "--database-url", envvar="DATABASE_URL", help="Postgres URL (platform owner)"
@@ -406,20 +401,17 @@ def create(
         envvar="ENGINE_DATABASE_URL",
         help="Engine-role URL for sample data (defaults to $ENGINE_DATABASE_URL)",
     ),
-    supabase_url: str = typer.Option(
-        "", "--supabase-url", envvar="SUPABASE_URL", help="Supabase URL (Auth Admin API)"
-    ),
-    service_role_key: str = typer.Option(
+    auth_url: str = typer.Option(
         "",
-        "--service-role-key",
-        envvar="SUPABASE_SERVICE_ROLE_KEY",
-        help="Service-role key (Auth Admin API; never printed)",
+        "--auth-internal-url",
+        envvar="AUTH_INTERNAL_URL",
+        help="Auth sidecar internal listener URL (engine-only admin API)",
     ),
 ) -> None:
     """Create a tenant with a Tenant Admin login (idempotent per slug)."""
     _validate_slug(slug)
     url = resolve_database_url(database_url)
-    api_url, api_key = _supabase_settings(supabase_url, service_role_key, allow_remote)
+    api_url, api_key = _auth_settings(auth_url, allow_remote)
     root = repo_root()
     manifests = manifests_or_error(root)
 
@@ -740,7 +732,7 @@ async def _show_flow(url: str, slug: str) -> None:
         users = await conn.fetch(
             "select u.display_name, au.email from core.user_role m"
             ' join core."user" u on u.id = m.user_id'
-            " join auth.users au on au.id = m.user_id"
+            ' join identity."user" au on au.id = m.user_id'
             " where m.tenant_id = $1"
             " group by u.display_name, au.email order by au.email",
             tenant_id,

@@ -28,15 +28,18 @@ machine-readable and locale-independent.
 
 ## Password and email
 
-Changing the **password** happens right on the page through Supabase
-Auth directly — no ticket, no admin needed. Changing the **email**
-uses Supabase's confirmation flow: confirm from both inboxes, then sign
-in again with the new address.
+Changing the **password** happens right on the page — no ticket, no
+admin needed. Enter your current password and the new one; your other
+devices are signed out. Changing the **email** takes two steps: a
+confirmation mail goes to your current address (naming the new one);
+following it sends a verification link to the new address, and
+following that changes your email. Sign in with the new address from
+then on.
 
 ## Sign out everywhere
 
-**Sign out everywhere** revokes all of your sessions and refresh tokens
-through Supabase (global sign-out), then signs you out locally too. Use
+**Sign out everywhere** revokes every one of your sessions through the
+auth sidecar, then signs you out locally too. Use
 it when you lose a device or suspect someone else is signed in as you.
 Short-lived access tokens expire on their own; the per-request membership
 check rejects them immediately once the sessions are gone.

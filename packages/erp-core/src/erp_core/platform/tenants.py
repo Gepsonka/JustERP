@@ -2,7 +2,7 @@
 
 Pure planning plus owner-connection reads/writes the platform API and the
 CLI both use, so the API's ``POST /platform/tenants`` cannot diverge from
-``erp tenant create``. Auth user creation (Supabase Auth Admin API) and
+``erp tenant create``. Identity user creation (the auth sidecar) and
 password generation stay with the callers — this module never sees
 secrets.
 """

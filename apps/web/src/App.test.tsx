@@ -1,23 +1,13 @@
 import { render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App.js";
+import { FakeAuthSidecar } from "./test/msw/auth.js";
+import { server } from "./test/msw/server.js";
 
-const fakeAuth = {
-  getSession: vi.fn(async () => ({ data: { session: null }, error: null })),
-  onAuthStateChange: vi.fn(() => ({
-    data: { subscription: { unsubscribe: () => undefined } },
-  })),
-  signInWithPassword: vi.fn(async () => ({
-    data: { session: null },
-    error: { message: "Invalid login credentials" },
-  })),
-  signOut: vi.fn(async () => ({ error: null })),
-};
-
-vi.mock("./app/supabaseClient.js", () => ({
-  getSupabase: () => ({ auth: fakeAuth }),
-  resetSupabaseForTests: () => undefined,
-}));
+beforeEach(() => {
+  // Signed out: the sidecar has no session.
+  server.use(...new FakeAuthSidecar().handlers());
+});
 
 function setQuery(query: string): void {
   window.history.replaceState({}, "", query.length > 0 ? `/?${query}` : "/");

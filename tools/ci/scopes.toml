@@ -186,6 +186,12 @@ kind = "node"
 paths = ["tools/vitest-env/**"]
 package = "vitest-environment-justerp-jsdom"
 
+[scopes.auth]
+kind = "node"
+# The schema-drift test reads the identity migration.
+paths = ["apps/auth/**", "supabase/migrations/0069_identity.sql"]
+package = "@justerp/auth"
+
 [scopes.web]
 kind = "node"
 paths = ["apps/web/**"]

@@ -17,8 +17,8 @@ The flow, in order:
 1. Export the old ref to a temp dir; read its ``supabase/migrations/*.sql``.
 2. Create a scratch database ``uprel_<random>`` (dropped in a ``finally``;
    the shared dev database is never touched) and apply a scratch-only shim
-   (``extensions`` schema plus a minimal ``auth.users`` table —
-   the supabase-managed auth schema is not part of ``supabase/migrations``)
+   (the ``extensions`` schema, which ``supabase/migrations`` does not
+   create; identity tables come from the old ref's own migrations)
    followed by the old ref's platform migrations in filename order.
 3. Install the old ref's modules at their old versions with the old
    tree's own installer (``uv run --project <export> erp modules
@@ -93,17 +93,10 @@ __all__ = [
 #: Scratch database name prefix (random hex suffix per run).
 SCRATCH_DB_PREFIX = "uprel_"
 
-#: Scratch-only shim: supabase-managed schemas that ``supabase/migrations``
-#: does not create, applied before the old ref's platform files. ``auth`` is
-#: a minimal FK target for ``core."user"``; nothing here alters platforms.
+#: Scratch-only shim: schemas that ``supabase/migrations`` does not create,
+#: applied before the old ref's platform files; nothing here alters platforms.
 _SHIM_SQL = """\
 create schema if not exists extensions;
-create schema if not exists auth;
-create table if not exists auth.users (
-  id uuid primary key,
-  email text,
-  encrypted_password text
-);
 """
 
 
@@ -657,15 +650,12 @@ async def _make_flow_member(conn: Any, tag: str) -> tuple[Any, Any]:
     tenant_id = uuid.uuid4()
     user_id = uuid.uuid4()
     role_id = uuid.uuid4()
+    email = f"uprel-{tag}-{user_id.hex[:8]}@test.example"
     await _insert_filtered(
         conn,
-        "auth",
-        "users",
-        {
-            "id": user_id,
-            "email": f"uprel-{tag}-{user_id.hex[:8]}@test.example",
-            "encrypted_password": "x",
-        },
+        "identity",
+        "user",
+        {"id": user_id, "name": email, "email": email, "email_verified": True},
     )
     await _insert_filtered(
         conn,

@@ -3,7 +3,7 @@ import "@testing-library/jest-dom/vitest";
 import { useUiStore } from "@justerp/engine";
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { axe } from "vitest-axe";
 import "vitest-axe/extend-expect";
 import { CommandPalette } from "./app/CommandPalette.js";
@@ -25,20 +25,6 @@ async function expectNoViolations(target: Element): Promise<void> {
   const results = await axe(target);
   expect(results.violations).toEqual([]);
 }
-
-// Views subscribe to realtime hints; stub the channel surface so view tests
-// stay on the unit side (the hook itself is covered in engine/realtime.test).
-vi.mock("./app/supabaseClient.js", () => {
-  function stubChannel() {
-    const channel = {
-      on: () => channel,
-      subscribe: () => channel,
-      unsubscribe: () => undefined,
-    };
-    return channel;
-  }
-  return { getSupabase: () => ({ channel: () => stubChannel() }) };
-});
 
 const ENTITY = "test.Customer";
 

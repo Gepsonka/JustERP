@@ -1,7 +1,7 @@
 import { useFeatureStore } from "@justerp/engine";
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
   customerKanbanView,
   customerListView,
@@ -17,20 +17,6 @@ import { renderWithProviders } from "../test/render.js";
 import { dayKeyOfDate } from "./calendar.js";
 import { CalendarView } from "./CalendarView.js";
 import { EntityViews } from "./EntityViews.js";
-
-// Views subscribe to realtime hints; stub the channel surface so view tests
-// stay on the unit side (the hook itself is covered in engine/realtime.test).
-vi.mock("../app/supabaseClient.js", () => {
-  function stubChannel() {
-    const channel = {
-      on: () => channel,
-      subscribe: () => channel,
-      unsubscribe: () => undefined,
-    };
-    return channel;
-  }
-  return { getSupabase: () => ({ channel: () => stubChannel() }) };
-});
 
 const TASK = "test.Task";
 const CUSTOMER = "test.Customer";

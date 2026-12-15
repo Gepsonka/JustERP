@@ -11,12 +11,12 @@ select has_column('core', 'tenant_member', 'user_type', 'tenant_member tracks th
 select has_column('core', 'tenant_member', 'default_company_id', 'tenant_member tracks the default company');
 select has_column('core', 'invitation', 'status', 'invitation tracks its lifecycle status');
 
--- Seed auth accounts first: core.user.id references auth.users(id).
-insert into auth.users (id, email, encrypted_password) values
+-- Seed identity accounts first: core.user.id references identity."user"(id).
+select identity.provision_user(v.id::uuid, v.email) from (values
   ('aaaaaaaa-0000-0000-0000-000000000001', 'um1@example.com', 'x'),
   ('bbbbbbbb-0000-0000-0000-000000000002', 'um2@example.com', 'x'),
   ('cccccccc-0000-0000-0000-000000000003', 'um3@example.com', 'x'),
-  ('dddddddd-0000-0000-0000-000000000004', 'invited@example.com', 'x');
+  ('dddddddd-0000-0000-0000-000000000004', 'invited@example.com', 'x')) as v(id, email, encrypted_password);
 
 -- Two tenants; Administrator/System Manager arrive via the seed trigger.
 insert into core.tenant (id, name, slug) values
@@ -78,10 +78,11 @@ select has_function('core', 'my_pending_invitations', array['text'],
   'my_pending_invitations exists');
 
 -- Sessions for UM1 (owner seed): listed, then revoked, through the helpers.
-insert into auth.sessions (id, user_id, user_agent, ip) values
-  ('aaaaaaaa-aaaa-0001-0000-000000000001', 'aaaaaaaa-0000-0000-0000-000000000001', 'pgTAP', '127.0.0.1');
-insert into auth.refresh_tokens (user_id, token) values
-  ('aaaaaaaa-0000-0000-0000-000000000001', 'tap-token-1');
+insert into identity.session (id, user_id, user_agent, ip_address, token, expires_at, updated_at) values
+  ('aaaaaaaa-aaaa-0001-0000-000000000001', 'aaaaaaaa-0000-0000-0000-000000000001', 'pgTAP', '127.0.0.1',
+   'tap-token-1', now() + interval '1 day', now()),
+  ('aaaaaaaa-aaaa-0001-0000-000000000002', 'aaaaaaaa-0000-0000-0000-000000000001', 'pgTAP', '127.0.0.1',
+   'tap-token-2', now() - interval '1 day', now());
 
 -- Invitations: one pending row per (tenant, email); the same address may be
 -- invited to the second tenant independently.
@@ -205,7 +206,7 @@ select is(
   1, 'the helper lists the user''s active sessions');
 select is(
   (select core.revoke_user_sessions('aaaaaaaa-0000-0000-0000-000000000001')),
-  2, 'revocation removes the session plus its refresh token');
+  2, 'revocation removes the live and the expired session');
 select is(
   (select count(*)::int from core.list_user_sessions('aaaaaaaa-0000-0000-0000-000000000001')),
   0, 'no sessions remain after revocation');
@@ -252,7 +253,7 @@ select throws_ok(
     'bbbbbbbb-0000-0000-0000-000000000002', 'um2@example.com')$$,
   '42501'::char(5), null::text, 'an unconfirmed pre-existing account cannot accept');
 reset role;
-update auth.users set email_confirmed_at = now()
+update identity."user" set email_verified = true
   where id = 'bbbbbbbb-0000-0000-0000-000000000002';
 set local role erp_engine;
 select lives_ok(

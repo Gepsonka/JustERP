@@ -35,6 +35,7 @@ from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.errors import UnprocessableError, ValidationError
 from erp_core.metadata.compiler import invalidate_all_cached
+from erp_core.testing import create_identity_user, delete_identity_user
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
@@ -299,11 +300,7 @@ async def _make_member(admin: asyncpg.Connection, tag: str) -> dict[str, UUID]:
     tenant_id = uuid.uuid4()
     user_id = uuid.uuid4()
     role_id = uuid.uuid4()
-    await admin.execute(
-        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-        user_id,
-        f"conv104-{tag}-{user_id.hex}@test.example",
-    )
+    await create_identity_user(admin, user_id, f"conv104-{tag}-{user_id.hex}@test.example")
     await admin.execute(
         "INSERT INTO core.tenant (id, name, slug) VALUES ($1, $2, $3)",
         tenant_id,
@@ -362,7 +359,7 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
             await admin.execute(
                 "DELETE FROM audit.change_log WHERE tenant_id = $1", member["tenant_id"]
             )
-            await admin.execute("DELETE FROM auth.users WHERE id = $1", member["user_id"])
+            await delete_identity_user(admin, member["user_id"])
         finally:
             invalidate_all_cached()
             await admin.close()

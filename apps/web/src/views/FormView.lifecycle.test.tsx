@@ -3,27 +3,13 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { delay, http, HttpResponse } from "msw";
 import { useLocation } from "react-router-dom";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { axe } from "vitest-axe";
 import { useDocumentList } from "../engine/metadata.js";
 import { server } from "../test/msw/server.js";
 import { renderWithProviders } from "../test/render.js";
 import { FormView } from "./FormView.js";
 import { docStatusOf } from "./useDocumentActions.js";
-
-// Views subscribe to realtime hints; stub the channel surface so view tests
-// stay on the unit side (the hook itself is covered in engine/realtime.test).
-vi.mock("../app/supabaseClient.js", () => {
-  function stubChannel() {
-    const channel = {
-      on: () => channel,
-      subscribe: () => channel,
-      unsubscribe: () => undefined,
-    };
-    return channel;
-  }
-  return { getSupabase: () => ({ channel: () => stubChannel() }) };
-});
 
 const ENTITY = "test.Order";
 const OTHER = "test.Other";

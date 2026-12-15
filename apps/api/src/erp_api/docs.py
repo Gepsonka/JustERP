@@ -113,7 +113,7 @@ _TENANT_DOCS_PAGE = """<!DOCTYPE html>
 <main class="token">
 <label for="tenant-token">Bearer token</label>
 <input id="tenant-token" type="password" autocomplete="off" spellcheck="false"
-  placeholder="Paste a Supabase Auth JWT for your tenant" />
+  placeholder="Paste an access token (GET /auth/token) for your tenant" />
 <button id="tenant-load" type="button">Load document</button>
 </main>
 <p class="error" id="tenant-error" role="alert" aria-live="polite"></p>

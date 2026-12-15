@@ -1,21 +1,8 @@
 import type { Page, Route } from "@playwright/test";
 import { stubEmptyActivity } from "./activity-stubs.js";
+import { stubAuth } from "./auth-stubs.js";
 import { stubFeatureVerdicts } from "./fixtures.js";
 import { expect, test } from "./hermetic.js";
-
-const SUPABASE_USER = {
-  id: "user-1",
-  email: "test@example.com",
-  aud: "authenticated",
-  created_at: new Date().toISOString(),
-};
-const SESSION = {
-  access_token: "e2e-token",
-  token_type: "bearer",
-  expires_in: 3600,
-  refresh_token: "e2e-refresh",
-  user: SUPABASE_USER,
-};
 
 function json(route: Route, status: number, body: unknown): Promise<void> {
   return route.fulfill({
@@ -247,11 +234,7 @@ const DRILL_DOWN = {
 
 /** Stubbed shell + accounting backend (issue #59): every request stubbed. */
 async function installBackend(page: Page): Promise<void> {
-  await page.route("**/auth/v1/token**", async (route) => json(route, 200, SESSION));
-  await page.route("**/auth/v1/user**", async (route) => json(route, 200, { user: SUPABASE_USER }));
-  await page.route("**/auth/v1/logout**", async (route) =>
-    route.fulfill({ status: 204, body: "" }),
-  );
+  await stubAuth(page);
   await page.route("**/api/v1/me", async (route) =>
     json(route, 200, {
       user_id: "user-1",

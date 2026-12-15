@@ -1,7 +1,8 @@
-"""Supabase JWT verification (JWKS, asymmetric keys only).
+"""JWT verification (JWKS, asymmetric keys only).
 
-Verifies bearer tokens against the JWKS document published by Supabase Auth,
-caches the signing keys in memory, and refetches on key rotation.
+Verifies bearer tokens against the JWKS document published by the auth
+sidecar (``apps/auth``), caches the signing keys in memory, and refetches
+on key rotation.
 No database access: the engine's transaction context is a separate concern.
 """
 

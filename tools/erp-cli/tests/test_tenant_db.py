@@ -1,7 +1,7 @@
 """Tenant lifecycle against the shared local DB: unique slugs, full cleanup.
 
 Every test seeds its own tenant (slug ``cli-<hex>``) and deletes every row
-it created plus the Supabase Auth user afterwards. Nothing here resets the
+it created plus the identity user afterwards. Nothing here resets the
 database or touches containers.
 """
 
@@ -31,7 +31,6 @@ def _slug() -> str:
 
 def _auth_headers(key: str) -> dict[str, str]:
     return {
-        "apikey": key,
         "Authorization": f"Bearer {key}",
         "Content-Type": "application/json",
     }
@@ -39,7 +38,7 @@ def _auth_headers(key: str) -> dict[str, str]:
 
 def _auth_get(base_url: str, key: str, user_id: str) -> dict[str, object]:
     request = urllib.request.Request(
-        f"{base_url}/auth/v1/admin/users/{user_id}", headers=_auth_headers(key)
+        f"{base_url}/internal/v1/users/{user_id}", headers=_auth_headers(key)
     )
     with urllib.request.urlopen(request, timeout=15) as response:
         body = json.loads(response.read().decode())
@@ -49,7 +48,7 @@ def _auth_get(base_url: str, key: str, user_id: str) -> dict[str, object]:
 
 def _auth_delete(base_url: str, key: str, user_id: str) -> None:
     request = urllib.request.Request(
-        f"{base_url}/auth/v1/admin/users/{user_id}",
+        f"{base_url}/internal/v1/users/{user_id}",
         method="DELETE",
         headers=_auth_headers(key),
     )
@@ -165,6 +164,7 @@ def test_create_provisions_login(
             assert {"crm"} <= modules
             auth_user = await asyncio.to_thread(_auth_get, base_url, key, str(user["id"]))
             assert auth_user.get("email") == email
+            assert auth_user.get("email_verified") is True
         finally:
             await conn.close()
 

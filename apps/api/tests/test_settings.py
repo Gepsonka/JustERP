@@ -32,6 +32,7 @@ from erp_core.deps import RequestContext, get_request_context
 from erp_core.errors import ValidationError
 from erp_core.hooks import HookRegistry
 from erp_core.metadata.compiler import invalidate_all_cached
+from erp_core.testing import create_identity_user, delete_identity_user
 from fastapi import FastAPI
 from settings_scratch import (
     SETTINGS,
@@ -53,11 +54,7 @@ pytestmark = pytest.mark.db
 async def _make_member(admin: asyncpg.Connection, tag: str, roles: list[str]) -> dict[str, Any]:
     tenant_id = uuid.uuid4()
     user_id = uuid.uuid4()
-    await admin.execute(
-        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-        user_id,
-        f"settings37-{tag}-{user_id.hex}@test.example",
-    )
+    await create_identity_user(admin, user_id, f"settings37-{tag}-{user_id.hex}@test.example")
     await admin.execute(
         "INSERT INTO core.tenant (id, name, slug) VALUES ($1, $2, $3)",
         tenant_id,
@@ -110,11 +107,7 @@ async def seed(tmp_path: Path) -> AsyncIterator[dict[str, Any]]:
         )
     # A grantless role in tenant A: the visitor sees nothing.
     visitor_id = uuid.uuid4()
-    await admin.execute(
-        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-        visitor_id,
-        f"settings37-v-{visitor_id.hex}@test.example",
-    )
+    await create_identity_user(admin, visitor_id, f"settings37-v-{visitor_id.hex}@test.example")
     await admin.execute(
         'INSERT INTO core."user" (id, active_tenant_id) VALUES ($1, $2)',
         visitor_id,
@@ -161,7 +154,7 @@ async def seed(tmp_path: Path) -> AsyncIterator[dict[str, Any]]:
                 )
                 await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant["tenant_id"])
             for member in (tenant_a, tenant_b, visitor):
-                await admin.execute("DELETE FROM auth.users WHERE id = $1", member["user_id"])
+                await delete_identity_user(admin, member["user_id"])
         finally:
             invalidate_all_cached()
             await admin.close()

@@ -19,7 +19,7 @@ export interface RenderWithProvidersOptions extends Omit<RenderOptions, "wrapper
 /**
  * View-test renderer: fresh query client (no retries, stable cache),
  * in-memory routing, default widgets and a signed-in session. Auth flows
- * mock the Supabase module instead (see `src/app/auth.test.tsx`).
+ * use the fake auth sidecar instead (see `src/test/msw/auth.ts`).
  */
 /** English kernel catalog, preloaded once per test file (see `setup.ts`). */
 let testMessages: Catalog | null = null;

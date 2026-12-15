@@ -24,6 +24,7 @@ from erp_core.modules.migrations import (
     apply_module_migrations,
     verify_module_migrations,
 )
+from erp_core.testing import create_identity_user, delete_identity_user
 
 ADMIN_DSN = os.environ.get(
     "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
@@ -40,11 +41,7 @@ async def upgrade_tenant() -> AsyncIterator[dict[str, Any]]:
     tenant_id = uuid.uuid4()
     user_id = uuid.uuid4()
     try:
-        await admin.execute(
-            "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-            user_id,
-            f"crm47-up-{user_id.hex}@test.example",
-        )
+        await create_identity_user(admin, user_id, f"crm47-up-{user_id.hex}@test.example")
         await admin.execute(
             "INSERT INTO core.tenant (id, name, slug) VALUES ($1, $2, $3)",
             tenant_id,
@@ -96,7 +93,7 @@ async def upgrade_tenant() -> AsyncIterator[dict[str, Any]]:
         await admin.execute("DELETE FROM audit.change_log WHERE tenant_id = $1", tenant_id)
         await admin.execute('DELETE FROM core."user" WHERE id = $1', user_id)
         await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant_id)
-        await admin.execute("DELETE FROM auth.users WHERE id = $1", user_id)
+        await delete_identity_user(admin, user_id)
         await admin.close()
 
 

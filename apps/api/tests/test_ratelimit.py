@@ -29,6 +29,7 @@ from erp_core.auth import JwtVerifier, TokenVerificationError
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, configure_verifier, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
+from erp_core.testing import create_identity_user
 from fastapi import FastAPI
 
 ADMIN_DSN = os.environ.get(
@@ -181,11 +182,7 @@ class _StubVerifier:
 async def _make_member(admin: asyncpg.Connection, tag: str, role: str) -> dict[str, UUID]:
     tenant_id = uuid.uuid4()
     user_id = uuid.uuid4()
-    await admin.execute(
-        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-        user_id,
-        f"ratelimit33-{tag}-{user_id.hex}@test.example",
-    )
+    await create_identity_user(admin, user_id, f"ratelimit33-{tag}-{user_id.hex}@test.example")
     await admin.execute(
         "INSERT INTO core.tenant (id, name, slug) VALUES ($1, $2, $3)",
         tenant_id,
@@ -244,10 +241,8 @@ async def verified_tenants() -> AsyncIterator[dict[str, Any]]:
         second["user_id"],
     )
     service_user_id = uuid.uuid4()
-    await admin.execute(
-        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-        service_user_id,
-        f"ratelimit33-svc-{service_user_id.hex}@test.example",
+    await create_identity_user(
+        admin, service_user_id, f"ratelimit33-svc-{service_user_id.hex}@test.example"
     )
     await admin.execute(
         "INSERT INTO core.service_account (tenant_id, auth_user_id, enabled, scopes)"
@@ -284,7 +279,7 @@ async def verified_tenants() -> AsyncIterator[dict[str, Any]]:
                 await admin.execute('DELETE FROM core."user" WHERE id = $1', uid)
             await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant_id)
             await admin.execute(
-                "DELETE FROM auth.users WHERE id = ANY($1)",
+                'DELETE FROM identity."user" WHERE id = ANY($1)',
                 [first["user_id"], second["user_id"], service_user_id],
             )
         finally:

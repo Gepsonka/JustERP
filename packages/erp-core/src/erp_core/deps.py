@@ -1,7 +1,7 @@
 """FastAPI dependencies: JWT identity plus per-request tenant transaction.
 
 :func:`get_request_context` verifies the bearer token with :mod:`erp_core.auth`
-and maps the Supabase claims (``ARCHITECTURE.md`` §15.1) onto a frozen
+and maps the token claims (``ARCHITECTURE.md`` §15.1) onto a frozen
 context value. :func:`get_request_transaction` builds on it and opens one
 tenant-scoped transaction per request (``app.tenant_id`` / ``app.user_id``
 set transaction-locally, §6.4) with the §15.1 membership check enforced.
@@ -53,11 +53,11 @@ INVALID_TOKEN_DETAIL = "Invalid or expired token"  # noqa: S105 not a secret: a 
 class RequestContext:
     """Identity resolved from the request's bearer token.
 
-    Service accounts are ordinary Supabase Auth users (``ARCHITECTURE.md``
+    Service accounts are ordinary identity users (``ARCHITECTURE.md``
     §15.1): they verify exactly like people and differ only in the
     ``principal_type``/``scopes`` claims plus a valid ``tenant_id``.
-    ``roles`` comes from the compact ``roles`` claim written by the Supabase
-    Custom Access Token Hook; ``platform_admin`` mirrors the
+    ``roles`` comes from the compact ``roles`` claim resolved by
+    ``core.token_claims`` in the auth sidecar; ``platform_admin`` mirrors the
     ``platform_admin`` claim (``core.platform_admin``, §15.1) and grants
     access to platform endpoints only, never to tenant data.
 

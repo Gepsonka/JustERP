@@ -17,7 +17,7 @@ transfer jobs, webhook deliveries), the tenant row itself and its member
 users. Deliberately NOT exported (listed in the manifest under
 `excluded` with reasons, and pinned by test):
 
-- `auth.users` (Supabase Auth owns identities and credentials),
+- `identity.user` (the auth sidecar owns identities and credentials),
 - `webhooks.webhook_subscription` (may carry signing secrets),
 - `events.outbox` / `events.schedule_state` (transient queue state),
 - `core.platform_job`, `meta.installed_module` (platform-global, not tenant data).

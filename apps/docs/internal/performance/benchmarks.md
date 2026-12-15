@@ -269,13 +269,12 @@ the same instance, then drop it:
 ```bash
 psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" \
   -c "CREATE DATABASE erp_bench"
-# Fresh databases lack the platform schemas `supabase start` provisions on
-# the shared database. The scratch database is throwaway and the bench app
-# uses a stubbed request context (never GoTrue), so a minimal stub suffices.
+# Fresh databases lack the `extensions` schema `supabase start` provisions
+# on the shared database. The identity tables come from the platform
+# migrations; the bench app uses a stubbed request context (never the auth
+# sidecar) and seeds its users with `identity.provision_user`.
 psql "postgresql://postgres:postgres@127.0.0.1:54322/erp_bench" \
-  -c "CREATE SCHEMA extensions" \
-  -c "CREATE SCHEMA auth" \
-  -c "CREATE TABLE auth.users (id uuid PRIMARY KEY, email varchar(255), encrypted_password varchar(255))"
+  -c "CREATE SCHEMA extensions"
 supabase migration up --db-url postgresql://postgres:postgres@127.0.0.1:54322/erp_bench
 DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/erp_bench \
 ENGINE_DATABASE_URL=postgresql://erp_engine:postgres@127.0.0.1:54322/erp_bench \

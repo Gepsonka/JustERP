@@ -1,5 +1,4 @@
 import { clearLinkLabelCache } from "@justerp/ui";
-import type { Session as SupabaseSession, User as SupabaseUser } from "@supabase/supabase-js";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
@@ -11,42 +10,18 @@ import {
   customerMeta,
   customerRecords,
 } from "../test/fixtures.js";
+import { FakeAuthSidecar } from "../test/msw/auth.js";
 import { fakeBackend } from "../test/msw/handlers.js";
 import { server } from "../test/msw/server.js";
 import { renderWithProviders } from "../test/render.js";
 import { AuthProvider } from "./auth.js";
 
 const ENTITY = "test.Customer";
-const SESSION_USER = { id: "user-1", email: "test@example.com" } as SupabaseUser;
-const SESSION = { access_token: "test-token", user: SESSION_USER } as SupabaseSession;
-
-const fakeAuth = {
-  getSession: vi.fn(async () => ({ data: { session: SESSION }, error: null })),
-  onAuthStateChange: vi.fn(() => ({
-    data: { subscription: { unsubscribe: () => undefined } },
-  })),
-  signInWithPassword: vi.fn(),
-  signOut: vi.fn(async () => ({ error: null })),
-};
+let sidecar = new FakeAuthSidecar({ signedIn: true });
 
 vi.mock("@justerp/ui", async (importOriginal) => {
   const mod = await importOriginal<typeof import("@justerp/ui")>();
   return { ...mod, clearLinkLabelCache: vi.fn() };
-});
-
-vi.mock("./supabaseClient.js", () => {
-  function stubChannel() {
-    const channel = {
-      on: () => channel,
-      subscribe: () => channel,
-      unsubscribe: () => undefined,
-    };
-    return channel;
-  }
-  return {
-    getSupabase: () => ({ auth: fakeAuth, channel: () => stubChannel() }),
-    resetSupabaseForTests: () => undefined,
-  };
 });
 
 function useShellBackend() {
@@ -64,9 +39,8 @@ function useShellBackend() {
 }
 
 beforeEach(() => {
-  fakeAuth.getSession.mockReset();
-  fakeAuth.getSession.mockResolvedValue({ data: { session: SESSION }, error: null });
-  fakeAuth.signOut.mockClear();
+  sidecar = new FakeAuthSidecar({ signedIn: true });
+  server.use(...sidecar.handlers());
   vi.mocked(clearLinkLabelCache).mockClear();
 });
 
@@ -184,6 +158,7 @@ describe("AppShell", () => {
     // First match wins: the override goes before the fake backend.
     server.resetHandlers();
     server.use(
+      ...sidecar.handlers(),
       http.get("/api/v1/meta/navigation", () => {
         return HttpResponse.json({ title: "not found" }, { status: 404 });
       }),
@@ -206,6 +181,7 @@ describe("AppShell", () => {
     // First match wins: the override goes before the fake backend.
     server.resetHandlers();
     server.use(
+      ...sidecar.handlers(),
       http.get("/api/v1/meta/navigation", () => {
         return HttpResponse.json({ title: "forbidden" }, { status: 403 });
       }),

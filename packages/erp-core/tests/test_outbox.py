@@ -22,6 +22,7 @@ from erp_core.outbox import (
     is_standard_event_type,
     workflow_event_type,
 )
+from erp_core.testing import create_identity_user, delete_identity_user
 
 ADMIN_DSN = os.environ.get(
     "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
@@ -81,11 +82,7 @@ async def _make_member(admin: asyncpg.Connection) -> tuple[UUID, UUID]:
     tenant_id = uuid.uuid4()
     user_id = uuid.uuid4()
     role_id = uuid.uuid4()
-    await admin.execute(
-        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-        user_id,
-        f"outbox-{user_id.hex}@test.example",
-    )
+    await create_identity_user(admin, user_id, f"outbox-{user_id.hex}@test.example")
     await admin.execute(
         "INSERT INTO core.tenant (id, name, slug) VALUES ($1, $2, $3)",
         tenant_id,
@@ -117,7 +114,7 @@ async def _cleanup_member(admin: asyncpg.Connection, tenant_id: UUID, user_id: U
     await admin.execute("DELETE FROM core.role WHERE tenant_id = $1", tenant_id)
     await admin.execute('DELETE FROM core."user" WHERE id = $1', user_id)
     await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant_id)
-    await admin.execute("DELETE FROM auth.users WHERE id = $1", user_id)
+    await delete_identity_user(admin, user_id)
 
 
 async def test_emit_event_inserts_row_inside_transaction(

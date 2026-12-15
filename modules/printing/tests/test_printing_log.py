@@ -25,6 +25,7 @@ from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.modules.features import invalidate_feature_cache
+from erp_core.testing import create_identity_user, delete_identity_user
 from fastapi import FastAPI
 
 ADMIN_DSN = os.environ.get(
@@ -43,11 +44,7 @@ async def _make_tenant(admin: asyncpg.Connection, tag: str) -> dict[str, Any]:
     users: dict[str, UUID] = {}
     for label, _role in (("admin", "Tenant Admin"), ("manager", "Sales Manager")):
         user_id = uuid.uuid4()
-        await admin.execute(
-            "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-            user_id,
-            f"plog-{tag}-{label}-{user_id.hex}@test.example",
-        )
+        await create_identity_user(admin, user_id, f"plog-{tag}-{label}-{user_id.hex}@test.example")
         users[label] = user_id
     await admin.execute(
         "INSERT INTO core.tenant (id, name, slug) VALUES ($1, $2, $3)",
@@ -111,7 +108,7 @@ async def tenant() -> AsyncIterator[dict[str, Any]]:
                 await admin.execute('DELETE FROM core."user" WHERE id = $1', user_id)
             await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant_id)
             for user_id in created["users"].values():
-                await admin.execute("DELETE FROM auth.users WHERE id = $1", user_id)
+                await delete_identity_user(admin, user_id)
         finally:
             clear_module_enabled_cache()
             invalidate_all_cached()
@@ -171,10 +168,8 @@ async def test_render_needs_print_grant(tenant: dict[str, Any]) -> None:
     admin = await asyncpg.connect(ADMIN_DSN)
     try:
         stranger_id = uuid.uuid4()
-        await admin.execute(
-            "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-            stranger_id,
-            f"plog-stranger-{stranger_id.hex}@test.example",
+        await create_identity_user(
+            admin, stranger_id, f"plog-stranger-{stranger_id.hex}@test.example"
         )
         await admin.execute(
             'INSERT INTO core."user" (id, active_tenant_id) VALUES ($1, $2)',
@@ -227,7 +222,7 @@ async def test_render_needs_print_grant(tenant: dict[str, Any]) -> None:
             tenant["tenant_id"],
         )
         await admin.execute('DELETE FROM core."user" WHERE id = $1', stranger_id)
-        await admin.execute("DELETE FROM auth.users WHERE id = $1", stranger_id)
+        await delete_identity_user(admin, stranger_id)
         await admin.close()
 
 

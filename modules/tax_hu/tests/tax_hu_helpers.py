@@ -8,6 +8,7 @@ from typing import Any
 from uuid import UUID
 
 import asyncpg
+from erp_core.testing import create_identity_user, delete_identity_user
 
 #: The CI job's local stack address (the default DSN there IS the stack).
 DEFAULT_DSN = "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
@@ -34,11 +35,7 @@ async def make_tenant(admin: asyncpg.Connection, tag: str) -> dict[str, Any]:
     """Seed one Tenant Admin tenant with the tax pack enabled."""
     tenant_id = uuid.uuid4()
     user_id = uuid.uuid4()
-    await admin.execute(
-        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-        user_id,
-        f"taxhu-{tag}-{user_id.hex}@test.example",
-    )
+    await create_identity_user(admin, user_id, f"taxhu-{tag}-{user_id.hex}@test.example")
     await admin.execute(
         "INSERT INTO core.tenant (id, name, slug) VALUES ($1, $2, $3)",
         tenant_id,
@@ -86,4 +83,4 @@ async def cleanup_tenant(admin: asyncpg.Connection, tenant_id: UUID, user_id: UU
     await admin.execute("DELETE FROM audit.change_log WHERE tenant_id = $1", tenant_id)
     await admin.execute('DELETE FROM core."user" WHERE id = $1', user_id)
     await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant_id)
-    await admin.execute("DELETE FROM auth.users WHERE id = $1", user_id)
+    await delete_identity_user(admin, user_id)

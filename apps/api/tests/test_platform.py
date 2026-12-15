@@ -9,8 +9,8 @@ platform admin — and platform responses carry no tenant business data.
 The manifests live in a throwaway ``JUSTERP_MODULES_DIR`` with neutral
 scratch modules (never a business module); install/upgrade tests run the
 real migration + metadata-sync engine on scratch schemas that the
-fixture drops. Auth user creation is faked (a real ``auth.users`` row, a
-random id) so no Supabase credentials or network are involved.
+fixture drops. Auth user creation is faked (a real ``identity.user`` row, a
+random id) so no sidecar credentials or network are involved.
 """
 
 from __future__ import annotations
@@ -32,6 +32,7 @@ from erp_api.main import create_app
 from erp_api.platform import require_platform_admin, set_auth_user_creator
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, configure_verifier, get_request_context
+from erp_core.testing import create_identity_user, delete_identity_user
 from fastapi import FastAPI
 
 ADMIN_DSN = os.environ.get(
@@ -146,11 +147,7 @@ async def platform_env(
         admin = await asyncpg.connect(ADMIN_DSN)
         try:
             user_id = uuid.uuid4()
-            await admin.execute(
-                "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-                user_id,
-                f"{user_id.hex}-{email}"[:255],
-            )
+            await create_identity_user(admin, user_id, f"{user_id.hex}-{email}"[:255])
             created_users.append(user_id)
             return str(user_id)
         finally:
@@ -192,7 +189,7 @@ async def platform_env(
                 )
                 if with_batch is not None:
                     await admin.execute('DELETE FROM core."user" WHERE id = $1', user_id)
-                await admin.execute("DELETE FROM auth.users WHERE id = $1", user_id)
+                await delete_identity_user(admin, user_id)
         finally:
             await admin.close()
 
@@ -900,7 +897,7 @@ async def test_platform_token_cannot_read_tenant_data(platform_env: dict[str, An
 async def test_platform_responses_carry_no_secrets(
     platform_env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "sentinel-service-key-104")
+    monkeypatch.setenv("AUTH_INTERNAL_SECRET", "sentinel-service-key-104")
     app = _platform_app()
     slug = f"plt-{uuid.uuid4().hex[:10]}"
     created = await _create_tenant(app, platform_env, slug)

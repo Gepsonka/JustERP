@@ -14,6 +14,7 @@ import { AuthProvider, RequireAuth } from "./app/auth.js";
 import { HomePage } from "./app/HomePage.js";
 import { LoginPage } from "./app/LoginPage.js";
 import { reportError } from "./app/reportError.js";
+import { ResetPasswordPage } from "./app/ResetPasswordPage.js";
 import { AppErrorFallback, RouteBoundary } from "./app/RouteBoundary.js";
 import { AppDetailPage } from "./catalog/AppDetailPage.js";
 import { AppsPage } from "./catalog/AppsPage.js";
@@ -64,6 +65,14 @@ export function AppRoutes(): JSX.Element {
         element={
           <RouteBoundary name="route:login">
             <LoginPage />
+          </RouteBoundary>
+        }
+      />
+      <Route
+        path="/reset-password"
+        element={
+          <RouteBoundary name="route:reset-password">
+            <ResetPasswordPage />
           </RouteBoundary>
         }
       />

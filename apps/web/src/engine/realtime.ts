@@ -7,7 +7,7 @@ import {
 } from "@justerp/engine";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo } from "react";
-import { getSupabase } from "../app/supabaseClient.js";
+import { getAuthClient } from "../app/authClient.js";
 
 /** Minimal live-hint channel surface used by the invalidation hook. */
 export interface RealtimeChannel {
@@ -34,7 +34,7 @@ export interface SseChannelOptions {
   getToken?: () => string | null;
   /**
    * Refresh the session after a 401 and return the new access token.
-   * Defaults to the Supabase session refresh (auth only, not realtime).
+   * Defaults to a fresh access token from the auth sidecar session.
    */
   refreshToken?: () => Promise<string | null>;
   /** Same-origin API base (the app proxies `/api`). Defaults to `""`. */
@@ -53,9 +53,7 @@ function sleep(ms: number): Promise<void> {
 
 async function defaultRefreshToken(): Promise<string | null> {
   try {
-    const { data, error } = await getSupabase().auth.refreshSession();
-    if (error !== null) return null;
-    return data.session?.access_token ?? null;
+    return (await getAuthClient().accessToken()).token;
   } catch {
     return null;
   }

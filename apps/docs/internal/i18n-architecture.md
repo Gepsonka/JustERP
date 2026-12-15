@@ -110,7 +110,7 @@ translation pass pending)`, never as `FAIL`. Wave-1 translations are
 ## Not in slice 1
 
 Remaining kernel pages (admin, views, activity), more languages for the
-finance modules, admin UI for label editing, Supabase Auth email template
-translation (configuration only), documentation-site translation and
+finance modules, admin UI for label editing, translation of the auth
+sidecar's emails (invitation, verification, recovery), documentation-site translation and
 collation/sorting. Country packs are now implemented; the Hungarian
 charts/NAV/EKÁER stay separate tickets.

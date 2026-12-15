@@ -133,10 +133,10 @@ def test_valid_report_loads(repo: Any) -> None:
         ("COPY t99.widget TO '/tmp/x'", "must be a SELECT statement"),
         (
             (
-                "SELECT id, (SELECT password FROM auth.users LIMIT 1) FROM t99.widget"
+                "SELECT id, (SELECT password FROM identity.account LIMIT 1) FROM t99.widget"
                 " WHERE tenant_id = :tenant_id"
             ),
-            "must not reference schema 'auth'",
+            "must not reference schema 'identity'",
         ),
         ("SELECT id FROM core.tenant WHERE id = :tenant_id", "must not reference schema 'core'"),
         (

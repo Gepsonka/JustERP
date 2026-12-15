@@ -21,6 +21,7 @@ from erp_core.controllers import ControllerRegistry
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.hooks import HookRegistry
 from erp_core.metadata.compiler import invalidate_all_cached
+from erp_core.testing import create_identity_user
 from fastapi import FastAPI
 
 ADMIN_DSN = os.environ.get(
@@ -75,11 +76,7 @@ async def _make_member(admin: asyncpg.Connection, tag: str, roles: list[str]) ->
     user_id = uuid.uuid4()
     email = f"rp53-{tag}-{user_id.hex}@test.example"
     slug = f"r53-{tag}-{tenant_id.hex[:12]}"
-    await admin.execute(
-        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-        user_id,
-        email,
-    )
+    await create_identity_user(admin, user_id, email)
     await admin.execute(
         "INSERT INTO core.tenant (id, name, slug) VALUES ($1, $2, $3)",
         tenant_id,
@@ -109,11 +106,7 @@ async def _add_user(
     admin: asyncpg.Connection, tenant_id: UUID, tag: str, role: str
 ) -> dict[str, UUID]:
     user_id = uuid.uuid4()
-    await admin.execute(
-        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-        user_id,
-        f"rp53-{tag}-{user_id.hex}@test.example",
-    )
+    await create_identity_user(admin, user_id, f"rp53-{tag}-{user_id.hex}@test.example")
     await admin.execute(
         'INSERT INTO core."user" (id, active_tenant_id) VALUES ($1, $2)',
         user_id,

@@ -25,6 +25,7 @@ from erp_api.main import create_app
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
+from erp_core.testing import create_identity_user, delete_identity_user
 from fastapi import FastAPI
 
 ADMIN_DSN = os.environ.get(
@@ -108,11 +109,7 @@ async def _drop_flow(admin: asyncpg.Connection) -> None:
 async def _make_member(admin: asyncpg.Connection, tag: str) -> dict[str, UUID]:
     tenant_id = uuid.uuid4()
     user_id = uuid.uuid4()
-    await admin.execute(
-        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-        user_id,
-        f"led46api-{tag}-{user_id.hex}@test.example",
-    )
+    await create_identity_user(admin, user_id, f"led46api-{tag}-{user_id.hex}@test.example")
     await admin.execute(
         "INSERT INTO core.tenant (id, name, slug) VALUES ($1, $2, $3)",
         tenant_id,
@@ -171,7 +168,7 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
                 await admin.execute('DELETE FROM core."user" WHERE id = $1', tenant["user_id"])
                 await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant["tenant_id"])
             for tenant in (tenant_a, tenant_b):
-                await admin.execute("DELETE FROM auth.users WHERE id = $1", tenant["user_id"])
+                await delete_identity_user(admin, tenant["user_id"])
         finally:
             await _drop_flow(admin)
             invalidate_all_cached()

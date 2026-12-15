@@ -70,6 +70,7 @@ jobs:
           echo "$out" | grep -q "key: secret-key"
       - name: default render has HPA, PDBs, hook and Ingress
         run: |
+          # The chart still uses its pre-sidecar Supabase values until #328.
           out=$(helm template justerp "$CHART_DIR" \
             --set supabase.url=https://xyz.supabase.co \
             --set ingress.hosts[0].host=erp.example.com)

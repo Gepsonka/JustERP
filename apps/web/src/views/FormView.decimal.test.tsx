@@ -2,25 +2,12 @@ import { useUiStore, type CompiledView, type EntityMeta } from "@justerp/engine"
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { getApi } from "../app/api.js";
 import { fakeBackend } from "../test/msw/handlers.js";
 import { server } from "../test/msw/server.js";
 import { renderWithProviders } from "../test/render.js";
 import { FormView } from "./FormView.js";
-
-// Realtime channel stub: view tests stay on the unit side.
-vi.mock("../app/supabaseClient.js", () => {
-  function stubChannel() {
-    const channel = {
-      on: () => channel,
-      subscribe: () => channel,
-      unsubscribe: () => undefined,
-    };
-    return channel;
-  }
-  return { getSupabase: () => ({ channel: () => stubChannel() }) };
-});
 
 const ENTITY = "test.Order";
 

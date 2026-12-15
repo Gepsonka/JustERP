@@ -33,6 +33,7 @@ from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.storage import S3Settings
+from erp_core.testing import create_identity_user, delete_identity_user
 from fastapi import FastAPI
 from scratch import (
     delete_widget_rows,
@@ -156,11 +157,7 @@ async def _make_member(admin: asyncpg.Connection, tag: str, roles: list[str]) ->
     user_id = uuid.uuid4()
     email = f"res34api-{tag}-{user_id.hex}@test.example"
     slug = f"r34api-{tag}-{tenant_id.hex[:12]}"
-    await admin.execute(
-        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-        user_id,
-        email,
-    )
+    await create_identity_user(admin, user_id, email)
     await admin.execute(
         "INSERT INTO core.tenant (id, name, slug) VALUES ($1, $2, $3)",
         tenant_id,
@@ -227,7 +224,7 @@ async def members() -> AsyncIterator[dict[str, Any]]:
                 await disable_modules(admin, tid)
                 await admin.execute("DELETE FROM core.tenant WHERE id = $1", tid)
             for uid in (tenant["user_id"], outsider["user_id"], stranger["user_id"]):
-                await admin.execute("DELETE FROM auth.users WHERE id = $1", uid)
+                await delete_identity_user(admin, uid)
         finally:
             await _drop_gadget(admin)
             await drop_widget(admin)

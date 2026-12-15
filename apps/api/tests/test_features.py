@@ -27,6 +27,7 @@ from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.modules.manifest import load_manifest
 from erp_core.modules.registration import Module, ModuleEntry
+from erp_core.testing import create_identity_user, delete_identity_user
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
@@ -95,11 +96,7 @@ async def post(
     admin = await asyncpg.connect(ADMIN_DSN)
     tenant_id = uuid.uuid4()
     user_id = uuid.uuid4()
-    await admin.execute(
-        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-        user_id,
-        f"feat217-{user_id.hex}@test.example",
-    )
+    await create_identity_user(admin, user_id, f"feat217-{user_id.hex}@test.example")
     await admin.execute(
         "INSERT INTO core.tenant (id, name, slug) VALUES ($1, $2, $3)",
         tenant_id,
@@ -151,7 +148,7 @@ async def post(
             await admin.execute("DELETE FROM core.role WHERE tenant_id = $1", tenant_id)
             await admin.execute('DELETE FROM core."user" WHERE id = $1', user_id)
             await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant_id)
-            await admin.execute("DELETE FROM auth.users WHERE id = $1", user_id)
+            await delete_identity_user(admin, user_id)
         finally:
             await admin.close()
 

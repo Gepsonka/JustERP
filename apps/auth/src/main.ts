@@ -1,0 +1,52 @@
+/**
+ * Entry point: `pnpm --filter @justerp/auth start` (or the Docker image).
+ *
+ * Connects as `erp_auth` with `identity` on the search path, so BetterAuth
+ * reads and writes only the identity tables the platform migrations
+ * created. The sidecar never migrates the schema itself.
+ */
+import pg from "pg";
+import { createAuth, databaseClaims } from "./auth.ts";
+import { loadSettings } from "./config.ts";
+import { createMailer } from "./mailer.ts";
+import { IDENTITY_SCHEMA } from "./schema.ts";
+import { createInternalServer, createPublicServer } from "./server.ts";
+
+const settings = loadSettings();
+const pool = new pg.Pool({
+  connectionString: settings.databaseUrl,
+  options: `-c search_path=${IDENTITY_SCHEMA}`,
+  max: 10,
+});
+const mailer = createMailer(settings.smtp);
+const auth = createAuth(settings, { database: pool, claims: databaseClaims(pool), mailer });
+
+const deps = {
+  auth,
+  settings,
+  mailer,
+  ready: async () => {
+    await pool.query("select 1");
+    return true;
+  },
+};
+const publicServer = createPublicServer(deps);
+const internalServer = createInternalServer(deps);
+
+publicServer.listen(settings.port, settings.host, () => {
+  console.log(
+    `auth sidecar public on ${settings.host}:${settings.port} (${settings.publicUrl}${settings.basePath}, mail ${mailer === null ? "off" : "on"})`,
+  );
+});
+internalServer.listen(settings.internalPort, settings.internalHost, () => {
+  console.log(
+    `auth sidecar internal API on ${settings.internalHost}:${settings.internalPort} (${settings.internalSecret === "" ? "off: AUTH_INTERNAL_SECRET unset" : "on"})`,
+  );
+});
+
+function shutdown(): void {
+  internalServer.close();
+  publicServer.close(() => void pool.end().finally(() => process.exit(0)));
+}
+process.on("SIGTERM", shutdown);
+process.on("SIGINT", shutdown);

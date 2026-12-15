@@ -3,7 +3,7 @@ import { useState, type SyntheticEvent, type JSX } from "react";
 import { Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { LanguageSwitcher } from "../i18n/LanguageSwitcher.js";
 import { DEFAULT_AFTER_LOGIN, safeNextPath } from "./api.js";
-import { useAuth } from "./auth.js";
+import { NoTenantError, useAuth } from "./auth.js";
 
 interface LocationState {
   from?: string;
@@ -39,7 +39,13 @@ export function LoginPage(): JSX.Element {
       await signIn(email.trim(), password);
       void navigate(from, { replace: true });
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : t("auth.sign_in.failed"));
+      setError(
+        caught instanceof NoTenantError
+          ? t("auth.sign_in.no_tenant")
+          : caught instanceof Error
+            ? caught.message
+            : t("auth.sign_in.failed"),
+      );
     } finally {
       setPending(false);
     }

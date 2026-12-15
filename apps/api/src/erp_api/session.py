@@ -86,7 +86,7 @@ async def list_tenants(ctx: CurrentContext) -> list[TenantMembership]:
     description=(
         "Checks membership in the requested tenant, updates "
         "`core.user.active_tenant_id`, and returns 204 with no body. "
-        "The client must then call Supabase `refreshSession()` so the next "
+        "The client must then fetch a fresh access token (`GET /auth/token`) so the next "
         "JWT carries the new `tenant_id` (and roles) claim. "
         "Service accounts are bound to one tenant and cannot switch (401); "
         "a user switching to a tenant they are not a member of gets 403 "

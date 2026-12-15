@@ -18,6 +18,7 @@ import asyncpg
 import pytest
 import pytest_asyncio
 from erp_core.db import close_pool, engine_transaction_for
+from erp_core.testing import create_identity_user, delete_identity_user
 
 ADMIN_DSN = os.environ.get(
     "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
@@ -99,11 +100,7 @@ async def tenants(admin: asyncpg.Connection) -> AsyncIterator[tuple[UUID, UUID]]
     try:
         for tenant_id, user_id in zip((first, second), users, strict=True):
             slug = f"crm8-{tenant_id.hex[:12]}"
-            await admin.execute(
-                "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-                user_id,
-                f"crm8-{user_id.hex}@test.example",
-            )
+            await create_identity_user(admin, user_id, f"crm8-{user_id.hex}@test.example")
             await admin.execute(
                 "INSERT INTO core.tenant (id, name, slug) VALUES ($1, $2, $3)",
                 tenant_id,
@@ -142,7 +139,7 @@ async def tenants(admin: asyncpg.Connection) -> AsyncIterator[tuple[UUID, UUID]]
         for tenant_id in (first, second):
             await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant_id)
         for user_id in users:
-            await admin.execute("DELETE FROM auth.users WHERE id = $1", user_id)
+            await delete_identity_user(admin, user_id)
 
 
 async def test_customer_meta_rows_exist(admin: asyncpg.Connection) -> None:

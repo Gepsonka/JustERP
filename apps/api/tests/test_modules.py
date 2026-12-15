@@ -24,6 +24,7 @@ import pytest_asyncio
 from erp_api.main import create_app
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
+from erp_core.testing import create_identity_user, delete_identity_user
 from fastapi import FastAPI
 
 ADMIN_DSN = os.environ.get(
@@ -78,11 +79,7 @@ async def shop(
     admin = await asyncpg.connect(ADMIN_DSN)
     tenant_id = uuid.uuid4()
     user_id = uuid.uuid4()
-    await admin.execute(
-        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-        user_id,
-        f"mod83-{user_id.hex}@test.example",
-    )
+    await create_identity_user(admin, user_id, f"mod83-{user_id.hex}@test.example")
     await admin.execute(
         "INSERT INTO core.tenant (id, name, slug) VALUES ($1, $2, $3)",
         tenant_id,
@@ -122,7 +119,7 @@ async def shop(
             await admin.execute("DELETE FROM core.role WHERE tenant_id = $1", tenant_id)
             await admin.execute('DELETE FROM core."user" WHERE id = $1', user_id)
             await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant_id)
-            await admin.execute("DELETE FROM auth.users WHERE id = $1", user_id)
+            await delete_identity_user(admin, user_id)
         finally:
             await admin.close()
 
@@ -278,11 +275,7 @@ async def test_detail_provides_entities_roles_and_visibility(shop: dict[str, Any
     admin = await asyncpg.connect(ADMIN_DSN)
     other_tenant_id = uuid.uuid4()
     other_user_id = uuid.uuid4()
-    await admin.execute(
-        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-        other_user_id,
-        f"mod83b-{other_user_id.hex}@test.example",
-    )
+    await create_identity_user(admin, other_user_id, f"mod83b-{other_user_id.hex}@test.example")
     await admin.execute(
         "INSERT INTO core.tenant (id, name, slug) VALUES ($1, $2, $3)",
         other_tenant_id,
@@ -345,5 +338,5 @@ async def test_detail_provides_entities_roles_and_visibility(shop: dict[str, Any
         await admin.execute("DELETE FROM core.role WHERE tenant_id = $1", other_tenant_id)
         await admin.execute('DELETE FROM core."user" WHERE id = $1', other_user_id)
         await admin.execute("DELETE FROM core.tenant WHERE id = $1", other_tenant_id)
-        await admin.execute("DELETE FROM auth.users WHERE id = $1", other_user_id)
+        await delete_identity_user(admin, other_user_id)
         await admin.close()

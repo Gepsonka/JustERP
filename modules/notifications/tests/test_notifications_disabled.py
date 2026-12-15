@@ -24,6 +24,7 @@ from erp_api.module_routers import clear_module_enabled_cache
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
+from erp_core.testing import create_identity_user, delete_identity_user
 from fastapi import FastAPI
 
 ADMIN_DSN = os.environ.get(
@@ -41,11 +42,7 @@ NOTE = "t225.Note"
 async def _make_member(admin: asyncpg.Connection, tag: str) -> dict[str, UUID]:
     tenant_id = uuid.uuid4()
     user_id = uuid.uuid4()
-    await admin.execute(
-        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-        user_id,
-        f"n225-{tag}-{user_id.hex}@test.example",
-    )
+    await create_identity_user(admin, user_id, f"n225-{tag}-{user_id.hex}@test.example")
     await admin.execute(
         "INSERT INTO core.tenant (id, name, slug) VALUES ($1, $2, $3)",
         tenant_id,
@@ -71,11 +68,7 @@ async def _make_member(admin: asyncpg.Connection, tag: str) -> dict[str, UUID]:
 
 async def _make_user(admin: asyncpg.Connection, tenant_id: UUID, tag: str) -> UUID:
     user_id = uuid.uuid4()
-    await admin.execute(
-        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-        user_id,
-        f"n225-{tag}-{user_id.hex}@test.example",
-    )
+    await create_identity_user(admin, user_id, f"n225-{tag}-{user_id.hex}@test.example")
     await admin.execute(
         'INSERT INTO core."user" (id, active_tenant_id) VALUES ($1, $2)', user_id, tenant_id
     )
@@ -150,8 +143,8 @@ async def disabled_seed() -> AsyncIterator[dict[str, Any]]:
                 await admin.execute('DELETE FROM core."user" WHERE id = $1', member["user_id"])
                 await admin.execute('DELETE FROM core."user" WHERE id = $1', other_id)
                 await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant_id)
-                await admin.execute("DELETE FROM auth.users WHERE id = $1", member["user_id"])
-                await admin.execute("DELETE FROM auth.users WHERE id = $1", other_id)
+                await delete_identity_user(admin, member["user_id"])
+                await delete_identity_user(admin, other_id)
                 await admin.execute("DELETE FROM meta.permission WHERE entity_key = $1", NOTE)
                 await admin.execute("DELETE FROM meta.field WHERE entity_key = $1", NOTE)
                 await admin.execute("DELETE FROM meta.entity WHERE key = $1", NOTE)

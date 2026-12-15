@@ -16,8 +16,7 @@ const repoRoot = resolve(thisDir, "..", "..", "..");
 
 /** Browser-side alias for a server-side variable (read either way). */
 const ALIASES: Record<string, string[]> = {
-  SUPABASE_URL: ["VITE_SUPABASE_URL"],
-  SUPABASE_ANON_KEY: ["VITE_SUPABASE_ANON_KEY"],
+  AUTH_URL: ["VITE_AUTH_URL"],
 };
 
 let cache: Record<string, string> | null = null;
@@ -79,21 +78,18 @@ export function stackEnv(name: string): string {
 
 /**
  * JWT settings for the API: explicit environment (or stack file) first,
- * otherwise derived from the Supabase URL the same way the branch-stack
+ * otherwise derived from the auth sidecar URL the same way the branch-stack
  * helper and `.env.example` derive them.
  */
-export function jwtEnv(supabaseUrl: string): {
+export function jwtEnv(authUrl: string): {
   JWT_JWKS_URL: string;
   JWT_ISS: string;
   JWT_AUD: string;
 } {
-  const base = supabaseUrl.replace(/\/$/, "");
+  const base = authUrl.replace(/\/$/, "");
   return {
-    JWT_JWKS_URL:
-      stackEnv("JWT_JWKS_URL") !== ""
-        ? stackEnv("JWT_JWKS_URL")
-        : `${base}/auth/v1/.well-known/jwks.json`,
-    JWT_ISS: stackEnv("JWT_ISS") !== "" ? stackEnv("JWT_ISS") : `${base}/auth/v1`,
+    JWT_JWKS_URL: stackEnv("JWT_JWKS_URL") !== "" ? stackEnv("JWT_JWKS_URL") : `${base}/auth/jwks`,
+    JWT_ISS: stackEnv("JWT_ISS") !== "" ? stackEnv("JWT_ISS") : `${base}/auth`,
     JWT_AUD: stackEnv("JWT_AUD") !== "" ? stackEnv("JWT_AUD") : "authenticated",
   };
 }

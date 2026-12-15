@@ -48,12 +48,29 @@ async function guardRealtime(page: Page): Promise<void> {
   });
 }
 
+/**
+ * The auth sidecar is not part of the `/api` guard either: a spec that
+ * never signs in still loads the session. Answer "signed out" by default;
+ * specs that sign in register `stubAuth` (`auth-stubs.ts`) afterwards and win.
+ */
+async function guardAuth(page: Page): Promise<void> {
+  await page.route("**/auth/**", async (route) => {
+    const signedOut = new URL(route.request().url()).pathname.endsWith("/get-session");
+    await route.fulfill({
+      status: signedOut ? 200 : 401,
+      contentType: "application/json",
+      body: signedOut ? "null" : JSON.stringify({ message: "Unauthorized" }),
+    });
+  });
+}
+
 export const test = base.extend<{ unmockedApi: string[] }>({
   unmockedApi: [
     async ({ page }, use) => {
       const unmocked: string[] = [];
       await guardUnmockedApi(page, unmocked);
       await guardRealtime(page);
+      await guardAuth(page);
       await use(unmocked);
       expect(
         unmocked,

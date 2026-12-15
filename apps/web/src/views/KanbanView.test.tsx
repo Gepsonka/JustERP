@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   customerKanbanView,
   customerListView,
@@ -12,20 +12,6 @@ import { fakeBackend } from "../test/msw/handlers.js";
 import { server } from "../test/msw/server.js";
 import { renderWithProviders } from "../test/render.js";
 import { KanbanView } from "./KanbanView.js";
-
-// Views subscribe to realtime hints; stub the channel surface so view tests
-// stay on the unit side (the hook itself is covered in engine/realtime.test).
-vi.mock("../app/supabaseClient.js", () => {
-  function stubChannel() {
-    const channel = {
-      on: () => channel,
-      subscribe: () => channel,
-      unsubscribe: () => undefined,
-    };
-    return channel;
-  }
-  return { getSupabase: () => ({ channel: () => stubChannel() }) };
-});
 
 const ENTITY = "test.Customer";
 

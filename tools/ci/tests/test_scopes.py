@@ -109,6 +109,7 @@ def test_docs_only_change_runs_only_the_docs_check() -> None:
     assert run("skills/REACT.md") == {"docs", "lint"}
     # The lockfile feeds every frontend build, the docs build and the license check.
     assert run("pnpm-lock.yaml") == {
+        "auth",
         "docs",
         "e2e",
         "engine",
@@ -119,6 +120,8 @@ def test_docs_only_change_runs_only_the_docs_check() -> None:
         "vitest-env",
         "web",
     }
+    # The identity migration also runs the sidecar's schema-drift test.
+    assert "auth" in run("supabase/migrations/0069_identity.sql")
     # Docs plus code: both run (bench, api-reference and openapi-contract
     # follow the API change; licenses follows the Python change for the
     # platform-dependency gate).

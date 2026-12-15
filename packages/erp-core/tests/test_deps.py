@@ -18,6 +18,7 @@ from erp_core.deps import (
     get_request_context,
     request_context_from_claims,
 )
+from erp_core.testing import create_identity_user, delete_identity_user
 from fastapi import HTTPException
 from fastapi.security import HTTPAuthorizationCredentials
 from jwt_helpers import RSA_JWK, RSA_PEM, StubJwks, make_claims, sign_token
@@ -328,11 +329,7 @@ async def test_stale_role_hint_is_refreshed_from_database() -> None:
     tenant_id = uuid.uuid4()
     user_id = uuid.uuid4()
     try:
-        await admin.execute(
-            "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-            user_id,
-            f"res92-roles-{user_id.hex}@test.example",
-        )
+        await create_identity_user(admin, user_id, f"res92-roles-{user_id.hex}@test.example")
         await admin.execute(
             "INSERT INTO core.tenant (id, name, slug) VALUES ($1, $2, $3)",
             tenant_id,
@@ -389,5 +386,5 @@ async def test_stale_role_hint_is_refreshed_from_database() -> None:
         await admin.execute("DELETE FROM core.role WHERE tenant_id = $1", tenant_id)
         await admin.execute('DELETE FROM core."user" WHERE id = $1', user_id)
         await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant_id)
-        await admin.execute("DELETE FROM auth.users WHERE id = $1", user_id)
+        await delete_identity_user(admin, user_id)
         await admin.close()

@@ -17,6 +17,7 @@ from crm_helpers import ADMIN_DSN, add_user, make_member
 from erp_api.module_routers import clear_module_enabled_cache
 from erp_core.db import close_pool
 from erp_core.metadata.compiler import invalidate_all_cached
+from erp_core.testing import delete_identity_user
 
 
 @pytest_asyncio.fixture
@@ -79,7 +80,7 @@ async def crm_tenants() -> AsyncIterator[dict[str, Any]]:
                 visitor["user_id"],
                 other["user_id"],
             ):
-                await admin.execute("DELETE FROM auth.users WHERE id = $1", uid)
+                await delete_identity_user(admin, uid)
         finally:
             clear_module_enabled_cache()
             invalidate_all_cached()

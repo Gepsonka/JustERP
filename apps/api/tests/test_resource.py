@@ -43,6 +43,7 @@ from erp_core.metadata.compiler import (
     CompiledField,
     invalidate_all_cached,
 )
+from erp_core.testing import create_identity_user, delete_identity_user
 from fastapi import FastAPI
 from scratch import delete_widget_rows, drop_widget, ensure_widget
 
@@ -62,11 +63,7 @@ async def _make_member(admin: asyncpg.Connection, tag: str) -> dict[str, UUID]:
     role_id = uuid.uuid4()
     email = f"res10api-{tag}-{user_id.hex}@test.example"
     slug = f"r10api-{tag}-{tenant_id.hex[:12]}"
-    await admin.execute(
-        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-        user_id,
-        email,
-    )
+    await create_identity_user(admin, user_id, email)
     await admin.execute(
         "INSERT INTO core.tenant (id, name, slug) VALUES ($1, $2, $3)",
         tenant_id,
@@ -133,7 +130,7 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
                     "DELETE FROM audit.change_log WHERE tenant_id = $1", tenant["tenant_id"]
                 )
             for tenant in (tenant_a, tenant_b):
-                await admin.execute("DELETE FROM auth.users WHERE id = $1", tenant["user_id"])
+                await delete_identity_user(admin, tenant["user_id"])
         finally:
             await drop_widget(admin)
             invalidate_all_cached()

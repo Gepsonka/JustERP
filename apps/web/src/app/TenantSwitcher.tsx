@@ -27,8 +27,9 @@ export interface TenantSwitcherDialogProps {
 /**
  * Tenant switch dialog body (`ARCHITECTURE.md` §15.1, §17.1): the user's
  * memberships (`GET /session/tenants`, name + slug) as a radio group;
- * picking one calls `POST /session/switch-tenant`, then a Supabase
- * `refreshSession()` so the next JWT carries the new `tenant_id` claim,
+ * picking one calls `POST /session/switch-tenant`, then fetches a fresh
+ * access token from the auth sidecar so the next JWT carries the new
+ * `tenant_id` claim,
  * then the query cache is cleared so no row from the previous tenant
  * survives the switch. A 403 means "not a member of that tenant" and never
  * signs the still-valid session out (see `ApiClient.switchTenant`).

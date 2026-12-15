@@ -59,10 +59,6 @@ SOURCE_KINDS = ("builtin", "path", "git", "package")
 
 _DEFAULT_CACHE_DIR = Path.home() / ".cache" / "erp" / "build"
 
-#: Local-dev demo anon key from `.env.example` (public by design). Baked as
-#: the default `VITE_SUPABASE_ANON_KEY` build arg; deployments override it.
-_DEMO_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6ImFub24iLCJleHAiOjE5ODM4MTI5OTZ9.CRXP1A7WOeoJeXxjNni43kdQwgnWNReilDMblYTn_I0"  # noqa: E501
-
 
 class BuildError(Exception):
     """A distribution build failure with a message safe to show the user."""
@@ -1400,6 +1396,17 @@ def backend_tag(dist: Distribution) -> str:
     return f"{dist.registry}/{dist.image_name}-backend:{dist.version}"
 
 
+#: Fixed compose network for generated stacks: the web container's address
+#: is the only proxy the auth sidecar trusts for X-Forwarded-For.
+COMPOSE_SUBNET = "172.29.27.0/24"
+COMPOSE_WEB_ADDRESS = "172.29.27.10"
+
+
+def auth_tag(dist: Distribution) -> str:
+    """Image tag for the auth sidecar (``apps/auth``, issue #327)."""
+    return f"{dist.registry}/{dist.image_name}-auth:{dist.version}"
+
+
 def web_tag(dist: Distribution) -> str:
     """Image tag for the web image."""
     return f"{dist.registry}/{dist.image_name}-web:{dist.version}"
@@ -1693,13 +1700,9 @@ def render_web_dockerfile(
     return f"""# {_header(dist)}
 # Context: repo root. Run `docker build -f {_ctx_path(out_prefix, "Dockerfile.web")} `.
 ARG NODE_VERSION=22
-# Browser settings baked into the SPA at build time (Vite only exposes
-# VITE_*). Defaults are the local-dev values from `.env.example` (the anon
-# key is public by design); deployments override with --build-arg. The API
-# base URL needs no setting: the app uses a relative baseUrl and the
-# bundled nginx proxies /api/ to the compose `api` service.
-ARG VITE_SUPABASE_URL=http://127.0.0.1:54321
-ARG VITE_SUPABASE_ANON_KEY={_DEMO_ANON_KEY}
+# The SPA needs no build-time URLs: it calls same-origin paths and the
+# bundled nginx proxies /api/ to the compose `api` service and /auth/ to
+# the `auth` sidecar.
 FROM node:${{NODE_VERSION}}-bookworm-slim AS builder
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 RUN corepack enable
@@ -1726,7 +1729,7 @@ def render_compose(
     out_prefix: str,
     build_context: str | None,
 ) -> str:
-    """Compose stack running the distribution against local Supabase.
+    """Compose stack running the distribution against a local Postgres.
 
     Environment variables match the settings classes exactly: the api reads
     ``ENGINE_DATABASE_URL`` (``erp_core.db.EngineSettings``) plus the
@@ -1740,8 +1743,13 @@ def render_compose(
     engine_default = "postgresql://erp_engine:postgres@host.docker.internal:54322/postgres"
     worker_default = "postgresql://erp_worker:postgres@host.docker.internal:54322/postgres"
     admin_default = "postgresql://postgres:postgres@host.docker.internal:54322/postgres"
-    supabase_default = "http://host.docker.internal:54321"
-    jwks_default = "http://host.docker.internal:54321/auth/v1/.well-known/jwks.json"
+    auth_db_default = "postgresql://erp_auth:postgres@host.docker.internal:54322/postgres"
+    # The sidecar believes X-Forwarded-For only from the web container's
+    # nginx, which gets a fixed address; never the whole subnet (the Docker
+    # gateway browsers may arrive from is in it).
+    subnet_default = COMPOSE_SUBNET
+    web_address_default = COMPOSE_WEB_ADDRESS
+    public_default = "http://127.0.0.1:8080"
     backend_dockerfile = _ctx_path(out_prefix, "Dockerfile.backend")
     web_dockerfile = _ctx_path(out_prefix, "Dockerfile.web")
     # `docker compose up --build` works out of the box when the out dir is
@@ -1749,6 +1757,11 @@ def render_compose(
     # (images come from the registry after `erp build --push`).
     api_build = (
         f"    build:\n      context: {build_context}\n      dockerfile: {backend_dockerfile}\n"
+        if build_context is not None
+        else ""
+    )
+    auth_build = (
+        f"    build:\n      context: {build_context}\n      dockerfile: apps/auth/Dockerfile\n"
         if build_context is not None
         else ""
     )
@@ -1761,11 +1774,12 @@ def render_compose(
     store_default = "/data/module-store"
     return f"""# {_header(dist)}
 # Modules: {modules_comment}.
-# Starts a working stack against a local `supabase start` (Postgres 54322,
-# API 54321 on the host, reached from containers via host.docker.internal).
-# JWT_ISS must equal the `iss` claim the local stack mints
-# (GOTRUE_JWT_ISSUER=http://127.0.0.1:54321/auth/v1); JWT_JWKS_URL only needs
-# to be reachable from inside the container. Passwords below are the
+# Starts a working stack against a local Postgres on the host (port 54322,
+# reached from containers via host.docker.internal). The `auth` sidecar
+# issues the tokens: JWT_ISS must be the same on `auth` and `api`, and
+# JWT_JWKS_URL only needs to be reachable from inside the container.
+# AUTH_SECRET and AUTH_INTERNAL_SECRET have no defaults on purpose: set
+# them (long random values) before `docker compose up`. Passwords below are the
 # `.env.example` local-dev defaults; deployments override every variable
 # from their secrets manager. Run the database upgrade once with
 # `docker compose run --rm migrate` (never against a shared database).
@@ -1781,15 +1795,17 @@ services:
 {api_build}    environment:
       ERP_ROLE: api
       ENGINE_DATABASE_URL: ${{ENGINE_DATABASE_URL:-{engine_default}}}
-      SUPABASE_URL: ${{SUPABASE_URL:-{supabase_default}}}
-      JWT_JWKS_URL: ${{JWT_JWKS_URL:-{jwks_default}}}
+      AUTH_INTERNAL_URL: ${{AUTH_INTERNAL_URL:-http://auth:8002}}
+      AUTH_INTERNAL_SECRET: ${{AUTH_INTERNAL_SECRET:?set AUTH_INTERNAL_SECRET}}
+      JWT_JWKS_URL: ${{JWT_JWKS_URL:-http://auth:8001/auth/jwks}}
       JWT_AUD: ${{JWT_AUD:-authenticated}}
-      JWT_ISS: ${{JWT_ISS:-http://127.0.0.1:54321/auth/v1}}
+      JWT_ISS: ${{JWT_ISS:-{public_default}/auth}}
       JUSTERP_MODULE_STORE: {store_default}
     ports:
       - "8000:8000"
     depends_on:
       - rustfs
+      - auth
     volumes:
       - module-store:{store_default}
   worker:
@@ -1803,12 +1819,29 @@ services:
       - api
     volumes:
       - module-store:{store_default}
+  auth:
+    image: {auth_tag(dist)}
+{auth_build}    environment:
+      AUTH_HOST: 0.0.0.0
+      AUTH_INTERNAL_HOST: 0.0.0.0
+      AUTH_TRUSTED_PROXIES: ${{JUSTERP_WEB_ADDRESS:-{web_address_default}}}
+      AUTH_DATABASE_URL: ${{AUTH_DATABASE_URL:-{auth_db_default}}}
+      AUTH_PUBLIC_URL: ${{AUTH_PUBLIC_URL:-{public_default}}}
+      AUTH_WEB_URL: ${{AUTH_WEB_URL:-{public_default}}}
+      AUTH_SECRET: ${{AUTH_SECRET:?set AUTH_SECRET}}
+      AUTH_INTERNAL_SECRET: ${{AUTH_INTERNAL_SECRET:?set AUTH_INTERNAL_SECRET}}
+      JWT_AUD: ${{JWT_AUD:-authenticated}}
+      JWT_ISS: ${{JWT_ISS:-{public_default}/auth}}
   web:
     image: {web_tag(dist)}
 {web_build}    ports:
       - "8080:80"
+    networks:
+      default:
+        ipv4_address: ${{JUSTERP_WEB_ADDRESS:-{web_address_default}}}
     depends_on:
       - api
+      - auth
   migrate:
     image: {backend_tag(dist)}
     environment:
@@ -1822,6 +1855,11 @@ services:
       - "9000:9000"
     volumes:
       - rustfs-data:/data
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${{JUSTERP_COMPOSE_SUBNET:-{subnet_default}}}
 volumes:
   rustfs-data:
   module-store:
@@ -1854,7 +1892,11 @@ def render_helm_values(
         "modules": module_entries,
         "enabledForNewTenants": list(dist.enabled_for_new_tenants),
         "remoteModules": [{"url": url} for url in dist.remote_modules],
-        "supabase": {"url": "", "jwtSecretRef": "supabase-jwt"},
+        "auth": {
+            "repository": f"{dist.registry}/{dist.image_name}-auth",
+            "tag": dist.version,
+            "secretRef": "justerp-auth",
+        },
         "rustfs": {"enabled": False},
         "moduleStore": {
             "mountPath": "/data/module-store",

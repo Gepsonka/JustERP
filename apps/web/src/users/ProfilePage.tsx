@@ -15,7 +15,8 @@ import { KeyRound, LogOut, Mail } from "lucide-react";
 import { useState, type SyntheticEvent, type JSX } from "react";
 import { useNavigate } from "react-router-dom";
 import { getApi } from "../app/api.js";
-import { getSupabase } from "../app/supabaseClient.js";
+import { useAuth } from "../app/auth.js";
+import { getAuthClient } from "../app/authClient.js";
 import { LanguageSwitcher } from "../i18n/LanguageSwitcher.js";
 
 function useErrorMessage(): (caught: unknown) => string {
@@ -30,9 +31,11 @@ export function ProfilePage(): JSX.Element {
   const queryClient = useQueryClient();
   const { t, language } = useI18n();
   const errorMessage = useErrorMessage();
+  const { signOut } = useAuth();
   const [displayName, setDisplayName] = useState<string | null>(null);
   const [timeZone, setTimeZone] = useState<string | null>(null);
   const [profileError, setProfileError] = useState<string | null>(null);
+  const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [passwordMessage, setPasswordMessage] = useState<string | null>(null);
   const [passwordIsError, setPasswordIsError] = useState(false);
@@ -63,10 +66,10 @@ export function ProfilePage(): JSX.Element {
 
   const signOutEverywhere = useMutation({
     mutationFn: () => getApi().signOutEverywhere(),
+    // Every session is already revoked by the sidecar; drop the local
+    // session state too, then return to the sign-in page.
     onSuccess: () => {
-      void getSupabase()
-        .auth.signOut({ scope: "global" })
-        .finally(() => navigate("/login", { replace: true }));
+      void signOut().finally(() => navigate("/login", { replace: true }));
     },
     onError: (caught) => toast.error(errorMessage(caught)),
   });
@@ -105,13 +108,14 @@ export function ProfilePage(): JSX.Element {
       setPasswordMessage(t("profile.password_short"));
       return;
     }
-    const { error } = await getSupabase().auth.updateUser({ password: newPassword });
-    if (error !== null) {
-      setPasswordIsError(true);
-      setPasswordMessage(error.message);
-    } else {
+    try {
+      await getAuthClient().changePassword(currentPassword, newPassword);
       setPasswordMessage(t("profile.password_changed"));
+      setCurrentPassword("");
       setNewPassword("");
+    } catch (caught) {
+      setPasswordIsError(true);
+      setPasswordMessage(caught instanceof Error ? caught.message : t("profile.request_failed"));
     }
   }
 
@@ -119,13 +123,13 @@ export function ProfilePage(): JSX.Element {
     event.preventDefault();
     setEmailIsError(false);
     setEmailMessage(null);
-    const { error } = await getSupabase().auth.updateUser({ email: newEmail.trim() });
-    if (error !== null) {
-      setEmailIsError(true);
-      setEmailMessage(error.message);
-    } else {
+    try {
+      await getAuthClient().changeEmail(newEmail.trim());
       setEmailMessage(t("profile.email_sent"));
       setNewEmail("");
+    } catch (caught) {
+      setEmailIsError(true);
+      setEmailMessage(caught instanceof Error ? caught.message : t("profile.request_failed"));
     }
   }
 
@@ -190,6 +194,14 @@ export function ProfilePage(): JSX.Element {
         </CardHeader>
         <CardContent>
           <form onSubmit={(event) => void onPasswordSubmit(event)} className="flex flex-col gap-2">
+            <Label htmlFor="profile-current-password">{t("profile.current_password")}</Label>
+            <Input
+              id="profile-current-password"
+              type="password"
+              autoComplete="current-password"
+              value={currentPassword}
+              onChange={(event) => setCurrentPassword(event.target.value)}
+            />
             <Label htmlFor="profile-password">{t("profile.new_password")}</Label>
             <div className="flex gap-2">
               <Input

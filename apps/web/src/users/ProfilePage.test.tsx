@@ -3,25 +3,15 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { MemoryRouter } from "react-router-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { beforeEach, describe, expect, it } from "vitest";
+import { AuthProvider } from "../app/auth.js";
+import { FakeAuthSidecar } from "../test/msw/auth.js";
 import { server } from "../test/msw/server.js";
 import { testI18nMessages } from "../test/render.js";
 import { ProfilePage } from "./ProfilePage.js";
 
-const { mockUpdateUser, mockSignOut } = vi.hoisted(() => ({
-  mockUpdateUser: vi.fn(),
-  mockSignOut: vi.fn(),
-}));
-
-vi.mock("../app/supabaseClient.js", () => ({
-  getSupabase: () => ({
-    auth: {
-      updateUser: mockUpdateUser,
-      signOut: mockSignOut,
-    },
-  }),
-}));
+let sidecar = new FakeAuthSidecar({ signedIn: true });
 
 const PROFILE = {
   id: "user-2",
@@ -45,6 +35,7 @@ function stubBackend(seen: { body: Record<string, unknown> | null }): void {
       return HttpResponse.json({ ...PROFILE, ...body });
     }),
     http.post("/api/v1/profile/sign-out-everywhere", () => new HttpResponse(null, { status: 204 })),
+    http.get("/api/v1/me", () => HttpResponse.json({ user_id: "user-1", tenant_id: "tenant-1" })),
   );
 }
 
@@ -53,22 +44,26 @@ function renderPage(): ReturnType<typeof render> {
   return render(
     <QueryClientProvider client={client}>
       <I18nProvider initialLanguage="en" initialMessages={testI18nMessages()}>
-        <MemoryRouter>
-          <ProfilePage />
-        </MemoryRouter>
+        <AuthProvider>
+          <MemoryRouter initialEntries={["/app/profile"]}>
+            <Routes>
+              <Route path="/app/profile" element={<ProfilePage />} />
+              <Route path="/login" element={<p>Signed out</p>} />
+            </Routes>
+          </MemoryRouter>
+        </AuthProvider>
       </I18nProvider>
     </QueryClientProvider>,
   );
 }
 
 beforeEach(() => {
-  mockUpdateUser.mockResolvedValue({ error: null });
-  mockSignOut.mockResolvedValue({});
   useSessionStore.getState().clearSession();
   useSessionStore
     .getState()
     .setSession({ tenantId: "tenant-1", userId: "user-2", roles: ["Sales User"] });
-  vi.clearAllMocks();
+  sidecar = new FakeAuthSidecar({ signedIn: true });
+  server.use(...sidecar.handlers());
 });
 
 describe("ProfilePage", () => {
@@ -88,13 +83,14 @@ describe("ProfilePage", () => {
     });
   });
 
-  it("changes the password through Supabase Auth", async () => {
+  it("changes the password with the current one through the auth sidecar", async () => {
     const seen: { body: Record<string, unknown> | null } = { body: null };
     stubBackend(seen);
     const user = userEvent.setup();
     renderPage();
 
     await screen.findByDisplayValue("Member");
+    await user.type(screen.getByLabelText("Current password"), "secret");
     await user.type(screen.getByLabelText("New password"), "new-secret-1");
     const passwordForm = screen.getByLabelText("New password").closest("form");
     expect(passwordForm).not.toBeNull();
@@ -103,7 +99,47 @@ describe("ProfilePage", () => {
     await waitFor(() => {
       expect(screen.getByText("Password changed.")).toBeInTheDocument();
     });
-    expect(mockUpdateUser).toHaveBeenCalledWith({ password: "new-secret-1" });
+    expect(sidecar.callsTo("change-password")[0]?.body).toEqual({
+      currentPassword: "secret",
+      newPassword: "new-secret-1",
+      revokeOtherSessions: true,
+    });
+  });
+
+  it("shows the sidecar's error for a wrong current password", async () => {
+    const seen: { body: Record<string, unknown> | null } = { body: null };
+    stubBackend(seen);
+    const user = userEvent.setup();
+    renderPage();
+
+    await screen.findByDisplayValue("Member");
+    await user.type(screen.getByLabelText("Current password"), "not-it");
+    await user.type(screen.getByLabelText("New password"), "new-secret-1");
+    const passwordForm = screen.getByLabelText("New password").closest("form");
+    await user.click(
+      within(passwordForm as HTMLFormElement).getByRole("button", { name: "Change" }),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Invalid password");
+  });
+
+  it("asks the sidecar to confirm a new email address", async () => {
+    const seen: { body: Record<string, unknown> | null } = { body: null };
+    stubBackend(seen);
+    const user = userEvent.setup();
+    renderPage();
+
+    await screen.findByDisplayValue("Member");
+    await user.type(screen.getByLabelText("New email"), "renamed@test.example");
+    const emailForm = screen.getByLabelText("New email").closest("form");
+    await user.click(within(emailForm as HTMLFormElement).getByRole("button", { name: "Change" }));
+
+    expect(
+      await screen.findByText(/Confirmation sent to your current address/),
+    ).toBeInTheDocument();
+    expect(sidecar.callsTo("change-email")[0]?.body).toMatchObject({
+      newEmail: "renamed@test.example",
+    });
   });
 
   it("signs out everywhere and leaves the app", async () => {
@@ -115,8 +151,8 @@ describe("ProfilePage", () => {
     await screen.findByDisplayValue("Member");
     await user.click(screen.getByRole("button", { name: "Sign out everywhere" }));
 
-    await waitFor(() => {
-      expect(mockSignOut).toHaveBeenCalledWith({ scope: "global" });
-    });
+    expect(await screen.findByText("Signed out")).toBeInTheDocument();
+    expect(sidecar.callsTo("sign-out")).toHaveLength(1);
+    expect(useSessionStore.getState().accessToken).toBeNull();
   });
 });

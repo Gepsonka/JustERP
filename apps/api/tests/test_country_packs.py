@@ -27,6 +27,7 @@ from erp_core.hooks import HookRegistry
 from erp_core.modules.features import FeatureRegistry
 from erp_core.modules.manifest import ModuleManifest
 from erp_core.services import ServiceRegistry
+from erp_core.testing import delete_identity_user
 from fastapi import FastAPI
 from test_customization import _make_member
 
@@ -148,7 +149,7 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
             await admin.execute('DELETE FROM core."user" WHERE id = $1', member["user_id"])
             await admin.execute("DELETE FROM core.tenant WHERE id = $1", member["tenant_id"])
         finally:
-            await admin.execute("DELETE FROM auth.users WHERE id = $1", member["user_id"])
+            await delete_identity_user(admin, member["user_id"])
             await admin.close()
 
 

@@ -25,6 +25,7 @@ from erp_api.main import create_app
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
+from erp_core.testing import create_identity_user, delete_identity_user
 from fastapi import FastAPI
 from scratch import (
     disable_modules,
@@ -101,11 +102,7 @@ async def _make_member(admin: asyncpg.Connection, tag: str, roles: list[str]) ->
     user_id = uuid.uuid4()
     email = f"wf44api-{tag}-{user_id.hex}@test.example"
     slug = f"wf44-{tag}-{tenant_id.hex[:12]}"
-    await admin.execute(
-        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-        user_id,
-        email,
-    )
+    await create_identity_user(admin, user_id, email)
     await admin.execute(
         "INSERT INTO core.tenant (id, name, slug) VALUES ($1, $2, $3)",
         tenant_id,
@@ -138,11 +135,7 @@ async def _add_user(
     admin: asyncpg.Connection, tenant_id: UUID, tag: str, role: str
 ) -> dict[str, UUID]:
     user_id = uuid.uuid4()
-    await admin.execute(
-        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-        user_id,
-        f"wf44api-{tag}-{user_id.hex}@test.example",
-    )
+    await create_identity_user(admin, user_id, f"wf44api-{tag}-{user_id.hex}@test.example")
     await admin.execute(
         'INSERT INTO core."user" (id, active_tenant_id) VALUES ($1, $2)',
         user_id,
@@ -232,7 +225,7 @@ async def members() -> AsyncIterator[dict[str, Any]]:
                     manager["user_id"],
                     visitor["user_id"],
                 ):
-                    await admin.execute("DELETE FROM auth.users WHERE id = $1", uid)
+                    await delete_identity_user(admin, uid)
                 await admin.execute(
                     "DELETE FROM meta.permission WHERE entity_key = $1 AND role LIKE 'Purchase%'",
                     WIDGET,
@@ -276,7 +269,7 @@ async def _scrub_leftovers(admin: asyncpg.Connection) -> None:
             await admin.execute('DELETE FROM core."user" WHERE active_tenant_id = $1', tenant_id)
             await admin.execute("DELETE FROM meta.tenant_module WHERE tenant_id = $1", tenant_id)
             await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant_id)
-        await admin.execute("DELETE FROM auth.users WHERE email LIKE 'wf44api-%'")
+        await admin.execute("DELETE FROM identity.\"user\" WHERE email LIKE 'wf44api-%'")
         await admin.execute("DELETE FROM meta.workflow WHERE entity_key = $1", WIDGET)
         with contextlib.suppress(Exception):
             await drop_widget(admin)
@@ -539,7 +532,7 @@ async def test_tenant_isolation(members: dict[str, Any]) -> None:
                     )
                 await admin.execute('DELETE FROM core."user" WHERE id = $1', other["user_id"])
                 await admin.execute("DELETE FROM core.tenant WHERE id = $1", other["tenant_id"])
-                await admin.execute("DELETE FROM auth.users WHERE id = $1", other["user_id"])
+                await delete_identity_user(admin, other["user_id"])
                 await disable_modules(admin, other["tenant_id"])
             finally:
                 await admin.execute("RESET session_replication_role")

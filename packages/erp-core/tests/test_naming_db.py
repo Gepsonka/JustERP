@@ -26,6 +26,7 @@ from erp_core import naming as naming_module
 from erp_core.db import close_pool, engine_transaction_for, get_pool
 from erp_core.metadata import compiler as compiler_module
 from erp_core.metadata.compiler import get_compiled_entity
+from erp_core.testing import create_identity_user, delete_identity_user
 
 ADMIN_DSN = os.environ.get(
     "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
@@ -43,11 +44,7 @@ def _make_member_arguments() -> tuple[UUID, UUID, str]:
 
 async def _make_member(admin: asyncpg.Connection) -> tuple[UUID, UUID]:
     tenant_id, user_id, handle = _make_member_arguments()
-    await admin.execute(
-        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-        user_id,
-        f"{handle}@example.com",
-    )
+    await create_identity_user(admin, user_id, f"{handle}@example.com")
     await admin.execute(
         "INSERT INTO core.tenant (id, name, slug) VALUES ($1, $2, $3)",
         tenant_id,
@@ -83,7 +80,7 @@ async def _cleanup_member(admin: asyncpg.Connection, tenant_id: UUID, user_id: U
     await admin.execute("DELETE FROM core.role WHERE tenant_id = $1", tenant_id)
     await admin.execute('DELETE FROM core."user" WHERE id = $1', user_id)
     await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant_id)
-    await admin.execute("DELETE FROM auth.users WHERE id = $1", user_id)
+    await delete_identity_user(admin, user_id)
     compiler_module.invalidate_all_cached()
 
 

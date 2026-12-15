@@ -5,26 +5,12 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { useEffect } from "react";
 import { Route, Routes, useLocation } from "react-router-dom";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { settingsFormView, settingsMeta, settingsRecord } from "../test/fixtures.js";
 import { fakeBackend } from "../test/msw/handlers.js";
 import { server } from "../test/msw/server.js";
 import { renderWithProviders } from "../test/render.js";
 import { FormPage, ListPage, SettingsPage } from "./pages.js";
-
-// Realtime hints stay stubbed: view tests assert cache behaviour through
-// MSW, while the subscription hook itself is covered in engine/realtime.test.
-vi.mock("../app/supabaseClient.js", () => {
-  function stubChannel() {
-    const channel = {
-      on: () => channel,
-      subscribe: () => channel,
-      unsubscribe: () => undefined,
-    };
-    return channel;
-  }
-  return { getSupabase: () => ({ channel: () => stubChannel() }) };
-});
 
 const ENTITY = "test.Settings";
 const SETTINGS_PATH = `/app/settings/${ENTITY}`;

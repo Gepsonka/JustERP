@@ -6,22 +6,9 @@ import { build, type BuildOptions } from "esbuild";
 import { SHARED_SPECIFIERS } from "../scripts/shared-map.js";
 import { customerListView, customerMeta } from "../src/test/fixtures.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
+import { stubAuth } from "./auth-stubs.js";
 import { stubFeatureVerdicts } from "./fixtures.js";
 import { expect, test } from "./hermetic.js";
-
-const SUPABASE_USER = {
-  id: "user-1",
-  email: "admin@example.com",
-  aud: "authenticated",
-  created_at: new Date().toISOString(),
-};
-const SESSION = {
-  access_token: "e2e-token",
-  token_type: "bearer",
-  expires_in: 3600,
-  refresh_token: "e2e-refresh",
-  user: SUPABASE_USER,
-};
 
 /** Scratch runtime module: built in the test, like a published bundle. */
 const FIXTURE_SOURCE = `
@@ -85,11 +72,7 @@ interface RuntimeBackend {
 
 /** Hermetic backend: auth, session, metadata, navigation, the bundle list and files. */
 async function installRuntimeBackend(page: Page, backend: RuntimeBackend): Promise<void> {
-  await page.route("**/auth/v1/token**", async (route) => json(route, 200, SESSION));
-  await page.route("**/auth/v1/user**", async (route) => json(route, 200, { user: SUPABASE_USER }));
-  await page.route("**/auth/v1/logout**", async (route) =>
-    route.fulfill({ status: 204, body: "" }),
-  );
+  await stubAuth(page);
   await page.route("**/api/v1/me", async (route) =>
     json(route, 200, { user_id: "user-1", tenant_id: "tenant-1", roles: ["Tenant Admin"] }),
   );

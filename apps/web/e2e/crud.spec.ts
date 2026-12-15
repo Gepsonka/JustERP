@@ -6,22 +6,9 @@ import {
   customerRecords,
 } from "../src/test/fixtures.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
+import { stubAuth } from "./auth-stubs.js";
 import { stubShellBoot, stubThemeMode } from "./fixtures.js";
 import { expect, test } from "./hermetic.js";
-
-const SUPABASE_USER = {
-  id: "user-1",
-  email: "test@example.com",
-  aud: "authenticated",
-  created_at: new Date().toISOString(),
-};
-const SESSION = {
-  access_token: "e2e-token",
-  token_type: "bearer",
-  expires_in: 3600,
-  refresh_token: "e2e-refresh",
-  user: SUPABASE_USER,
-};
 
 interface FakeState {
   records: Record<string, unknown>[];
@@ -44,23 +31,9 @@ function json(
   });
 }
 
-/** Fully mocked backend: Supabase Auth + compiled metadata + resource API. */
+/** Fully mocked backend: auth sidecar + compiled metadata + resource API. */
 async function installBackend(page: Page, state: FakeState): Promise<void> {
-  await page.route("**/auth/v1/token**", async (route) => {
-    const posted = route.request().postDataJSON() as { password?: string } | null;
-    if (posted?.password === "secret") {
-      return json(route, 200, SESSION);
-    }
-    return json(route, 400, {
-      error: "invalid_credentials",
-      msg: "Invalid login credentials",
-      message: "Invalid login credentials",
-    });
-  });
-  await page.route("**/auth/v1/user**", async (route) => json(route, 200, { user: SUPABASE_USER }));
-  await page.route("**/auth/v1/logout**", async (route) =>
-    route.fulfill({ status: 204, body: "" }),
-  );
+  await stubAuth(page, { password: "secret" });
 
   await page.route("**/api/v1/me", async (route) =>
     json(route, 200, { user_id: "user-1", tenant_id: "tenant-1" }),
@@ -215,7 +188,7 @@ test.describe("customer CRUD from metadata", () => {
   test("rejects bad credentials", async ({ page }) => {
     await installBackend(page, freshState());
     await signIn(page, "wrong");
-    await expect(page.getByRole("alert")).toContainText("Invalid login credentials");
+    await expect(page.getByRole("alert")).toContainText("Invalid email or password");
   });
 
   test("signs in and lists records", async ({ page }) => {

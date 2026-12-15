@@ -1,4 +1,5 @@
 import type { Page, Route } from "@playwright/test";
+import { stubAuth } from "./auth-stubs.js";
 import {
   stubBrandingEmpty,
   stubFeatureVerdicts,
@@ -10,20 +11,6 @@ import {
 import { expect, test } from "./hermetic.js";
 
 /** Hermetic user-management flows (issue 215): admin directory, invite, profile, accept. */
-
-const SUPABASE_USER = {
-  id: "user-1",
-  email: "admin@test.example",
-  aud: "authenticated",
-  created_at: new Date().toISOString(),
-};
-const SESSION = {
-  access_token: "e2e-token",
-  token_type: "bearer",
-  expires_in: 3600,
-  refresh_token: "e2e-refresh",
-  user: SUPABASE_USER,
-};
 
 function json(
   route: Route,
@@ -76,11 +63,7 @@ async function installBackend(
   page: Page,
   seen?: { patchBodies: unknown[]; deactivated?: boolean },
 ): Promise<void> {
-  await page.route("**/auth/v1/token**", async (route) => json(route, 200, SESSION));
-  await page.route("**/auth/v1/user**", async (route) => json(route, 200, { user: SUPABASE_USER }));
-  await page.route("**/auth/v1/logout**", async (route) =>
-    route.fulfill({ status: 204, body: "" }),
-  );
+  await stubAuth(page);
   await page.route("**/api/v1/me", async (route) =>
     json(route, 200, {
       user_id: "user-1",
@@ -300,4 +283,58 @@ test("accept invitation on desktop (light)", async ({ page }) => {
 
 test("accept invitation at 375px (dark)", async ({ page }) => {
   await runAcceptFlow(page, 375, "dark");
+});
+/** Set-password links (invitation, recovery) post their token to the auth sidecar. */
+async function stubResetPassword(page: Page, bodies: unknown[]): Promise<void> {
+  await page.route("**/auth/reset-password**", async (route) => {
+    bodies.push(route.request().postDataJSON());
+    await json(route, 200, { status: true });
+  });
+}
+
+async function runInvitationLinkFlow(page: Page, width: number, scheme: "light" | "dark") {
+  await page.emulateMedia({ colorScheme: scheme });
+  await page.setViewportSize({ width, height: 800 });
+  await installBackend(page);
+  const bodies: unknown[] = [];
+  // Signed out, then the link's token alone signs the invitee in.
+  await stubAuth(page, { invitationToken: "e2e-invite", invitationBodies: bodies });
+  await page.goto("/accept-invitation?token=e2e-invite");
+  await expect(page.getByLabel("Your email address")).toHaveCount(0);
+  await page.getByLabel("Choose a password").fill("invited-secret-1");
+  await page.getByRole("button", { name: "Set password and continue" }).click();
+  await expect(page.getByText("Acme")).toBeVisible();
+  expect(bodies).toEqual([{ token: "e2e-invite", newPassword: "invited-secret-1" }]);
+  await page.getByRole("button", { name: "Accept and join" }).click();
+  await expect(page).toHaveURL("/");
+}
+
+test("a used invitation link shows the error and signs nobody in", async ({ page }) => {
+  await installBackend(page);
+  await stubAuth(page, { invitationToken: "e2e-invite" });
+  await page.goto("/accept-invitation?token=e2e-used");
+  await page.getByLabel("Choose a password").fill("invited-secret-1");
+  await page.getByRole("button", { name: "Set password and continue" }).click();
+  await expect(page.getByRole("alert")).toContainText("Invalid token");
+  await expect(page.getByText("Acme")).toHaveCount(0);
+});
+
+test("invitation link sets a password, then joins (desktop light)", async ({ page }) => {
+  await runInvitationLinkFlow(page, 1280, "light");
+});
+
+test("invitation link sets a password, then joins (375px dark)", async ({ page }) => {
+  await runInvitationLinkFlow(page, 375, "dark");
+});
+
+test("recovery link saves a new password and returns to sign-in", async ({ page }) => {
+  await installBackend(page);
+  const bodies: unknown[] = [];
+  await stubResetPassword(page, bodies);
+  await page.goto("/reset-password?token=e2e-recovery");
+  await expect(page.getByRole("heading", { name: "Choose a new password" })).toBeVisible();
+  await page.getByLabel("New password", { exact: true }).fill("recovered-secret-1");
+  await page.getByRole("button", { name: "Save password" }).click();
+  await expect(page.getByRole("heading", { name: "Sign in to JustERP" })).toBeVisible();
+  expect(bodies).toEqual([{ token: "e2e-recovery", newPassword: "recovered-secret-1" }]);
 });

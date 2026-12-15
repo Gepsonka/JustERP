@@ -1,63 +1,21 @@
-import type { Session as SupabaseSession, User as SupabaseUser } from "@supabase/supabase-js";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { AppRoutes } from "../App.js";
 import { companyMeta, companyRecords, customerMeta, customerRecords } from "../test/fixtures.js";
+import { FakeAuthSidecar } from "../test/msw/auth.js";
 import { fakeBackend } from "../test/msw/handlers.js";
 import { server } from "../test/msw/server.js";
 import { renderWithProviders } from "../test/render.js";
 import { AuthProvider } from "./auth.js";
 
 const ENTITY = "test.Customer";
-const SESSION_USER = { id: "user-1", email: "test@example.com" } as SupabaseUser;
-const SESSION = { access_token: "test-token", user: SESSION_USER } as SupabaseSession;
-
-const callbacks: ((event: string, session: SupabaseSession | null) => void)[] = [];
-interface GetSessionResult {
-  data: { session: SupabaseSession | null };
-  error: null;
-}
-const fakeAuth = {
-  getSession: vi.fn<() => Promise<GetSessionResult>>(async () => ({
-    data: { session: null },
-    error: null,
-  })),
-  onAuthStateChange: vi.fn((callback: (event: string, session: SupabaseSession | null) => void) => {
-    callbacks.push(callback);
-    return { data: { subscription: { unsubscribe: () => undefined } } };
-  }),
-  signInWithPassword: vi.fn(async ({ password }: { password: string }) => {
-    if (password === "secret") {
-      return { data: { session: SESSION }, error: null };
-    }
-    return { data: { session: null }, error: { message: "Invalid login credentials" } };
-  }),
-  signOut: vi.fn(async () => ({ error: null })),
-};
-
-vi.mock("./supabaseClient.js", () => {
-  function stubChannel() {
-    const channel = {
-      on: () => channel,
-      subscribe: () => channel,
-      unsubscribe: () => undefined,
-    };
-    return channel;
-  }
-  return {
-    getSupabase: () => ({ auth: fakeAuth, channel: () => stubChannel() }),
-    resetSupabaseForTests: () => undefined,
-  };
-});
+let sidecar = new FakeAuthSidecar();
 
 beforeEach(() => {
-  callbacks.length = 0;
-  fakeAuth.getSession.mockReset();
-  fakeAuth.getSession.mockResolvedValue({ data: { session: null }, error: null });
-  fakeAuth.signInWithPassword.mockClear();
-  fakeAuth.signOut.mockClear();
+  sidecar = new FakeAuthSidecar();
+  server.use(...sidecar.handlers());
   server.use(...fakeBackend(ENTITY, { meta: customerMeta, records: customerRecords }));
   server.use(...fakeBackend("core.Company", { meta: companyMeta, records: companyRecords }));
 });
@@ -89,7 +47,7 @@ describe("auth shell", () => {
     await user.type(screen.getByLabelText(/password/i), "wrong");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Invalid login credentials");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Invalid email or password");
   });
 
   it("signs in with good credentials and lands on the list", async () => {
@@ -126,12 +84,41 @@ describe("auth shell", () => {
     // Regression: syncSession used to call /me before the token was stored,
     // so the real backend 401d and bounced every sign-in back to /login.
     expect(seen.length).toBeGreaterThan(0);
-    expect(seen).toContain("Bearer test-token");
+    expect(seen.every((header) => header?.startsWith("Bearer ey") === true)).toBe(true);
+    expect(sidecar.callsTo("sign-in")[0]?.body).toEqual({
+      email: "test@example.com",
+      password: "secret",
+    });
+  });
+
+  it("tells an account without a tenant to use its invitation link", async () => {
+    sidecar.account.tenantId = null;
+    const user = userEvent.setup();
+    renderAppRoutes("/login");
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled();
+    });
+    await user.type(screen.getByLabelText(/email/i), "test@example.com");
+    await user.type(screen.getByLabelText(/password/i), "secret");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "This account does not belong to any tenant yet",
+    );
+  });
+
+  it("restores an existing sidecar session on load", async () => {
+    sidecar.signedIn = true;
+    renderAppRoutes("/app/test.Customer");
+
+    expect(await screen.findByRole("heading", { name: "Customer" })).toBeVisible();
+    expect(sidecar.callsTo("token").length).toBeGreaterThan(0);
   });
 
   it("signs out back to /login and drops the tenant favicon", async () => {
     const user = userEvent.setup();
-    fakeAuth.getSession.mockResolvedValue({ data: { session: SESSION }, error: null });
+    sidecar.signedIn = true;
     renderAppRoutes("/app/test.Customer");
 
     expect(await screen.findByRole("heading", { name: "Customer" })).toBeVisible();
@@ -145,6 +132,7 @@ describe("auth shell", () => {
     await user.click(screen.getByRole("button", { name: /sign out/i }));
     expect(await screen.findByRole("heading", { name: "Sign in to JustERP" })).toBeVisible();
     expect(document.getElementById("justerp-favicon")).toBeNull();
+    expect(sidecar.callsTo("sign-out")).toHaveLength(1);
   });
 
   it("returns to the ?next= path after sign-in", async () => {

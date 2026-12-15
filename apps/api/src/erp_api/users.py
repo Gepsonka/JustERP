@@ -1,6 +1,6 @@
 """User management, invitations and self-service profile (issue #215).
 
-Kernel user administration on Supabase Auth (``ARCHITECTURE.md`` §15.1):
+Kernel user administration on the auth sidecar (``ARCHITECTURE.md`` §15.1):
 Tenant Admins invite colleagues by email, list and edit members, and
 deactivate/reactivate them; invitees accept through
 ``POST /api/v1/invitations/accept`` and land in the tenant with the invited
@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
 from dataclasses import dataclass
 from datetime import UTC
@@ -26,7 +25,6 @@ from typing import Annotated, Any, Final
 from uuid import UUID
 
 import asyncpg
-import httpx
 from erp_core import db, errors
 from erp_core.auth import TokenVerificationError
 from erp_core.deps import (
@@ -35,14 +33,14 @@ from erp_core.deps import (
     bearer_scheme,
     get_verifier,
 )
-from fastapi import Depends, HTTPException, Query, Request, status
+from fastapi import Depends, HTTPException, Query, status
 from fastapi.routing import APIRouter
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, ConfigDict, Field
 
+from erp_api.auth_admin import AuthUserExistsError, get_admin_client
 from erp_api.i18n import fetch_tenant_language, validate_user_language
 from erp_api.ratelimit import require_rate_limit
-from erp_api.supabase_admin import AuthUserExistsError, get_admin_client
 
 logger = logging.getLogger(__name__)
 
@@ -86,20 +84,20 @@ async def _require_safe_invitations() -> None:
     ``invitations_unsafe_auth_configuration``).
     """
     try:
-        settings = await get_admin_client().auth_settings()
+        config = await get_admin_client().auth_config()
     except errors.IntegrationError as exc:
         raise errors.InvitationsUnsafeError(
-            "Invitations are unavailable: the Supabase Auth configuration could not"
-            " be verified. Set [auth] enable_signup=false or require email"
-            " confirmation (mailer_autoconfirm=false)."
+            "Invitations are unavailable: the auth sidecar configuration could not"
+            " be verified. Set AUTH_SIGNUP_ENABLED=false or"
+            " AUTH_REQUIRE_EMAIL_VERIFICATION=true on the sidecar."
         ) from exc
-    if settings.disable_signup or not settings.mailer_autoconfirm:
+    if not config.signup_enabled or config.email_verification_required:
         return
     raise errors.InvitationsUnsafeError(
-        "Invitations are unavailable: Supabase Auth allows open sign-up with automatic"
-        f" email confirmation (disable_signup={str(settings.disable_signup).lower()},"
-        f" mailer_autoconfirm={str(settings.mailer_autoconfirm).lower()}). Set [auth]"
-        " enable_signup=false or require email confirmation (mailer_autoconfirm=false)."
+        "Invitations are unavailable: the auth sidecar allows open sign-up without"
+        " email verification (signup_enabled=true, email_verification_required=false)."
+        " Set AUTH_SIGNUP_ENABLED=false or AUTH_REQUIRE_EMAIL_VERIFICATION=true on the"
+        " sidecar."
     )
 
 
@@ -317,7 +315,7 @@ class AcceptIn(BaseModel):
 
 
 class AcceptOut(BaseModel):
-    """The joined tenant (the client then refreshes its Supabase session)."""
+    """The joined tenant (the client then fetches a fresh access token)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -364,7 +362,7 @@ class SessionsOut(BaseModel):
 
 
 class SignOutOut(BaseModel):
-    """How many sessions/refresh tokens global sign-out revoked."""
+    """How many sessions global sign-out revoked."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -558,7 +556,7 @@ async def _invitation_out(
 async def _invitation_auth_user(tx: TransactionContext, auth_user_id: UUID | None) -> UUID | None:
     """The ``core.user`` id for an invitation, if the row exists yet.
 
-    Brand-new invitees have a Supabase user but no ``core.user`` row (it is
+    Brand-new invitees have an identity user but no ``core.user`` row (it is
     created at accept), and the invitation FK points at ``core.user`` — so
     only link the id once the row exists.
     """
@@ -930,8 +928,8 @@ async def remove_user(user_id: UUID, ctx: CurrentContext, tx: TransactionContext
     summary="Deactivate a member",
     description=(
         "Tenant Admins only. The member's token stops working on the next "
-        "request (per-request membership check), their sessions and refresh "
-        "tokens are revoked, and history is kept. Deactivating the last "
+        "request (per-request membership check), their sessions are "
+        "revoked, and history is kept. Deactivating the last "
         "administrator fails with 400."
     ),
     responses={
@@ -1029,8 +1027,7 @@ async def reactivate_user(user_id: UUID, ctx: CurrentContext, tx: TransactionCon
     description=(
         "Tenant Admins only. Active sessions with device facts (IP, user "
         "agent) plus the last sign-in. Per-session remote sign-out is not "
-        "possible in this Supabase version: use sign-out below for a global "
-        "sign-out."
+        "offered: use sign-out below for a global sign-out."
     ),
     responses={
         200: {"description": "Sessions and last sign-in."},
@@ -1065,18 +1062,18 @@ async def list_sessions(user_id: UUID, ctx: CurrentContext, tx: TransactionConte
     response_model=SignOutOut,
     summary="Sign a member out everywhere",
     description=(
-        "Tenant Admins only. Revokes the member's sessions and refresh "
-        "tokens (global sign-out); short access tokens are rejected by the "
-        "per-request membership check."
+        "Tenant Admins only. Revokes the member's sessions (global "
+        "sign-out), so no new access token can be minted from them; short "
+        "access tokens are rejected by the per-request membership check."
     ),
     responses={
-        200: {"description": "Count of revoked sessions/tokens."},
+        200: {"description": "Count of revoked sessions."},
         403: {"description": "Caller is not a tenant admin."},
         404: {"description": "Unknown user in this tenant."},
     },
 )
 async def sign_out_user(user_id: UUID, ctx: CurrentContext, tx: TransactionContext) -> SignOutOut:
-    """Sign a member out everywhere (sessions + refresh tokens)."""
+    """Sign a member out everywhere (every session)."""
     _require_admin(ctx)
     tenant_id = UUID(ctx.tenant_id)
     await _require_member(tx, tenant_id=tenant_id, user_id=user_id)
@@ -1099,7 +1096,7 @@ async def sign_out_user(user_id: UUID, ctx: CurrentContext, tx: TransactionConte
     summary="Force a password reset",
     description=(
         "Tenant Admins only. Sends the member a password-recovery email "
-        "through Supabase Auth (requires SMTP in the Auth configuration)."
+        "through the auth sidecar (requires its SMTP relay)."
     ),
     responses={
         204: {"description": "Recovery email triggered."},
@@ -1114,7 +1111,7 @@ async def force_password_reset(user_id: UUID, ctx: CurrentContext, tx: Transacti
     row = await _require_member(tx, tenant_id=tenant_id, user_id=user_id)
     if not row["email"]:
         raise errors.ValidationError("This member has no email address on record")
-    await get_admin_client().send_recovery_email(str(row["email"]))
+    await get_admin_client().send_recovery_email(str(user_id))
     await _audit(
         tx,
         tenant_id=tenant_id,
@@ -1136,8 +1133,8 @@ async def force_password_reset(user_id: UUID, ctx: CurrentContext, tx: Transacti
     status_code=201,
     summary="Invite a colleague by email",
     description=(
-        "Tenant Admins only. Provisions (or reuses) the Supabase user, sends "
-        "the invite email through Supabase Auth, and stores the tenant plus "
+        "Tenant Admins only. Provisions (or reuses) the identity user, sends "
+        "the invite email through the auth sidecar, and stores the tenant plus "
         "the initial roles or role profile. Re-inviting refreshes the pending "
         "row. Capped at 20 creations per tenant per hour (429 beyond)."
     ),
@@ -1181,34 +1178,43 @@ async def invite_user(body: InviteIn, ctx: CurrentContext, tx: TransactionContex
         )
     client = get_admin_client()
     raw_auth_id = await tx.connection.fetchval("SELECT core.find_auth_user_id_by_email($1)", email)
-    # Whether the address already had a Supabase user at creation: acceptance
-    # later requires that account's email to be confirmed. Set once here, so
-    # a re-invited provisioned account keeps its original (safe) value.
-    preexisting_auth_user = raw_auth_id is not None
+    # Whether the address belonged to a registered account (one with a
+    # password) at creation: acceptance then requires that account's email
+    # to be confirmed. Set once here, so a re-invited account keeps its
+    # original (safe) value. A passwordless identity user (invited before,
+    # link revoked or unused) is not "registered": the sidecar mints it a
+    # fresh link and it accepts like a new user.
+    preexisting_auth_user = False
     email_sent = False
-    if raw_auth_id is None:
+    try:
+        invited_id = await client.invite_user(email)
+    except AuthUserExistsError:
+        # A registered account: no link, the existing-account path.
+        invited_id = None
+        preexisting_auth_user = True
+        raw_auth_id = raw_auth_id or await tx.connection.fetchval(
+            "SELECT core.find_auth_user_id_by_email($1)", email
+        )
+        if raw_auth_id is None:
+            raise errors.ValidationError("This address was just registered; invite again") from None
+    if invited_id is not None:
+        raw_auth_id = UUID(invited_id)
+        email_sent = True
+    elif raw_auth_id is None:
+        # No mailer (local stacks): provision without email, or resolve a
+        # user registered in the meantime.
         try:
-            invited_id = await client.invite_user(email)
+            raw_auth_id = UUID(await client.create_user(email))
         except AuthUserExistsError:
-            invited_id = None
-        if invited_id is not None:
-            raw_auth_id = UUID(invited_id)
-            email_sent = True
-        else:
-            # No mailer (local stacks) or a registration race: provision
-            # without email, or resolve the now-existing user.
-            try:
-                raw_auth_id = UUID(await client.create_user(email))
-            except AuthUserExistsError:
-                raw_auth_id = await tx.connection.fetchval(
-                    "SELECT core.find_auth_user_id_by_email($1)", email
-                )
-                if raw_auth_id is None:
-                    raise errors.ValidationError(
-                        "This address was just registered; invite again"
-                    ) from None
-                # Registered by someone else in the meantime: treat as pre-existing.
-                preexisting_auth_user = True
+            raw_auth_id = await tx.connection.fetchval(
+                "SELECT core.find_auth_user_id_by_email($1)", email
+            )
+            if raw_auth_id is None:
+                raise errors.ValidationError(
+                    "This address was just registered; invite again"
+                ) from None
+            # Registered by someone else in the meantime: treat as pre-existing.
+            preexisting_auth_user = True
     # Only link the id once its core.user row exists (created at accept).
     auth_user_id = await _invitation_auth_user(tx, raw_auth_id)
     try:
@@ -1287,7 +1293,7 @@ async def list_invitations(
     response_model=InvitationOut,
     summary="Resend an invitation",
     description=(
-        "Tenant Admins only. Re-sends the invite email through Supabase Auth "
+        "Tenant Admins only. Re-sends the invite email through the auth sidecar "
         "for a pending invitation (no-op delivery for already-provisioned "
         "addresses). Past-due invitations read as expired and fail with 400."
     ),
@@ -1324,12 +1330,16 @@ async def resend_invitation(
         ),
     )
     if auth_user_id is None:
+        # Not a member anywhere yet: the sidecar mails a fresh single-use link
+        # to a new or passwordless invitee (any older link dies) and refuses
+        # (409) a registered account, which keeps the existing-account path.
         try:
             invited_id = await get_admin_client().invite_user(invitation.email)
         except AuthUserExistsError:
             invited_id = None
         if invited_id is not None:
-            auth_user_id = UUID(invited_id)
+            # Linked only once its core.user row exists (created at accept).
+            auth_user_id = await _invitation_auth_user(tx, UUID(invited_id))
         else:
             email_sent = False
     if auth_user_id is not None:
@@ -1351,12 +1361,22 @@ async def resend_invitation(
     "/invitations/{invitation_id}/revoke",
     response_model=InvitationOut,
     summary="Revoke an invitation",
-    description="Tenant Admins only. A revoked invitation can never be accepted.",
+    description=(
+        "Tenant Admins only. A revoked invitation can never be accepted. Once "
+        "no invitation for the address is pending in any tenant, the invitee's "
+        "set-password link ends too (a later invitation mails a fresh one)."
+    ),
     responses={
         200: {"description": "The revoked invitation."},
         400: {"description": "Not a pending invitation."},
         403: {"description": "Caller is not a tenant admin."},
         404: {"description": "Unknown invitation in this tenant."},
+        500: {
+            "description": (
+                "The auth sidecar could not end the invitee's set-password link;"
+                " the revocation is rolled back and can be retried."
+            )
+        },
     },
 )
 async def revoke_invitation(
@@ -1385,7 +1405,27 @@ async def revoke_invitation(
         if existing is None:
             raise errors.NotFound(f"Unknown invitation {invitation_id} in this tenant")
         raise errors.ValidationError(f"A {existing['status']!s} invitation cannot be revoked")
+    await _revoke_invitation_link(tx, str(row["email"]))
     return await _invitation_out(tx, dict(row))
+
+
+async def _revoke_invitation_link(tx: TransactionContext, email: str) -> None:
+    """End the invitee's set-password link once no invitation is pending.
+
+    The sidecar mints one link per identity user, shared by every tenant
+    that invited the address: it is revoked only when the last pending
+    invitation (in any tenant) is gone. A sidecar failure raises, so the
+    revocation rolls back and can be retried.
+    """
+    remaining = await tx.connection.fetchval(
+        "SELECT count(*) FROM core.my_pending_invitations($1)", email
+    )
+    if int(remaining or 0) > 0:
+        return
+    identity_id = await tx.connection.fetchval("SELECT core.find_auth_user_id_by_email($1)", email)
+    if identity_id is None:
+        return
+    await get_admin_client().revoke_invitation(str(identity_id))
 
 
 @invitation_router.get(
@@ -1432,9 +1472,9 @@ async def my_pending_invitations(claims: VerifiedContext) -> list[PendingInvitat
     description=(
         "Self-service: join the invitation's tenant with the invited roles. "
         "The verified JWT email must match the invitation address; an "
-        "existing Supabase user invited to a second tenant just gains a "
-        "membership. The client then refreshes its Supabase session so the "
-        "next token carries the new tenant."
+        "existing user invited to a second tenant just gains a membership. "
+        "The client then fetches a fresh access token so the next token "
+        "carries the new tenant."
     ),
     responses={
         200: {"description": "The joined tenant."},
@@ -1510,8 +1550,8 @@ async def get_profile(ctx: CurrentContext, tx: TransactionContext) -> ProfileOut
     summary="Edit my profile",
     description=(
         "Self-service: display name, language, time zone and default "
-        "company. Password and email changes go through Supabase's own "
-        "confirmation flows in the client."
+        "company. Password and email changes go through the auth sidecar's "
+        "own confirmation flows in the client."
     ),
     responses={
         200: {"description": "The updated profile."},
@@ -1609,44 +1649,14 @@ async def update_profile(
     status_code=204,
     summary="Sign out everywhere",
     description=(
-        "Self-service: revokes all of the caller's sessions and refresh "
-        "tokens through Supabase (global sign-out), then the client signs "
-        "out locally."
+        "Self-service: revokes all of the caller's sessions through the "
+        "auth sidecar (global sign-out), then the client signs out locally."
     ),
     responses={
         204: {"description": "Every session revoked."},
         401: {"description": "Missing or invalid token."},
     },
 )
-async def sign_out_everywhere(request: Request, ctx: CurrentContext) -> None:
-    """Global sign-out for the caller (their own token, no service key)."""
-    authorization = request.headers.get("authorization", "")
-    scheme, _, token = authorization.partition(" ")
-    if scheme.lower() != "bearer" or not token.strip():
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Missing bearer token",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    url = os.environ.get("SUPABASE_URL", "").rstrip("/")
-    anon_key = os.environ.get("SUPABASE_ANON_KEY", "")
-    if not url or not anon_key:
-        raise errors.IntegrationError("SUPABASE_URL / SUPABASE_ANON_KEY are not configured")
-    await _supabase_global_sign_out(url, anon_key, token.strip())
-
-
-async def _supabase_global_sign_out(base_url: str, anon_key: str, token: str) -> None:
-    """Revoke every session for the caller's own token (seam for tests)."""
-    try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            response = await client.post(
-                f"{base_url}/auth/v1/logout?scope=global",
-                headers={
-                    "apikey": anon_key,
-                    "Authorization": f"Bearer {token}",
-                },
-            )
-    except httpx.HTTPError as exc:
-        raise errors.IntegrationError(f"auth is unreachable: {exc}") from exc
-    if response.status_code >= 400:
-        raise errors.IntegrationError(f"auth rejected the global sign-out ({response.status_code})")
+async def sign_out_everywhere(ctx: CurrentContext) -> None:
+    """Global sign-out for the caller (every session of their identity)."""
+    await get_admin_client().revoke_sessions(ctx.user_id)

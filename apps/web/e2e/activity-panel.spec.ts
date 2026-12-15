@@ -1,20 +1,7 @@
 import type { Page, Route } from "@playwright/test";
 import { customerFormView, customerListView, customerMeta } from "../src/test/fixtures.js";
+import { stubAuth } from "./auth-stubs.js";
 import { expect, test } from "./hermetic.js";
-
-const SUPABASE_USER = {
-  id: "user-1",
-  email: "test@example.com",
-  aud: "authenticated",
-  created_at: new Date().toISOString(),
-};
-const SESSION = {
-  access_token: "e2e-token",
-  token_type: "bearer",
-  expires_in: 3600,
-  refresh_token: "e2e-refresh",
-  user: SUPABASE_USER,
-};
 
 const ENTITY = "test.Customer";
 const DOC = "11111111-1111-1111-1111-111111111111";
@@ -42,9 +29,7 @@ function installBackend(page: Page): { posted: { body: string; mentions: string[
   const posted: { body: string; mentions: string[] }[] = [];
   let sequence = 1;
 
-  void page.route("**/auth/v1/token**", async (route) => json(route, 200, SESSION));
-  void page.route("**/auth/v1/user**", async (route) => json(route, 200, { user: SUPABASE_USER }));
-  void page.route("**/auth/v1/logout**", async (route) => route.fulfill({ status: 204, body: "" }));
+  void stubAuth(page);
   // The form probes the share list to decide whether to offer "Share" (#92): answer it
   // like any other route, an unanswered request is logged as a console error.
   void page.route("**/api/v1/shares**", async (route) => json(route, 200, []));

@@ -11,10 +11,10 @@ select has_column('core', 'doc_share', 'shared_with_user_id', 'doc_share names i
 select has_column('core', 'doc_share', 'can_write', 'doc_share carries write rights');
 select has_column('core', 'doc_share', 'can_share', 'doc_share carries share rights');
 
--- Seed auth accounts first: core."user".id references auth.users(id).
-insert into auth.users (id, email, encrypted_password) values
+-- Seed identity accounts first: core."user".id references identity."user"(id).
+select identity.provision_user(v.id::uuid, v.email) from (values
   ('aaaaaaaa-0000-0000-0000-000000000001', 'ds1@example.com', 'x'),
-  ('bbbbbbbb-0000-0000-0000-000000000002', 'ds2@example.com', 'x');
+  ('bbbbbbbb-0000-0000-0000-000000000002', 'ds2@example.com', 'x')) as v(id, email, encrypted_password);
 
 insert into core.tenant (id, name, slug) values
   ('11111111-1111-1111-1111-111111111111', 'Acme', 'acme'),

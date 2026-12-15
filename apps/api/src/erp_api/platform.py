@@ -1,7 +1,7 @@
 """Platform API: deployment operators, not tenants (``ARCHITECTURE.md`` §15.1).
 
 Every route here needs the ``platform_admin`` JWT claim (``core.platform_admin``,
-stamped by the Custom Access Token Hook). A Tenant Admin is not a platform
+stamped by ``core.token_claims`` in the auth sidecar). A Tenant Admin is not a platform
 admin: anything without the claim fails with 403. A platform admin has **no
 tenant data access**: these routes never open a tenant transaction, never
 read business tables, and return only platform-level facts (names, states,
@@ -14,9 +14,10 @@ Database access uses owner-level connections (``DATABASE_URL``, like the
 ``erp`` CLI), not the tenant-scoped engine pool: global tables such as
 ``core.tenant`` are invisible to engine sessions scoped to one tenant, and
 ``core.platform_job`` has no engine policy at all (tenant admins must not
-read platform jobs). The service key for the Supabase Auth Admin API is
-read from the environment only when creating a tenant admin login, is sent
-as a bearer header, and never appears in a response or a log.
+read platform jobs). The auth sidecar's internal secret
+(``AUTH_INTERNAL_SECRET``) is read from the environment only when creating
+a tenant admin login, is sent as a bearer header, and never appears in a
+response or a log.
 """
 
 from __future__ import annotations
@@ -57,7 +58,7 @@ from fastapi.routing import APIRouter
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field
 
-from erp_api.supabase_admin import get_admin_client
+from erp_api.auth_admin import get_admin_client
 
 logger = logging.getLogger(__name__)
 
@@ -146,7 +147,7 @@ PlatformContext = Annotated[RequestContext, Depends(require_platform_admin)]
 
 
 # ---------------------------------------------------------------------------
-# Owner connections, manifests, Supabase Auth
+# Owner connections, manifests, identity users
 # ---------------------------------------------------------------------------
 
 
@@ -193,24 +194,24 @@ def _load_manifests(modules_dir: Path | None = None) -> dict[str, ModuleManifest
     return manifests
 
 
-#: Injectable Supabase user creator: tests set a fake so no network or real
-#: credentials are involved; production calls the Auth Admin API through
-#: :mod:`erp_api.supabase_admin` (shared with the users API, issue #215).
+#: Injectable identity user creator: tests set a fake so no network or real
+#: credentials are involved; production calls the auth sidecar through
+#: :mod:`erp_api.auth_admin` (shared with the users API, issue #215).
 AuthUserCreator = Callable[[str, str], Awaitable[str]]
 _auth_user_creator: AuthUserCreator | None = None
 
 
 def set_auth_user_creator(creator: AuthUserCreator | None) -> None:
-    """Override the Supabase Admin user creation (tests only)."""
+    """Override the identity user creation (tests only)."""
     global _auth_user_creator
     _auth_user_creator = creator
 
 
 async def _create_auth_user(email: str, password: str) -> str:
-    """Create a Supabase Auth user via the Admin API; return its id."""
+    """Create a verified identity user through the auth sidecar; return its id."""
     if _auth_user_creator is not None:
         return await _auth_user_creator(email, password)
-    return await get_admin_client().create_user(email, password=password, email_confirm=True)
+    return await get_admin_client().create_user(email, password=password, email_verified=True)
 
 
 async def _delete_auth_user(user_id: str) -> None:
@@ -219,7 +220,7 @@ async def _delete_auth_user(user_id: str) -> None:
         return
     try:
         await get_admin_client().delete_user(user_id)
-    except RuntimeError:
+    except errors.IntegrationError:
         return
 
 
@@ -532,7 +533,7 @@ async def platform_create_tenant(
     """Create a tenant with a Tenant Admin login (the API form of ``erp tenant create``).
 
     Enables the requested modules through the activation planner, creates
-    the admin as a Supabase Auth user through the Auth Admin API, and
+    the admin as an identity user through the auth sidecar, and
     returns the generated password **once** — it is never stored or logged.
     Re-running with the same slug fails with 409. The kernel needs no
     enablement and is never listed.

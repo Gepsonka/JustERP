@@ -26,6 +26,7 @@ from erp_api.main import create_app
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
+from erp_core.testing import create_identity_user, delete_identity_user
 from fastapi import FastAPI
 
 ADMIN_DSN = os.environ.get(
@@ -42,11 +43,7 @@ async def _make_member(admin: asyncpg.Connection, tag: str, roles: list[str]) ->
     user_id = uuid.uuid4()
     email = f"res68api-{tag}-{user_id.hex}@test.example"
     slug = f"r68api-{tag}-{tenant_id.hex[:12]}"
-    await admin.execute(
-        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-        user_id,
-        email,
-    )
+    await create_identity_user(admin, user_id, email)
     await admin.execute(
         "INSERT INTO core.tenant (id, name, slug) VALUES ($1, $2, $3)",
         tenant_id,
@@ -81,11 +78,7 @@ async def _make_user(
     """A further user on an existing tenant (roles may be empty)."""
     user_id = uuid.uuid4()
     email = f"res68api-{tag}-{user_id.hex}@test.example"
-    await admin.execute(
-        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-        user_id,
-        email,
-    )
+    await create_identity_user(admin, user_id, email)
     await admin.execute(
         'INSERT INTO core."user" (id, active_tenant_id) VALUES ($1, $2)', user_id, tenant_id
     )
@@ -195,7 +188,7 @@ async def mention_seed() -> AsyncIterator[dict[str, Any]]:
                     lone_id,
                     outsider["user_id"],
                 ):
-                    await admin.execute("DELETE FROM auth.users WHERE id = $1", uid)
+                    await delete_identity_user(admin, uid)
                 await admin.execute("DELETE FROM meta.permission WHERE entity_key = $1", ALPHA)
                 await admin.execute("DELETE FROM meta.field WHERE entity_key = $1", ALPHA)
                 await admin.execute("DELETE FROM meta.entity WHERE key = $1", ALPHA)

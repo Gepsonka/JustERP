@@ -36,6 +36,7 @@ from erp_core.modules.registration import (
     register_modules,
 )
 from erp_core.permissions import require_permission
+from erp_core.testing import create_identity_user, delete_identity_user
 from fastapi import APIRouter, Depends, FastAPI
 from pydantic import BaseModel, Field
 
@@ -105,11 +106,7 @@ async def _probe_registrations() -> tuple[RouterRegistration, ...]:
 async def _make_member(admin: asyncpg.Connection, tag: str, roles: list[str]) -> dict[str, Any]:
     tenant_id = uuid.uuid4()
     user_id = uuid.uuid4()
-    await admin.execute(
-        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-        user_id,
-        f"mod32-{tag}-{user_id.hex}@test.example",
-    )
+    await create_identity_user(admin, user_id, f"mod32-{tag}-{user_id.hex}@test.example")
     await admin.execute(
         "INSERT INTO core.tenant (id, name, slug) VALUES ($1, $2, $3)",
         tenant_id,
@@ -142,11 +139,7 @@ async def _add_user(
     admin: asyncpg.Connection, tenant_id: UUID, tag: str, role: str
 ) -> dict[str, UUID]:
     user_id = uuid.uuid4()
-    await admin.execute(
-        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-        user_id,
-        f"mod32-{tag}-{user_id.hex}@test.example",
-    )
+    await create_identity_user(admin, user_id, f"mod32-{tag}-{user_id.hex}@test.example")
     await admin.execute(
         'INSERT INTO core."user" (id, active_tenant_id) VALUES ($1, $2)', user_id, tenant_id
     )
@@ -259,7 +252,7 @@ async def tenants() -> AsyncIterator[dict[str, Any]]:
                 other["user_id"],
                 noprobe["user_id"],
             ):
-                await admin.execute("DELETE FROM auth.users WHERE id = $1", uid)
+                await delete_identity_user(admin, uid)
             await admin.execute("DELETE FROM meta.permission WHERE entity_key = $1", ENTITY)
             await admin.execute("DELETE FROM meta.field WHERE entity_key = $1", ENTITY)
             await admin.execute("DELETE FROM meta.entity WHERE key = $1", ENTITY)

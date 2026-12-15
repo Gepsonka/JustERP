@@ -76,6 +76,7 @@ from erp_core.deps import RequestContext, get_request_context
 from erp_core.errors import ValidationError
 from erp_core.hooks import HookRegistry
 from erp_core.metadata.compiler import CompiledEntity, invalidate_all_cached
+from erp_core.testing import create_identity_user, delete_identity_user
 from fastapi import FastAPI
 
 ADMIN_DSN = os.environ.get(
@@ -199,11 +200,7 @@ async def drop_typed(admin: asyncpg.Connection) -> None:
 async def _make_member(admin: asyncpg.Connection, tag: str) -> dict[str, UUID]:
     tenant_id = uuid.uuid4()
     user_id = uuid.uuid4()
-    await admin.execute(
-        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-        user_id,
-        f"coerce277-{tag}-{user_id.hex}@test.example",
-    )
+    await create_identity_user(admin, user_id, f"coerce277-{tag}-{user_id.hex}@test.example")
     await admin.execute(
         "INSERT INTO core.tenant (id, name, slug) VALUES ($1, $2, $3)",
         tenant_id,
@@ -255,7 +252,7 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
             await admin.execute("DELETE FROM core.role WHERE tenant_id = $1", member["tenant_id"])
             await admin.execute('DELETE FROM core."user" WHERE id = $1', member["user_id"])
             await admin.execute("DELETE FROM core.tenant WHERE id = $1", member["tenant_id"])
-            await admin.execute("DELETE FROM auth.users WHERE id = $1", member["user_id"])
+            await delete_identity_user(admin, member["user_id"])
         finally:
             await drop_typed(admin)
             await admin.close()

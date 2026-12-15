@@ -80,6 +80,7 @@ const sidebars: SidebarsConfig = {
       link: { type: "doc", id: "architecture" },
       items: [
         "architecture",
+        "auth-sidecar",
         "feature-dependencies",
         "i18n-architecture",
         "metadata-compiler",

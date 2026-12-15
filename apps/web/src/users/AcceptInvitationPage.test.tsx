@@ -1,29 +1,16 @@
-import { I18nProvider } from "@justerp/engine";
+import { useSessionStore, I18nProvider } from "@justerp/engine";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { MemoryRouter } from "react-router-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { beforeEach, describe, expect, it } from "vitest";
+import { FakeAuthSidecar } from "../test/msw/auth.js";
 import { server } from "../test/msw/server.js";
 import { testI18nMessages } from "../test/render.js";
 import { AcceptInvitationPage } from "./AcceptInvitationPage.js";
 
-const { mockUpdateUser, mockRefreshSession, mockGetSession } = vi.hoisted(() => ({
-  mockUpdateUser: vi.fn(),
-  mockRefreshSession: vi.fn(),
-  mockGetSession: vi.fn(),
-}));
-
-vi.mock("../app/supabaseClient.js", () => ({
-  getSupabase: () => ({
-    auth: {
-      getSession: mockGetSession,
-      updateUser: mockUpdateUser,
-      refreshSession: mockRefreshSession,
-    },
-  }),
-}));
+let sidecar = new FakeAuthSidecar({ signedIn: true, account: { tenantId: null } });
 
 const PENDING = [
   {
@@ -46,13 +33,16 @@ function stubBackend(): void {
   );
 }
 
-function renderPage(): ReturnType<typeof render> {
+function renderPage(route = "/accept-invitation"): ReturnType<typeof render> {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <I18nProvider initialLanguage="en" initialMessages={testI18nMessages()}>
-        <MemoryRouter>
-          <AcceptInvitationPage />
+        <MemoryRouter initialEntries={[route]}>
+          <Routes>
+            <Route path="/accept-invitation" element={<AcceptInvitationPage />} />
+            <Route path="/" element={<p>Home</p>} />
+          </Routes>
         </MemoryRouter>
       </I18nProvider>
     </QueryClientProvider>,
@@ -60,40 +50,85 @@ function renderPage(): ReturnType<typeof render> {
 }
 
 beforeEach(() => {
-  vi.clearAllMocks();
-  mockGetSession.mockResolvedValue({
-    data: { session: { access_token: "tok", user: { id: "user-9" } } },
-  });
-  mockUpdateUser.mockResolvedValue({ error: null });
-  mockRefreshSession.mockResolvedValue({});
+  useSessionStore.getState().clearSession();
+  sidecar = new FakeAuthSidecar({ signedIn: true, account: { tenantId: null } });
+  server.use(...sidecar.handlers());
 });
 
 describe("AcceptInvitationPage", () => {
-  it("lists pending invitations and accepts one", async () => {
+  it("lists pending invitations and accepts one with a fresh token", async () => {
     stubBackend();
+    server.use(
+      http.get("/api/v1/me", () => HttpResponse.json({ user_id: "user-1", tenant_id: "tenant-9" })),
+    );
     const user = userEvent.setup();
     renderPage();
 
     expect(await screen.findByText("Acme")).toBeInTheDocument();
+    // The invitee's token reaches the invitation endpoints without a tenant.
+    expect(useSessionStore.getState().accessToken).not.toBeNull();
+    const before = sidecar.callsTo("token").length;
+    sidecar.account.tenantId = "tenant-9";
     await user.click(screen.getByRole("button", { name: "Accept and join" }));
 
-    await waitFor(() => {
-      expect(mockRefreshSession).toHaveBeenCalled();
-    });
+    expect(await screen.findByText("Home")).toBeInTheDocument();
+    expect(sidecar.callsTo("token").length).toBeGreaterThan(before);
+    expect(useSessionStore.getState().tenantId).toBe("tenant-9");
   });
 
-  it("sets a password before accepting", async () => {
+  it("sets a password with only the link's token and is signed in", async () => {
     stubBackend();
+    sidecar.signedIn = false;
+    sidecar.account.password = "";
+    sidecar.invitationTokens.add("invite-token");
     const user = userEvent.setup();
+    renderPage("/accept-invitation?token=invite-token");
+
+    await user.type(await screen.findByLabelText("Choose a password"), "new-secret-1");
+    await user.click(screen.getByRole("button", { name: "Set password and continue" }));
+
+    expect(await screen.findByText("Acme")).toBeInTheDocument();
+    // Only the token and the new password are sent; the address is never asked for.
+    expect(screen.queryByLabelText("Your email address")).toBeNull();
+    expect(sidecar.callsTo("invitation-set-password")[0]?.body).toEqual({
+      token: "invite-token",
+      newPassword: "new-secret-1",
+    });
+    expect(sidecar.callsTo("sign-in")).toHaveLength(0);
+  });
+
+  it("rejects a short password before calling the sidecar", async () => {
+    sidecar.signedIn = false;
+    const user = userEvent.setup();
+    renderPage("/accept-invitation?token=invite-token");
+
+    await user.type(await screen.findByLabelText("Choose a password"), "short");
+    await user.click(screen.getByRole("button", { name: "Set password and continue" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Use at least 8 characters.");
+    expect(sidecar.callsTo("invitation-set-password")).toHaveLength(0);
+  });
+
+  it("shows the sidecar's error for a used or expired link", async () => {
+    sidecar.signedIn = false;
+    const user = userEvent.setup();
+    renderPage("/accept-invitation?token=stale-token");
+
+    await user.type(await screen.findByLabelText("Choose a password"), "new-secret-1");
+    await user.click(screen.getByRole("button", { name: "Set password and continue" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Invalid token");
+    expect(sidecar.signedIn).toBe(false);
+  });
+
+  it("asks a signed-out visitor without a link to sign in", async () => {
+    sidecar.signedIn = false;
     renderPage();
 
-    await screen.findByText("Acme");
-    await user.type(screen.getByLabelText("Set a password (optional)"), "new-secret-1");
-    await user.click(screen.getByRole("button", { name: "Set" }));
-
-    await waitFor(() => {
-      expect(mockUpdateUser).toHaveBeenCalledWith({ password: "new-secret-1" });
-    });
+    expect(await screen.findByRole("link", { name: "Sign in" })).toHaveAttribute(
+      "href",
+      "/login?next=/accept-invitation",
+    );
   });
 
   it("shows an empty state without invitations", async () => {
