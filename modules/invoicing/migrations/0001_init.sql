@@ -32,7 +32,7 @@ returns boolean language sql immutable as $$
 $$;
 
 revoke all on function invoicing.is_finite_amount(numeric)
-  from public, anon, authenticated;
+  from public;
 
 -- CHECK constraints evaluate as the calling role, so the engine needs
 -- execute rights (trigger functions need none).

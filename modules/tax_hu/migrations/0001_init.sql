@@ -22,7 +22,7 @@ returns boolean language sql immutable as $$
 $$;
 
 revoke all on function tax_hu.is_finite_amount(numeric)
-  from public, anon, authenticated;
+  from public;
 grant execute on function tax_hu.is_finite_amount(numeric) to erp_engine;
 
 -- Tax category: the statutory treatment and the exemption reason shown on

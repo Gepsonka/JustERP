@@ -1,6 +1,6 @@
 """Transport-level tests for the built-in Postgres queue (issue #325).
 
-``supabase/tests/053_queue_functions_test.sql`` covers send/read/vt/archive
+``db/tests/053_queue_functions_test.sql`` covers send/read/vt/archive
 and crash-replay in pgTAP; two-session concurrency lives here: these tests
 exercise the transport the way the worker uses it (worker/engine connections,
 ``asyncio.gather`` concurrency) and guard the exact SQL the worker sends.

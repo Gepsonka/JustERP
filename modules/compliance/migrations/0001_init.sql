@@ -173,5 +173,5 @@ grant select, insert, update, delete
 -- its own audit trail (the trigger above is the backstop).
 grant select, insert on compliance.anonymization_log to erp_engine;
 revoke all on compliance.export_job, compliance.anonymization_run,
-  compliance.anonymization_log from public, anon, authenticated;
-revoke all on function compliance.reject_log_write() from public, anon, authenticated;
+  compliance.anonymization_log from public;
+revoke all on function compliance.reject_log_write() from public;

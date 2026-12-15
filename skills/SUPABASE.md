@@ -15,7 +15,7 @@ Follow the `clean-code` principles. Application logic in Python belongs to `fast
 
 # Workflow
 
-1. **Read the current schema first:** `supabase/migrations/`, the relevant `modules/<name>/migrations/`, and `core.create_entity_table`. Check the Postgres and extension versions available (`select version();`, `\dx`) before using newer features.
+1. **Read the current schema first:** `db/migrations/`, the relevant `modules/<name>/migrations/`, and `core.create_entity_table`. Check the Postgres and extension versions available (`select version();`, `\dx`) before using newer features.
 2. **Design** the change: tables, constraints, indexes, RLS, triggers, grants. Think about tenant scoping, locking impact, and rollback.
 3. **Write a new migration file.** Never edit a migration that has been applied anywhere.
 4. **Test locally:** `supabase db reset` (applies everything from scratch), then `erp modules install --all`, then `supabase test db` (pgTAP). Run `supabase db lint` and review Supabase security/performance advisors. `pnpm lint:files sql` runs sqlfluff (Postgres dialect, `.sqlfluff`) over migrations and pgTAP tests; never reformat an applied migration to satisfy it.
@@ -28,7 +28,7 @@ Follow the `clean-code` principles. Application logic in Python belongs to `fast
 
 | Kind                                                                              | Location                                         | Applied by                                                         |
 | --------------------------------------------------------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------ |
-| Platform (schemas, roles, `core`, `meta`, `audit`, `events`, helpers, extensions) | `supabase/migrations/`                           | Supabase CLI                                                       |
+| Platform (schemas, roles, `core`, `meta`, `audit`, `events`, helpers, extensions) | `db/migrations/`                           | Supabase CLI                                                       |
 | Module (module schema, entity tables, module columns on other modules' tables)    | `modules/<name>/migrations/NNNN_description.sql` | `erp modules install/upgrade` (tracked in `meta.module_migration`) |
 
 **Rules:**
@@ -152,7 +152,7 @@ create policy tenant_isolation on inventory.stock_entry
 - **Default to `security invoker`.** Use `security definer` only when required, and then:
   - `set search_path = ''` and **fully qualify every object** (`core.naming_counter`, `pg_catalog.now()`).
   - Place it in a schema not exposed through the Data API.
-  - `revoke execute ... from public, anon, authenticated;` and grant only to the roles that need it.
+  - `revoke execute ... from public;` and grant only to the roles that need it.
 - Mark volatility correctly (`immutable`, `stable`, `volatile`). Wrong markings cause wrong results or poor plans.
 - `language sql` for simple queries; `plpgsql` for control flow. Keep functions short and single-purpose.
 - Raise errors with codes and context: `raise exception 'Stock would go negative for item % in warehouse %', p_item, p_wh using errcode = 'P0001', hint = 'Check reserved quantities';`
@@ -269,7 +269,7 @@ Verify Supabase-specific behavior against the current Supabase documentation bef
 
 # Testing (pgTAP)
 
-Tests live in `supabase/tests/` (platform) and `modules/<name>/tests/db/` (module), run with `supabase test db` or the project test runner.
+Tests live in `db/tests/` (platform) and `modules/<name>/tests/db/` (module), run with `supabase test db` or the project test runner.
 
 **Required coverage:**
 

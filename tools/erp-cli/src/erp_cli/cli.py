@@ -15,6 +15,7 @@ from importlib.metadata import entry_points
 import typer
 
 from erp_cli.build import build as build_command
+from erp_cli.db import db_app
 from erp_cli.dev import dev
 from erp_cli.distributions import distributions_app
 from erp_cli.i18n import i18n_app
@@ -83,10 +84,12 @@ def build_cli(groups: Mapping[str, typer.Typer] | None = None) -> typer.Typer:
     cli = typer.Typer(
         name="erp",
         help=(
-            "JustERP operator CLI: install/upgrade modules, provision tenants, "
+            "JustERP operator CLI: migrate the database, install/upgrade modules, "
+            "provision tenants, "
             "check compiled metadata, run the dev loop."
         ),
     )
+    cli.add_typer(db_app)
     cli.add_typer(i18n_app)
     cli.add_typer(distributions_app)
     cli.add_typer(kernel_app)

@@ -122,7 +122,7 @@ cancel rolls back.
   formula and the metadata/manifest/workflow shapes. Submitted documents
   and ledger rows stay behind by design (lifecycle-frozen, append-only)
   — teardown deletes drafts and the tenant.
-- `supabase/tests/034_purchasing_test.sql` — pgTAP: forced RLS,
+- `db/tests/034_purchasing_test.sql` — pgTAP: forced RLS,
   client roles without grants, supplier-name uniqueness, the
   status/positive-qty/tax-range checks.
 

@@ -73,4 +73,4 @@ create policy tenant_isolation on import_export.transfer_job
   using (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
   with check (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
 grant select, insert, update, delete on import_export.transfer_job to erp_engine;
-revoke all on import_export.transfer_job from public, anon, authenticated;
+revoke all on import_export.transfer_job from public;

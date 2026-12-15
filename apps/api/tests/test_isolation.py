@@ -1,7 +1,7 @@
 """Tenant isolation suite: every endpoint, tenant A against tenant B (issue #6).
 
 Proves isolation a second time at the API, on top of the RLS safety net in
-``supabase/tests/009_tenant_isolation_test.sql`` (``ARCHITECTURE.md`` §5,
+``db/tests/009_tenant_isolation_test.sql`` (``ARCHITECTURE.md`` §5,
 §6.4, §15.4, §22, §23). Two real tenants A and B, each with a user, are
 seeded per test through the same tables the API reads; everything seeded
 is deleted afterwards. The JWT layer is stubbed via

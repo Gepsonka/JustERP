@@ -1,6 +1,6 @@
 """Index management for sorts, keyset paging and custom-field filters.
 
-Issue #173, ADR 0006. The DDL itself lives in ``supabase/migrations/0024_*``
+Issue #173, ADR 0006. The DDL itself lives in ``db/migrations/0024_*``
 (``core.ensure_field_index`` and friends); this module holds the Python side:
 
 - the naming helpers, which must produce byte-identical names to the SQL

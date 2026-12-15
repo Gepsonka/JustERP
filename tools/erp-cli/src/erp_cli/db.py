@@ -1,0 +1,537 @@
+"""Platform database commands: migrate, status, reset, test (issue #328).
+
+``erp db migrate`` applies ``db/migrations/*.sql`` in filename order on any
+Postgres 17 (only ``pgcrypto`` is needed). Each file runs in its own
+transaction together with its row in ``migrations.platform_migrations``
+(version, name, SHA-256 checksum, applied_at), under a session-level
+advisory lock so two migrators never double-apply. Like module migrations
+(:mod:`erp_core.modules.migrations`), a file whose bytes no longer match
+its recorded checksum stops the run before anything is applied.
+
+``erp db reset`` drops and recreates the database, then migrates: it is a
+development tool and refuses every host that is not the local machine.
+``erp db test`` runs the pgTAP suite in ``db/tests`` with ``pg_prove``
+(from ``PATH``, or inside the ``db/Dockerfile`` image when it is not
+installed). ``erp modules install`` runs after ``erp db migrate``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import os
+import re
+import shutil
+import subprocess
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from enum import StrEnum
+from pathlib import Path
+from typing import Final
+from urllib.parse import urlsplit, urlunsplit
+
+import asyncpg
+import typer
+
+from erp_cli.common import repo_root, resolve_database_url
+
+__all__ = [
+    "LOCAL_HOSTS",
+    "PLATFORM_MIGRATION_LOCK_KEY",
+    "MigrationState",
+    "PlatformMigration",
+    "PlatformMigrationError",
+    "PlatformMigrationResult",
+    "StatusRow",
+    "apply_platform_migrations",
+    "db_app",
+    "discover_platform_migrations",
+    "ensure_tracking_table",
+    "migration_status",
+    "pg_prove_command",
+    "read_applied",
+    "require_local_database",
+    "reset_database",
+]
+
+#: Session-level advisory lock serializing platform migrators per database.
+#: Distinct from the module migration lock (939407) and the worker
+#: scheduler leadership key (939472).
+PLATFORM_MIGRATION_LOCK_KEY: Final[int] = 939406
+
+#: Hosts ``erp db reset`` accepts: the local machine only.
+LOCAL_HOSTS: Final[frozenset[str]] = frozenset({"localhost", "127.0.0.1", "::1"})
+
+#: Databases ``erp db reset`` never drops (cluster maintenance and templates).
+_PROTECTED_DATABASES: Final[frozenset[str]] = frozenset({"postgres", "template0", "template1"})
+
+#: The image ``erp db test`` runs ``pg_prove`` in when it is not installed.
+DEFAULT_PGTAP_IMAGE: Final[str] = "justerp-postgres:17"
+
+_FILENAME_RE: Final[re.Pattern[str]] = re.compile(r"^(?P<version>\d{4,})_(?P<name>[a-z0-9_]+)\.sql$")
+_SAFE_DATABASE_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
+
+_TRACKING_DDL: Final[str] = """
+create schema if not exists migrations;
+revoke all on schema migrations from public;
+create table if not exists migrations.platform_migrations (
+  version text primary key,
+  name text not null,
+  checksum text not null
+    constraint ck_platform_migrations_checksum check (checksum ~ '^[0-9a-f]{64}$'),
+  applied_at timestamptz not null default now()
+);
+revoke all on table migrations.platform_migrations from public;
+"""
+
+db_app = typer.Typer(
+    name="db",
+    help="Platform database: apply db/migrations, list them, reset a local database, run pgTAP.",
+)
+
+
+class PlatformMigrationError(Exception):
+    """A platform migration run that must not proceed (bad file, edited file)."""
+
+
+class MigrationState(StrEnum):
+    """Where one platform migration stands in a database."""
+
+    APPLIED = "applied"
+    PENDING = "pending"
+    CHANGED = "changed"
+    MISSING = "missing"
+
+
+@dataclass(frozen=True, slots=True)
+class PlatformMigration:
+    """One ``db/migrations/<version>_<name>.sql`` file."""
+
+    version: str
+    name: str
+    path: Path
+
+    @property
+    def checksum(self) -> str:
+        """SHA-256 of the raw file bytes (a line-ending change counts as an edit)."""
+        return hashlib.sha256(self.path.read_bytes()).hexdigest()
+
+
+@dataclass(frozen=True, slots=True)
+class StatusRow:
+    """One line of ``erp db status``."""
+
+    version: str
+    name: str
+    state: MigrationState
+
+
+@dataclass(slots=True)
+class PlatformMigrationResult:
+    """Outcome of :func:`apply_platform_migrations`."""
+
+    applied: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    total_files: int = 0
+
+
+def discover_platform_migrations(migrations_dir: Path) -> list[PlatformMigration]:
+    """Platform migration files in apply order; reject bad names and duplicate versions."""
+    if not migrations_dir.is_dir():
+        raise PlatformMigrationError(f"no migrations directory at {migrations_dir}")
+    found: list[PlatformMigration] = []
+    seen: dict[str, str] = {}
+    for path in sorted(migrations_dir.glob("*.sql"), key=lambda item: item.name):
+        match = _FILENAME_RE.match(path.name)
+        if match is None:
+            raise PlatformMigrationError(
+                f"migration {path.name!r} must be named <version>_<name>.sql"
+                " (digits, an underscore, lowercase letters, digits and underscores)"
+            )
+        version = match["version"]
+        if version in seen:
+            raise PlatformMigrationError(
+                f"migrations {seen[version]!r} and {path.name!r} share version {version}"
+            )
+        seen[version] = path.name
+        found.append(PlatformMigration(version=version, name=match["name"], path=path))
+    return found
+
+
+async def ensure_tracking_table(conn: asyncpg.Connection) -> None:
+    """Create ``migrations.platform_migrations`` (owner-only, no grants)."""
+    await conn.execute(_TRACKING_DDL)
+
+
+async def read_applied(conn: asyncpg.Connection) -> dict[str, tuple[str, str]]:
+    """Recorded ``{version: (name, checksum)}``; empty when nothing was ever applied."""
+    exists = await conn.fetchval("select to_regclass('migrations.platform_migrations')")
+    if exists is None:
+        return {}
+    rows = await conn.fetch("select version, name, checksum from migrations.platform_migrations")
+    return {str(row["version"]): (str(row["name"]), str(row["checksum"])) for row in rows}
+
+
+def migration_status(
+    files: Sequence[PlatformMigration], applied: dict[str, tuple[str, str]]
+) -> list[StatusRow]:
+    """Each file's state, plus recorded versions whose file is gone, by version."""
+    rows: list[StatusRow] = []
+    for migration in files:
+        recorded = applied.get(migration.version)
+        if recorded is None:
+            state = MigrationState.PENDING
+        elif recorded != (migration.name, migration.checksum):
+            state = MigrationState.CHANGED
+        else:
+            state = MigrationState.APPLIED
+        rows.append(StatusRow(migration.version, migration.name, state))
+    on_disk = {migration.version for migration in files}
+    for version, (name, _checksum) in applied.items():
+        if version not in on_disk:
+            rows.append(StatusRow(version, name, MigrationState.MISSING))
+    return sorted(rows, key=lambda row: row.version)
+
+
+def _refuse_changed(files: Sequence[PlatformMigration], applied: dict[str, tuple[str, str]]) -> None:
+    for migration in files:
+        recorded = applied.get(migration.version)
+        if recorded is None:
+            continue
+        name, checksum = recorded
+        if name != migration.name:
+            raise PlatformMigrationError(
+                f"migration version {migration.version} was applied as {name!r} but the file"
+                f" is now {migration.path.name!r}; refusing to apply anything"
+            )
+        current = migration.checksum
+        if checksum != current:
+            raise PlatformMigrationError(
+                f"migration {migration.path.name!r} was modified after it was applied"
+                f" (recorded sha256 {checksum}, file sha256 {current}); refusing to apply"
+                " anything. Restore the file, or recreate a development database with"
+                " `erp db reset`."
+            )
+
+
+async def apply_platform_migrations(
+    conn: asyncpg.Connection,
+    migrations_dir: Path,
+    progress: Callable[[str], None] | None = None,
+) -> PlatformMigrationResult:
+    """Apply pending platform migrations in order, each in its own transaction."""
+    files = discover_platform_migrations(migrations_dir)
+    result = PlatformMigrationResult(total_files=len(files))
+    await conn.execute("select pg_advisory_lock($1)", PLATFORM_MIGRATION_LOCK_KEY)
+    try:
+        await ensure_tracking_table(conn)
+        applied = await read_applied(conn)
+        _refuse_changed(files, applied)
+        on_disk = {migration.version for migration in files}
+        result.warnings.extend(
+            f"migration {version}_{name}.sql is recorded as applied but missing on disk"
+            for version, (name, _checksum) in sorted(applied.items())
+            if version not in on_disk
+        )
+        for migration in files:
+            if migration.version in applied:
+                continue
+            sql = migration.path.read_text(encoding="utf-8")
+            try:
+                async with conn.transaction():
+                    await conn.execute(sql)
+                    await conn.execute(
+                        "insert into migrations.platform_migrations (version, name, checksum)"
+                        " values ($1, $2, $3)",
+                        migration.version,
+                        migration.name,
+                        migration.checksum,
+                    )
+            except asyncpg.PostgresError as exc:
+                raise PlatformMigrationError(
+                    f"migration {migration.path.name!r} failed: {exc}"
+                ) from exc
+            result.applied.append(migration.path.name)
+            if progress is not None:
+                progress(f"applied {migration.path.name}")
+    finally:
+        await conn.execute("select pg_advisory_unlock($1)", PLATFORM_MIGRATION_LOCK_KEY)
+    return result
+
+
+def _host_of(database_url: str) -> str:
+    """Host of a ``postgresql://`` URL (``host=`` query parameter wins, like libpq)."""
+    parts = urlsplit(database_url)
+    for pair in parts.query.split("&"):
+        key, _, value = pair.partition("=")
+        if key == "host" and value:
+            return value
+    return parts.hostname or ""
+
+
+def _database_of(database_url: str) -> str:
+    return urlsplit(database_url).path.lstrip("/")
+
+
+def _with_database(database_url: str, database: str) -> str:
+    parts = urlsplit(database_url)
+    return urlunsplit((parts.scheme, parts.netloc, f"/{database}", parts.query, parts.fragment))
+
+
+def require_local_database(database_url: str) -> str:
+    """The database name of a local, droppable development database, or an error."""
+    host = _host_of(database_url)
+    if host not in LOCAL_HOSTS and not host.startswith("/"):
+        raise PlatformMigrationError(
+            f"refusing to reset a database on {host or 'an unknown host'!r}:"
+            " `erp db reset` is for local development databases only"
+        )
+    database = _database_of(database_url)
+    if not _SAFE_DATABASE_RE.match(database):
+        raise PlatformMigrationError(f"refusing to reset database {database!r}: not a plain name")
+    if database in _PROTECTED_DATABASES:
+        raise PlatformMigrationError(
+            f"refusing to reset the {database!r} database: point DATABASE_URL at a named"
+            " development database (for example /justerp)"
+        )
+    return database
+
+
+async def reset_database(database_url: str) -> None:
+    """Drop and recreate the local database ``database_url`` names (roles stay)."""
+    database = require_local_database(database_url)
+    maintenance = await asyncpg.connect(_with_database(database_url, "postgres"))
+    try:
+        await maintenance.execute(f'drop database if exists "{database}" with (force)')
+        await maintenance.execute(f'create database "{database}"')
+    finally:
+        await maintenance.close()
+
+
+def _migrations_dir(value: str) -> Path:
+    return Path(value) if value else repo_root() / "db" / "migrations"
+
+
+async def _migrate(database_url: str, migrations_dir: Path) -> PlatformMigrationResult:
+    conn = await asyncpg.connect(database_url)
+    try:
+        return await apply_platform_migrations(conn, migrations_dir, progress=typer.echo)
+    finally:
+        await conn.close()
+
+
+def _run_migrate(database_url: str, migrations_dir: Path) -> None:
+    try:
+        result = asyncio.run(_migrate(database_url, migrations_dir))
+    except PlatformMigrationError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    except (OSError, asyncpg.PostgresError) as exc:
+        typer.echo(f"error: cannot reach the database: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    for warning in result.warnings:
+        typer.echo(f"warning: {warning}", err=True)
+    if result.applied:
+        typer.echo(f"platform: applied {len(result.applied)} of {result.total_files} migrations")
+    else:
+        typer.echo(f"platform: up to date ({result.total_files} migrations)")
+
+
+_DATABASE_URL_OPTION = typer.Option(
+    "",
+    "--database-url",
+    envvar="DATABASE_URL",
+    help="Admin Postgres URL (defaults to $DATABASE_URL)",
+)
+_MIGRATIONS_DIR_OPTION = typer.Option(
+    "",
+    "--migrations-dir",
+    help="Platform migrations directory (default: db/migrations of this checkout).",
+)
+
+
+@db_app.command("migrate")
+def migrate(
+    database_url: str = _DATABASE_URL_OPTION,
+    migrations_dir: str = _MIGRATIONS_DIR_OPTION,
+) -> None:
+    """Apply pending platform migrations (checksummed, serialized by an advisory lock)."""
+    _run_migrate(resolve_database_url(database_url), _migrations_dir(migrations_dir))
+
+
+@db_app.command("status")
+def status(
+    database_url: str = _DATABASE_URL_OPTION,
+    migrations_dir: str = _MIGRATIONS_DIR_OPTION,
+) -> None:
+    """List platform migrations: applied, pending, changed or missing on disk."""
+    url = resolve_database_url(database_url)
+
+    async def _read() -> dict[str, tuple[str, str]]:
+        conn = await asyncpg.connect(url)
+        try:
+            return await read_applied(conn)
+        finally:
+            await conn.close()
+
+    try:
+        files = discover_platform_migrations(_migrations_dir(migrations_dir))
+        applied = asyncio.run(_read())
+    except PlatformMigrationError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    except (OSError, asyncpg.PostgresError) as exc:
+        typer.echo(f"error: cannot reach the database: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    rows = migration_status(files, applied)
+    for row in rows:
+        typer.echo(f"{row.state.value:<8} {row.version}_{row.name}.sql")
+    counts = {state: sum(1 for row in rows if row.state is state) for state in MigrationState}
+    typer.echo(
+        f"{counts[MigrationState.APPLIED]} applied, {counts[MigrationState.PENDING]} pending,"
+        f" {counts[MigrationState.CHANGED]} changed, {counts[MigrationState.MISSING]} missing"
+    )
+    if counts[MigrationState.CHANGED]:
+        raise typer.Exit(1)
+
+
+@db_app.command("reset")
+def reset(
+    database_url: str = _DATABASE_URL_OPTION,
+    migrations_dir: str = _MIGRATIONS_DIR_OPTION,
+    yes: bool = typer.Option(False, "--yes", "-y", help="Do not ask for confirmation."),
+) -> None:
+    """Drop, recreate and migrate a LOCAL development database (refuses other hosts)."""
+    url = resolve_database_url(database_url)
+    try:
+        database = require_local_database(url)
+    except PlatformMigrationError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    if not yes:
+        typer.confirm(f"Drop and recreate database {database!r}? All its data is lost", abort=True)
+    try:
+        asyncio.run(reset_database(url))
+    except (OSError, asyncpg.PostgresError) as exc:
+        typer.echo(f"error: cannot reset {database!r}: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(f"database {database!r} recreated")
+    _run_migrate(url, _migrations_dir(migrations_dir))
+
+
+def _docker_reachable_url(database_url: str) -> str:
+    """Point a loopback URL at the Docker host, as seen from inside a container."""
+    parts = urlsplit(database_url)
+    if (parts.hostname or "") not in LOCAL_HOSTS:
+        return database_url
+    userinfo, _, _ = parts.netloc.rpartition("@")
+    hostport = "host.docker.internal" + (f":{parts.port}" if parts.port else "")
+    netloc = f"{userinfo}@{hostport}" if userinfo else hostport
+    return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
+
+
+def pg_prove_command(
+    database_url: str,
+    test_files: Sequence[Path],
+    *,
+    pg_prove: str | None,
+    image: str,
+) -> list[str]:
+    """``pg_prove`` argv: the local binary, or a throwaway container of ``image``.
+
+    The container mounts each test file's directory read-only and reaches a
+    loopback database through ``host.docker.internal`` (Linux included,
+    through ``host-gateway``).
+    """
+    if pg_prove is not None:
+        return [pg_prove, "--dbname", database_url, *[str(path) for path in test_files]]
+    mounts: dict[Path, str] = {}
+    container_files: list[str] = []
+    for path in test_files:
+        directory = path.resolve().parent
+        target = mounts.setdefault(directory, f"/tests/{len(mounts)}")
+        container_files.append(f"{target}/{path.name}")
+    command = [
+        "docker",
+        "run",
+        "--rm",
+        "--add-host=host.docker.internal:host-gateway",
+        "-e",
+        "PGOPTIONS",
+    ]
+    for directory, target in mounts.items():
+        command += ["-v", f"{directory}:{target}:ro"]
+    return [
+        *command,
+        image,
+        "pg_prove",
+        "--dbname",
+        _docker_reachable_url(database_url),
+        *container_files,
+    ]
+
+
+def _ensure_image(image: str) -> None:
+    """Build ``image`` from ``db/Dockerfile`` when Docker does not have it yet."""
+    probe = subprocess.run(  # noqa: S603 fixed argv, no shell
+        ["docker", "image", "inspect", image],  # noqa: S607 docker resolved from PATH
+        capture_output=True,
+        check=False,
+    )
+    if probe.returncode == 0:
+        return
+    typer.echo(f"building {image} from db/Dockerfile")
+    build = subprocess.run(  # noqa: S603 fixed argv, no shell
+        ["docker", "build", "-t", image, str(repo_root() / "db")],  # noqa: S607 docker from PATH
+        check=False,
+    )
+    if build.returncode != 0:
+        typer.echo(f"error: cannot build {image}", err=True)
+        raise typer.Exit(build.returncode)
+
+
+async def _install_pgtap(database_url: str) -> None:
+    conn = await asyncpg.connect(database_url)
+    try:
+        await conn.execute(
+            "create schema if not exists extensions;"
+            " create extension if not exists pgtap with schema extensions"
+        )
+    finally:
+        await conn.close()
+
+
+@db_app.command("test")
+def test(
+    paths: list[Path] = typer.Argument(  # noqa: B008 typer declares arguments through defaults
+        None, help="pgTAP files or directories (default: db/tests of this checkout)."
+    ),
+    database_url: str = _DATABASE_URL_OPTION,
+    image: str = typer.Option(
+        DEFAULT_PGTAP_IMAGE,
+        "--image",
+        envvar="ERP_PGTAP_IMAGE",
+        help="Image to run pg_prove in when it is not installed (built from db/Dockerfile).",
+    ),
+) -> None:
+    """Run the pgTAP suite with pg_prove (installs the pgtap extension first)."""
+    url = resolve_database_url(database_url)
+    targets = paths or [repo_root() / "db" / "tests"]
+    files: list[Path] = []
+    for target in targets:
+        files.extend(sorted(target.glob("*.sql")) if target.is_dir() else [target])
+    if not files:
+        typer.echo("error: no pgTAP files to run", err=True)
+        raise typer.Exit(1)
+    try:
+        asyncio.run(_install_pgtap(url))
+    except (OSError, asyncpg.PostgresError) as exc:
+        typer.echo(f"error: cannot install pgtap: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    local = shutil.which("pg_prove")
+    if local is None:
+        _ensure_image(image)
+    command = pg_prove_command(url, files, pg_prove=local, image=image)
+    env = {**os.environ, "PGOPTIONS": "-c search_path=public,extensions"}
+    completed = subprocess.run(command, env=env, check=False)  # noqa: S603 argv built above, no shell
+    raise typer.Exit(completed.returncode)

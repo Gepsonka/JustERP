@@ -8,7 +8,7 @@ sidebar_position: 1
 Two migration streams, one rule: **forward-only**. Never edit a file that has
 already applied anywhere shared; add a new numbered file instead.
 
-## Platform migrations (`supabase/migrations/`)
+## Platform migrations (`db/migrations/`)
 
 - Files `0001_*.sql` through `0018_*.sql` create schemas, standard-column
   helpers, tenancy, metadata, queues, permissions, and the checksummed module
@@ -16,7 +16,7 @@ already applied anywhere shared; add a new numbered file instead.
 - Apply locally **(not run here)** with `supabase migration up`. CI applies
   them with `supabase db start` plus `supabase migration up --local`
   (see the `db` job in `.github/workflows/tests.yml`).
-- pgTAP coverage lives in `supabase/tests/*.sql` and runs with
+- pgTAP coverage lives in `db/tests/*.sql` and runs with
   `supabase test db`.
 - New platform migration: add the next `NNNN_name.sql`, following
   expand/contract below. Platform files have no checksum ledger, so a bad

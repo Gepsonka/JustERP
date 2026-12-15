@@ -63,7 +63,7 @@ def test_tenant_suffix_is_first_eight_hex() -> None:
 
 
 def test_naming_vectors_match_sql_helpers() -> None:
-    # Shared vectors with supabase/tests/019_entity_indexes_test.sql: the
+    # Shared vectors with db/tests/019_entity_indexes_test.sql: the
     # Python and SQL helpers must produce byte-identical names.
     assert field_index_name("sales_order_item", "posting_date") == (
         "ix_sales_order_item_tenant_id_posting_date"

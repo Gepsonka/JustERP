@@ -10,7 +10,7 @@ upgrades to v2 through the real module upgrade path, and compares the compiled
 metadata before and after. It runs on every release branch (`release.yml` on
 `v*` tags, `release/**` branches, and manual dispatch) and on any PR that
 touches `packages/erp-core/**`, `tools/erp-cli/**`, `modules/**`,
-`supabase/**`, or the tool itself (see [CI scopes](ci-scopes.md)).
+`db/**`, or the tool itself (see [CI scopes](ci-scopes.md)).
 
 ## What is covered
 
@@ -123,7 +123,7 @@ upgrade (unexpected orphan, collision, or dropped customization).
 ## Limits
 
 - Scratch databases carry a minimal shim (the `extensions` schema) because
-  the Supabase CLI creates it outside `supabase/migrations`. The identity
+  the Supabase CLI creates it outside `db/migrations`. The identity
   schema (`identity."user"`, the FK target of `core."user"`) comes from the
   platform migrations themselves, so no auth shim is needed. Platform files
   run unmodified.
@@ -133,7 +133,7 @@ upgrade (unexpected orphan, collision, or dropped customization).
   before its installer and snapshotter run. The old ref must be new
   enough to carry the pieces the flow uses: a uv workspace with an `erp`
   script (`tools/erp-cli`), `modules/`, `schemas/`, and
-  `supabase/migrations/`. Older refs fail fast with the sync/install
+  `db/migrations/`. Older refs fail fast with the sync/install
   error naming the ref.
 - Engine connections use `erp_engine`, never the admin superuser:
   RLS policies target `erp_engine` and superusers bypass RLS, so compiling

@@ -14,7 +14,7 @@ import { IDENTITY_SCHEMA, snakeCase } from "../src/schema.ts";
 import { testSettings } from "./helpers.ts";
 
 const MIGRATION = fileURLToPath(
-  new URL("../../../supabase/migrations/0069_identity.sql", import.meta.url),
+  new URL("../../../db/migrations/0069_identity.sql", import.meta.url),
 );
 
 /** Map of table name to its column names, parsed from the migration. */
