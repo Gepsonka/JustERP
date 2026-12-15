@@ -155,9 +155,7 @@ async def test_transaction_scopes_connection_to_tenant_and_sets_user(
     ) as tx:
         connection = tx.connection
         user_setting = await connection.fetchval("SELECT current_setting('app.user_id')")
-        tenant_setting = await connection.fetchval(
-            "SELECT current_setting('app.tenant_id', true)"
-        )
+        tenant_setting = await connection.fetchval("SELECT current_setting('app.tenant_id', true)")
 
     # Isolation is the connection's tenant (issue #343): no session setting
     # scopes anything; app.user_id only names the audit actor.

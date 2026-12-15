@@ -1,8 +1,8 @@
 """Tenant isolation suite: every endpoint, tenant A against tenant B (issue #6).
 
-Proves isolation a second time at the API, on top of the RLS safety net in
-``db/tests/009_tenant_isolation_test.sql`` (``ARCHITECTURE.md`` §5,
-§6.4, §15.4, §22, §23). Two real tenants A and B, each with a user, are
+Tenant isolation is the engine's job (issue #343, ``ARCHITECTURE.md`` §5,
+§6.4, §15.4, §22, §23): every statement carries its tenant, and the
+runtime guard refuses any that does not. This suite proves it at the API. Two real tenants A and B, each with a user, are
 seeded per test through the same tables the API reads; everything seeded
 is deleted afterwards. The JWT layer is stubbed via
 ``dependency_overrides`` (as in the other API tests); only the database
@@ -74,8 +74,9 @@ WIDGET = "t99.Widget"
 
 #: Entities the resource scenarios run against. The resource routes are
 #: generic — one handler serves every entity — so two representative
-#: entities (core.Company and the scratch t99.Widget) prove the handler;
-#: the pgTAP suite covers every table individually.
+#: entities (core.Company and the scratch t99.Widget) prove the handler
+#: scenario by scenario; ``test_isolation_entities.py`` covers every entity
+#: and every module route.
 ENTITIES: tuple[str, ...] = (COMPANY, WIDGET)
 
 #: Fresh minimal create body per entity (required fields only).
@@ -3074,7 +3075,7 @@ async def test_tenant_language_update_stays_in_own_tenant(seed: dict[str, Any]) 
 async def test_string_override_routes_are_tenant_scoped(seed: dict[str, Any]) -> None:
     """Tenant B's admin can neither list, create into, nor delete A's overrides.
 
-    Overrides live in RLS-scoped ``meta.customization`` rows: the list shows
+    Overrides live in tenant-scoped ``meta.customization`` rows: the list shows
     only the caller's rows, and deleting a foreign id is a 404 that changes
     nothing.
     """

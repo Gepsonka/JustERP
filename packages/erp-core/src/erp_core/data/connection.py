@@ -129,9 +129,7 @@ class TenantConnection:
         self._check(query, args)
         return await self._connection.execute(query, *args, **kwargs)  # type: ignore[no-any-return]
 
-    async def executemany(
-        self, command: str, args: Iterable[Sequence[Any]], **kwargs: Any
-    ) -> None:
+    async def executemany(self, command: str, args: Iterable[Sequence[Any]], **kwargs: Any) -> None:
         rows = list(args)
         if guard_mode() == "enforce":
             analysis = analyze(command)

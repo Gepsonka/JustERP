@@ -17,12 +17,21 @@ from erp_core.data import (
 )
 
 CASES: list[tuple[str, bool]] = [
-    ("SELECT a.x FROM sales.order a JOIN crm.party p ON p.tenant_id = a.tenant_id AND p.id=a.party WHERE a.tenant_id = $1::uuid", True),
-    ("SELECT a.x FROM sales.order a JOIN crm.party p ON p.id=a.party WHERE a.tenant_id = $1", False),
+    (
+        "SELECT a.x FROM sales.order a JOIN crm.party p ON p.tenant_id = a.tenant_id AND p.id=a.party WHERE a.tenant_id = $1::uuid",
+        True,
+    ),
+    (
+        "SELECT a.x FROM sales.order a JOIN crm.party p ON p.id=a.party WHERE a.tenant_id = $1",
+        False,
+    ),
     ("SELECT * FROM sales.order WHERE id = $1", False),
     ("SELECT * FROM sales.order WHERE tenant_id = $2 AND id = $1", True),
     ("SELECT * FROM sales.order WHERE tenant_id = $2 OR id = $1", False),
-    ("INSERT INTO core.role (tenant_id, name) VALUES ($1, $2) ON CONFLICT (tenant_id, name) DO NOTHING", True),
+    (
+        "INSERT INTO core.role (tenant_id, name) VALUES ($1, $2) ON CONFLICT (tenant_id, name) DO NOTHING",
+        True,
+    ),
     ("INSERT INTO core.role (name) VALUES ($2)", False),
     ("INSERT INTO s.t (tenant_id, a) VALUES ($1,$2),($1,$3)", True),
     ("INSERT INTO s.t (tenant_id, a) SELECT $1, b FROM s.u WHERE tenant_id=$1", True),
@@ -32,10 +41,16 @@ CASES: list[tuple[str, bool]] = [
     ("UPDATE s.t SET a = 1 WHERE id = $2", False),
     ("DELETE FROM s.t WHERE id = ANY($1)", False),
     ("DELETE FROM s.t WHERE tenant_id = $3 AND id = ANY($1)", True),
-    ("SELECT * FROM s.t t WHERE t.tenant_id=$1 AND EXISTS (SELECT 1 FROM s.u u WHERE u.tenant_id = t.tenant_id AND u.x = t.id)", True),
-    ("SELECT * FROM s.t t WHERE t.tenant_id=$1 AND EXISTS (SELECT 1 FROM s.u u WHERE u.x = t.id)", False),
+    (
+        "SELECT * FROM s.t t WHERE t.tenant_id=$1 AND EXISTS (SELECT 1 FROM s.u u WHERE u.tenant_id = t.tenant_id AND u.x = t.id)",
+        True,
+    ),
+    (
+        "SELECT * FROM s.t t WHERE t.tenant_id=$1 AND EXISTS (SELECT 1 FROM s.u u WHERE u.x = t.id)",
+        False,
+    ),
     ("WITH x AS (SELECT * FROM s.t WHERE tenant_id=$1) SELECT * FROM x", True),
-    ("SELECT * FROM core.\"user\" WHERE id = $1", True),
+    ('SELECT * FROM core."user" WHERE id = $1', True),
     ("SELECT * FROM core.tenant WHERE id = $1", True),
     ("SELECT * FROM core.tenant", False),
     ("SELECT * FROM core.managed_index WHERE (tenant_id = $1 OR tenant_id IS NULL)", True),
@@ -48,8 +63,14 @@ CASES: list[tuple[str, bool]] = [
     ("TRUNCATE s.t", False),
     ("SELECT * FROM unnest($1::uuid[]) AS u(id)", True),
     ('SELECT id, display_name FROM core."user" WHERE id = ANY($1::uuid[])', False),
-    ('SELECT u.display_name FROM core.user_role ur JOIN core."user" u ON u.id = ur.user_id WHERE ur.tenant_id = $1', True),
-    ('SELECT u.display_name FROM core."user" u WHERE EXISTS (SELECT 1 FROM core.user_role ur WHERE ur.tenant_id = $1 AND ur.user_id = u.id)', True),
+    (
+        'SELECT u.display_name FROM core.user_role ur JOIN core."user" u ON u.id = ur.user_id WHERE ur.tenant_id = $1',
+        True,
+    ),
+    (
+        'SELECT u.display_name FROM core."user" u WHERE EXISTS (SELECT 1 FROM core.user_role ur WHERE ur.tenant_id = $1 AND ur.user_id = u.id)',
+        True,
+    ),
     ('SELECT u.display_name FROM core."user" u', False),
     ('UPDATE core."user" SET active_tenant_id = $1 WHERE id = $2', True),
 ]

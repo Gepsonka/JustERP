@@ -258,9 +258,7 @@ class _Checker:
             parent = parent.parent
         return parent
 
-    def _build_blocks(
-        self, statement: exp.Expression, cte_names: set[str]
-    ) -> dict[int, _Block]:
+    def _build_blocks(self, statement: exp.Expression, cte_names: set[str]) -> dict[int, _Block]:
         blocks: dict[int, _Block] = {}
 
         def block_for(node: exp.Expression) -> _Block:
@@ -295,9 +293,7 @@ class _Checker:
                     key=key, alias=alias, column=MEMBER_TABLES[key], member=True
                 )
             elif is_tenant_table(key):
-                block.sources[alias] = _Source(
-                    key=key, alias=alias, column=_tenant_key_column(key)
-                )
+                block.sources[alias] = _Source(key=key, alias=alias, column=_tenant_key_column(key))
         for node in statement.walk():
             if isinstance(node, exp.Subquery) and node.alias:
                 owner = self._block_of(node)
@@ -450,7 +446,9 @@ class _Checker:
             if not qualifier:
                 tenant_sources = [s for s in current.sources.values() if not s.member]
                 if current.aliases:
-                    return tenant_sources[0] if len(current.aliases) == 1 and tenant_sources else None
+                    return (
+                        tenant_sources[0] if len(current.aliases) == 1 and tenant_sources else None
+                    )
             current = current.parent
         return None
 
