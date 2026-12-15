@@ -132,7 +132,7 @@ def test_tool_versions_are_pinned() -> None:
             assert re.fullmatch(r"\d+\.\d+\.\d+", node), f"{name}: node-version {node!r} not exact"
 
 
-def _workflow(name: str) -> dict[str, Any]:
+def _workflow(name: str) -> dict[Any, Any]:
     document = yaml.safe_load((_workflows_root() / name).read_text())
     assert isinstance(document, dict)
     return document

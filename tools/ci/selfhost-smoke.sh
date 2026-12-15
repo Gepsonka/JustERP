@@ -4,8 +4,8 @@
 # call with the issued token. Needs Docker with Compose v2, curl and python3.
 #
 # Usage: tools/ci/selfhost-smoke.sh [--down]
-#   Reads the ports from .env (created from .env.example with fresh secrets when
-#   missing). --down removes the stack and its volumes afterwards.
+#   Reads the ports from the environment or .env (created from .env.example with
+#   fresh secrets when missing). --down removes the stack and its volumes afterwards.
 # Set COMPOSE_PROJECT_NAME to keep it apart from another stack on the machine.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -27,7 +27,8 @@ if [[ ! -f .env ]]; then
   set_env AUTH_INTERNAL_SECRET "$(openssl rand -hex 32)"
 fi
 env_value() { sed -n "s/^$1=//p" .env | tail -n 1; }
-web="http://127.0.0.1:$(env_value WEB_PORT | grep . || echo 5173)"
+# The shell environment wins over .env, as it does for compose's own interpolation.
+web="http://127.0.0.1:${WEB_PORT:-$(env_value WEB_PORT | grep . || echo 5173)}"
 
 jar="$(mktemp)"
 cleanup() {
