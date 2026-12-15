@@ -92,6 +92,7 @@ __all__ = [
 #: Scratch database name prefix (random hex suffix per run).
 SCRATCH_DB_PREFIX = "uprel_"
 
+
 def _git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(  # noqa: S603 fixed argv built from trusted settings, no shell
         ["git", "-C", str(repo), *args],  # noqa: S607 developer tool resolved from PATH like every other CI step

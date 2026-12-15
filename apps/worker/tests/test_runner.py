@@ -35,9 +35,7 @@ from erp_worker.runner import (
 )
 from erp_worker.scheduler import run_tick
 
-ADMIN_DSN = os.environ.get(
-    "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55432/justerp"
-)
+ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55432/justerp")
 WORKER_DSN = os.environ.get(
     "WORKER_DATABASE_URL",
     "postgresql://erp_worker:postgres@127.0.0.1:55432/justerp",

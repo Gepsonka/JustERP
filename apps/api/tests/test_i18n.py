@@ -27,9 +27,7 @@ from fastapi import FastAPI
 from scratch import delete_widget_rows, disable_modules, drop_widget, enable_modules, ensure_widget
 from test_customization import _make_member
 
-ADMIN_DSN = os.environ.get(
-    "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55432/justerp"
-)
+ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55432/justerp")
 
 pytestmark = pytest.mark.db
 

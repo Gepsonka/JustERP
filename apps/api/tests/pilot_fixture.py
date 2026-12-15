@@ -55,9 +55,7 @@ from erp_core.modules.manifest import ModuleManifest
 from erp_core.testing import create_identity_user, delete_identity_user
 from fastapi import FastAPI
 
-ADMIN_DSN = os.environ.get(
-    "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55432/justerp"
-)
+ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55432/justerp")
 ENGINE_DSN = os.environ.get(
     "ENGINE_DATABASE_URL", "postgresql://erp_engine:postgres@127.0.0.1:55432/justerp"
 )

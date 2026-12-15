@@ -23,9 +23,7 @@ import pytest_asyncio
 from erp_core import attachments, errors
 from erp_core.storage import S3Settings
 
-ADMIN_DSN = os.environ.get(
-    "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55432/justerp"
-)
+ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55432/justerp")
 pytestmark = pytest.mark.db
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
