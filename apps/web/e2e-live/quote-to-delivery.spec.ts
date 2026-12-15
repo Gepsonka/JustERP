@@ -17,6 +17,7 @@
 import { expect, test } from "@playwright/test";
 import {
   binQty,
+  moneyValue,
   pilotEmail,
   pilotPassword,
   readPilot,
@@ -57,8 +58,9 @@ test("pilot quote to delivery", async ({ page }) => {
   await page.getByLabel("Quantity row 1").fill("3");
   await page.getByRole("button", { name: "Save" }).click();
   // The rate defaulted from the price list; header totals are exact
-  // (server-formatted with the currency decimals).
-  await expect(page.getByLabel("Grand total")).toHaveValue("127.50");
+  // (server-formatted with the currency decimals, displayed with the
+  // currency symbol by the locale-aware money input, #323).
+  await expect(page.getByLabel("Grand total")).toHaveValue(moneyValue("127.50"));
   await page.waitForURL(/\/app\/sales\.Quotation\/[^/]+$/);
   const quoteId = recordIdFromUrl(page.url());
 
@@ -82,7 +84,7 @@ test("pilot quote to delivery", async ({ page }) => {
   await page.getByRole("button", { name: "Create Sales Order", exact: true }).click();
   await page.waitForURL(/\/app\/sales\.SalesOrder\/[^/]+$/);
   const orderId = recordIdFromUrl(page.url());
-  await expect(page.getByLabel("Grand total")).toHaveValue("127.50");
+  await expect(page.getByLabel("Grand total")).toHaveValue(moneyValue("127.50"));
   await submitThroughUi(page);
 
   // Relative stock assertion so a retry against consumed stock passes.
