@@ -9,7 +9,7 @@ paths.
 Supported paths only (the point is to prove the setup works):
 
 * tenant, roles and memberships: the same ``core``/``auth`` rows the
-  ``erp tenant create`` CLI writes (no Supabase network in pytest: the
+  ``erp tenant create`` CLI writes (no auth sidecar network in pytest: the
   JWT layer is stubbed via ``dependency_overrides`` like the other
   suites);
 * module enablement: the activation service

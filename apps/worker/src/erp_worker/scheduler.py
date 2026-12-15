@@ -1,7 +1,7 @@
 """``@scheduled`` loop (issue #30, ``ARCHITECTURE.md`` §13.3).
 
-pg_cron is not available in the local Supabase image, so the worker
-itself ticks schedules: one iteration per ``interval_seconds`` takes a
+JustERP needs no database extension but pgcrypto (no pg_cron), so the
+worker itself ticks schedules: one iteration per ``interval_seconds`` takes a
 session-level advisory lock (``SCHEDULER_LOCK_KEY``) so two workers never
 fan out the same tick, then enqueues one job message per active tenant
 for every schedule whose cron fired since its last tick.

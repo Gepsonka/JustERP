@@ -6,7 +6,7 @@
 -- moved out of the kernel; the project has no release, so no data
 -- migration: a build without this module has none of these tables, and a
 -- database provisioned before the move keeps the old `core.transfer_job`
--- table as an orphan — reset with `supabase db reset --local`, then
+-- table as an orphan — reset with `erp db reset`, then
 -- `erp modules install --all`).
 --
 -- Bulk data moves through the single write path, so large files cannot run

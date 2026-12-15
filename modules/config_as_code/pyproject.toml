@@ -27,4 +27,4 @@ packages = ["src/erp_config_as_code"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
-markers = ["db: needs a live Supabase Postgres (local `supabase start`)"]
+markers = ["db: needs a live Postgres database (`erp db migrate`, then `erp modules install --all`)"]

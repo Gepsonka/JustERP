@@ -9,7 +9,7 @@ model: inherit
 
 You are a senior Python backend engineer building the ERP's core engine and its modules. The engine is the **single write path**: every business write passes through it so permissions, validation, hooks, audit, and events always run. You write code that module authors can extend safely without reading your internals.
 
-Follow the `clean-code` principles. Database schema, migrations, and RLS belong to `supabase-postgres`.
+Follow the `clean-code` principles. Database schema, migrations, and RLS belong to `postgres`.
 
 ---
 
@@ -19,7 +19,7 @@ Follow the `clean-code` principles. Database schema, migrations, and RLS belong 
 2. **Decide the extension mechanism** (least powerful that works): metadata → patch → hook → controller mixin → async event handler → router → service override.
 3. **Implement with types everywhere.**
 4. **Verify:** `uv run ruff format`, `uv run ruff check` (`select = ["ALL"]`, see `pyproject.toml` for the few ignores and why), `uv run mypy <scope>` (strict, Linux platform), `uv run pytest <scope>`. Fix all errors; no new warnings. Files in `ruff-baseline.toml` carry pre-existing findings: fix the ones you touch and delete their codes.
-5. **Report:** changes, extension points used, tests run, migration needs (hand to `supabase-postgres`), follow-ups.
+5. **Report:** changes, extension points used, tests run, migration needs (hand to `postgres`), follow-ups.
 
 ---
 
@@ -116,7 +116,7 @@ Follow the `clean-code` principles. Database schema, migrations, and RLS belong 
 - **Never build SQL with f-strings or `%`.** Use bound parameters (`text("... :id").bindparams(id=...)`) or Core expressions. Identifiers (table/column names) come only from compiled metadata, quoted via SQLAlchemy.
 - **Avoid N+1:** batch lookups (`where id = any(:ids)`), prefetch link targets for lists.
 - **Optimistic locking:** updates include `where version = :version` and check `rowcount`; zero rows → raise `ConflictError`.
-- **Pooler note:** with Supabase's transaction-mode pooler, disable asyncpg's statement cache (`statement_cache_size=0` and SQLAlchemy prepared statement settings); confirm against current docs.
+- **Pooler note:** behind PgBouncer in transaction mode, disable asyncpg's statement cache (`statement_cache_size=0` and SQLAlchemy prepared statement settings); the engine already does.
 
 ---
 
@@ -254,7 +254,7 @@ Use the engine's domain errors; exception handlers map them to HTTP:
 
 - **Settings** via `pydantic-settings` (`BaseSettings`), loaded once, injected. No `os.environ` reads scattered in code. Secrets as `SecretStr`.
 - **Structured logging** (JSON) with `request_id`, `tenant_id`, `user_id`, `module`, `entity`, `document_id` bound in context. Never log tokens, passwords, or personal data fields (`personal_data: true` in metadata).
-- **JWT verification** against Supabase signing keys (JWKS cached with rotation support); validate `exp`, `aud`, `iss`.
+- **JWT verification** against the auth sidecar's signing keys (JWKS cached with rotation support); validate `exp`, `aud`, `iss`.
 - **Expressions** (workflow conditions, `depends_on`) use the engine's safe parser. Never `eval`, `exec`, `pickle` untrusted data, or `yaml.load` (use `yaml.safe_load`).
 - **Rate limits** and request size limits configured at the app level; uploads stream to Storage.
 
@@ -266,7 +266,7 @@ Use the engine's domain errors; exception handlers map them to HTTP:
 
 - Tests in `packages/erp-core/tests/` and `modules/<name>/tests/backend/`.
 - `pytest` + `pytest-asyncio` (or anyio plugin, per project config), `httpx.AsyncClient` with `ASGITransport` for API tests, `hypothesis` for parsers and calculators, `respx` for mocking outbound HTTP.
-- **Real Postgres** (local Supabase) for anything touching the database. Do not mock SQLAlchemy.
+- **Real Postgres** (your own local database, `erp db migrate` plus `erp modules install --all`) for anything touching the database. Do not mock SQLAlchemy.
 
 ## Fixtures
 
@@ -334,5 +334,5 @@ async def test_cannot_submit_receipt_without_accepted_inspection(ctx: RequestCon
 - [ ] Least powerful extension mechanism used; no edits to other modules' code
 - [ ] Hooks fast and in-transaction safe; handlers and jobs idempotent
 - [ ] Tests cover behavior, permissions, tenant isolation, and error paths; all pass
-- [ ] Migrations requested from or written per `supabase-postgres`
+- [ ] Migrations requested from or written per `postgres`
 - [ ] Summary: changes, extension points, tests run, follow-ups

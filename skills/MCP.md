@@ -27,7 +27,7 @@ Apply the `clean-code` agent's principles at all times. These rules add MCP spec
 3. **Search before creating.** Check existing tools and `packages/erp-core` before adding a tool —
    metadata readers already exist; prefer reuse over a new YAML parser.
 4. **Prove it three ways.** `ruff check`, `mypy` (strict, no untyped decorators), `pytest
-apps/mcp/tests`. Then `supabase test db` if platform behavior changed.
+apps/mcp/tests`. Then `erp db test` if platform behavior changed.
 
 ---
 
@@ -64,7 +64,7 @@ with the three env vars above. Never commit secrets in client configs — placeh
 
 - Pure logic (`metadata.py`) gets direct pytest cases against the real `modules/` tree
   (core module + company entity are the fixtures).
-- DB-backed helpers (`db.py`) are tested against local Supabase when they change behavior;
+- DB-backed helpers (`db.py`) are tested against a local Postgres database when they change behavior;
   keep them to single-purpose `SELECT`s over allowlisted objects.
 - No test spawns a client connection to test the server: if the logic is covered and
   `create_server()` returns a `FastMCP` named `justerp`, the wiring is proven by construction.

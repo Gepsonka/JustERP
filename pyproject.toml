@@ -171,5 +171,5 @@ ignore_missing_imports = true  # weasyprint ships no stubs/py.typed and is an op
 asyncio_mode = "auto"
 testpaths = ["packages/erp-core/tests", "apps/api/tests", "apps/worker/tests", "apps/mcp/tests", "tools/erp-cli/tests", "tools/bench/tests"]
 markers = [
-    "db: needs the local Supabase database (deselected in CI python jobs, run in the db job)",
+    "db: needs a local Postgres database (deselected in CI python jobs, run in the db job)",
 ]

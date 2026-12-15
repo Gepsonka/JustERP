@@ -14,12 +14,11 @@ directory: the working tree is never touched (no ``checkout``) and no
 
 The flow, in order:
 
-1. Export the old ref to a temp dir; read its ``supabase/migrations/*.sql``.
+1. Export the old ref to a temp dir; read its ``db/migrations/*.sql``.
 2. Create a scratch database ``uprel_<random>`` (dropped in a ``finally``;
-   the shared dev database is never touched) and apply a scratch-only shim
-   (the ``extensions`` schema, which ``supabase/migrations`` does not
-   create; identity tables come from the old ref's own migrations)
-   followed by the old ref's platform migrations in filename order.
+   the shared dev database is never touched) and apply the old ref's
+   platform migrations in filename order (they create everything they
+   need on plain Postgres, identity tables included).
 3. Install the old ref's modules at their old versions with the old
    tree's own installer (``uv run --project <export> erp modules
    install --all`` in a subprocess, after ``uv sync`` of the old env),
@@ -92,13 +91,6 @@ __all__ = [
 
 #: Scratch database name prefix (random hex suffix per run).
 SCRATCH_DB_PREFIX = "uprel_"
-
-#: Scratch-only shim: schemas that ``supabase/migrations`` does not create,
-#: applied before the old ref's platform files; nothing here alters platforms.
-_SHIM_SQL = """\
-create schema if not exists extensions;
-"""
-
 
 def _git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(  # noqa: S603 fixed argv built from trusted settings, no shell
@@ -178,8 +170,8 @@ def _short_sha(repo: Path, ref: str) -> str:
 
 
 def platform_files(root: Path) -> list[Path]:
-    """Sorted ``supabase/migrations/*.sql`` under ``root``."""
-    return sorted((root / "supabase" / "migrations").glob("*.sql"))
+    """Sorted ``db/migrations/*.sql`` under ``root``."""
+    return sorted((root / "db" / "migrations").glob("*.sql"))
 
 
 def scratch_url_for(admin_url: str, name: str) -> str:
@@ -725,7 +717,7 @@ async def run_previous_release_upgrade(
     try:
         old_files = platform_files(old_root)
         if not old_files:
-            raise SystemExit(f"ref {ref!r} has no supabase/migrations/*.sql")
+            raise SystemExit(f"ref {ref!r} has no db/migrations/*.sql")
         db_name = f"{SCRATCH_DB_PREFIX}{secrets.token_hex(4)}"
         if _SAFE_IDENT.match(db_name) is None:  # defense in depth: generated name only
             raise SystemExit(f"refusing unsafe scratch database name {db_name!r}")
@@ -755,7 +747,6 @@ async def run_previous_release_upgrade(
             conn = await asyncpg.connect(scratch_url)
             pool = await asyncpg.create_pool(engine_url)
             try:
-                await conn.execute(_SHIM_SQL)
                 for path in old_files:
                     await conn.execute(path.read_text())
                 result["platform_old"] = [path.name for path in old_files]
