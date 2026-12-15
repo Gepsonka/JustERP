@@ -48,7 +48,7 @@
   "sales.ItemPrice.label": "Cikkár",
   "sales.ItemPrice.fields.item.label": "Cikk",
   "sales.ItemPrice.fields.currency_code.label": "Pénznem",
-  "sales.ItemPrice.fields.price.label": "Price",
+  "sales.ItemPrice.fields.price.label": "Ár",
   "sales.ItemPrice.fields.valid_from.label": "Érvényes ettől",
   "sales.ItemPrice.fields.valid_until.label": "Érvényes eddig",
   "sales.Quotation.label": "Árajánlat",
