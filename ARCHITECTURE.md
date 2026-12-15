@@ -61,12 +61,12 @@ A modern ERP where **every business object is described by metadata**, rendered 
 
 | Layer          | Technology                                         | Purpose                                                      |
 | -------------- | -------------------------------------------------- | ------------------------------------------------------------ |
-| Database       | **Supabase PostgreSQL**                            | Business data, metadata, audit, outbox                       |
+| Database       | **PostgreSQL 17** (any host, only `pgcrypto`)      | Business data, metadata, audit, outbox                       |
 | Auth           | **BetterAuth sidecar** (`apps/auth`, Node 22)      | Sign-in, sessions, password reset, JWT issuance (JWKS)       |
 | Files          | **RustFS (S3)**                                    | Attachments, generated PDFs, imports                         |
 | Realtime       | **API SSE stream** (`GET /api/v1/realtime/stream`) | Live list and form updates                                   |
 | Queues         | **Postgres queue (`queue.*`)**                     | Background jobs, event delivery                              |
-| Scheduling     | **pg_cron**                                        | Recurring jobs (reorder checks, recurring invoices)          |
+| Scheduling     | **Worker scheduler** (`@scheduled`)                | Recurring jobs (reorder checks, recurring invoices)          |
 | Core engine    | **FastAPI** (Python 3.12+)                         | Generic API, metadata compiler, hooks, permissions           |
 | ORM / SQL      | **SQLAlchemy 2.0 (async) + asyncpg**               | Dynamic queries built from metadata                          |
 | Validation     | **Pydantic v2**                                    | Dynamic models generated from metadata (`create_model`)      |
@@ -126,9 +126,9 @@ A modern ERP where **every business object is described by metadata**, rendered 
                  | SQL (asyncpg, per-request tenant context)
                  v
 +--------------------------------------------------------------------+
-|          PostgreSQL (local: Supabase CLI until #328)               |
+|           PostgreSQL 17 (plain; only the pgcrypto extension)       |
 |  meta.*  core.*  identity.*  <module schemas>  audit.*  events.*   |
-|  RLS (tenant isolation safety net)   triggers   queue  pg_cron     |
+|  RLS (tenant isolation safety net)   triggers   queue   notify     |
 +----------------+---------------------------------------------------+
                  | queue / outbox
                  v
@@ -173,18 +173,18 @@ A modern ERP where **every business object is described by metadata**, rendered 
 
 ### Decision: shared database, shared schema, `tenant_id` on every row
 
-| Option                          | Pros                                                                | Cons                                                          | Verdict                         |
-| ------------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------- | ------------------------------- |
-| **Shared schema + `tenant_id`** | One migration path, cheap, simple ops, works with Supabase features | Custom fields cannot be real per-tenant columns               | **Chosen**                      |
-| Schema per tenant               | Real per-tenant columns possible                                    | PostgREST/Realtime exposure gets complex, migrations multiply | Rejected                        |
-| Supabase project per tenant     | Full isolation, real columns                                        | Expensive, heavy ops, cross-tenant tooling is hard            | Offer later as "dedicated" tier |
+| Option                          | Pros                                                       | Cons                                                | Verdict                         |
+| ------------------------------- | ---------------------------------------------------------- | --------------------------------------------------- | ------------------------------- |
+| **Shared schema + `tenant_id`** | One migration path, cheap, simple ops, one database to run | Custom fields cannot be real per-tenant columns     | **Chosen**                      |
+| Schema per tenant               | Real per-tenant columns possible                           | Grants and policies per schema, migrations multiply | Rejected                        |
+| Database per tenant             | Full isolation, real columns                               | Expensive, heavy ops, cross-tenant tooling is hard  | Offer later as "dedicated" tier |
 
 ### Consequences
 
 - **Module-defined fields** are real columns (created by module migrations, same for all tenants).
 - **Tenant custom fields** live in a `custom` JSONB column, described by metadata, with optional per-tenant partial expression indexes (see Section 6).
 - **Isolation** is enforced twice: in the engine (every query filtered) and in PostgreSQL via RLS (safety net).
-- A **dedicated tier** (one Supabase project per large customer) can run the same code later, because nothing in the design assumes multiple tenants share a database.
+- A **dedicated tier** (one database per large customer) can run the same code later, because nothing in the design assumes multiple tenants share a database.
 - **Self-hosting is the one-tenant case** of the same system, and the hosted service is the many-tenant case: nothing may assume either a single tenant or a fixed, build-time module set (9.15).
 
 ---
@@ -265,7 +265,7 @@ grant select, insert, update, delete on sales.sales_order to erp_engine;
 ```
 
 - **Engine connections** get isolation from `app.tenant_id`. A connection that has not set it sees no rows.
-- **Only the engine reads or writes business tables.** The `anon` and `authenticated` roles get **no grants at all** (not even `select`) on module schemas, and module schemas are not exposed through PostgREST (`supabase/config.toml` `api.schemas` stays `["public"]`). A grant to `authenticated` would let clients read every column of their tenant's rows directly, skipping field permissions and record rules (Section 15.4).
+- **Only the engine reads or writes business tables.** No other role (`public`, `erp_worker`, `erp_auth`) gets **any grant** (not even `select`) on module schemas, and no client ever connects to the database: the API is the only way in. A read grant to another role would let its holder read every column of a tenant's rows directly, skipping field permissions and record rules (Section 15.4).
 - **Realtime does not read business tables** either. Live updates use the API's server-sent events stream on private, tenant-scoped subscriptions, published by the worker from the outbox (Section 17.3).
 
 ### 6.5 Custom field storage and indexing
@@ -294,7 +294,7 @@ create index concurrently if not exists ix_sales_order_t_<tenant>_loyalty_tier
 
 ### 6.6 Connection pooling note
 
-When connecting through Supabase's pooler in **transaction mode**, asyncpg prepared statements must be disabled (`statement_cache_size=0`), or use **session mode** / direct connections for the engine. Verify current guidance in the Supabase docs before deployment.
+Put **PgBouncer in transaction mode** in front of Postgres when many API and worker replicas share it. asyncpg prepared statements must then be disabled (`statement_cache_size=0`, which the engine and worker pools already set); session mode and direct connections work too. Every request runs in one transaction and sets its tenant context transaction-locally (`set_config(..., true)`), so transaction pooling never leaks context between clients. The sidecar (`erp_auth`) and the migrate job connect the same way; run `erp db migrate` through a direct connection or session mode, because its advisory lock is session-level.
 
 ---
 
@@ -762,7 +762,7 @@ read manifest -> fetch sources -> validate manifests + resolve dependencies
 | `Dockerfile.backend` | Multi-stage: `uv` builds wheels for core + every module; one runtime image used by `api`, `worker`, `migrate` |
 | `Dockerfile.web`     | Builds the React app with the generated build-time module import list (17.5); served by a static server       |
 | `justerp.lock`       | Pinned module versions, git commits, and package hashes, so builds are reproducible                           |
-| `docker-compose.yml` | Single-host deployment (api, worker, web, migrate job, RustFS) against an external or local Supabase          |
+| `docker-compose.yml` | Single-host deployment (Postgres 17, migrate job, auth, api, worker, web, RustFS); external Postgres optional |
 | `helm-values.yaml`   | Image tags and module defaults for the Helm chart (21)                                                        |
 
 **Rules:**
@@ -831,18 +831,18 @@ To develop or test a module, **the only thing in the directory is the module**. 
 ```bash
 cd erp-loyalty
 erp dev              # Docker: a complete stack with this module installed and live
-erp dev --local      # no Docker for the app: uv and pnpm processes, Supabase CLI for the database
+erp dev --local      # no Docker for the app: uv and pnpm processes, Postgres in Docker
 erp test             # run the module's tests against an ephemeral stack
 erp test --watch
 erp dev down         # stop;  erp dev reset  # wipe data and start clean
-erp doctor           # check what is missing (Docker, uv, Node/pnpm, Supabase CLI)
+erp doctor           # check what is missing (Docker, uv, Node/pnpm)
 ```
 
 What `erp dev` does:
 
 1. Reads `module.yaml` (name, `depends`, platform range) and the optional `justerp.dev.yaml`.
 2. Picks the platform version (the newest in the range, or the one pinned in `.justerp/lock`) and fetches the modules this one depends on (9.9). First-party modules come with the platform images.
-3. Generates `.justerp/` from the published artifacts: a compose file, env and Supabase configuration (local Postgres), RustFS, and the API, worker, auth sidecar and web containers. In `--local` mode it creates a venv with the pinned wheels and a pnpm workspace that links the module's `frontend/`.
+3. Generates `.justerp/` from the published artifacts: a compose file, env, plain Postgres 17, RustFS, and the API, worker, auth sidecar and web containers. In `--local` mode it creates a venv with the pinned wheels and a pnpm workspace that links the module's `frontend/`.
 4. Starts the stack, applies the platform migrations, installs the dependencies and the module (migrate and metadata sync), creates a demo tenant with one demo user per role the module defines and the module's demo data, and enables the module for it.
 5. Prints the URLs and a test login.
 6. Watches the module directory: Python changes reload the API and worker, metadata YAML changes resync and recompile the metadata, new migrations are applied (`erp modules upgrade`), and frontend changes hot-reload through Vite with the module linked in.
@@ -923,7 +923,7 @@ Directive: JustERP is delivered in two ways from **one codebase and the same ima
 **Self-hosted: easy by design.** Anyone can run it on their own infrastructure.
 
 - A working system from a fresh machine in a few commands: a documented quick start on the `standard` distribution with one Compose file (Helm for Kubernetes). No account anywhere, no external service required, no CDN, no phone-home.
-- Sensible defaults and a small, validated configuration (environment variables with an example file). Bring your own Postgres/Supabase or use the bundled local stack. S3, SMTP and other external services are optional: the features that need them report themselves unavailable (9.12) instead of failing.
+- Sensible defaults and a small, validated configuration (environment variables with an example file). Bring your own Postgres 17 (only `pgcrypto` is needed) or use the bundled one. S3, SMTP and other external services are optional: the features that need them report themselves unavailable (9.12) instead of failing.
 - Upgrade by pulling a newer image; migrations are forward-only and run as a job. Backup and restore are documented, and a health check says what is wrong.
 - A self-hosted install is the multi-tenant system with one tenant (more are allowed). It chooses its modules at build time (9.13) and may add trusted modules at runtime (below).
 - CI proves the quick start: boot the `standard` distribution from the Compose file and run a smoke test.
@@ -1303,7 +1303,7 @@ from erp_core.jobs import job, scheduled
 async def rebuild_stock_balances(ctx, warehouse_id: str): ...
 
 
-@scheduled(cron="0 2 * * *")  # registered with pg_cron, executed by worker
+@scheduled(cron="0 2 * * *")  # ticked by the worker's scheduler, executed by the worker
 async def nightly_reorder_check(ctx): ...
 ```
 
@@ -1603,7 +1603,7 @@ function FieldNode({ field, meta }: FieldNodeProps) {
 
 ### 17.3 Live updates
 
-- Live updates use the API's **server-sent events stream** (`GET /api/v1/realtime/stream`), not Postgres Changes and not Supabase Realtime. Postgres Changes would need `select` on business tables for `authenticated` and would send whole rows, skipping field permissions and record rules.
+- Live updates use the API's **server-sent events stream** (`GET /api/v1/realtime/stream`), fed by `LISTEN/NOTIFY` from the outbox dispatcher. Database-level change feeds would need `select` on business tables for a client role and would send whole rows, skipping field permissions and record rules.
 - The worker's outbox dispatcher publishes a minimal message per change over `LISTEN/NOTIFY` (`realtime_hints`): `{ tenant_id, entity, id, version, event }`, with no field values.
 - Subscriptions are **private** and tenant-scoped: the stream verifies the caller's bearer token (`Authorization` header, never a token in the URL), checks `read` on every requested entity (403 otherwise, like the resource API), and only sends hints whose `tenant_id` equals the caller's tenant, so a hint can never leak across tenants. Each API replica holds one `LISTEN realtime_hints` connection and fans hints out in memory; heartbeat comments keep proxies from closing idle streams.
 - Clients subscribe to the entities they have on screen and treat messages as **invalidation hints**: they refetch through the API, so all four permission layers apply. A hint for a record the user cannot see costs one refetch that returns nothing new. Hints are filtered per entity, not per record rule: like the old Broadcast design, a user limited by record rules can observe the ids and timing of records they cannot open — never their contents.
@@ -1706,7 +1706,7 @@ tenant theme JSON   ->  resolveTheme(base, override)  ->  same checks  ->  CSS s
 
 - Run heavy reports on a **read replica** when available.
 - **Postgres and read replicas are the report engine**, with no OLAP store for now (decided, ADR 0011, `apps/docs/internal/adr/0011-report-engine.md`). The ADR names the initial load thresholds that would trigger one: interactive report p95 above 10 s for two weeks, replica lag above 30 s or replica CPU above 70 percent for a week after materialized views are in place, or one tenant's largest reporting entity above 100 million rows. They are revised once real load data exists.
-- Use **materialized views** refreshed by pg_cron for expensive aggregates (for example, monthly sales by item).
+- Use **materialized views** refreshed by a scheduled worker job for expensive aggregates (for example, monthly sales by item).
 - Long reports run as **jobs**, with results stored and the user notified.
 - **Exports** (CSV, XLSX, PDF) always run as jobs.
 
@@ -1777,24 +1777,25 @@ JustERP/
     inventory/
     accounting/
     hr/
-  supabase/
-    config.toml
-    migrations/           # platform-level migrations (schemas, roles, core helpers)
+  db/
+    Dockerfile            # dev/test image: postgres:17 plus pgTAP (production needs none)
+    migrations/           # platform-level migrations (schemas, roles, core helpers), `erp db migrate`
+    tests/                # pgTAP, `erp db test`
   tools/
     erp-cli/              # erp modules / tenant / metadata / dist / build / dev / test commands
   deploy/
     helm/justerp/         # Helm chart (see Deployment below)
   justerp.deploy.yaml     # distribution manifest (9.8)
-  docker-compose.yml      # api, worker, auth, web, rustfs (S3), local Supabase
+  docker-compose.yml      # db (Postgres 17), migrate, auth, api, worker, web, rustfs (S3)
 ```
 
-**Tooling:** `uv` (Python workspaces), `pnpm` workspaces (frontend), `ruff` + `mypy`, `eslint` + `tsc`, Supabase CLI for local development.
+**Tooling:** `uv` (Python workspaces), `pnpm` workspaces (frontend), `ruff` + `mypy`, `eslint` + `tsc`, Docker Compose for the local Postgres and RustFS.
 
 ### Daily workflow
 
 ```bash
-supabase start                         # local Postgres (Supabase CLI until #328)
-supabase migration up --local            # apply platform migrations
+docker compose up -d --wait db rustfs    # plain Postgres 17 (pgTAP included) and RustFS
+uv run erp db migrate                    # apply platform migrations (erp db status, erp db reset)
 pnpm --filter @justerp/auth dev          # auth sidecar on :8001
 uv run erp modules install --all         # migrate + sync metadata
 uv run erp tenant create demo --admin-email admin@example.com --with-sample-data
@@ -1818,19 +1819,21 @@ All documentation is written in **Docusaurus**: one site in `apps/docs` with an 
 
 The `deploy/helm/justerp` chart runs a distribution built by `erp build` (9.8):
 
-| Resource                | Purpose                                                                                    |
-| ----------------------- | ------------------------------------------------------------------------------------------ |
-| `api` Deployment + HPA  | Stateless FastAPI pods; readiness and liveness on `/health`                                |
-| `worker` Deployments    | One Deployment per queue pool (`default`, `long`, `events`, `webhooks`), scaled separately |
-| `web` Deployment        | Static frontend                                                                            |
-| `migrate` Job           | Helm `pre-install` / `pre-upgrade` hook running `erp modules upgrade --all`                |
-| Ingress                 | Routes `/api` to `api` and everything else to `web`; TLS via cert-manager                  |
-| ConfigMap / Secret refs | Non-secret config in values; secrets from existing Secrets or External Secrets             |
-| PodDisruptionBudgets    | Keep `api` and `worker` available during node drains                                       |
+| Resource                | Purpose                                                                                     |
+| ----------------------- | ------------------------------------------------------------------------------------------- |
+| `api` Deployment + HPA  | Stateless FastAPI pods; readiness and liveness on `/health`                                 |
+| `worker` Deployments    | One Deployment per queue pool (`default`, `long`, `events`, `webhooks`), scaled separately  |
+| `auth` Deployment       | BetterAuth sidecar: public listener (`/auth`) and cluster-internal admin listener           |
+| `web` Deployment        | Static frontend                                                                             |
+| `migrate` Job           | Helm `pre-install` / `pre-upgrade` hook: `erp db migrate`, then `erp modules upgrade --all` |
+| Ingress                 | Routes `/api` to `api`, `/auth` to `auth` and the rest to `web`; TLS via cert-manager       |
+| ConfigMap / Secret refs | Non-secret config in values; secrets from existing Secrets or External Secrets              |
+| PodDisruptionBudgets    | Keep `api`, `auth` and `worker` available during node drains                                |
 
-- **Supabase** is external (Supabase Cloud or a separately managed self-hosted install); the chart takes its URL, keys, and database connection as values.
+- **PostgreSQL** is external: any Postgres 17 (self-managed, RDS, Cloud SQL, Neon, ...) with `pgcrypto`; the chart takes one connection URL per role (engine, worker, auth, migrate) from existing Secrets.
+- **Auth sidecar** runs as its own Deployment; the ingress routes `/auth` to its public listener, and its internal listener stays inside the cluster.
 - **Object storage** is RustFS as an optional subchart, or any external S3 endpoint.
-- **Dedicated tenant tier** (Section 5) is one Helm release per dedicated customer, pointing at that customer's Supabase project.
+- **Dedicated tenant tier** (Section 5) is one Helm release per dedicated customer, pointing at that customer's own database.
 
 ---
 
@@ -1853,12 +1856,12 @@ Standalone module repositories run the same levels with `erp test` (9.10), inclu
 
 ## 23. Security Considerations
 
-- **Single data path:** the `anon` and `authenticated` database roles get no grants on business tables (no reads either); module schemas are not exposed through PostgREST; live updates are hint-only SSE (no row data, refetch through the API).
+- **Single data path:** no role but `erp_engine` gets grants on business tables (no reads either); no client connects to the database; live updates are hint-only SSE (no row data, refetch through the API).
 - **RLS forced** on all tenant tables, including for the table owner.
 - **No raw SQL from users:** filters and reports compile from whitelisted metadata.
 - **Expressions are parsed,** never `eval`'d (frontend and backend).
 - **Module trust:** only first-party code runs in-process. Third-party code runs as remote modules or in the script sandbox. On the hosted multi-tenant service only first-party or vetted, signed modules are installed in-process, because in-process code can read every tenant's data (9.15).
-- **Secrets:** stored in a secrets manager or Supabase Vault, never in metadata or module YAML.
+- **Secrets:** stored in a secrets manager and passed as environment variables, never in metadata or module YAML.
 - **Signed webhooks** with timestamps for replay protection, both directions.
 - **Rate limiting** per user, tenant, and service account.
 - **The auth sidecar is the only identity provider:** no token issuer, signing keys or password storage in the engine; they live in the BetterAuth sidecar and the `identity` schema. The engine's only credential store is hashed personal API keys (15.1).
@@ -1875,12 +1878,12 @@ Standalone module repositories run the same levels with `erp test` (9.10), inclu
 | Large lists          | Keyset pagination, indexes on `(tenant_id, <sort field>)`, only requested fields selected |
 | Custom field filters | Per-tenant partial expression indexes on JSONB paths                                      |
 | Heavy reads          | Read replica for reports and exports; no OLAP store until the thresholds of 18 are met    |
-| Aggregates           | Materialized views refreshed by pg_cron                                                   |
+| Aggregates           | Materialized views refreshed by a scheduled worker job                                    |
 | Slow side effects    | Async handlers and jobs, never in the request                                             |
 | Hot counters         | Naming series counters in their own rows, short row locks                                 |
 | API scaling          | Stateless FastAPI instances behind a load balancer                                        |
 | Worker scaling       | Separate worker pools per queue (`long` isolated from `events`)                           |
-| Big tenants          | Dedicated Supabase project tier, same codebase                                            |
+| Big tenants          | Dedicated database tier, same codebase                                                    |
 
 **Targets to validate in the proof of concept:** list endpoint p95 under 200 ms at 1M rows per entity; document save p95 under 300 ms including hooks.
 
@@ -2192,9 +2195,9 @@ Settled decisions come first, with the ADR where there is one. Open decisions fo
 | Decision               | Options                                                | Recommendation                                                                                             |
 | ---------------------- | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
 | Runtime module install | Module artifact format and store (wheel + OCI, signed) | Signed wheel plus a built frontend bundle in a module store; decide before the hosted service opens (9.15) |
-| Dedicated tenant tier  | Supabase project per tenant                            | Design-compatible now, build when a customer needs it                                                      |
+| Dedicated tenant tier  | Database per tenant                                    | Design-compatible now, build when a customer needs it                                                      |
 | Marketplace and review | Hosted marketplace and a module review process         | Needed only at public launch                                                                               |
 
 ---
 
-_Note: Supabase-specific details (pooler behavior, plan limits) reflect knowledge as of mid-2026 and should be checked against the current Supabase documentation before implementation._
+_Note: pooler details (6.6) reflect PgBouncer as of late 2026; check its documentation before deployment._
