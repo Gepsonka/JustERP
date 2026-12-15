@@ -20,7 +20,6 @@ from erp_core.db import (
     MembershipRevokedError,
     close_pool,
     engine_transaction_for,
-    get_pool,
 )
 from erp_core.testing import create_identity_user, delete_identity_user
 

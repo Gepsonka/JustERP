@@ -2,11 +2,11 @@
 
 Tenant isolation is the engine's job (issue #343, ``ARCHITECTURE.md`` §5,
 §6.4, §15.4, §22, §23): every statement carries its tenant, and the
-runtime guard refuses any that does not. This suite proves it at the API. Two real tenants A and B, each with a user, are
-seeded per test through the same tables the API reads; everything seeded
-is deleted afterwards. The JWT layer is stubbed via
-``dependency_overrides`` (as in the other API tests); only the database
-leg is real.
+runtime guard refuses any that does not. This suite proves it at the API.
+Two real tenants A and B, each with a user, are seeded per test through the
+same tables the API reads; everything seeded is deleted afterwards. The JWT
+layer is stubbed via ``dependency_overrides`` (as in the other API tests);
+only the database leg is real.
 
 Every route the app serves — enumerated from the mounted routes, not the
 OpenAPI schema — must be either covered by an isolation scenario in

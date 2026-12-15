@@ -37,6 +37,7 @@ import re
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from functools import lru_cache
+from typing import cast
 
 import sqlglot
 from sqlglot import exp
@@ -111,6 +112,7 @@ class ScopeAnalysis:
 
     @property
     def ok(self) -> bool:
+        """Whether no violation was found."""
         return not self.violations
 
 
@@ -152,7 +154,7 @@ def analyze(sql: str) -> ScopeAnalysis:
     checker = _Checker()
     for statement in statements:
         if statement is not None:
-            checker.check_statement(statement)
+            checker.check_statement(cast("exp.Expression", statement))
     return ScopeAnalysis(
         violations=tuple(checker.violations),
         tenant_params=frozenset(checker.params),
@@ -275,31 +277,33 @@ class _Checker:
             if isinstance(node, _BLOCK_TYPES):
                 block_for(node)
         for table in statement.find_all(exp.Table):
-            if not self._is_relation(table):
-                continue
-            owner = self._block_of(table)
-            if owner is None:
-                continue
-            block = block_for(owner)
-            alias = table.alias_or_name.lower()
-            block.aliases.add(alias)
-            key = table_key(table)
-            if isinstance(owner, exp.Insert) and self._is_insert_target(owner, table):
-                continue  # checked by _check_insert
-            if key in cte_names:
-                continue
-            if key in MEMBER_TABLES:
-                block.sources[alias] = _Source(
-                    key=key, alias=alias, column=MEMBER_TABLES[key], member=True
-                )
-            elif is_tenant_table(key):
-                block.sources[alias] = _Source(key=key, alias=alias, column=_tenant_key_column(key))
+            owner = self._block_of(table) if self._is_relation(table) else None
+            if owner is not None:
+                self._register_table(block_for(owner), owner, table, cte_names)
         for node in statement.walk():
             if isinstance(node, exp.Subquery) and node.alias:
                 owner = self._block_of(node)
                 if owner is not None:
                     block_for(owner).aliases.add(node.alias.lower())
         return blocks
+
+    def _register_table(
+        self, block: _Block, owner: exp.Expression, table: exp.Table, cte_names: set[str]
+    ) -> None:
+        """Record ``table``'s alias in ``block`` and, if it is tenant data, as a source."""
+        alias = table.alias_or_name.lower()
+        block.aliases.add(alias)
+        key = table_key(table)
+        if isinstance(owner, exp.Insert) and self._is_insert_target(owner, table):
+            return  # checked by _check_insert
+        if key in cte_names:
+            return
+        if key in MEMBER_TABLES:
+            block.sources[alias] = _Source(
+                key=key, alias=alias, column=MEMBER_TABLES[key], member=True
+            )
+        elif is_tenant_table(key):
+            block.sources[alias] = _Source(key=key, alias=alias, column=_tenant_key_column(key))
 
     @staticmethod
     def _is_insert_target(insert: exp.Insert, table: exp.Table) -> bool:
@@ -331,7 +335,7 @@ class _Checker:
 
     def _anchor_using(self, block: _Block, edges: list[tuple[_Source, _Source]]) -> None:
         joins = block.node.args.get("joins") or []
-        earlier = [s for s in block.sources.values()]
+        earlier = list(block.sources.values())
         for join in joins:
             using = join.args.get("using") or []
             if not any(_ident(u) == _DEFAULT_KEY for u in using):
@@ -380,33 +384,41 @@ class _Checker:
 
     def _anchor_or(self, block: _Block, disjunction: exp.Or) -> None:
         """``(t.tenant_id = $1 OR t.tenant_id IS NULL)`` anchors ``t``."""
-        branches = list(_disjuncts(disjunction))
         anchored: _Source | None = None
         params: set[int] = set()
-        for branch in branches:
-            branch = _unwrap(branch)
-            if isinstance(branch, exp.Is) and isinstance(_unwrap(branch.expression), exp.Null):
-                source = self._resolve_key_column(block, _unwrap(branch.this))
-                if source is None or (anchored is not None and source is not anchored):
-                    return
-                anchored = source
-                continue
-            if isinstance(branch, exp.EQ):
-                left, right = _unwrap(branch.this), _unwrap(branch.expression)
-                source, param = self._resolve_key_column(block, left), _param_number(right)
-                if source is None:
-                    source, param = self._resolve_key_column(block, right), _param_number(left)
-                if source is None or param is None:
-                    return
-                if anchored is not None and source is not anchored:
-                    return
-                anchored = source
+        for branch in _disjuncts(disjunction):
+            matched = self._or_branch_source(block, _unwrap(branch))
+            if matched is None:
+                return
+            source, param = matched
+            if anchored is not None and source is not anchored:
+                return
+            anchored = source
+            if param is not None:
                 params.add(param)
-                continue
-            return
         if anchored is not None and params:
             anchored.anchored = True
             self.params.update(params)
+
+    def _or_branch_source(
+        self, block: _Block, branch: exp.Expression
+    ) -> tuple[_Source, int | None] | None:
+        """The source (and ``$n``, if any) one OR branch anchors, else ``None``.
+
+        A branch is either ``key IS NULL`` (no parameter) or ``key = $n``.
+        """
+        if isinstance(branch, exp.Is) and isinstance(_unwrap(branch.expression), exp.Null):
+            source = self._resolve_key_column(block, _unwrap(branch.this))
+            return None if source is None else (source, None)
+        if isinstance(branch, exp.EQ):
+            left, right = _unwrap(branch.this), _unwrap(branch.expression)
+            source, param = self._resolve_key_column(block, left), _param_number(right)
+            if source is None:
+                source, param = self._resolve_key_column(block, right), _param_number(left)
+            if source is None or param is None:
+                return None
+            return source, param
+        return None
 
     def _resolve_key_column(self, block: _Block, node: exp.Expression) -> _Source | None:
         """The tenant source whose tenant key ``node`` (a column) names."""
@@ -485,38 +497,50 @@ class _Checker:
         position = columns.index(tenant_column)
         source = insert.expression
         if isinstance(source, exp.Values):
-            for row in source.expressions:
-                values = row.expressions if isinstance(row, exp.Tuple) else [row]
-                value = _unwrap(values[position]) if position < len(values) else None
-                param = _param_number(value) if value is not None else None
-                if param is None:
-                    self.violations.append(
-                        f"{key}: the INSERT must take {tenant_column} from a $n parameter"
-                    )
-                    return
-                self.params.add(param)
-            return
+            self._check_values_insert(key, tenant_column, position, source)
+        elif not self._select_insert_is_scoped(source, position, blocks):
+            self.violations.append(
+                f"{key}: the INSERT must take {tenant_column} from a $n parameter "
+                "or an anchored tenant column"
+            )
+
+    def _check_values_insert(
+        self, key: str, tenant_column: str, position: int, values_node: exp.Values
+    ) -> None:
+        """Every ``VALUES`` row must take the tenant column from a ``$n`` parameter."""
+        for row in values_node.expressions:
+            values = row.expressions if isinstance(row, exp.Tuple) else [row]
+            value = _unwrap(values[position]) if position < len(values) else None
+            param = _param_number(value) if value is not None else None
+            if param is None:
+                self.violations.append(
+                    f"{key}: the INSERT must take {tenant_column} from a $n parameter"
+                )
+                return
+            self.params.add(param)
+
+    def _select_insert_is_scoped(
+        self, source: exp.Expression | None, position: int, blocks: dict[int, _Block]
+    ) -> bool:
+        """Whether an ``INSERT ... SELECT`` takes the tenant column from a ``$n``/anchored key."""
         select = source
         while isinstance(select, exp.Subquery):
             select = select.this
-        if isinstance(select, exp.Select):
-            projections = select.expressions
-            value = _unwrap(projections[position]) if position < len(projections) else None
-            if isinstance(value, exp.Alias):
-                value = _unwrap(value.this)
-            param = _param_number(value) if value is not None else None
-            if param is not None:
-                self.params.add(param)
-                return
-            block = blocks.get(id(select))
-            if block is not None and value is not None:
-                peer = self._resolve_key_column(block, value)
-                if peer is not None and peer.anchored:
-                    return
-        self.violations.append(
-            f"{key}: the INSERT must take {tenant_column} from a $n parameter "
-            "or an anchored tenant column"
-        )
+        if not isinstance(select, exp.Select):
+            return False
+        projections = select.expressions
+        value = _unwrap(projections[position]) if position < len(projections) else None
+        if isinstance(value, exp.Alias):
+            value = _unwrap(value.this)
+        param = _param_number(value) if value is not None else None
+        if param is not None:
+            self.params.add(param)
+            return True
+        block = blocks.get(id(select))
+        if block is None or value is None:
+            return False
+        peer = self._resolve_key_column(block, value)
+        return peer is not None and peer.anchored
 
 
 def _ident(node: exp.Expression) -> str:
@@ -543,7 +567,7 @@ def _param_number(node: exp.Expression | None) -> int | None:
 
 
 def _conjuncts(node: exp.Expression) -> Iterable[exp.Expression]:
-    node = node.unnest() if isinstance(node, exp.Paren) else node
+    node = cast("exp.Expression", node.unnest()) if isinstance(node, exp.Paren) else node
     if isinstance(node, exp.And):
         yield from _conjuncts(node.this)
         yield from _conjuncts(node.expression)
@@ -552,7 +576,7 @@ def _conjuncts(node: exp.Expression) -> Iterable[exp.Expression]:
 
 
 def _disjuncts(node: exp.Expression) -> Iterable[exp.Expression]:
-    node = node.unnest() if isinstance(node, exp.Paren) else node
+    node = cast("exp.Expression", node.unnest()) if isinstance(node, exp.Paren) else node
     if isinstance(node, exp.Or):
         yield from _disjuncts(node.this)
         yield from _disjuncts(node.expression)

@@ -17,4 +17,6 @@ from erp_core.data.connection import GUARD_ENV
 
 
 def pytest_configure(config: pytest.Config) -> None:
+    """Default the tenant SQL guard to ``enforce`` for the whole test session."""
+    del config  # required hook argument; pytest matches it by name
     os.environ.setdefault(GUARD_ENV, "enforce")

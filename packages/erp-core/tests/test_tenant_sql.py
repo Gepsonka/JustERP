@@ -18,7 +18,11 @@ from erp_core.data import (
 
 CASES: list[tuple[str, bool]] = [
     (
-        "SELECT a.x FROM sales.order a JOIN crm.party p ON p.tenant_id = a.tenant_id AND p.id=a.party WHERE a.tenant_id = $1::uuid",
+        (
+            "SELECT a.x FROM sales.order a"
+            " JOIN crm.party p ON p.tenant_id = a.tenant_id AND p.id=a.party"
+            " WHERE a.tenant_id = $1::uuid"
+        ),
         True,
     ),
     (
@@ -29,7 +33,10 @@ CASES: list[tuple[str, bool]] = [
     ("SELECT * FROM sales.order WHERE tenant_id = $2 AND id = $1", True),
     ("SELECT * FROM sales.order WHERE tenant_id = $2 OR id = $1", False),
     (
-        "INSERT INTO core.role (tenant_id, name) VALUES ($1, $2) ON CONFLICT (tenant_id, name) DO NOTHING",
+        (
+            "INSERT INTO core.role (tenant_id, name) VALUES ($1, $2)"
+            " ON CONFLICT (tenant_id, name) DO NOTHING"
+        ),
         True,
     ),
     ("INSERT INTO core.role (name) VALUES ($2)", False),
@@ -42,11 +49,17 @@ CASES: list[tuple[str, bool]] = [
     ("DELETE FROM s.t WHERE id = ANY($1)", False),
     ("DELETE FROM s.t WHERE tenant_id = $3 AND id = ANY($1)", True),
     (
-        "SELECT * FROM s.t t WHERE t.tenant_id=$1 AND EXISTS (SELECT 1 FROM s.u u WHERE u.tenant_id = t.tenant_id AND u.x = t.id)",
+        (
+            "SELECT * FROM s.t t WHERE t.tenant_id=$1"
+            " AND EXISTS (SELECT 1 FROM s.u u WHERE u.tenant_id = t.tenant_id AND u.x = t.id)"
+        ),
         True,
     ),
     (
-        "SELECT * FROM s.t t WHERE t.tenant_id=$1 AND EXISTS (SELECT 1 FROM s.u u WHERE u.x = t.id)",
+        (
+            "SELECT * FROM s.t t"
+            " WHERE t.tenant_id=$1 AND EXISTS (SELECT 1 FROM s.u u WHERE u.x = t.id)"
+        ),
         False,
     ),
     ("WITH x AS (SELECT * FROM s.t WHERE tenant_id=$1) SELECT * FROM x", True),
@@ -64,11 +77,18 @@ CASES: list[tuple[str, bool]] = [
     ("SELECT * FROM unnest($1::uuid[]) AS u(id)", True),
     ('SELECT id, display_name FROM core."user" WHERE id = ANY($1::uuid[])', False),
     (
-        'SELECT u.display_name FROM core.user_role ur JOIN core."user" u ON u.id = ur.user_id WHERE ur.tenant_id = $1',
+        (
+            'SELECT u.display_name FROM core.user_role ur JOIN core."user" u ON u.id = ur.user_id'
+            " WHERE ur.tenant_id = $1"
+        ),
         True,
     ),
     (
-        'SELECT u.display_name FROM core."user" u WHERE EXISTS (SELECT 1 FROM core.user_role ur WHERE ur.tenant_id = $1 AND ur.user_id = u.id)',
+        (
+            'SELECT u.display_name FROM core."user" u WHERE EXISTS'
+            " (SELECT 1 FROM core.user_role ur"
+            " WHERE ur.tenant_id = $1 AND ur.user_id = u.id)"
+        ),
         True,
     ),
     ('SELECT u.display_name FROM core."user" u', False),
@@ -167,7 +187,8 @@ async def test_global_tables_match_the_catalogue() -> None:
             "SELECT n.nspname || '.' || c.relname AS name"
             " FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
             " WHERE c.relkind IN ('r', 'p', 'v', 'm') AND NOT c.relispartition"
-            " AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'queue', 'pg_toast', 'extensions')"
+            " AND n.nspname NOT IN ('pg_catalog', 'information_schema',"
+            " 'queue', 'pg_toast', 'extensions')"
             " AND n.nspname NOT LIKE 'pg\\_%'"
             " AND NOT EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid"
             " AND a.attname = 'tenant_id' AND NOT a.attisdropped)"

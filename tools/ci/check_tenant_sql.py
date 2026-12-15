@@ -64,12 +64,15 @@ _BYPASS_CALLS = frozenset({"get_pool", "get_naming_pool", "acquire", "connect", 
 
 @dataclass(frozen=True)
 class Finding:
+    """One query that is not provably tenant-scoped."""
+
     path: str
     scope: str
     line: int
     message: str
 
     def render(self) -> str:
+        """The finding as a ``path:line [scope] message`` report line."""
         return f"{self.path}:{self.line} [{self.scope}] {self.message}"
 
 
@@ -205,12 +208,15 @@ def scan(root: Path) -> list[Finding]:
 
 @dataclass(frozen=True)
 class AllowEntry:
+    """One allow-list entry: a (path, scope) pair with the reason it is exempt."""
+
     path: str
     scope: str
     reason: str
 
 
 def load_allowlist(path: Path) -> list[AllowEntry]:
+    """Read the allow-list TOML (an empty list when the file does not exist)."""
     data = tomllib.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     entries: list[AllowEntry] = []
     for raw in data.get("allow", []):
@@ -249,6 +255,7 @@ def _iter_report(
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Scan the tree and print every unscoped query; exit 1 when any remains."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", type=Path, default=ROOT)
     parser.add_argument("--allowlist", type=Path, default=ALLOWLIST)

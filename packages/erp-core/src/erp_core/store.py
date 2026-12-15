@@ -414,8 +414,8 @@ class EntityStore:
         """Load the compiled entity and bind a store to it (one metadata read).
 
         Uses the same cached compile as the generic API, scoped to the
-        caller's tenant (customizations are read for ``tenant_id``). Raises :class:`NotFound` for unknown
-        entities.
+        caller's tenant (customizations are read for ``tenant_id``). Raises
+        :class:`NotFound` for unknown entities.
         """
         from erp_core.db import EngineTransaction
         from erp_core.metadata.compiler import get_compiled_entity

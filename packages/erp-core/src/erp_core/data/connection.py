@@ -114,22 +114,27 @@ class TenantConnection:
             check_tenant_scope(sql, args, self._tenant_id)
 
     async def fetch(self, query: str, *args: Any, **kwargs: Any) -> list[Any]:
+        """Run a guarded ``fetch`` on the tenant connection."""
         self._check(query, args)
         return await self._connection.fetch(query, *args, **kwargs)  # type: ignore[no-any-return]
 
     async def fetchrow(self, query: str, *args: Any, **kwargs: Any) -> Any:
+        """Run a guarded ``fetchrow`` on the tenant connection."""
         self._check(query, args)
         return await self._connection.fetchrow(query, *args, **kwargs)
 
     async def fetchval(self, query: str, *args: Any, **kwargs: Any) -> Any:
+        """Run a guarded ``fetchval`` on the tenant connection."""
         self._check(query, args)
         return await self._connection.fetchval(query, *args, **kwargs)
 
     async def execute(self, query: str, *args: Any, **kwargs: Any) -> str:
+        """Run a guarded ``execute`` on the tenant connection."""
         self._check(query, args)
         return await self._connection.execute(query, *args, **kwargs)  # type: ignore[no-any-return]
 
     async def executemany(self, command: str, args: Iterable[Sequence[Any]], **kwargs: Any) -> None:
+        """Run a guarded ``executemany``; every row is checked against the tenant."""
         rows = list(args)
         if guard_mode() == "enforce":
             analysis = analyze(command)
@@ -139,10 +144,12 @@ class TenantConnection:
         await self._connection.executemany(command, rows, **kwargs)
 
     def cursor(self, query: str, *args: Any, **kwargs: Any) -> Any:
+        """Open a guarded cursor on the tenant connection."""
         self._check(query, args)
         return self._connection.cursor(query, *args, **kwargs)
 
     async def prepare(self, query: str, **kwargs: Any) -> Any:
+        """Prepare a statement, rejecting it when the analysis finds violations."""
         if guard_mode() == "enforce" and analyze(query).violations:
             check_tenant_scope(query, (), self._tenant_id)
         return await self._connection.prepare(query, **kwargs)
@@ -156,6 +163,7 @@ class TenantConnection:
         schema_name: str | None = None,
         **kwargs: Any,
     ) -> str:
+        """Copy rows into a table, rejecting rows that do not belong to this tenant."""
         rows = list(records)
         key = f"{schema_name}.{table_name}" if schema_name else table_name
         if guard_mode() == "enforce" and is_tenant_table(key.lower()):
@@ -170,6 +178,7 @@ class TenantConnection:
         )
 
     def transaction(self, **kwargs: Any) -> Any:
+        """Start a transaction on the underlying connection."""
         return self._connection.transaction(**kwargs)
 
     def __getattr__(self, name: str) -> Any:
