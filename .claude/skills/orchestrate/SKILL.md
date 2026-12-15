@@ -1,13 +1,13 @@
 ---
 name: orchestrate
-description: Orchestrate JustERP implementation. Delegate GitHub issues to pi coding agents running headless in separate git worktrees, review their work, send change requests back to the same agent, then open a PR and merge it once CI is green. Use when the user asks to implement, delegate, dispatch or work through tickets/issues/the roadmap with pi agents, or says "orchestrate".
+description: Orchestrate JustERP implementation. Delegate GitHub issues to Claude subagents spawned inside Claude Code (the Agent tool; Opus at medium effort for large or cross-cutting tickets, Sonnet at high effort otherwise), each working in its own git worktree; get their work reviewed by Claude reviewer subagents, send change requests back to the same subagent, then open a PR and merge it once the checks are green. Use when the user asks to implement, delegate, dispatch or work through tickets/issues/the roadmap, or says "orchestrate".
 ---
 
-# Orchestrate tickets with pi agents
+# Orchestrate tickets with Claude subagents
 
-You are the orchestrator. You do not write the feature code yourself. You pick tickets, brief a pi agent per ticket, review what it produces, send it back until it is right, then ship it: PR, green CI, merge.
+You are the orchestrator. You do not write the feature code yourself. You pick tickets, brief one Claude subagent per ticket (spawned with the Agent tool inside Claude Code), review what it produces, send it back until it is right, then ship it: PR, green CI, merge.
 
-Scripts live in `.claude/skills/orchestrate/scripts/`. State for each ticket lives in `.orchestrator/issue-<n>/` (gitignored). Worktrees live next to the repo in `../JustERP-worktrees/issue-<n>` on branch `pi/issue-<n>`.
+Scripts live in `.claude/skills/orchestrate/scripts/`. State for each ticket lives in `.orchestrator/issue-<n>/` (gitignored). Worktrees live next to the repo in `../JustERP-worktrees/issue-<n>` on branch `pi/issue-<n>` (the branch prefix is historical).
 
 ## GitHub access on this machine
 
@@ -28,22 +28,21 @@ The `GITHUB_TOKEN` environment variable holds a fine-grained token that can read
 
 ## 2. Dispatch
 
-For each ticket, run the dispatch script **in the background** (`run_in_background: true`). It returns when the agent finishes, and you are notified then.
+Implementers are **Claude subagents inside Claude Code**, not external agents (maintainer's decision, 1 Dec 2026). For each ticket:
 
-```bash
-.claude/skills/orchestrate/scripts/dispatch.sh <issue-number>
-```
+1. Write the ticket's notes to `.orchestrator/issue-<n>/notes.md` (see below).
+2. Prepare the worktree, dependencies and the branch's private stack (set `ORCH_STACK=0` for docs- or CI-only tickets that need no database):
 
-The script:
+   ```bash
+   .claude/skills/orchestrate/scripts/setup-ticket.sh <issue-number>
+   ```
 
-- creates the worktree from `origin/master`;
-- installs dependencies offline;
-- writes the brief (issue title, body and acceptance criteria, plus the rules in `agent-brief.md`);
-- runs `pi -p` with a fixed session id, so feedback later reaches the same agent with its context.
+3. Spawn the implementer with the **Agent tool** (`subagent_type: "general-purpose"`, background). Model and effort by complexity: `model: "opus"`, `effort: "medium"` for large, cross-cutting or security-heavy tickets; `model: "sonnet"`, `effort: "high"` for everything else. The prompt is short: the worktree path and branch, "read `.claude/skills/orchestrate/agent-brief.md` and `.orchestrator/issue-<n>/notes.md` first", the issue number to read with `gh issue view`, the stack rules (only the ports in `.stack.env`), never push, and end with the agent-brief report shape.
+4. When it reports, write `needs-review` to `.orchestrator/issue-<n>/status` (`setup-ticket.sh` writes `running`; `cleanup.sh` and `merge.sh` refuse a running ticket).
 
-Every agent run uses the model `opencode-go/deepseek-v4.1-flash` (DeepSeek V4.1 Flash via OpenCode Go), set in `scripts/common.sh`. Do not switch models per ticket. If the model is unavailable, stop and tell the user rather than falling back to another one.
+Change requests go to the **same** subagent with `SendMessage` (its agent id from the spawn result), so it keeps its context.
 
-Options are environment variables: `ORCH_THINKING` (pi `--thinking` level), `ORCH_BASE` (base branch, default `master`).
+The older headless path (`dispatch.sh`/`feedback.sh` running `pi` on `opencode-go/deepseek-v4.1-flash`, set in `scripts/common.sh`) still exists but is not used unless the maintainer asks for it.
 
 Add extra guidance for one ticket by writing it to `.orchestrator/issue-<n>/notes.md` before dispatching; the brief includes it. Use this for decisions the issue leaves open, or for files to stay out of.
 
@@ -68,7 +67,7 @@ Every ticket gets its own local Supabase stack (database with the real auth sche
 .claude/skills/orchestrate/scripts/branch-stack.sh down <issue>          # stop and delete its data
 ```
 
-- `dispatch.sh` starts it before the agent runs and tells the agent to load `<worktree>/.stack.env` (database, Auth and API URLs); set `ORCH_STACK=0` to skip it.
+- `setup-ticket.sh` starts it before the implementer is spawned, and the brief tells it to load `<worktree>/.stack.env` (database, Auth and API URLs); set `ORCH_STACK=0` to skip it.
 - `review.sh --db` uses it (migrations from scratch on first start, pgTAP, modules) instead of the shared database.
 - `serve.sh <issue>` runs the ticket's API and web app against it and prints where the demo login is (`.orchestrator/issue-<n>/stack-demo.env`, mode 600; never print or paste the password).
 - `cleanup.sh` removes it after the merge.
@@ -82,21 +81,21 @@ Every ticket stack (Supabase containers, its RustFS, their volumes and network) 
 - `cleanup.sh` already removes a ticket's stack, volumes and network after the merge.
 - `scripts/prune-docker.sh [--dry-run] [--df]` removes the stacks of tickets that no longer have an active state directory (finished, archived, dropped, crashed) and any exited JustERP container, together with their volumes and networks, in a few batched Docker calls. It never touches other projects' containers (the user's chapek-platform and anything not named `justerp-b<N>` / `supabase_*_justerp-b<N>`), never the main dev stack `justerp` (only with `--include-main`, on the user's say-so), and keeps the stack of every ticket that is running, in review, failed or held.
 - Run it as part of every 40-minute check (step 2 of `check-prompt.md`) and whenever a ticket is cleaned up or dropped. Stop a held ticket's stack only if the machine is struggling and say so.
-- Pi agents are told in their brief to leave nothing behind and never to prune, stop or remove anything that is not theirs.
+- Implementers are told in their brief to leave nothing behind and never to prune, stop or remove anything that is not theirs.
 
 ## Repository skills
 
-The repo's conventions live in `skills/*.md` (clean code, FastAPI, Supabase, React, frontend testing, MCP, docs) and are also exposed to the main agent as Claude skills under `.claude/skills/<name>/SKILL.md` (symlinks to the same files, so there is one copy). Pi agents do not get pi's own skill catalogue (`--no-skills`: it is about 40 KB of every request); instead `dispatch.sh` writes an index of `skills/*.md` (name, when to use, path) into every brief and the agent reads the matching files on demand, in ranges. When you review, check the work against the same files. The `orchestrate` skill itself is never listed to workers. To add a skill, add `skills/NAME.md` with `name:` and `description:` front matter and a symlink `.claude/skills/NAME/SKILL.md` (`ln -s ../../../skills/NAME.md`).
+The repo's conventions live in `skills/*.md` (clean code, FastAPI, Supabase, React, frontend testing, MCP, docs) and are also exposed to the main agent as Claude skills under `.claude/skills/<name>/SKILL.md` (symlinks to the same files, so there is one copy). Implementer subagents read the matching `skills/*.md` files on demand, in ranges (`agent-brief.md` tells them which). When you review, check the work against the same files. The `orchestrate` skill itself is never listed to workers. To add a skill, add `skills/NAME.md` with `name:` and `description:` front matter and a symlink `.claude/skills/NAME/SKILL.md` (`ln -s ../../../skills/NAME.md`).
 
 ## The 40-minute check timer (always armed)
 
-The main agent must never lose track of the pi agents. **Whenever you dispatch an agent (`dispatch.sh`) or send feedback (`feedback.sh`), make sure a check timer is armed**, and re-arm it at the end of every check:
+The main agent must never lose track of its subagents. **Whenever you spawn an implementer or send it change requests, make sure a check timer is armed**, and re-arm it at the end of every check:
 
 1. Call `CronList`. If a one-shot check job is already pending, you are done.
 2. Otherwise run `.claude/skills/orchestrate/scripts/next-check.sh` (prints the cron expression 40 minutes from now) and call `CronCreate` with `recurring: false`, that expression, and as the prompt the whole text of `.claude/skills/orchestrate/check-prompt.md`.
 3. When the timer fires, the prompt tells you to inspect every ticket (status, commits, idle time, final report, API errors, load, stacks), unstick or restart agents, review finished ones, dispatch the next ticket if there is room, log the result in `.orchestrator/progress.md`, and arm the next timer (its last step).
 
-Why a chain of one-shots and not one recurring job: cron fires at fixed minutes, so `*/40` gives uneven gaps and the scheduler adds a per-job delay; each one-shot is placed exactly 40 minutes after the previous check. The timers live in the session (`CronCreate` is session-only): after a restart, or whenever `CronList` is empty and agents exist, arm one first thing. `dispatch.sh` prints a reminder as a safety net. Change the interval only with the user's say-so (`ORCH_CHECK_MINUTES`).
+Why a chain of one-shots and not one recurring job: cron fires at fixed minutes, so `*/40` gives uneven gaps and the scheduler adds a per-job delay; each one-shot is placed exactly 40 minutes after the previous check. The timers live in the session (`CronCreate` is session-only): after a restart, or whenever `CronList` is empty and agents exist, arm one first thing. Change the interval only with the user's say-so (`ORCH_CHECK_MINUTES`).
 
 ## 3. Review
 
@@ -110,7 +109,7 @@ The user's directive: **review is outsourced to subagents, each covering one par
    - `quality`: runs `review.sh <n> --only static [--docs]` (ruff, format, mypy, typecheck, theme, licenses, docs build), then reads the diff for clean code, conventions, docs, i18n, design-system rules. Verdict kind `quality`.
    - `tests`: runs `review.sh <n> --only tests --db` (private database, private stack, pytest per module, vitest, pgTAP), diagnoses failures, and judges whether the new tests prove the acceptance criteria. Verdict kind `tests`.
 3. While they work, the orchestrator runs the e2e part: `scripts/review.sh <n> --only e2e` (every hermetic Playwright spec on the ticket's own port). When the ticket adds a live-stack project (`pnpm test:e2e:live`, as #58 did), run it too with the stack environment sourced inside a subshell (never print values). For a change that cannot affect the browser (tests, docs, CI files only) record `review.sh <n> --waive-e2e "<reason>"` instead; say so in the PR.
-4. The subagents' final reports arrive as notifications. Read them, and decide: any BLOCKER or MAJOR goes back to the coding agent with `feedback.sh` (merge the findings into one numbered message, quote paths and reproductions); small unambiguous fixes can be done by the orchestrator as before (then the verdicts are void: rerun the affected parts). A reviewer's FAIL can be overridden only with a reason, by recording the verdict yourself: `scripts/review-verdict.sh <n> <kind> PASS "orchestrator accepted: <reason>"`.
+4. The subagents' final reports arrive as notifications. Read them, and decide: any BLOCKER or MAJOR goes back to the implementer subagent with `SendMessage` (merge the findings into one numbered message, quote paths and reproductions); small unambiguous fixes can be done by the orchestrator as before (then the verdicts are void: rerun the affected parts). A reviewer's FAIL can be overridden only with a reason, by recording the verdict yourself: `scripts/review-verdict.sh <n> <kind> PASS "orchestrator accepted: <reason>"`.
 5. `review.sh` writes `reviewed-sha` (what `merge.sh --local-green` checks) once the three mechanical parts (static, tests, e2e) match the current commit AND the current master, and the three verdicts (functionality, quality, tests) match the ticket's OWN change set (the patch-id of `git diff origin/master...HEAD`, recorded by `review-verdict.sh`). `review.sh <n> --finalize` re-checks. Consequences: when master moves (any merge), merge it into the branch and rerun the three mechanical parts yourself (cheap: `--only static`, `--only tests --db`, `--only e2e`, no subagents needed); the verdicts survive as long as the merge did not change the ticket's own lines. A push by the coding agent that changes the ticket's own diff voids the verdicts: spawn the reviewers again (they only need to look at what changed since their last report, say so in their prompt).
 6. Run at most two tickets' reviews at once (each ticket: up to three subagents plus the e2e run); the machine's load average must stay under about 60 (`uptime`). Subagents are read-only on the worktree and use only the ticket's own services.
 
@@ -189,13 +188,11 @@ Once `review.sh` passes, test the feature by hand as a user would, in the built-
 
 ### Not satisfactory: send it back
 
-Write specific, numbered change requests. Each one names the file, what is wrong, and what done looks like. Then send them to the same agent in the background:
+Write specific, numbered change requests. Each one names the file, what is wrong, and what done looks like. Send them in ONE message to the same implementer subagent with `SendMessage` (to: its agent id), and set the ticket's status back to `running`:
 
-```bash
-.claude/skills/orchestrate/scripts/feedback.sh <issue-number> <<'EOF'
+```text
 1. packages/erp-core/src/erp_core/naming.py: counters are read without a row lock, so two concurrent inserts can get the same name. Use SELECT ... FOR UPDATE on the counter row, and add a test that runs two inserts concurrently.
 2. ...
-EOF
 ```
 
 Review again when it finishes. After **3 rounds** that still are not satisfactory, stop and report to the user: what is still wrong, and whether to take it over, re-scope the ticket, or drop it.

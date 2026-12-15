@@ -133,10 +133,16 @@ def test_verify_python_imports(tmp_path: Path) -> None:
 
 
 def test_verify_python_imports_survives_aborting_binding(tmp_path: Path) -> None:
-    """A binding that aborts (not raises) cannot kill the caller: subprocess."""
+    """A binding that kills the interpreter (not raises) cannot kill the caller: subprocess.
+
+    The binding ends the process with ``os._exit`` (a native abort on a missing
+    system library has the same effect on the caller) instead of ``os.abort()``:
+    SIGABRT makes macOS ReportCrash show a "Python quit unexpectedly" dialog on
+    every test run.
+    """
     lib = tmp_path / "lib"
     lib.mkdir()
-    (lib / "aborting_binding.py").write_text("import os\nos.abort()\n", encoding="utf-8")
+    (lib / "aborting_binding.py").write_text("import os\nos._exit(134)\n", encoding="utf-8")
     with pytest.raises(ValueError, match="still fails"):
         verify_python_imports("printing", ("aborting_binding",), lib_dirs=(str(lib),))
 
