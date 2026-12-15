@@ -11,8 +11,9 @@
  * cookie is set. A wrong, reused or expired token gets 400.
  */
 import type { BetterAuthPlugin } from "better-auth";
-import { APIError, createAuthEndpoint } from "better-auth/api";
+import { APIError, createAuthEndpoint, formCsrfMiddleware } from "better-auth/api";
 import { setSessionCookie } from "better-auth/cookies";
+import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "./passwords.ts";
 
 /** Verification identifier of an invitation token. */
 export function invitationIdentifier(token: string): string {
@@ -22,8 +23,31 @@ export function invitationIdentifier(token: string): string {
 /** Path of the public endpoint (under the BetterAuth base path). */
 export const INVITATION_SET_PASSWORD_PATH = "/invitation/set-password";
 
-const MIN_PASSWORD_LENGTH = 8;
-const MAX_PASSWORD_LENGTH = 128;
+/** The slice of BetterAuth's adapter the token clean-up needs. */
+interface VerificationStore {
+  deleteMany(input: {
+    model: string;
+    where: { field: string; value: string; operator?: "eq" | "starts_with" }[];
+  }): Promise<number>;
+}
+
+/**
+ * Delete every unused invitation token of a user. Called whenever the user
+ * gets a password by any path, so an old invitation link can never replace
+ * a password the owner set (or redeem a second time).
+ */
+export async function purgeInvitationTokens(
+  store: VerificationStore,
+  userId: string,
+): Promise<void> {
+  await store.deleteMany({
+    model: "verification",
+    where: [
+      { field: "value", value: userId },
+      { field: "identifier", value: "invitation:", operator: "starts_with" },
+    ],
+  });
+}
 
 function invalidToken(): APIError {
   return new APIError("BAD_REQUEST", { code: "INVALID_TOKEN", message: "Invalid token" });
@@ -42,8 +66,17 @@ export function invitationPlugin(): BetterAuthPlugin {
     endpoints: {
       setInvitationPassword: createAuthEndpoint(
         INVITATION_SET_PASSWORD_PATH,
-        { method: "POST" },
+        // Same CSRF checks as password sign-in, plus an explicit Origin
+        // check: this endpoint sets a session cookie.
+        { method: "POST", use: [formCsrfMiddleware] },
         async (ctx) => {
+          const origin = ctx.request?.headers.get("origin");
+          if (origin && !ctx.context.isTrustedOrigin(origin, { allowRelativePaths: false })) {
+            throw new APIError("FORBIDDEN", {
+              code: "INVALID_ORIGIN",
+              message: "Invalid origin",
+            });
+          }
           const token = stringField(ctx.body, "token");
           const newPassword = stringField(ctx.body, "newPassword");
           if (token === null || token === "") throw invalidToken();
@@ -65,18 +98,22 @@ export function invitationPlugin(): BetterAuthPlugin {
           if (!(await adapter.consumeVerificationValue(identifier))) throw invalidToken();
           const user = await adapter.findUserById(verification.value);
           if (!user) throw invalidToken();
+          // An invitation only ever sets the FIRST password. A user who already
+          // has one (set through recovery, the admin, a change) is refused
+          // like any invalid token, and their leftover links are dropped.
+          if (await adapter.findCredentialAccount(user.id)) {
+            await purgeInvitationTokens(ctx.context.adapter, user.id);
+            throw invalidToken();
+          }
 
           const hash = await ctx.context.password.hash(newPassword);
-          if (await adapter.findCredentialAccount(user.id)) {
-            await adapter.updatePassword(user.id, hash);
-          } else {
-            await adapter.createAccount({
-              userId: user.id,
-              providerId: "credential",
-              accountId: user.id,
-              password: hash,
-            });
-          }
+          await adapter.createAccount({
+            userId: user.id,
+            providerId: "credential",
+            accountId: user.id,
+            password: hash,
+          });
+          await purgeInvitationTokens(ctx.context.adapter, user.id);
           const verified = user.emailVerified ? user : { ...user, emailVerified: true };
           if (!user.emailVerified) await adapter.updateUser(user.id, { emailVerified: true });
           await adapter.deleteUserSessions(user.id);

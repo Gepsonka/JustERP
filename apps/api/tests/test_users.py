@@ -61,6 +61,7 @@ class FakeAdminClient:
         self.invite_calls: list[str] = []
         self.sent_recovery: list[str] = []
         self.revoked: list[str] = []
+        self.revoked_invitations: list[str] = []
         # Safe by default (sign-up disabled); tests flip this to unsafe.
         self.auth_config_value: AuthConfig | BaseException = AuthConfig(
             signup_enabled=False, email_verification_required=True
@@ -111,6 +112,9 @@ class FakeAdminClient:
 
     async def send_recovery_email(self, user_id: str) -> None:
         self.sent_recovery.append(user_id)
+
+    async def revoke_invitation(self, user_id: str) -> None:
+        self.revoked_invitations.append(user_id)
 
     async def revoke_sessions(self, user_id: str) -> int:
         self.revoked.append(user_id)
@@ -1164,3 +1168,41 @@ async def test_preregistered_attacker_cannot_accept(
         )
         assert accepted.status_code == 200, accepted.text
         assert accepted.json() == {"tenant_id": str(tenant["tenant_id"])}
+
+
+async def test_revoking_the_last_pending_invitation_ends_the_link(
+    setup: dict[str, Any], admin_client: FakeAdminClient
+) -> None:
+    """The sidecar's set-password link dies with the last pending invitation (any tenant)."""
+    email = f"linkend-{uuid.uuid4().hex[:8]}@test.example"
+    tenant_a, tenant_b = setup["a"], setup["b"]
+    async with (
+        _client_for(_ctx_for(tenant_a["tenant_id"], tenant_a["admin_id"])) as admin_a,
+        _client_for(_ctx_for(tenant_b["tenant_id"], tenant_b["admin_id"])) as admin_b,
+    ):
+        invite_a = (
+            await admin_a.post(
+                "/api/v1/users/invite",
+                json={"email": email, "role_ids": [str(tenant_a["sales_role"])]},
+            )
+        ).json()
+        identity_id = UUID(admin_client.users[email]["id"])
+        await _register_auth_user(setup, identity_id, email)
+        invite_b = (
+            await admin_b.post(
+                "/api/v1/users/invite",
+                json={"email": email, "role_ids": [str(tenant_b["sales_role"])]},
+            )
+        ).json()
+
+        # Tenant B still waits for the invitee: the link stays.
+        assert (
+            await admin_a.post(f"/api/v1/invitations/{invite_a['id']}/revoke")
+        ).status_code == 200
+        assert admin_client.revoked_invitations == []
+
+        # The last pending invitation is revoked: the link ends.
+        assert (
+            await admin_b.post(f"/api/v1/invitations/{invite_b['id']}/revoke")
+        ).status_code == 200
+        assert admin_client.revoked_invitations == [str(identity_id)]

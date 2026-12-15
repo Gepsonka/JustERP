@@ -33,7 +33,7 @@ export interface AuthClient {
   changePassword(currentPassword: string, newPassword: string): Promise<void>;
   /** Sends a confirmation link to the new address; the change applies once it is followed. */
   changeEmail(newEmail: string): Promise<void>;
-  /** Sets a password with the token from an invitation or recovery email. */
+  /** Sets a new password with the token from a recovery email (invitations use `acceptInvitation`). */
   resetPassword(token: string, newPassword: string): Promise<void>;
   /**
    * Redeems an invitation link: the sidecar finds the invitee from the token,

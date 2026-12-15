@@ -129,6 +129,10 @@ class AuthAdminClient(Protocol):
         """End every session of the user; return how many were revoked."""
         ...
 
+    async def revoke_invitation(self, user_id: str) -> None:
+        """Invalidate the user's unused set-password (invitation) link."""
+        ...
+
 
 def _payload(response: httpx.Response) -> dict[str, object]:
     try:
@@ -294,6 +298,14 @@ class HttpxAuthAdminClient:
         self._raise_for(response, "sign-out")
         revoked = _payload(response).get("revoked")
         return revoked if isinstance(revoked, int) else 0
+
+    async def revoke_invitation(self, user_id: str) -> None:
+        """Invalidate the user's unused set-password (invitation) link."""
+        response = await self._request("DELETE", f"/users/{user_id}/invitation")
+        if response.status_code == HTTPStatus.NOT_FOUND:
+            # The identity user is already gone, and its link with it.
+            return
+        self._raise_for(response, "invitation revocation")
 
 
 @dataclass(slots=True)

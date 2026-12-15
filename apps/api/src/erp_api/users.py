@@ -1382,7 +1382,27 @@ async def revoke_invitation(
         if existing is None:
             raise errors.NotFound(f"Unknown invitation {invitation_id} in this tenant")
         raise errors.ValidationError(f"A {existing['status']!s} invitation cannot be revoked")
+    await _revoke_invitation_link(tx, str(row["email"]))
     return await _invitation_out(tx, dict(row))
+
+
+async def _revoke_invitation_link(tx: TransactionContext, email: str) -> None:
+    """End the invitee's set-password link once no invitation is pending.
+
+    The sidecar mints one link per identity user, shared by every tenant
+    that invited the address: it is revoked only when the last pending
+    invitation (in any tenant) is gone. A sidecar failure raises, so the
+    revocation rolls back and can be retried.
+    """
+    remaining = await tx.connection.fetchval(
+        "SELECT count(*) FROM core.my_pending_invitations($1)", email
+    )
+    if int(remaining or 0) > 0:
+        return
+    identity_id = await tx.connection.fetchval("SELECT core.find_auth_user_id_by_email($1)", email)
+    if identity_id is None:
+        return
+    await get_admin_client().revoke_invitation(str(identity_id))
 
 
 @invitation_router.get(

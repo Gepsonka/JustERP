@@ -19,7 +19,10 @@ address never appears in the link or on the page), proves they own the
 address and marks it verified, and signs them in; they then see their
 pending invitations and accept to join the tenant with exactly the roles
 you chose. A link works once and for 7 days: a used, wrong or expired
-link shows an error and signs nobody in. Inviting someone who already uses JustERP in another
+link shows an error and signs nobody in. The link only ever sets the
+first password: once the account has one (through recovery or an
+admin), every unused invitation link of it stops working, and revoking
+the last pending invitation for the address ends its link too. Inviting someone who already uses JustERP in another
 tenant works the same way: they accept with their existing account and
 gain a second membership — no new login needed.
 
@@ -59,8 +62,8 @@ the access actions below.
 ## Deactivate, reactivate, remove
 
 **Deactivate** revokes access immediately: the member's token stops
-working on the very next request, and all their sessions are revoked. History is kept, and reactivation restores access. **Remove**
-goes further and deletes the membership (roles and profile assignments)
+working on the very next request, and all their sessions are revoked.
+History is kept, and reactivation restores access. **Remove** goes further and deletes the membership (roles and profile assignments)
 while keeping the history row.
 
 The last administrator can never be deactivated, removed, or demoted —

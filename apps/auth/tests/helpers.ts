@@ -72,9 +72,12 @@ export function memoryAuth(
 export async function publicCall(
   auth: ReturnType<typeof createAuth>,
   path: string,
-  init: { method?: string; body?: unknown; cookie?: string } = {},
+  init: { method?: string; body?: unknown; cookie?: string; origin?: string } = {},
 ): Promise<Response> {
-  const headers = new Headers({ origin: WEB_URL, "content-type": "application/json" });
+  const headers = new Headers({
+    origin: init.origin ?? WEB_URL,
+    "content-type": "application/json",
+  });
   if (init.cookie !== undefined) headers.set("cookie", init.cookie);
   return auth.handler(
     new Request(`${PUBLIC_URL}/auth${path}`, {

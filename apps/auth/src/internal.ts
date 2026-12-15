@@ -12,13 +12,11 @@ import { timingSafeEqual } from "node:crypto";
 import { generateId } from "better-auth";
 import { INVITATION_LINK_SECONDS, passwordLink, type Auth } from "./auth.ts";
 import type { AuthSettings } from "./config.ts";
-import { invitationIdentifier } from "./invitation.ts";
+import { invitationIdentifier, purgeInvitationTokens } from "./invitation.ts";
 import { MailUnavailableError, templates, type Mailer } from "./mailer.ts";
+import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, validPasswordLength } from "./passwords.ts";
 
 export const INTERNAL_PREFIX = "/internal/v1";
-
-/** Minimum password length (BetterAuth's default, repeated for clear errors). */
-const MIN_PASSWORD_LENGTH = 8;
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -83,10 +81,10 @@ function emailField(body: unknown): string | null {
 function passwordField(body: unknown): string | null | undefined {
   const raw = field(body, "password");
   if (raw === undefined || raw === null) return undefined;
-  return typeof raw === "string" && raw.length >= MIN_PASSWORD_LENGTH ? raw : null;
+  return typeof raw === "string" && validPasswordLength(raw) ? raw : null;
 }
 
-const PASSWORD_PROBLEM_DETAIL = `password needs at least ${MIN_PASSWORD_LENGTH} characters`;
+const PASSWORD_PROBLEM_DETAIL = `password needs ${MIN_PASSWORD_LENGTH} to ${MAX_PASSWORD_LENGTH} characters`;
 
 function passwordProblem(): InternalResponse {
   return problem(422, "invalid_password", PASSWORD_PROBLEM_DETAIL);
@@ -246,6 +244,8 @@ export function internalHandler(deps: InternalDependencies) {
           password: hash,
         });
       }
+      // A password is set: no old invitation link may replace it.
+      await purgeInvitationTokens(ctx.adapter, id);
     }
     return json(200, userOut((await findUser(id)) ?? user));
   }
@@ -257,6 +257,14 @@ export function internalHandler(deps: InternalDependencies) {
     const sessions = await ctx.internalAdapter.listSessions(id);
     await ctx.internalAdapter.deleteUserSessions(id);
     return json(200, { revoked: sessions.length });
+  }
+
+  /** The kernel revoked the invitation: its set-password link stops working. */
+  async function revokeInvitation(id: string): Promise<InternalResponse> {
+    const user = await findUser(id);
+    if (user === null) return problem(404, "unknown_user", "unknown user");
+    await purgeInvitationTokens((await auth.$context).adapter, id);
+    return json(204);
   }
 
   async function remove(id: string): Promise<InternalResponse> {
@@ -296,6 +304,15 @@ export function internalHandler(deps: InternalDependencies) {
     if (resource === "users" && id !== undefined && segments.length === 3 && method === "POST") {
       if (action === "recovery") return recover(id);
       if (action === "revoke-sessions") return revokeSessions(id);
+    }
+    if (
+      resource === "users" &&
+      id !== undefined &&
+      segments.length === 3 &&
+      action === "invitation" &&
+      method === "DELETE"
+    ) {
+      return revokeInvitation(id);
     }
     return problem(404, "not_found", "unknown internal endpoint");
   };

@@ -16,8 +16,13 @@ import { betterAuth, type BetterAuthOptions } from "better-auth";
 import { jwt } from "better-auth/plugins/jwt";
 import type { Pool } from "pg";
 import type { AuthSettings } from "./config.ts";
-import { INVITATION_SET_PASSWORD_PATH, invitationPlugin } from "./invitation.ts";
+import {
+  INVITATION_SET_PASSWORD_PATH,
+  invitationPlugin,
+  purgeInvitationTokens,
+} from "./invitation.ts";
 import { MailUnavailableError, templates, type Mailer } from "./mailer.ts";
+import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "./passwords.ts";
 import {
   accountFields,
   jwksFields,
@@ -61,6 +66,18 @@ export interface AuthDependencies {
   mailer: Mailer | null;
   /** Called after a password reset; `createAuth` marks the address verified. */
   onPasswordReset?: (userId: string) => Promise<void>;
+  /** Called whenever a user gets a password; `createAuth` drops their invitation tokens. */
+  onPasswordSet?: (userId: string) => Promise<void>;
+}
+
+/** The user id of a credential account record that carries a password, else null. */
+function passwordOwner(record: unknown): string | null {
+  if (typeof record !== "object" || record === null) return null;
+  const { providerId, userId, password } = record as Record<string, unknown>;
+  if (providerId !== undefined && providerId !== "credential") return null;
+  return typeof userId === "string" && typeof password === "string" && password !== ""
+    ? userId
+    : null;
 }
 
 async function deliver(
@@ -139,6 +156,8 @@ export function authOptions(
     },
     emailAndPassword: {
       enabled: true,
+      minPasswordLength: MIN_PASSWORD_LENGTH,
+      maxPasswordLength: MAX_PASSWORD_LENGTH,
       disableSignUp: !settings.signupEnabled,
       requireEmailVerification: settings.requireEmailVerification,
       resetPasswordTokenExpiresIn: RECOVERY_LINK_SECONDS,
@@ -151,6 +170,7 @@ export function authOptions(
         ),
       // A reset link reached the inbox, so the holder owns the address.
       onPasswordReset: async ({ user }) => {
+        await deps.onPasswordSet?.(user.id);
         if (!user.emailVerified) await deps.onPasswordReset?.(user.id);
       },
     },
@@ -164,6 +184,22 @@ export function authOptions(
       autoSignInAfterVerification: false,
     },
     databaseHooks: {
+      // A password set through any path (change, credential creation) ends
+      // every unused invitation link of the user.
+      account: {
+        create: {
+          after: async (account) => {
+            const owner = passwordOwner(account);
+            if (owner !== null) await deps.onPasswordSet?.(owner);
+          },
+        },
+        update: {
+          after: async (account) => {
+            const owner = passwordOwner(account);
+            if (owner !== null) await deps.onPasswordSet?.(owner);
+          },
+        },
+      },
       session: {
         create: {
           // The user directory shows the last sign-in.
@@ -199,6 +235,9 @@ export function createAuth(settings: AuthSettings, deps: AuthDependencies) {
   const auth = betterAuth(
     authOptions(settings, {
       ...deps,
+      onPasswordSet: async (userId) => {
+        await purgeInvitationTokens((await auth.$context).adapter, userId);
+      },
       onPasswordReset: async (userId) => {
         const context = await auth.$context;
         await context.internalAdapter.updateUser(userId, { emailVerified: true });

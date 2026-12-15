@@ -2809,6 +2809,7 @@ class _FakeAdminClient:
     def __init__(self) -> None:
         self.sent_recovery: list[str] = []
         self.revoked: list[str] = []
+        self.revoked_invitations: list[str] = []
 
     async def invite_user(self, email: str) -> str | None:
         return str(uuid.uuid4())
@@ -2834,6 +2835,9 @@ class _FakeAdminClient:
 
     async def send_recovery_email(self, user_id: str) -> None:
         self.sent_recovery.append(user_id)
+
+    async def revoke_invitation(self, user_id: str) -> None:
+        self.revoked_invitations.append(user_id)
 
     async def revoke_sessions(self, user_id: str) -> int:
         self.revoked.append(user_id)

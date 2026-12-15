@@ -396,3 +396,109 @@ describe("invitation clean-up", () => {
     );
   });
 });
+
+describe("invitation link hardening", () => {
+  async function plantInvitationToken(target: TestAuth, userId: string): Promise<string> {
+    const context = await target.auth.$context;
+    const token = `planted${userId.replace(/-/g, "")}`;
+    await context.internalAdapter.createVerificationValue({
+      value: userId,
+      identifier: `invitation:${token}`,
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    return token;
+  }
+
+  async function redeem(target: TestAuth, token: string, origin?: string): Promise<Response> {
+    return publicCall(target.auth, "/invitation/set-password", {
+      body: { token, newPassword: "taken-over-1" },
+      ...(origin === undefined ? {} : { origin }),
+    });
+  }
+
+  it("never replaces an existing password, and keeps the owner's session", async () => {
+    const target = memoryAuth();
+    const id = await provision(target, "owner@example.com");
+    const cookie = cookieFrom(await signIn(target, "owner@example.com"));
+    const token = await plantInvitationToken(target, id);
+
+    const response = await redeem(target, token);
+    expect(response.status).toBe(400);
+    expect(((await response.json()) as { code: string }).code).toBe("INVALID_TOKEN");
+    expect((await publicCall(target.auth, "/token", { cookie })).status).toBe(200);
+    expect((await signIn(target, "owner@example.com")).status).toBe(200);
+    expect((await signIn(target, "owner@example.com", "taken-over-1")).status).toBe(401);
+  });
+
+  it("drops invitation links when the admin sets a password", async () => {
+    const target = memoryAuth();
+    const invited = await internal(target)("POST", "/invitations", { email: "late@example.com" });
+    const token = target.mailer?.lastToken() ?? "";
+    const id = String(bodyOf(invited).id);
+    await internal(target)("PATCH", `/users/${id}`, { password: "admin-set-pass-1" });
+    expect((await redeem(target, token)).status).toBe(400);
+  });
+
+  it("drops invitation links on a password reset and a password change", async () => {
+    const target = memoryAuth();
+    const id = await provision(target, "changer@example.com");
+    const context = await target.auth.$context;
+
+    const beforeChange = await plantInvitationToken(target, id);
+    const cookie = cookieFrom(await signIn(target, "changer@example.com"));
+    const changed = await publicCall(target.auth, "/change-password", {
+      body: { currentPassword: "correct-horse-1", newPassword: "changed-pass-1" },
+      cookie,
+    });
+    expect(changed.status).toBe(200);
+    expect(
+      await context.internalAdapter.findVerificationValue(`invitation:${beforeChange}`),
+    ).toBeNull();
+
+    const beforeReset = await plantInvitationToken(target, id);
+    await internal(target)("POST", `/users/${id}/recovery`);
+    const reset = await publicCall(target.auth, "/reset-password", {
+      body: { token: target.mailer?.lastToken(), newPassword: "reset-pass-1" },
+    });
+    expect(reset.status).toBe(200);
+    expect(
+      await context.internalAdapter.findVerificationValue(`invitation:${beforeReset}`),
+    ).toBeNull();
+  });
+
+  it("refuses a foreign Origin like sign-in does", async () => {
+    const target = memoryAuth();
+    await internal(target)("POST", "/invitations", { email: "csrf@example.com" });
+    const token = target.mailer?.lastToken() ?? "";
+    const foreign = await redeem(target, token, "https://evil.example");
+    expect(foreign.status).toBe(403);
+    expect(foreign.headers.getSetCookie()).toEqual([]);
+    // The token survives the refused attempt and still works from the web origin.
+    expect((await redeem(target, token)).status).toBe(200);
+  });
+
+  it("is rate-limited like sign-in", async () => {
+    const target = memoryAuth({ settings: testSettings({ AUTH_SIGN_IN_RATE_LIMIT: "3" }) });
+    const statuses: number[] = [];
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      statuses.push((await redeem(target, `wrong-${attempt}`)).status);
+    }
+    expect(statuses.slice(0, 3)).toEqual([400, 400, 400]);
+    expect(statuses).toContain(429);
+  });
+
+  it("stops working when the kernel revokes the invitation", async () => {
+    const target = memoryAuth();
+    const invited = await internal(target)("POST", "/invitations", {
+      email: "revoked@example.com",
+    });
+    const token = target.mailer?.lastToken() ?? "";
+    const id = String(bodyOf(invited).id);
+    expect((await internal(target)("DELETE", `/users/${id}/invitation`)).status).toBe(204);
+    expect((await redeem(target, token)).status).toBe(400);
+    expect(
+      (await internal(target)("DELETE", "/users/00000000-0000-0000-0000-000000000000/invitation"))
+        .status,
+    ).toBe(404);
+  });
+});
