@@ -1041,7 +1041,11 @@ async def list_sessions(user_id: UUID, ctx: CurrentContext, tx: TransactionConte
     """List a member's active sessions and last sign-in."""
     _require_admin(ctx)
     row = await _require_member(tx, tenant_id=UUID(ctx.tenant_id), user_id=user_id)
-    sessions = await tx.connection.fetch("SELECT * FROM core.list_user_sessions($1)", user_id)
+    # Identity sessions are not tenant data (the user's membership was checked
+    # above), so this read runs outside the tenant guard on purpose.
+    sessions = await tx.connection.unscoped.fetch(
+        "SELECT * FROM core.list_user_sessions($1)", user_id
+    )
     return SessionsOut(
         user_id=user_id,
         last_sign_in_at=_iso(row["last_sign_in_at"]),
@@ -1420,7 +1424,10 @@ async def _revoke_invitation_link(tx: TransactionContext, email: str) -> None:
     invitation (in any tenant) is gone. A sidecar failure raises, so the
     revocation rolls back and can be retried.
     """
-    remaining = await tx.connection.fetchval(
+    # Deliberately cross-tenant: the link lives while any tenant still has a
+    # pending invitation for the address, so this count runs outside the
+    # tenant guard and returns a number, never another tenant's rows.
+    remaining = await tx.connection.unscoped.fetchval(
         "SELECT count(*) FROM core.my_pending_invitations($1)", email
     )
     if int(remaining or 0) > 0:

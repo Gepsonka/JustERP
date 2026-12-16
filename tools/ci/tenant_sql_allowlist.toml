@@ -282,13 +282,13 @@ findings = 1
 [[allow]]
 path = "apps/api/src/erp_api/users.py"
 scope = "list_sessions"
-reason = "Reads one user's identity sessions through core.list_user_sessions; identity rows are not tenant data and the route first requires the user to be a member of the caller's tenant."
+reason = "Reads one user's identity sessions through core.list_user_sessions on the unscoped connection; identity rows are not tenant data and the route first requires the user to be a member of the caller's tenant."
 findings = 1
 
 [[allow]]
 path = "apps/api/src/erp_api/users.py"
 scope = "_revoke_invitation_link"
-reason = "Self-service invitee path: core.my_pending_invitations lists the caller's own invitations by verified email across tenants, by design."
+reason = "Counts the address's pending invitations in every tenant (on the unscoped connection) to decide whether the shared set-password link may end; only a number leaves the query."
 findings = 1
 
 [[allow]]
