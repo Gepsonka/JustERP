@@ -18,6 +18,7 @@ from __future__ import annotations
 from erp_core.modules.registration import Module, RegistrationContext
 
 from erp_payments import api as payments_api
+from erp_payments import guards as payments_guards
 from erp_payments import hooks as payments_hooks
 from erp_payments.documents import (
     BANK_ACCOUNT,
@@ -39,6 +40,8 @@ class PaymentsModule(Module):
         """Wire the availability flags, lifecycle hooks and routes (§9.12, §10.3)."""
         ctx.features.provide("payments.entries")
         ctx.features.provide("payments.reconciliation")
+        # Table guards (issue #359): payments-owned after-write hooks.
+        payments_guards.register_write_hooks()
         for event, hook in payments_hooks.payment_entry_hooks().items():
             ctx.hooks.register(PAYMENT_ENTRY, event, hook)
         ctx.hooks.register(PAYMENT_SETTINGS, "validate", payments_hooks.validate_payment_settings)
