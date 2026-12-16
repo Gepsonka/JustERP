@@ -15,17 +15,21 @@ from uuid import UUID
 import asyncpg
 import pytest
 import pytest_asyncio
-from erp_core.data import TenantConnection, TenantScopeError
+from erp_core.data import Table, TenantConnection, TenantScopeError, insert
 from erp_core.db import (
     MembershipRevokedError,
     close_pool,
     engine_transaction_for,
 )
+from erp_core.kernel.audit import current_actor
 from erp_core.testing import create_identity_user, delete_identity_user
 
 ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 
 pytestmark = pytest.mark.db
+
+#: A kernel entity table, as the write layer sees it (audited by the kernel hook).
+_COMPANY = Table("core.company", columns=("name", "company_name"), register=False)
 
 
 @dataclass
@@ -153,15 +157,18 @@ async def test_transaction_scopes_connection_to_tenant_and_sets_user(
         principal_type="user",
     ) as tx:
         connection = tx.connection
-        user_setting = await connection.fetchval("SELECT current_setting('app.user_id')")
+        actor = current_actor()
+        user_setting = await connection.fetchval("SELECT current_setting('app.user_id', true)")
         tenant_setting = await connection.fetchval("SELECT current_setting('app.tenant_id', true)")
 
-    # Isolation is the connection's tenant (issue #343): no session setting
-    # scopes anything; app.user_id only names the audit actor.
+    # Isolation is the connection's tenant (issue #343) and the audit actor
+    # is Python context (issue #357): no session setting carries either.
     assert isinstance(connection, TenantConnection)
     assert connection.tenant_id == member.tenant_id
     assert tx.tenant_id == member.tenant_id
-    assert user_setting == str(member.user_id)
+    assert actor == member.user_id
+    assert current_actor() is None
+    assert user_setting in (None, "")
     assert tenant_setting in (None, "")
 
 
@@ -254,13 +261,10 @@ async def test_commit_persists_document_audit_and_outbox(
         tenant_id=str(member.tenant_id),
         principal_type="user",
     ) as tx:
-        doc_id = await tx.connection.fetchval(
-            "INSERT INTO core.company (tenant_id, name, company_name)"
-            " VALUES ($1, $2, $3) RETURNING id",
-            member.tenant_id,
-            doc_name,
-            "Commit Co",
+        company = await insert(
+            tx.connection, _COMPANY, {"name": doc_name, "company_name": "Commit Co"}
         )
+        doc_id = company["id"]
         await tx.connection.execute(
             "INSERT INTO events.outbox (tenant_id, event_type, entity_key, document_id)"
             " VALUES ($1, 'core.Company.created', 'core.Company', $2)",
@@ -277,11 +281,12 @@ async def test_commit_persists_document_audit_and_outbox(
         == 1
     )
     audit = await seed.admin.fetchrow(
-        "SELECT entity, action FROM audit.change_log WHERE document_id = $1", doc_id
+        "SELECT entity, action, actor FROM audit.change_log WHERE document_id = $1", doc_id
     )
     assert audit is not None
     assert audit["entity"] == "core.company"
     assert audit["action"] == "insert"
+    assert audit["actor"] == member.user_id
 
 
 async def test_after_commit_runs_on_commit_in_order(seed: SeedState, _pool_teardown: None) -> None:

@@ -1039,7 +1039,8 @@ def compile_entity_document(
     )
     # Every entity table is audited; an entity another replica installed
     # at runtime is audited here from its first compile on.
-    audit_table(str(entity["table_name"]))
+    if "." in str(entity["table_name"]):
+        audit_table(str(entity["table_name"]))
     return CompiledEntity(
         key=entity_key,
         module=str(entity["module"]),

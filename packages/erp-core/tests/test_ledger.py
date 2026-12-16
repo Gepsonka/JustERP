@@ -1064,6 +1064,10 @@ class _CountingWrites:
         return getattr(self._connection, name)
 
 
+#: The audit log as :class:`_CountingWrites` names it.
+_AUDIT = '"audit"."change_log"'
+
+
 async def test_posting_stays_set_based(
     engine_pool: asyncpg.Pool, tenants: tuple[UUID, UUID]
 ) -> None:
@@ -1082,9 +1086,11 @@ async def test_posting_stays_set_based(
                 source_id=source_id,
                 entries=[_entry(f"r{i % 7}", "a", 1, 1) for i in range(size)],
             )
-            assert counting.writes == ['"t99"."flow"', '"t99"."flow_balance"']
+            # The entry table is an entity table: its audit rows are one more
+            # INSERT, whatever the posting's size (issue #357).
+            assert counting.writes == ['"t99"."flow"', _AUDIT, '"t99"."flow_balance"']
             counting.writes.clear()
             await reverse_entries(
                 connection, tenant_id=tenant_a, source_entity="t99.Source", source_id=source_id
             )
-            assert counting.writes == ['"t99"."flow"', '"t99"."flow_balance"']
+            assert counting.writes == ['"t99"."flow"', _AUDIT, '"t99"."flow_balance"']
