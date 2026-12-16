@@ -7718,7 +7718,7 @@
     },
     "/api/v1/access/role-profiles/{profile_id}/members": {
       "post": {
-        "description": "Assign one member; the sync trigger grants the bundle's roles.",
+        "description": "Assign one member; the kernel sync hook grants the bundle's roles.",
         "operationId": "assign_role_profile_api_v1_access_role_profiles__profile_id__members_post",
         "parameters": [
           {
