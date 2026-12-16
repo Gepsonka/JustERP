@@ -41,8 +41,9 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
-from collections.abc import Iterable, Sequence
-from typing import Any, Literal
+from collections.abc import Callable, Iterable, Sequence
+from types import TracebackType
+from typing import Any, Literal, Self
 from uuid import UUID
 
 from erp_core.data.tenant_sql import analyze, is_tenant_table
@@ -150,8 +151,71 @@ def _shorten(sql: str, limit: int = 400) -> str:
     return flat if len(flat) <= limit else flat[: limit - 3] + "..."
 
 
+class _RollbackForgetting:
+    """A transaction of a :class:`TenantConnection` that drops the enablement memo on rollback.
+
+    Delegates everything to the underlying transaction (``async with``,
+    ``start``, ``commit``, ``rollback``). A rolled-back transaction or
+    savepoint may have undone the enablement change the memo was read
+    after (or read an enablement that is gone), so the memo is dropped
+    and the next module-hooked write reads it again.
+    """
+
+    __slots__ = ("_forget", "_transaction")
+
+    def __init__(self, transaction: Any, forget: Callable[[], None]) -> None:
+        self._transaction = transaction
+        self._forget = forget
+
+    async def __aenter__(self) -> Self:
+        await self._transaction.__aenter__()
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> Any:
+        rolled_back = exc_type is not None
+        try:
+            return await self._transaction.__aexit__(exc_type, exc, traceback)
+        except BaseException:
+            rolled_back = True  # a failed commit leaves nothing committed either
+            raise
+        finally:
+            if rolled_back:
+                self._forget()
+
+    async def commit(self) -> None:
+        try:
+            await self._transaction.commit()
+        except BaseException:
+            self._forget()  # a failed commit (a deferred constraint) commits nothing
+            raise
+
+    async def rollback(self) -> None:
+        try:
+            await self._transaction.rollback()
+        finally:
+            self._forget()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._transaction, name)
+
+
 class TenantConnection:
-    """An engine connection confined to one tenant (see the module docstring)."""
+    """An engine connection confined to one tenant (see the module docstring).
+
+    One wrapper per transaction is a convention, not something the class
+    enforces: the enablement memo (:attr:`enabled_modules_memo`) lives on
+    the wrapper object, so two wrappers of the same transaction do not
+    share it. Enabling or disabling a module through one leaves the other's
+    memo stale until that one calls :meth:`forget_enabled_modules`; the
+    module lifecycle (:mod:`erp_core.modules.lifecycle`) does this for the
+    connection it is given. Pass the one wrapper around instead of
+    wrapping the same connection again.
+    """
 
     __slots__ = ("_connection", "_enabled_modules", "_tenant_id")
 
@@ -170,7 +234,10 @@ class TenantConnection:
         a written table (:mod:`erp_core.data.write_hooks`). A
         ``TenantConnection`` lives for one transaction, so the memo does too;
         code that changes the tenant's enablement inside the transaction
-        calls :meth:`forget_enabled_modules`.
+        calls :meth:`forget_enabled_modules`, and a transaction or
+        savepoint started through :meth:`transaction` that rolls back drops
+        it (the write layer's savepoints go through it). A savepoint opened
+        on the raw connection (:attr:`unscoped`) does not.
         """
         return self._enabled_modules
 
@@ -270,8 +337,13 @@ class TenantConnection:
         return None
 
     def transaction(self, **kwargs: Any) -> Any:
-        """Start a transaction on the underlying connection."""
-        return self._connection.transaction(**kwargs)
+        """Start a transaction (a savepoint inside one) on the underlying connection.
+
+        A rollback drops :attr:`enabled_modules_memo`.
+        """
+        return _RollbackForgetting(
+            self._connection.transaction(**kwargs), self.forget_enabled_modules
+        )
 
     def __getattr__(self, name: str) -> Any:
         # Everything else (is_closed, add_listener, get_settings, ...) is the
