@@ -29,6 +29,7 @@ from __future__ import annotations
 import copy
 import json
 import operator
+import re
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any, override
@@ -38,7 +39,9 @@ import asyncpg
 
 from erp_core.data.writes import (
     AddExcluded,
+    Append,
     Cast,
+    Column,
     Default,
     Excluded,
     Expr,
@@ -48,13 +51,16 @@ from erp_core.data.writes import (
     Increment,
     JsonbMerge,
     Le,
+    Like,
     Lt,
     Ne,
     NotIn,
     Now,
+    NowPlus,
     RowStore,
     Table,
     Where,
+    _Predicate,
 )
 
 __all__ = ["InMemoryTables", "NoDatabaseError"]
@@ -76,13 +82,27 @@ _COMPARISONS: dict[type, Callable[[Any, Any], bool]] = {
 }
 
 
-def _matches(current: Any, wanted: Any) -> bool:
+def _like(current: Any, pattern: str) -> bool:
+    regex = "".join(
+        ".*" if char == "%" else "." if char == "_" else re.escape(char) for char in pattern
+    )
+    return isinstance(current, str) and re.fullmatch(regex, current, re.DOTALL) is not None
+
+
+def _matches(row: Mapping[str, Any], name: str, wanted: Any) -> bool:
+    current = row.get(name)
+    if isinstance(wanted, _Predicate) and isinstance(wanted.value, Column):
+        wanted = type(wanted)(row.get(wanted.value.name))
     if wanted is None:
         return current is None
     if isinstance(wanted, In):
         return bool(_norm(current) in {_norm(item) for item in wanted.value})
-    if isinstance(wanted, NotIn):
-        return _norm(current) not in {_norm(item) for item in wanted.value}
+    if isinstance(wanted, Like | NotIn):
+        return (
+            _like(current, wanted.value)
+            if isinstance(wanted, Like)
+            else _norm(current) not in {_norm(item) for item in wanted.value}
+        )
     if isinstance(wanted, Ne):
         return (
             current is not None
@@ -110,6 +130,9 @@ _EXPRESSIONS: dict[type, Callable[[Any, _Current, str, _Current], Any]] = {
     JsonbMerge: lambda e, c, n, _p: _merged_json(c.get(n), e.value),
     Excluded: lambda _e, _c, n, p: p.get(n),
     AddExcluded: lambda _e, c, n, p: (c.get(n) or 0) + (p.get(n) or 0),
+    Column: lambda e, c, _n, _p: c.get(e.name),
+    Append: lambda e, c, n, _p: (c.get(n) or "") + e.text,
+    NowPlus: lambda e, _c, _n, _p: datetime.now(UTC) + e.delta,
 }
 
 
@@ -150,15 +173,21 @@ class InMemoryTables(RowStore):
         for row in self._rows(table):
             if table.tenant_column and _norm(row.get(table.tenant_column)) != _norm(tenant):
                 continue
-            if all(_matches(row.get(name), wanted) for name, wanted in where.items()):
+            if all(_matches(row, name, wanted) for name, wanted in where.items()):
                 selected.append(row)
         return selected
 
     def _find(
-        self, table: Table, tenant: UUID | None, keys: Sequence[str], row: Mapping[str, Any]
+        self,
+        table: Table,
+        tenant: UUID | None,
+        keys: Sequence[str],
+        row: Mapping[str, Any],
+        extra: Where | None = None,
     ) -> dict[str, Any] | None:
         natural = [key for key in keys if key != table.tenant_column]
-        found = self._selected(table, tenant, {key: row.get(key) for key in natural})
+        wanted = {key: row.get(key) for key in natural} | dict(extra or {})
+        found = self._selected(table, tenant, wanted)
         return found[0] if found else None
 
     def _new_row(
@@ -190,8 +219,9 @@ class InMemoryTables(RowStore):
         tenant: UUID | None,
         natural: Sequence[str],
         rows: Sequence[Mapping[str, Any]],
+        conflict_where: Where,
     ) -> list[dict[str, Any]]:
-        found = [self._find(table, tenant, natural, row) for row in rows]
+        found = [self._find(table, tenant, natural, row, conflict_where) for row in rows]
         return copy.deepcopy([row for row in found if row is not None])
 
     @override
@@ -209,10 +239,11 @@ class InMemoryTables(RowStore):
         *,
         keys: Sequence[str],
         assignments: Mapping[str, Any],
+        conflict_where: Where,
     ) -> list[dict[str, Any]]:
         stored = []
         for values in rows:
-            existing = self._find(table, tenant, keys, values)
+            existing = self._find(table, tenant, keys, values, conflict_where)
             if existing is None:
                 stored.append(self._new_row(table, tenant, values))
             elif assignments:

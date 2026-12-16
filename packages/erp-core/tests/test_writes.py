@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import uuid
 from collections.abc import AsyncIterator, Iterator
+from datetime import timedelta
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -21,11 +22,16 @@ import pytest_asyncio
 from erp_core.data import (
     NOW,
     AddExcluded,
+    Append,
     Cast,
+    Column,
     In,
     Increment,
     JsonbMerge,
+    Like,
+    Lt,
     Ne,
+    NowPlus,
     RowChange,
     Table,
     TenantConnection,
@@ -55,6 +61,9 @@ pytestmark = pytest.mark.db
 
 ITEM = Table("t356.item", columns=("code", "qty", "status", "tags", "touched_at"))
 LINE = Table("t356.item_line", columns=("parent_id", "idx", "note"))
+ASSET = Table(
+    "t356.asset", columns=("kind", "company_id", "path", "total", "done", "log", "expires_at")
+)
 SETTING = Table("t356.setting", columns=("value",), key=("key",), tenant_column=None)
 
 _SCHEMA = (
@@ -77,6 +86,21 @@ _SCHEMA = (
       note text
     )""",
     "CREATE TABLE IF NOT EXISTS t356.setting (key text PRIMARY KEY, value text)",
+    """CREATE TABLE IF NOT EXISTS t356.asset (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      tenant_id uuid NOT NULL,
+      kind text NOT NULL,
+      company_id uuid,
+      path text,
+      total integer,
+      done integer,
+      log text,
+      expires_at timestamptz
+    )""",
+    (
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_asset_kind ON t356.asset (tenant_id, kind)"
+        " WHERE company_id IS NULL"
+    ),
     "GRANT USAGE ON SCHEMA t356 TO erp_engine",
     "GRANT ALL ON ALL TABLES IN SCHEMA t356 TO erp_engine",
 )
@@ -91,7 +115,8 @@ class _Counting:
 
     async def fetch(self, query: str, *args: Any) -> list[Any]:
         self.statements.append(query)
-        return await self._connection.fetch(query, *args)
+        rows: list[Any] = await self._connection.fetch(query, *args)
+        return rows
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._connection, name)
@@ -500,3 +525,66 @@ async def test_raw_write_fires_hooks_with_returning_and_pre_read(
 async def test_raw_write_is_tenant_guarded(conn: TenantConnection) -> None:
     with pytest.raises(TenantScopeError):
         await raw_write(conn, ITEM, "DELETE FROM t356.item WHERE code = 'x'", op="delete")
+
+
+async def test_column_values_and_comparisons(conn: TenantConnection) -> None:
+    first, second = await insert_many(
+        conn, ASSET, [{"kind": "a", "total": 3, "done": 1}, {"kind": "b", "total": 2, "done": 2}]
+    )
+    unfinished = await update_where(
+        conn, ASSET, {"done": Column("total")}, {"done": Lt(Column("total"))}
+    )
+    assert [(row["id"], row["done"]) for row in unfinished] == [(first["id"], 3)]
+    assert (
+        await update(conn, ASSET, second["id"], {"done": 0}, where={"done": Ne(Column("total"))})
+        is None
+    )
+    with pytest.raises(WriteError, match="no writable column"):
+        await update_where(conn, ASSET, {"done": Column("secret")}, {})
+
+
+async def test_append_now_plus_and_like(conn: TenantConnection) -> None:
+    row = await insert(
+        conn, ASSET, {"kind": "theme/company/1", "expires_at": NowPlus(timedelta(days=7))}
+    )
+    assert row["expires_at"] is not None
+    await update(conn, ASSET, row["id"], {"log": Append("one;")})
+    logged = await update(conn, ASSET, row["id"], {"log": Append("two;")})
+    assert logged is not None
+    assert logged["log"] == "one;two;"
+    matched = await update_where(conn, ASSET, {"path": "x"}, {"kind": Like("theme/company/%")})
+    assert [r["id"] for r in matched] == [row["id"]]
+
+
+async def test_upsert_on_a_partial_unique_index(conn: TenantConnection) -> None:
+    hooks = _Recorder(ASSET)
+    try:
+        company = uuid.uuid4()
+        first = await upsert(
+            conn,
+            ASSET,
+            {"kind": "logo", "path": "a"},
+            conflict=["kind"],
+            update=["path"],
+            conflict_where={"company_id": None},
+        )
+        await insert(conn, ASSET, {"kind": "logo", "company_id": company, "path": "c"})
+        second = await upsert(
+            conn,
+            ASSET,
+            {"kind": "logo", "path": "b"},
+            conflict=["kind"],
+            update=["path"],
+            conflict_where={"company_id": None},
+        )
+        assert first is not None
+        assert second is not None
+        assert second["id"] == first["id"]
+        assert second["path"] == "b"
+        before = [e for e in hooks.events if e.when == "before" and e.op == "upsert"][-1]
+        assert before.changes[0].old is not None
+        assert before.changes[0].old["path"] == "a"
+    finally:
+        hooks.remove()
+    with pytest.raises(WriteError, match="index predicate"):
+        await upsert(conn, ASSET, {"kind": "x"}, conflict=["kind"], conflict_where={"total": Lt(1)})

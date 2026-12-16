@@ -44,6 +44,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
+from datetime import timedelta
 from typing import Any, Final, override
 from uuid import UUID
 
@@ -55,7 +56,9 @@ __all__ = [
     "DEFAULT",
     "NOW",
     "AddExcluded",
+    "Append",
     "Cast",
+    "Column",
     "Default",
     "Excluded",
     "Expr",
@@ -65,10 +68,12 @@ __all__ = [
     "Increment",
     "JsonbMerge",
     "Le",
+    "Like",
     "Lt",
     "Ne",
     "NotIn",
     "Now",
+    "NowPlus",
     "RowStore",
     "Table",
     "WriteError",
@@ -301,6 +306,47 @@ class AddExcluded(Expr):
         return f'{target} + EXCLUDED."{column}"'
 
 
+class Column(Expr):
+    """Another column of the same row: ``SET a = b`` or ``WHERE a < b``."""
+
+    __slots__ = ("name",)
+    allowed = frozenset({"update", "upsert"})
+
+    def __init__(self, name: str) -> None:
+        self.name = _identifier("column", name)
+
+    @override
+    def render(self, target: str, column: str, bind: _Binder) -> str:
+        return f'{target[: target.rfind(".") + 1]}"{self.name}"'
+
+
+class Append(Expr):
+    """``COALESCE(column, '') || $n``: append to a text column (updates only)."""
+
+    __slots__ = ("text",)
+    allowed = frozenset({"update", "upsert"})
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+
+    @override
+    def render(self, target: str, column: str, bind: _Binder) -> str:
+        return f"COALESCE({target}, '') || {bind(self.text)}"
+
+
+class NowPlus(Expr):
+    """``now() + $n::interval``: a timestamp relative to the transaction time."""
+
+    __slots__ = ("delta",)
+
+    def __init__(self, delta: timedelta) -> None:
+        self.delta = delta
+
+    @override
+    def render(self, target: str, column: str, bind: _Binder) -> str:
+        return f"now() + {bind(self.delta)}::interval"
+
+
 #: Shared instances for the argument-less expressions.
 NOW: Final = Now()
 DEFAULT: Final = Default()
@@ -316,10 +362,22 @@ class _Predicate:
         self.value = value
 
     def render(self, column: str, bind: _Binder) -> str:
-        return f"{column} {self.operator} {bind(self.value)}"
+        return f"{column} {self.operator} {_operand(self.value, bind)}"
 
     def __repr__(self) -> str:
         return f"{type(self).__name__}({self.value!r})"
+
+
+def _operand(value: Any, bind: _Binder) -> str:
+    """A comparison operand: another column of the row, or a bound value."""
+    return f'"{value.name}"' if isinstance(value, Column) else bind(value)
+
+
+class Like(_Predicate):
+    """``column LIKE $n`` (``%`` and ``_`` are the caller's wildcards)."""
+
+    __slots__ = ()
+    operator = "LIKE"
 
 
 class In(_Predicate):
@@ -357,7 +415,7 @@ class Ne(_Predicate):
     def render(self, column: str, bind: _Binder) -> str:
         if self.value is None:
             return f"{column} IS NOT NULL"
-        return f"{column} IS DISTINCT FROM {bind(self.value)}"
+        return f"{column} IS DISTINCT FROM {_operand(self.value, bind)}"
 
 
 class Lt(_Predicate):
@@ -416,6 +474,7 @@ class RowStore:
         tenant: UUID | None,
         natural: Sequence[str],
         rows: Sequence[Mapping[str, Any]],
+        conflict_where: Where,
     ) -> list[dict[str, Any]]:
         """The existing rows whose ``natural`` key equals one of ``rows``', locked."""
         raise NotImplementedError
@@ -434,6 +493,7 @@ class RowStore:
         *,
         keys: Sequence[str],
         assignments: Mapping[str, Any],
+        conflict_where: Where,
     ) -> list[dict[str, Any]]:
         """Insert ``rows`` or apply ``assignments`` on conflict; return what changed."""
         raise NotImplementedError
@@ -545,14 +605,15 @@ class _SqlStore(RowStore):
         tenant: UUID | None,
         natural: Sequence[str],
         rows: Sequence[Mapping[str, Any]],
+        conflict_where: Where,
     ) -> list[dict[str, Any]]:
         if not natural:
-            return await self.select_locked(table, tenant, {})
+            return await self.select_locked(table, tenant, conflict_where)
         found: list[dict[str, Any]] = []
         columns = ", ".join(table.column(column) for column in natural)
         for chunk in _chunks(rows, len(natural)):
             bind = _Binder()
-            condition = _where_sql(table, {}, tenant, bind)
+            condition = _where_sql(table, conflict_where, tenant, bind)
             tuples = ", ".join(
                 "(" + ", ".join(bind(row.get(column)) for column in natural) + ")" for row in chunk
             )
@@ -584,9 +645,12 @@ class _SqlStore(RowStore):
         *,
         keys: Sequence[str],
         assignments: Mapping[str, Any],
+        conflict_where: Where,
     ) -> list[dict[str, Any]]:
         columns = _columns_of(rows)
         target = ", ".join(f'"{column}"' for column in keys)
+        if conflict_where:
+            target += ") WHERE (" + _index_predicate(table, conflict_where)
         stored: list[dict[str, Any]] = []
         for chunk in _chunks(rows, len(columns) + 1 + len(assignments)):
             bind = _Binder()
@@ -654,6 +718,8 @@ def _check_values(table: Table, values: Mapping[str, Any], op: str) -> None:
             raise WriteError(f"{type(value).__name__} is a predicate, not a value")
         if isinstance(value, Expr) and op not in value.allowed:
             raise WriteError(f"{type(value).__name__} cannot be used in an {op}")
+        if isinstance(value, Column):
+            table.column(value.name)
 
 
 def _check_where(table: Table, where: Where) -> None:
@@ -661,6 +727,36 @@ def _check_where(table: Table, where: Where) -> None:
         table.column(name)
         if isinstance(value, Expr):
             raise WriteError(f"{type(value).__name__} is a value, not a predicate")
+        if isinstance(value, _Predicate) and isinstance(value.value, Column):
+            table.column(value.value.name)
+
+
+def _literal(value: Any) -> str:
+    if isinstance(value, bool):
+        return "TRUE" if value else "FALSE"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, str):
+        return "'" + value.replace("'", "''") + "'"
+    raise WriteError(f"an index predicate takes text, int or bool literals, not {value!r}")
+
+
+def _index_predicate(table: Table, where: Where) -> str:
+    """The ``WHERE`` of a partial unique index, as literals (Postgres infers the index)."""
+    clauses = []
+    for name, value in where.items():
+        column = table.column(name)
+        if value is None:
+            clauses.append(f"{column} IS NULL")
+        elif isinstance(value, Ne) and value.value is None:
+            clauses.append(f"{column} IS NOT NULL")
+        elif isinstance(value, Like):
+            clauses.append(f"{column} LIKE {_literal(value.value)}")
+        elif isinstance(value, _Predicate | Expr):
+            raise WriteError(f"an index predicate cannot use {type(value).__name__}")
+        else:
+            clauses.append(f"{column} = {_literal(value)}")
+    return " AND ".join(clauses)
 
 
 def _key_of(row: Mapping[str, Any], columns: Sequence[str]) -> tuple[str, ...]:
@@ -768,11 +864,18 @@ async def upsert(
     *,
     conflict: Sequence[str],
     update: Sequence[str] | Mapping[str, Any] | None = None,
+    conflict_where: Where | None = None,
     tenant_id: UUID | str | None = None,
 ) -> dict[str, Any] | None:
     """Insert one row or update the row it conflicts with; see :func:`upsert_many`."""
     rows = await upsert_many(
-        connection, table, [values], conflict=conflict, update=update, tenant_id=tenant_id
+        connection,
+        table,
+        [values],
+        conflict=conflict,
+        update=update,
+        conflict_where=conflict_where,
+        tenant_id=tenant_id,
     )
     return rows[0] if rows else None
 
@@ -784,6 +887,7 @@ async def upsert_many(
     *,
     conflict: Sequence[str],
     update: Sequence[str] | Mapping[str, Any] | None = None,
+    conflict_where: Where | None = None,
     tenant_id: UUID | str | None = None,
 ) -> list[dict[str, Any]]:
     """``INSERT ... ON CONFLICT (conflict) DO UPDATE``, one statement per batch.
@@ -793,6 +897,9 @@ async def upsert_many(
     (``EXCLUDED``), or a mapping of column to value or expression
     (:class:`Increment`, :class:`AddExcluded`, :data:`NOW`, ...); ``None``
     means ``DO NOTHING``, and then only the inserted rows come back.
+    ``conflict_where`` names a partial unique index by its predicate
+    (``{"company_id": None}``, ``{"kind": "theme"}``, ``{"target":
+    Like("theme/%")}``; literals only, Postgres infers the index from it).
     Before hooks see the existing row as ``old`` (``None`` when the row is
     new) and the values proposed for insertion as ``new``.
     """
@@ -816,18 +923,23 @@ async def upsert_many(
         else dict.fromkeys(update, Excluded())
     )
     _check_values(table, assignments, "upsert")
+    index_where = dict(conflict_where or {})
+    if index_where:
+        _index_predicate(table, index_where)
     store = _store_for(connection)
     hooked = write_hooks.has_hooks(table.name)
     old_rows: list[dict[str, Any]] = []
     if hooked:
-        old_rows = await store.select_conflicting(table, tenant, natural, pending)
+        old_rows = await store.select_conflicting(table, tenant, natural, pending, index_where)
         old_by_key = {_key_of(row, natural): row for row in old_rows}
         changes = [RowChange(old_by_key.get(_key_of(row, natural)), row) for row in pending]
         await _fire(connection, table, changes, op="upsert", when="before", tenant=tenant)
         pending = [dict(change.new or {}) for change in changes]
     for row in pending:
         _check_values(table, row, "insert")
-    stored = await store.upsert_rows(table, tenant, pending, keys=keys, assignments=assignments)
+    stored = await store.upsert_rows(
+        table, tenant, pending, keys=keys, assignments=assignments, conflict_where=index_where
+    )
     if hooked:
         after = _pair(old_rows, stored, natural)
         await _fire(connection, table, after, op="upsert", when="after", tenant=tenant)
