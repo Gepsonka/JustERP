@@ -10,7 +10,7 @@ convert — mixing mass and length is a data error, not a factor of one
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from decimal import Decimal
 from typing import TYPE_CHECKING, Final
 from uuid import UUID
@@ -27,6 +27,7 @@ if TYPE_CHECKING:
 __all__ = [
     "UOM_SERVICE",
     "UomService",
+    "active_uom_symbols",
     "convert_uom",
     "resolve_factor",
 ]
@@ -140,12 +141,37 @@ async def convert_uom(
     return amount * resolve_factor(graph, from_uom=from_uom, to_uom=to_uom)
 
 
+async def active_uom_symbols(
+    connection: asyncpg.Connection, *, tenant_id: UUID, symbols: Iterable[str]
+) -> frozenset[str]:
+    """The subset of ``symbols`` that name an active unit, in one query."""
+    wanted = sorted({str(symbol) for symbol in symbols if symbol})
+    if not wanted:
+        return frozenset()
+    rows = await connection.fetch(
+        "select symbol from masterdata.uom"
+        " where tenant_id = $1 and symbol = any($2::text[]) and active and deleted_at is null",
+        tenant_id,
+        wanted,
+    )
+    return frozenset(str(row["symbol"]) for row in rows)
+
+
 class UomService:
     """Registry service behind ``masterdata.uom`` (``ARCHITECTURE.md`` §10.7).
 
-    Thin async facade over :func:`convert_uom` so other modules call one
-    named service instead of importing queries.
+    Thin async facade over :func:`convert_uom` and
+    :func:`active_uom_symbols` so other modules call one named service
+    instead of querying ``masterdata`` tables. An internal service: it
+    answers validation and conversion questions, never returns records to
+    a user.
     """
+
+    async def active_symbols(
+        self, connection: asyncpg.Connection, *, tenant_id: UUID, symbols: Iterable[str]
+    ) -> frozenset[str]:
+        """Which ``symbols`` are active units (see :func:`active_uom_symbols`)."""
+        return await active_uom_symbols(connection, tenant_id=tenant_id, symbols=symbols)
 
     async def convert(
         self,

@@ -23,6 +23,7 @@ from uuid import UUID
 import asyncpg
 from erp_core import errors
 from erp_core.ledger import LedgerEntry, LedgerReversal, post_entries, reverse_entries
+from erp_core.services import get_service_registry
 
 __all__ = [
     "ENTRY_ISSUE",
@@ -46,6 +47,8 @@ STOCK_ENTRY_LINE: Final = "inventory.StockEntryLine"
 STOCK_LEDGER: Final = "inventory.StockLedgerEntry"
 ITEM: Final = "inventory.Item"
 WAREHOUSE: Final = "inventory.Warehouse"
+#: Feature and service that own units of measure (``masterdata``).
+UOM_SERVICE: Final = "masterdata.uom"
 
 #: Stock Entry types (``entry_type`` select choices).
 ENTRY_RECEIPT: Final = "Receipt"
@@ -312,34 +315,31 @@ async def _validate_uom_codes(
 ) -> None:
     """Check item UOM codes against ``masterdata.Uom`` (feature-gated).
 
-    Runs only when the caller enabled ``masterdata.uom``: a missing
-    table reads as skip (the module left mid-request), never as a failure
-    — items keep their plain-text UOM codes without the module (§9.12).
+    Runs only when the caller enabled ``masterdata.uom``; the check asks
+    the ``masterdata.uom`` service for every code at once. Without the
+    service items keep their plain-text UOM codes (§9.12).
     """
+    service = get_service_registry().optional(UOM_SERVICE)
+    if service is None:
+        return
     wanted = {line.item_id for line in lines}
     codes = {
-        UUID(str(row["id"])): (row["uom"] if row["uom"] is None else str(row["uom"]))
+        str(row["uom"])
         for row in await connection.fetch(
-            "SELECT id, uom FROM inventory.item WHERE tenant_id = $1 AND id = ANY($2)",
+            "SELECT uom FROM inventory.item WHERE tenant_id = $1 AND id = ANY($2)",
             tenant_id,
             list(wanted),
         )
+        if row["uom"]
     }
-    for code in {item_code for item_code in codes.values() if item_code}:
-        try:
-            found = await connection.fetchval(
-                "SELECT 1 FROM masterdata.uom"
-                " WHERE tenant_id = $1 AND symbol = $2 AND active AND deleted_at IS NULL",
-                tenant_id,
-                code,
-            )
-        except asyncpg.UndefinedTableError:
-            return
-        if found is None:
-            raise errors.ValidationError(
-                f"Invalid {STOCK_ENTRY} document: UOM code {code!r} is not an active unit",
-                field_errors=[{"field": "uom", "message": f"{code!r} is not an active unit"}],
-            )
+    active = await service.active_symbols(connection, tenant_id=tenant_id, symbols=codes)
+    missing = sorted(codes - set(active))
+    if missing:
+        code = missing[0]
+        raise errors.ValidationError(
+            f"Invalid {STOCK_ENTRY} document: UOM code {code!r} is not an active unit",
+            field_errors=[{"field": "uom", "message": f"{code!r} is not an active unit"}],
+        )
 
 
 def build_ledger_entries(entry_type: str, lines: list[StockLine]) -> list[LedgerEntry]:
