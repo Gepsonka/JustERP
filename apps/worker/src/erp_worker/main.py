@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 
 from erp_core.jobs import get_jobs, get_schedules
+from erp_core.kernel.access_guards import register_kernel_guards
 from erp_core.metadata.compiler import start_meta_invalidation_listener
 from erp_core.modules.discovery import discover_modules
 from erp_core.modules.manifest import ModuleManifest
@@ -51,6 +52,8 @@ async def run() -> None:
     # Module jobs call the module SDK: resolve its backend before any loop
     # starts, so a missing or foreign backend stops the worker (issue #347).
     engine_backend()
+    # The kernel access and tenancy guards (issue #360), before any write.
+    register_kernel_guards()
     discovered = discover_modules()
     entries = {
         name: ModuleEntry(

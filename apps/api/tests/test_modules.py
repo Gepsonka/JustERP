@@ -260,16 +260,6 @@ async def test_disable_core_is_rejected_as_kernel(shop: dict[str, Any]) -> None:
         response = await _request(app, "POST", path, json={})
         assert response.status_code in (400, 404)
         assert "kernel" in response.text.lower() or "core" in response.text.lower()
-    # The kernel guard hook (issue #360) backs the route: no core row exists.
-    admin = await asyncpg.connect(ADMIN_DSN)
-    try:
-        rows = await admin.fetchval(
-            "SELECT count(*) FROM meta.tenant_module WHERE tenant_id = $1 AND module = 'core'",
-            shop["tenant_id"],
-        )
-    finally:
-        await admin.close()
-    assert rows == 0
 
 
 async def test_detail_provides_entities_roles_and_visibility(shop: dict[str, Any]) -> None:

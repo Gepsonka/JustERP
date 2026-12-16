@@ -46,6 +46,7 @@ from erp_core.deps import (
     bearer_scheme,
     get_verifier,
 )
+from erp_core.kernel.access_guards import lock_admin_roles
 from erp_core.tables import (
     CHANGE_LOG,
     TENANT_MEMBER,
@@ -777,6 +778,9 @@ async def update_user(
             f"Unknown user type {body.user_type!r}",
             field_errors=[{"field": "user_type", "message": "must be system or portal"}],
         )
+    # The administrator lock first, before any row lock (no deadlock with a
+    # concurrent membership change; see erp_core.kernel.access_guards).
+    await lock_admin_roles(tx.connection, tenant_id)
     try:
         if body.display_name is not None:
             await update(
@@ -900,6 +904,9 @@ async def remove_user(user_id: UUID, ctx: CurrentContext, tx: TransactionContext
     await _require_member(tx, tenant_id=tenant_id, user_id=user_id)
     if user_id == UUID(ctx.user_id):
         raise errors.ValidationError("You cannot remove your own membership")
+    # The administrator lock first, before any row lock (no deadlock with a
+    # concurrent membership change; see erp_core.kernel.access_guards).
+    await lock_admin_roles(tx.connection, tenant_id)
     try:
         await delete_where(tx.connection, USER_ROLE_PROFILE, {"user_id": user_id})
         await delete_where(tx.connection, USER_MODULE_PROFILE, {"user_id": user_id})
@@ -963,6 +970,9 @@ async def deactivate_user(user_id: UUID, ctx: CurrentContext, tx: TransactionCon
     await _require_member(tx, tenant_id=tenant_id, user_id=user_id)
     if user_id == UUID(ctx.user_id):
         raise errors.ValidationError("You cannot deactivate your own membership")
+    # The administrator lock first, before any row lock (no deadlock with a
+    # concurrent membership change; see erp_core.kernel.access_guards).
+    await lock_admin_roles(tx.connection, tenant_id)
     try:
         # The kernel guard raises when the last administrator would go.
         # Upsert (not update): a membership row missing its state row

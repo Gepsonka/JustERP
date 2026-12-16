@@ -92,22 +92,24 @@ the first call.
   beyond) so the endpoint cannot be used as a mail cannon.
 
 Kernel write hooks (`erp_core.kernel.access_guards`, issue #360) guard
-the administrators on every write through the write layer (API, CLI, platform, worker),
-whatever the database role; each answers 400 _The last administrator
-cannot be deactivated, removed or demoted_:
+the administrators on every write through the write layer (API, CLI,
+platform, worker), whatever the database role, with one rule: every admin
+role (`Administrator`, `Tenant Admin`) a change touches keeps a grant held
+by an active member. Each refusal answers 400 _The last administrator
+cannot be deactivated, removed or demoted_. The rule covers:
 
-- deactivating the last active holder of an admin role (`Administrator`,
-  `Tenant Admin`) fails;
-- removing (or moving to another user or role) the last grant of either
-  admin role fails the same way, whether direct or derived from a role
-  profile (unassigning the profile, or dropping the role from its bundle);
+- deactivating a holder;
+- removing a grant, or moving it to another user or role, whether direct
+  or derived from a role profile (unassigning the profile, or dropping the
+  role from its bundle);
 - deleting a role profile or a user, whose foreign keys cascade their
-  grants, fails unless an active holder of each affected admin role
-  remains (per tenant, for a user).
+  grants (per tenant, for a user).
 
-Both lock the tenant's admin role rows before they count, so two
+These checks lock the tenant's admin role rows before they count, so two
 concurrent changes that each leave one administrator serialize and the
-second fails. The first grant in a tenant also creates the user's
+second fails. The membership routes take that lock first, before any other
+row lock, so they never deadlock one another; a deadlock or serialization
+failure that still reaches the API answers a retryable 409. The first grant in a tenant also creates the user's
 `core.tenant_member` row through a kernel hook.
 
 ## Auth sidecar admin client (`erp_api/auth_admin.py`)
