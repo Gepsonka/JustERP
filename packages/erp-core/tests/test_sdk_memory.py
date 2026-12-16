@@ -1,0 +1,151 @@
+"""Module SDK resolution and its in-memory double (issue #347).
+
+No database: these pin the double's contract (tenant scoping, optimistic
+locking, docstatus steps, denied rights, paging) and how the SDK routes
+document operations to an override and finds the installed engine.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from decimal import Decimal
+from typing import Any
+from uuid import UUID
+
+import pytest
+from erp_core import errors, sdk
+from erp_core.sdk import backend
+from erp_core.testing import InMemoryDocuments, NoDatabaseError, memory_engine
+
+ENTITY = "t.Widget"
+
+
+@pytest.fixture
+def docs() -> Iterator[InMemoryDocuments]:
+    """An empty in-memory documents backend behind ``erp_core.sdk``."""
+    with InMemoryDocuments(name_prefixes={ENTITY: "W"}).install() as installed:
+        yield installed
+
+
+async def _widget(engine: sdk.EngineHandle, **values: Any) -> dict[str, Any]:
+    return await sdk.create_document(engine, ENTITY, {"widget_name": "Acme", **values})
+
+
+async def test_created_documents_look_like_engine_documents(docs: InMemoryDocuments) -> None:
+    engine = memory_engine()
+
+    created = await _widget(engine, price=Decimal("9.90"), owner=engine.user_id)
+
+    assert created["name"] == "W-00001"
+    assert created["docstatus"] == 0
+    assert created["version"] == 1
+    assert created["tenant_id"] == str(engine.tenant_id)
+    assert created["owner_id"] == str(engine.user_id)
+    assert created["price"] == "9.90"
+    assert created["owner"] == str(engine.user_id)
+    assert await sdk.read_document(engine, ENTITY, UUID(created["id"])) == created
+    assert docs.documents(engine.tenant_id, ENTITY) == [created]
+
+
+async def test_tenants_never_see_each_others_documents(docs: InMemoryDocuments) -> None:
+    tenant_a, tenant_b = memory_engine(), memory_engine()
+    created = await _widget(tenant_a)
+    document_id = UUID(created["id"])
+
+    with pytest.raises(errors.NotFound):
+        await sdk.read_document(tenant_b, ENTITY, document_id)
+    with pytest.raises(errors.NotFound):
+        await sdk.patch_document(tenant_b, ENTITY, document_id, {"version": 1, "x": 1})
+    with pytest.raises(errors.NotFound):
+        await sdk.submit_document(tenant_b, ENTITY, document_id, {"version": 1})
+    assert (await sdk.list_documents(tenant_b, ENTITY))["items"] == []
+    # Name counters are per tenant too, like naming series.
+    assert (await _widget(tenant_b))["name"] == "W-00001"
+    assert len(docs.documents(tenant_a.tenant_id, ENTITY)) == 1
+
+
+async def test_patch_needs_the_current_version(docs: InMemoryDocuments) -> None:
+    engine = memory_engine()
+    created = await _widget(engine)
+    document_id = UUID(created["id"])
+
+    patched = await sdk.patch_document(engine, ENTITY, document_id, {"version": 1, "x": "y"})
+    with pytest.raises(errors.ConflictError):
+        await sdk.patch_document(engine, ENTITY, document_id, {"version": 1, "x": "z"})
+
+    assert patched["x"] == "y"
+    assert patched["version"] == 2
+    assert docs.documents(engine.tenant_id, ENTITY)[0]["x"] == "y"
+
+
+async def test_submit_and_cancel_walk_the_docstatus(docs: InMemoryDocuments) -> None:
+    engine = memory_engine()
+    document_id = UUID((await _widget(engine))["id"])
+
+    with pytest.raises(errors.ValidationError):
+        await sdk.cancel_document(engine, ENTITY, document_id, {"version": 1})
+    submitted = await sdk.submit_document(engine, ENTITY, document_id, {"version": 1})
+    with pytest.raises(errors.ImmutableDocument):
+        await sdk.patch_document(engine, ENTITY, document_id, {"version": 2, "x": 1})
+    cancelled = await sdk.cancel_document(engine, ENTITY, document_id, {"version": 2})
+
+    assert (submitted["docstatus"], cancelled["docstatus"]) == (1, 2)
+    assert cancelled["version"] == 3
+    assert len(docs.documents(engine.tenant_id, ENTITY)) == 1
+
+
+async def test_denied_rights_raise_permission_denied(docs: InMemoryDocuments) -> None:
+    engine = memory_engine()
+    created = await _widget(engine)
+    docs.deny(ENTITY, "submit")
+    docs.deny(ENTITY, "write")
+
+    with pytest.raises(errors.PermissionDenied):
+        await sdk.submit_document(engine, ENTITY, UUID(created["id"]), {"version": 1})
+    with pytest.raises(errors.PermissionDenied):
+        await sdk.ensure_document_right(engine, ENTITY, "write", created)
+    await sdk.ensure_document_right(engine, ENTITY, "read", created)
+    assert await sdk.validate_document(engine, ENTITY, {"a": 1}) == {"a": 1}
+
+
+async def test_list_pages_in_creation_order(docs: InMemoryDocuments) -> None:
+    engine = memory_engine()
+    names = [(await _widget(engine))["name"] for _ in range(3)]
+
+    first = await sdk.list_documents(engine, ENTITY, limit=2, fields="widget_name")
+    second = await sdk.list_documents(engine, ENTITY, limit=2, cursor=first["next_cursor"])
+
+    assert [row["name"] for row in first["items"]] == names[:2]
+    assert set(first["items"][0]) == {"id", "name", "widget_name"}
+    assert [row["name"] for row in second["items"]] == names[2:]
+    assert second["next_cursor"] is None
+    with pytest.raises(NotImplementedError):
+        await sdk.list_documents(engine, ENTITY, filters='{"field": "x"}')
+    assert len(docs.documents(engine.tenant_id, ENTITY)) == 3
+
+
+async def test_database_access_on_the_double_fails_loudly() -> None:
+    engine = memory_engine()
+
+    with pytest.raises(NoDatabaseError, match="no database"):
+        await engine.tx.connection.fetch("SELECT 1")
+
+
+def test_override_routes_documents_and_nests() -> None:
+    outer, inner = InMemoryDocuments(), InMemoryDocuments()
+
+    with outer.install():
+        assert backend.document_backend() is outer
+        with inner.install():
+            assert backend.document_backend() is inner
+        assert backend.document_backend() is outer
+
+
+def test_missing_engine_is_a_clear_error() -> None:
+    with pytest.raises(RuntimeError, match="erp.sdk:nope"):
+        backend.load_entry_point("nope")
+
+
+def test_sdk_version_is_semver() -> None:
+    major, minor, patch = (int(part) for part in sdk.SDK_VERSION.split("."))
+    assert (major, minor, patch) >= (1, 0, 0)

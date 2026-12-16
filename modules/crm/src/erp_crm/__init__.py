@@ -11,7 +11,8 @@ from __future__ import annotations
 
 from erp_core.modules.registration import Module, RegistrationContext
 
-from erp_crm.api import CUSTOMER, CustomerSummary, router
+from erp_crm.api import CustomerSummary, router
+from erp_crm.conversion import CUSTOMER
 
 __all__ = ["CUSTOMER", "CrmModule", "CustomerSummary", "module", "router"]
 

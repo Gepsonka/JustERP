@@ -70,7 +70,7 @@ def readable_standard_fields() -> frozenset[str]:
 
 
 def check_identifier(kind: str, value: str) -> str:
-    """Validate a SQL identifier taken from metadata (``ValidationError`` otherwise)."""
+    """Validate a SQL identifier taken from metadata (``IntegrationError`` otherwise)."""
     return engine_backend().check_identifier(kind, value)
 
 
