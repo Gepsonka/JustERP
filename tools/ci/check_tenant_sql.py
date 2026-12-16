@@ -45,7 +45,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from erp_core.data.tenant_sql import analyze
+from erp_core.data.tenant_sql import analyze, register_tenant_function
 
 ROOT = Path(__file__).resolve().parents[2]
 ALLOWLIST = ROOT / "tools" / "ci" / "tenant_sql_allowlist.toml"
@@ -59,7 +59,9 @@ SOURCE_GLOBS = (
 )
 
 _SQL_START = re.compile(r"^\s*\(?\s*(SELECT|WITH|INSERT|UPDATE|DELETE)\b", re.IGNORECASE)
-_SQL_BODY = re.compile(r"\b(FROM|INTO|SET|JOIN)\b", re.IGNORECASE)
+#: A relation keyword, or a schema-qualified function call (``SELECT
+#: core.fn($1)`` names no table but may read tenant rows).
+_SQL_BODY = re.compile(r"\b(FROM|INTO|SET|JOIN)\b|\b\w+\.\w+\s*\(", re.IGNORECASE)
 _BYPASS_CALLS = frozenset({"get_pool", "get_naming_pool", "acquire", "connect", "create_pool"})
 
 
@@ -78,6 +80,10 @@ class Finding:
 
 
 _MAX_VARIANTS = 16
+
+
+class _TooManyVariantsError(Exception):
+    """A string expression forks into more texts than the guard analyses."""
 
 
 def _fold(node: ast.expr, holes: list[int] | None = None) -> list[str]:
@@ -104,9 +110,14 @@ def _fold(node: ast.expr, holes: list[int] | None = None) -> list[str]:
         ]
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
         lefts, rights = _fold(node.left, counter), _fold(node.right, counter)
-        return [left + right for left in lefts for right in rights][:_MAX_VARIANTS]
+        if len(lefts) * len(rights) > _MAX_VARIANTS:
+            raise _TooManyVariantsError
+        return [left + right for left in lefts for right in rights]
     if isinstance(node, ast.IfExp):
-        return [*_fold(node.body, counter), *_fold(node.orelse, counter)][:_MAX_VARIANTS]
+        variants = [*_fold(node.body, counter), *_fold(node.orelse, counter)]
+        if len(variants) > _MAX_VARIANTS:
+            raise _TooManyVariantsError
+        return variants
     return [f" {_hole(counter)} "]
 
 
@@ -200,7 +211,23 @@ class _Visitor(ast.NodeVisitor):
             if child is not node:
                 self._inner.add(id(child))
         violations: list[str] = []
-        for text in _fold(node):
+        try:
+            texts = _fold(node)
+        except _TooManyVariantsError:
+            literals = [
+                c.value
+                for c in ast.walk(node)
+                if isinstance(c, ast.Constant) and isinstance(c.value, str)
+            ]
+            if not any(_SQL_START.match(text) for text in literals):
+                return
+            self._add(
+                node,
+                f"SQL forks into more than {_MAX_VARIANTS} conditional variants; build it "
+                "from fewer conditional fragments so every variant is analysed",
+            )
+            return
+        for text in texts:
             if _SQL_START.match(text) and _SQL_BODY.search(text):
                 violations.extend(v for v in analyze(text).violations if v not in violations)
         for violation in violations:
@@ -211,9 +238,35 @@ class _Visitor(ast.NodeVisitor):
         self.findings.append(Finding(self.path, self.scope, line, message))
 
 
+def _register_declared_functions(trees: list[ast.Module]) -> None:
+    """Apply the ``register_tenant_function("schema.fn", tenant_arg=N)`` calls statically.
+
+    Modules declare their tenant-taking SQL functions at import time; the
+    guard does not import module code, so it reads the same declarations
+    from the source before analysing any SQL.
+    """
+    for tree in trees:
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+            if name != "register_tenant_function" or not node.args:
+                continue
+            target = node.args[0]
+            arg = next((k.value for k in node.keywords if k.arg == "tenant_arg"), None)
+            if (
+                isinstance(target, ast.Constant)
+                and isinstance(target.value, str)
+                and isinstance(arg, ast.Constant)
+                and isinstance(arg.value, int)
+            ):
+                register_tenant_function(target.value, tenant_arg=arg.value)
+
+
 def scan(root: Path) -> list[Finding]:
     """Every unproven tenant query (before the allow-list) under ``root``."""
-    findings: list[Finding] = []
+    sources: list[tuple[str, ast.Module]] = []
     seen: set[Path] = set()
     for pattern in SOURCE_GLOBS:
         for file in sorted(root.glob(pattern)):
@@ -221,10 +274,15 @@ def scan(root: Path) -> list[Finding]:
                 continue
             seen.add(file)
             relative = file.relative_to(root).as_posix()
-            tree = ast.parse(file.read_text(encoding="utf-8"), filename=relative)
-            visitor = _Visitor(relative, module_code=relative.startswith("modules/"))
-            visitor.visit(tree)
-            findings.extend(visitor.findings)
+            sources.append(
+                (relative, ast.parse(file.read_text(encoding="utf-8"), filename=relative))
+            )
+    _register_declared_functions([tree for _path, tree in sources])
+    findings: list[Finding] = []
+    for relative, tree in sources:
+        visitor = _Visitor(relative, module_code=relative.startswith("modules/"))
+        visitor.visit(tree)
+        findings.extend(visitor.findings)
     return findings
 
 

@@ -23,9 +23,14 @@ from typing import Any, Final
 from uuid import UUID
 
 from erp_core import errors
+from erp_core.data import register_tenant_function
 
 from erp_notifications import defaults, templates
 from erp_notifications.queue import enqueue_email_job
+
+# notifications.recipient_email(p_tenant_id, p_user_id) reads one tenant's
+# member address: callers must pass the tenant as a bound $n (issue #343).
+register_tenant_function("notifications.recipient_email", tenant_arg=0)
 
 __all__ = [
     "CHANNEL_EMAIL",

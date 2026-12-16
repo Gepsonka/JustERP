@@ -16,6 +16,7 @@ from erp_core.data import (
     analyze,
     check_tenant_scope,
     guard_mode,
+    register_tenant_function,
 )
 
 CASES: list[tuple[str, bool]] = [
@@ -216,6 +217,80 @@ REFUSED: dict[str, str] = {
     "not equal": "SELECT * FROM crm.customer WHERE tenant_id <> $1",
     "negated equality": "SELECT * FROM crm.customer WHERE NOT (tenant_id = $1)",
     "nested OR": "SELECT * FROM crm.customer WHERE (tenant_id = $1 OR (id = $2 OR id = $3))",
+    # Round 3: parenthesized joins are flattened, never skipped.
+    "parenthesized join in FROM": (
+        "SELECT * FROM (crm.customer b JOIN sales.sales_order_line c ON true) WHERE true"
+    ),
+    "parenthesized cross join under an anchored join": (
+        "SELECT b.* FROM sales.sales_order a"
+        " JOIN (crm.customer b CROSS JOIN sales.sales_order_line c) ON a.tenant_id = $1"
+    ),
+    "parenthesized join in DELETE USING": (
+        "DELETE FROM sales.sales_order a"
+        " USING (crm.customer b JOIN sales.sales_order_line c ON true) WHERE a.tenant_id = $1"
+    ),
+    "parenthesized join in UPDATE FROM": (
+        "UPDATE sales.sales_order a SET status = 'x'"
+        " FROM (crm.customer b JOIN sales.sales_order_line c ON true) WHERE a.tenant_id = $1"
+    ),
+    "left join inside a parenthesized group anchors its preserved side": (
+        "SELECT * FROM sales.sales_order a JOIN (crm.customer b LEFT JOIN"
+        " sales.sales_order_line c ON b.tenant_id = $1 AND c.tenant_id = $1) ON a.tenant_id = $1"
+    ),
+    # Aggregating subqueries return a row even when their WHERE matches none.
+    "EXISTS over count(*)": (
+        "SELECT * FROM sales.sales_order a WHERE EXISTS (SELECT count(*) WHERE a.tenant_id = $1)"
+    ),
+    "EXISTS with HAVING": (
+        "SELECT * FROM sales.sales_order a WHERE EXISTS"
+        " (SELECT 1 WHERE a.tenant_id = $1 HAVING true)"
+    ),
+    "EXISTS with GROUP BY ()": (
+        "SELECT * FROM sales.sales_order a WHERE EXISTS"
+        " (SELECT 1 WHERE a.tenant_id = $1 GROUP BY ())"
+    ),
+    "IN over an aggregate": (
+        "SELECT * FROM sales.sales_order a WHERE a.id IN (SELECT coalesce(max(b.id), a.id)"
+        " FROM crm.customer b WHERE b.tenant_id = $1 AND a.tenant_id = $1)"
+    ),
+    # Multi-column SET.
+    "tuple SET with a literal tenant": (
+        "UPDATE sales.sales_order SET (tenant_id, status) = (customer, 'x') WHERE tenant_id = $1"
+    ),
+    "tuple SET from ROW": (
+        "UPDATE sales.sales_order SET (tenant_id, status) = ROW(customer, 'x') WHERE tenant_id = $1"
+    ),
+    "tuple SET from a subquery": (
+        "UPDATE sales.sales_order SET (tenant_id, status) = (SELECT $2::uuid, 1)"
+        " WHERE tenant_id = $1"
+    ),
+    "ON CONFLICT tuple SET from EXCLUDED": (
+        "INSERT INTO sales.sales_order (tenant_id, id) VALUES ($1, $2)"
+        " ON CONFLICT (tenant_id, id) DO UPDATE SET (tenant_id, status) = (excluded.tenant_id, 1)"
+    ),
+    # Functions, in every position.
+    "unregistered function in the select list": "SELECT core.my_pending_invitations($1)",
+    "unregistered function in LATERAL": (
+        "SELECT * FROM (SELECT 1) x CROSS JOIN LATERAL core.my_pending_invitations($1) u"
+    ),
+    "unregistered function in WHERE": (
+        "SELECT * FROM crm.customer WHERE tenant_id = $1 AND core.some_leak(id)"
+    ),
+    "quoted tenant function fed from a column": (
+        'SELECT core."my_default_company"(t.id, $1) FROM core.tenant t WHERE t.id = $1'
+    ),
+    "unqualified tenant function": "SELECT * FROM list_tenant_users($1)",
+    "query_to_xml": "SELECT query_to_xml('SELECT * FROM crm.customer', true, true, '')",
+    "dblink": "SELECT * FROM dblink('dbname=x', 'SELECT 1') AS t(a int)",
+    # Others the round-3 probes raised.
+    "INSERT SELECT from an outer-joined tenant column": (
+        "INSERT INTO sales.sales_order_line (tenant_id, id) SELECT b.tenant_id, a.id"
+        " FROM sales.sales_order a LEFT JOIN crm.customer b ON b.tenant_id = $1"
+        " WHERE a.tenant_id = $1"
+    ),
+    "DELETE of shared tenant-less rows": (
+        "DELETE FROM core.managed_index i WHERE i.tenant_id = $1 OR i.tenant_id IS NULL"
+    ),
 }
 
 ACCEPTED: dict[str, str] = {
@@ -239,6 +314,17 @@ ACCEPTED: dict[str, str] = {
         " ON CONFLICT (tenant_id, id) DO UPDATE SET status = excluded.status"
     ),
     "tenant function with a bound tenant": "SELECT * FROM core.list_tenant_users($1)",
+    "parenthesized join, every table anchored": (
+        "SELECT * FROM sales.sales_order a JOIN (crm.customer b JOIN sales.sales_order_line c"
+        " ON c.tenant_id = b.tenant_id) ON b.tenant_id = a.tenant_id WHERE a.tenant_id = $1"
+    ),
+    "tuple SET with the tenant from $n": (
+        "UPDATE sales.sales_order SET (status, tenant_id) = ('x', $1) WHERE tenant_id = $1"
+    ),
+    "quoted tenant function with a bound tenant": 'SELECT core."my_default_company"($1, $2)',
+    "FOR UPDATE OF an anchored alias": (
+        "SELECT d.id FROM webhooks.delivery_log d WHERE d.tenant_id = $1 FOR UPDATE OF d"
+    ),
 }
 
 
@@ -445,3 +531,53 @@ async def test_nullable_tenant_tables_match_the_catalogue() -> None:
     finally:
         await connection.close()
     assert {str(row["name"]) for row in rows} == set(NULLABLE_TENANT_TABLES)
+
+
+def test_modules_register_their_tenant_functions() -> None:
+    sql = "SELECT quality.inspector_email($1, $2)"
+    assert not analyze(sql).ok, "an undeclared module function is refused"
+    register_tenant_function("quality.inspector_email", tenant_arg=0)
+    result = analyze(sql)
+    assert result.ok
+    assert result.tenant_params == frozenset({1})
+    swapped = analyze("SELECT quality.inspector_email($2, $1)")
+    assert swapped.tenant_params == frozenset({2}), "the runtime guard checks $2 instead"
+    assert not analyze(
+        "SELECT quality.inspector_email(x.id, $1) FROM crm.customer x WHERE x.tenant_id = $1"
+    ).ok
+
+
+async def test_empty_row_lists_neither_raise_nor_log(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    raw = _Preparer()
+    connection = TenantConnection(raw, UUID(int=1))
+    sql = "INSERT INTO crm.customer (tenant_id, name) VALUES ($1, $2)"
+    monkeypatch.setenv("ERP_TENANT_SQL_GUARD", "enforce")
+    await connection.executemany(sql, [])
+    await connection.fetchmany(sql, [])
+    monkeypatch.setenv("ERP_TENANT_SQL_GUARD", "log")
+    with caplog.at_level("WARNING", logger="erp_core.tenant_sql_guard"):
+        await connection.executemany(sql, [])
+    assert not caplog.records
+
+
+class _ExplainStatement(_Statement):
+    async def explain(self, *args: object, analyze: bool = False) -> str:
+        self.runs.append(args)
+        return "plan"
+
+
+async def test_explain_analyze_of_a_prepared_statement_is_guarded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tenant = UUID(int=1)
+    raw = _Preparer()
+    raw.statement = _ExplainStatement()
+    connection = TenantConnection(raw, tenant)
+    monkeypatch.setenv("ERP_TENANT_SQL_GUARD", "enforce")
+    statement = await connection.prepare("SELECT * FROM crm.customer WHERE tenant_id = $1")
+    assert await statement.explain(UUID(int=2)) == "plan", "a plain EXPLAIN runs nothing"
+    with pytest.raises(TenantScopeError):
+        await statement.explain(UUID(int=2), analyze=True)
+    await statement.explain(tenant, analyze=True)

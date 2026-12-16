@@ -103,3 +103,33 @@ def test_dynamic_operands_are_holes_and_conditionals_fork() -> None:
     visitor.visit(tree)
     lines = sorted({f.line for f in visitor.findings})
     assert lines == [2, 3]
+
+
+def test_too_many_conditional_variants_is_a_finding() -> None:
+    fragments = "".join(f"\n        + (' AND c{i} = 1' if f{i} else '')" for i in range(5))
+    head = "async def f(c, f0, f1, f2, f3, f4):\n    await c.fetch(\n"
+    sql = "        'SELECT * FROM crm.customer WHERE tenant_id = $1'"
+    source = head + sql + fragments + ",\n        t,\n    )\n"
+    visitor = guard._Visitor("x.py", module_code=False)
+    visitor.visit(ast.parse(source))
+    expected = (
+        "SQL forks into more than 16 conditional variants; build it from fewer "
+        "conditional fragments so every variant is analysed"
+    )
+    assert [f.message for f in visitor.findings] == [expected]
+
+
+def test_module_tenant_function_declarations_are_read_statically(tmp_path: Path) -> None:
+    module = tmp_path / "modules" / "quality2" / "src" / "erp_quality2" / "service.py"
+    module.parent.mkdir(parents=True)
+    module.write_text(
+        "from erp_core.data import register_tenant_function\n"
+        'register_tenant_function("quality2.owner_email", tenant_arg=0)\n\n\n'
+        "async def f(c, t, u):\n"
+        '    await c.fetchval("SELECT quality2.owner_email($1, $2)", t, u)\n'
+        '    await c.fetchval("SELECT quality2.other_fn($1)", t)\n',
+        encoding="utf-8",
+    )
+    findings = guard.scan(tmp_path)
+    assert [f.line for f in findings] == [7]
+    assert "quality2.other_fn() is not a registered" in findings[0].message

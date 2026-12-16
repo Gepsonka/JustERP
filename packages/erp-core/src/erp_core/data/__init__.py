@@ -28,6 +28,7 @@ from erp_core.data.tenant_sql import (
     ScopeAnalysis,
     analyze,
     is_tenant_table,
+    register_tenant_function,
 )
 
 if TYPE_CHECKING:
@@ -47,6 +48,7 @@ __all__ = [
     "check_tenant_scope",
     "guard_mode",
     "is_tenant_table",
+    "register_tenant_function",
 ]
 
 

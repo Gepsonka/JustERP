@@ -223,6 +223,10 @@ async def list_users(
         " LEFT JOIN core.user_role ur ON ur.tenant_id = m.tenant_id AND ur.user_id = u.id"
         " LEFT JOIN core.role r ON r.id = ur.role_id AND r.tenant_id = ur.tenant_id"
         " WHERE m.tenant_id = $1"
+        # tenant_member rows outlive a removal (history): only current
+        # members, who still hold a role here, are listed.
+        " AND EXISTS (SELECT 1 FROM core.user_role x"
+        " WHERE x.tenant_id = m.tenant_id AND x.user_id = m.user_id)"
         + (" AND u.display_name ILIKE $2" if needle else "")
         + " GROUP BY u.id, u.display_name"
         " ORDER BY u.display_name NULLS LAST, u.id LIMIT 101",

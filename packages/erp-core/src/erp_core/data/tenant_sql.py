@@ -16,7 +16,10 @@ sources:
   the joined table of an inner join and the sources before it, only the
   joined (nullable) table of a ``LEFT`` join, only the sources before a
   ``RIGHT`` join, and nothing of a ``FULL`` join. ``JOIN ... USING
-  (tenant_id)`` is an edge under the same rule.
+  (tenant_id)`` is an edge under the same rule. Parenthesized joins
+  (``(b JOIN c ON ...)``) are flattened into the block with the same
+  rules; a tenant table the analysis cannot place as a FROM item of some
+  block is refused (fail closed).
 - No edge anchors a preserved source from a nullable (outer-joined) one.
 - An ``OR`` anchors only when every branch is ``alias.tenant_id = $n`` of the
   same source, or ``alias.tenant_id IS NULL`` on a table whose shared rows
@@ -26,24 +29,31 @@ sources:
   outside). The only way an inner block anchors an *outer* source is a
   positive ``EXISTS (...)`` or ``x IN (...)`` that is itself a top-level
   ``AND`` conjunct of the outer ``WHERE``, with the anchor in the inner
-  ``WHERE``. ``NOT EXISTS``, ``NOT IN``, ``OR``-ed or ``CASE``-wrapped
-  subqueries, scalar subqueries, ``LATERAL`` and ``SET`` subqueries anchor
-  nothing outside themselves.
+  ``WHERE``, and that does not aggregate (no aggregate call, ``GROUP BY``
+  or ``HAVING``: those return a row even when the ``WHERE`` matches none).
+  ``NOT EXISTS``, ``NOT IN``, ``OR``-ed or ``CASE``-wrapped subqueries,
+  scalar subqueries, ``LATERAL`` and ``SET`` subqueries anchor nothing
+  outside themselves.
 
 Writes:
 
 - ``INSERT`` lists the tenant column and feeds it from ``$n`` (``VALUES``) or
   from ``$n`` / an anchored tenant column of its own ``SELECT``.
-- ``SET tenant_id = ...`` (``UPDATE`` or ``ON CONFLICT DO UPDATE``) must be
+- ``SET tenant_id = ...`` (``UPDATE`` or ``ON CONFLICT DO UPDATE``), and the
+  tenant position of a multi-column ``SET (a, tenant_id) = (x, $n)``, must be
   ``$n``, so the runtime guard checks the value.
 - ``ON CONFLICT ... DO UPDATE`` must name its conflict columns, including the
   tenant column.
 
 ``core."user"`` (:data:`MEMBER_TABLES`) is shared by all tenants: it is
 reached by ``u.id = $n`` or by an edge to an anchored tenant table.
-``core.tenant`` is keyed by ``id`` (:data:`TENANT_KEY_COLUMNS`). Functions
-that take a tenant id (:data:`TENANT_FUNCTIONS`) must receive it as ``$n``;
-any other schema-qualified table function is refused. A table is a tenant
+``core.tenant`` is keyed by ``id`` (:data:`TENANT_KEY_COLUMNS`). Function
+calls, in any position: a function that takes a tenant id
+(:data:`TENANT_FUNCTIONS`, or a module's :func:`register_tenant_function`)
+must receive it as ``$n`` and be called schema-qualified; a
+schema-qualified function that is neither registered nor in
+:data:`GLOBAL_FUNCTIONS` / :data:`GLOBAL_SCHEMAS` is refused, and so are
+functions that run SQL from a string (:data:`STRING_SQL_FUNCTIONS`). A table is a tenant
 table unless it is listed in :data:`GLOBAL_TABLES` or lives in
 :data:`GLOBAL_SCHEMAS`; unknown names (including dynamic table names) are
 tenant tables, so a typo fails closed. A CTE name is not a table.
@@ -65,23 +75,27 @@ import re
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from functools import lru_cache
-from typing import cast
+from typing import Any, cast
 
 import sqlglot
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
 __all__ = [
+    "GLOBAL_FUNCTIONS",
     "GLOBAL_SCHEMAS",
     "GLOBAL_TABLES",
     "MEMBER_TABLES",
     "NULLABLE_TENANT_TABLES",
+    "STRING_SQL_FUNCTIONS",
     "TENANT_FUNCTIONS",
     "TENANT_KEY_COLUMNS",
     "ScopeAnalysis",
     "analyze",
     "is_tenant_table",
+    "register_tenant_function",
     "table_key",
+    "tenant_function_arg",
 ]
 
 #: Relations that carry no ``tenant_id`` column: platform-wide metadata,
@@ -135,12 +149,88 @@ TENANT_KEY_COLUMNS: dict[str, str] = {"core.tenant": "id"}
 #: the set equal to the catalogue.
 NULLABLE_TENANT_TABLES: frozenset[str] = frozenset({"core.managed_index"})
 
-#: SQL functions that read one tenant's rows, mapped to the position of
-#: their tenant-id argument, which must be a ``$n`` bound to the tenant.
+#: Kernel SQL functions that read one tenant's rows, mapped to the position
+#: of their tenant-id argument, which must be a ``$n`` bound to the tenant.
+#: Modules add theirs with :func:`register_tenant_function`.
 TENANT_FUNCTIONS: dict[str, int] = {
     "core.list_tenant_users": 0,
     "core.my_default_company": 0,
 }
+
+#: Schema-qualified SQL functions that read or write no tenant rows:
+#: identity lookups, owner-only DDL helpers (no EXECUTE grant for the
+#: engine), platform metadata. Any other schema-qualified function outside
+#: :data:`GLOBAL_SCHEMAS` is refused wherever it appears.
+GLOBAL_FUNCTIONS: frozenset[str] = frozenset(
+    {
+        "audit.drop_expired_partitions",
+        "audit.ensure_partitions",
+        "core.apply_tree_standards",
+        "core.drop_custom_field_index",
+        "core.drop_field_index",
+        "core.drop_orphan_custom_field_indexes",
+        "core.drop_tree_standards",
+        "core.ensure_custom_field_index",
+        "core.ensure_field_index",
+        "core.find_auth_user_id_by_email",
+        "core.propose_custom_field_indexes",
+        "core.revoke_user_sessions",
+        "core.uuid_v7",
+        "identity.provision_user",
+        "meta.bump_metadata_version",
+    }
+)
+
+#: Functions that run SQL given as a string: the analysis cannot see into
+#: them, so they are refused in any schema.
+STRING_SQL_FUNCTIONS: frozenset[str] = frozenset(
+    {
+        "cursor_to_xml",
+        "cursor_to_xmlschema",
+        "database_to_xml",
+        "database_to_xml_and_xmlschema",
+        "database_to_xmlschema",
+        "dblink",
+        "dblink_exec",
+        "dblink_fetch",
+        "dblink_open",
+        "dblink_send_query",
+        "query_to_json",
+        "query_to_xml",
+        "query_to_xml_and_xmlschema",
+        "query_to_xmlschema",
+        "schema_to_xml",
+        "schema_to_xml_and_xmlschema",
+        "schema_to_xmlschema",
+        "table_to_xml",
+        "table_to_xml_and_xmlschema",
+        "table_to_xmlschema",
+    }
+)
+
+_registered_functions: dict[str, int] = {}
+
+
+def register_tenant_function(name: str, *, tenant_arg: int) -> None:
+    """Declare a module SQL function that takes a tenant id (``schema.name``).
+
+    Calls to it must pass the tenant at position ``tenant_arg`` as a ``$n``
+    bound to the request tenant. Call it at import time of the module code
+    that uses the function; the CI guard reads the same calls statically.
+    """
+    key = name.strip().replace('"', "").lower()
+    if "." not in key or tenant_arg < 0:
+        raise ValueError(f"tenant function must be schema-qualified with a tenant arg: {name!r}")
+    if _registered_functions.get(key) != tenant_arg:
+        _registered_functions[key] = tenant_arg
+        analyze.cache_clear()
+
+
+def tenant_function_arg(name: str) -> int | None:
+    """The tenant-argument position of a kernel or module tenant function."""
+    key = name.lower()
+    return TENANT_FUNCTIONS.get(key, _registered_functions.get(key))
+
 
 _DEFAULT_KEY = "tenant_id"
 _PARAM_SPACING = re.compile(r"(?<![\w$])\$(\d+)\b")
@@ -258,6 +348,18 @@ class _Block:
     aliases: set[str] = field(default_factory=set)
     #: a positive EXISTS / IN that is a top-level conjunct of the parent WHERE
     anchors_parent: bool = False
+    #: every JOIN of the block, nested (parenthesized) joins flattened in
+    steps: list[_JoinStep] = field(default_factory=list)
+
+
+@dataclass(eq=False)
+class _JoinStep:
+    """One JOIN: its FROM items before and after, and those its ON may anchor."""
+
+    join: exp.Expression
+    before: list[exp.Expression]
+    joined: list[exp.Expression]
+    anchorable: list[exp.Expression]
 
 
 @dataclass(frozen=True)
@@ -285,6 +387,8 @@ class _Checker:
         self.touches = False
         self.blocks: dict[int, _Block] = {}
         self.edges: list[tuple[_Source, _Source]] = []
+        #: ids of the table nodes registered as block sources
+        self.registered: set[int] = set()
 
     def check(self, statement: exp.Expression) -> None:
         if isinstance(statement, exp.Command):
@@ -302,8 +406,8 @@ class _Checker:
         tenant_refs = [
             t for t in relations if is_tenant_table(table_key(t)) or table_key(t) in MEMBER_TABLES
         ]
-        tenant_calls = list(_tenant_function_calls(statement))
-        if not tenant_refs and not tenant_calls and not _foreign_table_functions(statement):
+        calls = list(_function_calls(statement))
+        if not tenant_refs and not calls:
             return
         self.touches = True
         if not isinstance(statement, _QUERY_TYPES):
@@ -315,11 +419,8 @@ class _Checker:
         if any(isinstance(s, exp.Select) and s.args.get("into") for s in statement.walk()):
             self.violations.append("a select into a new table cannot be proven tenant-scoped")
             return
-        self.violations.extend(
-            f"table function {name}() cannot be proven tenant-scoped"
-            for name in _foreign_table_functions(statement)
-        )
         self._build(statement, cte_names)
+        self._report_unregistered(tenant_refs, statement)
         self._anchor_all()
         self._propagate()
         self._report_unanchored()
@@ -327,8 +428,8 @@ class _Checker:
             self._check_insert(insert, cte_names)
         for update in statement.find_all(exp.Update):
             self._check_set(update.this, update.expressions)
-        for node, index in tenant_calls:
-            self._check_tenant_call(node, index)
+        for node in calls:
+            self._check_function(node)
 
     # -- blocks ------------------------------------------------------------
 
@@ -337,7 +438,8 @@ class _Checker:
             if isinstance(node, _BLOCK_TYPES):
                 self._block(node)
         for block in list(self.blocks.values()):
-            for item, nullable in self._from_items(block):
+            items, block.steps = _plan_from(block.node)
+            for item, nullable in items:
                 self._register(block, item, cte_names, nullable=nullable)
             block.anchors_parent = _is_positive_subquery(block)
 
@@ -351,24 +453,8 @@ class _Checker:
         self.blocks[id(node)] = created
         return created
 
-    @staticmethod
-    def _from_items(block: _Block) -> list[tuple[exp.Expression, bool]]:
-        """FROM items of ``block`` with their final nullability (outer joins)."""
-        node = block.node
-        items: list[tuple[exp.Expression, list[bool]]] = [
-            (item, [False]) for item in _base_items(node)
-        ]
-        for join in node.args.get("joins") or []:
-            side = _join_side(join)
-            if side in {"RIGHT", "FULL"}:
-                for _item, flag in items:
-                    flag[0] = True
-            items.append((join.this, [side in {"LEFT", "FULL"}]))
-        return [(item, flag[0]) for item, flag in items]
-
-    @staticmethod
     def _register(
-        block: _Block, item: exp.Expression, cte_names: set[str], *, nullable: bool
+        self, block: _Block, item: exp.Expression, cte_names: set[str], *, nullable: bool
     ) -> None:
         alias = item.alias_or_name.lower()
         if alias:
@@ -386,6 +472,18 @@ class _Checker:
             block.sources[alias] = _Source(
                 key, alias, _tenant_key_column(key), block, nullable=nullable
             )
+        self.registered.add(id(item))
+
+    def _report_unregistered(self, tenant_refs: list[exp.Table], statement: exp.Expression) -> None:
+        """Fail closed: a tenant table that is not a FROM item of any block is unproven."""
+        targets = {id(_insert_target(i)) for i in statement.find_all(exp.Insert)}
+        self.violations.extend(
+            f"{table_key(t)} sits where the analysis cannot follow it (not a FROM item)"
+            for t in tenant_refs
+            if id(t) not in self.registered
+            and id(t) not in targets
+            and not isinstance(t.parent, exp.Lock)  # FOR UPDATE OF <alias>
+        )
 
     # -- anchors -----------------------------------------------------------
 
@@ -400,22 +498,19 @@ class _Checker:
             self._anchor_joins(block)
 
     def _anchor_joins(self, block: _Block) -> None:
-        before = [s for i in _base_items(block.node) if (s := _source_of(block, i))]
-        for join in block.node.args.get("joins") or []:
-            joined = _source_of(block, join.this)
-            joined_list = [joined] if joined is not None else []
-            allowed = _join_anchorable(_join_side(join), before, joined_list)
+        for step in block.steps:
+            allowed = _sources_of(block, step.anchorable)
             context = _Context(block, in_where=False, anchorable=frozenset(id(s) for s in allowed))
-            on = join.args.get("on")
+            on = step.join.args.get("on")
             if on is not None:
                 for conjunct in _conjuncts(on):
                     self._anchor(context, conjunct)
-            using = join.args.get("using") or []
-            if joined is not None and any(_ident(u) == _DEFAULT_KEY for u in using):
-                for other in before:
-                    self._edge(context, joined, other)
-                    self._edge(context, other, joined)
-            before = before + joined_list
+            using = step.join.args.get("using") or []
+            if any(_ident(u) == _DEFAULT_KEY for u in using):
+                for joined in _sources_of(block, step.joined):
+                    for other in _sources_of(block, step.before):
+                        self._edge(context, joined, other)
+                        self._edge(context, other, joined)
 
     def _anchor(self, context: _Context, conjunct: exp.Expression) -> None:
         if isinstance(conjunct, exp.Or):
@@ -475,7 +570,13 @@ class _Checker:
     ) -> tuple[_Source, int | None] | None:
         if isinstance(branch, exp.Is) and isinstance(_unwrap(branch.expression), exp.Null):
             source = self._resolve_key(block, _unwrap(branch.this))
-            if source is None or source.key not in NULLABLE_TENANT_TABLES or source.nullable:
+            # Shared (tenant-less) rows may be read, never changed by a tenant.
+            if (
+                source is None
+                or source.key not in NULLABLE_TENANT_TABLES
+                or source.nullable
+                or not isinstance(source.block.node, exp.Select)
+            ):
                 return None
             return source, None
         if isinstance(branch, exp.EQ):
@@ -569,7 +670,13 @@ class _Checker:
             return True
         block = self.blocks.get(id(source))
         peer = self._resolve_key(block, value) if block is not None else None
-        return peer is not None and peer.block is block and peer.anchored and not peer.member
+        return (
+            peer is not None
+            and peer.block is block
+            and peer.anchored
+            and not peer.member
+            and not peer.nullable  # an outer-joined tenant column may be NULL
+        )
 
     def _values_scoped(self, values: exp.Values, position: int) -> bool:
         for row in values.expressions:
@@ -605,25 +712,66 @@ class _Checker:
             return
         tenant_column = _tenant_key_column(key)
         for assignment in assignments:
-            if not isinstance(assignment, exp.EQ) or _ident(assignment.this) != tenant_column:
+            if not isinstance(assignment, exp.EQ):
                 continue
-            param = _param_number(_unwrap(assignment.expression))
-            if param is None:
-                self.violations.append(f"{key}: SET {tenant_column} must assign a $n parameter")
-            else:
-                self.params.add(param)
+            target = assignment.this
+            if isinstance(target, exp.Tuple):
+                self._check_tuple_set(key, tenant_column, target, assignment.expression)
+            elif _ident(target) == tenant_column:
+                self._require_param(key, tenant_column, assignment.expression)
+
+    def _check_tuple_set(
+        self, key: str, tenant_column: str, target: exp.Tuple, value: exp.Expression
+    ) -> None:
+        """``SET (a, tenant_id) = (x, $n)``: the tenant position must be ``$n``."""
+        names = [_ident(c) for c in target.expressions]
+        if tenant_column not in names:
+            return
+        values = _unwrap(value)
+        items = values.expressions if isinstance(values, exp.Tuple) else None
+        position = names.index(tenant_column)
+        if items is None or position >= len(items):
+            self.violations.append(
+                f"{key}: SET ({', '.join(names)}) must assign {tenant_column} a $n parameter"
+            )
+            return
+        self._require_param(key, tenant_column, items[position])
+
+    def _require_param(self, key: str, tenant_column: str, value: exp.Expression) -> None:
+        param = _param_number(_unwrap(value))
+        if param is None:
+            self.violations.append(f"{key}: SET {tenant_column} must assign a $n parameter")
+        else:
+            self.params.add(param)
 
     # -- functions ---------------------------------------------------------
 
-    def _check_tenant_call(self, node: exp.Anonymous, index: int) -> None:
-        arguments = node.expressions
-        param = _param_number(_unwrap(arguments[index])) if index < len(arguments) else None
-        if param is None:
+    def _check_function(self, node: exp.Anonymous) -> None:
+        """Registry rules for a function call, wherever it appears in the statement."""
+        key = _function_key(node)
+        schema, _, name = key.rpartition(".")
+        if name in STRING_SQL_FUNCTIONS:
+            self.violations.append(f"{key}() runs SQL from a string the analysis cannot see")
+            return
+        index = tenant_function_arg(key)
+        if index is not None:
+            arguments = node.expressions
+            param = _param_number(_unwrap(arguments[index])) if index < len(arguments) else None
+            if param is None:
+                self.violations.append(f"{key}() must receive the tenant id as a $n parameter")
+            else:
+                self.params.add(param)
+            return
+        if not schema and _is_tenant_function_name(name):
             self.violations.append(
-                f"{_function_key(node)}() must receive the tenant id as a $n parameter"
+                f"{name}() must be called schema-qualified so the registry can check it"
             )
-        else:
-            self.params.add(param)
+            return
+        if schema and key not in GLOBAL_FUNCTIONS and not _global_schema(schema):
+            self.violations.append(
+                f"{key}() is not a registered tenant or global function, so its tenant "
+                "scope cannot be proven"
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -654,21 +802,78 @@ def _join_side(join: exp.Expression) -> str:
     return str(join.args.get("side") or "").upper()
 
 
-def _join_anchorable(side: str, before: list[_Source], joined: list[_Source]) -> list[_Source]:
-    """What an ON clause may anchor: only the side the join does not preserve."""
+def _plan_from(
+    node: exp.Expression,
+) -> tuple[list[tuple[exp.Expression, bool]], list[_JoinStep]]:
+    """FROM items of a block with final nullability, and its JOIN steps.
+
+    Parenthesized joins (``(b JOIN c ON ...)``, which sqlglot parses as a
+    Subquery around a Table carrying its own ``joins``) are flattened into
+    the block, so their tables are sources like any other.
+    """
+    steps: list[_JoinStep] = []
+    leaves: list[list[Any]] = []
+    for item in _base_items(node):
+        leaves.extend(_expand(item, steps))
+    for join in node.args.get("joins") or []:
+        _apply_join(leaves, join, steps)
+    return [(item, bool(flag[0])) for item, flag in leaves], steps
+
+
+def _is_join_group(node: exp.Expression | None) -> bool:
+    if isinstance(node, exp.Subquery) and not node.alias:
+        return _is_join_group(node.this)
+    return isinstance(node, exp.Table) and bool(node.args.get("joins"))
+
+
+def _expand(item: exp.Expression, steps: list[_JoinStep]) -> list[list[Any]]:
+    """The leaf FROM items of ``item`` (a parenthesized join group expands)."""
+    if isinstance(item, exp.Subquery) and not item.alias and _is_join_group(item.this):
+        return _expand(item.this, steps)
+    group: list[list[Any]] = [[item, [False]]]
+    if isinstance(item, exp.Table):
+        for join in item.args.get("joins") or []:
+            _apply_join(group, join, steps)
+    return group
+
+
+def _apply_join(leaves: list[list[Any]], join: exp.Expression, steps: list[_JoinStep]) -> None:
+    side = _join_side(join)
+    right = _expand(join.this, steps)
+    if side in {"RIGHT", "FULL"}:
+        for leaf in leaves:
+            leaf[1][0] = True
+    if side in {"LEFT", "FULL"}:
+        for leaf in right:
+            leaf[1][0] = True
+    before = [leaf[0] for leaf in leaves]
+    joined = [leaf[0] for leaf in right]
+    # What an ON clause may anchor: only the side the join does not preserve.
     if side == "LEFT":
-        return joined
-    if side == "RIGHT":
-        return before
-    if side == "FULL":
-        return []
-    return before + joined
+        anchorable = joined
+    elif side == "RIGHT":
+        anchorable = before
+    elif side == "FULL":
+        anchorable = []
+    else:
+        anchorable = before + joined
+    steps.append(_JoinStep(join, before, joined, anchorable))
+    leaves.extend(right)
+
+
+def _sources_of(block: _Block, items: list[exp.Expression]) -> list[_Source]:
+    return [s for item in items if (s := _source_of(block, item)) is not None]
 
 
 def _source_of(block: _Block, item: exp.Expression) -> _Source | None:
     if isinstance(item, exp.Table) and _is_relation(item):
         return block.sources.get(item.alias_or_name.lower())
     return None
+
+
+def _insert_target(insert: exp.Insert) -> exp.Expression:
+    target: exp.Expression = insert.this
+    return cast("exp.Expression", target.this) if isinstance(target, exp.Schema) else target
 
 
 def _resolve_owner(block: _Block, node: exp.Expression) -> _Source | None:
@@ -695,6 +900,8 @@ def _is_positive_subquery(block: _Block) -> bool:
     """A positive EXISTS / IN that is a top-level conjunct of the parent's WHERE."""
     if block.parent is None or not isinstance(block.node, exp.Select):
         return False
+    if _aggregates(block.node):
+        return False  # an aggregate returns a row even when its WHERE matches none
     wrapper: exp.Expression = block.node
     predicate = wrapper.parent
     if isinstance(predicate, exp.Subquery):
@@ -709,29 +916,43 @@ def _is_positive_subquery(block: _Block) -> bool:
     return where is not None and any(c is predicate for c in _conjuncts(where.this))
 
 
-def _tenant_function_calls(statement: exp.Expression) -> Iterator[tuple[exp.Anonymous, int]]:
+def _aggregates(select: exp.Select) -> bool:
+    """Whether a SELECT groups or aggregates (GROUP BY, HAVING, an aggregate call)."""
+    if select.args.get("group") is not None or select.args.get("having") is not None:
+        return True
+    return any(
+        isinstance(node, exp.AggFunc)
+        for projection in select.expressions
+        for node in projection.walk()
+    )
+
+
+def _function_calls(statement: exp.Expression) -> Iterator[exp.Anonymous]:
+    """Calls the registries govern: schema-qualified, string-SQL or tenant-named functions."""
     for node in statement.find_all(exp.Anonymous):
-        index = TENANT_FUNCTIONS.get(_function_key(node))
-        if index is not None:
-            yield node, index
+        key = _function_key(node)
+        name = key.rpartition(".")[2]
+        if "." in key or name in STRING_SQL_FUNCTIONS or _is_tenant_function_name(name):
+            yield node
 
 
-def _foreign_table_functions(statement: exp.Expression) -> list[str]:
-    """Schema-qualified table functions (``FROM s.fn()``) the analysis cannot see into."""
-    names = []
-    for table in statement.find_all(exp.Table):
-        if isinstance(table.this, exp.Anonymous) and table.db:
-            name = f"{table.db.lower()}.{str(table.this.this).lower()}"
-            if name not in TENANT_FUNCTIONS and table.db.lower() not in GLOBAL_SCHEMAS:
-                names.append(name)
-    return names
+def _is_tenant_function_name(name: str) -> bool:
+    """Whether a bare name is the name part of a kernel or module tenant function."""
+    return any(
+        key.rpartition(".")[2] == name for key in (*TENANT_FUNCTIONS, *_registered_functions)
+    )
+
+
+def _global_schema(schema: str) -> bool:
+    return schema in GLOBAL_SCHEMAS or schema.startswith("pg_")
 
 
 def _function_key(node: exp.Anonymous) -> str:
-    name = str(node.this).lower()
+    """``schema.name`` of a call, unquoted and lower-cased (bare ``name`` if unqualified)."""
+    name = _ident(node.this) if isinstance(node.this, exp.Expression) else str(node.this).lower()
     parent = node.parent
     if isinstance(parent, exp.Dot) and parent.expression is node:
-        return f"{parent.this.name.lower()}.{name}"
+        return f"{_ident(parent.this)}.{name}"
     if isinstance(parent, exp.Table) and parent.this is node and parent.db:
         return f"{parent.db.lower()}.{name}"
     return name

@@ -297,6 +297,12 @@ scope = "my_pending_invitations"
 reason = "Self-service invitee path: core.my_pending_invitations lists the caller's own invitations by verified email across tenants, by design."
 findings = 1
 
+[[allow]]
+path = "apps/api/src/erp_api/users.py"
+scope = "accept_invitation"
+reason = "The invitee accepts on a plain pool connection: core.accept_invitation is keyed by the invitation id and the caller's verified user id, and creates the membership in the invitation's own tenant."
+findings = 1
+
 # --- Modules -----------------------------------------------------------------
 
 [[allow]]
@@ -345,4 +351,16 @@ findings = 1
 path = "modules/compliance/src/erp_compliance/anonymize.py"
 scope = "_update_personal_row"
 reason = "Dynamic entity table and SET list; the WHERE is tenant_id = $k AND id = $k+1 with the run's tenant, positions computed after the SET parameters."
+findings = 1
+
+[[allow]]
+path = "modules/reporting/src/erp_reporting/query_reports.py"
+scope = "_run_rows_scope"
+reason = "Wraps registered report SQL that validate_query_report proved tenant-scoped with analyze() (every anchor is :tenant_id = $1, bound to the request tenant); the wrapper's own table is anchored to $1 and the runtime guard checks the final statement."
+findings = 1
+
+[[allow]]
+path = "modules/reporting/src/erp_reporting/query_reports.py"
+scope = "_run_aggregate_scope"
+reason = "Wraps registered report SQL that validate_query_report proved tenant-scoped with analyze() (every anchor is :tenant_id = $1, bound to the request tenant); the runtime guard checks the final statement."
 findings = 1

@@ -55,9 +55,6 @@ grant usage on schema webhooks to erp_engine;
 grant select, insert, update, delete on webhooks.webhook_secret to erp_engine;
 revoke all on webhooks.webhook_secret from public;
 
-create index if not exists ix_webhook_secret_tenant
-  on webhooks.webhook_secret (tenant_id);
-
 create table if not exists webhooks.delivery_log (
   id uuid primary key default core.uuid_v7(),
   tenant_id uuid not null,

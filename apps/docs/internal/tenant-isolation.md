@@ -57,6 +57,32 @@ kernel and module code reach tenant rows.
   without tenant data; `packages/erp-core/tests/test_tenant_sql.py` keeps it
   in sync with the catalogue, so a new global table must be added there.
 
+## SQL functions
+
+A function call is checked wherever it appears (select list, `FROM`,
+`LATERAL`, `WHERE`):
+
+- A function that reads one tenant's rows takes the tenant id as an
+  argument, which must be a bound `$n` (the runtime guard checks it), and
+  is called schema-qualified. Kernel ones are listed in `TENANT_FUNCTIONS`;
+  a module declares its own once, at import time of the code that calls it:
+
+  ```python
+  from erp_core.data import register_tenant_function
+
+  register_tenant_function("notifications.recipient_email", tenant_arg=0)
+  ```
+
+  The CI guard reads the same calls from the module source, so the
+  declaration covers both guards.
+
+- Kernel functions that read or write no tenant rows (identity lookups,
+  owner-only DDL helpers, platform metadata) are listed in
+  `GLOBAL_FUNCTIONS`; functions in `GLOBAL_SCHEMAS` (`queue`, `pg_catalog`,
+  ...) are allowed too.
+- Any other schema-qualified function is refused, and so are functions that
+  run SQL from a string (`query_to_xml`, `table_to_xml`, `dblink`, ...).
+
 ## Runtime guard
 
 The `TenantConnection` checks every statement before it reaches Postgres

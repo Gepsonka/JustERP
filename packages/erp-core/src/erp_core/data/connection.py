@@ -194,13 +194,13 @@ class TenantConnection:
     async def executemany(self, command: str, args: Iterable[Sequence[Any]], **kwargs: Any) -> None:
         """Run a guarded ``executemany``; every row is checked against the tenant."""
         rows = list(args)
-        _guard(command, rows or [()], self._tenant_id)
+        _guard(command, rows, self._tenant_id)  # no rows: nothing runs, nothing to check
         await self._connection.executemany(command, rows, **kwargs)
 
     async def fetchmany(self, query: str, args: Iterable[Sequence[Any]], **kwargs: Any) -> Any:
         """Run a guarded ``fetchmany``; every argument row is checked against the tenant."""
         rows = list(args)
-        _guard(query, rows or [()], self._tenant_id)
+        _guard(query, rows, self._tenant_id)  # no rows: nothing runs, nothing to check
         return await self._connection.fetchmany(query, rows, **kwargs)
 
     def cursor(self, query: str, *args: Any, **kwargs: Any) -> Any:
@@ -296,19 +296,25 @@ class _GuardedStatement:
     async def executemany(self, args: Iterable[Sequence[Any]], **kwargs: Any) -> None:
         """Run the statement once per row after checking every row."""
         rows = list(args)
-        _guard(self._query, rows or [()], self._tenant_id)
+        _guard(self._query, rows, self._tenant_id)
         await self._statement.executemany(rows, **kwargs)
 
     async def fetchmany(self, args: Iterable[Sequence[Any]], **kwargs: Any) -> Any:
         """Run the statement once per row after checking every row."""
         rows = list(args)
-        _guard(self._query, rows or [()], self._tenant_id)
+        _guard(self._query, rows, self._tenant_id)
         return await self._statement.fetchmany(rows, **kwargs)
 
     def cursor(self, *args: Any, **kwargs: Any) -> Any:
         """Open a cursor after the tenant check."""
         _guard(self._query, [args], self._tenant_id)
         return self._statement.cursor(*args, **kwargs)
+
+    async def explain(self, *args: Any, analyze: bool = False) -> Any:
+        """EXPLAIN the statement; ``analyze=True`` runs it, so it is checked first."""
+        if analyze:
+            _guard(self._query, [args], self._tenant_id)
+        return await self._statement.explain(*args, analyze=analyze)
 
     def __getattr__(self, name: str) -> Any:
         # Introspection (get_parameters, get_attributes, ...) runs no SQL.

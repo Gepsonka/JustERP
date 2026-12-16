@@ -281,3 +281,50 @@ async def test_handler_deliveries_stay_in_their_tenant(pair: dict[str, Any]) -> 
             attempts=2,
         )
     assert again == "done"
+
+
+async def test_removed_member_is_not_listed(pair: dict[str, Any]) -> None:
+    """``tenant_member`` keeps history; a member without a role here is not listed."""
+    admin: asyncpg.Connection = pair["admin"]
+    a = pair["a"]
+    former, role_id = uuid.uuid4(), uuid.uuid4()
+    await create_identity_user(admin, former, f"isok-former-{former.hex}@test.example")
+    try:
+        await admin.execute(
+            'INSERT INTO core."user" (id, active_tenant_id, display_name) VALUES ($1, $2, $3)',
+            former,
+            a["tenant_id"],
+            "ISOK-former",
+        )
+        await admin.execute(
+            "INSERT INTO core.role (id, tenant_id, name) VALUES ($1, $2, 'ISOK-temp')",
+            role_id,
+            a["tenant_id"],
+        )
+        await admin.execute(
+            "INSERT INTO core.user_role (tenant_id, user_id, role_id) VALUES ($1, $2, $3)",
+            a["tenant_id"],
+            former,
+            role_id,
+        )
+        async with _client(a) as client:
+            listed = await client.get("/api/v1/access/users")
+            assert str(former) in listed.text, "control: a current member is listed"
+        # Removal drops the roles; the tenant_member row stays as history.
+        await admin.execute(
+            "DELETE FROM core.user_role WHERE tenant_id = $1 AND user_id = $2",
+            a["tenant_id"],
+            former,
+        )
+        async with _client(a) as client:
+            listed = await client.get("/api/v1/access/users")
+            assert listed.status_code == 200
+            assert str(former) not in listed.text
+    finally:
+        await admin.execute(
+            "DELETE FROM core.tenant_member WHERE tenant_id = $1 AND user_id = $2",
+            a["tenant_id"],
+            former,
+        )
+        await admin.execute('DELETE FROM core."user" WHERE id = $1', former)
+        await delete_identity_user(admin, former)
