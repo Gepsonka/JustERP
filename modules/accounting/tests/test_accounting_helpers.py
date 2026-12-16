@@ -14,9 +14,11 @@ from uuid import UUID
 
 import asyncpg
 import httpx
+from erp_accounting.guards import register_write_hooks
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
+from erp_core.sdk import Table
 from erp_core.testing import (
     clear_module_enabled_cache,
     create_app,
@@ -26,6 +28,68 @@ from erp_core.testing import (
 from fastapi import FastAPI
 
 ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
+
+# Direct writes in the guard tests go through the write layer, like every
+# engine and module write: the table guards are write hooks (issue #359),
+# so a raw SQL write would bypass them. Test-only shapes stay out of the
+# process-wide table registry.
+GL_ENTRY_TABLE = Table(
+    "accounting.gl_entry",
+    columns=(
+        "name",
+        "account",
+        "posting_date",
+        "debit",
+        "credit",
+        "source_entity",
+        "source_id",
+        "is_reversal",
+        "reversal_of",
+        "transaction_currency",
+        "transaction_amount",
+        "exchange_rate",
+        "fiscal_year",
+        "owner_id",
+    ),
+    register=False,
+)
+ACCOUNT_TABLE = Table(
+    "accounting.account",
+    columns=(
+        "name",
+        "account_code",
+        "account_name",
+        "root_type",
+        "parent_account",
+        "is_group",
+        "disabled",
+        "currency",
+        "deleted_at",
+        "owner_id",
+    ),
+    register=False,
+)
+FISCAL_YEAR_TABLE = Table(
+    "accounting.fiscal_year",
+    columns=("name", "year_name", "start_date", "end_date", "is_closed", "deleted_at", "owner_id"),
+    register=False,
+)
+FISCAL_PERIOD_TABLE = Table(
+    "accounting.fiscal_period",
+    columns=(
+        "name",
+        "fiscal_year",
+        "period_name",
+        "start_date",
+        "end_date",
+        "is_closed",
+        "deleted_at",
+        "owner_id",
+    ),
+    register=False,
+)
+
+register_write_hooks()
 
 
 async def make_member(admin: asyncpg.Connection, tag: str, roles: list[str]) -> dict[str, Any]:

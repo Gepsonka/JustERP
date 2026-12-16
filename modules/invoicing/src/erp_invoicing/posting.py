@@ -689,7 +689,9 @@ async def reverse_invoice(
         await reverse_entries(
             connection, tenant_id=tenant_id, source_entity=entity, source_id=invoice_id
         )
-    except asyncpg.PostgresError as exc:
+    except (asyncpg.PostgresError, errors.ValidationError) as exc:
+        # A ledger guard (accounting's write hook, or a database error)
+        # refusing the reversal: the cancel names it on ``docstatus``.
         message = str(exc).split("\n")[0]
         raise errors.ValidationError(
             f"Cannot cancel {entity} {invoice_id}: {message}",

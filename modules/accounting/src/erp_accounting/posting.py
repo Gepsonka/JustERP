@@ -2,10 +2,10 @@
 
 Submitting a Journal Entry posts one ``accounting.GLEntry`` row per line
 through :func:`erp_core.ledger.post_entries` in the same transaction;
-the deferred ``gl_voucher_balanced`` constraint trigger refuses an
-unbalanced voucher at commit (including a partially posted one), so the
-Python-side balance check is a clear early error and the database is the
-final guarantee. Cancelling appends reversals through
+the ``gl_voucher_balanced`` write hook refuses an unbalanced voucher
+(including a partially posted one) for every writer, so the Python-side
+balance check is a clear early error and the hook the final guarantee.
+Cancelling appends reversals through
 :func:`erp_core.ledger.reverse_entries` (idempotent).
 
 All functions take an explicit tenant-scoped engine connection and never
@@ -294,8 +294,8 @@ def build_ledger_entries(
     call, so either all legs land or none does — the books can never see
     half a voucher. Voucher details (posting date, currency, party,
     fiscal year) ride each row as ledger ``extra`` in the same INSERT;
-    the deferred balance trigger re-checks the sums at commit, whatever
-    code posted the rows.
+    the balance write hook re-checks the sums, whatever code posted the
+    rows.
     """
     postings: list[LedgerEntry] = []
     for line in lines:
@@ -331,8 +331,8 @@ async def post_journal_entry(
     A line against a group or disabled account, a one-sided violation,
     or an unbalanced voucher is refused with a clear error and nothing
     is posted: validation, inserts and the balance cache move in the
-    caller's transaction, and the deferred balance trigger guards the
-    commit.
+    caller's transaction, and the balance write hook guards the
+    batch.
     """
     posting_date, lines = await validate_journal_lines(
         connection,

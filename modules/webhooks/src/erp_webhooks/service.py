@@ -358,7 +358,7 @@ async def cancel_subscription_deliveries(
     subscription_id: UUID,
     reason: str,
 ) -> int:
-    """Mark non-terminal deliveries dead (disable/delete path, trigger use)."""
+    """Mark non-terminal deliveries dead (disable/delete path)."""
     rows = await update_where(
         connection,
         DELIVERY_LOG,
