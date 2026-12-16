@@ -245,10 +245,19 @@ class InvoiceSourcesService:
         return {UUID(str(row["id"])): UUID(str(row["order_line"])) for row in rows}
 
     async def party_names(
-        self, connection: asyncpg.Connection, *, tenant_id: UUID, ids: Iterable[object]
+        self,
+        connection: asyncpg.Connection,
+        *,
+        tenant_id: UUID,
+        ids: Iterable[object],
+        services: Any = None,
     ) -> dict[UUID, str]:
-        """Customer display names (CRM's ``crm.customers`` service)."""
-        customers = get_service_registry().optional(CUSTOMERS_SERVICE)
+        """Customer display names (CRM's ``crm.customers`` service).
+
+        ``services`` is the caller's registry, else the process registry.
+        """
+        registry = services if services is not None else get_service_registry()
+        customers = registry.optional(CUSTOMERS_SERVICE)
         if customers is None:
             raise errors.IntegrationError(
                 f"{CUSTOMERS_SERVICE} is not registered; is CRM installed?"

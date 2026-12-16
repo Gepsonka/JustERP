@@ -121,9 +121,12 @@ class InvoiceService:
         tenant_id: UUID,
         features: Any,
         code: str,
+        services: Any = None,
     ) -> tuple[int, str] | None:
         """One currency's ``(decimal_places, rounding)`` when master data resolves it."""
-        return await currency_info(connection, tenant_id=tenant_id, features=features, code=code)
+        return await currency_info(
+            connection, tenant_id=tenant_id, features=features, code=code, services=services
+        )
 
     async def quote_rate(
         self,
@@ -134,6 +137,7 @@ class InvoiceService:
         from_code: str,
         to_code: str,
         on_date: date,
+        services: Any = None,
     ) -> Decimal | None:
         """Latest stored quote converting ``from_code`` to ``to_code``."""
         return await quote_rate(
@@ -143,6 +147,7 @@ class InvoiceService:
             from_code=from_code,
             to_code=to_code,
             on_date=on_date,
+            services=services,
         )
 
     async def party_ledger(
@@ -152,6 +157,7 @@ class InvoiceService:
         tenant_id: UUID,
         entity: str,
         invoice_id: UUID,
+        services: Any = None,
     ) -> dict[str, Any]:
         """The invoice's original party posting: account and base amount.
 
@@ -160,7 +166,7 @@ class InvoiceService:
         created even when the tenant changed its settings afterwards. The
         base amount is the absolute debit/credit of that leg.
         """
-        posted = await accounts_service().party_posting(
+        posted = await accounts_service(services).party_posting(
             connection, tenant_id=tenant_id, source_entity=entity, source_id=invoice_id
         )
         if posted is None:

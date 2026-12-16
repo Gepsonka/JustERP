@@ -37,11 +37,12 @@ from erp_core.tax import (
 )
 
 from erp_invoicing.accounts import (
+    accounts_service,
+    check_account,
     resolve_purchase_accounts,
     resolve_sales_accounts,
     resolve_tax_account,
     settings_accounts,
-    validate_configured_account,
 )
 from erp_invoicing.currency import valid_currency_code
 from erp_invoicing.documents import (
@@ -118,24 +119,32 @@ async def _groups(
     kind: InvoiceKind,
     lines: list[dict[str, Any]],
     default_account: UUID,
+    services: Any = None,
 ) -> dict[UUID, Decimal]:
-    """Sum transaction amounts per line account (override or settings default)."""
+    """Sum transaction amounts per line account (override or settings default).
+
+    Every line override is validated from one ``accounting.accounts`` call.
+    """
+    overrides = {
+        index: UUID(str(line[kind.line_account_field]))
+        for index, line in enumerate(lines)
+        if to_decimal(line.get("amount")) > 0 and line.get(kind.line_account_field) is not None
+    }
+    known = (
+        await accounts_service(services).accounts(
+            connection, tenant_id=tenant_id, ids=overrides.values()
+        )
+        if overrides
+        else {}
+    )
     groups: dict[UUID, Decimal] = {}
     for index, line in enumerate(lines):
         amount = to_decimal(line.get("amount"))
         if amount <= 0:
             continue
-        raw = line.get(kind.line_account_field)
-        if raw is None:
-            account = default_account
-        else:
-            account = UUID(str(raw))
-            await validate_configured_account(
-                connection,
-                tenant_id=tenant_id,
-                account_id=account,
-                field=f"lines[{index}].{kind.line_account_field}",
-            )
+        account = overrides.get(index, default_account)
+        if index in overrides:
+            check_account(known.get(account), field=f"lines[{index}].{kind.line_account_field}")
         groups[account] = groups.get(account, Decimal(0)) + amount
     return groups
 
@@ -306,15 +315,16 @@ async def _resolve_accounts(
     tenant_id: UUID,
     kind: InvoiceKind,
     currency: str,
+    services: Any = None,
 ) -> tuple[UUID, UUID]:
     """Resolve the party and line-default accounts (tax accounts separately)."""
     if kind.receivable:
         sales = await resolve_sales_accounts(
-            connection, tenant_id=tenant_id, need_tax=False, currency=currency
+            connection, tenant_id=tenant_id, need_tax=False, currency=currency, services=services
         )
         return sales.receivable, sales.income
     purchase = await resolve_purchase_accounts(
-        connection, tenant_id=tenant_id, need_tax=False, currency=currency
+        connection, tenant_id=tenant_id, need_tax=False, currency=currency, services=services
     )
     return purchase.payable, purchase.expense
 
@@ -327,6 +337,7 @@ async def _resolve_tax_accounts(
     header: dict[str, Any],
     provider: TaxProvider,
     rows: list[TaxRow],
+    services: Any = None,
 ) -> tuple[UUID | None, UUID | None]:
     """Resolve the output/input VAT accounts a stored breakdown needs."""
     settings = await settings_accounts(connection, tenant_id=tenant_id)
@@ -354,6 +365,7 @@ async def _resolve_tax_accounts(
             role="output",
             configured=output_configured,
             field="tax_account" if kind.receivable and header_override else "output_tax_account",
+            services=services,
         )
         if need_output
         else None
@@ -365,6 +377,7 @@ async def _resolve_tax_accounts(
             role="input",
             configured=input_configured,
             field="tax_account" if not kind.receivable and header_override else "input_tax_account",
+            services=services,
         )
         if need_input
         else None
@@ -438,6 +451,7 @@ async def _prepare_tax_entries(
     kind: InvoiceKind,
     header: dict[str, Any],
     provider: TaxProvider,
+    services: Any = None,
 ) -> tuple[TaxPostingLine, ...]:
     """Load rows, resolve accounts, persist them and build the entries."""
     rows = await load_tax_lines(
@@ -450,6 +464,7 @@ async def _prepare_tax_entries(
         header=header,
         provider=provider,
         rows=rows,
+        services=services,
     )
     await _store_tax_accounts(
         connection,
@@ -501,6 +516,7 @@ async def _build_posting_plan(
         tenant_id=tenant_id,
         kind=kind,
         currency=currency,
+        services=services,
     )
     provider_code = await configured_provider_code(
         connection, tenant_id=tenant_id, services=services, features=features
@@ -512,6 +528,7 @@ async def _build_posting_plan(
         kind=kind,
         header=header,
         provider=provider,
+        services=services,
     )
     groups = await _groups(
         connection,
@@ -519,6 +536,7 @@ async def _build_posting_plan(
         kind=kind,
         lines=lines,
         default_account=default_account,
+        services=services,
     )
     if not groups:
         raise errors.ValidationError(
@@ -610,6 +628,7 @@ async def prepare_invoice(
         invoice_id=invoice_id,
         header=header,
         lines=lines,
+        services=services,
     )
     return await _build_posting_plan(
         connection,

@@ -243,9 +243,15 @@ class InvoiceSourcesService:
         return {UUID(str(row["id"])): UUID(str(row["order_line"])) for row in rows}
 
     async def party_names(
-        self, connection: asyncpg.Connection, *, tenant_id: UUID, ids: Iterable[object]
+        self,
+        connection: asyncpg.Connection,
+        *,
+        tenant_id: UUID,
+        ids: Iterable[object],
+        services: Any = None,
     ) -> dict[UUID, str]:
-        """Supplier display names (this module's own suppliers)."""
+        """Supplier display names (this module's own suppliers; ``services`` is unused)."""
+        del services
         wanted = _ids(ids)
         if not wanted:
             return {}

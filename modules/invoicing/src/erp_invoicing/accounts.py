@@ -33,6 +33,8 @@ __all__ = [
     "INVOICE_SETTINGS",
     "PurchaseAccounts",
     "SalesAccounts",
+    "accounts_service",
+    "check_account",
     "resolve_purchase_accounts",
     "resolve_sales_accounts",
     "resolve_tax_account",
@@ -89,13 +91,17 @@ async def settings_accounts(
     }
 
 
-def accounts_service() -> Any:
+def accounts_service(services: Any = None) -> Any:
     """The ``accounting.accounts`` service (Accounting is a hard dependency).
+
+    ``services`` is the caller's registry (``ctx.services``); without one
+    the process registry the API and the worker build at startup answers.
 
     :raises errors.IntegrationError: When the registry has no provider,
         which means the module set was assembled without Accounting.
     """
-    service = get_service_registry().optional(ACCOUNTS_SERVICE)
+    registry = services if services is not None else get_service_registry()
+    service = registry.optional(ACCOUNTS_SERVICE)
     if service is None:
         raise errors.IntegrationError(
             f"Invoicing needs the {ACCOUNTS_SERVICE} service; is Accounting installed?"
@@ -103,7 +109,7 @@ def accounts_service() -> Any:
     return service
 
 
-def _check_account(info: Any, *, field: str, currency: str | None) -> None:
+def check_account(info: Any, *, field: str, currency: str | None = None) -> None:
     """Refuse a missing, group, disabled or differently denominated account."""
     if info is None:
         raise errors.ValidationError(
@@ -141,6 +147,7 @@ async def validate_configured_account(
     account_id: UUID,
     field: str,
     currency: str | None = None,
+    services: Any = None,
 ) -> UUID:
     """Validate one account is a live, enabled leaf and matches ``currency``.
 
@@ -149,8 +156,10 @@ async def validate_configured_account(
     another currency would be refused by the ledger, so it is refused
     here first with a message naming the setting.
     """
-    found = await accounts_service().accounts(connection, tenant_id=tenant_id, ids=[account_id])
-    _check_account(found.get(account_id), field=field, currency=currency)
+    found = await accounts_service(services).accounts(
+        connection, tenant_id=tenant_id, ids=[account_id]
+    )
+    check_account(found.get(account_id), field=field, currency=currency)
     return account_id
 
 
@@ -162,6 +171,7 @@ async def _fallback(
     account_type: str | None = None,
     root_type: str | None = None,
     currency: str | None = None,
+    services: Any = None,
 ) -> UUID:
     """First live, enabled leaf of the chart matching the role, or a clear 400.
 
@@ -171,7 +181,7 @@ async def _fallback(
     right fallback. A chart with no matching account is a 400 naming the
     setting instead of a ledger rejection.
     """
-    account_id = await accounts_service().first_leaf(
+    account_id = await accounts_service(services).first_leaf(
         connection,
         tenant_id=tenant_id,
         account_type=account_type,
@@ -197,11 +207,15 @@ async def _fallback(
 
 
 async def _configured_infos(
-    connection: asyncpg.Connection, *, tenant_id: UUID, configured: Mapping[str, UUID | None]
+    connection: asyncpg.Connection,
+    *,
+    tenant_id: UUID,
+    configured: Mapping[str, UUID | None],
+    services: Any = None,
 ) -> dict[UUID, Any]:
     """Every configured account of the settings row, read in one service call."""
     ids = [account_id for account_id in configured.values() if account_id is not None]
-    found: dict[UUID, Any] = await accounts_service().accounts(
+    found: dict[UUID, Any] = await accounts_service(services).accounts(
         connection, tenant_id=tenant_id, ids=ids
     )
     return found
@@ -217,10 +231,11 @@ async def _resolve(
     account_type: str | None = None,
     root_type: str | None = None,
     currency: str | None = None,
+    services: Any = None,
 ) -> UUID:
     """The configured account (checked against ``known``), else the chart fallback."""
     if configured is not None:
-        _check_account(known.get(configured), field=setting, currency=currency)
+        check_account(known.get(configured), field=setting, currency=currency)
         return configured
     return await _fallback(
         connection,
@@ -229,11 +244,17 @@ async def _resolve(
         account_type=account_type,
         root_type=root_type,
         currency=currency,
+        services=services,
     )
 
 
 async def resolve_sales_accounts(
-    connection: asyncpg.Connection, *, tenant_id: UUID, need_tax: bool, currency: str
+    connection: asyncpg.Connection,
+    *,
+    tenant_id: UUID,
+    need_tax: bool,
+    currency: str,
+    services: Any = None,
 ) -> SalesAccounts:
     """Sales invoice accounts: receivable, income and (when taxed) tax payable.
 
@@ -242,11 +263,14 @@ async def resolve_sales_accounts(
     account.
     """
     configured = await settings_accounts(connection, tenant_id=tenant_id)
-    known = await _configured_infos(connection, tenant_id=tenant_id, configured=configured)
+    known = await _configured_infos(
+        connection, tenant_id=tenant_id, configured=configured, services=services
+    )
     receivable = await _resolve(
         connection,
         tenant_id=tenant_id,
         known=known,
+        services=services,
         configured=configured["receivable_account"],
         setting="receivable_account",
         account_type="receivable",
@@ -256,6 +280,7 @@ async def resolve_sales_accounts(
         connection,
         tenant_id=tenant_id,
         known=known,
+        services=services,
         configured=configured["income_account"],
         setting="income_account",
         root_type="Income",
@@ -266,6 +291,7 @@ async def resolve_sales_accounts(
             connection,
             tenant_id=tenant_id,
             known=known,
+            services=services,
             configured=configured["tax_payable_account"],
             setting="tax_payable_account",
             account_type="tax",
@@ -275,18 +301,26 @@ async def resolve_sales_accounts(
 
 
 async def resolve_purchase_accounts(
-    connection: asyncpg.Connection, *, tenant_id: UUID, need_tax: bool, currency: str
+    connection: asyncpg.Connection,
+    *,
+    tenant_id: UUID,
+    need_tax: bool,
+    currency: str,
+    services: Any = None,
 ) -> PurchaseAccounts:
     """Purchase invoice accounts: payable, expense and (when taxed) tax receivable.
 
     The payable follows the same currency rule as the receivable.
     """
     configured = await settings_accounts(connection, tenant_id=tenant_id)
-    known = await _configured_infos(connection, tenant_id=tenant_id, configured=configured)
+    known = await _configured_infos(
+        connection, tenant_id=tenant_id, configured=configured, services=services
+    )
     payable = await _resolve(
         connection,
         tenant_id=tenant_id,
         known=known,
+        services=services,
         configured=configured["payable_account"],
         setting="payable_account",
         account_type="payable",
@@ -296,6 +330,7 @@ async def resolve_purchase_accounts(
         connection,
         tenant_id=tenant_id,
         known=known,
+        services=services,
         configured=configured["expense_account"],
         setting="expense_account",
         root_type="Expense",
@@ -306,6 +341,7 @@ async def resolve_purchase_accounts(
             connection,
             tenant_id=tenant_id,
             known=known,
+            services=services,
             configured=configured["tax_receivable_account"],
             setting="tax_receivable_account",
             account_type="tax",
@@ -321,6 +357,7 @@ async def resolve_tax_account(
     role: str,
     configured: UUID | None = None,
     field: str = "tax_account",
+    services: Any = None,
 ) -> UUID | None:
     """Resolve one VAT account role, or ``None`` when the chart has none.
 
@@ -335,7 +372,7 @@ async def resolve_tax_account(
     root_type = "Liability" if role == "output" else "Asset"
     if configured is not None:
         return await validate_configured_account(
-            connection, tenant_id=tenant_id, account_id=configured, field=field
+            connection, tenant_id=tenant_id, account_id=configured, field=field, services=services
         )
     try:
         return await _fallback(
@@ -344,6 +381,7 @@ async def resolve_tax_account(
             setting=setting,
             account_type="tax",
             root_type=root_type,
+            services=services,
         )
     except errors.ValidationError:
         return None

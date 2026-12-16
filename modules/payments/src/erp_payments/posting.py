@@ -247,10 +247,11 @@ async def _currency_places(
     features: Any,
     currency: str,
     amount: Decimal,
+    services: Any = None,
 ) -> int:
     """Resolve and validate the payment currency's decimal places."""
     info = await service.currency_info(
-        connection, tenant_id=tenant_id, features=features, code=currency
+        connection, tenant_id=tenant_id, features=features, code=currency, services=services
     )
     if info is None:
         if features is not None and await features.available("masterdata.currency"):
@@ -275,6 +276,7 @@ async def _resolve_rate(
     currency: str,
     base: str,
     posting_date: date,
+    services: Any = None,
 ) -> Decimal:
     """Resolve the payment-to-base rate, using the service's quote seam."""
     rate = stored_rate(header.get("exchange_rate"))
@@ -289,6 +291,7 @@ async def _resolve_rate(
         from_code=currency,
         to_code=base,
         on_date=posting_date,
+        services=services,
     )
     if quote is None:
         raise errors.ValidationError(
@@ -424,6 +427,7 @@ async def _plan_allocations(
     currency: str,
     rate: Decimal,
     places: int,
+    services: Any = None,
 ) -> tuple[tuple[AllocationPlan, ...], Decimal]:
     """Lock invoices, validate allocations and return the settled plans."""
     rows = allocation_rows(
@@ -500,7 +504,11 @@ async def _plan_allocations(
                 ],
             )
         ledger = await service.party_ledger(
-            connection, tenant_id=tenant_id, entity=entity, invoice_id=item.invoice_id
+            connection,
+            tenant_id=tenant_id,
+            entity=entity,
+            invoice_id=item.invoice_id,
+            services=services,
         )
         invoice_rate = stored_rate(invoice.get("exchange_rate")) or Decimal(1)
         invoice_total_cents = _base_cents(to_decimal(ledger["base_amount"]))
@@ -538,6 +546,7 @@ async def _resolve_accounts(
     currency: str,
     unallocated: Decimal,
     need_exchange: bool,
+    services: Any = None,
 ) -> tuple[UUID, UUID | None, UUID | None]:
     """Resolve and validate the payment, advance and FX accounts."""
     payment_account = UUID(str(header["payment_account"]))
@@ -548,6 +557,7 @@ async def _resolve_accounts(
         field="payment_account",
         currency=currency,
         account_types=PAYMENT_ACCOUNT_TYPES,
+        services=services,
     )
     await _validate_bank_account(
         connection,
@@ -577,9 +587,10 @@ async def _resolve_accounts(
             field=ADVANCE_ACCOUNT,
             root_types=ADVANCE_ROOT_TYPES,
             account_types=ADVANCE_ACCOUNT_TYPES,
+            services=services,
         )
     if exchange is None and need_exchange:
-        exchange = await accounts_service().first_leaf(
+        exchange = await accounts_service(services).first_leaf(
             connection,
             tenant_id=tenant_id,
             account_code=EXCHANGE_FALLBACK_CODE,
@@ -592,6 +603,7 @@ async def _resolve_accounts(
             account_id=exchange,
             field=EXCHANGE_GAIN_LOSS_ACCOUNT,
             root_types=("Income", "Expense"),
+            services=services,
         )
     return payment_account, advance, exchange
 
@@ -724,6 +736,7 @@ async def prepare_payment(
         features=features,
         currency=currency,
         amount=amount,
+        services=services,
     )
     base = valid_currency_code(
         await service.base_currency(
@@ -741,6 +754,7 @@ async def prepare_payment(
         currency=currency,
         base=base,
         posting_date=posting_date,
+        services=services,
     )
     allocations, unallocated = await _plan_allocations(
         connection,
@@ -753,6 +767,7 @@ async def prepare_payment(
         currency=currency,
         rate=rate,
         places=places,
+        services=services,
     )
     payment_account, advance, exchange = await _resolve_accounts(
         connection,
@@ -761,6 +776,7 @@ async def prepare_payment(
         currency=currency,
         unallocated=unallocated,
         need_exchange=any(item.fx_cents != 0 for item in allocations),
+        services=services,
     )
     total_base_cents = _cents(amount, rate=rate)
     allocated_cents = _cents(amount - unallocated, rate=rate)

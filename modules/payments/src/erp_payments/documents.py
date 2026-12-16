@@ -135,6 +135,7 @@ async def validate_account(
     currency: str | None = None,
     account_types: tuple[str, ...] | None = None,
     root_types: tuple[str, ...] | None = None,
+    services: Any = None,
 ) -> str | None:
     """Validate one live, enabled, leaf account; return its currency.
 
@@ -143,7 +144,9 @@ async def validate_account(
     service re-checks the same rule; this runs first for a field-level
     error naming the payment setting.
     """
-    found = await accounts_service().accounts(connection, tenant_id=tenant_id, ids=[account_id])
+    found = await accounts_service(services).accounts(
+        connection, tenant_id=tenant_id, ids=[account_id]
+    )
     row = found.get(account_id)
     if row is None:
         raise errors.ValidationError(
@@ -195,15 +198,17 @@ async def validate_account(
     return account_currency
 
 
-def accounts_service() -> Any:
+def accounts_service(services: Any = None) -> Any:
     """The ``accounting.accounts`` service (Accounting is a hard dependency).
 
     An internal service: it answers which accounts are postable, never
-    returns records to a user.
+    returns records to a user. ``services`` is the caller's registry
+    (``ctx.services``), else the process registry.
 
     :raises errors.IntegrationError: When no provider is registered.
     """
-    service = get_service_registry().optional(ACCOUNTS_SERVICE)
+    registry = services if services is not None else get_service_registry()
+    service = registry.optional(ACCOUNTS_SERVICE)
     if service is None:
         raise errors.IntegrationError(
             f"Payments needs the {ACCOUNTS_SERVICE} service; is Accounting installed?"

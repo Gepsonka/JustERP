@@ -270,7 +270,7 @@ async def currency_places(
     if service is None:
         return DEFAULT_PLACES
     info = await service.currency_info(
-        connection, tenant_id=tenant_id, features=features, code=currency
+        connection, tenant_id=tenant_id, features=features, code=currency, services=services
     )
     return int(info[0]) if info is not None else DEFAULT_PLACES
 
@@ -349,6 +349,7 @@ async def reconciliation_summary(
             from_code=bank_currency,
             to_code=base,
             on_date=as_of,
+            services=services,
         )
         if quote is None:
             summary["gl_available"] = False

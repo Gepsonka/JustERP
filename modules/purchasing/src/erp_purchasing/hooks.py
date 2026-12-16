@@ -307,7 +307,7 @@ async def validate_order_before_submit(doc: Any, ctx: Any) -> None:
             f"Invalid {ORDER} document: supplier is disabled",
             field_errors=[{"field": "supplier", "message": "supplier is disabled"}],
         )
-    items = await _items_service().items(
+    items = await _items_service(getattr(ctx, "services", None)).items(
         connection, tenant_id=tenant_id, ids=[line["item"] for line in lines]
     )
     for index, line in enumerate(lines):
@@ -320,9 +320,13 @@ async def validate_order_before_submit(doc: Any, ctx: Any) -> None:
             )
 
 
-def _items_service() -> Any:
-    """The ``inventory.items`` service (Inventory is a hard dependency)."""
-    service = get_service_registry().optional(ITEMS_SERVICE)
+def _items_service(services: Any) -> Any:
+    """The ``inventory.items`` service (Inventory is a hard dependency).
+
+    ``services`` is the hook's ``ctx.services``, else the process registry.
+    """
+    registry = services if services is not None else get_service_registry()
+    service = registry.optional(ITEMS_SERVICE)
     if service is None:
         raise errors.IntegrationError(f"{ITEMS_SERVICE} is not registered; is Inventory installed?")
     return service

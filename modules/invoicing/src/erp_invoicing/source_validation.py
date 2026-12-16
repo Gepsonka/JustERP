@@ -81,9 +81,10 @@ async def _source_header(
     level: SourceLevel,
     source_id: UUID,
     label: str,
+    services: Any = None,
 ) -> Any:
     """Load one submitted source document's header (400 when missing or not submitted)."""
-    headers = await source_service(spec).headers(
+    headers = await source_service(spec, services).headers(
         connection, tenant_id=tenant_id, level=level, ids=[source_id]
     )
     header = headers.get(source_id)
@@ -120,6 +121,7 @@ async def _validate_headers(
     tenant_id: UUID,
     spec: SourceSpec,
     header: Mapping[str, Any],
+    services: Any = None,
 ) -> tuple[UUID | None, UUID | None]:
     """Validate the header's source documents and return their ids.
 
@@ -136,6 +138,7 @@ async def _validate_headers(
             level="order",
             source_id=order_id,
             label=spec.order_label,
+            services=services,
         )
     document = spec.document
     if document is None:
@@ -150,6 +153,7 @@ async def _validate_headers(
         level="document",
         source_id=document_id,
         label=document.label,
+        services=services,
     )
     linked_order = UUID(str(document_header.order))
     if order_id is not None and linked_order != order_id:
@@ -169,6 +173,7 @@ async def _validate_headers(
         level="order",
         source_id=linked_order,
         label=spec.order_label,
+        services=services,
     )
     return linked_order, document_id
 
@@ -214,12 +219,13 @@ async def _load_source_state(
     invoice_id: UUID,
     header: Mapping[str, Any],
     lines: Sequence[Mapping[str, Any]],
+    services: Any = None,
 ) -> _SourceState:
     """Load and lock every referenced source row before checking quantities."""
     order_id, document_id = await _validate_headers(
-        connection, tenant_id=tenant_id, spec=spec, header=header
+        connection, tenant_id=tenant_id, spec=spec, header=header, services=services
     )
-    service = source_service(spec)
+    service = source_service(spec, services)
     document = spec.document
     document_quantities = _sum_by(lines, document.line_field) if document is not None else {}
     document_lines = (
@@ -247,6 +253,7 @@ async def _load_source_state(
         order_ids=list(order_quantities),
         document_ids=list(document_quantities),
         exclude_invoice=invoice_id,
+        services=services,
     )
     return _SourceState(
         spec=spec,
@@ -366,6 +373,7 @@ async def validate_sources(
     invoice_id: UUID,
     header: Mapping[str, Any],
     lines: Sequence[Mapping[str, Any]],
+    services: Any = None,
 ) -> None:
     """Validate source links and over-billing on one invoice (submit path).
 
@@ -383,6 +391,7 @@ async def validate_sources(
         invoice_id=invoice_id,
         header=header,
         lines=lines,
+        services=services,
     )
     for index, line in enumerate(lines):
         derived = _check_document_line(state, index=index, line=line)

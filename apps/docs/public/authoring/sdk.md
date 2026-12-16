@@ -66,12 +66,16 @@ data asks the owner, in one of two ways:
   the owner is optional (`uses`), then takes the service from the registry:
 
   ```python
-  from erp_core.services import get_service_registry
-
   if await ctx.features.available("masterdata.currency"):
-      currencies = get_service_registry().optional("masterdata.currency")
+      currencies = ctx.services.optional("masterdata.currency")
       rules = await currencies.active_currencies(conn, tenant_id=tid, codes=codes)
   ```
+
+  Take the registry from the caller's context (`ctx.services` in a hook,
+  `engine.services` in a route). `on_install`/`on_upgrade` hooks have no
+  registry in their context; they read the process registry the API, the
+  worker and the CLI build before running them
+  (`erp_core.services.get_service_registry()`).
 
   For a hard dependency (`depends`) the caller may skip the feature check;
   a missing provider is then a wiring bug and raises `IntegrationError`.

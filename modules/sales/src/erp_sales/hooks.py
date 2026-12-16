@@ -21,7 +21,6 @@ from typing import Any
 from uuid import UUID
 
 from erp_core import errors
-from erp_core.services import get_service_registry
 
 from erp_sales import documents
 from erp_sales.documents import (
@@ -516,7 +515,7 @@ async def reverse_delivery_before_cancel(doc: Any, ctx: Any) -> None:
         # even for roles without a stock read grant; the cancel below
         # still judges the caller's ``cancel`` grant on the entry.
         entry_id = UUID(str(note["stock_entry"]))
-        stock = get_service_registry().optional(STOCK_SERVICE)
+        stock = engine.services.optional(STOCK_SERVICE)
         if stock is None:
             raise errors.IntegrationError(
                 f"{STOCK_SERVICE} is not registered; is Inventory installed?"

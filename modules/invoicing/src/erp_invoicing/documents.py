@@ -327,7 +327,9 @@ async def recalculate(
     rebase = stored_base is None or stored_base != effective_base
     base = effective_base if rebase else (stored_base or effective_base)
     currency = normalize_currency(header.get("currency_code"))
-    info = await currency_info(connection, tenant_id=tenant_id, features=features, code=currency)
+    info = await currency_info(
+        connection, tenant_id=tenant_id, features=features, code=currency, services=services
+    )
     if info is None:
         enabled = features is not None and await features.available("masterdata.currency")
         if enabled:
@@ -361,6 +363,7 @@ async def recalculate(
             from_code=currency,
             to_code=base,
             on_date=to_date(header.get("posting_date")),
+            services=services,
         )
         if rate is None:
             raise errors.ValidationError(

@@ -422,7 +422,8 @@ async def validate_settings(doc: Any, ctx: Any) -> None:
         )
     doc["base_currency"] = code
     features = getattr(ctx, "features", None)
-    if await currency_service(features) is None:
+    services = getattr(ctx, "services", None)
+    if await currency_service(features, services) is None:
         return
     engine = getattr(ctx, "engine", None)
     connection = getattr(getattr(engine, "tx", None), "connection", None)
@@ -431,7 +432,11 @@ async def validate_settings(doc: Any, ctx: Any) -> None:
             "invoicing.InvoiceSettings hooks need the request transaction connection"
         )
     active = await currency_info(
-        connection, tenant_id=UUID(str(ctx.tenant_id)), features=features, code=code
+        connection,
+        tenant_id=UUID(str(ctx.tenant_id)),
+        features=features,
+        code=code,
+        services=services,
     )
     if active is None:
         raise errors.ValidationError(

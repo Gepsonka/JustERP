@@ -118,6 +118,7 @@ async def validate_stock_lines(
     tenant_id: UUID,
     entry_id: UUID,
     validate_uom: bool = False,
+    services: Any = None,
 ) -> tuple[str, list[StockLine]]:
     """Validate a draft Stock Entry for posting (submit path).
 
@@ -293,7 +294,7 @@ async def validate_stock_lines(
             )
         lines.append(StockLine(item_id=item_id, qty=qty, source_id=source_id, target_id=target_id))
     if validate_uom:
-        await _validate_uom_codes(connection, tenant_id=tenant_id, lines=lines)
+        await _validate_uom_codes(connection, tenant_id=tenant_id, lines=lines, services=services)
     return entry_type, lines
 
 
@@ -311,15 +312,21 @@ def _optional_uuid(value: Any, where: str, field: str) -> UUID | None:
 
 
 async def _validate_uom_codes(
-    connection: asyncpg.Connection, *, tenant_id: UUID, lines: list[StockLine]
+    connection: asyncpg.Connection,
+    *,
+    tenant_id: UUID,
+    lines: list[StockLine],
+    services: Any = None,
 ) -> None:
     """Check item UOM codes against ``masterdata.Uom`` (feature-gated).
 
     Runs only when the caller enabled ``masterdata.uom``; the check asks
-    the ``masterdata.uom`` service for every code at once. Without the
-    service items keep their plain-text UOM codes (§9.12).
+    the ``masterdata.uom`` service (from ``services``, the hook's
+    ``ctx.services``, else the process registry) for every code at once.
+    Without the service items keep their plain-text UOM codes (§9.12).
     """
-    service = get_service_registry().optional(UOM_SERVICE)
+    registry = services if services is not None else get_service_registry()
+    service = registry.optional(UOM_SERVICE)
     if service is None:
         return
     wanted = {line.item_id for line in lines}
@@ -386,7 +393,12 @@ def build_ledger_entries(entry_type: str, lines: list[StockLine]) -> list[Ledger
 
 
 async def post_stock_entry(
-    connection: asyncpg.Connection, *, tenant_id: UUID, entry_id: UUID, validate_uom: bool = False
+    connection: asyncpg.Connection,
+    *,
+    tenant_id: UUID,
+    entry_id: UUID,
+    validate_uom: bool = False,
+    services: Any = None,
 ) -> list[UUID]:
     """Validate and post a draft Stock Entry (submit path, same transaction).
 
@@ -395,7 +407,11 @@ async def post_stock_entry(
     cache move in the caller's transaction.
     """
     entry_type, lines = await validate_stock_lines(
-        connection, tenant_id=tenant_id, entry_id=entry_id, validate_uom=validate_uom
+        connection,
+        tenant_id=tenant_id,
+        entry_id=entry_id,
+        validate_uom=validate_uom,
+        services=services,
     )
     return await post_entries(
         connection,

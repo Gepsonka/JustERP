@@ -93,16 +93,18 @@ async def base_currency(
     return DEFAULT_BASE_CURRENCY
 
 
-async def currency_service(features: Any) -> Any | None:
+async def currency_service(features: Any, services: Any = None) -> Any | None:
     """The ``masterdata.currency`` service when the feature is on for the tenant.
 
-    Services are process-wide; the feature decides per tenant. ``None``
+    Services are per build (``services``: the caller's ``ctx.services``,
+    else the process registry); the feature decides per tenant. ``None``
     means the documented fallback applies (two places half-up, the
     document's own rate).
     """
     if features is None or not await features.available(CURRENCY_FEATURE):
         return None
-    return get_service_registry().optional(CURRENCY_FEATURE)
+    registry = services if services is not None else get_service_registry()
+    return registry.optional(CURRENCY_FEATURE)
 
 
 async def currency_info(
@@ -111,6 +113,7 @@ async def currency_info(
     tenant_id: UUID,
     features: Any,
     code: str,
+    services: Any = None,
 ) -> tuple[int, str] | None:
     """One currency's ``(decimal_places, rounding)``, or ``None`` when unknown.
 
@@ -119,7 +122,7 @@ async def currency_info(
     it: money must never round silently with the wrong rule). Without the
     feature the caller falls back to two places half-up.
     """
-    service = await currency_service(features)
+    service = await currency_service(features, services)
     if service is None:
         return None
     rules = await service.active_currencies(connection, tenant_id=tenant_id, codes=[code])
@@ -138,6 +141,7 @@ async def quote_rate(
     from_code: str,
     to_code: str,
     on_date: date,
+    services: Any = None,
 ) -> Decimal | None:
     """Latest stored quote converting ``from_code`` to ``to_code``.
 
@@ -150,7 +154,7 @@ async def quote_rate(
     """
     if from_code == to_code:
         return Decimal(1)
-    service = await currency_service(features)
+    service = await currency_service(features, services)
     if service is None:
         return None
     quote = await service.quote(

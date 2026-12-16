@@ -101,6 +101,7 @@ async def currency_rounding(
     tenant_id: UUID,
     features: Any,
     currency_code: str | None,
+    services: Any = None,
 ) -> tuple[int, str]:
     """Rounding rule for ``currency_code`` (feature-gated, §9.12).
 
@@ -111,7 +112,8 @@ async def currency_rounding(
     """
     if features is None or not await features.available(CURRENCY_SERVICE):
         return (DEFAULT_DECIMAL_PLACES, DEFAULT_ROUNDING)
-    service = get_service_registry().optional(CURRENCY_SERVICE)
+    registry = services if services is not None else get_service_registry()
+    service = registry.optional(CURRENCY_SERVICE)
     if service is None:
         return (DEFAULT_DECIMAL_PLACES, DEFAULT_ROUNDING)
     code = (currency_code or "USD").strip().upper()
@@ -178,7 +180,7 @@ async def recalculate_totals(
         )
     currency_code = parent["currency_code"] or "USD"
     decimal_places, rounding = await currency_rounding(
-        connection, tenant_id, features, currency_code
+        connection, tenant_id, features, currency_code, services
     )
     pricing = await _pricing_service(services)
     customer = parent["customer"]

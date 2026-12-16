@@ -215,13 +215,16 @@ SOURCES: Final = {
 }
 
 
-def source_service(spec: SourceSpec) -> Any:
+def source_service(spec: SourceSpec, services: Any = None) -> Any:
     """The owner's ``invoice_sources`` service for ``spec``.
 
-    Callers check the feature first (it is the availability gate); a
-    missing provider behind an available feature is a wiring bug.
+    ``services`` is the caller's registry (``engine.services``,
+    ``ctx.services``), else the process registry. Callers check the
+    feature first (it is the availability gate); a missing provider
+    behind an available feature is a wiring bug.
     """
-    service = get_service_registry().optional(spec.feature)
+    registry = services if services is not None else get_service_registry()
+    service = registry.optional(spec.feature)
     if service is None:
         raise errors.IntegrationError(
             f"{spec.feature} is not registered; is {spec.module_label} installed?"
@@ -304,7 +307,12 @@ def select_open_lines(
 
 
 async def party_name(
-    connection: asyncpg.Connection, *, tenant_id: UUID, spec: SourceSpec, party_id: object
+    connection: asyncpg.Connection,
+    *,
+    tenant_id: UUID,
+    spec: SourceSpec,
+    party_id: object,
+    services: Any = None,
 ) -> str | None:
     """Display name of the source's customer or supplier (``None`` when unknown).
 
@@ -314,13 +322,19 @@ async def party_name(
     parsed = parse_id(party_id, field=spec.party_field)
     if parsed is None:
         return None
-    names = await source_service(spec).party_names(connection, tenant_id=tenant_id, ids=[parsed])
+    names = await source_service(spec, services).party_names(
+        connection, tenant_id=tenant_id, ids=[parsed], services=services
+    )
     name = names.get(parsed)
     return str(name) if name is not None else None
 
 
 async def item_names(
-    connection: asyncpg.Connection, *, tenant_id: UUID, item_ids: Sequence[object]
+    connection: asyncpg.Connection,
+    *,
+    tenant_id: UUID,
+    item_ids: Sequence[object],
+    services: Any = None,
 ) -> dict[str, str]:
     """Display names for inventory items by id, keyed by id text.
 
@@ -329,7 +343,8 @@ async def item_names(
     unknown items (or a build without it) fall back to their id in the
     conversion payload. One service call covers every line.
     """
-    service = get_service_registry().optional(ITEMS_SERVICE)
+    registry = services if services is not None else get_service_registry()
+    service = registry.optional(ITEMS_SERVICE)
     if service is None:
         return {}
     found = await service.items(connection, tenant_id=tenant_id, ids=item_ids)
@@ -344,6 +359,7 @@ async def billed_quantities(
     order_ids: Sequence[UUID],
     document_ids: Sequence[UUID] = (),
     exclude_invoice: UUID | None = None,
+    services: Any = None,
 ) -> tuple[dict[UUID, Decimal], dict[UUID, Decimal]]:
     """Quantities billed by non-cancelled invoices: ``(per order line, per document line)``.
 
@@ -362,7 +378,7 @@ async def billed_quantities(
     orders = set(order_ids)
     documents = set(document_ids)
     links: dict[UUID, UUID] = (
-        await source_service(spec).document_lines_for(
+        await source_service(spec, services).document_lines_for(
             connection, tenant_id=tenant_id, order_line_ids=sorted(orders)
         )
         if orders
@@ -416,14 +432,23 @@ def _open_line(
 
 
 async def _order_lines(
-    connection: asyncpg.Connection, *, tenant_id: UUID, spec: SourceSpec, order_id: UUID
+    connection: asyncpg.Connection,
+    *,
+    tenant_id: UUID,
+    spec: SourceSpec,
+    order_id: UUID,
+    services: Any = None,
 ) -> list[dict[str, object]]:
     """Order lines with the quantity still open for invoicing (derived links counted)."""
-    lines = await source_service(spec).lines_of(
+    lines = await source_service(spec, services).lines_of(
         connection, tenant_id=tenant_id, level="order", parent_id=order_id
     )
     billed, _ = await billed_quantities(
-        connection, tenant_id=tenant_id, spec=spec, order_ids=[line.id for line in lines]
+        connection,
+        tenant_id=tenant_id,
+        spec=spec,
+        order_ids=[line.id for line in lines],
+        services=services,
     )
     open_lines: list[dict[str, object]] = []
     for line in lines:
@@ -439,7 +464,12 @@ async def _order_lines(
 
 
 async def _document_lines(
-    connection: asyncpg.Connection, *, tenant_id: UUID, spec: SourceSpec, document_id: UUID
+    connection: asyncpg.Connection,
+    *,
+    tenant_id: UUID,
+    spec: SourceSpec,
+    document_id: UUID,
+    services: Any = None,
 ) -> list[dict[str, object]]:
     """Delivery/receipt lines with the quantity open on both levels.
 
@@ -449,7 +479,7 @@ async def _document_lines(
     delivery/receipt quantity (and vice versa). The rate falls back to
     the order line's; the tax rate is the order line's.
     """
-    service = source_service(spec)
+    service = source_service(spec, services)
     lines = await service.lines_of(
         connection, tenant_id=tenant_id, level="document", parent_id=document_id
     )
@@ -461,6 +491,7 @@ async def _document_lines(
         spec=spec,
         order_ids=list(orders),
         document_ids=[line.id for line in lines],
+        services=services,
     )
     open_lines: list[dict[str, object]] = []
     for line in lines:
@@ -486,11 +517,18 @@ async def _document_lines(
 
 
 async def open_lines(
-    connection: asyncpg.Connection, *, tenant_id: UUID, spec: SourceSpec, source_id: UUID
+    connection: asyncpg.Connection,
+    *,
+    tenant_id: UUID,
+    spec: SourceSpec,
+    source_id: UUID,
+    services: Any = None,
 ) -> list[dict[str, object]]:
     """Open lines of one source document (order, delivery note or receipt)."""
     if spec.document_level:
         return await _document_lines(
-            connection, tenant_id=tenant_id, spec=spec, document_id=source_id
+            connection, tenant_id=tenant_id, spec=spec, document_id=source_id, services=services
         )
-    return await _order_lines(connection, tenant_id=tenant_id, spec=spec, order_id=source_id)
+    return await _order_lines(
+        connection, tenant_id=tenant_id, spec=spec, order_id=source_id, services=services
+    )
