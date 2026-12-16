@@ -88,4 +88,3 @@ def ordered_for(targets: list[str], manifests: dict[str, ModuleManifest]) -> lis
     for target in targets:
         wanted |= closure(target, manifests)
     return [name for name in order if name in wanted]
-

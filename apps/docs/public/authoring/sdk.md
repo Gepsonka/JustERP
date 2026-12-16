@@ -77,6 +77,7 @@ data asks the owner, in one of two ways:
   a missing provider is then a wiring bug and raises `IntegrationError`.
   A single function can also be the feature's callable, run with
   `ctx.features.call(id, ...)` (compliance runs `config.export` this way).
+
 - **Through the document operations** (`read_document`, `list_documents`)
   with the caller's engine handle, so the owning entity's record rules and
   field permissions apply.
@@ -92,19 +93,19 @@ makes one call, not fifty.
 
 The services first-party modules provide for each other:
 
-| Service | Owner | Answers | Callers |
-| --- | --- | --- | --- |
-| `masterdata.currency` | masterdata | rounding rules of active currency codes, quotes by code, conversion | invoicing, sales, purchasing |
-| `masterdata.uom` | masterdata | which unit symbols are active, conversion | inventory |
-| `accounting.accounts` | accounting | live accounts by id, the first leaf for a role, a voucher's party leg | invoicing, payments |
-| `accounting.posting` | accounting | balanced voucher posting, balances, statements | invoicing, payments |
-| `inventory.items` | inventory | live items by id (name, UOM) | purchasing, invoicing |
-| `inventory.stock` | inventory | stock balances, a stock entry's state | sales, purchasing |
-| `crm.customers` | crm | customer display names | sales |
-| `sales.invoice_sources` | sales | orders and delivery notes as invoice sources: headers, lines, row locks, links, customer names | invoicing |
-| `purchasing.invoice_sources` | purchasing | orders and receipts as invoice sources, supplier names | invoicing |
-| `printing.formats` | printing | seed a module's default print formats | sales, purchasing |
-| `config.export` (feature callable) | config_as_code | the tenant's configuration export | compliance |
+| Service                            | Owner          | Answers                                                                                        | Callers                      |
+| ---------------------------------- | -------------- | ---------------------------------------------------------------------------------------------- | ---------------------------- |
+| `masterdata.currency`              | masterdata     | rounding rules of active currency codes, quotes by code, conversion                            | invoicing, sales, purchasing |
+| `masterdata.uom`                   | masterdata     | which unit symbols are active, conversion                                                      | inventory                    |
+| `accounting.accounts`              | accounting     | live accounts by id, the first leaf for a role, a voucher's party leg                          | invoicing, payments          |
+| `accounting.posting`               | accounting     | balanced voucher posting, balances, statements                                                 | invoicing, payments          |
+| `inventory.items`                  | inventory      | live items by id (name, UOM)                                                                   | purchasing, invoicing        |
+| `inventory.stock`                  | inventory      | stock balances, a stock entry's state                                                          | sales, purchasing            |
+| `crm.customers`                    | crm            | customer display names                                                                         | sales                        |
+| `sales.invoice_sources`            | sales          | orders and delivery notes as invoice sources: headers, lines, row locks, links, customer names | invoicing                    |
+| `purchasing.invoice_sources`       | purchasing     | orders and receipts as invoice sources, supplier names                                         | invoicing                    |
+| `printing.formats`                 | printing       | seed a module's default print formats                                                          | sales, purchasing            |
+| `config.export` (feature callable) | config_as_code | the tenant's configuration export                                                              | compliance                   |
 
 All of them are internal services; none returns records to a user.
 

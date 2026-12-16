@@ -11,7 +11,7 @@ changes must keep.
 ## Layout
 
 - `module.yaml` — manifest: version, `provides.features:
-  [purchasing.orders, purchasing.invoice_sources]`, `uses`
+[purchasing.orders, purchasing.invoice_sources]`, `uses`
   ([`masterdata.currency`, `printing.formats`], both `skip`), `api_prefix: /api/v1/purchasing`,
   navigation for the three record types under **Purchasing**. One hard
   `depends` (`inventory >=0.1`, never `core`: the kernel is not a
