@@ -304,6 +304,20 @@ async def test_last_admin_grant_cannot_go(conn: asyncpg.Connection, a: Tenant, r
     assert (role, None) in await _grants(a, other)
 
 
+async def test_grant_removal_needs_an_active_holder_left(
+    conn: asyncpg.Connection, a: Tenant
+) -> None:
+    """One rule for every guard: an inactive holder does not keep the role."""
+    owner, other = await _make_user(conn, a), await _make_user(conn, a)
+    for user_id in (owner, other):
+        await _grant(a, user_id, "Administrator")
+    await update(a.conn, TENANT_MEMBER, other, {"is_active": False, "deactivated_at": NOW})
+    with pytest.raises(LastAdministratorError):
+        await delete_where(a.conn, USER_ROLE, {"user_id": owner})
+    # Removing the inactive holder's grant leaves the active one: allowed.
+    await delete_where(a.conn, USER_ROLE, {"user_id": other})
+
+
 async def test_bulk_removal_of_every_admin_grant_is_refused(
     conn: asyncpg.Connection, a: Tenant
 ) -> None:
@@ -527,6 +541,25 @@ async def test_concurrent_grant_removals_leave_one_administrator(
     finally:
         await owner.close()
     assert left == 1
+
+
+async def test_concurrent_deactivation_and_grant_removal_leave_one_administrator(
+    committed: tuple[Tenant, UUID, UUID],
+) -> None:
+    """Deactivating one administrator while removing the other's grant: one wins."""
+    tenant, first, second = committed
+    role_id = tenant.roles["Administrator"]
+    inactive = {"is_active": False, "deactivated_at": NOW}
+
+    def deactivate(conn: TenantConnection) -> Awaitable[object]:
+        return update(conn, TENANT_MEMBER, first, inactive)
+
+    def remove(conn: TenantConnection) -> Awaitable[object]:
+        return delete_where(conn, USER_ROLE, {"user_id": second, "role_id": role_id})
+
+    outcomes = await _race(tenant.id, [deactivate, remove])
+    assert sum(outcome is None for outcome in outcomes) == 1, outcomes
+    assert any(isinstance(outcome, LastAdministratorError) for outcome in outcomes), outcomes
 
 
 async def test_concurrent_deactivations_leave_one_active_administrator(

@@ -418,6 +418,42 @@ async def test_deleting_the_last_admin_profile_is_a_400(acc_seed: dict[str, Any]
     assert allowed.status_code == 204, allowed.text
 
 
+async def test_resaving_the_last_admin_profile_keeps_its_grants(
+    acc_seed: dict[str, Any],
+) -> None:
+    """PATCH of a bundle that keeps Administrator changes only the difference."""
+    admin_app = _app_for(acc_seed["member"], ("Tenant Admin",))
+    profile = await _request(
+        admin_app,
+        "POST",
+        "/api/v1/access/role-profiles",
+        json={"name": "Keepers", "roles": ["Administrator"]},
+    )
+    assert profile.status_code == 201, profile.text
+    profile_id = profile.json()["id"]
+    member_id = acc_seed["member"]["user_id"]
+    assigned = await _request(
+        admin_app,
+        "POST",
+        f"/api/v1/access/role-profiles/{profile_id}/members",
+        json={"user_id": str(member_id)},
+    )
+    assert assigned.status_code == 201, assigned.text
+    for roles in (["Administrator", "Some Role"], ["Administrator"]):
+        patched = await _request(
+            admin_app,
+            "PATCH",
+            f"/api/v1/access/role-profiles/{profile_id}",
+            json={"roles": roles},
+        )
+        assert patched.status_code == 200, patched.text
+        assert sorted(patched.json()["roles"]) == sorted(roles)
+    dropped = await _request(
+        admin_app, "PATCH", f"/api/v1/access/role-profiles/{profile_id}", json={"roles": []}
+    )
+    assert dropped.status_code == 400, dropped.text
+
+
 async def test_module_profiles_crud(acc_seed: dict[str, Any]) -> None:
     """Blocked-module bundles round-trip; foreign profiles 404."""
     admin_app = _app_for(acc_seed["member"], ("Tenant Admin",))

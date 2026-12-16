@@ -788,6 +788,51 @@ async def test_last_admin_guard_answers_400_on_every_membership_route(
     assert "Tenant Admin" in still.json()["roles"]
 
 
+async def test_demoting_the_only_active_admin_is_a_400(setup: dict[str, Any]) -> None:
+    """A deactivated second admin does not count: the active one cannot be demoted."""
+    tenant = setup["a"]
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        admin_role = await admin.fetchval(
+            "SELECT id FROM core.role WHERE tenant_id = $1 AND name = 'Tenant Admin'",
+            tenant["tenant_id"],
+        )
+    finally:
+        await admin.close()
+    member_path = f"/api/v1/users/{tenant['member_id']}"
+    async with _client_for(_ctx_for(tenant["tenant_id"], tenant["admin_id"])) as client:
+        promoted = await client.patch(
+            member_path, json={"role_ids": [str(admin_role), str(tenant["sales_role"])]}
+        )
+        assert promoted.status_code == 200, promoted.text
+        assert (await client.post(f"{member_path}/deactivate")).status_code == 200
+        demote = await client.patch(
+            f"/api/v1/users/{tenant['admin_id']}",
+            json={"role_ids": [str(tenant["sales_role"])]},
+        )
+        assert demote.status_code == 400, demote.text
+        assert demote.json()["detail"] == _LAST_ADMIN
+
+
+async def test_concurrent_remove_and_deactivate_never_deadlock(setup: dict[str, Any]) -> None:
+    """Removing and deactivating one member at once: both queue on the admin lock.
+
+    Without the lock-first order the two requests took the administrator lock
+    and the membership row in opposite orders and one died in a deadlock (500).
+    """
+    tenant = setup["a"]
+    member_path = f"/api/v1/users/{tenant['member_id']}"
+    ctx = _ctx_for(tenant["tenant_id"], tenant["admin_id"])
+    async with _client_for(ctx) as first, _client_for(ctx) as second:
+        removed, deactivated = await asyncio.gather(
+            first.delete(member_path), second.post(f"{member_path}/deactivate")
+        )
+    statuses = sorted([removed.status_code, deactivated.status_code])
+    assert all(code < 500 for code in statuses), [removed.text, deactivated.text]
+    assert removed.status_code == 204, removed.text
+    assert deactivated.status_code in (200, 404), deactivated.text
+
+
 # ---------------------------------------------------------------------------
 # Deactivation with immediate effect
 # ---------------------------------------------------------------------------
