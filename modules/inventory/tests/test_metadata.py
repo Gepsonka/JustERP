@@ -195,7 +195,6 @@ def test_inventory_manifest_declares_feature_contract() -> None:
 
 async def test_uom_check_skips_without_the_masterdata_provider() -> None:
     """Issue #348: ``masterdata.uom`` absent from the build skips the check, no query."""
-    from typing import Any
     from uuid import uuid4
 
     from erp_core.services import ServiceRegistry, set_service_registry
