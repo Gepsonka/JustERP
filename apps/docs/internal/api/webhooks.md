@@ -72,9 +72,11 @@ arguments under `payload.args`: the runner invokes jobs as
 
 `webhooks.prune` runs daily on the `default` queue and deletes
 `succeeded`/`dead` rows older than the retention window. Disabling or
-deleting a subscription parks pending/failed rows as `dead` via the
-`trg_webhook_subscription_cleanup` trigger (delete also cascades the
-secret row).
+deleting a subscription parks pending/failed rows as `dead` through the
+module's after-write hook on `webhooks.webhook_subscription`
+(`erp_webhooks.cleanup`, issue #359), on every path that writes
+subscriptions (resource API, config-as-code apply); the delete also
+cascades the secret row.
 
 ## Config-as-code kind (module-owned)
 

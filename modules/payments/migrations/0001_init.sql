@@ -173,7 +173,7 @@ create index if not exists ix_bank_statement_date
 -- Bank Statement Line: one transaction of an imported statement. The
 -- amount is signed (deposit positive, withdrawal negative), `status`
 -- moves Unmatched -> Matched, and a matched line is locked by the
--- trigger below. `fingerprint` deduplicates identical rows on retry.
+-- module's write hook. `fingerprint` deduplicates identical rows on retry.
 select core.create_entity_table('payments', 'bank_statement_line', false);
 
 alter table payments.bank_statement_line
@@ -208,104 +208,7 @@ create index if not exists ix_bank_statement_line_payment
   on payments.bank_statement_line (tenant_id, payment_entry)
   where payment_entry is not null;
 
--- Allocation guard: the payment amount, the invoice outstanding amount,
--- the invoice lifecycle and the currency are checked in the database,
--- so even a direct write cannot over-allocate. Invoice rows are read
--- here only for integrity; application reads/writes go through the
--- invoicing service.
-create or replace function payments.check_payment_allocation()
-returns trigger language plpgsql as $$
-declare
-  v_payment_amount numeric;
-  v_payment_currency text;
-  v_allocated numeric;
-  v_invoice record;
-  v_table text;
-begin
-  select amount, upper(currency_code)
-    into v_payment_amount, v_payment_currency
-    from payments.payment_entry
-   where id = new.parent_id and tenant_id = new.tenant_id and deleted_at is null;
-  if v_payment_amount is null then
-    raise exception '[user-facing] Payment allocation names an unknown payment'
-      using errcode = 'P0001';
-  end if;
-  select coalesce(sum(allocated_amount), 0) into v_allocated
-    from payments.payment_allocation
-   where tenant_id = new.tenant_id and parent_id = new.parent_id
-     and parent_field = new.parent_field and deleted_at is null
-     and id <> new.id;
-  if v_allocated + new.allocated_amount > v_payment_amount then
-    raise exception '[user-facing] Payment allocation exceeds the payment amount'
-      using errcode = 'P0001';
-  end if;
-
-  v_table := case new.invoice_type
-    when 'Sales Invoice' then 'invoicing.sales_invoice'
-    else 'invoicing.purchase_invoice' end;
-  execute format(
-    'select id, name, docstatus, outstanding_amount, upper(currency_code) as currency_code'
-    ' from %s where id = $1 and tenant_id = $2 and deleted_at is null', v_table)
-    into v_invoice using new.invoice, new.tenant_id;
-  if v_invoice.id is null then
-    raise exception '[user-facing] Payment allocation names an unknown invoice'
-      using errcode = 'P0001';
-  end if;
-  if v_invoice.docstatus <> 1 then
-    raise exception '[user-facing] Payment allocation names an invoice that is not submitted'
-      using errcode = 'P0001';
-  end if;
-  if v_invoice.currency_code <> v_payment_currency then
-    raise exception '[user-facing] Payment allocation names an invoice in another currency'
-      using errcode = 'P0001';
-  end if;
-  select coalesce(sum(allocated_amount), 0) into v_allocated
-    from payments.payment_allocation
-   where tenant_id = new.tenant_id and parent_id = new.parent_id
-     and parent_field = new.parent_field and invoice = new.invoice
-     and deleted_at is null and id <> new.id;
-  if v_allocated + new.allocated_amount > v_invoice.outstanding_amount then
-    raise exception '[user-facing] Payment allocation exceeds the invoice outstanding amount'
-      using errcode = 'P0001';
-  end if;
-  return new;
-end $$;
-
-create trigger check_payment_allocation
-  before insert or update on payments.payment_allocation
-  for each row execute function payments.check_payment_allocation();
-
--- A matched statement line is locked: it cannot be deleted or edited
--- except by clearing its payment (un-match), which the matching route
--- does. That keeps a reconciled bank feed immutable even for direct SQL.
-create or replace function payments.lock_matched_statement_line()
-returns trigger language plpgsql as $$
-begin
-  if old.payment_entry is null then
-    return coalesce(new, old);
-  end if;
-  if tg_op = 'DELETE' then
-    raise exception '[user-facing] Matched bank statement lines are locked'
-      using errcode = 'P0001', hint = 'Un-match the line first';
-  end if;
-  if new.payment_entry is not null then
-    raise exception '[user-facing] Matched bank statement lines are locked'
-      using errcode = 'P0001', hint = 'Un-match the line first';
-  end if;
-  if (to_jsonb(new) - 'payment_entry' - 'status' - 'matched_amount'
-       - 'modified_at' - 'modified_by' - 'version')
-     is distinct from
-     (to_jsonb(old) - 'payment_entry' - 'status' - 'matched_amount'
-       - 'modified_at' - 'modified_by' - 'version') then
-    raise exception '[user-facing] Only the payment link can change while un-matching'
-      using errcode = 'P0001';
-  end if;
-  return new;
-end $$;
-
-revoke all on function payments.lock_matched_statement_line()
-  from public;
-
-create trigger lock_matched_statement_line
-  before update or delete on payments.bank_statement_line
-  for each row execute function payments.lock_matched_statement_line();
+-- The allocation guard (payment amount, invoice outstanding amount,
+-- lifecycle and currency) and the matched statement line lock are the
+-- module's after-write hooks (`erp_payments.guards`, issue #359), not
+-- triggers: Postgres is plain storage (epic #364).

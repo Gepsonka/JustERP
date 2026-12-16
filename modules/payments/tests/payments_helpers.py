@@ -16,10 +16,37 @@ from uuid import UUID
 import asyncpg
 import httpx
 from erp_core.deps import RequestContext, get_request_context
+from erp_core.sdk import Table
 from erp_core.testing import create_app, create_identity_user, delete_identity_user
+from erp_payments.guards import register_write_hooks
 from fastapi import FastAPI
 
 DEFAULT_DSN = "postgresql://postgres:postgres@127.0.0.1:55433/justerp"
+
+# Direct writes in the guard tests go through the write layer (the guards
+# are write hooks, issue #359); test-only shapes stay out of the registry.
+ALLOCATION_ROWS = Table(
+    "payments.payment_allocation",
+    columns=(
+        "name",
+        "parent_id",
+        "parent_field",
+        "idx",
+        "invoice_type",
+        "invoice",
+        "invoice_name",
+        "allocated_amount",
+        "owner_id",
+    ),
+    register=False,
+)
+STATEMENT_LINE_ROWS = Table(
+    "payments.bank_statement_line",
+    columns=("description", "reference", "payment_entry", "status", "matched_amount"),
+    register=False,
+)
+
+register_write_hooks()
 ADMIN_DSN = os.environ.get("DATABASE_URL")
 
 

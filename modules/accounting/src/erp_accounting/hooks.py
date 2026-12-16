@@ -157,7 +157,7 @@ async def validate_account(doc: Any, ctx: Any) -> None:
     and a new parent must be a group account of the same tenant. Once
     an account has ledger postings, flipping `is_group` or `root_type`
     is refused (create a new account instead). Link existence and tenant
-    scope are enforced by the write path; the database trigger re-checks
+    scope are enforced by the write path; the module's write hook re-checks
     whatever slips past here, so these are the clear early errors, not
     the final guard.
     """
@@ -258,7 +258,7 @@ async def guard_fiscal_period_dates(doc: Any, ctx: Any) -> None:
 
     Closing state itself is read-only in metadata with no generic
     create/delete grants; this closes the remaining gap (date edits on
-    closed rows) with a clear error. The database trigger re-checks.
+    closed rows) with a clear error. The module's write hook re-checks.
     """
     if not isinstance(doc, dict):
         return

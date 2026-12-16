@@ -17,6 +17,7 @@ from erp_core.naming import allocate_name
 from erp_core.sdk import Table, insert
 
 from erp_accounting import api as accounting_api
+from erp_accounting import guards as accounting_guards
 from erp_accounting import hooks as accounting_hooks
 from erp_accounting import jobs as accounting_jobs
 from erp_accounting.accounts import ACCOUNTS_SERVICE, AccountsService
@@ -75,6 +76,9 @@ class AccountingModule(Module):
         ctx.hooks.register(
             "accounting.FiscalPeriod", "validate", accounting_hooks.guard_fiscal_period_dates
         )
+        # Table guards (issue #359): after-write hooks on the module's
+        # tables, owned by this module, in every writer's transaction.
+        accounting_guards.register_write_hooks()
         ctx.routers.add(accounting_api.router)
         ctx.jobs.load(accounting_jobs)
 
