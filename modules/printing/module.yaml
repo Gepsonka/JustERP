@@ -10,7 +10,7 @@ summary: "Jinja HTML document templates rendered to PDF in the worker, with an e
 icon: Printer
 provides:
   entities: [PrintFormat, PrintJob]
-  features: [printing.render]
+  features: [printing.render, printing.formats]
 # PDF typesetting needs Pango at the OS level. The backend image installs
 # these apt packages for selected modules only; a bare-metal install
 # without them degrades `printing.render` instead of failing (the feature

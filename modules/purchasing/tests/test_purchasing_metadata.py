@@ -140,10 +140,10 @@ def test_purchasing_manifest() -> None:
     assert [req.name for req in manifest.requirements] == ["inventory"]
     assert "core" not in [req.name for req in manifest.requirements]
     raw = yaml.safe_load((MODULE_DIR / "module.yaml").read_text())
-    assert raw["provides"]["features"] == ["purchasing.orders"]
+    assert raw["provides"]["features"] == ["purchasing.orders", "purchasing.invoice_sources"]
     assert {use["feature"]: use["fallback"] for use in raw["uses"]} == {
         "masterdata.currency": "skip",
-        "printing.render": "skip",
+        "printing.formats": "skip",
     }
     assert raw["api_prefix"] == "/api/v1/purchasing"
     assert [entry["entity"] for entry in raw["navigation"]] == [

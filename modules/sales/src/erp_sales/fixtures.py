@@ -2,13 +2,13 @@
 
 The printing module owns the ``printing.print_format`` table and the
 preview API; sales only contributes rows for its own entities through
-that mechanism (``ARCHITECTURE.md`` §9.11: sales never imports the
-printing package). :func:`ensure_default_sales_formats` is idempotent:
-it inserts the module formats a tenant does not already have (matched
-by ``(entity_key, title)``) and never touches tenant rows — edited
-copies and disables survive upgrades. It runs only where the printing
+the ``printing.formats`` service (``ARCHITECTURE.md`` §9.11: sales never
+imports the printing package or writes its tables).
+:func:`ensure_default_sales_formats` is idempotent: it inserts the
+module formats a tenant does not already have (matched by
+``(entity_key, title)``) and never touches tenant rows — edited copies and disables survive upgrades. It runs only where the printing
 module is installed and enabled for the tenant; elsewhere sales simply
-has no print formats (``printing.render`` is a ``skip`` feature
+has no print formats (``printing.formats`` is a ``skip`` feature
 dependency). Tests call this helper explicitly after enabling both
 modules, mirroring the printing suite.
 """
@@ -19,8 +19,12 @@ from typing import Any, Final
 from uuid import UUID
 
 import asyncpg
+from erp_core.services import get_service_registry
 
 __all__ = ["DEFAULT_FORMATS", "ensure_default_sales_formats"]
+
+#: Printing's format seeding service (and feature).
+FORMATS_SERVICE: Final = "printing.formats"
 
 _HEADER: Final[str] = "<p>{{ tenant.name }} &mdash; {{ format.title }}</p>"
 _FOOTER: Final[str] = "<p>Page generated {{ now()|format_datetime }} &middot; {{ doc.name }}</p>"
@@ -119,31 +123,13 @@ async def ensure_default_sales_formats(connection: Any, *, tenant_id: UUID) -> l
         return []
     if enabled != "enabled":
         return []
+    service = get_service_registry().optional(FORMATS_SERVICE)
+    if service is None:
+        return []
     try:
-        existing = await connection.fetch(
-            "SELECT entity_key, title FROM printing.print_format"
-            " WHERE tenant_id = $1 AND deleted_at IS NULL",
-            tenant_id,
+        inserted: list[str] = await service.ensure_defaults(
+            connection, tenant_id=tenant_id, formats=DEFAULT_FORMATS
         )
     except asyncpg.UndefinedTableError:
         return []
-    have = {(row["entity_key"], row["title"]) for row in existing}
-    inserted: list[str] = []
-    for entity_key, title, template, header, footer in DEFAULT_FORMATS:
-        if (entity_key, title) in have:
-            continue
-        await connection.execute(
-            "INSERT INTO printing.print_format"
-            " (tenant_id, name, entity_key, title, template, header_html, footer_html,"
-            "  paper_size, orientation, is_default, disabled, is_system, template_version)"
-            " VALUES ($1, $2, $3, $4, $5, $6, $7, 'A4', 'portrait', true, false, true, 1)",
-            tenant_id,
-            f"SYS-{entity_key}-{title}",
-            entity_key,
-            title,
-            template,
-            header,
-            footer,
-        )
-        inserted.append(title)
     return inserted

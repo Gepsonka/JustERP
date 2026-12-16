@@ -90,7 +90,7 @@ class SalesModule(Module):
 
         Runs once per tenant on first enable; re-enabling keeps tenant
         data and does not run again. Tenants without printing get no
-        formats (the ``printing.render`` feature dependency skips).
+        formats (the ``printing.formats`` feature dependency skips).
         """
         inserted = await ensure_default_sales_formats(
             tenant_ctx.connection, tenant_id=tenant_ctx.tenant_id

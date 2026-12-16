@@ -17,9 +17,9 @@ uses:
   - feature: masterdata.currency
     fallback: skip
     reason: Round document totals with the currency's own decimal places and rounding rule when master data is enabled (plain 2-decimal half-up rounding otherwise)
-  - feature: printing.render
+  - feature: printing.formats
     fallback: skip
-    reason: Default print formats ship as module data and render through the printing preview only where printing is enabled
+    reason: Default print formats ship as module data, seeded through the printing format service only where printing is enabled
 # Stable top-level prefix for the flow actions (ARCHITECTURE.md
 # §9.11): the module router mounts here in addition to
 # /api/v1/m/sales so the paths other modules and the web client use

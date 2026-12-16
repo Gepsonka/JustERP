@@ -18,9 +18,9 @@ uses:
   - feature: masterdata.currency
     fallback: skip
     reason: Round order totals with the currency service when masterdata is enabled, else 2 decimals
-  - feature: printing.render
+  - feature: printing.formats
     fallback: skip
-    reason: Default print formats are seeded when printing is installed, otherwise skipped
+    reason: Default print formats are seeded through the printing format service when printing is installed, otherwise skipped
 # Stable top-level prefix (ARCHITECTURE.md §9.11): the module router
 # mounts here in addition to /api/v1/m/purchasing so the paths other
 # modules and the web client use never change.
