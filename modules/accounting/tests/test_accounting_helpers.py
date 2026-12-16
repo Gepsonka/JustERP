@@ -66,12 +66,24 @@ ACCOUNT_TABLE = Table(
         "currency",
         "deleted_at",
         "owner_id",
+        "version",
+        "modified_at",
     ),
     register=False,
 )
 FISCAL_YEAR_TABLE = Table(
     "accounting.fiscal_year",
-    columns=("name", "year_name", "start_date", "end_date", "is_closed", "deleted_at", "owner_id"),
+    columns=(
+        "name",
+        "year_name",
+        "start_date",
+        "end_date",
+        "is_closed",
+        "deleted_at",
+        "owner_id",
+        "version",
+        "modified_at",
+    ),
     register=False,
 )
 FISCAL_PERIOD_TABLE = Table(
@@ -85,6 +97,8 @@ FISCAL_PERIOD_TABLE = Table(
         "is_closed",
         "deleted_at",
         "owner_id",
+        "version",
+        "modified_at",
     ),
     register=False,
 )
