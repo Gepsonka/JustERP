@@ -125,6 +125,12 @@ jobs:
         run: uv run python tools/ci/check_tenant_sql.py
       - name: guard self-tests
         run: uv run pytest tools/ci/tests/test_check_tenant_sql.py -q
+      # Issue #347: modules build on the module SDK (erp_core.sdk) only; no
+      # erp_api import and no private erp_core name under modules/.
+      - name: module import boundary (no erp_api, no private kernel names)
+        run: uv run python tools/ci/check_module_imports.py
+      - name: module import guard self-tests
+        run: uv run pytest tools/ci/tests/test_check_module_imports.py -q
 
   python:
     if: inputs.python != '[]'
