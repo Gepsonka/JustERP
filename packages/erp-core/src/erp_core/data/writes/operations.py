@@ -520,7 +520,9 @@ async def raw_write(
     - ``op="update"`` / ``"delete"`` must pass ``pre_read``, the predicate
       selecting the rows it may touch: they are read ``FOR UPDATE`` and
       the before hooks get them as ``old`` (``new`` is ``None``) before the
-      statement runs; after hooks pair them with the returned rows;
+      statement runs; after hooks pair them with the returned rows. The
+      hooks and the statement run inside a savepoint, so a raising hook
+      undoes the statement even if the caller catches the error;
     - ``op="insert"`` (``INSERT ... SELECT``): the inserted rows are only
       known once the statement ran, so the statement runs inside a
       savepoint, then the before hooks get ``RowChange(None, row)`` for
@@ -575,14 +577,15 @@ async def raw_write(
             await hooks.fire("before", _pair(old_rows, [dict(row) for row in stored], table.key))
             await hooks.fire("after", _pair(old_rows, stored, table.key))
         return stored
-    await hooks.fire("before", [RowChange(row, None) for row in old_rows])
-    stored = await store.run_raw(sql, args)
-    after = (
-        [RowChange(row, None) for row in stored]
-        if op == "delete"
-        else _pair(old_rows, stored, table.key)
-    )
-    await hooks.fire("after", after)
+    async with store.savepoint():
+        await hooks.fire("before", [RowChange(row, None) for row in old_rows])
+        stored = await store.run_raw(sql, args)
+        after = (
+            [RowChange(row, None) for row in stored]
+            if op == "delete"
+            else _pair(old_rows, stored, table.key)
+        )
+        await hooks.fire("after", after)
     return stored
 
 
@@ -675,7 +678,8 @@ async def _raw_write_all_tenants(
             await hooks.fire("before", stored, "pairs")
             await hooks.fire("after", stored, "pairs")
         return stored
-    await hooks.fire("before", old_rows, "old")
-    stored = await store.run_raw(sql, args)
-    await hooks.fire("after", stored, "old" if op == "delete" else "pairs")
+    async with store.savepoint():
+        await hooks.fire("before", old_rows, "old")
+        stored = await store.run_raw(sql, args)
+        await hooks.fire("after", stored, "old" if op == "delete" else "pairs")
     return stored

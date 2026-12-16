@@ -1291,6 +1291,22 @@ async def test_a_caught_hook_error_leaves_the_pre_write_state(
         lambda: delete_where(conn, ITEM, {"code": "CB"}),
         lambda: upsert(conn, ITEM, {"code": "CA", "qty": 7}, conflict=["code"], update=["qty"]),
         lambda: upsert(conn, ITEM, {"code": "CD", "qty": 4}, conflict=["code"], update=["qty"]),
+        lambda: raw_write(
+            conn,
+            ITEM,
+            "UPDATE t356.item SET qty = 9 WHERE tenant_id = $1 AND code = 'CA' RETURNING *",
+            conn.tenant_id,
+            op="update",
+            pre_read={"code": "CA"},
+        ),
+        lambda: raw_write(
+            conn,
+            ITEM,
+            "DELETE FROM t356.item WHERE tenant_id = $1 AND code = 'CB' RETURNING *",
+            conn.tenant_id,
+            op="delete",
+            pre_read={"code": "CB"},
+        ),
     ]
     raw.savepoints = 0
     try:
