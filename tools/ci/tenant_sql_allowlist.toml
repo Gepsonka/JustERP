@@ -16,7 +16,7 @@
 # --- Kernel ------------------------------------------------------------------
 
 [[allow]]
-path = "packages/erp-core/src/erp_core/kernel/audit.py"
+path = "packages/erp-core/src/erp_core/kernel/audit_catalog.py"
 scope = "_dependents"
 reason = "Audit of a foreign-key cascade: the dependent table comes from the catalogue; under a tenant parent the statement adds tenant_id = $2 bound to the deleting tenant, and under a global parent (a user) the cascade itself spans tenants, each audit row keeping its own row's tenant."
 findings = 1
