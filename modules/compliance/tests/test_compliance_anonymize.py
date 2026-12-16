@@ -21,7 +21,7 @@ import asyncpg
 import pytest
 from compliance_testkit import ADMIN_DSN, FakeS3, app_for, request, storage_key_for
 from erp_compliance.anonymize import placeholder_for
-from erp_compliance.tables import ANONYMIZATION_LOG
+from erp_compliance.tables import ANONYMIZATION_LOG, ANONYMIZATION_RUN
 from erp_core import errors
 from erp_core.sdk import TenantConnection, audit_scrub, delete_where, insert, update, update_where
 from erp_core.tables import CHANGE_LOG
@@ -634,6 +634,9 @@ async def test_anonymization_log_is_append_only(seed: dict[str, Any]) -> None:
             await update_where(conn, ANONYMIZATION_LOG, {"rows_affected": 0}, {"run_id": run_id})
         with pytest.raises(errors.ImmutableDocument, match="append-only"):
             await delete_where(conn, ANONYMIZATION_LOG, {"run_id": run_id})
+        # Deleting the run would cascade into the log past the layer.
+        with pytest.raises(errors.ImmutableDocument, match="append-only"):
+            await delete_where(conn, ANONYMIZATION_RUN, {"id": run_id})
         # The engine role holds no update or delete grant on the log either.
         with pytest.raises(asyncpg.exceptions.InsufficientPrivilegeError):
             await engine.execute(
