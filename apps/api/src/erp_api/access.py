@@ -719,6 +719,7 @@ async def update_role_profile(
     "/role-profiles/{profile_id}",
     status_code=204,
     responses={
+        400: {"description": "Its grants would remove the last active administrator."},
         403: {"description": "Caller is not a tenant admin."},
         404: {"description": "Unknown role profile."},
     },

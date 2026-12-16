@@ -7573,6 +7573,9 @@
           "204": {
             "description": "Successful Response"
           },
+          "400": {
+            "description": "Its grants would remove the last active administrator."
+          },
           "403": {
             "description": "Caller is not a tenant admin."
           },

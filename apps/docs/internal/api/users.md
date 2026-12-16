@@ -100,7 +100,10 @@ cannot be deactivated, removed or demoted_:
   `Tenant Admin`) fails;
 - removing (or moving to another user or role) the last grant of either
   admin role fails the same way, whether direct or derived from a role
-  profile (unassigning the profile, or dropping the role from its bundle).
+  profile (unassigning the profile, or dropping the role from its bundle);
+- deleting a role profile or a user, whose foreign keys cascade their
+  grants, fails unless an active holder of each affected admin role
+  remains (per tenant, for a user).
 
 Both lock the tenant's admin role rows before they count, so two
 concurrent changes that each leave one administrator serialize and the
