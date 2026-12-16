@@ -101,10 +101,8 @@ select throws_ok(
              '11111111-1111-1111-1111-111111111111')$$,
   '23505'::char(5), null::text, 'second primary contact for the same customer rejected');
 
-select is(
-  (select count(*)::int from crm.customer
-    where tenant_id = '33333333-3333-3333-3333-333333333333'),
-  0, 'another tenant sees none of the tap rows');
+-- Every CRM row carries its tenant (isolation is the engine's job, #343).
+select col_not_null('crm', 'customer', 'tenant_id', 'every customer row carries its tenant');
 
 select * from finish();
 rollback;

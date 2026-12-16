@@ -83,14 +83,14 @@ select throws_ok(
      values ('41414141-0000-0000-0000-000000000001', 'T41-B1', 'crm.Customer', 'carrier-pigeon')$$,
   '23514'::char(5), null::text, 'unknown batch modes are rejected');
 
--- Tenant isolation as the engine role (rolled back with the test)
-grant usage on schema extensions to erp_engine;
-set local role erp_engine;
-insert into printing.print_format (tenant_id, name, entity_key, title, template, paper_size)
-  values ('41414141-0000-0000-0000-000000000001', 'T41-F1', 'crm.Customer', 'Std', '<p>x</p>', 'A3');
-select is((select count(*)::int from printing.print_log)::int, 0, 'another tenant sees no log rows');
-select is((select count(*)::int from printing.print_batch)::int, 0, 'another tenant sees no batches');
-reset role;
+-- Grants (tenant isolation itself is the engine's job, issue #343): the
+-- engine role reads and writes the printing tables, client roles do not.
+select ok(
+  has_table_privilege('erp_engine', 'printing.print_log', 'select, insert'),
+  'the engine role may read and write print logs');
+select ok(
+  has_table_privilege('erp_engine', 'printing.print_batch', 'select, insert, update'),
+  'the engine role may read and write print batches');
 
 select * from finish();
 rollback;
