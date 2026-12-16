@@ -40,12 +40,22 @@ import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
+from functools import cache
 from typing import Any, Final
 from uuid import UUID
 
 import asyncpg
 
 from erp_core import errors
+from erp_core.data.writes import (
+    AddExcluded,
+    Cast,
+    Table,
+    delete_where,
+    insert_many,
+    upsert,
+    upsert_many,
+)
 from erp_core.db import EngineConnection
 
 __all__ = [
@@ -175,9 +185,56 @@ def _ident(name: str) -> str:
     return f'"{name}"'
 
 
-def _actor_expression() -> str:
+async def _actor(connection: EngineConnection) -> UUID | None:
     """Actor id for audit columns: the request user, or NULL for jobs."""
-    return "nullif(current_setting('app.user_id', true), '')::uuid"
+    value = await connection.fetchval("SELECT nullif(current_setting('app.user_id', true), '')")
+    return UUID(str(value)) if value else None
+
+
+@cache
+def _entries_write_table(spec: LedgerSpec) -> Table:
+    """The entry table as the write layer sees it (built once per spec)."""
+    return Table(
+        f"{spec.schema}.{spec.table}",
+        columns=(
+            "name",
+            "source_entity",
+            "source_id",
+            *spec.dimensions,
+            *spec.amounts,
+            *spec.extra_columns,
+            "reversal_of",
+            "is_reversal",
+            "created_by",
+            "modified_by",
+            "owner_id",
+        ),
+        tenant_column="tenant_id",
+        register=False,
+    )
+
+
+@cache
+def _balance_write_table(spec: LedgerSpec) -> Table:
+    """The balance cache as the write layer sees it, keyed by its dimensions (once per spec)."""
+    return Table(
+        f"{spec.balance_schema}.{spec.balance_table}",
+        columns=("name", *spec.dimensions, *spec.amounts),
+        key=spec.dimensions,
+        tenant_column="tenant_id",
+        register=False,
+    )
+
+
+def _missing_unique(spec: LedgerSpec, exc: asyncpg.PostgresError) -> errors.IntegrationError | None:
+    """The authoring error for a balance table without its unique constraint."""
+    if getattr(exc, "sqlstate", "") != "42P10":
+        return None
+    return errors.IntegrationError(
+        f"{spec.entity_key!r} balance table needs a unique constraint on"
+        f" (tenant_id, {', '.join(spec.dimensions)}): the module migration"
+        " must create it (see the ledger authoring guide)"
+    )
 
 
 async def _take_locks(connection: EngineConnection, keys: Sequence[str]) -> None:
@@ -480,42 +537,27 @@ async def _apply_balance_deltas(
     """Add per-combination deltas to the balance cache (upsert)."""
     if not deltas:
         return
-    target = _balance_table(spec)
-    assignments = ", ".join(
-        f"{_ident(name)} = {target}.{_ident(name)} + EXCLUDED.{_ident(name)}"
-        for name in spec.amounts
-    )
-    values: list[str] = []
-    params: list[Any] = []
-    for key, delta in sorted(deltas.items(), key=lambda item: [str(part) for part in item[0]]):
-        placeholders = [f"${len(params) + 1}", f"${len(params) + 2}"]
-        params.extend([tenant_id, _balance_name(key)])
-        for _name, part in zip(spec.dimensions, key, strict=True):
-            placeholders.append(f"${len(params) + 1}")
-            params.append(part)
-        for name in spec.amounts:
-            placeholders.append(f"${len(params) + 1}")
-            params.append(delta[name])
-        values.append(f"({', '.join(placeholders)})")
-    quoted = ", ".join(
-        [_ident("tenant_id"), _ident("name"), *(_ident(name) for name in spec.dimensions)]
-    )
-    quoted_amounts = ", ".join(_ident(name) for name in spec.amounts)
+    rows = [
+        {
+            "name": _balance_name(key),
+            **dict(zip(spec.dimensions, key, strict=True)),
+            **{name: delta[name] for name in spec.amounts},
+        }
+        for key, delta in sorted(deltas.items(), key=lambda item: [str(part) for part in item[0]])
+    ]
     try:
-        await connection.execute(
-            f"INSERT INTO {_balance_table(spec)} ({quoted}, {quoted_amounts})"
-            f" VALUES {', '.join(values)}"
-            f" ON CONFLICT (tenant_id, {', '.join(_ident(name) for name in spec.dimensions)})"
-            f" DO UPDATE SET {assignments}",
-            *params,
+        await upsert_many(
+            connection,
+            _balance_write_table(spec),
+            rows,
+            conflict=spec.dimensions,
+            update=dict.fromkeys(spec.amounts, AddExcluded()),
+            tenant_id=tenant_id,
         )
     except asyncpg.PostgresError as exc:
-        if getattr(exc, "sqlstate", "") == "42P10":
-            raise errors.IntegrationError(
-                f"{spec.entity_key!r} balance table needs a unique constraint on"
-                f" (tenant_id, {', '.join(spec.dimensions)}): the module migration"
-                " must create it (see the ledger authoring guide)"
-            ) from exc
+        problem = _missing_unique(spec, exc)
+        if problem is not None:
+            raise problem from exc
         raise
 
 
@@ -557,54 +599,37 @@ async def post_entries(
     for key, delta in totals.items():
         combo = dict(zip(spec.dimensions, key, strict=True))
         _check_non_negative(spec, current[key], delta, combo)
-    actor = _actor_expression()
-    entry_columns = [
-        "tenant_id",
-        "name",
-        "source_entity",
-        "source_id",
-        *spec.dimensions,
-        *spec.amounts,
-        *spec.extra_columns,
-        "is_reversal",
-        "created_by",
-        "modified_by",
-        "owner_id",
+    actor = await _actor(connection)
+    rows = [
+        {
+            "name": uuid.uuid4().hex,
+            "source_entity": source_entity,
+            "source_id": source_id,
+            **{name: dimensions[name] for name in spec.dimensions},
+            **{name: coerced[name] for name in spec.amounts},
+            **{
+                name: Cast(extra.get(name), cast)
+                for name, cast in zip(spec.extra_columns, spec.extra_casts, strict=True)
+            },
+            "is_reversal": False,
+            "created_by": actor,
+            "modified_by": actor,
+            "owner_id": actor,
+        }
+        for dimensions, coerced, extra in checked
     ]
-    quoted = ", ".join(_ident(name) for name in entry_columns)
-    ids: list[UUID] = []
-    value_count = len(spec.dimensions) + len(spec.amounts)
-    value_placeholders = ", ".join(f"${index}" for index in range(5, 5 + value_count))
-    extra_start = 5 + value_count
-    extra_placeholders = ", ".join(
-        f"${extra_start + index}::{cast}" for index, cast in enumerate(spec.extra_casts)
-    )
-    extra_tail = f", {extra_placeholders}" if spec.extra_columns else ""
-    for (dimensions, coerced, extra), entry_name in zip(
-        checked, (uuid.uuid4().hex for _ in checked), strict=True
-    ):
-        try:
-            row = await connection.fetchrow(
-                f"INSERT INTO {_entries_table(spec)} ({quoted})"
-                f" VALUES ($1, $2, $3, $4, {value_placeholders}{extra_tail},"
-                f" false, {actor}, {actor}, {actor}) RETURNING id",
-                tenant_id,
-                entry_name,
-                source_entity,
-                source_id,
-                *(dimensions[name] for name in spec.dimensions),
-                *(coerced[name] for name in spec.amounts),
-                *(extra.get(name) for name in spec.extra_columns),
-            )
-        except asyncpg.UndefinedColumnError as exc:
-            raise errors.IntegrationError(
-                f"{spec.entity_key!r} entry table"
-                f" {spec.schema}.{spec.table} is missing a declared column:"
-                " the module migration must create every metadata field"
-                " (see the ledger authoring guide)"
-            ) from exc
-        assert row is not None
-        ids.append(UUID(str(row["id"])))
+    try:
+        stored = await insert_many(
+            connection, _entries_write_table(spec), rows, tenant_id=tenant_id
+        )
+    except asyncpg.UndefinedColumnError as exc:
+        raise errors.IntegrationError(
+            f"{spec.entity_key!r} entry table"
+            f" {spec.schema}.{spec.table} is missing a declared column:"
+            " the module migration must create every metadata field"
+            " (see the ledger authoring guide)"
+        ) from exc
+    ids = [UUID(str(row["id"])) for row in stored]
     await _apply_balance_deltas(connection, spec, tenant_id, totals)
     return ids
 
@@ -687,7 +712,7 @@ async def reverse_entries(
     for spec, original in pending:
         by_spec.setdefault(spec.entity_key, []).append((spec, original))
     reversals: list[LedgerReversal] = []
-    actor = _actor_expression()
+    actor = await _actor(connection)
     for entity_key in sorted(by_spec):
         group = by_spec[entity_key]
         spec = group[0][0]
@@ -704,51 +729,32 @@ async def reverse_entries(
         for key, delta in deltas.items():
             combo = dict(zip(spec.dimensions, key, strict=True))
             _check_non_negative(spec, current[key], delta, combo)
-        entry_columns = [
-            "tenant_id",
-            "name",
-            "source_entity",
-            "source_id",
-            *spec.dimensions,
-            *spec.amounts,
-            *spec.extra_columns,
-            "reversal_of",
-            "is_reversal",
-            "created_by",
-            "modified_by",
-            "owner_id",
+        rows = [
+            {
+                "name": uuid.uuid4().hex,
+                "source_entity": source_entity,
+                "source_id": source_id,
+                **{name: original[name] for name in spec.dimensions},
+                **{name: -Decimal(str(original[name])) for name in spec.amounts},
+                **{
+                    name: Cast(original[name], cast)
+                    for name, cast in zip(spec.extra_columns, spec.extra_casts, strict=True)
+                },
+                "reversal_of": UUID(str(original["id"])),
+                "is_reversal": True,
+                "created_by": actor,
+                "modified_by": actor,
+                "owner_id": actor,
+            }
+            for _, original in group
         ]
-        quoted = ", ".join(_ident(name) for name in entry_columns)
-        names = (uuid.uuid4().hex for _ in group)
-        for (_, original), reversal_name in zip(group, names, strict=True):
-            value_start = 5
-            value_end = value_start + len(spec.dimensions) + len(spec.amounts)
-            value_placeholders = ", ".join(f"${i}" for i in range(value_start, value_end))
-            extra_start = value_end
-            extra_end = extra_start + len(spec.extra_columns)
-            extra_placeholders = ", ".join(
-                f"${i}::{cast}"
-                for i, cast in zip(range(extra_start, extra_end), spec.extra_casts, strict=True)
-            )
-            extra_tail = f", {extra_placeholders}" if spec.extra_columns else ""
-            row = await connection.fetchrow(
-                f"INSERT INTO {_entries_table(spec)} ({quoted})"
-                f" VALUES ($1, $2, $3, $4, {value_placeholders}{extra_tail},"
-                f" ${extra_end}, true, {actor}, {actor}, {actor}) RETURNING id",
-                tenant_id,
-                reversal_name,
-                source_entity,
-                source_id,
-                *(original[name] for name in spec.dimensions),
-                *(-Decimal(str(original[name])) for name in spec.amounts),
-                *(original[name] for name in spec.extra_columns),
-                UUID(str(original["id"])),
-            )
-            assert row is not None
-            reversal_id = UUID(str(row["id"]))
+        stored = await insert_many(
+            connection, _entries_write_table(spec), rows, tenant_id=tenant_id
+        )
+        for (_, original), row in zip(group, stored, strict=True):
             reversals.append(
                 LedgerReversal(
-                    id=reversal_id,
+                    id=UUID(str(row["id"])),
                     ledger_entity=entity_key,
                     reversal_of=UUID(str(original["id"])),
                     dimensions={name: original[name] for name in spec.dimensions},
@@ -853,27 +859,24 @@ async def _set_balance(
     amounts: Mapping[str, Decimal],
 ) -> None:
     """Write one cache row to its exact recomputed value (rebuild only)."""
-    columns = ["tenant_id", "name", *spec.dimensions, *spec.amounts]
-    quoted = ", ".join(_ident(name) for name in columns)
-    placeholders = ", ".join(f"${index}" for index in range(1, len(columns) + 1))
-    assignments = ", ".join(f"{_ident(name)} = EXCLUDED.{_ident(name)}" for name in spec.amounts)
+    row = {
+        "name": _balance_name(key),
+        **dict(zip(spec.dimensions, key, strict=True)),
+        **{name: amounts[name] for name in spec.amounts},
+    }
     try:
-        await connection.execute(
-            f"INSERT INTO {_balance_table(spec)} ({quoted}) VALUES ({placeholders})"
-            f" ON CONFLICT (tenant_id, {', '.join(_ident(name) for name in spec.dimensions)})"
-            f" DO UPDATE SET {assignments}",
-            tenant_id,
-            _balance_name(key),
-            *key,
-            *(amounts[name] for name in spec.amounts),
+        await upsert(
+            connection,
+            _balance_write_table(spec),
+            row,
+            conflict=spec.dimensions,
+            update=spec.amounts,
+            tenant_id=tenant_id,
         )
     except asyncpg.PostgresError as exc:
-        if getattr(exc, "sqlstate", "") == "42P10":
-            raise errors.IntegrationError(
-                f"{spec.entity_key!r} balance table needs a unique constraint on"
-                f" (tenant_id, {', '.join(spec.dimensions)}): the module migration"
-                " must create it (see the ledger authoring guide)"
-            ) from exc
+        problem = _missing_unique(spec, exc)
+        if problem is not None:
+            raise problem from exc
         raise
 
 
@@ -884,9 +887,9 @@ async def _delete_balance(
     key: tuple[Any, ...],
 ) -> None:
     """Remove a cache row with no entries behind it (rebuild only)."""
-    fragment, _ = _combo_where(spec, 2)
-    await connection.execute(
-        f"DELETE FROM {_balance_table(spec)} WHERE tenant_id = $1 AND {fragment}",
-        tenant_id,
-        *key,
+    await delete_where(
+        connection,
+        _balance_write_table(spec),
+        dict(zip(spec.dimensions, key, strict=True)),
+        tenant_id=tenant_id,
     )

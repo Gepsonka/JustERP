@@ -678,3 +678,27 @@ def test_conflicting_or_built_in_registrations_are_refused() -> None:
 def test_unregistered_function_message_names_the_registration_call() -> None:
     result = analyze("SELECT quality.nobody_knows($1)")
     assert "register_tenant_function" in result.violations[0]
+
+
+def test_a_do_update_anchored_by_its_where_needs_no_tenant_in_the_target() -> None:
+    """A unique key without the tenant column (issue #356): the WHERE confines the update."""
+    insert = (
+        'INSERT INTO "webhooks"."delivery_log" ("tenant_id", "event_id", "status")'
+        ' VALUES ($1, $2, $3) ON CONFLICT ("event_id") DO UPDATE SET "status" = $4'
+    )
+    anchored = analyze(insert + ' WHERE "webhooks"."delivery_log"."tenant_id" = $5')
+    assert anchored.ok
+    assert anchored.tenant_params == frozenset({1, 5})
+    assert analyze(insert + " WHERE delivery_log.tenant_id = $5 AND status <> 'x'").ok
+    for unanchored in (
+        insert,
+        insert + ' WHERE "webhooks"."delivery_log"."tenant_id" = $5 OR TRUE',
+        insert + " WHERE other.tenant_id = $5",
+        insert + " WHERE EXCLUDED.status = $5",
+    ):
+        assert not analyze(unanchored).ok, unanchored
+    tenant, other = uuid4(), uuid4()
+    anchored_sql = insert + ' WHERE "webhooks"."delivery_log"."tenant_id" = $5'
+    check_tenant_scope(anchored_sql, [tenant, "e", "s", "t", tenant], tenant)
+    with pytest.raises(TenantScopeError):
+        check_tenant_scope(anchored_sql, [tenant, "e", "s", "t", other], tenant)

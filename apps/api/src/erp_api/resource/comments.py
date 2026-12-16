@@ -40,6 +40,7 @@ from typing import Any
 from uuid import UUID
 
 from erp_core import errors, naming
+from erp_core.data import NOW, Increment, Table, insert, update
 from erp_core.engine import EngineHandle
 from erp_core.outbox import emit_event
 
@@ -433,6 +434,25 @@ async def _notify_mentioned(
 
 _COMMENT_COLUMNS = "id, created_by, created_at, edited_at, body, mentions::text AS mentions"
 
+COMMENT = Table(
+    "core.comment",
+    columns=(
+        "name",
+        "owner_id",
+        "created_by",
+        "modified_by",
+        "modified_at",
+        "version",
+        "deleted_at",
+        "reference_entity",
+        "reference_id",
+        "body",
+        "mentions",
+        "edited_at",
+        "custom",
+    ),
+)
+
 
 async def _load_comment(
     engine: EngineHandle, *, entity_key: str, document_id: UUID, comment_id: UUID
@@ -533,21 +553,21 @@ async def create_comment(
         fields={"reference_entity": entity_key},
         gap_free=False,
     )
-    row = await engine.tx.connection.fetchrow(
-        "INSERT INTO core.comment"
-        " (tenant_id, name, owner_id, created_by, modified_by,"
-        "  reference_entity, reference_id, body, mentions, custom)"
-        " VALUES ($1, $2, $3, $3, $3, $4, $5, $6, $7::jsonb, '{}')"
-        f" RETURNING {_COMMENT_COLUMNS}, version",
-        engine.tenant_id,
-        name,
-        engine.user_id,
-        entity_key,
-        document_id,
-        body,
-        json.dumps(mentions),
+    row = await insert(
+        engine.tx.connection,
+        COMMENT,
+        {
+            "name": name,
+            "owner_id": engine.user_id,
+            "created_by": engine.user_id,
+            "modified_by": engine.user_id,
+            "reference_entity": entity_key,
+            "reference_id": document_id,
+            "body": body,
+            "mentions": json.dumps(mentions),
+            "custom": "{}",
+        },
     )
-    assert row is not None
     comment_id = row["id"]
     await emit_event(
         engine.tx.connection,
@@ -627,16 +647,19 @@ async def patch_comment(
         if "mentions" in values
         else _parse_mentions_column(stored["mentions"])
     )
-    row = await engine.tx.connection.fetchrow(
-        "UPDATE core.comment SET body = $1, mentions = $2::jsonb, edited_at = now(),"
-        " modified_at = now(), modified_by = $3, version = version + 1"
-        " WHERE tenant_id = $5 AND id = $4 AND deleted_at IS NULL"
-        f" RETURNING {_COMMENT_COLUMNS}, version",
-        body,
-        json.dumps(mentions),
-        engine.user_id,
+    row = await update(
+        engine.tx.connection,
+        COMMENT,
         comment_id,
-        engine.tenant_id,
+        {
+            "body": body,
+            "mentions": json.dumps(mentions),
+            "edited_at": NOW,
+            "modified_at": NOW,
+            "modified_by": engine.user_id,
+            "version": Increment(1),
+        },
+        where={"deleted_at": None},
     )
     assert row is not None
     await emit_event(
@@ -667,13 +690,17 @@ async def delete_comment(
     )
     if stored["created_by"] != engine.user_id and _ADMIN_ROLE not in engine.roles:
         raise errors.PermissionDenied(f"Requires 'delete' on {entity_key}")
-    stamped = await engine.tx.connection.fetchrow(
-        "UPDATE core.comment SET deleted_at = now(), modified_at = now(),"
-        " modified_by = $1, version = version + 1"
-        " WHERE tenant_id = $3 AND id = $2 AND deleted_at IS NULL RETURNING version",
-        engine.user_id,
+    stamped = await update(
+        engine.tx.connection,
+        COMMENT,
         comment_id,
-        engine.tenant_id,
+        {
+            "deleted_at": NOW,
+            "modified_at": NOW,
+            "modified_by": engine.user_id,
+            "version": Increment(1),
+        },
+        where={"deleted_at": None},
     )
     if stamped is None:
         # Unreachable through the API (the locked _load_comment above sees

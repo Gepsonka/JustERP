@@ -28,6 +28,7 @@ from typing import Any, Final
 from uuid import UUID
 
 from erp_core import errors
+from erp_core.data import NOW, Excluded, upsert
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.filters import (
     TREE_OPERATORS,
@@ -37,6 +38,7 @@ from erp_core.filters import (
     tree_scope_for_table,
 )
 from erp_core.metadata.compiler import CompiledEntity, get_compiled_entity
+from erp_core.tables import USER_VIEW_SETTINGS
 from fastapi import Depends, status
 from fastapi.routing import APIRouter
 from pydantic import BaseModel, ConfigDict
@@ -53,6 +55,7 @@ router = APIRouter(
     tags=["preferences"],
     dependencies=[Depends(require_rate_limit)],
 )
+
 
 #: Hard caps so one preferences document cannot bloat the table.
 _MAX_COLUMNS: Final = 100
@@ -437,19 +440,19 @@ async def write_preferences(
                 }
             ],
         )
-    await tx.connection.execute(
-        "insert into core.user_view_settings"
-        " (tenant_id, name, user_id, entity_key, view_type, settings, created_by)"
-        " values ($1::uuid, $2, $3, $4, $5, $6::jsonb, $7)"
-        " on conflict (tenant_id, user_id, entity_key, view_type) do update"
-        " set settings = excluded.settings, modified_at = now(), modified_by = excluded.created_by",
-        ctx.tenant_id,
-        _settings_name(user_id, entity, view_type),
-        user_id,
-        entity,
-        view_type,
-        raw,
-        user_id,
+    await upsert(
+        tx.connection,
+        USER_VIEW_SETTINGS,
+        {
+            "name": _settings_name(user_id, entity, view_type),
+            "user_id": user_id,
+            "entity_key": entity,
+            "view_type": view_type,
+            "settings": raw,
+            "created_by": user_id,
+        },
+        conflict=("user_id", "entity_key", "view_type"),
+        update={"settings": Excluded(), "modified_at": NOW, "modified_by": user_id},
     )
     # No metadata invalidation: preferences are not a compilation input (§8
     # layer 4) and never join the compiled document or its ETag.

@@ -20,8 +20,10 @@ from typing import Final
 from uuid import UUID
 
 import asyncpg
+from erp_core.data import NOW, In, update_where
 from erp_core.db import EngineConnection
 from erp_core.outbox import is_standard_event_type
+from erp_core.tables import OUTBOX
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -159,10 +161,19 @@ async def dispatch_batch(
         # notify per document, each in its own savepoint, so a failed
         # notify never blocks the outbox move (it logs inside).
         await publish_hints_for_batch(connection, rows)
-        await connection.execute(
-            "UPDATE events.outbox SET dispatched_at = now() WHERE id = ANY($1::uuid[])",
-            [row["id"] for row in rows],
-        )
+        # One set-based update per tenant in the batch: the write layer
+        # confines every write to one tenant.
+        by_tenant: dict[UUID, list[UUID]] = {}
+        for row in rows:
+            by_tenant.setdefault(row["tenant_id"], []).append(row["id"])
+        for tenant_id, event_ids in by_tenant.items():
+            await update_where(
+                connection,
+                OUTBOX,
+                {"dispatched_at": NOW},
+                {"id": In(event_ids)},
+                tenant_id=tenant_id,
+            )
     return dispatched
 
 

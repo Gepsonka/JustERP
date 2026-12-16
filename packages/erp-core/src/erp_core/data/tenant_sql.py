@@ -43,7 +43,9 @@ Writes:
   tenant position of a multi-column ``SET (a, tenant_id) = (x, $n)``, must be
   ``$n``, so the runtime guard checks the value.
 - ``ON CONFLICT ... DO UPDATE`` must name its conflict columns, including the
-  tenant column.
+  tenant column, or (for a unique key without it) update only ``WHERE
+  <table>.tenant_id = $n``, a top-level conjunct of the ``DO UPDATE``'s
+  ``WHERE``, so another tenant's conflicting row is never changed.
 
 ``core."user"`` (:data:`MEMBER_TABLES`) is shared by all tenants: it is
 reached by ``u.id = $n`` or by an edge to an anchored tenant table.
@@ -720,12 +722,45 @@ class _Checker:
             _ident(_unwrap(k.this if isinstance(k, exp.Ordered) else k))
             for k in conflict.args.get("conflict_keys") or []
         }
-        if tenant_column not in conflict_columns:
+        if tenant_column not in conflict_columns and not self._update_anchored(
+            key, tenant_column, conflict
+        ):
             self.violations.append(
                 f"{key}: ON CONFLICT ... DO UPDATE must name its conflict columns, "
-                f"including {tenant_column}"
+                f"including {tenant_column}, or update only WHERE {tenant_column} = $n"
             )
         self._check_set(None, conflict.expressions, key=key)
+
+    def _update_anchored(self, key: str, tenant_column: str, conflict: exp.Expression) -> bool:
+        """``DO UPDATE ... WHERE <table>.<tenant column> = $n`` (a conjunct) anchors it.
+
+        A conflict target without the tenant column may hit another tenant's
+        row; the ``WHERE`` then skips the update, so only the tenant's own
+        row changes.
+        """
+        where = conflict.args.get("where")
+        if not isinstance(where, exp.Where):
+            return False
+        schema, _, relation = key.rpartition(".")
+        for conjunct in _conjuncts(where.this):
+            if not isinstance(conjunct, exp.EQ):
+                continue
+            for column, value in (
+                (conjunct.this, conjunct.expression),
+                (conjunct.expression, conjunct.this),
+            ):
+                param = _param_number(_unwrap(value))
+                target = _unwrap(column)
+                if (
+                    param is not None
+                    and isinstance(target, exp.Column)
+                    and _ident(target) == tenant_column
+                    and target.table.lower() in ("", relation)
+                    and target.db.lower() in ("", schema)
+                ):
+                    self.params.add(param)
+                    return True
+        return False
 
     def _check_set(
         self, target: exp.Expression | None, assignments: Iterable[exp.Expression], *, key: str = ""

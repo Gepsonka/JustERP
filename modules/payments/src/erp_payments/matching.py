@@ -23,8 +23,9 @@ from uuid import UUID
 
 import asyncpg
 from erp_core import errors
+from erp_core.sdk import NOW, update
 
-from erp_payments.documents import PAY, RECEIVE
+from erp_payments.documents import PAY, RECEIVE, STATEMENT_LINE_TABLE
 from erp_payments.money import DEFAULT_PLACES, round_money, to_decimal
 
 __all__ = [
@@ -500,15 +501,17 @@ async def match_statement_line(
             ],
             code="payments.error.payment_exhausted",
         )
-    row = await connection.fetchrow(
-        "UPDATE payments.bank_statement_line"
-        " SET payment_entry = $1, status = 'Matched', matched_amount = $2,"
-        " modified_at = now()"
-        " WHERE id = $3 AND tenant_id = $4 RETURNING *",
-        payment_entry_id,
-        abs(amount),
+    row = await update(
+        connection,
+        STATEMENT_LINE_TABLE,
         line_id,
-        tenant_id,
+        {
+            "payment_entry": payment_entry_id,
+            "status": "Matched",
+            "matched_amount": abs(amount),
+            "modified_at": NOW,
+        },
+        tenant_id=tenant_id,
     )
     if row is None:  # pragma: no cover - the row was locked above
         raise errors.IntegrationError(f"statement line {line_id} vanished during match")
@@ -529,13 +532,17 @@ async def unmatch_statement_line(
         raise errors.NotFound(f"Unknown statement line {line_id} in this tenant")
     if line["payment_entry"] is None:
         return dict(line)
-    row = await connection.fetchrow(
-        "UPDATE payments.bank_statement_line"
-        " SET payment_entry = NULL, status = 'Unmatched', matched_amount = 0,"
-        " modified_at = now()"
-        " WHERE id = $1 AND tenant_id = $2 RETURNING *",
+    row = await update(
+        connection,
+        STATEMENT_LINE_TABLE,
         line_id,
-        tenant_id,
+        {
+            "payment_entry": None,
+            "status": "Unmatched",
+            "matched_amount": 0,
+            "modified_at": NOW,
+        },
+        tenant_id=tenant_id,
     )
     if row is None:  # pragma: no cover - the row was locked above
         raise errors.IntegrationError(f"statement line {line_id} vanished during match")

@@ -47,6 +47,8 @@ from uuid import UUID
 
 from erp_core import errors
 from erp_core.db import EngineConnection
+from erp_core.sdk import NOW, In, Increment, Table, update, update_where
+from erp_core.tables import ATTACHMENT, CHANGE_LOG
 
 from erp_compliance import common, limits
 from erp_compliance import tables as compliance_tables
@@ -932,34 +934,15 @@ async def _update_personal_row(
     custom_doc: dict[str, Any],
 ) -> None:
     """Replace one row's personal values (setting-gated: the trigger allows it)."""
-    sets: list[str] = []
-    params: list[Any] = []
-    for name, value in column_sets:
-        params.append(_to_db(value))
-        sets.append(common.qi(name) + " = $" + str(len(params)))
+    values: dict[str, Any] = {name: _to_db(value) for name, value in column_sets}
     if custom_sets:
         merged = dict(custom_doc)
         for name, value in custom_sets:
             merged[name] = _to_json(value)
-        params.append(json.dumps(merged))
-        sets.append("custom = $" + str(len(params)) + "::jsonb")
-    params.extend([user_id, tenant_id, row_id])
-    await connection.execute(
-        "UPDATE "
-        + common.qi(personals.schema)
-        + "."
-        + common.qi(personals.table)
-        + " SET "
-        + ", ".join(sets)
-        + ", version = version + 1, modified_at = now(),"
-        + " modified_by = $"
-        + str(len(params) - 2)
-        + " WHERE tenant_id = $"
-        + str(len(params) - 1)
-        + " AND id = $"
-        + str(len(params)),
-        *params,
-    )
+        values["custom"] = json.dumps(merged)
+    values |= {"version": Increment(1), "modified_at": NOW, "modified_by": user_id}
+    table = Table(f"{personals.schema}.{personals.table}", columns=values, register=False)
+    await update(connection, table, row_id, values, tenant_id=tenant_id)
 
 
 def _to_db(value: common.Placeholder) -> common.Placeholder:
@@ -1039,7 +1022,7 @@ async def _scrub_audit_diffs(
     for start in range(0, len(doc_ids), limits.SCOPE_PAGE_ROWS):
         chunk = doc_ids[start : start + limits.SCOPE_PAGE_ROWS]
         rows = await connection.fetch(
-            "SELECT id, action, document_id, diff FROM audit.change_log"
+            "SELECT id, created_at, action, document_id, diff FROM audit.change_log"
             " WHERE tenant_id = $1 AND document_id = ANY($2::uuid[])",
             tenant_id,
             chunk,
@@ -1060,11 +1043,12 @@ async def _scrub_audit_diffs(
                 continue
             new_diff, changed = _scrub_one(str(row["action"]), diff, column_ph, custom_ph)
             if changed:
-                await connection.execute(
-                    "UPDATE audit.change_log SET diff = $1::jsonb WHERE id = $2 AND tenant_id = $3",
-                    json.dumps(new_diff),
-                    row["id"],
-                    tenant_id,
+                await update(
+                    connection,
+                    CHANGE_LOG,
+                    (row["id"], row["created_at"]),
+                    {"diff": json.dumps(new_diff)},
+                    tenant_id=tenant_id,
                 )
                 rewritten += 1
     return rewritten
@@ -1152,10 +1136,11 @@ async def _delete_scope_attachments(
         else:
             failed.append({"id": str(row["id"]), "reason": error or "delete failed"})
     if deleted:
-        await connection.execute(
-            "UPDATE core.attachment SET status = 'deleted', deleted_at = now()"
-            " WHERE id = ANY($1::uuid[]) AND tenant_id = $2",
-            deleted,
-            engine.tenant_id,
+        await update_where(
+            connection,
+            ATTACHMENT,
+            {"status": "deleted", "deleted_at": NOW},
+            {"id": In(deleted)},
+            tenant_id=engine.tenant_id,
         )
     return [str(item) for item in deleted], failed

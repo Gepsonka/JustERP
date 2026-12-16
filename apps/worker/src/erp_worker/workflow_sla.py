@@ -22,11 +22,19 @@ from typing import Any
 from uuid import UUID
 
 import asyncpg
+from erp_core.data import Table, insert_many, upsert_many
 from erp_core.jobs import scheduled
+from erp_core.tables import OUTBOX
 
 from erp_worker.runner import HandlerContext
 
 logger = logging.getLogger(__name__)
+
+SLA_BREACH = Table(
+    "core.workflow_sla_breach",
+    columns=("entity_key", "document_id", "state"),
+    key=("entity_key", "document_id", "state"),
+)
 
 SCHEDULE_CRON = "0 * * * *"
 SCHEDULE_NAME = "core.workflow_sla"
@@ -129,37 +137,41 @@ async def check_workflow_sla(
             except asyncpg.PostgresError as exc:
                 logger.warning("workflow SLA: cannot scan %s: %s", entity_key, exc)
                 continue
-            for doc in overdue:
-                checked += 1
-                document_id = doc["id"]
-                inserted = await connection.fetchval(
-                    "INSERT INTO core.workflow_sla_breach"
-                    " (tenant_id, entity_key, document_id, state)"
-                    " VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING RETURNING 1",
-                    tenant_id,
-                    entity_key,
-                    document_id,
-                    state["name"],
-                )
-                if inserted is None:
-                    continue
-                breached += 1
-                await connection.execute(
-                    "INSERT INTO events.outbox"
-                    " (tenant_id, event_type, entity_key, document_id, payload)"
-                    " VALUES ($1, $2, $3, $4, $5::jsonb)",
-                    tenant_id,
-                    f"{entity_key}.workflow.sla_breached",
-                    entity_key,
-                    document_id,
-                    json.dumps(
-                        {
-                            "state": state["name"],
-                            "sla_hours": state["sla_hours"],
-                            "actor": "system",
-                        }
-                    ),
-                )
+            checked += len(overdue)
+            if not overdue:
+                continue
+            # Only newly recorded breaches come back (DO NOTHING), so a
+            # retry or a second tick never emits twice.
+            inserted = await upsert_many(
+                connection,
+                SLA_BREACH,
+                [
+                    {"entity_key": entity_key, "document_id": doc["id"], "state": state["name"]}
+                    for doc in overdue
+                ],
+                conflict=["entity_key", "document_id", "state"],
+                tenant_id=tenant_id,
+            )
+            if not inserted:
+                continue
+            breached += len(inserted)
+            payload = json.dumps(
+                {"state": state["name"], "sla_hours": state["sla_hours"], "actor": "system"}
+            )
+            await insert_many(
+                connection,
+                OUTBOX,
+                [
+                    {
+                        "event_type": f"{entity_key}.workflow.sla_breached",
+                        "entity_key": entity_key,
+                        "document_id": row["document_id"],
+                        "payload": payload,
+                    }
+                    for row in inserted
+                ],
+                tenant_id=tenant_id,
+            )
     return {"checked": checked, "breached": breached}
 
 

@@ -29,6 +29,7 @@ from uuid import UUID
 
 from erp_core import errors
 from erp_core.attachments import sniff_image_type
+from erp_core.data import NOW, Excluded, Ne, Table, delete_where, upsert
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.metadata.theme import fetch_brand_asset
 from fastapi import Depends, File, Request, Response, UploadFile, status
@@ -57,6 +58,19 @@ _MAX_IMAGE_DIMENSION: Final = 2048
 _MAX_IMAGE_PIXELS: Final = 8_388_608
 
 _KINDS: Final = ("logo", "favicon")
+
+TENANT_ASSET: Final = Table(
+    "core.tenant_asset",
+    columns=(
+        "company_id",
+        "kind",
+        "media_type",
+        "data",
+        "byte_size",
+        "sha256",
+        "updated_at",
+    ),
+)
 
 
 class AssetMeta(BaseModel):
@@ -297,76 +311,46 @@ async def _branding(ctx: CurrentContext, tx: TransactionContext) -> BrandingResp
 
 
 async def _store_asset(
-    kind: str, data: bytes, media_type: str, ctx: CurrentContext, tx: TransactionContext
+    kind: str, data: bytes, media_type: str, company_id: UUID | None, tx: TransactionContext
 ) -> Any:
-    row = await tx.connection.fetchrow(
-        "insert into core.tenant_asset"
-        " (tenant_id, company_id, kind, media_type, data, byte_size, sha256)"
-        " values ($1::uuid, null, $2, $3, $4, $5, $6)"
-        " on conflict (tenant_id, kind) where company_id is null do update"
-        " set media_type = excluded.media_type, data = excluded.data,"
-        " byte_size = excluded.byte_size, sha256 = excluded.sha256, updated_at = now()"
-        " returning media_type, data, byte_size, sha256, updated_at",
-        ctx.tenant_id,
-        kind,
-        media_type,
-        data,
-        len(data),
-        hashlib.sha256(data).hexdigest(),
+    # Two partial unique indexes: (tenant_id, kind) for the tenant-wide
+    # asset, (tenant_id, company_id, kind) for a company's own.
+    conflict, index = (
+        (["kind"], {"company_id": None})
+        if company_id is None
+        else (["company_id", "kind"], {"company_id": Ne(None)})
+    )
+    row = await upsert(
+        tx.connection,
+        TENANT_ASSET,
+        {
+            "company_id": company_id,
+            "kind": kind,
+            "media_type": media_type,
+            "data": data,
+            "byte_size": len(data),
+            "sha256": hashlib.sha256(data).hexdigest(),
+        },
+        conflict=conflict,
+        conflict_where=index,
+        update={
+            "media_type": Excluded(),
+            "data": Excluded(),
+            "byte_size": Excluded(),
+            "sha256": Excluded(),
+            "updated_at": NOW,
+        },
     )
     if row is None:  # pragma: no cover - INSERT ... RETURNING always yields a row
         raise errors.IntegrationError("Brand upload did not persist")
     return row
 
 
-async def _store_company_asset(
-    kind: str,
-    data: bytes,
-    media_type: str,
-    company_id: UUID,
-    ctx: CurrentContext,
-    tx: TransactionContext,
-) -> Any:
-    row = await tx.connection.fetchrow(
-        "insert into core.tenant_asset"
-        " (tenant_id, company_id, kind, media_type, data, byte_size, sha256)"
-        " values ($1::uuid, $2, $3, $4, $5, $6, $7)"
-        " on conflict (tenant_id, company_id, kind) where company_id is not null do update"
-        " set media_type = excluded.media_type, data = excluded.data,"
-        " byte_size = excluded.byte_size, sha256 = excluded.sha256, updated_at = now()"
-        " returning media_type, data, byte_size, sha256, updated_at",
-        ctx.tenant_id,
-        company_id,
-        kind,
-        media_type,
-        data,
-        len(data),
-        hashlib.sha256(data).hexdigest(),
+async def _delete_asset(kind: str, tx: TransactionContext, company_id: UUID | None) -> None:
+    deleted = await delete_where(
+        tx.connection, TENANT_ASSET, {"kind": kind, "company_id": company_id}
     )
-    if row is None:  # pragma: no cover - INSERT ... RETURNING always yields a row
-        raise errors.IntegrationError("Brand upload did not persist")
-    return row
-
-
-async def _delete_asset(
-    kind: str, ctx: CurrentContext, tx: TransactionContext, company_id: UUID | None
-) -> None:
-    if company_id is None:
-        deleted = await tx.connection.execute(
-            "delete from core.tenant_asset"
-            " where tenant_id = $1::uuid and kind = $2 and company_id is null",
-            ctx.tenant_id,
-            kind,
-        )
-    else:
-        deleted = await tx.connection.execute(
-            "delete from core.tenant_asset"
-            " where tenant_id = $1::uuid and kind = $2 and company_id = $3",
-            ctx.tenant_id,
-            kind,
-            company_id,
-        )
-    if deleted.split()[-1] == "0":
+    if not deleted:
         raise errors.NotFound(f"No {kind} is stored")
 
 
@@ -395,7 +379,7 @@ async def write_asset(
     _require_admin(ctx)
     _check_kind(kind)
     data, media_type = await _read_upload(kind, file)
-    row = await _store_asset(kind, data, media_type, ctx, tx)
+    row = await _store_asset(kind, data, media_type, None, tx)
     return _meta(kind, row, company_id=None)
 
 
@@ -409,7 +393,7 @@ async def delete_asset(kind: str, ctx: CurrentContext, tx: TransactionContext) -
     """Remove one tenant brand file; the shell falls back to the default."""
     _require_admin(ctx)
     _check_kind(kind)
-    await _delete_asset(kind, ctx, tx, None)
+    await _delete_asset(kind, tx, None)
 
 
 @router.get(
@@ -480,7 +464,7 @@ async def write_company_asset(
     parsed = parse_company_id(company_id)
     await require_live_company(parsed, ctx, tx)
     data, media_type = await _read_upload(kind, file)
-    row = await _store_company_asset(kind, data, media_type, parsed, ctx, tx)
+    row = await _store_asset(kind, data, media_type, parsed, tx)
     return _meta(kind, row, company_id=parsed)
 
 
@@ -498,7 +482,7 @@ async def delete_company_asset(
     _check_kind(kind)
     parsed = parse_company_id(company_id)
     await require_live_company(parsed, ctx, tx)
-    await _delete_asset(kind, ctx, tx, parsed)
+    await _delete_asset(kind, tx, parsed)
 
 
 @router.get(

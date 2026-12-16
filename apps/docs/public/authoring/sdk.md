@@ -28,6 +28,9 @@ boundary: module frontends import only `@justerp/engine` and `@justerp/ui`.
   (schema `<module>`). They use the service or feature that module
   provides, or the document operations below with the caller's
   permissions. See [Data from other modules](#data-from-other-modules).
+- **Write through the write layer.** Every `INSERT`, `UPDATE` and
+  `DELETE` goes through the SDK's table writes, never hand-written SQL, so
+  write hooks see it. See [Writing data](#writing-data).
 - **Never provide the backend.** The `erp.sdk` entry-point group belongs
   to the engine (`erp-api`). A module that declares it is refused at
   install and build time, and the API and the worker refuse to start when
@@ -227,6 +230,100 @@ record rules and field permissions apply.
 `problem_response(status, type, title, ...)` (an RFC 9457 problem body like
 the engine's own) and `require_rate_limit` (the per-user rate limit, as
 `APIRouter(dependencies=[Depends(require_rate_limit)])`).
+
+## Writing data
+
+Since SDK 1.1.0 every row a module writes outside the document lifecycle
+(its own tables, caches, job records, seed data) goes through the engine's
+write layer: **never write `INSERT`, `UPDATE` or `DELETE` SQL yourself**.
+CI fails on a write statement outside the engine
+(`tools/ci/check_raw_writes.py`). The layer builds each statement from a
+table you declare, injects your tenant, binds every value, and runs the
+table's write hooks, so rules enforced in hooks hold for every write.
+
+```python
+from datetime import timedelta
+
+from erp_core import sdk
+
+STOCK_BIN = sdk.Table(
+    "inventory.stock_bin",
+    columns=("item_id", "warehouse_id", "qty", "reserved", "updated_at"),
+)
+
+
+async def receive(tx, lines):
+    # One INSERT ... ON CONFLICT for the whole batch, never one per line.
+    await sdk.upsert_many(
+        tx.connection,
+        STOCK_BIN,
+        [{"item_id": line.item, "warehouse_id": line.warehouse, "qty": line.qty} for line in lines],
+        conflict=["item_id", "warehouse_id"],
+        update={"qty": sdk.AddExcluded(), "updated_at": sdk.NOW},
+    )
+
+
+async def release(tx, item_ids):
+    await sdk.update_where(tx.connection, STOCK_BIN, {"reserved": 0}, {"item_id": sdk.In(item_ids)})
+```
+
+- **Tables.** Declare each table once, in your module:
+  `Table("schema.table", columns=(...), key=("id",))`. `columns` are the
+  columns you write; `key` addresses one row (`update`, `delete`) and pairs
+  old and new rows for hooks. Leave `tenant_id` out of values and
+  predicates: the layer sets it from `tx.connection`. A second, different
+  definition of the same table name is refused. Kernel tables (`core.*`,
+  `audit.change_log`, `events.outbox`, ...) are already defined in
+  `erp_core.tables`; import them.
+- **Operations.** `insert`, `insert_many`, `update(conn, table, key,
+values, where=...)`, `update_where`, `delete`, `delete_where`, `upsert`,
+  `upsert_many(conflict=..., update=..., conflict_where=...,
+tenant_in_conflict=...)`. They return the stored rows as dicts
+  (`RETURNING *`); bulk calls issue one statement per batch. `update=None`
+  is `DO NOTHING` (only inserted rows come back), `conflict=None` skips a
+  row on any unique violation, `conflict_where` names a partial unique
+  index, and `tenant_in_conflict=False` targets a unique key without
+  `tenant_id` (a row of another tenant is never updated).
+- **Values.** Plain values are bound. Expressions: `NOW`,
+  `NowPlus(timedelta)`, `NowMinus(timedelta)`, `Coalesce(value)`,
+  `Increment(n)`, `JsonbMerge({...})`, `Append(text)`, `Column("other")`,
+  `Excluded()` and `AddExcluded()` (upserts), `Cast(value, "jsonb")`.
+- **Predicates.** A plain value is `=`, `None` is `IS NULL`. `In` and
+  `NotIn` take a list of values; `InRows` matches composite keys
+  (`{("a", "b"): InRows([(1, 2)])}`); `Ne`, `Lt` and `Like` take a value,
+  a `Column(...)` or the database clock (`Lt(NowMinus(timedelta(days=30)))`).
+- **Hooks.** `@sdk.before_write("schema.table", module="yourmodule")` /
+  `@sdk.after_write(...)` register an `async def hook(event: sdk.WriteEvent)`.
+  It runs in the writer's transaction, once per batch, and only for tenants
+  that have your module enabled. A `WriteEvent` carries `table`, `op`
+  (`insert`, `update`, `delete`, `upsert`), `when` (`before`, `after`),
+  `changes` (a list of `RowChange(old, new)`: `old` is `None` for an
+  insert, `new` is `None` for a delete), `assignments` (the `SET` of an
+  update or upsert; `assigned` lists its columns), `connection` (tenant-scoped for a
+  tenant table, the caller's connection for a global table), `tenant_id` and `raw` (a `raw_write`). In a before hook,
+  `new` of an update is the old row with the assigned values laid over it
+  (expressions shown unevaluated). A before hook may change the values of
+  inserted rows in `change.new` and add or change `event.assignments` (for
+  example a version bump), which are checked again before the statement
+  runs. A write with hooks runs, statement and hooks, in a savepoint: a
+  raising hook undoes the write even if the caller catches the error. A
+  table without hooks costs nothing extra (no savepoint either). Whether
+  your module is enabled is read on the writer's connection, once per
+  transaction, and only when one of your hooks watches the written table.
+  With `tenant_in_conflict=False` a before hook of an upsert may see
+  `RowChange(None, proposed)` for a row that is then neither inserted nor
+  updated, because another tenant holds the key.
+- **Escape hatch.** A statement the API cannot express (`INSERT ... SELECT`,
+  a purge with a sub-select) runs through `sdk.raw_write(conn, table, sql,
+*args, op=..., pre_read=...)`, which returns what the statement returns
+  and still fires the table's hooks (it then needs `RETURNING *`). Each use
+  needs an entry with a reason in `tools/ci/raw_write_allowlist.toml`;
+  prefer the API.
+
+In unit tests, `memory_engine(tables=InMemoryTables())` (from
+`erp_core.testing`) gives `tx.connection` an in-memory store that runs the
+same write functions, checks and hooks without Postgres;
+`tables.rows(STOCK_BIN, tenant_id=...)` shows what was written.
 
 ## Testing without a database
 

@@ -32,6 +32,7 @@ from typing import Any
 from uuid import UUID
 
 from erp_core import errors
+from erp_core.data import Table, delete, update, upsert
 from erp_core.deps import RequestContext
 from fastapi import Request
 from fastapi.responses import JSONResponse
@@ -47,6 +48,12 @@ RETENTION_DAYS = 7
 
 #: Longest accepted key; longer keys are a 400 (never silently truncated).
 MAX_KEY_LENGTH = 128
+
+IDEMPOTENCY_KEY = Table(
+    "core.idempotency_key",
+    columns=("fingerprint", "status_code", "response_body"),
+    key=("user_id", "key"),
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,15 +111,12 @@ async def claim_idempotency_key(
     ran a different body, and :class:`~erp_core.errors.ConflictError` (409)
     when a first request is visibly still in flight.
     """
-    inserted = await connection.fetchval(
-        "INSERT INTO core.idempotency_key (tenant_id, user_id, key, fingerprint)"
-        " VALUES ($1, $2, $3, $4)"
-        " ON CONFLICT (tenant_id, user_id, key) DO NOTHING"
-        " RETURNING key",
-        tenant_id,
-        user_id,
-        key,
-        fingerprint,
+    inserted = await upsert(
+        connection,
+        IDEMPOTENCY_KEY,
+        {"user_id": user_id, "key": key, "fingerprint": fingerprint},
+        conflict=["user_id", "key"],
+        tenant_id=tenant_id,
     )
     if inserted is not None:
         return None
@@ -132,22 +136,13 @@ async def claim_idempotency_key(
 
         now = datetime.now(UTC)
         if expires_at <= now:
-            await connection.execute(
-                "DELETE FROM core.idempotency_key"
-                " WHERE tenant_id = $1 AND user_id = $2 AND key = $3",
-                tenant_id,
-                user_id,
-                key,
-            )
-            inserted = await connection.fetchval(
-                "INSERT INTO core.idempotency_key (tenant_id, user_id, key, fingerprint)"
-                " VALUES ($1, $2, $3, $4)"
-                " ON CONFLICT (tenant_id, user_id, key) DO NOTHING"
-                " RETURNING key",
-                tenant_id,
-                user_id,
-                key,
-                fingerprint,
+            await delete(connection, IDEMPOTENCY_KEY, (user_id, key), tenant_id=tenant_id)
+            inserted = await upsert(
+                connection,
+                IDEMPOTENCY_KEY,
+                {"user_id": user_id, "key": key, "fingerprint": fingerprint},
+                conflict=["user_id", "key"],
+                tenant_id=tenant_id,
             )
             return None if inserted is not None else StoredReplay(409, None)
     if row["fingerprint"] != fingerprint:
@@ -181,14 +176,12 @@ async def complete_idempotency_key(
     """Store the success response for ``key`` (same transaction)."""
     import json as _json
 
-    await connection.execute(
-        "UPDATE core.idempotency_key SET status_code = $4, response_body = $5::jsonb"
-        " WHERE tenant_id = $1 AND user_id = $2 AND key = $3",
-        tenant_id,
-        user_id,
-        key,
-        status_code,
-        _json.dumps(body, default=str),
+    await update(
+        connection,
+        IDEMPOTENCY_KEY,
+        (user_id, key),
+        {"status_code": status_code, "response_body": _json.dumps(body, default=str)},
+        tenant_id=tenant_id,
     )
 
 

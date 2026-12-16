@@ -31,9 +31,11 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
 from erp_core import errors
+from erp_core.data.writes import NOW, Coalesce, update
 from erp_core.i18n.registry import canonical_tag, find_language
 from erp_core.metadata.patches import FIELD_TYPES
 from erp_core.metadata.theme import validate_theme_override
+from erp_core.tables import CUSTOMIZATION
 
 if TYPE_CHECKING:
     import asyncpg
@@ -49,6 +51,7 @@ __all__ = [
     "validate_customization_payload",
     "validate_property_override_value",
 ]
+
 
 #: Every kind the ``meta.customization`` check constraint accepts (§8).
 CUSTOMIZATION_KINDS: Final = (
@@ -701,21 +704,31 @@ async def refresh_orphan_flags(connection: asyncpg.Connection) -> dict[str, list
             "kind": kind,
         }
         if reason is not None and not flagged:
-            await connection.execute(
-                "update meta.customization set is_orphaned = true, orphan_reason = $2,"
-                " orphaned_at = coalesce(orphaned_at, now()), updated_at = now()"
-                " where tenant_id = $3 and id = $1",
+            await update(
+                connection,
+                CUSTOMIZATION,
                 row["id"],
-                reason,
-                row["tenant_id"],
+                {
+                    "is_orphaned": True,
+                    "orphan_reason": reason,
+                    "orphaned_at": Coalesce(NOW),
+                    "updated_at": NOW,
+                },
+                tenant_id=row["tenant_id"],
             )
             orphaned.append({**entry, "reason": reason})
         elif reason is None and flagged:
-            await connection.execute(
-                "update meta.customization set is_orphaned = false, orphan_reason = null,"
-                " orphaned_at = null, updated_at = now() where tenant_id = $2 and id = $1",
+            await update(
+                connection,
+                CUSTOMIZATION,
                 row["id"],
-                row["tenant_id"],
+                {
+                    "is_orphaned": False,
+                    "orphan_reason": None,
+                    "orphaned_at": None,
+                    "updated_at": NOW,
+                },
+                tenant_id=row["tenant_id"],
             )
             revived.append(entry)
     return {"orphaned": orphaned, "revived": revived}

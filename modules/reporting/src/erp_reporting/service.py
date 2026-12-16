@@ -22,6 +22,7 @@ from typing import Any
 from uuid import UUID
 
 from erp_core import errors
+from erp_core.sdk import NOW, Table, insert, update
 
 from erp_reporting import builder as _builder
 from erp_reporting import query_reports as _queries
@@ -57,6 +58,29 @@ FORMATS: frozenset[str] = frozenset({"csv", "xlsx", "pdf"})
 
 #: Naming series for run rows (mirrors ``metadata/entities/report_run.yaml``).
 RUN_NAMING_SERIES = "RPTR-.#####"
+
+RUN_TABLE = Table(
+    "reporting.report_run",
+    columns=(
+        "name",
+        "kind",
+        "format",
+        "report_id",
+        "query_name",
+        "entity_key",
+        "status",
+        "requested_by",
+        "roles",
+        "params",
+        "definition",
+        "result_key",
+        "result_size",
+        "total_rows",
+        "error",
+        "finished_at",
+        "modified_at",
+    ),
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -371,26 +395,24 @@ async def create_run(
 
     from erp_core.naming import allocate_name
 
-    row = await engine.tx.connection.fetchrow(
-        "INSERT INTO reporting.report_run"
-        " (tenant_id, name, kind, format, report_id, query_name, entity_key,"
-        "  status, requested_by, roles, params, definition)"
-        " VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', $8, $9::jsonb, $10::jsonb, $11::jsonb)"
-        " RETURNING *",
-        engine.tenant_id,
-        await allocate_name(tenant_id=engine.tenant_id, series=RUN_NAMING_SERIES),
-        kind,
-        format,
-        report_id,
-        query_name,
-        entity_key,
-        engine.user_id,
-        _json.dumps(list(engine.roles)),
-        _json.dumps(params or {}),
-        _json.dumps(definition or {}),
+    row = await insert(
+        engine.tx.connection,
+        RUN_TABLE,
+        {
+            "name": await allocate_name(tenant_id=engine.tenant_id, series=RUN_NAMING_SERIES),
+            "kind": kind,
+            "format": format,
+            "report_id": report_id,
+            "query_name": query_name,
+            "entity_key": entity_key,
+            "status": "pending",
+            "requested_by": engine.user_id,
+            "roles": _json.dumps(list(engine.roles)),
+            "params": _json.dumps(params or {}),
+            "definition": _json.dumps(definition or {}),
+        },
+        tenant_id=engine.tenant_id,
     )
-    if row is None:  # pragma: no cover - insert always returns
-        raise errors.IntegrationError("Report run insert returned no row")
     await emit_event(
         engine.tx.connection,
         tenant_id=engine.tenant_id,
@@ -406,12 +428,13 @@ async def create_run(
 
 async def claim_run(connection: Any, *, run_id: UUID, tenant_id: UUID) -> RunState | None:
     """Claim a ``pending`` run row (``pending`` -> ``running``, atomic)."""
-    row = await connection.fetchrow(
-        "UPDATE reporting.report_run SET status = 'running', modified_at = now()"
-        " WHERE id = $1 AND tenant_id = $2 AND status = 'pending'"
-        " RETURNING *",
+    row = await update(
+        connection,
+        RUN_TABLE,
         run_id,
-        tenant_id,
+        {"status": "running", "modified_at": NOW},
+        where={"status": "pending"},
+        tenant_id=tenant_id,
     )
     if row is None:
         return None
@@ -428,28 +451,30 @@ async def finish_run(
     total_rows: int,
 ) -> None:
     """Mark a run ``done`` with its S3 key (visible to the status poll)."""
-    await connection.execute(
-        "UPDATE reporting.report_run"
-        " SET status = 'done', result_key = $3, result_size = $4,"
-        " total_rows = $5, finished_at = now(), modified_at = now()"
-        " WHERE id = $1 AND tenant_id = $2",
+    await update(
+        connection,
+        RUN_TABLE,
         run_id,
-        tenant_id,
-        result_key,
-        result_size,
-        total_rows,
+        {
+            "status": "done",
+            "result_key": result_key,
+            "result_size": result_size,
+            "total_rows": total_rows,
+            "finished_at": NOW,
+            "modified_at": NOW,
+        },
+        tenant_id=tenant_id,
     )
 
 
 async def fail_run(connection: Any, *, run_id: UUID, tenant_id: UUID, error: str) -> None:
     """Mark a run ``failed`` with the cause (the status poll surfaces it)."""
-    await connection.execute(
-        "UPDATE reporting.report_run"
-        " SET status = 'failed', error = $3, finished_at = now(), modified_at = now()"
-        " WHERE id = $1 AND tenant_id = $2",
+    await update(
+        connection,
+        RUN_TABLE,
         run_id,
-        tenant_id,
-        error[:2000],
+        {"status": "failed", "error": error[:2000], "finished_at": NOW, "modified_at": NOW},
+        tenant_id=tenant_id,
     )
 
 

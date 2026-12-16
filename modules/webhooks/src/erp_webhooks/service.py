@@ -9,14 +9,29 @@ return value of :func:`provision_secret`, shown once by the API.
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Final
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
+from erp_core import errors
 from erp_core.db import EngineConnection
+from erp_core.sdk import (
+    NOW,
+    Cast,
+    In,
+    Increment,
+    Lt,
+    NotIn,
+    NowMinus,
+    delete_where,
+    update,
+    update_where,
+    upsert,
+)
 
 from erp_webhooks.config import WebhookSettings
 from erp_webhooks.secrets import decrypt_secret, encrypt_secret, generate_secret
+from erp_webhooks.tables import DELIVERY_LOG, store_secret
 
 __all__ = [
     "SUBSCRIPTION_ENTITY",
@@ -100,15 +115,11 @@ async def provision_secret(
 ) -> str:
     """Generate, store (encrypted) and return a fresh secret — shown once."""
     plaintext = generate_secret()
-    cipher = encrypt_secret(plaintext, settings)
-    await connection.execute(
-        "INSERT INTO webhooks.webhook_secret (subscription_id, tenant_id, secret_cipher)"
-        " VALUES ($1, $2, $3)"
-        " ON CONFLICT (tenant_id, subscription_id) DO UPDATE"
-        " SET secret_cipher = EXCLUDED.secret_cipher, rotated_at = now()",
-        subscription_id,
-        tenant_id,
-        cipher,
+    await store_secret(
+        connection,
+        tenant_id=tenant_id,
+        subscription_id=subscription_id,
+        cipher=encrypt_secret(plaintext, settings),
     )
     return plaintext
 
@@ -169,18 +180,23 @@ async def create_delivery(
     resolved = (
         delivery_id if delivery_id is not None else delivery_id_for(subscription_id, event_id)
     )
-    row = await connection.fetchrow(
-        "INSERT INTO webhooks.delivery_log"
-        " (tenant_id, subscription_id, event_id, delivery_id, event_type, status, payload)"
-        " VALUES ($1, $2, $3, $4, $5, 'pending', $6::jsonb)"
-        " ON CONFLICT (subscription_id, event_id) DO NOTHING"
-        " RETURNING delivery_id",
-        tenant_id,
-        subscription_id,
-        event_id,
-        resolved,
-        event_type,
-        json.dumps(dict(payload) if payload is not None else {}),
+    # The unique key (subscription_id, event_id) has no tenant column: a key
+    # held by another tenant is skipped (DO NOTHING) and never returned.
+    row = await upsert(
+        connection,
+        DELIVERY_LOG,
+        {
+            "subscription_id": subscription_id,
+            "event_id": event_id,
+            "delivery_id": resolved,
+            "event_type": event_type,
+            "status": "pending",
+            "payload": Cast(json.dumps(dict(payload) if payload is not None else {}), "jsonb"),
+        },
+        conflict=["subscription_id", "event_id"],
+        tenant_in_conflict=False,
+        update=None,
+        tenant_id=tenant_id,
     )
     if row is None:
         existing = await connection.fetchval(
@@ -190,6 +206,11 @@ async def create_delivery(
             event_id,
             tenant_id,
         )
+        if existing is None:
+            raise errors.ConflictError(
+                f"delivery for subscription {subscription_id} and event {event_id}"
+                " could not be recorded"
+            )
         return UUID(str(existing)), False
     return UUID(str(row["delivery_id"])), True
 
@@ -224,23 +245,17 @@ async def mark_attempt(
     next_attempt_at: datetime | None = None,
 ) -> None:
     """Record a failed attempt (bounded fields, secret-free by construction)."""
-    await connection.execute(
-        "UPDATE webhooks.delivery_log"
-        " SET attempts = attempts + 1,"
-        "     status = 'failed',"
-        "     last_status_code = $2,"
-        "     last_error = $3,"
-        "     last_response = $4,"
-        "     next_attempt_at = COALESCE($5::timestamptz, next_attempt_at),"
-        "     updated_at = now()"
-        " WHERE id = $1 AND tenant_id = $6",
-        delivery_row_id,
-        status_code,
-        (error or "")[:1000],
-        (response_body or b"")[:4000].decode("utf-8", errors="replace"),
-        next_attempt_at,
-        tenant_id,
-    )
+    values: dict[str, Any] = {
+        "attempts": Increment(1),
+        "status": STATUS_FAILED,
+        "last_status_code": status_code,
+        "last_error": (error or "")[:1000],
+        "last_response": (response_body or b"")[:4000].decode("utf-8", errors="replace"),
+        "updated_at": NOW,
+    }
+    if next_attempt_at is not None:
+        values["next_attempt_at"] = next_attempt_at
+    await update(connection, DELIVERY_LOG, delivery_row_id, values, tenant_id=tenant_id)
 
 
 async def mark_terminal(
@@ -256,22 +271,20 @@ async def mark_terminal(
     """Move a delivery to ``succeeded`` or ``dead`` with the final details."""
     if status not in TERMINAL_STATUSES:
         raise ValueError(f"terminal status must be one of {TERMINAL_STATUSES}")
-    await connection.execute(
-        "UPDATE webhooks.delivery_log"
-        " SET attempts = attempts + 1,"
-        "     status = $2,"
-        "     last_status_code = $3,"
-        "     last_error = $4,"
-        "     last_response = $5,"
-        "     next_attempt_at = NULL,"
-        "     updated_at = now()"
-        " WHERE id = $1 AND tenant_id = $6",
+    await update(
+        connection,
+        DELIVERY_LOG,
         delivery_row_id,
-        status,
-        status_code,
-        (error or "")[:1000],
-        (response_body or b"")[:4000].decode("utf-8", errors="replace"),
-        tenant_id,
+        {
+            "attempts": Increment(1),
+            "status": status,
+            "last_status_code": status_code,
+            "last_error": (error or "")[:1000],
+            "last_response": (response_body or b"")[:4000].decode("utf-8", errors="replace"),
+            "next_attempt_at": None,
+            "updated_at": NOW,
+        },
+        tenant_id=tenant_id,
     )
 
 
@@ -323,17 +336,19 @@ async def redeliver(
     of the finished run cannot swallow it; ``delivery_id`` stays stable
     so the receiver still dedupes.
     """
-    row = await connection.fetchrow(
-        "UPDATE webhooks.delivery_log"
-        " SET status = 'pending', next_attempt_at = now(), updated_at = now()"
-        " WHERE delivery_id = $1 AND tenant_id = $2"
-        " RETURNING id, subscription_id, event_id, event_type, status",
-        delivery_id,
-        tenant_id,
+    rows = await update_where(
+        connection,
+        DELIVERY_LOG,
+        {"status": STATUS_PENDING, "next_attempt_at": NOW, "updated_at": NOW},
+        {"delivery_id": delivery_id},
+        tenant_id=tenant_id,
     )
-    if row is None:
+    if not rows:
         raise LookupError(f"unknown delivery {delivery_id}")
-    return dict(row), uuid4()
+    row = rows[0]
+    return {
+        key: row[key] for key in ("id", "subscription_id", "event_id", "event_type", "status")
+    }, uuid4()
 
 
 async def cancel_subscription_deliveries(
@@ -344,31 +359,35 @@ async def cancel_subscription_deliveries(
     reason: str,
 ) -> int:
     """Mark non-terminal deliveries dead (disable/delete path, trigger use)."""
-    status = await connection.execute(
-        "UPDATE webhooks.delivery_log"
-        " SET status = 'dead', last_error = $3, next_attempt_at = NULL,"
-        "     updated_at = now()"
-        " WHERE tenant_id = $1 AND subscription_id = $2"
-        "   AND status NOT IN ('succeeded', 'dead')",
-        tenant_id,
-        subscription_id,
-        reason[:1000],
+    rows = await update_where(
+        connection,
+        DELIVERY_LOG,
+        {
+            "status": STATUS_DEAD,
+            "last_error": reason[:1000],
+            "next_attempt_at": None,
+            "updated_at": NOW,
+        },
+        {"subscription_id": subscription_id, "status": NotIn(TERMINAL_STATUSES)},
+        tenant_id=tenant_id,
     )
-    return int(status.split()[-1])
+    return len(rows)
 
 
 async def prune_deliveries(
     connection: EngineConnection, *, tenant_id: UUID, retention_days: int
 ) -> int:
     """Delete the tenant's terminal delivery rows older than ``retention_days``."""
-    status = await connection.execute(
-        "DELETE FROM webhooks.delivery_log"
-        " WHERE tenant_id = $2 AND status IN ('succeeded', 'dead')"
-        "   AND updated_at < now() - make_interval(days => $1)",
-        retention_days,
-        tenant_id,
+    rows = await delete_where(
+        connection,
+        DELIVERY_LOG,
+        {
+            "status": In(TERMINAL_STATUSES),
+            "updated_at": Lt(NowMinus(timedelta(days=retention_days))),
+        },
+        tenant_id=tenant_id,
     )
-    return int(status.split()[-1])
+    return len(rows)
 
 
 __all__ += ["STATUS_DEAD", "STATUS_FAILED", "STATUS_PENDING", "STATUS_SUCCEEDED"]

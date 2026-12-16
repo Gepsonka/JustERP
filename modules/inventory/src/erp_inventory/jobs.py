@@ -17,6 +17,7 @@ from uuid import UUID
 
 from erp_core.jobs import JobRegistry, ScheduleRegistry, scheduled
 from erp_core.outbox import emit_event
+from erp_core.sdk import Table, raw_write, upsert_many
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +35,13 @@ REORDER_EVENT: Final[str] = "inventory.stock.below_reorder"
 
 #: Five-field cron (pg_cron style): shortly after the nightly rebuild.
 SCHEDULE_CRON: Final[str] = "0 5 * * *"
+
+#: Open breaches, one row per (item, warehouse) of a tenant.
+REORDER_STATE: Final = Table(
+    "inventory.reorder_state",
+    columns=("bin_qty", "reorder_level", "detected_at"),
+    key=("item_id", "warehouse_id"),
+)
 
 __all__ = [
     "REORDER_EVENT",
@@ -82,19 +90,28 @@ async def reorder_check(ctx: Any) -> dict[str, Any]:
         " AND b.qty < i.reorder_level",
         tenant_id,
     )
+    # One statement records every breach; only the new ones come back
+    # (``DO NOTHING``), and only those emit.
+    inserted = await upsert_many(
+        connection,
+        REORDER_STATE,
+        [
+            {
+                "item_id": UUID(str(row["item_id"])),
+                "warehouse_id": UUID(str(row["warehouse_id"])),
+                "bin_qty": row["bin_qty"],
+                "reorder_level": row["reorder_level"],
+            }
+            for row in breached
+        ],
+        conflict=("item_id", "warehouse_id"),
+        update=None,
+        tenant_id=tenant_id,
+    )
+    new_breaches = {(str(row["item_id"]), str(row["warehouse_id"])) for row in inserted}
     emitted = 0
     for row in breached:
-        inserted = await connection.fetchval(
-            "INSERT INTO inventory.reorder_state"
-            " (tenant_id, item_id, warehouse_id, bin_qty, reorder_level)"
-            " VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING RETURNING 1",
-            tenant_id,
-            UUID(str(row["item_id"])),
-            UUID(str(row["warehouse_id"])),
-            row["bin_qty"],
-            row["reorder_level"],
-        )
-        if inserted is None:
+        if (str(row["item_id"]), str(row["warehouse_id"])) not in new_breaches:
             continue
         await emit_event(
             connection,
@@ -110,7 +127,10 @@ async def reorder_check(ctx: Any) -> dict[str, Any]:
             },
         )
         emitted += 1
-    rearmed_rows = await connection.fetch(
+    # A purge with a sub-select (recovered or vanished bins): raw_write.
+    rearmed_rows = await raw_write(
+        connection,
+        REORDER_STATE,
         "DELETE FROM inventory.reorder_state s WHERE s.tenant_id = $1 AND NOT EXISTS ("
         " SELECT 1 FROM inventory.stock_ledger_entry_balance b"
         " JOIN inventory.item i ON i.id = b.item"
@@ -121,8 +141,11 @@ async def reorder_check(ctx: Any) -> dict[str, Any]:
         " AND b.warehouse = s.warehouse_id AND b.deleted_at IS NULL"
         " AND i.reorder_level IS NOT NULL"
         " AND NOT i.disabled AND NOT w.disabled"
-        " AND b.qty < i.reorder_level) RETURNING 1",
+        " AND b.qty < i.reorder_level) RETURNING *",
         tenant_id,
+        op="delete",
+        pre_read={},
+        tenant_id=tenant_id,
     )
     rearmed_count = len(rearmed_rows)
     logger.info(

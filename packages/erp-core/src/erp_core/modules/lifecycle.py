@@ -23,10 +23,12 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from erp_core.data.connection import TenantConnection
+from erp_core.data.writes import NOW, Excluded, In, update_where, upsert_many
 from erp_core.db import EngineConnection
 from erp_core.modules.activation import DisablePlan, EnablePlan
 from erp_core.modules.errors import ModuleActivationError
 from erp_core.modules.registration import Module
+from erp_core.tables import TENANT_MODULE
 
 __all__ = [
     "EnableOutcome",
@@ -71,9 +73,16 @@ class UpgradeTenantOutcome:
     error: str | None = None
 
 
-def _scope(connection: EngineConnection, tenant_id: UUID) -> EngineConnection:
+def _scope(connection: EngineConnection, tenant_id: UUID) -> TenantConnection:
     """The connection scoped to ``tenant_id`` for the plan's statements and hooks."""
     return TenantConnection(connection, tenant_id)
+
+
+def _forget_enabled_modules(*connections: EngineConnection) -> None:
+    """Drop the transaction's enablement memo: module write hooks read it again."""
+    for connection in connections:
+        if isinstance(connection, TenantConnection):
+            connection.forget_enabled_modules()
 
 
 async def apply_enable_plan(
@@ -93,45 +102,49 @@ async def apply_enable_plan(
     naming the module.
     """
     first_time: list[str] = []
-    async with connection.transaction():
-        connection = _scope(connection, tenant_id)
-        existing: dict[str, str] = {}
-        if plan.to_enable:
-            rows = await connection.fetch(
-                "select module, state from meta.tenant_module"
-                " where tenant_id = $1 and module = any($2)",
-                tenant_id,
-                list(plan.to_enable),
+    scoped = _scope(connection, tenant_id)
+    try:
+        async with scoped.transaction():
+            existing: dict[str, str] = {}
+            if plan.to_enable:
+                rows = await scoped.fetch(
+                    "select module, state from meta.tenant_module"
+                    " where tenant_id = $1 and module = any($2)",
+                    tenant_id,
+                    list(plan.to_enable),
+                )
+                existing = {str(row["module"]): str(row["state"]) for row in rows}
+            await upsert_many(
+                scoped,
+                TENANT_MODULE,
+                [{"module": name, "state": "enabled"} for name in dict.fromkeys(plan.to_enable)],
+                conflict=["module"],
+                update={"state": Excluded(), "updated_at": NOW},
             )
-            existing = {str(row["module"]): str(row["state"]) for row in rows}
-        for name in plan.to_enable:
-            await connection.execute(
-                "insert into meta.tenant_module (tenant_id, module, state)"
-                " values ($1, $2, 'enabled')"
-                " on conflict (tenant_id, module) do update"
-                " set state = 'enabled', updated_at = now()",
-                tenant_id,
-                name,
-            )
-        for name in plan.to_enable:
-            module = modules.get(name)
-            if module is None:
-                continue  # metadata-only or code not installed: no hook to run.
-            had_row = name in existing
-            reinstall = bool(getattr(module, "reinstall_on_enable", False))
-            if had_row and not (existing.get(name) == "disabled" and reinstall):
-                continue
-            if not had_row or reinstall:
-                first_time.append(name)
-            ctx = EngineTenantContext(tenant_id=tenant_id, connection=connection)
-            try:
-                await module.on_install(ctx)
-            except ModuleActivationError:
-                raise
-            except Exception as exc:
-                raise ModuleActivationError(
-                    f"module {name!r} on_install failed for tenant {tenant_id}: {exc}"
-                ) from exc
+            # The on_install hooks below write with the new modules' write hooks.
+            scoped.forget_enabled_modules()
+            for name in plan.to_enable:
+                module = modules.get(name)
+                if module is None:
+                    continue  # metadata-only or code not installed: no hook to run.
+                had_row = name in existing
+                reinstall = bool(getattr(module, "reinstall_on_enable", False))
+                if had_row and not (existing.get(name) == "disabled" and reinstall):
+                    continue
+                if not had_row or reinstall:
+                    first_time.append(name)
+                ctx = EngineTenantContext(tenant_id=tenant_id, connection=scoped)
+                try:
+                    await module.on_install(ctx)
+                except ModuleActivationError:
+                    raise
+                except Exception as exc:
+                    raise ModuleActivationError(
+                        f"module {name!r} on_install failed for tenant {tenant_id}: {exc}"
+                    ) from exc
+    finally:
+        # Committed or rolled back: the caller's transaction reads enablement again.
+        _forget_enabled_modules(connection, scoped)
     return EnableOutcome(enabled=tuple(plan.to_enable), installed_first_time=tuple(first_time))
 
 
@@ -142,15 +155,19 @@ async def apply_disable_plan(
     plan: DisablePlan,
 ) -> tuple[str, ...]:
     """Disable ``plan.to_disable`` for ``tenant_id`` (data kept, no hooks)."""
-    async with connection.transaction():
-        connection = _scope(connection, tenant_id)
-        for name in plan.to_disable:
-            await connection.execute(
-                "update meta.tenant_module set state = 'disabled', updated_at = now()"
-                " where tenant_id = $1 and module = $2",
-                tenant_id,
-                name,
-            )
+    scoped = _scope(connection, tenant_id)
+    try:
+        async with scoped.transaction():
+            if plan.to_disable:
+                await update_where(
+                    scoped,
+                    TENANT_MODULE,
+                    {"state": "disabled", "updated_at": NOW},
+                    {"module": In(plan.to_disable)},
+                )
+    finally:
+        # Module write hooks in the caller's transaction pick up the change at once.
+        _forget_enabled_modules(connection, scoped)
     return tuple(plan.to_disable)
 
 

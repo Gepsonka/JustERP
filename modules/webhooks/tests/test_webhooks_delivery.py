@@ -26,12 +26,16 @@ import asyncpg
 import pytest
 import pytest_asyncio
 from cryptography.fernet import Fernet
+from erp_core import errors
 from erp_core.db import engine_transaction_for_job
 from erp_core.events import WorkerEvent
+from erp_core.sdk import upsert
 from erp_webhooks import delivery as webhooks
+from erp_webhooks import service
 from erp_webhooks.config import get_webhook_settings
 from erp_webhooks.delivery import MAX_ATTEMPTS
 from erp_webhooks.signing import parse_signature_header
+from erp_webhooks.tables import DELIVERY_LOG
 from erp_worker.runner import HandlerContext, process_message
 
 ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
@@ -453,3 +457,77 @@ async def test_unmatched_event_creates_nothing(
         )
     assert await _queue_messages(admin, tenant_id) == []
     assert RECEIVED == []
+
+
+async def test_create_delivery_leaves_another_tenants_key_alone(
+    admin: asyncpg.Connection,
+    engine_pool: asyncpg.Pool,
+    seed: dict[str, Any],
+    receiver: str,
+) -> None:
+    """The (subscription, event) key has no tenant column: a clash is skipped."""
+    tenant_a, _ = await _make_subscription(admin, seed, receiver)
+    tenant_b, subscription_b = await _make_subscription(admin, seed, receiver)
+    event_id = uuid.uuid4()
+    async with engine_transaction_for_job(tenant_id=tenant_b, pool=engine_pool) as tx:
+        delivery_b, created = await service.create_delivery(
+            tx.connection,
+            tenant_id=tenant_b,
+            subscription_id=subscription_b,
+            event_id=event_id,
+            event_type="crm.Customer.created",
+            payload={"tenant": "b"},
+        )
+    assert created
+    query = "SELECT * FROM webhooks.delivery_log WHERE subscription_id = $1 AND event_id = $2"
+    before = dict(await admin.fetchrow(query, subscription_b, event_id))
+
+    async with engine_transaction_for_job(tenant_id=tenant_a, pool=engine_pool) as tx:
+        clashing = {
+            "subscription_id": subscription_b,
+            "event_id": event_id,
+            "delivery_id": uuid.uuid4(),
+            "event_type": "crm.Order.created",
+        }
+        # DO NOTHING and a guarded DO UPDATE both skip tenant B's row.
+        assert (
+            await upsert(
+                tx.connection,
+                DELIVERY_LOG,
+                clashing,
+                conflict=["subscription_id", "event_id"],
+                tenant_in_conflict=False,
+                tenant_id=tenant_a,
+            )
+            is None
+        )
+        assert (
+            await upsert(
+                tx.connection,
+                DELIVERY_LOG,
+                clashing,
+                conflict=["subscription_id", "event_id"],
+                update=["event_type", "delivery_id"],
+                tenant_in_conflict=False,
+                tenant_id=tenant_a,
+            )
+            is None
+        )
+        with pytest.raises(errors.ConflictError):
+            await service.create_delivery(
+                tx.connection,
+                tenant_id=tenant_a,
+                subscription_id=subscription_b,
+                event_id=event_id,
+                event_type="crm.Order.created",
+                payload={"tenant": "a"},
+            )
+
+    assert dict(await admin.fetchrow(query, subscription_b, event_id)) == before
+    assert before["delivery_id"] == delivery_b
+    assert (
+        await admin.fetchval(
+            "SELECT count(*) FROM webhooks.delivery_log WHERE tenant_id = $1", tenant_a
+        )
+        == 0
+    )

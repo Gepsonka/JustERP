@@ -22,11 +22,61 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 import yaml
+from erp_core.sdk import Table, insert_many
 
 if TYPE_CHECKING:
     import asyncpg
 
 __all__ = ["ensure_fixtures", "load_fixture_data"]
+
+_STAMP_COLUMNS = ("owner_id", "created_by", "modified_by", "created_at", "modified_at")
+
+CURRENCY = Table(
+    "masterdata.currency",
+    columns=(
+        "name",
+        "code",
+        "currency_name",
+        "symbol",
+        "decimal_places",
+        "rounding",
+        "active",
+        *_STAMP_COLUMNS,
+    ),
+)
+UOM = Table(
+    "masterdata.uom",
+    columns=("name", "uom_name", "symbol", "category", "active", *_STAMP_COLUMNS),
+)
+COUNTRY = Table(
+    "masterdata.country",
+    columns=(
+        "name",
+        "alpha2",
+        "alpha3",
+        "country_name",
+        "numeric_code",
+        "calling_code",
+        "currency",
+        "active",
+        *_STAMP_COLUMNS,
+    ),
+)
+UOM_CONVERSION = Table(
+    "masterdata.uom_conversion",
+    columns=("name", "from_uom", "to_uom", "factor", *_STAMP_COLUMNS),
+)
+
+
+def _stamp(user_id: UUID | None, now: datetime) -> dict[str, Any]:
+    """The ownership and audit columns every seeded row carries."""
+    return {
+        "owner_id": user_id,
+        "created_by": user_id,
+        "modified_by": user_id,
+        "created_at": now,
+        "modified_at": now,
+    }
 
 
 def _read_yaml(package: str, name: str) -> dict[str, Any]:
@@ -93,84 +143,74 @@ async def ensure_fixtures(
     inserted: dict[str, int] = {"currency": 0, "uom": 0, "country": 0, "uom_conversion": 0}
 
     have_currencies = await _existing(connection, "currency", "code", tenant_id)
+    currencies: list[dict[str, Any]] = []
     for row in data["currencies"]:
         if row["code"] in have_currencies:
             continue
         new_id = uuid4()
-        await connection.execute(
-            "insert into masterdata.currency (id, tenant_id, name, code, currency_name, symbol,"
-            " decimal_places, rounding, active, owner_id, created_by, modified_by,"
-            " created_at, modified_at) values ($1, $2, $3, $4, $5, $6, $7, $8, $9,"
-            " $10, $11, $12, $13, $13)",
-            new_id,
-            tenant_id,
-            f"CURR-{row['code']}",
-            row["code"],
-            row["name"],
-            row.get("symbol"),
-            int(row.get("decimal_places", 2)),
-            "half_up",
-            True,
-            user_id,
-            user_id,
-            user_id,
-            now,
+        currencies.append(
+            {
+                "id": new_id,
+                "name": f"CURR-{row['code']}",
+                "code": row["code"],
+                "currency_name": row["name"],
+                "symbol": row.get("symbol"),
+                "decimal_places": int(row.get("decimal_places", 2)),
+                "rounding": "half_up",
+                "active": True,
+                **_stamp(user_id, now),
+            }
         )
         have_currencies[row["code"]] = new_id
-        inserted["currency"] += 1
+    await insert_many(connection, CURRENCY, currencies, tenant_id=tenant_id)
+    inserted["currency"] = len(currencies)
 
     have_uoms = await _existing(connection, "uom", "symbol", tenant_id)
+    uoms: list[dict[str, Any]] = []
     for row in data["units"]:
         if row["symbol"] in have_uoms:
             continue
         new_id = uuid4()
-        await connection.execute(
-            "insert into masterdata.uom (id, tenant_id, name, uom_name, symbol, category,"
-            " active, owner_id, created_by, modified_by, created_at, modified_at)"
-            " values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11)",
-            new_id,
-            tenant_id,
-            f"UOM-{row['symbol']}",
-            row["name"],
-            row["symbol"],
-            row["category"],
-            True,
-            user_id,
-            user_id,
-            user_id,
-            now,
+        uoms.append(
+            {
+                "id": new_id,
+                "name": f"UOM-{row['symbol']}",
+                "uom_name": row["name"],
+                "symbol": row["symbol"],
+                "category": row["category"],
+                "active": True,
+                **_stamp(user_id, now),
+            }
         )
         have_uoms[row["symbol"]] = new_id
-        inserted["uom"] += 1
+    await insert_many(connection, UOM, uoms, tenant_id=tenant_id)
+    inserted["uom"] = len(uoms)
 
     have_countries = await _existing(connection, "country", "alpha2", tenant_id)
+    countries: list[dict[str, Any]] = []
     for row in data["countries"]:
         if row["alpha2"] in have_countries:
             continue
         currency_code = row.get("currency")
         currency_id = have_currencies.get(str(currency_code)) if currency_code else None
-        await connection.execute(
-            "insert into masterdata.country (id, tenant_id, name, alpha2, alpha3, country_name,"
-            " numeric_code, calling_code, currency, active, owner_id, created_by,"
-            " modified_by, created_at, modified_at)"
-            " values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14)",
-            uuid4(),
-            tenant_id,
-            f"CTRY-{row['alpha2']}",
-            row["alpha2"],
-            row["alpha3"],
-            row["name"],
-            row.get("numeric"),
-            row.get("calling"),
-            currency_id,
-            True,
-            user_id,
-            user_id,
-            user_id,
-            now,
+        new_id = uuid4()
+        countries.append(
+            {
+                "id": new_id,
+                "name": f"CTRY-{row['alpha2']}",
+                "alpha2": row["alpha2"],
+                "alpha3": row["alpha3"],
+                "country_name": row["name"],
+                "numeric_code": row.get("numeric"),
+                "calling_code": row.get("calling"),
+                "currency": currency_id,
+                "active": True,
+                **_stamp(user_id, now),
+            }
         )
-        have_countries[row["alpha2"]] = uuid4()
-        inserted["country"] += 1
+        have_countries[row["alpha2"]] = new_id
+    await insert_many(connection, COUNTRY, countries, tenant_id=tenant_id)
+    inserted["country"] = len(countries)
 
     existing_pairs = {
         (str(row["from_uom"]), str(row["to_uom"]))
@@ -180,6 +220,7 @@ async def ensure_fixtures(
             tenant_id,
         )
     }
+    conversions: list[dict[str, Any]] = []
     for row in data["conversions"]:
         from_id = have_uoms.get(str(row["from"]))
         to_id = have_uoms.get(str(row["to"]))
@@ -187,20 +228,16 @@ async def ensure_fixtures(
             continue
         if (str(from_id), str(to_id)) in existing_pairs:
             continue
-        await connection.execute(
-            "insert into masterdata.uom_conversion (id, tenant_id, name, from_uom, to_uom,"
-            " factor, owner_id, created_by, modified_by, created_at, modified_at)"
-            " values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)",
-            uuid4(),
-            tenant_id,
-            f"UOMC-{row['from']}-{row['to']}",
-            from_id,
-            to_id,
-            Decimal(str(row["factor"])),
-            user_id,
-            user_id,
-            user_id,
-            now,
+        conversions.append(
+            {
+                "id": uuid4(),
+                "name": f"UOMC-{row['from']}-{row['to']}",
+                "from_uom": from_id,
+                "to_uom": to_id,
+                "factor": Decimal(str(row["factor"])),
+                **_stamp(user_id, now),
+            }
         )
-        inserted["uom_conversion"] += 1
+    await insert_many(connection, UOM_CONVERSION, conversions, tenant_id=tenant_id)
+    inserted["uom_conversion"] = len(conversions)
     return inserted

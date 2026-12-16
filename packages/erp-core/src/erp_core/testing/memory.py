@@ -35,7 +35,9 @@ What it does not model: metadata (field types, required fields, links),
 hooks and controllers, record rules, naming series, audit and outbox. Those
 need the real engine, so cover them with the module's ``db`` integration
 tests. Anything that touches the database (``tx.connection``,
-:mod:`erp_core.sdk.query`) raises :class:`NoDatabaseError`.
+:mod:`erp_core.sdk.query`) raises :class:`NoDatabaseError`, except table
+writes through :mod:`erp_core.data.writes` when the engine was built with
+``memory_engine(tables=InMemoryTables())`` (:mod:`erp_core.testing.tables`).
 """
 
 from __future__ import annotations
@@ -56,6 +58,7 @@ from erp_core.hooks import HookRegistry
 from erp_core.permissions import forbidden
 from erp_core.registries import EngineRegistries
 from erp_core.sdk.backend import DocumentBackend, _documents_override
+from erp_core.testing.tables import InMemoryTables, NoDatabaseError
 
 __all__ = ["InMemoryDocuments", "NoDatabaseError", "memory_engine", "override_documents"]
 
@@ -97,10 +100,6 @@ def override_documents(backend: DocumentBackend) -> Iterator[DocumentBackend]:
         _documents_override.remove(backend)
 
 
-class NoDatabaseError(RuntimeError):
-    """A unit test on the in-memory double reached for the database."""
-
-
 class _NoDatabase:
     """Connection stand-in of :func:`memory_engine`: every use is a test bug."""
 
@@ -117,10 +116,16 @@ def memory_engine(
     user_id: UUID | None = None,
     roles: tuple[str, ...] = ("Tenant Admin",),
     registries: EngineRegistries | None = None,
+    tables: InMemoryTables | None = None,
 ) -> EngineHandle:
-    """An :class:`EngineHandle` for unit tests: a tenant, a user, no database."""
+    """An :class:`EngineHandle` for unit tests: a tenant, a user, no database.
+
+    With ``tables``, ``engine.tx.connection`` writes through the write layer
+    into those in-memory tables (:mod:`erp_core.testing.tables`); any SQL
+    still raises :class:`NoDatabaseError`.
+    """
     tenant = tenant_id or uuid4()
-    connection = cast("EngineConnection", _NoDatabase())
+    connection = cast("EngineConnection", tables if tables is not None else _NoDatabase())
     return EngineHandle(
         tx=EngineTransaction(connection, tenant_id=tenant),
         registries=registries

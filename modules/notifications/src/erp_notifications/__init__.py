@@ -103,29 +103,34 @@ class NotificationsModule(Module):
 
     async def on_install(self, tenant_ctx: TenantContext) -> None:
         """Seed the shipped default template for the tenant (idempotent)."""
-        from erp_notifications import defaults
+        from erp_core.sdk import upsert_many
 
-        connection = tenant_ctx.connection
-        tenant_id = tenant_ctx.tenant_id
+        from erp_notifications import defaults
+        from erp_notifications.service import NOTIFICATION_TEMPLATE
+
+        rows: list[dict[str, Any]] = []
         for key in defaults.default_template_keys():
             default = defaults.get_default_template(key)
             if default is None:
                 continue
-            await connection.execute(
-                "INSERT INTO notifications.notification_template"
-                " (tenant_id, name, template_key, subject, body_text, body_html,"
-                "  channels, link_entity)"
-                " VALUES ($1, $2, $3, $4, $5, $6, $7::text[], $8)"
-                " ON CONFLICT (tenant_id, template_key) DO NOTHING",
-                tenant_id,
-                f"SYS-{key}",
-                key,
-                str(default.get("subject", "")),
-                str(default.get("body_text", "")),
-                default.get("body_html"),
-                list(default.get("channels", ["in_app"])),
-                default.get("link_entity"),
+            rows.append(
+                {
+                    "name": f"SYS-{key}",
+                    "template_key": key,
+                    "subject": str(default.get("subject", "")),
+                    "body_text": str(default.get("body_text", "")),
+                    "body_html": default.get("body_html"),
+                    "channels": list(default.get("channels", ["in_app"])),
+                    "link_entity": default.get("link_entity"),
+                }
             )
+        await upsert_many(
+            tenant_ctx.connection,
+            NOTIFICATION_TEMPLATE,
+            rows,
+            conflict=["template_key"],
+            tenant_id=tenant_ctx.tenant_id,
+        )
 
     async def on_upgrade(self, tenant_ctx: TenantContext, from_version: str) -> None:
         """Insert defaults a newer version ships (existing rows untouched)."""

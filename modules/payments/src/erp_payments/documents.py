@@ -22,13 +22,16 @@ from uuid import UUID
 
 import asyncpg
 from erp_core import errors
+from erp_core.sdk import Table
 from erp_core.services import get_service_registry
 
 __all__ = [
     "ADVANCE_ACCOUNT",
+    "ALLOCATION_TABLE",
     "BANK_ACCOUNT",
     "BANK_STATEMENT",
     "BANK_STATEMENT_LINE",
+    "ENTRY_TABLE",
     "EXCHANGE_GAIN_LOSS_ACCOUNT",
     "INVOICE_ENTITIES",
     "INVOICE_LABELS",
@@ -40,6 +43,7 @@ __all__ = [
     "PURCHASE_INVOICE",
     "RECEIVE",
     "SALES_INVOICE",
+    "STATEMENT_LINE_TABLE",
     "AllocationRow",
     "accounts_service",
     "load_allocations",
@@ -62,6 +66,38 @@ ACCOUNTS_SERVICE: Final = "accounting.accounts"
 BANK_ACCOUNT: Final = "payments.BankAccount"
 BANK_STATEMENT: Final = "payments.BankStatement"
 BANK_STATEMENT_LINE: Final = "payments.BankStatementLine"
+
+#: Write-layer tables of the rows this module writes outside the lifecycle.
+ENTRY_TABLE: Final = Table(
+    "payments.payment_entry",
+    columns=("status", "base_currency", "exchange_rate", "unallocated_amount", "modified_at"),
+)
+ALLOCATION_TABLE: Final = Table(
+    "payments.payment_allocation",
+    columns=("parent_id", "invoice", "invoice_base_amount", "deleted_at"),
+)
+STATEMENT_LINE_TABLE: Final = Table(
+    "payments.bank_statement_line",
+    columns=(
+        "name",
+        "bank_account",
+        "statement",
+        "line_date",
+        "description",
+        "amount",
+        "currency_code",
+        "reference",
+        "status",
+        "fingerprint",
+        "payment_entry",
+        "matched_amount",
+        "deleted_at",
+        "owner_id",
+        "created_by",
+        "modified_by",
+        "modified_at",
+    ),
+)
 
 #: Payment directions (metadata select values).
 RECEIVE: Final = "Receive"

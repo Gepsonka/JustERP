@@ -10,6 +10,7 @@ from uuid import UUID
 
 from erp_core import errors
 from erp_core.controllers import Controller
+from erp_core.data import Table, insert, insert_many
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.engine import EngineHandle
 from erp_core.filters import compile_filter, compile_to_sql
@@ -26,6 +27,8 @@ from erp_core.permissions import (
     user_permission_filter,
 )
 from erp_core.registries import EngineRegistries
+from erp_core.store import entity_write_table
+from erp_core.tables import CHANGE_LOG, OUTBOX
 
 from erp_api.models import READABLE_STANDARD_FIELDS, WriteSpec, get_write_spec
 from erp_api.resource.common import (
@@ -80,6 +83,11 @@ async def _compiled_request(
 
 def _qualified(compiled: CompiledRequest) -> str:
     return f'"{compiled.schema}"."{compiled.table}"'
+
+
+def entity_table(compiled: CompiledRequest) -> Table:
+    """The write-layer :class:`Table` of a compiled entity (§6.2, issue #356)."""
+    return entity_write_table(compiled.entity)
 
 
 def reject_ledger_write(entity_key: str, compiled: CompiledEntity, *, action: str) -> None:
@@ -430,6 +438,8 @@ def _build_controller(
 # ---------------------------------------------------------------------------
 # Outbox + audit writes (same transaction)
 # ---------------------------------------------------------------------------
+
+
 async def _insert_outbox(
     tx: TransactionContext,
     *,
@@ -439,14 +449,16 @@ async def _insert_outbox(
     document_id: UUID,
     payload: dict[str, Any],
 ) -> None:
-    await tx.connection.execute(
-        "INSERT INTO events.outbox (tenant_id, event_type, entity_key, document_id, payload)"
-        " VALUES ($1, $2, $3, $4, $5::jsonb)",
-        tenant_id,
-        event_type,
-        entity_key,
-        document_id,
-        json.dumps(payload, default=_json_default),
+    await insert(
+        tx.connection,
+        OUTBOX,
+        {
+            "event_type": event_type,
+            "entity_key": entity_key,
+            "document_id": document_id,
+            "payload": json.dumps(payload, default=_json_default),
+        },
+        tenant_id=tenant_id,
     )
 
 
@@ -495,15 +507,20 @@ async def _flush_hook_side_effects(
             document_id=document_id,
             payload=dict(staged["payload"]),
         )
-    for reason in hook_ctx.escalations:
-        await engine.tx.connection.execute(
-            "INSERT INTO audit.change_log (tenant_id, entity, document_id, action, diff, actor)"
-            " VALUES ($1, $2, $3, 'sudo', $4::jsonb, $5)",
-            engine.tenant_id,
-            entity_key,
-            document_id,
-            json.dumps({"reason": reason}, default=_json_default),
-            engine.user_id,
+    if hook_ctx.escalations:
+        await insert_many(
+            engine.tx.connection,
+            CHANGE_LOG,
+            [
+                {
+                    "entity": entity_key,
+                    "document_id": document_id,
+                    "action": "sudo",
+                    "diff": json.dumps({"reason": reason}, default=_json_default),
+                    "actor": engine.user_id,
+                }
+                for reason in hook_ctx.escalations
+            ],
         )
 
 

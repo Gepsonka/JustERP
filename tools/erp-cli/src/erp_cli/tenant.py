@@ -28,6 +28,7 @@ import asyncpg
 import typer
 import yaml
 from erp_core import naming
+from erp_core.data import Table, insert, insert_many
 from erp_core.data.connection import TenantConnection
 from erp_core.db import EngineTransaction, resolve_database_url
 from erp_core.metadata.compiler import get_compiled_entity
@@ -35,6 +36,7 @@ from erp_core.modules.activation import plan_disable, plan_enable
 from erp_core.modules.errors import ModuleActivationError
 from erp_core.modules.manifest import ModuleManifest
 from erp_core.modules.registration import Module
+from erp_core.tables import ROLE, TENANT, USER, USER_ROLE
 
 from erp_cli.common import (
     manifests_or_error,
@@ -53,6 +55,8 @@ _ADMIN_ROLE = "Tenant Admin"
 _SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 _IDENT_RE = re.compile(r"^[a-z_][a-z0-9_]*$")
+
+SAMPLE_SEED = Table("meta.tenant_sample_seed", columns=("loaded_modules",), key=("tenant_id",))
 
 
 def _validate_slug(slug: str) -> str:
@@ -326,8 +330,10 @@ async def _load_sample_data(
                         f"demo {path.name}: entity {entity_key!r} has no schema-qualified table"
                     )
                 schema, table_name = table.split(".", 1)
-                prefix = f"{_quote_ident(schema, 'schema')}.{_quote_ident(table_name, 'table')}"
+                _quote_ident(schema, "schema")
+                _quote_ident(table_name, "table")
                 series = await _naming_series(engine_conn, tenant_id, entity_key, path.name)
+                pending: list[dict[str, object]] = []
                 for index, row in enumerate(rows):
                     if not isinstance(row, dict):
                         raise typer.BadParameter(
@@ -344,29 +350,25 @@ async def _load_sample_data(
                         )
                     else:
                         allocated = f"SAMPLE-{uuid4().hex[:12].upper()}"
-                    columns = ["tenant_id", "name", *row.keys(), "owner_id", "created_by"]
                     for column in row:
                         _quote_ident(str(column), "column")
-                    values = [
-                        str(tenant_id),
-                        allocated,
-                        *[row[c] for c in row],
-                        str(user_id),
-                        str(user_id),
-                    ]
-                    placeholders = ", ".join(f"${i + 1}" for i in range(len(values)))
-                    cols = ", ".join(_quote_ident(c, "column") for c in columns)
-                    await engine_conn.execute(
-                        f"insert into {prefix} ({cols}) values ({placeholders})",
-                        *values,
+                    pending.append(
+                        {
+                            "name": allocated,
+                            **row,
+                            "owner_id": user_id,
+                            "created_by": user_id,
+                        }
                     )
-                    total += 1
+                demo_columns = {str(column) for values in pending for column in values}
+                await insert_many(
+                    engine_conn,
+                    Table(table, columns=demo_columns, tenant_column="tenant_id", register=False),
+                    pending,
+                )
+                total += len(pending)
                 files.append(f"{module}/{path.name}")
-        await engine_conn.execute(
-            "insert into meta.tenant_sample_seed (tenant_id, loaded_modules) values ($1, $2)",
-            tenant_id,
-            modules,
-        )
+        await insert(engine_conn, SAMPLE_SEED, {"loaded_modules": modules})
     return total, files
 
 
@@ -487,32 +489,24 @@ async def _create_tenant_rows(
     conn = await asyncpg.connect(url)
     try:
         async with conn.transaction():
-            tenant_id = UUID(
-                str(
-                    await conn.fetchval(
-                        "insert into core.tenant (name, slug) values ($1, $2) returning id",
-                        display_name,
-                        slug,
-                    )
-                )
+            tenant = await insert(conn, TENANT, {"name": display_name, "slug": slug})
+            tenant_id = UUID(str(tenant["id"]))
+            role = await insert(
+                conn,
+                ROLE,
+                {"name": _ADMIN_ROLE, "description": "Full tenant administration"},
+                tenant_id=tenant_id,
             )
-            role_id = await conn.fetchval(
-                "insert into core.role (tenant_id, name, description)"
-                " values ($1, 'Tenant Admin', 'Full tenant administration')"
-                " returning id",
-                tenant_id,
+            await insert(
+                conn,
+                USER,
+                {"id": user_id, "active_tenant_id": tenant_id, "display_name": admin_email},
             )
-            await conn.execute(
-                'insert into core."user" (id, active_tenant_id, display_name) values ($1, $2, $3)',
-                user_id,
-                tenant_id,
-                admin_email,
-            )
-            await conn.execute(
-                "insert into core.user_role (tenant_id, user_id, role_id) values ($1, $2, $3)",
-                tenant_id,
-                user_id,
-                role_id,
+            await insert(
+                conn,
+                USER_ROLE,
+                {"user_id": user_id, "role_id": role["id"]},
+                tenant_id=tenant_id,
             )
             await _enable_modules(conn, tenant_id, plan)
             return tenant_id

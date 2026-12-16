@@ -13,8 +13,10 @@ tenant-scoped connection the caller already holds:
 - UUID/Decimal/date coercion on reads and writes,
 - the ``version`` optimistic-locking column on write.
 
-What the store does **not** do: permissions, record rules, hooks,
-validation, naming or audit. Those stay in the generic API (sections 11-12).
+Its writes go through the single write path (:mod:`erp_core.data.writes`),
+so the table's write hooks fire. What the store does **not** do:
+permissions, record rules, document lifecycle hooks, validation, naming or
+audit. Those stay in the generic API (sections 11-12).
 Module service code that already proved access (posting rules, pricing,
 jobs) uses the store to stop re-implementing tenant + soft-delete
 scoping by hand. Genuinely complex SQL — reporting builders, ledger
@@ -47,12 +49,14 @@ import re
 from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime, time
 from decimal import Decimal, InvalidOperation
-from typing import Any, Final, Self
+from functools import lru_cache
+from typing import TYPE_CHECKING, Any, Final, Self
 from uuid import UUID
 
 import asyncpg
 
 from erp_core import errors
+from erp_core.data.writes import NOW, Increment, JsonbMerge, Table, insert, update
 from erp_core.filters import (
     FieldType,
     FilterField,
@@ -61,7 +65,10 @@ from erp_core.filters import (
     tree_scope_for_table,
 )
 
-__all__ = ["EntityStore", "TableStore"]
+if TYPE_CHECKING:
+    from erp_core.metadata.compiler import CompiledEntity
+
+__all__ = ["EntityStore", "TableStore", "entity_write_table"]
 
 
 _IDENTIFIER: Final = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
@@ -104,6 +111,53 @@ _ENGINE_COLUMNS: Final = frozenset(
         "deleted_at",
     }
 )
+
+
+#: Standard document columns written besides the entity's own fields
+#: (child link columns included for child entities).
+_ENTITY_WRITE_COLUMNS: Final = (
+    "name",
+    "custom",
+    "docstatus",
+    "workflow_state",
+    "owner_id",
+    "created_by",
+    "modified_by",
+    "modified_at",
+    "version",
+    "deleted_at",
+    "parent_id",
+    "parent_field",
+    "idx",
+)
+
+#: Field types with no column of their own on the entity table.
+_VIRTUAL_TYPES: Final = frozenset({"table", "computed", "attachment", "image"})
+
+
+def entity_write_table(entity: CompiledEntity) -> Table:
+    """The write-layer :class:`Table` of an entity table (§6.2, issue #356).
+
+    The one definition the store and the generic API share: the entity's
+    stored columns (``storage: column``, virtual types excluded) plus the
+    standard document columns. Built once per table and column set.
+    """
+    columns = tuple(
+        field.name
+        for field in entity.fields
+        if field.storage != "custom" and field.type not in _VIRTUAL_TYPES
+    )
+    return _entity_write_table(entity.table, columns)
+
+
+@lru_cache(maxsize=1024)
+def _entity_write_table(name: str, columns: tuple[str, ...]) -> Table:
+    return Table(
+        name,
+        columns=(*columns, *_ENTITY_WRITE_COLUMNS),
+        tenant_column="tenant_id",
+        register=False,
+    )
 
 
 def _check_identifier(kind: str, value: str) -> str:
@@ -402,6 +456,7 @@ class EntityStore:
         self._column_fields = columns
         self._custom_fields = custom
         self._field_types = {field.name: field.type for field in entity.fields}
+        self._write_table = entity_write_table(entity)
 
     @classmethod
     async def for_entity(
@@ -571,11 +626,9 @@ class EntityStore:
                     {"field": "parent_field", "message": "child rows need a parent field"},
                 ],
             )
-        insert_columns = ["tenant_id"]
-        insert_values: list[Any] = [self._tenant_id]
+        row_values: dict[str, Any] = {}
         if "id" in values:
-            insert_columns.append("id")
-            insert_values.append(_coerce_uuid(values["id"], field_name="id", entity=entity_key))
+            row_values["id"] = _coerce_uuid(values["id"], field_name="id", entity=entity_key)
         for name in ("name", *self._column_fields):
             if name in values and name != "id":
                 field_type = self._field_types.get(name, "data")
@@ -584,8 +637,7 @@ class EntityStore:
                 coerced = _coerce_write_value(
                     field_type, values[name], field_name=name, entity=entity_key
                 )
-                insert_columns.append(name)
-                insert_values.append(_bind_value(coerced))
+                row_values[name] = _bind_value(coerced)
         if self._entity.is_child:
             for link in ("parent_id", "parent_field", "idx"):
                 if link in values:
@@ -594,11 +646,8 @@ class EntityStore:
                         raw = _coerce_uuid(raw, field_name=link, entity=entity_key)
                     elif link == "idx":
                         raw = _coerce_write_value("int", raw, field_name=link, entity=entity_key)
-                    insert_columns.append(link)
-                    insert_values.append(raw)
-            if "idx" not in values:
-                insert_columns.append("idx")
-                insert_values.append(0)
+                    row_values[link] = raw
+            row_values.setdefault("idx", 0)
         custom_values: dict[str, Any] = {}
         for name in self._custom_fields:
             if name in values:
@@ -606,23 +655,16 @@ class EntityStore:
                 custom_values[name] = _coerce_write_value(
                     field_type, values[name], field_name=name, entity=entity_key
                 )
-        insert_columns.append("custom")
-        insert_values.append(json.dumps(custom_values, default=_json_default))
-        actor: UUID | None = None
+        row_values["custom"] = json.dumps(custom_values, default=_json_default)
         if actor_id is not None:
             actor = actor_id if isinstance(actor_id, UUID) else UUID(str(actor_id))
-            insert_columns.extend(["owner_id", "created_by", "modified_by"])
-            insert_values.extend([actor, actor, actor])
-        quoted = ", ".join(f'"{_check_identifier("column", col)}"' for col in insert_columns)
-        placeholders = ", ".join(f"${index}" for index in range(1, len(insert_columns) + 1))
+            row_values.update(owner_id=actor, created_by=actor, modified_by=actor)
         try:
-            row = await self._connection.fetchrow(
-                f"INSERT INTO {self._qualified} ({quoted}) VALUES ({placeholders}) RETURNING *",
-                *insert_values,
+            row = await insert(
+                self._connection, self._write_table, row_values, tenant_id=self._tenant_id
             )
         except asyncpg.UniqueViolationError as exc:
             raise _duplicate_error(entity_key, exc) from exc
-        assert row is not None
         return _row_to_record(row)
 
     async def update(
@@ -689,54 +731,38 @@ class EntityStore:
             for name in self._custom_fields
             if name in values
         }
-        # Rebuild the SET list from scratch so placeholders line up:
-        # head params are tenant, id and the optional expected version,
-        # then one bound value per changed column in a fixed order.
-        set_parts: list[str] = []
-        ordered_values: list[Any] = []
+        changes: dict[str, Any] = {}
         for name in self._column_fields:
             if name in values:
-                ordered_values.append(
-                    _bind_value(
-                        _coerce_write_value(
-                            self._field_types.get(name, "data"),
-                            values[name],
-                            field_name=name,
-                            entity=entity_key,
-                        )
+                changes[name] = _bind_value(
+                    _coerce_write_value(
+                        self._field_types.get(name, "data"),
+                        values[name],
+                        field_name=name,
+                        entity=entity_key,
                     )
                 )
-                set_parts.append(f'"{_check_identifier("column", name)}" = $TBD')
         if custom_patch:
-            ordered_values.append(json.dumps(custom_patch, default=_json_default))
-            set_parts.append('"custom" = COALESCE("custom", \'{}\'::jsonb) || $TBD::jsonb')
+            changes["custom"] = JsonbMerge(json.dumps(custom_patch, default=_json_default))
         if self._entity.is_child and "idx" in values:
-            ordered_values.append(
-                _coerce_write_value("int", values["idx"], field_name="idx", entity=entity_key)
+            changes["idx"] = _coerce_write_value(
+                "int", values["idx"], field_name="idx", entity=entity_key
             )
-            set_parts.append('"idx" = $TBD')
         if actor_id is not None:
-            actor_value = actor_id if isinstance(actor_id, UUID) else UUID(str(actor_id))
-            ordered_values.append(actor_value)
-            set_parts.append('"modified_by" = $TBD')
-        set_parts.append('"modified_at" = now()')
-        set_parts.append('"version" = "version" + 1')
-        final_params: list[Any] = [self._tenant_id, wanted]
+            changes["modified_by"] = actor_id if isinstance(actor_id, UUID) else UUID(str(actor_id))
+        changes["modified_at"] = NOW
+        changes["version"] = Increment(1)
+        where: dict[str, Any] = {"deleted_at": None}
         if expected_version is not None:
-            final_params.append(expected_version)
-        start = len(final_params) + 1
-        rendered: list[str] = []
-        for index, part in enumerate(set_parts):
-            rendered.append(part.replace("$TBD", f"${start + index}"))
-        final_params.extend(ordered_values)
-        where = ["tenant_id = $1", "id = $2", "deleted_at IS NULL"]
-        if expected_version is not None:
-            where.append("version = $3")
+            where["version"] = expected_version
         try:
-            row = await self._connection.fetchrow(
-                f"UPDATE {self._qualified} SET {', '.join(rendered)}"
-                f" WHERE {' AND '.join(where)} RETURNING *",
-                *final_params,
+            row = await update(
+                self._connection,
+                self._write_table,
+                wanted,
+                changes,
+                where=where,
+                tenant_id=self._tenant_id,
             )
         except asyncpg.UniqueViolationError as exc:
             raise _duplicate_error(entity_key, exc) from exc
@@ -780,22 +806,19 @@ class EntityStore:
                 f"Invalid {entity_key} delete: 'version' must be an integer",
                 field_errors=[{"field": "version", "message": "must be an integer"}],
             )
-        assignments = ['"deleted_at" = now()', '"modified_at" = now()', '"version" = "version" + 1']
-        params: list[Any] = [self._tenant_id, wanted]
+        changes: dict[str, Any] = {"deleted_at": NOW, "modified_at": NOW, "version": Increment(1)}
         if actor_id is not None:
-            actor = actor_id if isinstance(actor_id, UUID) else UUID(str(actor_id))
-            params.append(actor)
-            assignments.append(f'"modified_by" = ${len(params)}')
-        where = ["tenant_id = $1", "id = $2", "deleted_at IS NULL"]
+            changes["modified_by"] = actor_id if isinstance(actor_id, UUID) else UUID(str(actor_id))
+        where: dict[str, Any] = {"deleted_at": None}
         if expected_version is not None:
-            params.append(expected_version)
-            where.append(f"version = ${len(params)}")
-        # Shift the modified_by placeholder when a version param follows it:
-        # both were appended in order, so positions already line up.
-        row = await self._connection.fetchrow(
-            f"UPDATE {self._qualified} SET {', '.join(assignments)}"
-            f" WHERE {' AND '.join(where)} RETURNING id",
-            *params,
+            where["version"] = expected_version
+        row = await update(
+            self._connection,
+            self._write_table,
+            wanted,
+            changes,
+            where=where,
+            tenant_id=self._tenant_id,
         )
         if row is not None:
             return True
@@ -887,21 +910,24 @@ class TableStore:
     Same contract as :class:`EntityStore` minus the entity parts: every
     query adds ``tenant_id = $1`` and, when the table carries it,
     ``deleted_at IS NULL``. Filter fields are caller-provided (built from
-    :class:`FilterField`, never from request input), values bind as
-    parameters, and there is no ``version`` column handling.
+    :class:`FilterField`, never from request input), the writable columns
+    come from the :class:`~erp_core.data.Table` (writes go through
+    :mod:`erp_core.data.writes`), values bind as parameters, and there is
+    no ``version`` column handling.
     """
 
     def __init__(
         self,
         connection: asyncpg.Connection | asyncpg.pool.PoolConnectionProxy,
-        table: str,
+        table: Table,
         *,
         tenant_id: UUID | str,
         fields: Mapping[str, FilterField] | None = None,
         has_deleted_at: bool = False,
     ) -> None:
         self._connection = connection
-        self._schema, self._table_name = _split_table(table)
+        self._table = table
+        self._schema, self._table_name = _split_table(table.name)
         self._qualified = _qualified(self._schema, self._table_name)
         self._tenant_id = tenant_id if isinstance(tenant_id, UUID) else UUID(str(tenant_id))
         self._fields = dict(fields or {})
@@ -1009,28 +1035,12 @@ class TableStore:
                     f"Invalid values: {reserved!r} is engine-managed",
                     field_errors=[{"field": reserved, "message": "engine-managed, omit it"}],
                 )
-        columns = ["tenant_id"]
-        params: list[Any] = [self._tenant_id]
-        for key, value in values.items():
-            _check_identifier("column", key)
-            columns.append(key)
-            # Plain tables mix jsonb (dict scope) and text[] (list of
-            # names): dump mappings to JSON, pass sequences through so
-            # asyncpg encodes arrays natively.
-            params.append(
-                json.dumps(value, default=_json_default) if isinstance(value, dict) else value
-            )
-        quoted = ", ".join(f'"{_check_identifier("column", col)}"' for col in columns)
-        placeholders = ", ".join(f"${index}" for index in range(1, len(columns) + 1))
         try:
-            row = await self._connection.fetchrow(
-                f"INSERT INTO {self._qualified} ({quoted}) VALUES ({placeholders}) RETURNING *",
-                *params,
+            return await insert(
+                self._connection, self._table, _plain_values(values), tenant_id=self._tenant_id
             )
         except asyncpg.UniqueViolationError as exc:
             raise _duplicate_error(self._table_name, exc) from exc
-        assert row is not None
-        return dict(row)
 
     async def update(self, row_id: UUID | str, values: Mapping[str, Any]) -> dict[str, Any] | None:
         """Patch one row by id (``None`` for foreign ids); tenant-scoped."""
@@ -1046,30 +1056,32 @@ class TableStore:
                     f"Invalid values: {reserved!r} is engine-managed",
                     field_errors=[{"field": reserved, "message": "engine-managed, omit it"}],
                 )
-        assignments: list[str] = []
-        params: list[Any] = [self._tenant_id, wanted]
-        for key, value in values.items():
-            _check_identifier("column", key)
-            bound = json.dumps(value, default=_json_default) if isinstance(value, dict) else value
-            params.append(bound)
-            assignments.append(f'"{key}" = ${len(params)}')
-        # updated_at is conventional; set it when the column exists.
+        changes = _plain_values(values)
+        # updated_at is conventional; set it when the table declares it.
+        if "updated_at" in self._table.columns and "updated_at" not in changes:
+            changes["updated_at"] = NOW
+        where: dict[str, Any] = {"deleted_at": None} if self._has_deleted_at else {}
         try:
-            row = await self._connection.fetchrow(
-                f"UPDATE {self._qualified} SET {', '.join(assignments)},"
-                ' "updated_at" = now() WHERE tenant_id = $1 AND id = $2'
-                + (" AND deleted_at IS NULL" if self._has_deleted_at else "")
-                + " RETURNING *",
-                *params,
-            )
-        except asyncpg.UndefinedColumnError:
-            row = await self._connection.fetchrow(
-                f"UPDATE {self._qualified} SET {', '.join(assignments)}"
-                " WHERE tenant_id = $1 AND id = $2"
-                + (" AND deleted_at IS NULL" if self._has_deleted_at else "")
-                + " RETURNING *",
-                *params,
+            row = await update(
+                self._connection,
+                self._table,
+                wanted,
+                changes,
+                where=where,
+                tenant_id=self._tenant_id,
             )
         except asyncpg.UniqueViolationError as exc:
             raise _duplicate_error(self._table_name, exc) from exc
-        return dict(row) if row is not None else None
+        return row
+
+
+def _plain_values(values: Mapping[str, Any]) -> dict[str, Any]:
+    """Bind values for a plain table.
+
+    Plain tables mix jsonb (dict scope) and text[] (list of names): dump
+    mappings to JSON, pass sequences through so asyncpg encodes arrays natively.
+    """
+    return {
+        key: json.dumps(value, default=_json_default) if isinstance(value, dict) else value
+        for key, value in values.items()
+    }

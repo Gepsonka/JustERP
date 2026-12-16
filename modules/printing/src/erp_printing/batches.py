@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import Any, Final
 from uuid import UUID
 
+from erp_core.sdk import NOW, Column, Increment, Lt, Table, update
 from erp_core.storage import S3Settings, attachment_key, get_s3_client, presigned_get_url
 
 from erp_printing.pdf import PdfUnavailableError
@@ -134,17 +135,43 @@ def _coerce_uuids(raw: Any) -> list[UUID]:
     return out
 
 
+PRINT_BATCH: Final = Table(
+    "printing.print_batch",
+    columns=(
+        "name",
+        "entity_key",
+        "format_id",
+        "format_version",
+        "mode",
+        "status",
+        "total",
+        "done_count",
+        "document_ids",
+        "list_params",
+        "document_snapshots",
+        "list_columns",
+        "result_key",
+        "result_size",
+        "result_mime",
+        "error",
+        "finished_at",
+        "requested_by",
+        "modified_at",
+        "version",
+        "deleted_at",
+    ),
+)
+
+
 async def claim_batch(connection: Any, *, batch_id: UUID, tenant_id: UUID) -> BatchState | None:
     """Claim a queued batch (``queued`` -> ``rendering``); ``None`` if taken."""
-    row = await connection.fetchrow(
-        "UPDATE printing.print_batch SET status = 'rendering', modified_at = now(),"
-        " version = version + 1"
-        " WHERE id = $1 AND tenant_id = $2 AND status = 'queued' AND deleted_at IS NULL"
-        " RETURNING id, tenant_id, status, entity_key, format_id, format_version,"
-        " mode, total, done_count, document_ids, list_params,"
-        " document_snapshots, list_columns, requested_by",
+    row = await update(
+        connection,
+        PRINT_BATCH,
         batch_id,
-        tenant_id,
+        {"status": "rendering", "modified_at": NOW, "version": Increment(1)},
+        where={"status": "queued", "deleted_at": None},
+        tenant_id=tenant_id,
     )
     if row is None:
         return None
@@ -189,12 +216,13 @@ async def update_batch_progress(
     connection: Any, *, batch_id: UUID, tenant_id: UUID, done_count: int
 ) -> None:
     """Advance the progress counter (called per chunk; never moves backwards)."""
-    await connection.execute(
-        "UPDATE printing.print_batch SET done_count = GREATEST(done_count, $3),"
-        " modified_at = now() WHERE id = $1 AND tenant_id = $2 AND status = 'rendering'",
+    await update(
+        connection,
+        PRINT_BATCH,
         batch_id,
-        tenant_id,
-        done_count,
+        {"done_count": done_count, "modified_at": NOW},
+        where={"status": "rendering", "done_count": Lt(done_count)},
+        tenant_id=tenant_id,
     )
 
 
@@ -208,28 +236,40 @@ async def finish_batch(
     result_mime: str,
 ) -> None:
     """Mark a claimed batch done with its stored file."""
-    await connection.execute(
-        "UPDATE printing.print_batch SET status = 'done', result_key = $3,"
-        " result_size = $4, result_mime = $5, done_count = total,"
-        " finished_at = now(), modified_at = now(), version = version + 1"
-        " WHERE id = $1 AND tenant_id = $2 AND status = 'rendering'",
+    await update(
+        connection,
+        PRINT_BATCH,
         batch_id,
-        tenant_id,
-        result_key,
-        result_size,
-        result_mime,
+        {
+            "status": "done",
+            "result_key": result_key,
+            "result_size": result_size,
+            "result_mime": result_mime,
+            "done_count": Column("total"),
+            "finished_at": NOW,
+            "modified_at": NOW,
+            "version": Increment(1),
+        },
+        where={"status": "rendering"},
+        tenant_id=tenant_id,
     )
 
 
 async def fail_batch(connection: Any, *, batch_id: UUID, tenant_id: UUID, error: str) -> None:
     """Mark a claimed batch failed with the (truncated) error."""
-    await connection.execute(
-        "UPDATE printing.print_batch SET status = 'failed', error = $3,"
-        " finished_at = now(), modified_at = now(), version = version + 1"
-        " WHERE id = $1 AND tenant_id = $2 AND status = 'rendering'",
+    await update(
+        connection,
+        PRINT_BATCH,
         batch_id,
-        tenant_id,
-        error[:2000],
+        {
+            "status": "failed",
+            "error": error[:2000],
+            "finished_at": NOW,
+            "modified_at": NOW,
+            "version": Increment(1),
+        },
+        where={"status": "rendering"},
+        tenant_id=tenant_id,
     )
 
 

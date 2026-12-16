@@ -19,6 +19,7 @@ from typing import Any, Final, Protocol
 from uuid import UUID
 
 import asyncpg
+from erp_core.sdk import Table, delete_where, insert_many
 from erp_core.tax import TaxTotal
 
 from erp_invoicing.money import to_decimal
@@ -38,6 +39,23 @@ PURCHASE_INVOICE_TAX: Final = "invoicing.purchase_invoice_tax"
 
 #: Parent field name the child rows are linked through.
 TAX_CHILD_FIELD: Final = "tax_breakdown"
+
+_TAX_COLUMNS: Final = (
+    "parent_id",
+    "parent_field",
+    "idx",
+    "tax_code",
+    "tax_category",
+    "rate",
+    "taxable_base",
+    "tax_amount",
+    "reverse_charge",
+    "exemption_reason",
+    "tax_account",
+)
+_TAX_TABLES: Final = {
+    name: Table(name, columns=_TAX_COLUMNS) for name in (SALES_INVOICE_TAX, PURCHASE_INVOICE_TAX)
+}
 
 
 class _InvoiceKind(Protocol):
@@ -77,6 +95,11 @@ def tax_table(kind: _InvoiceKind) -> str:
     return SALES_INVOICE_TAX if kind.receivable else PURCHASE_INVOICE_TAX
 
 
+def tax_write_table(kind: _InvoiceKind) -> Table:
+    """The write-layer :class:`Table` of the invoice's tax child rows."""
+    return _TAX_TABLES[tax_table(kind)]
+
+
 async def load_tax_lines(
     connection: asyncpg.Connection, *, tenant_id: UUID, kind: _InvoiceKind, invoice_id: UUID
 ) -> list[TaxRow]:
@@ -106,28 +129,30 @@ async def store_tax_lines(
     breakdown. Deleting first keeps draft recomputation idempotent; the
     caller only runs this on a draft (submitted documents are frozen).
     """
-    await connection.execute(
-        f"DELETE FROM {tax_table(kind)}"
-        " WHERE tenant_id = $1 AND parent_id = $2 AND parent_field = $3",
-        tenant_id,
-        invoice_id,
-        TAX_CHILD_FIELD,
+    table = tax_write_table(kind)
+    await delete_where(
+        connection,
+        table,
+        {"parent_id": invoice_id, "parent_field": TAX_CHILD_FIELD},
+        tenant_id=tenant_id,
     )
-    for index, total in enumerate(totals):
-        await connection.execute(
-            f"INSERT INTO {tax_table(kind)}"
-            " (tenant_id, parent_id, parent_field, idx, tax_code, tax_category,"
-            "  rate, taxable_base, tax_amount, reverse_charge, exemption_reason)"
-            " VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
-            tenant_id,
-            invoice_id,
-            TAX_CHILD_FIELD,
-            index,
-            total.tax_code,
-            total.tax_category,
-            total.rate,
-            total.taxable_base,
-            total.tax_amount,
-            total.reverse_charge,
-            total.exemption_reason,
-        )
+    await insert_many(
+        connection,
+        table,
+        [
+            {
+                "parent_id": invoice_id,
+                "parent_field": TAX_CHILD_FIELD,
+                "idx": index,
+                "tax_code": total.tax_code,
+                "tax_category": total.tax_category,
+                "rate": total.rate,
+                "taxable_base": total.taxable_base,
+                "tax_amount": total.tax_amount,
+                "reverse_charge": total.reverse_charge,
+                "exemption_reason": total.exemption_reason,
+            }
+            for index, total in enumerate(totals)
+        ],
+        tenant_id=tenant_id,
+    )

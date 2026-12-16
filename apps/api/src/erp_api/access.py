@@ -38,10 +38,21 @@ from typing import Any, Final
 from uuid import UUID
 
 from erp_core import errors
+from erp_core.data import (
+    Table,
+    delete,
+    delete_where,
+    insert,
+    insert_many,
+    update,
+    update_where,
+    upsert,
+)
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.metadata.compiler import get_compiled_entity, invalidate_cached_entity
 from erp_core.metadata.customizations import check_permission_ceiling
 from erp_core.permissions import RIGHTS, _parse_tenant_permission_rule
+from erp_core.tables import CUSTOMIZATION, MODULE_PROFILE, ROLE, ROLE_PROFILE, ROLE_PROFILE_ROLE
 from fastapi import Depends, Query
 from fastapi.responses import JSONResponse, Response
 from fastapi.routing import APIRouter
@@ -51,6 +62,21 @@ from erp_api.ratelimit import require_rate_limit
 
 router = APIRouter(
     prefix="/api/v1/access", tags=["access"], dependencies=[Depends(require_rate_limit)]
+)
+
+USER_ROLE_PROFILE = Table("core.user_role_profile", columns=(), key=("user_id", "profile_id"))
+USER_MODULE_PROFILE = Table("core.user_module_profile", columns=(), key=("user_id", "profile_id"))
+USER_PERMISSION = Table(
+    "core.user_permission",
+    columns=(
+        "user_id",
+        "entity_key",
+        "value",
+        "apply_to_all",
+        "entities",
+        "is_default",
+        "created_by",
+    ),
 )
 
 #: Roles allowed to manage access (legacy seed plus #92 standards).
@@ -294,14 +320,10 @@ async def create_role(
         )
     description = body.description.strip() if isinstance(body.description, str) else None
     try:
-        row = await tx.connection.fetchrow(
-            "INSERT INTO core.role (tenant_id, name, description, desk_access)"
-            " VALUES ($1, $2, $3, $4)"
-            " RETURNING id, name, description, desk_access, created_at",
-            _tenant_id(ctx),
-            name,
-            description,
-            body.desk_access,
+        row = await insert(
+            tx.connection,
+            ROLE,
+            {"name": name, "description": description, "desk_access": body.desk_access},
         )
     except Exception as exc:
         if "uq_role_tenant_id_name" in str(exc):
@@ -310,8 +332,23 @@ async def create_role(
                 field_errors=[{"field": "name", "message": "already exists"}],
             ) from exc
         raise
-    assert row is not None
-    return JSONResponse(status_code=201, content=_role_out(dict(row), 0))
+    return JSONResponse(status_code=201, content=_role_out(row, 0))
+
+
+def _checked_rename(name: str, wanted: str) -> str:
+    """The cleaned new name for role ``name``; standard names stay put."""
+    cleaned = _clean_name(wanted, field="name")
+    if name in STANDARD_ROLES:
+        raise errors.ValidationError(
+            f"Standard role {name!r} cannot be renamed",
+            field_errors=[{"field": "name", "message": "standard roles keep their names"}],
+        )
+    if cleaned in STANDARD_ROLES:
+        raise errors.ValidationError(
+            f"Role {cleaned!r} is a standard role and cannot be created",
+            field_errors=[{"field": "name", "message": "standard role names are reserved"}],
+        )
+    return cleaned
 
 
 @router.patch(
@@ -332,47 +369,25 @@ async def update_role(
     if row is None:
         raise errors.NotFound(f"Unknown role {role_id}")
     name = str(row["name"])
+    changes: dict[str, Any] = {}
     if body.name is not None:
-        cleaned = _clean_name(body.name, field="name")
-        if name in STANDARD_ROLES:
-            raise errors.ValidationError(
-                f"Standard role {name!r} cannot be renamed",
-                field_errors=[{"field": "name", "message": "standard roles keep their names"}],
-            )
-        if cleaned in STANDARD_ROLES:
-            raise errors.ValidationError(
-                f"Role {cleaned!r} is a standard role and cannot be created",
-                field_errors=[{"field": "name", "message": "standard role names are reserved"}],
-            )
+        cleaned = _checked_rename(name, body.name)
         if cleaned != name:
-            try:
-                await tx.connection.execute(
-                    "UPDATE core.role SET name = $1 WHERE id = $2 AND tenant_id = $3",
-                    cleaned,
-                    role_id,
-                    tenant_id,
-                )
-            except Exception as exc:
-                if "uq_role_tenant_id_name" in str(exc):
-                    raise errors.ValidationError(
-                        f"Role {cleaned!r} already exists in this tenant",
-                        field_errors=[{"field": "name", "message": "already exists"}],
-                    ) from exc
-                raise
+            changes["name"] = cleaned
     if body.description is not None:
-        await tx.connection.execute(
-            "UPDATE core.role SET description = $1 WHERE id = $2 AND tenant_id = $3",
-            body.description.strip() or None,
-            role_id,
-            tenant_id,
-        )
+        changes["description"] = body.description.strip() or None
     if body.desk_access is not None:
-        await tx.connection.execute(
-            "UPDATE core.role SET desk_access = $1 WHERE id = $2 AND tenant_id = $3",
-            body.desk_access,
-            role_id,
-            tenant_id,
-        )
+        changes["desk_access"] = body.desk_access
+    if changes:
+        try:
+            await update(tx.connection, ROLE, role_id, changes)
+        except Exception as exc:
+            if "uq_role_tenant_id_name" in str(exc):
+                raise errors.ValidationError(
+                    f"Role {changes['name']!r} already exists in this tenant",
+                    field_errors=[{"field": "name", "message": "already exists"}],
+                ) from exc
+            raise
     refreshed = await _role_row(tx, tenant_id, role_id)
     assert refreshed is not None
     members = int(
@@ -416,9 +431,7 @@ async def delete_role(role_id: UUID, ctx: CurrentContext, tx: TransactionContext
             f"Cannot remove the last Administrator grant (tenant {tenant_id})",
             field_errors=[{"field": "role", "message": "the last Administrator cannot go"}],
         )
-    await tx.connection.execute(
-        "DELETE FROM core.role WHERE id = $1 AND tenant_id = $2", role_id, tenant_id
-    )
+    await delete(tx.connection, ROLE, role_id)
     return Response(status_code=204)
 
 
@@ -495,22 +508,15 @@ class RoleProfilePatch(BaseModel):
 
 
 async def _set_profile_roles(
-    tx: TransactionContext, tenant_id: UUID, profile_id: UUID, role_ids: list[UUID]
+    tx: TransactionContext, profile_id: UUID, role_ids: list[UUID]
 ) -> None:
     """Replace the bundle; the 0032 sync trigger reconciles every member."""
-    await tx.connection.execute(
-        "DELETE FROM core.role_profile_role WHERE tenant_id = $1 AND profile_id = $2",
-        tenant_id,
-        profile_id,
+    await delete_where(tx.connection, ROLE_PROFILE_ROLE, {"profile_id": profile_id})
+    await insert_many(
+        tx.connection,
+        ROLE_PROFILE_ROLE,
+        [{"profile_id": profile_id, "role_id": role_id} for role_id in role_ids],
     )
-    for role_id in role_ids:
-        await tx.connection.execute(
-            "INSERT INTO core.role_profile_role (tenant_id, profile_id, role_id)"
-            " VALUES ($1, $2, $3)",
-            tenant_id,
-            profile_id,
-            role_id,
-        )
 
 
 @router.get(
@@ -562,12 +568,15 @@ async def create_role_profile(
     name = _clean_name(body.name, field="name")
     role_ids = await _resolve_role_ids(tx, _tenant_id(ctx), list(body.roles))
     try:
-        row = await tx.connection.fetchrow(
-            "INSERT INTO core.role_profile (tenant_id, name, description)"
-            " VALUES ($1, $2, $3) RETURNING id, name, description",
-            _tenant_id(ctx),
-            name,
-            body.description.strip() if isinstance(body.description, str) else None,
+        row = await insert(
+            tx.connection,
+            ROLE_PROFILE,
+            {
+                "name": name,
+                "description": body.description.strip()
+                if isinstance(body.description, str)
+                else None,
+            },
         )
     except Exception as exc:
         if "uq_role_profile_tenant_id_name" in str(exc):
@@ -576,14 +585,11 @@ async def create_role_profile(
                 field_errors=[{"field": "name", "message": "already exists"}],
             ) from exc
         raise
-    assert row is not None
     profile_id = UUID(str(row["id"]))
-    await _set_profile_roles(tx, _tenant_id(ctx), profile_id, role_ids)
+    await _set_profile_roles(tx, profile_id, role_ids)
     return JSONResponse(
         status_code=201,
-        content=_profile_out(
-            dict(row), await _profile_role_names(tx, _tenant_id(ctx), profile_id), 0
-        ),
+        content=_profile_out(row, await _profile_role_names(tx, _tenant_id(ctx), profile_id), 0),
     )
 
 
@@ -666,33 +672,26 @@ async def update_role_profile(
     _require_admin(ctx)
     tenant_id = _tenant_id(ctx)
     row = await _get_role_profile(tx, tenant_id, profile_id)
+    changes: dict[str, Any] = {}
     if body.name is not None:
         cleaned = _clean_name(body.name, field="name")
         if cleaned != str(row["name"]):
-            try:
-                await tx.connection.execute(
-                    "UPDATE core.role_profile SET name = $1 WHERE id = $2 AND tenant_id = $3",
-                    cleaned,
-                    profile_id,
-                    tenant_id,
-                )
-            except Exception as exc:
-                if "uq_role_profile_tenant_id_name" in str(exc):
-                    raise errors.ValidationError(
-                        f"Role profile {cleaned!r} already exists in this tenant",
-                        field_errors=[{"field": "name", "message": "already exists"}],
-                    ) from exc
-                raise
+            changes["name"] = cleaned
     if body.description is not None:
-        await tx.connection.execute(
-            "UPDATE core.role_profile SET description = $1 WHERE id = $2 AND tenant_id = $3",
-            body.description.strip() or None,
-            profile_id,
-            tenant_id,
-        )
+        changes["description"] = body.description.strip() or None
+    if changes:
+        try:
+            await update(tx.connection, ROLE_PROFILE, profile_id, changes)
+        except Exception as exc:
+            if "uq_role_profile_tenant_id_name" in str(exc):
+                raise errors.ValidationError(
+                    f"Role profile {changes['name']!r} already exists in this tenant",
+                    field_errors=[{"field": "name", "message": "already exists"}],
+                ) from exc
+            raise
     if body.roles is not None:
         await _set_profile_roles(
-            tx, tenant_id, profile_id, await _resolve_role_ids(tx, tenant_id, list(body.roles))
+            tx, profile_id, await _resolve_role_ids(tx, tenant_id, list(body.roles))
         )
     refreshed = await _get_role_profile(tx, tenant_id, profile_id)
     members = int(
@@ -725,9 +724,7 @@ async def delete_role_profile(
     _require_admin(ctx)
     tenant_id = _tenant_id(ctx)
     await _get_role_profile(tx, tenant_id, profile_id)
-    await tx.connection.execute(
-        "DELETE FROM core.role_profile WHERE id = $1 AND tenant_id = $2", profile_id, tenant_id
-    )
+    await delete(tx.connection, ROLE_PROFILE, profile_id)
     return Response(status_code=204)
 
 
@@ -753,12 +750,8 @@ async def assign_role_profile(
             field_errors=[{"field": "user_id", "message": "not a member of this tenant"}],
         )
     try:
-        await tx.connection.execute(
-            "INSERT INTO core.user_role_profile (tenant_id, user_id, profile_id)"
-            " VALUES ($1, $2, $3)",
-            tenant_id,
-            body.user_id,
-            profile_id,
+        await insert(
+            tx.connection, USER_ROLE_PROFILE, {"user_id": body.user_id, "profile_id": profile_id}
         )
     except Exception as exc:
         if "pk_user_role_profile" in str(exc):
@@ -824,13 +817,7 @@ async def unassign_role_profile(
                 "Cannot remove the last Administrator grant",
                 field_errors=[{"field": "user_id", "message": "the last Administrator cannot go"}],
             )
-    await tx.connection.execute(
-        "DELETE FROM core.user_role_profile"
-        " WHERE tenant_id = $1 AND profile_id = $2 AND user_id = $3",
-        tenant_id,
-        profile_id,
-        user_id,
-    )
+    await delete(tx.connection, USER_ROLE_PROFILE, {"user_id": user_id, "profile_id": profile_id})
     return Response(status_code=204)
 
 
@@ -938,13 +925,16 @@ async def create_module_profile(
     _require_admin(ctx)
     name = _clean_name(body.name, field="name")
     try:
-        row = await tx.connection.fetchrow(
-            "INSERT INTO core.module_profile (tenant_id, name, description, blocked_modules)"
-            " VALUES ($1, $2, $3, $4) RETURNING id, name, description, blocked_modules",
-            _tenant_id(ctx),
-            name,
-            body.description.strip() if isinstance(body.description, str) else None,
-            _clean_modules(body.blocked_modules),
+        row = await insert(
+            tx.connection,
+            MODULE_PROFILE,
+            {
+                "name": name,
+                "description": body.description.strip()
+                if isinstance(body.description, str)
+                else None,
+                "blocked_modules": _clean_modules(body.blocked_modules),
+            },
         )
     except Exception as exc:
         if "uq_module_profile_tenant_id_name" in str(exc):
@@ -953,8 +943,7 @@ async def create_module_profile(
                 field_errors=[{"field": "name", "message": "already exists"}],
             ) from exc
         raise
-    assert row is not None
-    return JSONResponse(status_code=201, content=_module_profile_out(dict(row), 0))
+    return JSONResponse(status_code=201, content=_module_profile_out(row, 0))
 
 
 @router.get(
@@ -1011,37 +1000,25 @@ async def update_module_profile(
     _require_admin(ctx)
     tenant_id = _tenant_id(ctx)
     row = await _get_module_profile(tx, tenant_id, profile_id)
+    changes: dict[str, Any] = {}
     if body.name is not None:
         cleaned = _clean_name(body.name, field="name")
         if cleaned != str(row["name"]):
-            try:
-                await tx.connection.execute(
-                    "UPDATE core.module_profile SET name = $1 WHERE id = $2 AND tenant_id = $3",
-                    cleaned,
-                    profile_id,
-                    tenant_id,
-                )
-            except Exception as exc:
-                if "uq_module_profile_tenant_id_name" in str(exc):
-                    raise errors.ValidationError(
-                        f"Module profile {cleaned!r} already exists in this tenant",
-                        field_errors=[{"field": "name", "message": "already exists"}],
-                    ) from exc
-                raise
+            changes["name"] = cleaned
     if body.description is not None:
-        await tx.connection.execute(
-            "UPDATE core.module_profile SET description = $1 WHERE id = $2 AND tenant_id = $3",
-            body.description.strip() or None,
-            profile_id,
-            tenant_id,
-        )
+        changes["description"] = body.description.strip() or None
     if body.blocked_modules is not None:
-        await tx.connection.execute(
-            "UPDATE core.module_profile SET blocked_modules = $1 WHERE id = $2 AND tenant_id = $3",
-            _clean_modules(body.blocked_modules),
-            profile_id,
-            tenant_id,
-        )
+        changes["blocked_modules"] = _clean_modules(body.blocked_modules)
+    if changes:
+        try:
+            await update(tx.connection, MODULE_PROFILE, profile_id, changes)
+        except Exception as exc:
+            if "uq_module_profile_tenant_id_name" in str(exc):
+                raise errors.ValidationError(
+                    f"Module profile {changes['name']!r} already exists in this tenant",
+                    field_errors=[{"field": "name", "message": "already exists"}],
+                ) from exc
+            raise
     refreshed = await _get_module_profile(tx, tenant_id, profile_id)
     members = int(
         await tx.connection.fetchval(
@@ -1070,9 +1047,7 @@ async def delete_module_profile(
     _require_admin(ctx)
     tenant_id = _tenant_id(ctx)
     await _get_module_profile(tx, tenant_id, profile_id)
-    await tx.connection.execute(
-        "DELETE FROM core.module_profile WHERE id = $1 AND tenant_id = $2", profile_id, tenant_id
-    )
+    await delete(tx.connection, MODULE_PROFILE, profile_id)
     return Response(status_code=204)
 
 
@@ -1098,12 +1073,8 @@ async def assign_module_profile(
             field_errors=[{"field": "user_id", "message": "not a member of this tenant"}],
         )
     try:
-        await tx.connection.execute(
-            "INSERT INTO core.user_module_profile (tenant_id, user_id, profile_id)"
-            " VALUES ($1, $2, $3)",
-            tenant_id,
-            body.user_id,
-            profile_id,
+        await insert(
+            tx.connection, USER_MODULE_PROFILE, {"user_id": body.user_id, "profile_id": profile_id}
         )
     except Exception as exc:
         if "pk_user_module_profile" in str(exc):
@@ -1139,13 +1110,7 @@ async def unassign_module_profile(
     )
     if row is None:
         raise errors.NotFound(f"User {user_id} is not assigned to profile {profile_id}")
-    await tx.connection.execute(
-        "DELETE FROM core.user_module_profile"
-        " WHERE tenant_id = $1 AND profile_id = $2 AND user_id = $3",
-        tenant_id,
-        profile_id,
-        user_id,
-    )
+    await delete(tx.connection, USER_MODULE_PROFILE, {"user_id": user_id, "profile_id": profile_id})
     return Response(status_code=204)
 
 
@@ -1231,7 +1196,6 @@ async def _check_user_permission_scope(
 
 async def _store_user_permission(
     tx: TransactionContext,
-    tenant_id: UUID,
     created_by: UUID | None,
     *,
     user_id: UUID,
@@ -1243,34 +1207,26 @@ async def _store_user_permission(
 ) -> tuple[dict[str, Any], bool]:
     """Insert or update one restriction; a new default clears the old one."""
     if is_default:
-        await tx.connection.execute(
-            "UPDATE core.user_permission SET is_default = FALSE"
-            " WHERE tenant_id = $1 AND user_id = $2 AND entity_key = $3",
-            tenant_id,
-            user_id,
-            entity_key,
+        await update_where(
+            tx.connection,
+            USER_PERMISSION,
+            {"is_default": False},
+            {"user_id": user_id, "entity_key": entity_key},
         )
-    row = await tx.connection.fetchrow(
-        "INSERT INTO core.user_permission"
-        " (tenant_id, user_id, entity_key, value, apply_to_all, entities,"
-        "  is_default, created_by)"
-        " VALUES ($1, $2, $3, $4, $5, $6, $7, $8)"
-        " ON CONFLICT (tenant_id, user_id, entity_key, value) DO UPDATE SET"
-        " apply_to_all = $5, entities = $6, is_default = $7"
-        " RETURNING id, user_id, entity_key, value, apply_to_all,"
-        " entities, is_default, created_at,"
-        " (xmax = 0) AS inserted",
-        tenant_id,
-        user_id,
-        entity_key,
-        value,
-        apply_to_all,
-        entities,
-        is_default,
-        created_by,
+    scope = {"apply_to_all": apply_to_all, "entities": entities, "is_default": is_default}
+    natural = {"user_id": user_id, "entity_key": entity_key, "value": value}
+    # Insert when new (DO NOTHING returns only inserted rows), else update the
+    # existing restriction: the caller needs to know which one happened.
+    row = await upsert(
+        tx.connection,
+        USER_PERMISSION,
+        {**natural, **scope, "created_by": created_by},
+        conflict=tuple(natural),
     )
-    assert row is not None
-    return dict(row), bool(row["inserted"])
+    if row is not None:
+        return row, True
+    updated = await update_where(tx.connection, USER_PERMISSION, scope, natural)
+    return updated[0], False
 
 
 @router.get(
@@ -1330,7 +1286,6 @@ async def create_user_permission(
     )
     row, _inserted = await _store_user_permission(
         tx,
-        tenant_id,
         UUID(ctx.user_id) if ctx.user_id else None,
         user_id=body.user_id,
         entity_key=body.entity_key,
@@ -1383,7 +1338,6 @@ async def bulk_user_permissions(
             )
         row, inserted = await _store_user_permission(
             tx,
-            tenant_id,
             UUID(ctx.user_id) if ctx.user_id else None,
             user_id=user_id,
             entity_key=body.entity_key,
@@ -1418,11 +1372,7 @@ async def delete_user_permission(
     )
     if row is None:
         raise errors.NotFound(f"Unknown User Permission {permission_id}")
-    await tx.connection.execute(
-        "DELETE FROM core.user_permission WHERE id = $1 AND tenant_id = $2",
-        permission_id,
-        tenant_id,
-    )
+    await delete(tx.connection, USER_PERMISSION, permission_id)
     return Response(status_code=204)
 
 
@@ -1642,31 +1592,23 @@ async def save_matrix_cell(
     )
     if requested == granted:
         if existing is not None:
-            await tx.connection.execute(
-                "DELETE FROM meta.customization WHERE id = $1 AND tenant_id = $2",
-                existing["id"],
-                tenant_id,
-            )
+            await delete(tx.connection, CUSTOMIZATION, existing["id"])
         invalidate_cached_entity(tenant_id=ctx.tenant_id, entity_key=body.entity)
         return JSONResponse(content={"reset": True, "entity": body.entity})
     stored = json.dumps(payload)
     if existing is None:
-        await tx.connection.execute(
-            "INSERT INTO meta.customization (tenant_id, target, kind, payload, created_by)"
-            " VALUES ($1, $2, $3, $4::jsonb, $5)",
-            tenant_id,
-            body.entity,
-            _PERMISSION_RULE_KIND,
-            stored,
-            UUID(ctx.user_id) if ctx.user_id else None,
+        await insert(
+            tx.connection,
+            CUSTOMIZATION,
+            {
+                "target": body.entity,
+                "kind": _PERMISSION_RULE_KIND,
+                "payload": stored,
+                "created_by": UUID(ctx.user_id) if ctx.user_id else None,
+            },
         )
     else:
-        await tx.connection.execute(
-            "UPDATE meta.customization SET payload = $1::jsonb WHERE id = $2 AND tenant_id = $3",
-            stored,
-            existing["id"],
-            tenant_id,
-        )
+        await update(tx.connection, CUSTOMIZATION, existing["id"], {"payload": stored})
     invalidate_cached_entity(tenant_id=ctx.tenant_id, entity_key=body.entity)
     return JSONResponse(content={"reset": False, "entity": body.entity})
 
@@ -1710,10 +1652,6 @@ async def reset_matrix_cell(
             f"No tenant override for {role!r} on {entity!r}"
             f" (permlevel {permlevel}, if_owner={if_owner})"
         )
-    await tx.connection.execute(
-        "DELETE FROM meta.customization WHERE id = $1 AND tenant_id = $2",
-        existing["id"],
-        tenant_id,
-    )
+    await delete(tx.connection, CUSTOMIZATION, existing["id"])
     invalidate_cached_entity(tenant_id=ctx.tenant_id, entity_key=entity)
     return JSONResponse(content={"reset": True, "entity": entity})

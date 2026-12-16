@@ -21,6 +21,7 @@ from erp_core import errors
 from erp_core.countries import CountryPack, country_pack_feature, country_pack_service_name
 from erp_core.modules.registration import Module, RegistrationContext, TenantContext
 from erp_core.naming import allocate_name
+from erp_core.sdk import Table, insert_many
 from erp_core.tax import TaxProvider, provider_service_name
 
 from erp_tax_hu.country import HungaryCountryPack
@@ -33,6 +34,25 @@ logger = logging.getLogger(__name__)
 TAX_CATEGORY = "tax_hu.TaxCategory"
 TAX_RATE = "tax_hu.TaxRate"
 TAX_SETTINGS = "tax_hu.TaxSettings"
+
+TAX_CATEGORY_TABLE = Table(
+    "tax_hu.tax_category",
+    columns=("name", "code", "treatment", "exemption_reason", "active", "is_system", "owner_id"),
+)
+TAX_RATE_TABLE = Table(
+    "tax_hu.tax_rate",
+    columns=(
+        "name",
+        "code",
+        "category",
+        "rate",
+        "valid_from",
+        "valid_to",
+        "active",
+        "is_system",
+        "owner_id",
+    ),
+)
 
 #: Stable seed categories: code, treatment, exemption reason.
 CATEGORIES = (
@@ -236,6 +256,7 @@ class HungaryTaxModule(Module):
         tenant_id = tenant_ctx.tenant_id
         connection = tenant_ctx.connection
         category_ids: dict[str, object] = {}
+        new_categories: list[dict[str, Any]] = []
         for code, treatment, reason in CATEGORIES:
             existing = await connection.fetchval(
                 "SELECT id FROM tax_hu.tax_category"
@@ -249,19 +270,24 @@ class HungaryTaxModule(Module):
             docname = await allocate_name(
                 connection, tenant_id=tenant_id, series="TAXCAT-.#####", gap_free=True
             )
-            row = await connection.fetchrow(
-                "INSERT INTO tax_hu.tax_category"
-                " (tenant_id, name, code, treatment, exemption_reason, active, is_system, owner_id)"
-                " VALUES ($1, $2, $3, $4, $5, true, true, NULL) RETURNING id",
-                tenant_id,
-                docname,
-                code,
-                treatment,
-                reason,
+            new_categories.append(
+                {
+                    "name": docname,
+                    "code": code,
+                    "treatment": treatment,
+                    "exemption_reason": reason,
+                    "active": True,
+                    "is_system": True,
+                    "owner_id": None,
+                }
             )
-            if row is None:
-                raise errors.IntegrationError("tax_hu category seed did not return a row")
-            category_ids[code] = row["id"]
+        inserted = await insert_many(
+            connection, TAX_CATEGORY_TABLE, new_categories, tenant_id=tenant_id
+        )
+        if len(inserted) != len(new_categories):
+            raise errors.IntegrationError("tax_hu category seed did not return a row")
+        category_ids.update({str(row["code"]): row["id"] for row in inserted})
+        new_rates: list[dict[str, Any]] = []
         for code, category_code, percentage in RATES:
             existing = await connection.fetchval(
                 "SELECT 1 FROM tax_hu.tax_rate"
@@ -274,18 +300,20 @@ class HungaryTaxModule(Module):
             docname = await allocate_name(
                 connection, tenant_id=tenant_id, series="TAXRATE-.#####", gap_free=True
             )
-            await connection.execute(
-                "INSERT INTO tax_hu.tax_rate"
-                " (tenant_id, name, code, category, rate, valid_from, valid_to,"
-                "  active, is_system, owner_id)"
-                " VALUES ($1, $2, $3, $4, $5, $6, NULL, true, true, NULL)",
-                tenant_id,
-                docname,
-                code,
-                category_ids[category_code],
-                percentage,
-                _SEED_FROM,
+            new_rates.append(
+                {
+                    "name": docname,
+                    "code": code,
+                    "category": category_ids[category_code],
+                    "rate": percentage,
+                    "valid_from": _SEED_FROM,
+                    "valid_to": None,
+                    "active": True,
+                    "is_system": True,
+                    "owner_id": None,
+                }
             )
+        await insert_many(connection, TAX_RATE_TABLE, new_rates, tenant_id=tenant_id)
         logger.info("tax_hu seeded %d categories for tenant %s", len(category_ids), tenant_id)
 
 

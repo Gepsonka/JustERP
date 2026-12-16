@@ -29,7 +29,9 @@ from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from erp_core.data.connection import TenantConnection
+from erp_core.data.writes import update
 from erp_core.outbox import emit_event
+from erp_core.tables import USER
 
 if TYPE_CHECKING:  # runtime uses lazy imports to avoid import cycles
     from erp_core.modules.features import FeaturesView
@@ -463,12 +465,8 @@ async def update_active_tenant(tx: EngineTransaction, *, user_id: UUID, tenant_i
     belongs there. A zero rowcount (user row invisible or missing) is treated
     as revoked membership and raises :class:`MembershipRevokedError`.
     """
-    status = await tx.connection.execute(
-        'UPDATE core."user" SET active_tenant_id = $1 WHERE id = $2',
-        tenant_id,
-        user_id,
-    )
-    if status != "UPDATE 1":
+    row = await update(tx.connection, USER, user_id, {"active_tenant_id": tenant_id})
+    if row is None:
         raise MembershipRevokedError("user row is not visible in the target tenant")
 
 

@@ -8,6 +8,7 @@ from uuid import UUID
 
 import asyncpg
 from erp_core import errors
+from erp_core.data import NOW, Increment, delete, insert, update
 from erp_core.engine import EngineHandle
 from erp_core.hooks import HookEvent
 from erp_core.metadata.compiler import get_compiled_entity
@@ -41,6 +42,7 @@ from erp_api.resource.compiled import (
     _insert_outbox,
     _qualified,
     _record_clause,
+    entity_table,
     reject_ledger_write,
 )
 from erp_api.resource.errors import (
@@ -226,17 +228,17 @@ async def _transition_docstatus(
     field_names = set(bundle.spec.writable) | set(bundle.spec.read_only)
     unique_columns = await _unique_index_columns(engine.tx.connection, bundle.schema, bundle.table)
     try:
-        updated = await engine.tx.connection.fetchrow(
-            f"UPDATE {_qualified(bundle)}"
-            " SET docstatus = $1, modified_by = $2, modified_at = now(),"
-            ' "version" = "version" + 1'
-            " WHERE id = $3 AND tenant_id = $4 AND version = $5 AND deleted_at IS NULL"
-            " RETURNING version",
-            docstatus,
-            engine.user_id,
+        updated = await update(
+            engine.tx.connection,
+            entity_table(bundle),
             document_id,
-            engine.tenant_id,
-            int(guarded),
+            {
+                "docstatus": docstatus,
+                "modified_by": engine.user_id,
+                "modified_at": NOW,
+                "version": Increment(1),
+            },
+            where={"version": int(guarded), "deleted_at": None},
         )
     except asyncpg.PostgresError as exc:
         reraise_db_error(entity_key, exc, unique_columns=unique_columns, field_names=field_names)
@@ -429,33 +431,22 @@ async def amend_document(
         entity_key, spec, stored_columns, column_types=column_types
     )
     check_text_values(entity_key, stored_custom)
-    insert_columns = ["tenant_id", "name", "owner_id", "created_by", "modified_by"]
-    insert_values: list[Any] = [
-        engine.tenant_id,
-        amended_name,
-        engine.user_id,
-        engine.user_id,
-        engine.user_id,
-    ]
+    row_values: dict[str, Any] = {
+        "name": amended_name,
+        "owner_id": engine.user_id,
+        "created_by": engine.user_id,
+        "modified_by": engine.user_id,
+    }
     for name in spec.column_fields:
         if name in stored_columns:
-            insert_columns.append(name)
-            insert_values.append(_bind_value(stored_columns[name]))
-    insert_columns.append("custom")
-    insert_values.append(json.dumps(stored_custom, default=_json_default))
-    placeholders = ", ".join(f"${index}" for index in range(1, len(insert_columns) + 1))
-    quoted = ", ".join(f'"{_check_identifier("column", name)}"' for name in insert_columns)
+            row_values[name] = _bind_value(stored_columns[name])
+    row_values["custom"] = json.dumps(stored_custom, default=_json_default)
     field_names = set(spec.writable) | set(spec.read_only)
     unique_columns = await _unique_index_columns(engine.tx.connection, bundle.schema, bundle.table)
     try:
-        row = await engine.tx.connection.fetchrow(
-            f"INSERT INTO {_qualified(bundle)} ({quoted}) VALUES ({placeholders})"
-            " RETURNING id, version",
-            *insert_values,
-        )
+        row = await insert(engine.tx.connection, entity_table(bundle), row_values)
     except asyncpg.PostgresError as exc:
         reraise_db_error(entity_key, exc, unique_columns=unique_columns, field_names=field_names)
-    assert row is not None
     amended_id = UUID(str(row["id"]))
     # after_insert hooks resolve their document through the context (or
     # the in-memory name, like creates do): stamp both before dispatching,
@@ -523,13 +514,11 @@ async def delete_document(
             child_bundle = await _child_request(engine, child_key)
             await _delete_child_rows(engine, bundle=child_bundle, parent_id=document_id)
         try:
-            deleted = await engine.tx.connection.fetchrow(
-                f"DELETE FROM {_qualified(bundle)}"
-                " WHERE id = $1 AND tenant_id = $2 AND version = $3 AND deleted_at IS NULL"
-                " RETURNING id",
+            deleted = await delete(
+                engine.tx.connection,
+                entity_table(bundle),
                 document_id,
-                engine.tenant_id,
-                expected,
+                where={"version": expected, "deleted_at": None},
             )
         except asyncpg.PostgresError as exc:
             reraise_db_error(entity_key, exc, unique_columns={}, field_names=set())
@@ -565,16 +554,17 @@ async def delete_document(
         )
         return None
     try:
-        stamped = await engine.tx.connection.fetchrow(
-            f"UPDATE {_qualified(bundle)}"
-            " SET deleted_at = now(), modified_by = $1, modified_at = now(),"
-            ' "version" = "version" + 1'
-            " WHERE id = $2 AND tenant_id = $3 AND version = $4 AND deleted_at IS NULL"
-            " RETURNING deleted_at, version",
-            engine.user_id,
+        stamped = await update(
+            engine.tx.connection,
+            entity_table(bundle),
             document_id,
-            engine.tenant_id,
-            expected,
+            {
+                "deleted_at": NOW,
+                "modified_by": engine.user_id,
+                "modified_at": NOW,
+                "version": Increment(1),
+            },
+            where={"version": expected, "deleted_at": None},
         )
     except asyncpg.PostgresError as exc:
         reraise_db_error(entity_key, exc, unique_columns={}, field_names=set())
@@ -763,18 +753,18 @@ async def run_workflow_transition(
     field_names = set(bundle.spec.writable) | set(bundle.spec.read_only)
     unique_columns = await _unique_index_columns(engine.tx.connection, bundle.schema, bundle.table)
     try:
-        updated = await engine.tx.connection.fetchrow(
-            f"UPDATE {_qualified(bundle)}"
-            " SET docstatus = $1, workflow_state = $2, modified_by = $3, modified_at = now(),"
-            ' "version" = "version" + 1'
-            " WHERE id = $4 AND tenant_id = $5 AND version = $6 AND deleted_at IS NULL"
-            " RETURNING version",
-            new_docstatus,
-            transition.get("to"),
-            engine.user_id,
+        updated = await update(
+            engine.tx.connection,
+            entity_table(bundle),
             document_id,
-            engine.tenant_id,
-            int(guarded),
+            {
+                "docstatus": new_docstatus,
+                "workflow_state": transition.get("to"),
+                "modified_by": engine.user_id,
+                "modified_at": NOW,
+                "version": Increment(1),
+            },
+            where={"version": int(guarded), "deleted_at": None},
         )
     except asyncpg.PostgresError as exc:
         reraise_db_error(entity_key, exc, unique_columns=unique_columns, field_names=field_names)

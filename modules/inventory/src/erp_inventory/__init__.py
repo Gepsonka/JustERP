@@ -14,6 +14,7 @@ import logging
 
 from erp_core.modules.registration import Module, RegistrationContext, TenantContext
 from erp_core.naming import allocate_name
+from erp_core.sdk import Table, insert
 
 from erp_inventory import api as inventory_api
 from erp_inventory import hooks as inventory_hooks
@@ -24,6 +25,8 @@ from erp_inventory.service import ITEMS_SERVICE, STOCK_SERVICE, ItemsService, St
 __all__ = ["InventoryModule", "module"]
 
 logger = logging.getLogger(__name__)
+
+WAREHOUSE_TABLE = Table("inventory.warehouse", columns=("name", "warehouse_name", "owner_id"))
 
 
 class InventoryModule(Module):
@@ -69,13 +72,11 @@ class InventoryModule(Module):
         name = await allocate_name(
             connection, tenant_id=tenant_id, series="WH-.#####", gap_free=True
         )
-        await connection.execute(
-            "INSERT INTO inventory.warehouse"
-            " (tenant_id, name, warehouse_name, owner_id)"
-            " VALUES ($1, $2, 'Main', $3)",
-            tenant_id,
-            name,
-            None,
+        await insert(
+            connection,
+            WAREHOUSE_TABLE,
+            {"name": name, "warehouse_name": "Main", "owner_id": None},
+            tenant_id=tenant_id,
         )
         logger.info("inventory on_install seeded Main warehouse for tenant %s", tenant_id)
 

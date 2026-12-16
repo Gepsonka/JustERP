@@ -8,6 +8,7 @@ from uuid import UUID
 
 import asyncpg
 from erp_core import errors
+from erp_core.data import NOW, In, Increment, delete_where, insert_many, raw_write, update
 from erp_core.db import EngineConnection
 from erp_core.engine import EngineHandle
 from erp_core.metadata.compiler import get_compiled_entity
@@ -29,6 +30,7 @@ from erp_api.resource.compiled import (
     _qualified,
     _readable_names,
     _strip_unreadable,
+    entity_table,
 )
 from erp_api.resource.errors import (
     _column_types,
@@ -294,45 +296,28 @@ async def _insert_child_rows(
     column_types = await _column_types(
         engine.tx.connection, bundle.schema, bundle.table, etag=bundle.etag
     )
+    pending: list[dict[str, Any]] = []
+    for offset, (_, values) in enumerate(rows):
+        columns, custom = spec.split_storage(values)
+        # Child rows skip hooks, but range/encoding limits still need
+        # field-named 400s instead of the ``DataError`` net (issue #277).
+        columns = coerce_column_values(bundle.entity.key, spec, columns, column_types=column_types)
+        check_text_values(bundle.entity.key, custom)
+        row: dict[str, Any] = {
+            "parent_id": parent_id,
+            "parent_field": parent_field,
+            "idx": start_idx + offset,
+            "owner_id": engine.user_id,
+            "created_by": engine.user_id,
+            "modified_by": engine.user_id,
+        }
+        for name in spec.column_fields:
+            if name in columns:
+                row[name] = _bind_value(columns[name])
+        row["custom"] = json.dumps(custom, default=_json_default)
+        pending.append(row)
     try:
-        for offset, (_, values) in enumerate(rows):
-            columns, custom = spec.split_storage(values)
-            # Child rows skip hooks, but range/encoding limits still need
-            # field-named 400s instead of the ``DataError`` net (issue #277).
-            columns = coerce_column_values(
-                bundle.entity.key, spec, columns, column_types=column_types
-            )
-            check_text_values(bundle.entity.key, custom)
-            insert_columns = [
-                "tenant_id",
-                "parent_id",
-                "parent_field",
-                "idx",
-                "owner_id",
-                "created_by",
-                "modified_by",
-            ]
-            insert_values: list[Any] = [
-                engine.tenant_id,
-                parent_id,
-                parent_field,
-                start_idx + offset,
-                engine.user_id,
-                engine.user_id,
-                engine.user_id,
-            ]
-            for name in spec.column_fields:
-                if name in columns:
-                    insert_columns.append(name)
-                    insert_values.append(_bind_value(columns[name]))
-            insert_columns.append("custom")
-            insert_values.append(json.dumps(custom, default=_json_default))
-            placeholders = ", ".join(f"${index}" for index in range(1, len(insert_columns) + 1))
-            quoted = ", ".join(f'"{_check_identifier("column", name)}"' for name in insert_columns)
-            await engine.tx.connection.execute(
-                f"INSERT INTO {_qualified(bundle)} ({quoted}) VALUES ({placeholders})",
-                *insert_values,
-            )
+        await insert_many(engine.tx.connection, entity_table(bundle), pending)
     except asyncpg.PostgresError as exc:
         reraise_db_error(
             bundle.entity.key, exc, unique_columns=unique_columns, field_names=field_names
@@ -347,15 +332,10 @@ async def _delete_child_rows(
     parent_field: str | None = None,
 ) -> None:
     """Delete child rows of one parent (one field, or every table field)."""
-    query = (
-        f"DELETE FROM {_qualified(bundle)}"
-        " WHERE tenant_id = $1 AND parent_id = $2 AND deleted_at IS NULL"
-    )
-    params: list[Any] = [engine.tenant_id, parent_id]
+    where: dict[str, Any] = {"parent_id": parent_id, "deleted_at": None}
     if parent_field is not None:
-        params.append(parent_field)
-        query += f" AND parent_field = ${len(params)}"
-    await engine.tx.connection.execute(query, *params)
+        where["parent_field"] = parent_field
+    await delete_where(engine.tx.connection, entity_table(bundle), where)
 
 
 async def _save_child_diff(
@@ -391,6 +371,7 @@ async def _save_child_diff(
     child_column_types = await _column_types(
         engine.tx.connection, child_bundle.schema, child_bundle.table, etag=child_bundle.etag
     )
+    table = entity_table(child_bundle)
     try:
         seen: set[UUID] = set()
         for index, (row_id, values) in enumerate(incoming):
@@ -422,35 +403,20 @@ async def _save_child_diff(
                     ],
                 )
             seen.add(row_id)
-            assignments: list[str] = []
-            params: list[Any] = []
-            for name in spec.column_fields:
-                if name in columns:
-                    params.append(_bind_value(columns[name]))
-                    assignments.append(f'"{_check_identifier("column", name)}" = ${len(params)}')
-            params.append(json.dumps(custom, default=_json_default))
-            assignments.append(f'"custom" = ${len(params)}')
-            params.append(index)
-            assignments.append(f'"idx" = ${len(params)}')
-            params.append(engine.user_id)
-            assignments.append(f'"modified_by" = ${len(params)}')
-            assignments.append('"modified_at" = now()')
-            assignments.append('"version" = "version" + 1')
-            params.extend([row_id, engine.tenant_id])
-            id_pos, tenant_pos = len(params) - 1, len(params)
-            await engine.tx.connection.execute(
-                f"UPDATE {_qualified(child_bundle)} SET {', '.join(assignments)}"
-                f" WHERE id = ${id_pos} AND tenant_id = ${tenant_pos} AND deleted_at IS NULL",
-                *params,
+            changes: dict[str, Any] = {
+                name: _bind_value(columns[name]) for name in spec.column_fields if name in columns
+            }
+            changes.update(
+                custom=json.dumps(custom, default=_json_default),
+                idx=index,
+                modified_by=engine.user_id,
+                modified_at=NOW,
+                version=Increment(1),
             )
-        for stored_id in known_ids:
-            if stored_id not in seen:
-                await engine.tx.connection.execute(
-                    f"DELETE FROM {_qualified(child_bundle)}"
-                    " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
-                    stored_id,
-                    engine.tenant_id,
-                )
+            await update(engine.tx.connection, table, row_id, changes, where={"deleted_at": None})
+        removed = [stored_id for stored_id in known_ids if stored_id not in seen]
+        if removed:
+            await delete_where(engine.tx.connection, table, {"id": In(removed), "deleted_at": None})
     except asyncpg.PostgresError as exc:
         reraise_db_error(
             child_bundle.entity.key, exc, unique_columns=unique_columns, field_names=field_names
@@ -474,7 +440,9 @@ async def _copy_child_rows(
     spec = child_bundle.spec
     stored = [f'"{_check_identifier("column", name)}"' for name in spec.column_fields]
     extra = f", {', '.join(stored)}" if stored else ""
-    await engine.tx.connection.execute(
+    await raw_write(
+        engine.tx.connection,
+        entity_table(child_bundle),
         f"INSERT INTO {_qualified(child_bundle)}"
         f" (tenant_id, parent_id, parent_field, idx, owner_id, created_by, modified_by{extra},"
         ' "custom")'
@@ -482,9 +450,10 @@ async def _copy_child_rows(
         ' "custom"'
         f" FROM {_qualified(child_bundle)}"
         " WHERE tenant_id = $2 AND parent_id = $3 AND parent_field = $4"
-        " AND deleted_at IS NULL",
+        " AND deleted_at IS NULL RETURNING *",
         target_parent_id,
         engine.tenant_id,
         source_parent_id,
         parent_field,
+        op="insert",
     )

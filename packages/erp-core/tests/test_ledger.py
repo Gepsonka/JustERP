@@ -25,6 +25,7 @@ import asyncpg
 import pytest
 import pytest_asyncio
 from erp_core import errors
+from erp_core.data import TenantConnection
 from erp_core.db import close_pool, engine_transaction_for_job
 from erp_core.ledger import (
     LedgerEntry,
@@ -1045,3 +1046,45 @@ async def test_plain_ledgers_carry_no_extra(
                 ],
             )
     assert await _entry_count(engine_pool, tenant_a) == 0
+
+
+class _CountingWrites:
+    """Connection proxy that records the write statements sent to Postgres."""
+
+    def __init__(self, connection: Any) -> None:
+        self._connection = connection
+        self.writes: list[str] = []
+
+    async def fetch(self, query: str, *args: Any) -> Any:
+        if query.split(None, 1)[0].upper() in {"INSERT", "UPDATE", "DELETE"}:
+            self.writes.append(query.split(None, 3)[2])
+        return await self._connection.fetch(query, *args)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._connection, name)
+
+
+async def test_posting_stays_set_based(
+    engine_pool: asyncpg.Pool, tenants: tuple[UUID, UUID]
+) -> None:
+    """A posting is one entry INSERT and one balance upsert, whatever its size (#356)."""
+    tenant_a, _ = tenants
+    for size in (3, 120):
+        async with engine_transaction_for_job(tenant_id=tenant_a, pool=engine_pool) as tx:
+            counting = _CountingWrites(tx.connection.unscoped)
+            connection = TenantConnection(counting, tenant_a)
+            source_id = uuid.uuid4()
+            await post_entries(
+                connection,
+                tenant_id=tenant_a,
+                entity_key=FLOW,
+                source_entity="t99.Source",
+                source_id=source_id,
+                entries=[_entry(f"r{i % 7}", "a", 1, 1) for i in range(size)],
+            )
+            assert counting.writes == ['"t99"."flow"', '"t99"."flow_balance"']
+            counting.writes.clear()
+            await reverse_entries(
+                connection, tenant_id=tenant_a, source_entity="t99.Source", source_id=source_id
+            )
+            assert counting.writes == ['"t99"."flow"', '"t99"."flow_balance"']

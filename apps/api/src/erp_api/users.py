@@ -20,29 +20,73 @@ import json
 import logging
 import re
 from dataclasses import dataclass
-from datetime import UTC
+from datetime import UTC, timedelta
 from typing import Annotated, Any, Final
 from uuid import UUID
 
 import asyncpg
 from erp_core import db, errors
 from erp_core.auth import TokenVerificationError
+from erp_core.data import (
+    NOW,
+    Excluded,
+    NotIn,
+    NowPlus,
+    Table,
+    delete_where,
+    insert,
+    update,
+    upsert,
+    upsert_many,
+)
 from erp_core.deps import (
     CurrentContext,
     TransactionContext,
     bearer_scheme,
     get_verifier,
 )
+from erp_core.tables import CHANGE_LOG, USER, USER_ROLE
 from fastapi import Depends, HTTPException, Query, status
 from fastapi.routing import APIRouter
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, ConfigDict, Field
 
+from erp_api.access import USER_MODULE_PROFILE, USER_ROLE_PROFILE
 from erp_api.auth_admin import AuthUserExistsError, get_admin_client
 from erp_api.i18n import fetch_tenant_language, validate_user_language
 from erp_api.ratelimit import require_rate_limit
 
 logger = logging.getLogger(__name__)
+
+TENANT_MEMBER = Table(
+    "core.tenant_member",
+    columns=(
+        "is_active",
+        "user_type",
+        "default_company_id",
+        "language",
+        "time_zone",
+        "deactivated_at",
+        "deactivated_by",
+    ),
+    key=("user_id",),
+)
+INVITATION = Table(
+    "core.invitation",
+    columns=(
+        "email",
+        "role_ids",
+        "role_profile_id",
+        "module_profile_id",
+        "user_type",
+        "status",
+        "auth_user_id",
+        "invited_by",
+        "expires_at",
+        "revoked_at",
+        "preexisting_auth_user",
+    ),
+)
 
 router = APIRouter(prefix="/api/v1", tags=["users"], dependencies=[Depends(require_rate_limit)])
 
@@ -485,14 +529,17 @@ async def _audit(
 ) -> None:
     """Audit a membership action with no entity row of its own (§19)."""
     diff = {"target_user_id": str(target_user_id), **(detail or {})}
-    await tx.connection.execute(
-        "INSERT INTO audit.change_log (tenant_id, entity, document_id, action, diff, actor)"
-        " VALUES ($1, $2, NULL, $3, $4::jsonb, $5)",
-        tenant_id,
-        entity,
-        action,
-        json.dumps(diff),
-        actor_id,
+    await insert(
+        tx.connection,
+        CHANGE_LOG,
+        {
+            "entity": entity,
+            "document_id": None,
+            "action": action,
+            "diff": json.dumps(diff),
+            "actor": actor_id,
+        },
+        tenant_id=tenant_id,
     )
 
 
@@ -741,19 +788,11 @@ async def update_user(
         )
     try:
         if body.display_name is not None:
-            await tx.connection.execute(
-                "UPDATE core.\"user\" SET display_name = NULLIF($1, '') WHERE id = $2",
-                body.display_name.strip(),
-                user_id,
+            await update(
+                tx.connection, USER, user_id, {"display_name": body.display_name.strip() or None}
             )
         if body.user_type is not None:
-            await tx.connection.execute(
-                "UPDATE core.tenant_member SET user_type = $1"
-                " WHERE tenant_id = $2 AND user_id = $3",
-                body.user_type,
-                tenant_id,
-                user_id,
-            )
+            await update(tx.connection, TENANT_MEMBER, user_id, {"user_type": body.user_type})
         if body.role_ids is not None:
             wanted = set(body.role_ids)
             known = await tx.connection.fetch(
@@ -765,26 +804,26 @@ async def update_user(
             unknown = sorted(str(item) for item in wanted - known_ids)
             if unknown:
                 raise errors.NotFound(f"Unknown role {unknown[0]} in this tenant")
-            await tx.connection.execute(
-                "DELETE FROM core.user_role"
-                " WHERE tenant_id = $1 AND user_id = $2 AND granted_via_profile_id IS NULL"
-                " AND NOT (role_id = ANY($3::uuid[]))",
-                tenant_id,
-                user_id,
-                list(wanted),
+            await delete_where(
+                tx.connection,
+                USER_ROLE,
+                {"user_id": user_id, "granted_via_profile_id": None, "role_id": NotIn(wanted)},
             )
-            for role_id in sorted(wanted):
-                await tx.connection.execute(
-                    "INSERT INTO core.user_role (tenant_id, user_id, role_id)"
-                    " VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
-                    tenant_id,
-                    user_id,
-                    role_id,
-                )
+            # Direct grants are unique through the partial index
+            # uq_user_role_direct (tenant_id, user_id, role_id) WHERE
+            # granted_via_profile_id IS NULL: one upsert names it by its
+            # predicate, so a concurrent grant of the same role is a no-op.
+            await upsert_many(
+                tx.connection,
+                USER_ROLE,
+                [{"user_id": user_id, "role_id": role_id} for role_id in sorted(wanted)],
+                conflict=["user_id", "role_id"],
+                conflict_where={"granted_via_profile_id": None},
+                update=None,
+            )
         if body.role_profile_ids is not None:
             await _replace_profiles(
                 tx,
-                table="user_role_profile",
                 tenant_id=tenant_id,
                 user_id=user_id,
                 profile_ids=body.role_profile_ids,
@@ -793,7 +832,6 @@ async def update_user(
         if body.module_profile_ids is not None:
             await _replace_profiles(
                 tx,
-                table="user_module_profile",
                 tenant_id=tenant_id,
                 user_id=user_id,
                 profile_ids=body.module_profile_ids,
@@ -818,7 +856,6 @@ async def update_user(
 async def _replace_profiles(
     tx: TransactionContext,
     *,
-    table: str,
     tenant_id: UUID,
     user_id: UUID,
     profile_ids: list[UUID],
@@ -826,6 +863,7 @@ async def _replace_profiles(
 ) -> None:
     """Replace one user's profile assignments (sync triggers follow)."""
     profile_table = "role_profile" if kind == "role" else "module_profile"
+    assignments = USER_ROLE_PROFILE if kind == "role" else USER_MODULE_PROFILE
     if profile_ids:
         found = await tx.connection.fetch(
             f"SELECT id FROM core.{profile_table} WHERE tenant_id = $1 AND id = ANY($2::uuid[])",
@@ -836,21 +874,16 @@ async def _replace_profiles(
         unknown = sorted(str(item) for item in set(profile_ids) - known)
         if unknown:
             raise errors.NotFound(f"Unknown {kind} profile {unknown[0]} in this tenant")
-    await tx.connection.execute(
-        f"DELETE FROM core.{table}"
-        " WHERE tenant_id = $1 AND user_id = $2 AND NOT (profile_id = ANY($3::uuid[]))",
-        tenant_id,
-        user_id,
-        list(set(profile_ids)),
+    wanted = set(profile_ids)
+    await delete_where(
+        tx.connection, assignments, {"user_id": user_id, "profile_id": NotIn(wanted)}
     )
-    for profile_id in sorted(set(profile_ids)):
-        await tx.connection.execute(
-            f"INSERT INTO core.{table} (tenant_id, user_id, profile_id)"
-            " VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
-            tenant_id,
-            user_id,
-            profile_id,
-        )
+    await upsert_many(
+        tx.connection,
+        assignments,
+        [{"user_id": user_id, "profile_id": profile_id} for profile_id in sorted(wanted)],
+        conflict=("user_id", "profile_id"),
+    )
 
 
 @router.delete(
@@ -877,31 +910,10 @@ async def remove_user(user_id: UUID, ctx: CurrentContext, tx: TransactionContext
     if user_id == UUID(ctx.user_id):
         raise errors.ValidationError("You cannot remove your own membership")
     try:
-        await tx.connection.execute(
-            "DELETE FROM core.user_role_profile WHERE tenant_id = $1 AND user_id = $2",
-            tenant_id,
-            user_id,
-        )
-        await tx.connection.execute(
-            "DELETE FROM core.user_module_profile WHERE tenant_id = $1 AND user_id = $2",
-            tenant_id,
-            user_id,
-        )
-        await tx.connection.execute(
-            "DELETE FROM core.user_role WHERE tenant_id = $1 AND user_id = $2",
-            tenant_id,
-            user_id,
-        )
-        await tx.connection.execute(
-            "INSERT INTO core.tenant_member (tenant_id, user_id, is_active,"
-            " deactivated_at, deactivated_by)"
-            " VALUES ($1, $2, false, now(), $3)"
-            " ON CONFLICT (tenant_id, user_id) DO UPDATE"
-            " SET is_active = false, deactivated_at = now(), deactivated_by = $3",
-            tenant_id,
-            user_id,
-            UUID(ctx.user_id),
-        )
+        await delete_where(tx.connection, USER_ROLE_PROFILE, {"user_id": user_id})
+        await delete_where(tx.connection, USER_MODULE_PROFILE, {"user_id": user_id})
+        await delete_where(tx.connection, USER_ROLE, {"user_id": user_id})
+        await _deactivate_membership(tx, user_id=user_id, actor_id=UUID(ctx.user_id))
         revoked = await tx.connection.fetchval("SELECT core.revoke_user_sessions($1)", user_id)
     except (errors.NotFound, errors.ValidationError):
         raise
@@ -922,6 +934,18 @@ async def remove_user(user_id: UUID, ctx: CurrentContext, tx: TransactionContext
 # ---------------------------------------------------------------------------
 # Activate / deactivate
 # ---------------------------------------------------------------------------
+
+
+async def _deactivate_membership(tx: TransactionContext, *, user_id: UUID, actor_id: UUID) -> None:
+    """Mark a membership inactive, creating its state row when missing."""
+    inactive = {"is_active": False, "deactivated_at": NOW, "deactivated_by": actor_id}
+    await upsert(
+        tx.connection,
+        TENANT_MEMBER,
+        {"user_id": user_id, **inactive},
+        conflict=("user_id",),
+        update=inactive,
+    )
 
 
 @router.post(
@@ -952,16 +976,7 @@ async def deactivate_user(user_id: UUID, ctx: CurrentContext, tx: TransactionCon
         # The guard trigger raises when the last administrator would go.
         # Upsert (not update): a membership row missing its state row
         # (owner-written grants predate the trigger) lands inactive too.
-        await tx.connection.execute(
-            "INSERT INTO core.tenant_member"
-            " (tenant_id, user_id, is_active, deactivated_at, deactivated_by)"
-            " VALUES ($1, $2, false, now(), $3)"
-            " ON CONFLICT (tenant_id, user_id) DO UPDATE"
-            " SET is_active = false, deactivated_at = now(), deactivated_by = $3",
-            tenant_id,
-            user_id,
-            UUID(ctx.user_id),
-        )
+        await _deactivate_membership(tx, user_id=user_id, actor_id=UUID(ctx.user_id))
         revoked = await tx.connection.fetchval("SELECT core.revoke_user_sessions($1)", user_id)
     except errors.ValidationError:
         raise
@@ -997,11 +1012,11 @@ async def reactivate_user(user_id: UUID, ctx: CurrentContext, tx: TransactionCon
     tenant_id = UUID(ctx.tenant_id)
     await _require_member(tx, tenant_id=tenant_id, user_id=user_id)
     try:
-        await tx.connection.execute(
-            "UPDATE core.tenant_member SET is_active = true, deactivated_at = NULL,"
-            " deactivated_by = NULL WHERE tenant_id = $1 AND user_id = $2",
-            tenant_id,
+        await update(
+            tx.connection,
+            TENANT_MEMBER,
             user_id,
+            {"is_active": True, "deactivated_at": None, "deactivated_by": None},
         )
     except BaseException as exc:
         _reraise_membership_error(exc)
@@ -1224,33 +1239,39 @@ async def invite_user(body: InviteIn, ctx: CurrentContext, tx: TransactionContex
     # Only link the id once its core.user row exists (created at accept).
     auth_user_id = await _invitation_auth_user(tx, raw_auth_id)
     try:
-        row = await tx.connection.fetchrow(
-            "INSERT INTO core.invitation"
-            " (tenant_id, email, role_ids, role_profile_id, module_profile_id,"
-            " user_type, auth_user_id, invited_by, preexisting_auth_user)"
-            " VALUES ($1, $2, $3::uuid[], $4, $5, $6, $7, $8, $9)"
-            " ON CONFLICT (tenant_id, email) WHERE status = 'pending'"
-            " DO UPDATE SET role_ids = excluded.role_ids,"
-            " role_profile_id = excluded.role_profile_id,"
-            " module_profile_id = excluded.module_profile_id,"
-            " user_type = excluded.user_type, auth_user_id = excluded.auth_user_id,"
-            " invited_by = excluded.invited_by, expires_at = now() + interval '7 days'"
-            " RETURNING *",
-            tenant_id,
-            email,
-            list(role_ids),
-            role_profile_id,
-            module_profile_id,
-            body.user_type,
-            auth_user_id,
-            UUID(ctx.user_id),
-            preexisting_auth_user,
+        # One pending invitation per (tenant, email): the partial unique
+        # index where status = 'pending'. Re-inviting refreshes that row.
+        row = await upsert(
+            tx.connection,
+            INVITATION,
+            {
+                "email": email,
+                "role_ids": list(role_ids),
+                "role_profile_id": role_profile_id,
+                "module_profile_id": module_profile_id,
+                "user_type": body.user_type,
+                "auth_user_id": auth_user_id,
+                "invited_by": UUID(ctx.user_id),
+                "preexisting_auth_user": preexisting_auth_user,
+            },
+            conflict=["email"],
+            conflict_where={"status": "pending"},
+            update={
+                "role_ids": Excluded(),
+                "role_profile_id": Excluded(),
+                "module_profile_id": Excluded(),
+                "user_type": Excluded(),
+                "auth_user_id": Excluded(),
+                "invited_by": Excluded(),
+                "expires_at": NowPlus(timedelta(days=7)),
+            },
         )
     except BaseException as exc:
         _reraise_membership_error(exc)
         raise
-    assert row is not None
-    invitation = await _invitation_out(tx, dict(row), email_sent=email_sent)
+    if row is None:  # pragma: no cover - INSERT ... RETURNING always yields a row
+        raise errors.IntegrationError("Invitation did not persist")
+    invitation = await _invitation_out(tx, row, email_sent=email_sent)
     if email_sent is False:
         # Delivery failed (typically no SMTP locally): the invitation is
         # still pending and the accept page lists it by email.
@@ -1349,17 +1370,7 @@ async def resend_invitation(
         else:
             email_sent = False
     if auth_user_id is not None:
-        await tx.connection.execute(
-            "UPDATE core.invitation SET auth_user_id = $1 WHERE tenant_id = $2 AND id = $3",
-            auth_user_id,
-            tenant_id,
-            invitation_id,
-        )
-        row = await tx.connection.fetchrow(
-            "SELECT * FROM core.invitation WHERE tenant_id = $1 AND id = $2",
-            tenant_id,
-            invitation_id,
-        )
+        row = await update(tx.connection, INVITATION, invitation_id, {"auth_user_id": auth_user_id})
         assert row is not None
     return await _invitation_out(tx, dict(row), email_sent=email_sent)
 
@@ -1393,12 +1404,12 @@ async def revoke_invitation(
     _require_admin(ctx)
     tenant_id = UUID(ctx.tenant_id)
     try:
-        row = await tx.connection.fetchrow(
-            "UPDATE core.invitation SET status = 'revoked', revoked_at = now()"
-            " WHERE tenant_id = $1 AND id = $2 AND status = 'pending'"
-            " RETURNING *",
-            tenant_id,
+        row = await update(
+            tx.connection,
+            INVITATION,
             invitation_id,
+            {"status": "revoked", "revoked_at": NOW},
+            where={"status": "pending"},
         )
     except BaseException as exc:
         _reraise_membership_error(exc)
@@ -1413,7 +1424,7 @@ async def revoke_invitation(
             raise errors.NotFound(f"Unknown invitation {invitation_id} in this tenant")
         raise errors.ValidationError(f"A {existing['status']!s} invitation cannot be revoked")
     await _revoke_invitation_link(tx, str(row["email"]))
-    return await _invitation_out(tx, dict(row))
+    return await _invitation_out(tx, row)
 
 
 async def _revoke_invitation_link(tx: TransactionContext, email: str) -> None:
@@ -1616,29 +1627,22 @@ async def update_profile(
             raise errors.NotFound(f"Unknown company {body.default_company_id}")
     try:
         if body.display_name is not None:
-            await tx.connection.execute(
-                "UPDATE core.\"user\" SET display_name = NULLIF($1, '') WHERE id = $2",
-                body.display_name.strip(),
-                user_id,
+            await update(
+                tx.connection, USER, user_id, {"display_name": body.display_name.strip() or None}
             )
+        # Only the settings sent are written; the others keep their value.
         settings = {
-            key: getattr(body, key) for key in ("language", "time_zone", "default_company_id")
+            key: getattr(body, key)
+            for key in ("language", "time_zone", "default_company_id")
+            if getattr(body, key) is not None
         }
-        if any(value is not None for value in settings.values()):
-            await tx.connection.execute(
-                "INSERT INTO core.tenant_member (tenant_id, user_id, language,"
-                " time_zone, default_company_id)"
-                " VALUES ($1, $2, $3, $4, $5)"
-                " ON CONFLICT (tenant_id, user_id) DO UPDATE"
-                " SET language = COALESCE(excluded.language, core.tenant_member.language),"
-                " time_zone = COALESCE(excluded.time_zone, core.tenant_member.time_zone),"
-                " default_company_id = COALESCE(excluded.default_company_id,"
-                " core.tenant_member.default_company_id)",
-                tenant_id,
-                user_id,
-                body.language,
-                body.time_zone,
-                body.default_company_id,
+        if settings:
+            await upsert(
+                tx.connection,
+                TENANT_MEMBER,
+                {"user_id": user_id, **settings},
+                conflict=("user_id",),
+                update=list(settings),
             )
     except BaseException as exc:
         _reraise_membership_error(exc)

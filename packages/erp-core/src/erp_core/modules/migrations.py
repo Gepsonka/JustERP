@@ -34,6 +34,7 @@ from typing import Final
 
 import asyncpg
 
+from erp_core.data.writes import Table, insert, update
 from erp_core.modules.errors import ModuleError
 
 __all__ = [
@@ -186,6 +187,11 @@ async def verify_module_migrations(
         await conn.execute("select pg_advisory_unlock($1)", MIGRATION_LOCK_KEY)
 
 
+MODULE_MIGRATIONS: Final = Table(
+    "meta.module_migrations", columns=("checksum",), key=("module", "filename"), tenant_column=None
+)
+
+
 async def apply_module_migrations(
     conn: asyncpg.Connection, module: str, migrations_dir: Path
 ) -> MigrationResult:
@@ -223,24 +229,16 @@ async def apply_module_migrations(
 
         for name in sorted(digests):
             if name in applied and applied[name] is None:
-                await conn.execute(
-                    "update meta.module_migrations set checksum = $1"
-                    " where module = $2 and filename = $3",
-                    digests[name],
-                    module,
-                    name,
-                )
+                await update(conn, MODULE_MIGRATIONS, (module, name), {"checksum": digests[name]})
 
         fresh = [name for name in sorted(digests) if name not in applied]
         for name in fresh:
             async with conn.transaction():
                 await conn.execute(contents[name].decode("utf-8"))
-                await conn.execute(
-                    "insert into meta.module_migrations (module, filename, checksum)"
-                    " values ($1, $2, $3)",
-                    module,
-                    name,
-                    digests[name],
+                await insert(
+                    conn,
+                    MODULE_MIGRATIONS,
+                    {"module": module, "filename": name, "checksum": digests[name]},
                 )
         return MigrationResult(
             module=module, applied=tuple(fresh), warnings=warnings, total_files=len(files)

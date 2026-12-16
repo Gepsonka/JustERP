@@ -27,14 +27,24 @@ import logging
 import os
 import re
 import secrets
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import Annotated, Any
 from uuid import UUID
 
 import asyncpg
 from erp_core import errors
+from erp_core.data import (
+    NOW,
+    Append,
+    Table,
+    insert,
+    raw_write,
+    update,
+    upsert,
+)
 from erp_core.deps import RequestContext, bearer_scheme, get_verifier
+from erp_core.metadata.sync import INSTALLED_MODULE
 from erp_core.modules.activation import plan_disable
 from erp_core.modules.errors import ModuleActivationError
 from erp_core.modules.manifest import ModuleManifest, load_manifest
@@ -53,6 +63,7 @@ from erp_core.platform.tenants import (
     fetch_tenant_id,
     is_valid_slug,
 )
+from erp_core.tables import ROLE, TENANT, TENANT_MODULE, USER, USER_ROLE
 from fastapi import Depends, Query, Response
 from fastapi.routing import APIRouter
 from fastapi.security import HTTPAuthorizationCredentials
@@ -71,6 +82,21 @@ _SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 #: Background module-operation tasks, kept so exceptions are never dropped
 #: silently (each task logs and records its own failure on its job row).
 _PLATFORM_TASKS: set[asyncio.Task[None]] = set()
+
+PLATFORM_JOB = Table(
+    "core.platform_job",
+    columns=(
+        "operation",
+        "module",
+        "state",
+        "requested_by",
+        "progress",
+        "log",
+        "error",
+        "updated_at",
+        "finished_at",
+    ),
+)
 
 
 # ---------------------------------------------------------------------------
@@ -337,7 +363,7 @@ class UninstallRequest(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-def _job_out(row: asyncpg.Record) -> JobOut:
+def _job_out(row: Mapping[str, Any]) -> JobOut:
     import json as _json
 
     progress = row["progress"]
@@ -417,10 +443,11 @@ async def _running_job(conn: asyncpg.Connection) -> asyncpg.Record | None:
 
 
 async def _append_log(conn: asyncpg.Connection, job_id: UUID, line: str) -> None:
-    await conn.execute(
-        "update core.platform_job set log = log || $2, updated_at = now() where id = $1",
+    await update(
+        conn,
+        PLATFORM_JOB,
         job_id,
-        line if line.endswith("\n") else line + "\n",
+        {"log": Append(line if line.endswith("\n") else line + "\n"), "updated_at": NOW},
     )
 
 
@@ -435,27 +462,12 @@ async def _set_job(
 ) -> None:
     import json as _json
 
-    if progress is None:
-        await conn.execute(
-            "update core.platform_job set state = $2, error = $3,"
-            " finished_at = case when $4 then now() else finished_at end,"
-            " updated_at = now() where id = $1",
-            job_id,
-            state,
-            error,
-            finish,
-        )
-    else:
-        await conn.execute(
-            "update core.platform_job set state = $2, progress = $3::jsonb, error = $4,"
-            " finished_at = case when $5 then now() else finished_at end,"
-            " updated_at = now() where id = $1",
-            job_id,
-            state,
-            _json.dumps(progress),
-            error,
-            finish,
-        )
+    values: dict[str, Any] = {"state": state, "error": error, "updated_at": NOW}
+    if progress is not None:
+        values["progress"] = _json.dumps(progress)
+    if finish:
+        values["finished_at"] = NOW
+    await update(conn, PLATFORM_JOB, job_id, values)
 
 
 # ---------------------------------------------------------------------------
@@ -573,31 +585,24 @@ async def platform_create_tenant(
             existing = await conn.fetchval("select id from core.tenant where slug = $1", slug)
             if existing is not None:
                 raise errors.ConflictError(f"tenant {slug!r} already exists")
-            tenant_id = UUID(
-                str(
-                    await conn.fetchval(
-                        "insert into core.tenant (name, slug) values ($1, $2) returning id",
-                        display_name,
-                        slug,
-                    )
-                )
+            tenant = await insert(conn, TENANT, {"name": display_name, "slug": slug})
+            tenant_id = UUID(str(tenant["id"]))
+            role = await insert(
+                conn,
+                ROLE,
+                {"name": "Tenant Admin", "description": "Full tenant administration"},
+                tenant_id=tenant_id,
             )
-            role_id = await conn.fetchval(
-                "insert into core.role (tenant_id, name, description)"
-                " values ($1, 'Tenant Admin', 'Full tenant administration') returning id",
-                tenant_id,
+            await insert(
+                conn,
+                USER,
+                {"id": auth_uuid, "active_tenant_id": tenant_id, "display_name": email},
             )
-            await conn.execute(
-                'insert into core."user" (id, active_tenant_id, display_name) values ($1, $2, $3)',
-                auth_uuid,
-                tenant_id,
-                email,
-            )
-            await conn.execute(
-                "insert into core.user_role (tenant_id, user_id, role_id) values ($1, $2, $3)",
-                tenant_id,
-                auth_uuid,
-                role_id,
+            await insert(
+                conn,
+                USER_ROLE,
+                {"user_id": auth_uuid, "role_id": role["id"]},
+                tenant_id=tenant_id,
             )
             from erp_core.modules.activation import EnablePlan
             from erp_core.modules.errors import ModuleActivationError
@@ -886,13 +891,17 @@ async def platform_install_module(
             requested_by = UUID(ctx.user_id)
         except ValueError:
             requested_by = None
-        row = await conn.fetchrow(
-            "insert into core.platform_job (operation, module, state, requested_by, progress)"
-            " values ('install', $1, 'queued', $2, '{}') returning *",
-            name,
-            requested_by,
+        row = await insert(
+            conn,
+            PLATFORM_JOB,
+            {
+                "operation": "install",
+                "module": name,
+                "state": "queued",
+                "requested_by": requested_by,
+                "progress": "{}",
+            },
         )
-        assert row is not None
         job = _job_out(row)
     finally:
         await conn.close()
@@ -954,13 +963,17 @@ async def platform_upgrade_module(
             requested_by = UUID(ctx.user_id)
         except ValueError:
             requested_by = None
-        row = await conn.fetchrow(
-            "insert into core.platform_job (operation, module, state, requested_by, progress)"
-            " values ('upgrade', $1, 'queued', $2, '{}') returning *",
-            name,
-            requested_by,
+        row = await insert(
+            conn,
+            PLATFORM_JOB,
+            {
+                "operation": "upgrade",
+                "module": name,
+                "state": "queued",
+                "requested_by": requested_by,
+                "progress": "{}",
+            },
         )
-        assert row is not None
         job = _job_out(row)
     finally:
         await conn.close()
@@ -1072,13 +1085,17 @@ async def platform_uninstall_module(
             requested_by = UUID(ctx.user_id)
         except ValueError:
             requested_by = None
-        row = await conn.fetchrow(
-            "insert into core.platform_job (operation, module, state, requested_by, progress)"
-            " values ('uninstall', $1, 'queued', $2, '{}') returning *",
-            name,
-            requested_by,
+        row = await insert(
+            conn,
+            PLATFORM_JOB,
+            {
+                "operation": "uninstall",
+                "module": name,
+                "state": "queued",
+                "requested_by": requested_by,
+                "progress": "{}",
+            },
         )
-        assert row is not None
         job = _job_out(row)
     finally:
         await conn.close()
@@ -1596,12 +1613,21 @@ async def _run_uninstall(conn: asyncpg.Connection, job_id: UUID, module: str) ->
     await _set_job(
         conn, job_id, state="running", progress={"step": "disable_tenants", "module": module}
     )
-    disabled = await conn.fetchval(
+    # Platform work across every tenant that enabled the module: one
+    # statement on the platform's owner connection (allow-listed raw write);
+    # write hooks still fire once per tenant. ``conn`` is a plain
+    # connection, so each tenant's module hooks read enablement per call:
+    # there is no transaction memo to drop afterwards.
+    await raw_write(
+        conn,
+        TENANT_MODULE,
         "update meta.tenant_module set state = 'disabled', updated_at = now()"
-        " where module = $1 and state = 'enabled'",
+        " where module = $1 and state = 'enabled' returning *",
         module,
+        op="update",
+        pre_read={"module": module, "state": "enabled"},
+        all_tenants=True,
     )
-    _ = disabled
     count = await conn.fetchval(
         "select count(*) from meta.tenant_module where module = $1 and state = 'disabled'", module
     )
@@ -1609,10 +1635,7 @@ async def _run_uninstall(conn: asyncpg.Connection, job_id: UUID, module: str) ->
     await _set_job(
         conn, job_id, state="running", progress={"step": "mark_removed", "module": module}
     )
-    await conn.execute(
-        "update meta.installed_module set state = 'to_remove', updated_at = now() where name = $1",
-        module,
-    )
+    await update(conn, INSTALLED_MODULE, module, {"state": "to_remove", "updated_at": NOW})
     await _append_log(
         conn, job_id, f"{module}: marked to_remove (data kept, hidden from navigation)"
     )
@@ -1649,12 +1672,12 @@ async def _mark_to_upgrade(conn: asyncpg.Connection, module: str) -> None:
     try:
         manifests = _load_manifests()
         version = str(manifests[module].version) if module in manifests else "0.0.0"
-        await conn.execute(
-            "insert into meta.installed_module (name, version, state)"
-            " values ($1, $2, 'to_upgrade')"
-            " on conflict (name) do update set state = 'to_upgrade', updated_at = now()",
-            module,
-            version,
+        await upsert(
+            conn,
+            INSTALLED_MODULE,
+            {"name": module, "version": version, "state": "to_upgrade"},
+            conflict=["name"],
+            update={"state": "to_upgrade", "updated_at": NOW},
         )
     except Exception:
         logger.exception("platform job could not mark %s to_upgrade", module)

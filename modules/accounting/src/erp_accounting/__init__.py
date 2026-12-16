@@ -14,6 +14,7 @@ import logging
 
 from erp_core.modules.registration import Module, RegistrationContext, TenantContext
 from erp_core.naming import allocate_name
+from erp_core.sdk import Table, insert
 
 from erp_accounting import api as accounting_api
 from erp_accounting import hooks as accounting_hooks
@@ -26,6 +27,21 @@ from erp_accounting.service import POSTING_SERVICE, PostingService
 __all__ = ["AccountingModule", "module"]
 
 logger = logging.getLogger(__name__)
+
+ACCOUNT_TABLE = Table(
+    "accounting.account",
+    columns=(
+        "name",
+        "account_code",
+        "account_name",
+        "root_type",
+        "account_type",
+        "parent_account",
+        "is_group",
+        "is_system",
+        "owner_id",
+    ),
+)
 
 
 class AccountingModule(Module):
@@ -96,22 +112,22 @@ class AccountingModule(Module):
                         tenant_id,
                         str(parent_code),
                     )
-            row = await connection.fetchrow(
-                "INSERT INTO accounting.account"
-                " (tenant_id, name, account_code, account_name, root_type,"
-                "  account_type, parent_account, is_group, is_system, owner_id)"
-                " VALUES ($1, $2, $3, $4, $5, $6, $7, $8, true, $9) RETURNING id",
-                tenant_id,
-                docname,
-                code,
-                name,
-                root_type,
-                account_type,
-                parent_id,
-                bool(is_group),
-                None,
+            row = await insert(
+                connection,
+                ACCOUNT_TABLE,
+                {
+                    "name": docname,
+                    "account_code": code,
+                    "account_name": name,
+                    "root_type": root_type,
+                    "account_type": account_type,
+                    "parent_account": parent_id,
+                    "is_group": bool(is_group),
+                    "is_system": True,
+                    "owner_id": None,
+                },
+                tenant_id=tenant_id,
             )
-            assert row is not None
             ids[code] = row["id"]
         logger.info("accounting on_install seeded %d account(s) for tenant %s", len(ids), tenant_id)
 

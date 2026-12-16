@@ -30,11 +30,12 @@ from uuid import UUID
 
 from erp_core import errors
 from erp_core.naming import allocate_name
-from erp_core.sdk import create_document, read_document
+from erp_core.sdk import create_document, read_document, upsert_many
 
 from erp_payments.documents import (
     BANK_ACCOUNT,
     BANK_STATEMENT,
+    STATEMENT_LINE_TABLE,
     statement_fingerprint,
 )
 from erp_payments.money import DEFAULT_PLACES, MAX_AMOUNT
@@ -360,7 +361,7 @@ async def import_statement(
     )
     taken = {str(row["fingerprint"]) for row in existing_rows}
     occurrences: dict[tuple[Any, ...], int] = {}
-    created = 0
+    fresh: list[tuple[str, ParsedLine, str]] = []
     for line in parsed.lines:
         key = (line.line_date, line.description, line.amount, line.reference)
         occurrence = occurrences.get(key, 0)
@@ -377,27 +378,37 @@ async def import_statement(
             continue
         taken.add(fingerprint)
         line_name = await allocate_name(connection, tenant_id=tenant_id, series="BSL-.YYYY.-.#####")
-        row = await connection.fetchrow(
-            "INSERT INTO payments.bank_statement_line"
-            " (tenant_id, name, bank_account, statement, line_date, description,"
-            "  amount, currency_code, reference, status, fingerprint,"
-            "  owner_id, created_by, modified_by)"
-            " VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'Unmatched', $10, $11, $11, $11)"
-            " ON CONFLICT (tenant_id, bank_account, fingerprint)"
-            " WHERE deleted_at IS NULL DO NOTHING"
-            " RETURNING id",
-            tenant_id,
-            line_name,
-            bank_account_id,
-            statement_id,
-            line.line_date,
-            line.description,
-            line.amount,
-            currency,
-            line.reference,
-            fingerprint,
-            engine.user_id,
+        fresh.append((line_name, line, fingerprint))
+    created = 0
+    if fresh:
+        # One statement per batch for the whole file. The dedup key is the
+        # partial unique index on live rows; a concurrent import of the same
+        # rows loses (DO NOTHING: only the inserted rows come back).
+        inserted = await upsert_many(
+            connection,
+            STATEMENT_LINE_TABLE,
+            [
+                {
+                    "name": name,
+                    "bank_account": bank_account_id,
+                    "statement": statement_id,
+                    "line_date": line.line_date,
+                    "description": line.description,
+                    "amount": line.amount,
+                    "currency_code": currency,
+                    "reference": line.reference,
+                    "status": "Unmatched",
+                    "fingerprint": fingerprint,
+                    "owner_id": engine.user_id,
+                    "created_by": engine.user_id,
+                    "modified_by": engine.user_id,
+                }
+                for name, line, fingerprint in fresh
+            ],
+            conflict=["bank_account", "fingerprint"],
+            conflict_where={"deleted_at": None},
+            update=None,
+            tenant_id=tenant_id,
         )
-        if row is not None:
-            created += 1
+        created = len(inserted)
     return ImportResult(statement=statement, created=True, line_count=created)

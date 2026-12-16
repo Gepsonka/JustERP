@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from typing import Any, Final
 from uuid import UUID
 
+from erp_core.sdk import NOW, Increment, Table, update
 from erp_core.storage import S3Settings, attachment_key, get_s3_client, presigned_get_url
 
 from erp_printing.pdf import PageOptions, PdfUnavailableError
@@ -61,6 +62,89 @@ __all__ = [
 #: Custom events route to the ``default`` queue (§13.3); the runner
 #: dedupes redeliveries by the outbox row id (``event_id``).
 RENDER_EVENT_TYPE: Final[str] = "printing.render_requested"
+
+PRINT_FORMAT: Final = Table(
+    "printing.print_format",
+    columns=(
+        "name",
+        "entity_key",
+        "title",
+        "template",
+        "header_html",
+        "footer_html",
+        "header_first_page_html",
+        "footer_first_page_html",
+        "paper_size",
+        "orientation",
+        "margin_top_mm",
+        "margin_bottom_mm",
+        "margin_left_mm",
+        "margin_right_mm",
+        "custom_width_mm",
+        "custom_height_mm",
+        "show_page_numbers",
+        "show_watermark",
+        "is_default",
+        "disabled",
+        "is_system",
+        "template_version",
+        "modified_at",
+        "version",
+        "deleted_at",
+    ),
+)
+PRINT_FORMAT_VERSION: Final = Table(
+    "printing.print_format_version",
+    columns=(
+        "name",
+        "format_id",
+        "version_number",
+        "entity_key",
+        "title",
+        "template",
+        "header_html",
+        "footer_html",
+        "header_first_page_html",
+        "footer_first_page_html",
+        "paper_size",
+        "orientation",
+        "show_page_numbers",
+        "show_watermark",
+    ),
+)
+PRINT_JOB: Final = Table(
+    "printing.print_job",
+    columns=(
+        "name",
+        "format_id",
+        "entity_key",
+        "document_id",
+        "document_version",
+        "format_version",
+        "document_snapshot",
+        "status",
+        "requested_by",
+        "pdf_key",
+        "pdf_size",
+        "error",
+        "finished_at",
+        "modified_at",
+        "version",
+        "deleted_at",
+    ),
+)
+PRINT_LOG: Final = Table(
+    "printing.print_log",
+    columns=(
+        "name",
+        "entity_key",
+        "document_id",
+        "format_id",
+        "format_version",
+        "output_kind",
+        "requested_by",
+    ),
+)
 
 #: Snapshots are pinned document JSON; cap them so one render request
 #: cannot bloat the job row.
@@ -513,13 +597,13 @@ async def claim_job(connection: Any, *, job_id: UUID, tenant_id: UUID) -> PrintJ
     Returns ``None`` when another worker already claimed, rendered, or
     failed it, so redelivered messages never render twice.
     """
-    row = await connection.fetchrow(
-        "UPDATE printing.print_job SET status = 'rendering', modified_at = now()"
-        " WHERE id = $1 AND tenant_id = $2 AND status = 'queued' AND deleted_at IS NULL"
-        " RETURNING id, tenant_id, status, format_id, entity_key, document_id,"
-        " document_version, format_version, document_snapshot, requested_by",
+    row = await update(
+        connection,
+        PRINT_JOB,
         job_id,
-        tenant_id,
+        {"status": "rendering", "modified_at": NOW},
+        where={"status": "queued", "deleted_at": None},
+        tenant_id=tenant_id,
     )
     if row is None:
         return None
@@ -553,26 +637,38 @@ async def finish_job(
     connection: Any, *, job_id: UUID, tenant_id: UUID, pdf_key: str, pdf_size: int
 ) -> None:
     """Mark a claimed job done with its stored file."""
-    await connection.execute(
-        "UPDATE printing.print_job SET status = 'done', pdf_key = $3, pdf_size = $4,"
-        " finished_at = now(), modified_at = now(), version = version + 1"
-        " WHERE id = $1 AND tenant_id = $2 AND status = 'rendering'",
+    await update(
+        connection,
+        PRINT_JOB,
         job_id,
-        tenant_id,
-        pdf_key,
-        pdf_size,
+        {
+            "status": "done",
+            "pdf_key": pdf_key,
+            "pdf_size": pdf_size,
+            "finished_at": NOW,
+            "modified_at": NOW,
+            "version": Increment(1),
+        },
+        where={"status": "rendering"},
+        tenant_id=tenant_id,
     )
 
 
 async def fail_job(connection: Any, *, job_id: UUID, tenant_id: UUID, error: str) -> None:
     """Mark a claimed job failed with the (truncated) render error."""
-    await connection.execute(
-        "UPDATE printing.print_job SET status = 'failed', error = $3,"
-        " finished_at = now(), modified_at = now(), version = version + 1"
-        " WHERE id = $1 AND tenant_id = $2 AND status = 'rendering'",
+    await update(
+        connection,
+        PRINT_JOB,
         job_id,
-        tenant_id,
-        error[:2000],
+        {
+            "status": "failed",
+            "error": error[:2000],
+            "finished_at": NOW,
+            "modified_at": NOW,
+            "version": Increment(1),
+        },
+        where={"status": "rendering"},
+        tenant_id=tenant_id,
     )
 
 

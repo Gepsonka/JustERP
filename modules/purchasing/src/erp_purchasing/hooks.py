@@ -28,7 +28,7 @@ from typing import Any, Final
 from uuid import UUID
 
 from erp_core import errors
-from erp_core.sdk import cancel_document, submit_document
+from erp_core.sdk import Coalesce, Table, cancel_document, submit_document, update
 from erp_core.services import get_service_registry
 
 from erp_purchasing.totals import (
@@ -106,6 +106,16 @@ async def _order_id_by_name(connection: Any, *, tenant_id: UUID, name: str) -> U
     if row_id is None:
         raise errors.IntegrationError(f"{ORDER} totals hook cannot find order {name!r}")
     return UUID(str(row_id))
+
+
+ORDER_TABLE: Final = Table(
+    "purchasing.purchase_order",
+    columns=("subtotal", "tax_total", "grand_total", "approval_cents", "status"),
+)
+ORDER_LINE_TABLE: Final = Table(
+    "purchasing.purchase_order_line", columns=("amount", "rate", "tax_rate")
+)
+RECEIPT_TABLE: Final = Table("purchasing.purchase_receipt", columns=("stock_entry",))
 
 
 async def _order_lines(connection: Any, *, tenant_id: UUID, order_id: UUID) -> list[dict[str, Any]]:
@@ -189,25 +199,26 @@ async def _apply_order_totals(
     round_amount = resolve_rounder(services)
     for line in lines:
         amount = compute_line_amount(line, round_amount)
-        await connection.execute(
-            "UPDATE purchasing.purchase_order_line"
-            " SET amount = $1, rate = COALESCE(rate, 0), tax_rate = COALESCE(tax_rate, 0)"
-            " WHERE id = $2 AND tenant_id = $3",
-            amount,
+        # Blank rate / tax rate store as 0.
+        await update(
+            connection,
+            ORDER_LINE_TABLE,
             UUID(str(line["id"])),
-            tenant_id,
+            {"amount": amount, "rate": Coalesce(0), "tax_rate": Coalesce(0)},
+            tenant_id=tenant_id,
         )
     totals = compute_order_totals(lines, round_amount)
-    await connection.execute(
-        "UPDATE purchasing.purchase_order"
-        " SET subtotal = $1, tax_total = $2, grand_total = $3, approval_cents = $4"
-        " WHERE id = $5 AND tenant_id = $6",
-        totals.subtotal,
-        totals.tax_total,
-        totals.grand_total,
-        totals.approval_cents,
+    await update(
+        connection,
+        ORDER_TABLE,
         order_id,
-        tenant_id,
+        {
+            "subtotal": totals.subtotal,
+            "tax_total": totals.tax_total,
+            "grand_total": totals.grand_total,
+            "approval_cents": totals.approval_cents,
+        },
+        tenant_id=tenant_id,
     )
     return {
         "subtotal": totals.subtotal,
@@ -368,11 +379,8 @@ async def submit_order_on_submit(doc: Any, ctx: Any) -> None:
     connection, tenant_id, document_id = _request_state(ctx)
     if document_id is None:
         raise errors.IntegrationError(f"{ORDER} submit hook has no document id")
-    await connection.execute(
-        "UPDATE purchasing.purchase_order SET status = 'To Receive'"
-        " WHERE id = $1 AND tenant_id = $2",
-        document_id,
-        tenant_id,
+    await update(
+        connection, ORDER_TABLE, document_id, {"status": "To Receive"}, tenant_id=tenant_id
     )
     if isinstance(doc, dict):
         doc["status"] = "To Receive"
@@ -383,12 +391,7 @@ async def cancel_order_on_cancel(doc: Any, ctx: Any) -> None:
     connection, tenant_id, document_id = _request_state(ctx)
     if document_id is None:
         raise errors.IntegrationError(f"{ORDER} cancel hook has no document id")
-    await connection.execute(
-        "UPDATE purchasing.purchase_order SET status = 'Cancelled'"
-        " WHERE id = $1 AND tenant_id = $2",
-        document_id,
-        tenant_id,
-    )
+    await update(connection, ORDER_TABLE, document_id, {"status": "Cancelled"}, tenant_id=tenant_id)
     if isinstance(doc, dict):
         doc["status"] = "Cancelled"
 
@@ -572,12 +575,7 @@ async def _refresh_order_status(
         for line in remaining
     )
     status = "To Receive" if still_open else "Completed"
-    await connection.execute(
-        "UPDATE purchasing.purchase_order SET status = $1 WHERE id = $2 AND tenant_id = $3",
-        status,
-        order_id,
-        tenant_id,
-    )
+    await update(connection, ORDER_TABLE, order_id, {"status": status}, tenant_id=tenant_id)
     return status
 
 
@@ -642,11 +640,12 @@ async def submit_receipt_on_submit(doc: Any, ctx: Any) -> None:
     await submit_document(
         ctx.engine, STOCK_ENTRY, UUID(str(created["id"])), {"version": int(created["version"])}
     )
-    await connection.execute(
-        "UPDATE purchasing.purchase_receipt SET stock_entry = $1 WHERE id = $2 AND tenant_id = $3",
-        UUID(str(created["id"])),
+    await update(
+        connection,
+        RECEIPT_TABLE,
         document_id,
-        tenant_id,
+        {"stock_entry": UUID(str(created["id"]))},
+        tenant_id=tenant_id,
     )
     if isinstance(doc, dict):
         doc["stock_entry"] = str(created["id"])

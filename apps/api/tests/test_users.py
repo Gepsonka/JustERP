@@ -11,6 +11,7 @@ verification time.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import os
 import time
@@ -701,6 +702,48 @@ async def test_update_user_roles(setup: dict[str, Any]) -> None:
         demote = await client.patch(f"/api/v1/users/{tenant['admin_id']}", json={"role_ids": []})
         assert demote.status_code == 400
         assert "administrator" in demote.json()["detail"].lower()
+
+
+async def test_concurrent_direct_grants_of_one_role(setup: dict[str, Any]) -> None:
+    """Two requests granting the same new role at once: both succeed, one row.
+
+    Each request runs on its own pooled connection; the direct grant is an
+    upsert on the partial unique index ``uq_user_role_direct``, so the
+    second insert waits for the first and then does nothing.
+    """
+    tenant = setup["a"]
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        stock_role = await admin.fetchval(
+            "INSERT INTO core.role (tenant_id, name) VALUES ($1, 'Stock User') RETURNING id",
+            tenant["tenant_id"],
+        )
+    finally:
+        await admin.close()
+    roles = [str(tenant["sales_role"]), str(stock_role)]
+    ctx = _ctx_for(tenant["tenant_id"], tenant["admin_id"])
+    async with _client_for(ctx) as first, _client_for(ctx) as second:
+        responses = await asyncio.gather(
+            *(
+                client.patch(f"/api/v1/users/{tenant['member_id']}", json={"role_ids": roles})
+                for client in (first, second)
+            )
+        )
+    assert [response.status_code for response in responses] == [200, 200], [
+        response.text for response in responses
+    ]
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        grants = await admin.fetchval(
+            "SELECT count(*) FROM core.user_role WHERE tenant_id = $1 AND user_id = $2"
+            " AND role_id = $3 AND granted_via_profile_id IS NULL",
+            tenant["tenant_id"],
+            tenant["member_id"],
+            stock_role,
+        )
+    finally:
+        await admin.close()
+    assert grants == 1
 
 
 async def test_last_admin_guard_blocks_removal(setup: dict[str, Any]) -> None:

@@ -43,6 +43,7 @@ from uuid import UUID
 import asyncpg
 
 from erp_core.data.connection import TenantConnection
+from erp_core.data.writes import Increment, Table, upsert
 from erp_core.errors import IntegrationError, ValidationError
 
 __all__ = [
@@ -378,6 +379,9 @@ def counter_key(
     )
 
 
+NAMING_COUNTER: Final = Table("core.naming_counter", columns=("last_value",), key=("series_key",))
+
+
 async def allocate_series_value(
     connection: asyncpg.Connection | asyncpg.pool.PoolConnectionProxy,
     *,
@@ -391,16 +395,15 @@ async def allocate_series_value(
     the request connection the lock is held until commit (gap-free); on a
     short separate transaction it commits immediately (gaps on rollback).
     """
-    row = await connection.fetchrow(
-        "INSERT INTO core.naming_counter AS counter (tenant_id, series_key, last_value)"
-        " VALUES ($1, $2, 1)"
-        " ON CONFLICT (tenant_id, series_key)"
-        " DO UPDATE SET last_value = counter.last_value + 1"
-        " RETURNING last_value",
-        tenant_id,
-        series_key,
+    row = await upsert(
+        connection,
+        NAMING_COUNTER,
+        {"series_key": series_key, "last_value": 1},
+        conflict=["series_key"],
+        update={"last_value": Increment(1)},
+        tenant_id=tenant_id,
     )
-    if row is None:  # unreachable: INSERT ... RETURNING always yields a row
+    if row is None:  # unreachable: an upsert that updates always yields a row
         raise IntegrationError(f"Naming allocation for {series_key!r} returned no counter row")
     return int(row["last_value"])
 

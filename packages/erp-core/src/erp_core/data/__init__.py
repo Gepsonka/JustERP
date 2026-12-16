@@ -8,6 +8,10 @@ security (issue #343, ``ARCHITECTURE.md`` §6.4):
 - :class:`TenantConnection` (``tx.connection``) is the raw-SQL helper: it
   carries the tenant, and with the guard on it refuses any statement that is
   not provably confined to it (:func:`check_tenant_scope`);
+- :mod:`erp_core.data.writes` is the single write path (issue #356): every
+  INSERT, UPDATE and DELETE is built there from a declared :class:`Table`
+  and fires the table's before/after write hooks
+  (:mod:`erp_core.data.write_hooks`);
 - :func:`analyze` is the static proof both the runtime guard and the CI
   guard (``tools/ci/check_tenant_sql.py``) use.
 """
@@ -30,6 +34,49 @@ from erp_core.data.tenant_sql import (
     is_tenant_table,
     register_tenant_function,
 )
+from erp_core.data.write_hooks import (
+    HookRegistration,
+    RowChange,
+    WriteEvent,
+    WriteHook,
+    WriteHookRegistry,
+    after_write,
+    before_write,
+    write_hooks,
+)
+from erp_core.data.writes import (
+    NOW,
+    AddExcluded,
+    Append,
+    Cast,
+    Coalesce,
+    Column,
+    Excluded,
+    Expr,
+    In,
+    Increment,
+    InRows,
+    JsonbMerge,
+    Like,
+    Lt,
+    Ne,
+    NotIn,
+    NowMinus,
+    NowPlus,
+    Predicate,
+    RowStore,
+    Table,
+    WriteError,
+    delete,
+    delete_where,
+    insert,
+    insert_many,
+    raw_write,
+    update,
+    update_where,
+    upsert,
+    upsert_many,
+)
 
 if TYPE_CHECKING:
     from erp_core.store import EntityStore, TableStore
@@ -38,17 +85,56 @@ __all__ = [
     "GLOBAL_TABLES",
     "GUARD_ENV",
     "MEMBER_TABLES",
+    "NOW",
     "NULLABLE_TENANT_TABLES",
+    "AddExcluded",
+    "Append",
+    "Cast",
+    "Coalesce",
+    "Column",
     "EntityStore",
+    "Excluded",
+    "Expr",
+    "HookRegistration",
+    "In",
+    "InRows",
+    "Increment",
+    "JsonbMerge",
+    "Like",
+    "Lt",
+    "Ne",
+    "NotIn",
+    "NowMinus",
+    "NowPlus",
+    "Predicate",
+    "RowChange",
+    "RowStore",
     "ScopeAnalysis",
+    "Table",
     "TableStore",
     "TenantConnection",
     "TenantScopeError",
+    "WriteError",
+    "WriteEvent",
+    "WriteHook",
+    "WriteHookRegistry",
+    "after_write",
     "analyze",
+    "before_write",
     "check_tenant_scope",
+    "delete",
+    "delete_where",
     "guard_mode",
+    "insert",
+    "insert_many",
     "is_tenant_table",
+    "raw_write",
     "register_tenant_function",
+    "update",
+    "update_where",
+    "upsert",
+    "upsert_many",
+    "write_hooks",
 ]
 
 

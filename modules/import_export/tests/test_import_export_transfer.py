@@ -26,6 +26,7 @@ import httpx
 import pytest
 import pytest_asyncio
 from erp_core.controllers import ControllerRegistry
+from erp_core.data import WriteEvent, write_hooks
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.errors import ValidationError
@@ -465,6 +466,45 @@ async def test_run_creates_rows_and_reports_progress(seed: dict[str, Any]) -> No
 
     rerun = await _request(app, "POST", f"{IMPORT}/{job_id}/run", json={"column_mapping": {}})
     assert rerun.status_code == 400
+
+
+async def test_job_bookkeeping_writes_do_not_grow_with_rows(seed: dict[str, Any]) -> None:
+    """The transfer job row costs the same few writes for 2 rows as for 40 (#356).
+
+    Each imported row is its own document create (the lifecycle runs per
+    row by design); the job record around them is written a fixed number
+    of times, never once per row.
+    """
+    app = _app_for(seed["tenant_a"])
+    events: list[WriteEvent] = []
+
+    async def record(event: WriteEvent) -> None:
+        events.append(event)
+
+    registration = write_hooks.register("import_export.transfer_job", record, when="after")
+    shapes: list[list[tuple[str, int]]] = []
+    try:
+        for count in (2, 40):
+            rows = "".join(
+                f"Widget {count}-{index},w{count}-{index}@example.com\n" for index in range(count)
+            )
+            payload = ("Widget name,Email\n" + rows).encode()
+            events.clear()
+            job_id = (await _upload(app, payload, "w.csv")).json()["job"]["id"]
+            run = await _request(
+                app,
+                "POST",
+                f"{IMPORT}/{job_id}/run",
+                json={"column_mapping": {"Widget name": "widget_name", "Email": "email"}},
+            )
+            assert run.status_code == 200, run.text
+            assert run.json()["summary"]["created"] == count
+            shapes.append([(event.op, len(event.changes)) for event in events])
+    finally:
+        registration.remove()
+    assert shapes[0] == shapes[1]
+    assert shapes[0] == [("insert", 1), ("update", 1), ("update", 1)]
+    assert await _widget_count(seed["tenant_a"]) == 42
 
 
 async def test_validate_hook_rejects_row_like_the_api(seed: dict[str, Any]) -> None:

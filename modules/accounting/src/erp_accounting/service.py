@@ -25,6 +25,7 @@ from uuid import UUID
 import asyncpg
 from erp_core import errors
 from erp_core.ledger import LedgerEntry, post_entries
+from erp_core.sdk import NOW, Table, insert, update
 
 from erp_accounting import rules, statements
 from erp_accounting.posting import ACCOUNT, FISCAL_PERIOD, FISCAL_YEAR, GL_ENTRY
@@ -53,6 +54,26 @@ __all__ = [
 
 #: Service name other modules ask the registry for (``ARCHITECTURE.md`` §10.7).
 POSTING_SERVICE: Final = "accounting.posting"
+
+FISCAL_PERIOD_TABLE: Final = Table(
+    "accounting.fiscal_period",
+    columns=(
+        "name",
+        "fiscal_year",
+        "period_name",
+        "start_date",
+        "end_date",
+        "is_closed",
+        "deleted_at",
+        "owner_id",
+        "created_by",
+        "modified_by",
+    ),
+)
+FISCAL_YEAR_TABLE: Final = Table(
+    "accounting.fiscal_year", columns=("is_closed", "closed_by", "closed_at")
+)
+JOURNAL_ENTRY_TABLE: Final = Table("accounting.journal_entry", columns=("is_closing_entry",))
 
 
 @dataclass(frozen=True, slots=True)
@@ -519,20 +540,21 @@ async def generate_periods(
             period_name,
         )
         if existing is None:
-            row = await connection.fetchrow(
-                "INSERT INTO accounting.fiscal_period"
-                " (tenant_id, name, fiscal_year, period_name, start_date, end_date,"
-                "  owner_id, created_by, modified_by)"
-                " VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $7) RETURNING id",
-                tenant_id,
-                period_name,
-                fiscal_year_id,
-                period_name,
-                period_start,
-                period_end,
-                None,
+            row = await insert(
+                connection,
+                FISCAL_PERIOD_TABLE,
+                {
+                    "name": period_name,
+                    "fiscal_year": fiscal_year_id,
+                    "period_name": period_name,
+                    "start_date": period_start,
+                    "end_date": period_end,
+                    "owner_id": None,
+                    "created_by": None,
+                    "modified_by": None,
+                },
+                tenant_id=tenant_id,
             )
-            assert row is not None
             created.append(UUID(str(row["id"])))
         if cursor.month == 12:
             cursor = date(cursor.year + 1, 1, 1)
@@ -576,10 +598,8 @@ async def close_period(connection: asyncpg.Connection, *, tenant_id: UUID, perio
             "Periods must close in order: an earlier period is still open",
             field_errors=[{"field": "is_closed", "message": "close earlier periods first"}],
         )
-    await connection.execute(
-        "UPDATE accounting.fiscal_period SET is_closed = true WHERE id = $1 AND tenant_id = $2",
-        period_id,
-        tenant_id,
+    await update(
+        connection, FISCAL_PERIOD_TABLE, period_id, {"is_closed": True}, tenant_id=tenant_id
     )
 
 
@@ -594,12 +614,13 @@ async def reopen_period(
     """
     # Locked first: the row cannot vanish between the lock and the
     # update, so one statement both re-checks and flips.
-    updated = await connection.fetchval(
-        "UPDATE accounting.fiscal_period SET is_closed = false"
-        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL AND is_closed"
-        " RETURNING id",
+    updated = await update(
+        connection,
+        FISCAL_PERIOD_TABLE,
         period_id,
-        tenant_id,
+        {"is_closed": False},
+        where={"deleted_at": None, "is_closed": True},
+        tenant_id=tenant_id,
     )
     if updated is None:
         exists = await connection.fetchval(
@@ -787,21 +808,24 @@ async def close_fiscal_year(
         # so the close path stamps it directly — and re-reads the
         # version, because the platform version-bump trigger (#274)
         # moves it on every content-changing UPDATE.
-        marked_version = await connection.fetchval(
-            "UPDATE accounting.journal_entry SET is_closing_entry = true"
-            " WHERE id = $1 AND tenant_id = $2 RETURNING version",
+        marked = await update(
+            connection,
+            JOURNAL_ENTRY_TABLE,
             draft_id,
-            tenant_id,
+            {"is_closing_entry": True},
+            tenant_id=tenant_id,
         )
-        submitted = await submit_document(engine, _JE, draft_id, {"version": int(marked_version)})
+        assert marked is not None
+        submitted = await submit_document(
+            engine, _JE, draft_id, {"version": int(marked["version"])}
+        )
         closing_id = UUID(str(submitted["id"]))
-    await connection.execute(
-        "UPDATE accounting.fiscal_year"
-        " SET is_closed = true, closed_by = $3, closed_at = now()"
-        " WHERE id = $1 AND tenant_id = $2",
+    await update(
+        connection,
+        FISCAL_YEAR_TABLE,
         year_id,
-        tenant_id,
-        str(user_id),
+        {"is_closed": True, "closed_by": str(user_id), "closed_at": NOW},
+        tenant_id=tenant_id,
     )
     return YearCloseResult(fiscal_year=year_id, closing_entry=closing_id)
 
@@ -833,12 +857,12 @@ async def reopen_fiscal_year(
     )
     if locked is None:
         raise errors.NotFound(f"Unknown {FISCAL_YEAR} {year_id} in this tenant")
-    await connection.execute(
-        "UPDATE accounting.fiscal_year"
-        " SET is_closed = false, closed_by = NULL, closed_at = NULL"
-        " WHERE id = $1 AND tenant_id = $2",
+    await update(
+        connection,
+        FISCAL_YEAR_TABLE,
         year_id,
-        tenant_id,
+        {"is_closed": False, "closed_by": None, "closed_at": None},
+        tenant_id=tenant_id,
     )
     if cancel_closing_entry:
         row = await connection.fetchrow(

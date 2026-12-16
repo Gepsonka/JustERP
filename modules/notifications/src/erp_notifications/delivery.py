@@ -31,6 +31,7 @@ from uuid import UUID
 
 from erp_core.events import EventHandlerRegistry
 from erp_core.jobs import JobRegistry, ScheduleRegistry, job, scheduled
+from erp_core.sdk import NOW, In, Increment, Lt, NowMinus, delete_where, update
 
 from erp_notifications import service as notify_service
 from erp_notifications.config import get_smtp_settings
@@ -161,30 +162,36 @@ async def _mark_terminal(
     status: str,
     error: str | None = None,
 ) -> None:
-    await connection.execute(
-        "UPDATE notifications.notification_email"
-        " SET status = $2, attempts = attempts + 1, last_error = $3,"
-        " next_attempt_at = NULL, updated_at = now()"
-        " WHERE id = $1 AND tenant_id = $4",
+    await update(
+        connection,
+        notify_service.NOTIFICATION_EMAIL,
         email_id,
-        status,
-        error,
-        tenant_id,
+        {
+            "status": status,
+            "attempts": Increment(1),
+            "last_error": error,
+            "next_attempt_at": None,
+            "updated_at": NOW,
+        },
+        tenant_id=tenant_id,
     )
 
 
 async def _mark_attempt(
     connection: Any, *, tenant_id: UUID, email_id: UUID, error: str, next_attempt_at: datetime
 ) -> None:
-    await connection.execute(
-        "UPDATE notifications.notification_email"
-        " SET status = 'failed', attempts = attempts + 1, last_error = $2,"
-        " next_attempt_at = $3, updated_at = now()"
-        " WHERE id = $1 AND tenant_id = $4",
+    await update(
+        connection,
+        notify_service.NOTIFICATION_EMAIL,
         email_id,
-        error[:500],
-        next_attempt_at,
-        tenant_id,
+        {
+            "status": "failed",
+            "attempts": Increment(1),
+            "last_error": error[:500],
+            "next_attempt_at": next_attempt_at,
+            "updated_at": NOW,
+        },
+        tenant_id=tenant_id,
     )
 
 
@@ -300,12 +307,13 @@ async def send_email(ctx: Any, email_id: str) -> None:
 )
 async def prune_emails(ctx: Any) -> None:
     """Delete terminal email rows past the retention window (daily)."""
-    deleted = await ctx.connection.fetchval(
-        "WITH deleted AS (DELETE FROM notifications.notification_email"
-        " WHERE tenant_id = $2 AND status IN ('sent', 'dead')"
-        " AND updated_at < now() - make_interval(days => $1)"
-        " RETURNING 1) SELECT count(*) FROM deleted",
-        EMAIL_RETENTION_DAYS,
-        ctx.tenant_id,
+    deleted = await delete_where(
+        ctx.connection,
+        notify_service.NOTIFICATION_EMAIL,
+        {
+            "status": In(["sent", "dead"]),
+            "updated_at": Lt(NowMinus(timedelta(days=EMAIL_RETENTION_DAYS))),
+        },
+        tenant_id=ctx.tenant_id,
     )
-    logger.info("pruned %d terminal notification emails", deleted or 0)
+    logger.info("pruned %d terminal notification emails", len(deleted))
