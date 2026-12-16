@@ -63,17 +63,25 @@ WRITE_SQL_START = re.compile(
     r"(SELECT|WITH|INSERT|UPDATE|DELETE|MERGE|TRUNCATE|COPY)\b", re.IGNORECASE
 )
 
-#: A table reference: identifiers, quoted names, and placeholders a template
-#: fills in (``__fxN__`` f-string holes, ``%s``, ``{table}``).
-_TARGET = r'(?:"[^"]*"|[\w.%{}])+'
+#: One part of a table reference: a bare or quoted identifier, or a
+#: placeholder a template fills in (``__fxN__`` f-string holes, ``%s``,
+#: ``{table}``).
+_NAME = r'(?:"[^"]*"|[\w%{}]+)'
+
+#: A SQL-shaped table reference after the verb: ``schema.table`` (either part
+#: may be quoted or a placeholder), a quoted name, or a lone placeholder. A
+#: bare word is not enough, so prose such as "Delete from the list" or
+#: "Update the plan set up" is no write; every table of the platform is
+#: schema-qualified, so no real statement is missed.
+_TARGET = rf'(?:{_NAME}\.{_NAME}|"[^"]*"|%s|%\(\w+\)s|\{{[^}}]*\}}|__fx\d+__)'
 
 #: The write itself, anywhere in the statement (``WITH moved AS (DELETE ...)``).
 #: ``UPDATE ... SET`` only needs something after ``SET``: the assignments may
 #: be an expression (``n = n + 1``), ``NULL`` or a placeholder.
 WRITE = re.compile(
-    r"\b(?P<verb>(?:INSERT\s+INTO"
-    r"|DELETE\s+FROM"
-    r"|MERGE\s+INTO"
+    rf"\b(?P<verb>(?:INSERT\s+INTO\s+{_TARGET}"
+    rf"|DELETE\s+FROM\s+{_TARGET}"
+    rf"|MERGE\s+INTO\s+{_TARGET}"
     rf"|TRUNCATE\s+(?:TABLE\s+)?(?:ONLY\s+)?{_TARGET}"
     rf"|COPY\s+{_TARGET}(?:\s*\([^)]*\))?\s+FROM)(?!\w)"
     rf"|UPDATE\s+(?:ONLY\s+)?{_TARGET}(?:\s+(?:AS\s+)?(?!SET\b)\w+)?\s+SET(?!\w)\s*\S)",
