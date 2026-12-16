@@ -16,7 +16,9 @@ Tables the kernel's access and tenancy guards watch
 (:mod:`erp_core.kernel.access_guards`) are declared here whatever their
 number of writers: importing this module registers those write hooks, so a
 writer that takes its :class:`~erp_core.data.Table` from here always writes
-with the guards in place.
+with the guards in place (the API, worker and CLI also call
+:func:`~erp_core.kernel.access_guards.register_kernel_guards`, idempotent, at
+startup).
 """
 
 from __future__ import annotations
@@ -186,8 +188,9 @@ CHANGE_LOG: Final = Table(
 )
 
 # The kernel's access and tenancy guards are write hooks on the tables above
-# (issue #360). Registering them here means every writer of these tables, which
-# imports its Table from this module, writes with the guards in place.
-from erp_core.kernel import access_guards as _access_guards  # noqa: E402
-
-del _access_guards
+# (issue #360). The API, worker and CLI register them at startup
+# (``register_kernel_guards``, idempotent); importing the module here registers
+# them as well, so a script or test that writes these tables, importing its
+# Table from this module, writes with the guards too. (Imported last: the
+# guards module imports the tables above.)
+import erp_core.kernel.access_guards  # noqa: E402, F401
