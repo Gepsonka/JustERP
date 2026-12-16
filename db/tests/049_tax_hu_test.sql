@@ -7,7 +7,7 @@
 -- engine role cannot read or write another tenant. Real tables are used
 -- and the file ends with a rollback.
 begin;
-select plan(39);
+select plan(37);
 
 select has_schema('tax_hu', 'tax_hu schema exists');
 select has_table('tax_hu', 'tax_category', 'tax category table exists');
@@ -52,8 +52,8 @@ select has_function('tax_hu', 'is_finite_amount', '{numeric}',
   'tax pack money finiteness predicate exists');
 select has_trigger('tax_hu', 'tax_category', 'audit_change',
   'tax categories are audited');
-select has_trigger('invoicing', 'sales_invoice_tax', 'child_lifecycle_immutable',
-  'invoice tax rows freeze with their parent');
+select hasnt_trigger('invoicing', 'sales_invoice_tax', 'child_lifecycle_immutable',
+  'no child lifecycle trigger on invoice tax rows: a kernel write hook (#358)');
 
 -- A draft parent for the child checks, and a foreign tenant's category
 -- for the isolation checks.
@@ -242,16 +242,6 @@ select lives_ok(
   'engine scoped to tenant A inserts its own category');
 
 
-select throws_ok(
-  $$insert into invoicing.sales_invoice_tax
-     (tenant_id, parent_id, parent_field, idx, tax_code, tax_amount)
-     values ('11111111-1111-1111-1111-111111111111',
-       'c0c0c0c0-c0c0-c0c0-c0c0-c0c0c0c0c0c1', 'tax_breakdown', 1, 'HU-27', 27)$$,
-  'P0001'::char(5), null::text, 'tax rows of a submitted invoice are frozen');
-select throws_ok(
-  $$update invoicing.sales_invoice_tax set tax_amount = 1
-     where id = 'c1c1c1c1-c1c1-c1c1-c1c1-c1c1c1c1c1c1'$$,
-  'P0001'::char(5), null::text, 'submitted invoice tax rows cannot be updated');
 
 select * from finish();
 rollback;

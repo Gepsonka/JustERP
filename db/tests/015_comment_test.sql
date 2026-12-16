@@ -36,7 +36,7 @@ select ok(not has_table_privilege('public', 'core.comment',
   'public has no privileges on comment');
 
 select has_trigger('core', 'comment', 'audit_change', 'audit trigger kept');
-select has_trigger('core', 'comment', 'lifecycle_immutable', 'lifecycle trigger kept');
+select hasnt_trigger('core', 'comment', 'lifecycle_immutable', 'no lifecycle trigger: a kernel write hook (#358)');
 
 -- Metadata: a real entity with a Tenant Admin grant ---------------------------
 select ok(

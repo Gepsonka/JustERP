@@ -6,7 +6,7 @@
 -- invoices and locks matched statement lines. Real tables are used and
 -- the file ends with a rollback, so nothing persists.
 begin;
-select plan(39);
+select plan(38);
 
 select has_schema('payments', 'payments schema exists');
 select has_table('payments', 'payment_entry', 'payment entry table exists');
@@ -46,10 +46,10 @@ select ok(
   not has_function_privilege('public', 'payments.is_finite_amount(numeric)', 'execute'),
   'public cannot execute the money predicate');
 
-select has_trigger('payments', 'payment_entry', 'lifecycle_immutable',
-  'payment entries carry the lifecycle trigger');
-select has_trigger('payments', 'payment_allocation', 'child_lifecycle_immutable',
-  'payment allocations carry the child lifecycle trigger');
+select hasnt_trigger('payments', 'payment_entry', 'lifecycle_immutable',
+  'no lifecycle trigger on payment entries: a kernel write hook (#358)');
+select hasnt_trigger('payments', 'payment_allocation', 'child_lifecycle_immutable',
+  'no child lifecycle trigger on allocations: a kernel write hook (#358)');
 select has_trigger('payments', 'payment_allocation', 'check_payment_allocation',
   'payment allocations carry the allocation guard');
 select has_trigger('payments', 'bank_statement_line', 'lock_matched_statement_line',
@@ -204,10 +204,6 @@ select throws_ok(
 
 update payments.payment_entry set docstatus = 1
  where id = 'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e101';
-select throws_ok(
-  $$update payments.payment_allocation set allocated_amount = 10
-     where parent_id = 'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e101'$$,
-  'P0001'::char(5), null::text, 'allocations of a submitted payment are frozen');
 
 insert into payments.bank_account
   (id, tenant_id, name, bank_name, account, currency_code, owner_id,

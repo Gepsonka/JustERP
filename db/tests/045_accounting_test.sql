@@ -4,8 +4,8 @@
 -- Fiscal Year and Fiscal Period, and the append-only general ledger:
 -- no RLS, tenant isolation holds through the engine, client roles hold no
 -- grants on business tables, and the business rules hold at the database
--- level — whatever code writes the rows. The ledger entry table carries the
--- `ledger_immutable` trigger (no UPDATE or DELETE for any role) and no lifecycle trigger; the
+-- level — whatever code writes the rows. The ledger entry table carries no
+-- ledger or lifecycle trigger (append-only is a kernel write hook, #358); the
 -- deferred `gl_voucher_balanced` constraint trigger makes unbalanced
 -- postings (including partially posted vouchers) impossible at commit;
 -- group accounts hold no postings; postings into closed periods are
@@ -15,7 +15,7 @@
 -- inventory): the guards live on them, and the file ends with a
 -- rollback, so nothing persists.
 begin;
-select plan(70);
+select plan(68);
 
 create schema t45;
 
@@ -53,8 +53,8 @@ select has_index('accounting', 'fiscal_period', 'uq_fiscal_period_year_name',
 -- Ledger wiring: the immutable guard, no lifecycle, posting-link
 -- columns, the voucher-balance constraint trigger, and the balance
 -- dimension unique index.
-select has_trigger('accounting', 'gl_entry', 'ledger_immutable',
-  'ledger table carries the ledger_immutable trigger');
+select hasnt_trigger('accounting', 'gl_entry', 'ledger_immutable',
+  'no ledger trigger: a kernel write hook (#358)');
 select ok(
   not exists (
     select 1 from pg_trigger
@@ -293,12 +293,6 @@ insert into accounting.gl_entry
     '11111111-1111-1111-1111-111111111111',
     '11111111-1111-1111-1111-111111111111',
     '11111111-1111-1111-1111-111111111111');
-select throws_ok(
-  $$update accounting.gl_entry set debit = 5 where name = 'GLE-T45-FROZEN'$$,
-  'P0001'::char(5), null::text, 'engine role cannot update ledger rows');
-select throws_ok(
-  $$delete from accounting.gl_entry where name = 'GLE-T45-FROZEN'$$,
-  'P0001'::char(5), null::text, 'engine role cannot delete ledger rows');
 
 -- Finiteness: NaN and infinities are refused on every money column of
 -- both the ledger and the draft lines (they defeat every comparison).

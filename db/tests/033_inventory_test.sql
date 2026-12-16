@@ -4,11 +4,11 @@
 -- isolation holds through the engine, client roles
 -- hold no grants on business tables, and the business rules hold (unique
 -- codes and names per tenant, entry-type and positive-qty checks). The
--- stock ledger entry table carries the `ledger_immutable` trigger (no
--- UPDATE or DELETE for any role) and no lifecycle trigger; the Bin cache
--- table carries the dimension unique index the posting upsert needs.
+-- stock ledger entry table carries no trigger (append-only is a kernel
+-- write hook, #358); the Bin cache table carries the dimension unique
+-- index the posting upsert needs.
 begin;
-select plan(26);
+select plan(24);
 
 select has_schema('inventory', 'inventory schema exists');
 select has_table('inventory', 'item', 'item table exists');
@@ -39,10 +39,10 @@ select has_index('inventory', 'item', 'uq_item_tenant_id_code',
 select has_index('inventory', 'warehouse', 'uq_warehouse_tenant_id_name',
   'warehouse name uniqueness index exists');
 
--- Ledger wiring: the immutable guard, no lifecycle, posting-link columns,
+-- Ledger wiring: no trigger guards, posting-link columns,
 -- and the balance dimension unique index.
-select has_trigger('inventory', 'stock_ledger_entry', 'ledger_immutable',
-  'ledger table carries the ledger_immutable trigger');
+select hasnt_trigger('inventory', 'stock_ledger_entry', 'ledger_immutable',
+  'no ledger trigger: a kernel write hook (#358)');
 select ok(
   not exists (
     select 1 from pg_trigger
@@ -111,12 +111,6 @@ select is(
   (select count(*) from inventory.stock_ledger_entry
     where tenant_id = '00000000-0000-0000-0000-00000000003d')::int, 1,
   'engine role can insert ledger rows');
-select throws_ok(
-  $$update inventory.stock_ledger_entry set qty = 6 where name = 'SLE-T33-1'$$,
-  'P0001'::char(5), null::text, 'engine role cannot update ledger rows');
-select throws_ok(
-  $$delete from inventory.stock_ledger_entry where name = 'SLE-T33-1'$$,
-  'P0001'::char(5), null::text, 'engine role cannot delete ledger rows');
 reset role;
 
 select * from finish();

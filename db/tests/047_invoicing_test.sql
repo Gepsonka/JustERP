@@ -3,13 +3,14 @@
 -- Sales Invoice and Purchase Invoice (+ child lines) and the Invoice
 -- Settings singleton: no RLS, tenant isolation holds
 -- through the engine, client roles hold no grants on business
--- tables, child rows freeze with their parent, and the database checks
+-- tables (child rows freeze with their parent through a kernel write
+-- hook, #358), and the database checks
 -- hold the money/date/status rules whatever code writes the rows. The
 -- ledger itself (balanced vouchers) is asserted in 045; this file proves
 -- the invoice storage and guards. Real invoice tables are used and the
 -- file ends with a rollback, so nothing persists.
 begin;
-select plan(43);
+select plan(37);
 
 select has_schema('invoicing', 'invoicing schema exists');
 select has_table('invoicing', 'sales_invoice', 'sales invoice table exists');
@@ -58,19 +59,18 @@ select ok(
   'public cannot execute the money predicate');
 
 -- Lifecycle and audit wiring.
-select has_trigger('invoicing', 'sales_invoice', 'lifecycle_immutable',
-  'sales invoices carry the lifecycle trigger');
-select has_trigger('invoicing', 'sales_invoice_line', 'child_lifecycle_immutable',
-  'sales invoice lines carry the child lifecycle trigger');
+select hasnt_trigger('invoicing', 'sales_invoice', 'lifecycle_immutable',
+  'no lifecycle trigger on sales invoices: a kernel write hook (#358)');
+select hasnt_trigger('invoicing', 'sales_invoice_line', 'child_lifecycle_immutable',
+  'no child lifecycle trigger on sales invoice lines: a kernel write hook (#358)');
 select has_trigger('invoicing', 'purchase_invoice', 'audit_change',
   'purchase invoices are audited');
-select has_trigger('invoicing', 'purchase_invoice', 'lifecycle_immutable',
-  'purchase invoices carry the lifecycle trigger');
-select has_trigger('invoicing', 'purchase_invoice_line', 'child_lifecycle_immutable',
-  'purchase invoice lines carry the child lifecycle trigger');
+select hasnt_trigger('invoicing', 'purchase_invoice', 'lifecycle_immutable',
+  'no lifecycle trigger on purchase invoices: a kernel write hook (#358)');
+select hasnt_trigger('invoicing', 'purchase_invoice_line', 'child_lifecycle_immutable',
+  'no child lifecycle trigger on purchase invoice lines: a kernel write hook (#358)');
 
--- Business checks hold at the database level. Child checks need a draft
--- parent: the child lifecycle guard resolves it before the CHECKs run.
+-- Business checks hold at the database level, on rows of a draft parent.
 insert into invoicing.sales_invoice
   (id, tenant_id, name, customer, posting_date, owner_id, created_by, modified_by)
   values ('c0c0c0c0-c0c0-c0c0-c0c0-c0c0c0c0c0c0',
@@ -221,37 +221,7 @@ insert into invoicing.sales_invoice
     '11111111-1111-1111-1111-111111111111');
 set local role erp_engine;
 
-select throws_ok(
-  $$update invoicing.sales_invoice set customer = 'Changed'
-     where id = 'a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0b1'$$,
-  'P0001'::char(5), null::text, 'submitted invoice fields are frozen');
-select throws_ok(
-  $$insert into invoicing.sales_invoice_line
-     (tenant_id, name, parent_id, parent_field, idx, item, qty, rate,
-      owner_id, created_by, modified_by)
-     values ('11111111-1111-1111-1111-111111111111', 'L-47-SUB',
-       'a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0b1', 'lines', 0, 'Widget', 1, 10,
-       '11111111-1111-1111-1111-111111111111',
-       '11111111-1111-1111-1111-111111111111',
-       '11111111-1111-1111-1111-111111111111')$$,
-  'P0001'::char(5), null::text, 'child rows of a submitted invoice are frozen');
 
-select throws_ok(
-  $$update invoicing.sales_invoice_line set qty = 2
-     where id = 'd0d0d0d0-d0d0-d0d0-d0d0-d0d0d0d0d0d1'$$,
-  'P0001'::char(5), null::text, 'child rows of a submitted invoice cannot be updated');
-select throws_ok(
-  $$delete from invoicing.sales_invoice_line
-     where id = 'd0d0d0d0-d0d0-d0d0-d0d0-d0d0d0d0d0d1'$$,
-  'P0001'::char(5), null::text, 'child rows of a submitted invoice cannot be deleted');
-select throws_ok(
-  $$delete from invoicing.sales_invoice
-     where id = 'a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0d1'$$,
-  'P0001'::char(5), null::text, 'a submitted invoice cannot be deleted');
-select throws_ok(
-  $$update invoicing.purchase_invoice set supplier = 'Changed'
-     where id = 'a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0c1'$$,
-  'P0001'::char(5), null::text, 'submitted purchase invoice fields are frozen');
 select ok(
   exists (select 1 from audit.change_log
     where tenant_id = '11111111-1111-1111-1111-111111111111'
