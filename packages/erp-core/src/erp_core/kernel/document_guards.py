@@ -47,14 +47,17 @@ one) may change exactly its ``personal_data`` columns and custom keys plus
 bookkeeping, with ``docstatus`` pinned.
 
 Which tables are entity tables comes from the catalog (``meta.entity``):
-:func:`ensure_document_hooks` reads it once per process (again after the
-metadata cache is invalidated) when an engine transaction opens, the
+:func:`ensure_document_hooks` reads it at API and worker startup and, once
+per process (again after the metadata cache is invalidated), when an
+engine transaction opens; the
 metadata sync reloads it after it changed the catalog, and
 :func:`erp_core.store.entity_write_table` registers the entity it builds a
 table for. Registration is idempotent.
 
-Order on a table: the kernel's before hooks run first (registering them
-moves hooks registered earlier behind them), then module before hooks, then
+Order on a table: these before hooks run first (registering them moves
+hooks registered earlier behind them, module hooks and other kernel hooks
+alike; the access guards of :mod:`erp_core.kernel.access_guards` watch no
+entity table), then module before hooks, then
 the statement, then the after hooks (module guards are after hooks; the
 kernel's after registrations, which act on raw updates only, come last).
 Among the kernel's: the ledger or lifecycle guard, the tree guard, then the
