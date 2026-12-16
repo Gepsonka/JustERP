@@ -2,11 +2,15 @@
 --
 -- Payment Entry, its allocation child, the settings singleton and the
 -- bank statement tables: no RLS, client roles hold no
--- grants, the database refuses over-allocation/foreign/cancelled
--- invoices and locks matched statement lines. Real tables are used and
--- the file ends with a rollback, so nothing persists.
+-- grants, and the kernel's child lifecycle freezes allocations of a
+-- submitted payment. The allocation guard (over-allocation, foreign,
+-- cancelled and other-currency invoices) and the matched statement line
+-- lock are the module's write hooks since issue #359, tested in Python
+-- (`modules/payments/tests/test_payments_write_guards.py`); this file
+-- asserts no module trigger carries them. Real tables are used and the
+-- file ends with a rollback, so nothing persists.
 begin;
-select plan(39);
+select plan(28);
 
 select has_schema('payments', 'payments schema exists');
 select has_table('payments', 'payment_entry', 'payment entry table exists');
@@ -38,10 +42,6 @@ select has_index('payments', 'bank_statement_line', 'uq_bank_statement_line_fing
 
 select has_function('payments', 'is_finite_amount', '{numeric}',
   'money finiteness predicate exists');
-select has_function('payments', 'check_payment_allocation', '{}',
-  'allocation guard function exists');
-select has_function('payments', 'lock_matched_statement_line', '{}',
-  'matched line guard function exists');
 select ok(
   not has_function_privilege('public', 'payments.is_finite_amount(numeric)', 'execute'),
   'public cannot execute the money predicate');
@@ -50,10 +50,18 @@ select has_trigger('payments', 'payment_entry', 'lifecycle_immutable',
   'payment entries carry the lifecycle trigger');
 select has_trigger('payments', 'payment_allocation', 'child_lifecycle_immutable',
   'payment allocations carry the child lifecycle trigger');
-select has_trigger('payments', 'payment_allocation', 'check_payment_allocation',
-  'payment allocations carry the allocation guard');
-select has_trigger('payments', 'bank_statement_line', 'lock_matched_statement_line',
-  'statement lines carry the matched-line lock');
+select ok(
+  not exists (
+    select 1 from pg_trigger
+    where tgname in ('check_payment_allocation', 'lock_matched_statement_line')
+  ),
+  'no payments guard triggers: the rules are module write hooks');
+select ok(
+  not exists (
+    select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'payments' and p.prorettype = 'trigger'::regtype
+  ),
+  'no payments trigger functions');
 select has_trigger('payments', 'payment_entry', 'audit_change',
   'payment entries are audited');
 select has_column('payments', 'payment_settings', 'exchange_gain_loss_account',
@@ -119,17 +127,6 @@ insert into payments.payment_entry
     '11111111-1111-1111-1111-111111111111',
     '11111111-1111-1111-1111-111111111111');
 
-select throws_ok(
-  $$insert into payments.payment_allocation
-     (tenant_id, parent_id, parent_field, idx, invoice_type, invoice,
-      allocated_amount, owner_id)
-     values ('11111111-1111-1111-1111-111111111111',
-       'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e999', 'allocations', 0, 'Sales Invoice',
-       'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e001', 1,
-       '11111111-1111-1111-1111-111111111111')$$,
-  'P0001'::char(5), '[user-facing] Payment allocation names an unknown payment',
-  'an allocation under an unknown payment is refused');
-
 select lives_ok(
   $$insert into payments.payment_allocation
      (tenant_id, name, parent_id, parent_field, idx, invoice_type, invoice,
@@ -141,66 +138,6 @@ select lives_ok(
        '11111111-1111-1111-1111-111111111111',
        '11111111-1111-1111-1111-111111111111')$$,
   'a valid allocation is accepted');
-
--- Payment cap only: the invoice has 1000 open, the payment has 100, and
--- 40 is already allocated, so 70 exceeds the payment by 10.
-select throws_ok(
-  $$insert into payments.payment_allocation
-     (tenant_id, parent_id, parent_field, idx, invoice_type, invoice,
-      allocated_amount, owner_id)
-     values ('11111111-1111-1111-1111-111111111111',
-       'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e101', 'allocations', 1, 'Sales Invoice',
-       'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e001', 70,
-       '11111111-1111-1111-1111-111111111111')$$,
-  'P0001'::char(5), '[user-facing] Payment allocation exceeds the payment amount',
-  'allocations above the payment amount are refused');
-
--- Invoice cap only: 71 total is still under the payment's 100, but the
--- small invoice has only 30 open, so 31 exceeds its outstanding amount.
-select throws_ok(
-  $$insert into payments.payment_allocation
-     (tenant_id, parent_id, parent_field, idx, invoice_type, invoice,
-      allocated_amount, owner_id)
-     values ('11111111-1111-1111-1111-111111111111',
-       'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e101', 'allocations', 2, 'Sales Invoice',
-       'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e004', 31,
-       '11111111-1111-1111-1111-111111111111')$$,
-  'P0001'::char(5), '[user-facing] Payment allocation exceeds the invoice outstanding amount',
-  'allocations above the invoice outstanding are refused');
-
--- A real invoice owned by another tenant must read as unknown, not leak.
-select throws_ok(
-  $$insert into payments.payment_allocation
-     (tenant_id, parent_id, parent_field, idx, invoice_type, invoice,
-      allocated_amount, owner_id)
-     values ('11111111-1111-1111-1111-111111111111',
-       'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e101', 'allocations', 3, 'Sales Invoice',
-       'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e005', 1,
-       '11111111-1111-1111-1111-111111111111')$$,
-  'P0001'::char(5), '[user-facing] Payment allocation names an unknown invoice',
-  'another tenant invoice is refused');
-
-select throws_ok(
-  $$insert into payments.payment_allocation
-     (tenant_id, parent_id, parent_field, idx, invoice_type, invoice,
-      allocated_amount, owner_id)
-     values ('11111111-1111-1111-1111-111111111111',
-       'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e101', 'allocations', 4, 'Sales Invoice',
-       'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e002', 1,
-       '11111111-1111-1111-1111-111111111111')$$,
-  'P0001'::char(5), '[user-facing] Payment allocation names an invoice that is not submitted',
-  'a cancelled invoice cannot receive an allocation');
-
-select throws_ok(
-  $$insert into payments.payment_allocation
-     (tenant_id, parent_id, parent_field, idx, invoice_type, invoice,
-      allocated_amount, owner_id)
-     values ('11111111-1111-1111-1111-111111111111',
-       'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e101', 'allocations', 5, 'Sales Invoice',
-       'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e003', 1,
-       '11111111-1111-1111-1111-111111111111')$$,
-  'P0001'::char(5), '[user-facing] Payment allocation names an invoice in another currency',
-  'an invoice in another currency is refused');
 
 update payments.payment_entry set docstatus = 1
  where id = 'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e101';
@@ -230,23 +167,6 @@ insert into payments.bank_statement_line
     '11111111-1111-1111-1111-111111111111',
     '11111111-1111-1111-1111-111111111111',
     '11111111-1111-1111-1111-111111111111');
-select throws_ok(
-  $$update payments.bank_statement_line set description = 'Edited'
-     where id = 'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e301'$$,
-  'P0001'::char(5), '[user-facing] Matched bank statement lines are locked',
-  'a matched statement line is locked');
-select throws_ok(
-  $$delete from payments.bank_statement_line
-     where id = 'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e301'$$,
-  'P0001'::char(5), '[user-facing] Matched bank statement lines are locked',
-  'a matched statement line cannot be deleted');
-select throws_ok(
-  $$update payments.bank_statement_line
-     set payment_entry = null, status = 'Unmatched', matched_amount = 0,
-         description = 'Edited while un-matching'
-     where id = 'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e301'$$,
-  'P0001'::char(5), '[user-facing] Only the payment link can change while un-matching',
-  'un-matching cannot edit another field');
 select lives_ok(
   $$update payments.bank_statement_line
      set payment_entry = null, status = 'Unmatched', matched_amount = 0
