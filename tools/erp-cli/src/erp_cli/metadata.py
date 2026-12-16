@@ -18,11 +18,10 @@ from uuid import UUID
 import asyncpg
 import typer
 from erp_core import errors
-from erp_core.db import EngineTransaction
+from erp_core.db import EngineTransaction, resolve_database_url
 from erp_core.metadata.compiler import get_compiled_entity
 from erp_core.metadata.patches import PatchError
 
-from erp_cli.common import resolve_database_url
 
 metadata_app = typer.Typer(
     name="metadata",

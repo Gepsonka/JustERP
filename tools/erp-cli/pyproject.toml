@@ -6,7 +6,7 @@ requires-python = ">=3.12"
 dependencies = ["erp-core", "typer>=0.12", "asyncpg>=0.29", "pyyaml>=6", "packaging>=24"]
 
 [project.scripts]
-erp = "erp_cli.cli:app"
+erp = "erp_cli.cli:main"
 
 [tool.uv.sources]
 erp-core = { workspace = true }

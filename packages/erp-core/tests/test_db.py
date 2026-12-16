@@ -399,3 +399,21 @@ async def test_unknown_service_account_is_rejected(seed: SeedState, _pool_teardo
             principal_type="service",
         ):
             pytest.fail("unknown service account must not enter the transaction")
+
+
+def test_resolve_database_url_prefers_the_explicit_value(monkeypatch: pytest.MonkeyPatch) -> None:
+    from erp_core.db import resolve_database_url
+
+    monkeypatch.setenv("DATABASE_URL", "postgresql://env/db")
+    assert resolve_database_url("postgresql://flag/db") == "postgresql://flag/db"
+    assert resolve_database_url("") == "postgresql://env/db"
+
+
+def test_resolve_database_url_refuses_when_nothing_names_a_database(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from erp_core.db import MissingDatabaseUrlError, resolve_database_url
+
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    with pytest.raises(MissingDatabaseUrlError, match="set DATABASE_URL"):
+        resolve_database_url("")

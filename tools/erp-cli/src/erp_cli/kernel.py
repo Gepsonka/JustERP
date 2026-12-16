@@ -39,7 +39,7 @@ def sync(
     from erp_core.kernel.sync import sync_kernel_metadata
     from erp_core.metadata.sync import MetadataError
 
-    from erp_cli.common import resolve_database_url
+    from erp_core.db import resolve_database_url
 
     url = resolve_database_url(database_url)
     root = repo_root() if not repo_root_opt else __import__("pathlib").Path(repo_root_opt)

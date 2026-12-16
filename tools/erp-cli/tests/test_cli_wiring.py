@@ -239,3 +239,17 @@ def test_enable_plan_refuses_not_installed() -> None:
 def test_enable_plan_refuses_unknown_module() -> None:
     with pytest.raises(typer.BadParameter, match="unknown module"):
         _enable_plan(["ghostmod"], _manifests(), {"crm"})
+
+
+def test_main_reports_missing_database_url(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``erp`` without a database URL is a usage error, not a traceback."""
+    from erp_cli.cli import main
+
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setattr("sys.argv", ["erp", "db", "status"])
+    with pytest.raises(SystemExit) as exited:
+        main()
+    assert exited.value.code == 2
+    assert "set DATABASE_URL or pass --database-url" in capsys.readouterr().err

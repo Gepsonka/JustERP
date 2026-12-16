@@ -17,6 +17,7 @@ from pathlib import Path
 
 import asyncpg
 import typer
+from erp_core.db import resolve_database_url
 from erp_core.metadata.sync import MetadataError, SyncResult
 from erp_core.modules.manifest import ModuleManifest
 from erp_core.modules.migrations import MigrationChecksumError
@@ -26,7 +27,6 @@ from erp_cli.common import (
     manifests_or_error,
     ordered_for,
     repo_root,
-    resolve_database_url,
     validate_module_name,
 )
 

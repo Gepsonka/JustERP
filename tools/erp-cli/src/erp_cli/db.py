@@ -33,8 +33,9 @@ from urllib.parse import parse_qs, urlsplit, urlunsplit
 
 import asyncpg
 import typer
+from erp_core.db import resolve_database_url
 
-from erp_cli.common import repo_root, resolve_database_url
+from erp_cli.common import repo_root
 
 __all__ = [
     "LOCAL_HOSTS",

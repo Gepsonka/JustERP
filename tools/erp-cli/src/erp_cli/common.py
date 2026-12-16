@@ -89,10 +89,3 @@ def ordered_for(targets: list[str], manifests: dict[str, ModuleManifest]) -> lis
         wanted |= closure(target, manifests)
     return [name for name in order if name in wanted]
 
-
-def resolve_database_url(value: str) -> str:
-    """Use an explicit ``--database-url`` or fall back to ``$DATABASE_URL``."""
-    url = value or os.environ.get("DATABASE_URL", "")
-    if not url:
-        raise typer.BadParameter("set DATABASE_URL or pass --database-url")
-    return url

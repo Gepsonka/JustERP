@@ -29,7 +29,7 @@ import typer
 import yaml
 from erp_core import naming
 from erp_core.data.connection import TenantConnection
-from erp_core.db import EngineTransaction
+from erp_core.db import EngineTransaction, resolve_database_url
 from erp_core.metadata.compiler import get_compiled_entity
 from erp_core.modules.activation import plan_disable, plan_enable
 from erp_core.modules.errors import ModuleActivationError
@@ -40,7 +40,6 @@ from erp_cli.common import (
     manifests_or_error,
     ordered_for,
     repo_root,
-    resolve_database_url,
     validate_module_name,
 )
 
