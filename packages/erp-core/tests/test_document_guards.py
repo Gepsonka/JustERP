@@ -106,7 +106,7 @@ _TABLES = (
     ("entry", False, "ADD COLUMN amount numeric(18, 2)"),
     ("node", False, "ADD COLUMN parent uuid"),
 )
-_ENTITIES = (
+_ENTITIES: tuple[tuple[str, str, bool, dict[str, Any]], ...] = (
     (
         "t358.Doc",
         "t358.doc",
@@ -738,25 +738,38 @@ def test_the_catalog_names_the_rules() -> None:
 
 @pytest.fixture
 def module_hook() -> Iterator[list[str]]:
-    """A module before hook on ``t358.doc`` registered before the kernel's."""
+    """Module hooks on ``t358.doc`` (before and after) registered before the kernel's.
+
+    Module guards of #359 are after hooks; a module may also add before hooks.
+    """
     calls: list[str] = []
 
     async def guard(event: WriteEvent) -> None:
-        calls.append(event.op)
+        calls.append(f"{event.when} {event.op}")
 
     unregister_document_table("t358.doc")
-    registration = write_hooks.register("t358.doc", guard, when="before", module="t358")
+    registrations = [
+        write_hooks.register("t358.doc", guard, when=when, module="t358")
+        for when in ("before", "after")
+    ]
     register_document_table(DocumentTable("t358.doc", "t358.Doc"))
     try:
         yield calls
     finally:
-        registration.remove()
+        for registration in registrations:
+            registration.remove()
 
 
 async def test_kernel_rules_run_before_module_hooks(
     conn: TenantConnection, module_hook: list[str]
 ) -> None:
-    """Lifecycle immutability refuses before any module hook sees the write."""
+    """Lifecycle immutability refuses before any module hook sees the write (decision 7).
+
+    The kernel's before hooks go first even when a module registered earlier,
+    and a refusal never reaches a module's after hook, so a module guard's
+    own message for the same row (#359) stays unreachable, as with the
+    triggers.
+    """
     hooks = [
         registration.module for registration in write_hooks.registrations("t358.doc", "before")
     ]
@@ -770,7 +783,7 @@ async def test_kernel_rules_run_before_module_hooks(
     await _refusal(_set(conn, row, title="x"))
     assert module_hook == []
     await _set(conn, row, note="fine")
-    assert module_hook == ["update"]
+    assert module_hook == ["before update", "after update"]
 
 
 async def test_a_reload_after_invalidation_reads_the_catalog_again(
