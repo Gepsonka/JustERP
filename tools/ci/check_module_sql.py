@@ -23,6 +23,15 @@ through admin connections on purpose) and reports:
   scan sees only as a placeholder. Entity keys (``sales.SalesOrder``)
   are not table names and pass.
 
+A feature id may also be a table name (``masterdata.currency`` is both).
+So before the scan, every name bound exactly once in the file to a string
+constant (``CURRENCY = "masterdata.currency"``) is substituted where it is
+read, including inside f-strings and ``+`` concatenations: such a constant
+used in SQL is then a table in parsed SQL and is reported, while the same
+id passed to ``ctx.features``/``ctx.services`` stays exempt. Names that
+are parameters, attributes of another object or computed values stay
+opaque (``f"{schema}.t"`` with ``schema`` a parameter is not reported).
+
 The kernel's own schemas (``core``, ``meta``, ``queue``, ...) are not
 module schemas and are out of scope. There is no allow-list: every
 cross-module read has a service. Like the import guard this is a lint,
@@ -131,6 +140,7 @@ class _Visitor(ast.NodeVisitor):
         self.findings: list[Finding] = []
         self._inner: set[int] = set()
         self._docstrings: set[int] = set()
+        self.skip_constants: set[int] = set()
 
     def _foreign(self, schema: str) -> bool:
         return schema in self.modules.schemas and schema != self.owner
@@ -166,7 +176,8 @@ class _Visitor(ast.NodeVisitor):
         self._maybe_sql(node)
 
     def visit_Constant(self, node: ast.Constant) -> None:
-        if id(node) not in self._docstrings and isinstance(node.value, str):
+        skipped = id(node) in self._docstrings or id(node) in self.skip_constants
+        if not skipped and isinstance(node.value, str):
             match = _QUALIFIED_NAME.match(node.value)
             if (
                 match is not None
@@ -210,10 +221,79 @@ class _Visitor(ast.NodeVisitor):
         self.findings.append(Finding(self.path, line, table, reason))
 
 
+def _string_constants(tree: ast.Module) -> dict[str, ast.Constant]:
+    """Names bound exactly once in the file, to a string constant (the bound node)."""
+    bound: dict[str, list[ast.expr | None]] = {}
+    for node in ast.walk(tree):
+        targets: list[ast.expr] = []
+        value: ast.expr | None = None
+        if isinstance(node, ast.Assign):
+            targets, value = node.targets, node.value
+        elif isinstance(node, ast.AnnAssign):
+            targets, value = [node.target], node.value
+        elif isinstance(node, ast.arguments):
+            # A parameter of the same name is a run-time value, not the constant.
+            for arg in (*node.posonlyargs, *node.args, *node.kwonlyargs):
+                bound.setdefault(arg.arg, []).append(None)
+        elif isinstance(node, (ast.AugAssign, ast.For, ast.AsyncFor, ast.NamedExpr)):
+            target = getattr(node, "target", None)
+            if isinstance(target, ast.Name):
+                bound.setdefault(target.id, []).append(None)
+        for target in targets:
+            if isinstance(target, ast.Name):
+                bound.setdefault(target.id, []).append(value)
+    return {
+        name: values[0]
+        for name, values in bound.items()
+        if len(values) == 1
+        and isinstance(values[0], ast.Constant)
+        and isinstance(values[0].value, str)
+    }
+
+
+class _Inline(ast.NodeTransformer):
+    """Replace reads of single-assignment string constants with their value."""
+
+    def __init__(self, constants: dict[str, ast.Constant]) -> None:
+        self.constants = constants
+        #: names whose value was inlined somewhere (checked where it is read)
+        self.inlined: set[str] = set()
+
+    def _value(self, name: str) -> str:
+        self.inlined.add(name)
+        return str(self.constants[name].value)
+
+    def visit_Name(self, node: ast.Name) -> ast.expr:
+        if isinstance(node.ctx, ast.Load) and node.id in self.constants:
+            return ast.copy_location(ast.Constant(self._value(node.id)), node)
+        return node
+
+    def visit_JoinedStr(self, node: ast.JoinedStr) -> ast.expr:
+        values: list[ast.expr] = []
+        for value in node.values:
+            if (
+                isinstance(value, ast.FormattedValue)
+                and value.conversion == -1
+                and value.format_spec is None
+                and isinstance(value.value, ast.Name)
+                and value.value.id in self.constants
+            ):
+                values.append(ast.copy_location(ast.Constant(self._value(value.value.id)), value))
+            else:
+                values.append(self.visit(value))
+        node.values = values
+        return node
+
+
 def check_source(source: str, path: str, *, owner: str, modules: Modules) -> list[Finding]:
     """Every reference to another module's tables in one module source file."""
+    tree = ast.parse(source, filename=path)
+    inline = _Inline(_string_constants(tree))
+    tree = inline.visit(tree)
     visitor = _Visitor(path, owner=owner, modules=modules)
-    visitor.visit(ast.parse(source, filename=path))
+    # An inlined constant is judged where it is read, not where it is bound.
+    visitor.skip_constants = {id(inline.constants[name]) for name in inline.inlined}
+    visitor.visit(tree)
     return visitor.findings
 
 

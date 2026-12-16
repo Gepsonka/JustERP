@@ -119,3 +119,62 @@ def test_a_planted_cross_module_query_fails_the_scan(
     report = capsys.readouterr().out
     assert "modules/payments/src/erp_payments/documents.py" in report
     assert "accounting.account" in report
+
+
+@pytest.mark.parametrize(
+    ("source", "tables"),
+    [
+        # A feature id that is also a table, spliced into SQL through a constant.
+        (
+            'CURRENCY = "masterdata.currency"\nq = f"SELECT 1 FROM {CURRENCY} WHERE x = $1"',
+            ["masterdata.currency"],
+        ),
+        (
+            'UOM = "masterdata.uom"\nq = "SELECT 1 FROM " + UOM + " WHERE x = $1"',
+            ["masterdata.uom"],
+        ),
+        (
+            (
+                'from typing import Final\nCURRENCY: Final = "masterdata.currency"\n'
+                'def f():\n    return f"SELECT 1 FROM {CURRENCY}"'
+            ),
+            ["masterdata.currency"],
+        ),
+        # A CTE over another module's table.
+        (
+            'q = "WITH c AS (SELECT id FROM sales.sales_order) SELECT id FROM c"',
+            ["sales.sales_order"],
+        ),
+        ('q = \'SELECT 1 FROM "sales"."sales_order"\'', ["sales.sales_order"]),
+        (
+            'q = "SELECT 1 FROM invoicing.x i LEFT JOIN accounting.account a ON a.id = i.a"',
+            ["accounting.account"],
+        ),
+        ('q = "select 1 from Accounting.Account where TENANT_ID = $1"', ["accounting.account"]),
+    ],
+)
+def test_constants_ctes_quoting_and_case_are_resolved(source: str, tables: list[str]) -> None:
+    assert _tables(source) == tables
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        # The same feature id used as a feature or service id stays exempt.
+        (
+            'CURRENCY = "masterdata.currency"\nasync def f(ctx):\n'
+            "    return await ctx.features.available(CURRENCY)"
+        ),
+        'CURRENCY = "masterdata.currency"\ndef f(ctx):\n    return ctx.services.optional(CURRENCY)',
+        # A name bound twice is not a constant (left opaque, nothing to report).
+        'T = "masterdata.currency"\nT = other()\nq = f"SELECT 1 FROM {T}"',
+    ],
+)
+def test_feature_ids_outside_sql_stay_exempt(source: str) -> None:
+    assert _tables(source) == []
+
+
+def test_a_schema_passed_at_run_time_is_out_of_reach() -> None:
+    """Documented blind spot: ``f"{schema}.t"`` with ``schema`` a parameter is opaque."""
+    source = 'def f(schema):\n    return f"SELECT 1 FROM {schema}.sales_order"'
+    assert _tables(source) == []
