@@ -1,0 +1,432 @@
+"""The audit trail as kernel write hooks (issue #357, ARCHITECTURE.md §19).
+
+These rules used to be the ``audit.log_change`` and
+``audit.reject_unsafe_change_log_update`` triggers. Each test here fails
+when its hook is removed:
+
+- every write path of the layer (insert, bulk insert, update, upsert,
+  delete, raw writes) leaves one ``audit.change_log`` row per changed row,
+  with the trigger's ``to_jsonb`` diff, the actor and the request id;
+- a bulk write logs with one audit statement, whatever its size;
+- the audit log refuses deletes and every update but an anonymization
+  scrub of ``diff``.
+
+The scratch table ``t357.audited`` stands in for an entity table; rows use
+random tenant ids (no tenant row is needed) and are removed afterwards.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import uuid
+from collections.abc import AsyncIterator, Iterator
+from datetime import date
+from decimal import Decimal
+from typing import Any
+from uuid import UUID
+
+import asyncpg
+import pytest
+import pytest_asyncio
+from erp_core import errors
+from erp_core.data import (
+    NOW,
+    Increment,
+    Table,
+    TenantConnection,
+    delete,
+    insert,
+    insert_many,
+    raw_write,
+    update,
+    update_where,
+    upsert,
+)
+from erp_core.kernel import audit
+from erp_core.kernel.audit import (
+    KERNEL_AUDITED_TABLES,
+    audit_actor,
+    audit_request,
+    audit_scrub,
+    audit_table,
+    audited_tables,
+    ensure_entity_audit,
+)
+from erp_core.metadata.sync import PERMISSION
+from erp_core.tables import CHANGE_LOG
+
+ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
+ENGINE_DSN = os.environ.get(
+    "ENGINE_DATABASE_URL",
+    "postgresql://erp_engine:postgres@127.0.0.1:55433/justerp",
+)
+
+pytestmark = pytest.mark.db
+
+_PROBE_ROLE = "Audit Probe 357"
+
+AUDITED = Table(
+    "t357.audited",
+    columns=("name", "title", "amount", "payload", "blob", "tags", "due_on", "secret")
+    + ("modified_at", "modified_by", "version", "custom"),
+)
+
+
+@pytest_asyncio.fixture
+async def admin() -> AsyncIterator[asyncpg.Connection]:
+    connection = await asyncpg.connect(ADMIN_DSN)
+    await connection.execute("CREATE SCHEMA IF NOT EXISTS t357")
+    await connection.execute("DROP TABLE IF EXISTS t357.audited")
+    await connection.execute("SELECT core.create_entity_table('t357', 'audited', false)")
+    await connection.execute(
+        "ALTER TABLE t357.audited ADD COLUMN title text, ADD COLUMN amount numeric,"
+        " ADD COLUMN payload jsonb, ADD COLUMN blob bytea, ADD COLUMN tags text[],"
+        " ADD COLUMN due_on date, ADD COLUMN secret text"
+    )
+    audit.forget_column_types()
+    try:
+        yield connection
+    finally:
+        await connection.execute(
+            "DELETE FROM audit.change_log WHERE entity LIKE 't357.%' OR entity = 'test.manual'"
+        )
+        await connection.execute("DELETE FROM meta.permission WHERE role = $1", _PROBE_ROLE)
+        await connection.execute("DROP SCHEMA t357 CASCADE")
+        await connection.close()
+
+
+@pytest.fixture(autouse=True)
+def _audited_scratch() -> Iterator[None]:
+    """Audit the scratch tables (``secret`` redacted) for the test only."""
+    audit_table(AUDITED, redact=("secret",))
+    try:
+        yield
+    finally:
+        _unaudit(AUDITED.name)
+
+
+def _unaudit(table: str) -> None:
+    for registration in audit.write_hooks.registrations(table, "after"):
+        if registration.hook is audit._write_audit:  # noqa: SLF001 test-only unregistration
+            registration.remove()
+    audit._audited.pop(table, None)  # noqa: SLF001 test-only unregistration
+
+
+@pytest_asyncio.fixture
+async def engine() -> AsyncIterator[asyncpg.Connection]:
+    connection = await asyncpg.connect(ENGINE_DSN, statement_cache_size=0)
+    try:
+        yield connection
+    finally:
+        await connection.close()
+
+
+class _CountingWrites:
+    """Connection proxy that records the write statements sent to Postgres."""
+
+    def __init__(self, connection: Any) -> None:
+        self._connection = connection
+        self.writes: list[str] = []
+
+    async def fetch(self, query: str, *args: Any) -> Any:
+        words = query.split(None, 3)
+        verb = words[0].upper()
+        if verb in {"INSERT", "DELETE"}:
+            self.writes.append(words[2])  # INSERT INTO <t>, DELETE FROM <t>
+        elif verb == "UPDATE":
+            self.writes.append(words[1])
+        return await self._connection.fetch(query, *args)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._connection, name)
+
+
+async def _log(admin: asyncpg.Connection, tenant: UUID, entity: str = AUDITED.name) -> list[Any]:
+    rows = await admin.fetch(
+        "SELECT action, document_id, diff, actor, request_id FROM audit.change_log"
+        " WHERE tenant_id = $1 AND entity = $2 ORDER BY created_at, id",
+        tenant,
+        entity,
+    )
+    return [{**dict(row), "diff": json.loads(row["diff"])} for row in rows]
+
+
+async def _to_jsonb(admin: asyncpg.Connection, row_id: UUID) -> dict[str, Any]:
+    """The row as the old trigger rendered it (``to_jsonb(row)`` minus redactions)."""
+    text = await admin.fetchval(
+        "SELECT (to_jsonb(t) - 'secret')::text FROM t357.audited t WHERE id = $1", row_id
+    )
+    return dict(json.loads(text))
+
+
+async def test_insert_update_delete_leave_one_row_each(
+    admin: asyncpg.Connection, engine: asyncpg.Connection
+) -> None:
+    """Typed writes: insert, update and delete rows in the trigger's shape."""
+    tenant, actor = uuid.uuid4(), uuid.uuid4()
+    async with engine.transaction():
+        conn = TenantConnection(engine, tenant)
+        with audit_actor(actor), audit_request("req-357"):
+            row = await insert(
+                conn,
+                AUDITED,
+                {
+                    "name": "A-1",
+                    "title": "first",
+                    "amount": Decimal("10.50"),
+                    "payload": json.dumps({"nested": {"n": 1.5}, "list": [1, "x"]}),
+                    "blob": b"\x00\xff",
+                    "tags": ["red", "blue"],
+                    "due_on": date(2026, 12, 16),
+                    "secret": "hidden",
+                },
+            )
+    inserted = await _to_jsonb(admin, row["id"])
+    async with engine.transaction():
+        conn = TenantConnection(engine, tenant)
+        with audit_actor(actor), audit_request("req-357"):
+            await update(
+                conn,
+                AUDITED,
+                row["id"],
+                {"title": "second", "secret": "other", "modified_at": NOW, "version": Increment(1)},
+            )
+            # Bookkeeping only (and a redacted column): nothing to log.
+            await update(
+                conn, AUDITED, row["id"], {"modified_at": NOW, "secret": "x", "version": 9}
+            )
+            await delete(conn, AUDITED, row["id"])
+
+    log = await _log(admin, tenant)
+    assert [entry["action"] for entry in log] == ["insert", "update", "delete"]
+    assert {entry["document_id"] for entry in log} == {row["id"]}
+    assert {entry["actor"] for entry in log} == {actor}
+    assert {entry["request_id"] for entry in log} == {"req-357"}
+    # The insert diff is the stored row exactly as to_jsonb rendered it.
+    assert log[0]["diff"] == inserted
+    assert "secret" not in log[0]["diff"]
+    assert log[0]["diff"]["amount"] == 10.5
+    assert log[0]["diff"]["payload"] == {"nested": {"n": 1.5}, "list": [1, "x"]}
+    assert log[0]["diff"]["blob"] == "\\x00ff"
+    assert log[1]["diff"] == {"title": {"old": "first", "new": "second"}}
+    assert log[2]["diff"]["title"] == "second"
+    assert log[2]["diff"]["version"] == 9
+    # Exact numeric text, as to_jsonb keeps the scale.
+    assert await admin.fetchval(
+        "SELECT diff->>'amount' FROM audit.change_log WHERE tenant_id = $1 AND action = 'insert'",
+        tenant,
+    ) == "10.50"
+
+
+async def test_bulk_insert_writes_one_audit_statement(
+    admin: asyncpg.Connection, engine: asyncpg.Connection
+) -> None:
+    """N rows: N audit rows from ONE audit INSERT (set-based, decision 6)."""
+    tenant = uuid.uuid4()
+    for size in (3, 150):
+        counting = _CountingWrites(engine)
+        async with engine.transaction():
+            conn = TenantConnection(counting, tenant)
+            await insert_many(
+                conn,
+                AUDITED,
+                [{"name": f"B-{size}-{index}", "amount": index} for index in range(size)],
+            )
+            await update_where(conn, AUDITED, {"title": f"bulk {size}"}, {"title": None})
+        assert counting.writes == [
+            '"t357"."audited"',
+            '"audit"."change_log"',
+            '"t357"."audited"',
+            '"audit"."change_log"',
+        ]
+    log = await _log(admin, tenant)
+    assert [entry["action"] for entry in log].count("insert") == 153
+    assert [entry["action"] for entry in log].count("update") == 153
+
+
+async def test_upsert_logs_insert_then_update(
+    admin: asyncpg.Connection, engine: asyncpg.Connection
+) -> None:
+    tenant = uuid.uuid4()
+    async with engine.transaction():
+        conn = TenantConnection(engine, tenant)
+        first = await upsert(
+            conn,
+            AUDITED,
+            {"name": "U-1", "title": "new"},
+            conflict=["name"],
+            update={"title": "again"},
+        )
+        await upsert(
+            conn,
+            AUDITED,
+            {"name": "U-1", "title": "ignored"},
+            conflict=["name"],
+            update={"title": "again"},
+        )
+    log = await _log(admin, tenant)
+    assert [entry["action"] for entry in log] == ["insert", "update"]
+    assert {entry["document_id"] for entry in log} == {first["id"]}
+    assert log[1]["diff"] == {"title": {"old": "new", "new": "again"}}
+
+
+async def test_raw_writes_are_audited(admin: asyncpg.Connection, engine: asyncpg.Connection) -> None:
+    """raw_write fires the hooks: INSERT ... SELECT, UPDATE and DELETE are logged."""
+    tenant = uuid.uuid4()
+    async with engine.transaction():
+        conn = TenantConnection(engine, tenant)
+        inserted = await raw_write(
+            conn,
+            AUDITED,
+            "INSERT INTO t357.audited (tenant_id, name, title)"
+            " SELECT $1, 'R-' || g, 'raw' FROM generate_series(1, 2) g RETURNING *",
+            tenant,
+            op="insert",
+        )
+        await raw_write(
+            conn,
+            AUDITED,
+            "UPDATE t357.audited SET title = 'cooked' WHERE tenant_id = $1 RETURNING *",
+            tenant,
+            op="update",
+            pre_read={"title": "raw"},
+        )
+        await raw_write(
+            conn,
+            AUDITED,
+            "DELETE FROM t357.audited WHERE tenant_id = $1 RETURNING *",
+            tenant,
+            op="delete",
+            pre_read={"title": "cooked"},
+        )
+    log = await _log(admin, tenant)
+    assert sorted(entry["action"] for entry in log) == ["delete"] * 2 + ["insert"] * 2 + [
+        "update"
+    ] * 2
+    assert {entry["document_id"] for entry in log} == {row["id"] for row in inserted}
+    updates = [entry["diff"] for entry in log if entry["action"] == "update"]
+    assert updates == [{"title": {"old": "raw", "new": "cooked"}}] * 2
+
+
+async def test_rows_without_a_tenant_are_not_audited(
+    admin: asyncpg.Connection, engine: asyncpg.Connection
+) -> None:
+    """A global catalogue row (``meta.permission``) has nothing to attribute."""
+    assert PERMISSION.name in audited_tables()
+    before = await admin.fetchval(
+        "SELECT count(*) FROM audit.change_log WHERE entity = $1", PERMISSION.name
+    )
+    async with engine.transaction():
+        await insert(
+            engine,
+            PERMISSION,
+            {"entity_key": "core.Company", "role": _PROBE_ROLE, "permlevel": 0, "module": "core"},
+        )
+    after = await admin.fetchval(
+        "SELECT count(*) FROM audit.change_log WHERE entity = $1", PERMISSION.name
+    )
+    assert after == before
+
+
+async def test_no_actor_or_request_outside_their_context(
+    admin: asyncpg.Connection, engine: asyncpg.Connection
+) -> None:
+    tenant = uuid.uuid4()
+    async with engine.transaction():
+        await insert(TenantConnection(engine, tenant), AUDITED, {"name": "N-1"})
+    (entry,) = await _log(admin, tenant)
+    assert entry["actor"] is None
+    assert entry["request_id"] is None
+
+
+async def test_a_rolled_back_write_leaves_no_audit_row(
+    admin: asyncpg.Connection, engine: asyncpg.Connection
+) -> None:
+    tenant = uuid.uuid4()
+    with pytest.raises(RuntimeError):
+        async with engine.transaction():
+            await insert(TenantConnection(engine, tenant), AUDITED, {"name": "X-1"})
+            raise RuntimeError("roll back")
+    assert await _log(admin, tenant) == []
+
+
+# ---------------------------------------------------------------------------
+# The audit log is append-only
+# ---------------------------------------------------------------------------
+async def _manual_row(engine: asyncpg.Connection, tenant: UUID) -> dict[str, Any]:
+    with audit_request("req-manual"):
+        return await insert(
+            TenantConnection(engine, tenant),
+            CHANGE_LOG,
+            {"entity": "test.manual", "action": "sudo", "diff": json.dumps({"reason": "x"})},
+        )
+
+
+async def test_inserting_into_the_log_stamps_the_request_id(
+    admin: asyncpg.Connection, engine: asyncpg.Connection
+) -> None:
+    tenant = uuid.uuid4()
+    row = await _manual_row(engine, tenant)
+    assert row["request_id"] == "req-manual"
+
+
+async def test_log_rows_cannot_be_updated_outside_a_scrub(
+    admin: asyncpg.Connection, engine: asyncpg.Connection
+) -> None:
+    tenant = uuid.uuid4()
+    row = await _manual_row(engine, tenant)
+    key = (row["id"], row["created_at"])
+    conn = TenantConnection(engine, tenant)
+    with pytest.raises(errors.ImmutableDocument, match="only be updated by the anonymization"):
+        await update(conn, CHANGE_LOG, key, {"diff": json.dumps({"reason": "forged"})})
+    with audit_scrub(), pytest.raises(errors.ImmutableDocument, match="may only rewrite the diff"):
+        await update(conn, CHANGE_LOG, key, {"action": "insert"})
+    with audit_scrub():
+        scrubbed = await update(conn, CHANGE_LOG, key, {"diff": json.dumps({"reason": "***"})})
+    assert scrubbed is not None
+    stored = await admin.fetchrow(
+        "SELECT action, diff FROM audit.change_log WHERE id = $1", row["id"]
+    )
+    assert stored["action"] == "sudo"
+    assert json.loads(stored["diff"]) == {"reason": "***"}
+
+
+async def test_log_rows_cannot_be_deleted_or_rewritten_raw(
+    admin: asyncpg.Connection, engine: asyncpg.Connection
+) -> None:
+    tenant = uuid.uuid4()
+    row = await _manual_row(engine, tenant)
+    conn = TenantConnection(engine, tenant)
+    with audit_scrub(), pytest.raises(errors.ImmutableDocument, match="append-only"):
+        await delete(conn, CHANGE_LOG, (row["id"], row["created_at"]))
+    with audit_scrub(), pytest.raises(errors.ImmutableDocument, match="may only rewrite the diff"):
+        await raw_write(
+            conn,
+            CHANGE_LOG,
+            "UPDATE audit.change_log SET diff = '{}' WHERE tenant_id = $1 RETURNING *",
+            tenant,
+            op="update",
+            pre_read={"id": row["id"]},
+        )
+    assert await admin.fetchval("SELECT count(*) FROM audit.change_log WHERE id = $1", row["id"])
+
+
+# ---------------------------------------------------------------------------
+# Which tables
+# ---------------------------------------------------------------------------
+async def test_kernel_and_entity_tables_are_audited(
+    admin: asyncpg.Connection, engine: asyncpg.Connection
+) -> None:
+    """The kernel list at import, every meta.entity table once loaded."""
+    assert set(KERNEL_AUDITED_TABLES) <= audited_tables()
+    assert KERNEL_AUDITED_TABLES["core.tenant_asset"] == frozenset({"data"})
+    await ensure_entity_audit(TenantConnection(engine, uuid.uuid4()))
+    entity_tables = {
+        str(row["table_name"]) for row in await admin.fetch("SELECT table_name FROM meta.entity")
+    }
+    assert entity_tables
+    assert entity_tables <= audited_tables()
+    assert "audit.change_log" not in audited_tables()
+    with pytest.raises(ValueError, match="not audited"):
+        audit_table(CHANGE_LOG)
