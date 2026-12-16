@@ -13,8 +13,10 @@ tenant-scoped connection the caller already holds:
 - UUID/Decimal/date coercion on reads and writes,
 - the ``version`` optimistic-locking column on write.
 
-What the store does **not** do: permissions, record rules, hooks,
-validation, naming or audit. Those stay in the generic API (sections 11-12).
+Its writes go through the single write path (:mod:`erp_core.data.writes`),
+so the table's write hooks fire. What the store does **not** do:
+permissions, record rules, document lifecycle hooks, validation, naming or
+audit. Those stay in the generic API (sections 11-12).
 Module service code that already proved access (posting rules, pricing,
 jobs) uses the store to stop re-implementing tenant + soft-delete
 scoping by hand. Genuinely complex SQL — reporting builders, ledger
