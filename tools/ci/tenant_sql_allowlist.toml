@@ -16,6 +16,12 @@
 # --- Kernel ------------------------------------------------------------------
 
 [[allow]]
+path = "packages/erp-core/src/erp_core/kernel/audit.py"
+scope = "_dependents"
+reason = "Audit of a foreign-key cascade: the dependent table comes from the catalogue; under a tenant parent the statement adds tenant_id = $2 bound to the deleting tenant, and under a global parent (a user) the cascade itself spans tenants, each audit row keeping its own row's tenant."
+findings = 1
+
+[[allow]]
 path = "packages/erp-core/src/erp_core/store.py"
 scope = "EntityStore.find_by_id"
 reason = "Dynamic entity table; the clause list starts with tenant_id = $1 bound to the store's tenant."
