@@ -16,7 +16,8 @@ import base64
 import os
 import time
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Iterator
+from contextlib import contextmanager
 from typing import Any
 from uuid import UUID
 
@@ -37,8 +38,17 @@ from erp_api.main import create_app
 from erp_api.users import VerifiedClaims, get_verified_claims
 from erp_core import errors as core_errors
 from erp_core.auth import JwtSettings, JwtVerifier
+from erp_core.data import Table, TenantConnection, WriteEvent, insert, write_hooks
+from erp_core.data.write_hooks import WriteWhen
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, configure_verifier, get_request_context
+from erp_core.tables import (
+    ROLE_PROFILE,
+    ROLE_PROFILE_ROLE,
+    TENANT_MEMBER,
+    USER_ROLE,
+    USER_ROLE_PROFILE,
+)
 from erp_core.testing import create_identity_user, delete_identity_user
 from fastapi import FastAPI
 
@@ -814,23 +824,114 @@ async def test_demoting_the_only_active_admin_is_a_400(setup: dict[str, Any]) ->
         assert demote.json()["detail"] == _LAST_ADMIN
 
 
-async def test_concurrent_remove_and_deactivate_never_deadlock(setup: dict[str, Any]) -> None:
-    """Removing and deactivating one member at once: both queue on the admin lock.
+@contextmanager
+def _pause_once(table: Table, when: WriteWhen, op: str) -> Iterator[None]:
+    """Hold the first ``op`` write on ``table`` for half a second (test-only hook).
 
-    Without the lock-first order the two requests took the administrator lock
-    and the membership row in opposite orders and one died in a deadlock (500).
+    Registered after the kernel hooks, so a before pause runs once the write
+    layer has locked the rows, and the concurrent request runs meanwhile.
+    """
+    fired = False
+
+    async def pause(event: WriteEvent) -> None:
+        nonlocal fired
+        if event.op == op and not fired:
+            fired = True
+            await asyncio.sleep(0.5)
+
+    registration = write_hooks.register(table, pause, when=when)
+    try:
+        yield
+    finally:
+        registration.remove()
+
+
+async def _race(first: Awaitable[httpx.Response], second: Awaitable[httpx.Response]) -> list[int]:
+    """Start ``first``, then ``second`` while ``first`` is paused; their statuses."""
+
+    async def later() -> httpx.Response:
+        await asyncio.sleep(0.15)
+        return await second
+
+    responses = await asyncio.gather(first, later())
+    return [response.status_code for response in responses]
+
+
+async def test_deactivate_takes_the_admin_lock_first(setup: dict[str, Any]) -> None:
+    """Deactivate (paused on the membership row) ‖ remove: no deadlock.
+
+    Without the lock-first call the deactivation held the membership row and
+    waited for the administrator lock that the removal held while it waited
+    for the row: a deadlock (409 or 500).
     """
     tenant = setup["a"]
     member_path = f"/api/v1/users/{tenant['member_id']}"
     ctx = _ctx_for(tenant["tenant_id"], tenant["admin_id"])
-    async with _client_for(ctx) as first, _client_for(ctx) as second:
-        removed, deactivated = await asyncio.gather(
-            first.delete(member_path), second.post(f"{member_path}/deactivate")
+    with _pause_once(TENANT_MEMBER, "before", "upsert"):
+        async with _client_for(ctx) as first, _client_for(ctx) as second:
+            statuses = await _race(
+                first.post(f"{member_path}/deactivate"), second.delete(member_path)
+            )
+    assert statuses == [200, 204], statuses
+
+
+async def test_update_user_takes_the_admin_lock_first(setup: dict[str, Any]) -> None:
+    """PATCH (type change, then demotion; paused on the row) ‖ deactivate: no deadlock."""
+    tenant = setup["a"]
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        admin_role = await admin.fetchval(
+            "SELECT id FROM core.role WHERE tenant_id = $1 AND name = 'Tenant Admin'",
+            tenant["tenant_id"],
         )
-    statuses = sorted([removed.status_code, deactivated.status_code])
-    assert all(code < 500 for code in statuses), [removed.text, deactivated.text]
-    assert removed.status_code == 204, removed.text
-    assert deactivated.status_code in (200, 404), deactivated.text
+        await insert(
+            TenantConnection(admin, tenant["tenant_id"]),
+            USER_ROLE,
+            {"user_id": tenant["member_id"], "role_id": admin_role},
+        )
+    finally:
+        await admin.close()
+    member_path = f"/api/v1/users/{tenant['member_id']}"
+    ctx = _ctx_for(tenant["tenant_id"], tenant["admin_id"])
+    with _pause_once(TENANT_MEMBER, "before", "update"):
+        async with _client_for(ctx) as first, _client_for(ctx) as second:
+            statuses = await _race(
+                first.patch(
+                    member_path,
+                    json={"user_type": "portal", "role_ids": [str(tenant["sales_role"])]},
+                ),
+                second.post(f"{member_path}/deactivate"),
+            )
+    assert statuses == [200, 200], statuses
+
+
+async def test_remove_user_takes_the_admin_lock_first(setup: dict[str, Any]) -> None:
+    """Remove (paused on the profile assignment) ‖ unassign that profile: no deadlock."""
+    tenant = setup["a"]
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        scoped = TenantConnection(admin, tenant["tenant_id"])
+        profile_id = (await insert(scoped, ROLE_PROFILE, {"name": "Racers"}))["id"]
+        await insert(
+            scoped, ROLE_PROFILE_ROLE, {"profile_id": profile_id, "role_id": tenant["sales_role"]}
+        )
+        await insert(
+            scoped, USER_ROLE_PROFILE, {"user_id": tenant["member_id"], "profile_id": profile_id}
+        )
+    finally:
+        await admin.close()
+    member_path = f"/api/v1/users/{tenant['member_id']}"
+    ctx = _ctx_for(tenant["tenant_id"], tenant["admin_id"])
+    with _pause_once(USER_ROLE_PROFILE, "before", "delete"):
+        async with _client_for(ctx) as first, _client_for(ctx) as second:
+            statuses = await _race(
+                first.delete(member_path),
+                second.delete(
+                    f"/api/v1/access/role-profiles/{profile_id}/members/{tenant['member_id']}"
+                ),
+            )
+    assert statuses[0] == 204, statuses
+    assert statuses[1] in (204, 404), statuses
 
 
 # ---------------------------------------------------------------------------
