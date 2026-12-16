@@ -10,7 +10,7 @@
 -- asserts no module trigger carries them. Real tables are used and the
 -- file ends with a rollback, so nothing persists.
 begin;
-select plan(27);
+select plan(26);
 
 select has_schema('payments', 'payments schema exists');
 select has_table('payments', 'payment_entry', 'payment entry table exists');
