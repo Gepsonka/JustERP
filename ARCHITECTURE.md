@@ -1216,7 +1216,7 @@ See Section 14.
 11. Controller     before_insert
 12. Write          INSERT parent + child rows (tenant_id from the request; composite keys apply)
 13. Controller     after_insert
-14. Audit          Audit trigger records the change (same transaction)
+14. Audit          The audit hook records the change (same transaction)
 15. Outbox         Insert event 'sales.SalesOrder.created' (same transaction)
 16. Commit         COMMIT (all or nothing)
 17. After commit   Run registered after_commit callbacks (cache busts, realtime hints)
