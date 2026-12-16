@@ -54,7 +54,12 @@ and memoized for the transaction on its
 call on a plain connection). Code that changes enablement inside a
 transaction drops the memo
 (:meth:`~erp_core.data.TenantConnection.forget_enabled_modules`), as
-:mod:`erp_core.modules.lifecycle` does.
+:mod:`erp_core.modules.lifecycle` does, and a savepoint taken through the
+wrapper that rolls back drops it too. One wrapper per transaction is a
+convention (see :class:`~erp_core.data.TenantConnection`).
+For an ``all_tenants`` raw write the enablement is read once per tenant,
+before the statement, and used for the before and the after phase.
+
 Register them when the owning module's code is imported or set up::
 
     from erp_core.data import WriteEvent, after_write
@@ -125,7 +130,11 @@ class WriteEvent:
 
     @property
     def assigned(self) -> frozenset[str]:
-        """The columns the statement assigns (keys of :attr:`assignments`)."""
+        """The columns the statement assigns (keys of :attr:`assignments`).
+
+        For hooks that react to particular columns; the version bump of
+        #358 is its first product use.
+        """
         return frozenset(self.assignments)
 
 
