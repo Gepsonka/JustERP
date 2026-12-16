@@ -101,7 +101,7 @@ class HandlerContext:
     """What handlers receive next to the event: tenant + engine connection.
 
     ``connection`` is inside the handler's engine transaction: every query
-    on it sees forced RLS scoped to ``tenant_id`` and commits atomically
+    on it is scoped to ``tenant_id`` by the engine and commits atomically
     with the delivery record.
     """
 

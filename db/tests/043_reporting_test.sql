@@ -1,5 +1,5 @@
 -- pgTAP: saved reports, dashboards and report runs (issue #53).
--- The tables are tenant-scoped infrastructure: engine-only access, forced
+-- The tables are tenant-scoped infrastructure: engine-only access, no
 -- RLS, no client-role grants, the kind/status allowlists, and the run
 -- target rule. Scratch schema is t43 (created below; the name MUST match
 -- the file number). Run with `erp db test`.

@@ -44,7 +44,7 @@ insert into core.service_account (tenant_id, auth_user_id, owner_user_id, scopes
   ('bbbbbbbb-0000-0000-0000-00000000000b', '55555555-0000-0000-0000-000000000005',
    '44444444-0000-0000-0000-000000000004', array['invoices:read', 'invoices:write'], 'billing sync', true);
 
--- Table shape, RLS, grants for the new service_account table.
+-- Table shape and grants for the new service_account table.
 select has_table('core', 'service_account', 'core.service_account exists');
 select columns_are('core', 'service_account',
   array['id', 'tenant_id', 'auth_user_id', 'owner_user_id', 'scopes', 'purpose', 'enabled', 'created_at', 'last_used_at'],

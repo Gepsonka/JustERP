@@ -1,6 +1,6 @@
 -- pgTAP: migration 0049 tenant language defaults and string overrides (issue #254).
 -- Columns, defaults, the allowed-list ceiling, the new customization kind,
--- and unchanged RLS/grants. Run with `erp db test`.
+-- and unchanged grants. Run with `erp db test`.
 begin;
 select plan(13);
 

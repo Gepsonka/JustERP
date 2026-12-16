@@ -8,7 +8,7 @@ the ``custom`` JSONB column, and the ETag fingerprint moves on every
 change so cached metadata is refreshed.
 
 Only users with the Tenant Admin role may write; reading the field list
-needs the entity ``read`` grant. Tenant isolation comes from RLS on
+needs the entity ``read`` grant. Tenant isolation comes from the engine's tenant scoping of
 ``meta.customization`` plus per-request cache invalidation — another
 tenant never sees or touches the field. Deleting a field deactivates it:
 the row disappears from metadata but stored ``custom`` values stay, and
@@ -481,7 +481,7 @@ async def delete_custom_field(
 #
 # The Customize dialog's "Form layout" and field-manager tabs build on
 # these endpoints. They follow the custom-field style above: tenant-scoped
-# through RLS on ``meta.customization``, ``Tenant Admin`` for writes, the
+# through the engine's tenant scoping of ``meta.customization``, ``Tenant Admin`` for writes, the
 # shared kind registry plus the patch engine for validation (reusing the
 # same functions the compiler calls, never a parallel mechanism), and
 # cache invalidation on every write (the audit trail comes from the

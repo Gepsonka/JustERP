@@ -2,11 +2,10 @@
 --
 -- Account (the first real tree entity), Journal Entry (+ child lines),
 -- Fiscal Year and Fiscal Period, and the append-only general ledger:
--- RLS is enabled and forced, tenant isolation holds through the engine
--- role, client roles hold no grants on business tables, and the
--- business rules hold at the database level — whatever code writes the
--- rows. The ledger entry table carries the `ledger_immutable` trigger
--- (no UPDATE or DELETE for any role) and no lifecycle trigger; the
+-- no RLS, tenant isolation holds through the engine, client roles hold no
+-- grants on business tables, and the business rules hold at the database
+-- level — whatever code writes the rows. The ledger entry table carries the
+-- `ledger_immutable` trigger (no UPDATE or DELETE for any role) and no lifecycle trigger; the
 -- deferred `gl_voucher_balanced` constraint trigger makes unbalanced
 -- postings (including partially posted vouchers) impossible at commit;
 -- group accounts hold no postings; postings into closed periods are

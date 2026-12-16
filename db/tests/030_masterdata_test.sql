@@ -1,8 +1,8 @@
 -- pgTAP: masterdata reference tables (issue #45, ARCHITECTURE.md §20, §22).
 --
 -- Proves the module migration created tenant-scoped tables with the
--- business columns, forced RLS, the tenant_isolation policy, no client
--- grants, the uniqueness and check constraints, and row-level isolation
+-- business columns, no RLS or policy, no client
+-- grants, the uniqueness and check constraints, and composite tenant keys
 -- between tenants. The dynamic 009 suite covers these tables too; this
 -- file pins the module's own contracts.
 begin;

@@ -1,10 +1,9 @@
 -- pgTAP: Sales module tables (issue #48, ARCHITECTURE.md §6.4, §22).
 --
 -- Quotation, Sales Order, Delivery Note (+ child lines) and Item Price:
--- RLS is enabled and forced, tenant isolation holds through the engine
--- role, client roles hold no grants on business tables, and the business
--- rules hold (naming series uniqueness per tenant via the standard
--- unique index, status and range checks, strictly positive quantities).
+-- no RLS, tenant isolation holds through the engine, client roles hold no
+-- grants on business tables, and the business rules hold (naming series
+-- uniqueness per tenant via the standard unique index, status and range checks, strictly positive quantities).
 begin;
 select plan(25);
 

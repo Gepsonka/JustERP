@@ -1,5 +1,5 @@
 -- pgTAP: naming counter table (issue #10).
--- Forced RLS, tenant isolation, engine-only grants. Run with `erp db test`.
+-- Tenant key, engine-only grants, no RLS. Run with `erp db test`.
 begin;
 select plan(9);
 

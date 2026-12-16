@@ -1,7 +1,7 @@
 -- pgTAP: Payments module tables and guards (issue #61, ARCHITECTURE.md §6.4, §20, §22).
 --
 -- Payment Entry, its allocation child, the settings singleton and the
--- bank statement tables: RLS is enabled and forced, client roles hold no
+-- bank statement tables: no RLS, client roles hold no
 -- grants, the database refuses over-allocation/foreign/cancelled
 -- invoices and locks matched statement lines. Real tables are used and
 -- the file ends with a rollback, so nothing persists.

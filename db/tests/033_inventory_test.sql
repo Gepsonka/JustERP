@@ -1,7 +1,7 @@
 -- pgTAP: Inventory module tables (issue #50, ARCHITECTURE.md §6.4, §22).
 --
--- Item, Warehouse, Stock Entry (+ child lines): RLS is enabled and
--- forced, tenant isolation holds through the engine role, client roles
+-- Item, Warehouse, Stock Entry (+ child lines): no RLS, tenant
+-- isolation holds through the engine, client roles
 -- hold no grants on business tables, and the business rules hold (unique
 -- codes and names per tenant, entry-type and positive-qty checks). The
 -- stock ledger entry table carries the `ledger_immutable` trigger (no

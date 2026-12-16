@@ -1,8 +1,8 @@
 -- pgTAP: Purchasing module tables (issue #49, ARCHITECTURE.md §6.4, §22).
 --
 -- Supplier, Purchase Order (+ child lines), Purchase Receipt (+ child
--- lines): RLS is enabled and forced, tenant isolation holds through
--- the engine role, client roles hold no grants on business tables, and
+-- lines): no RLS, tenant isolation holds through
+-- the engine, client roles hold no grants on business tables, and
 -- the business rules hold (supplier name unique per tenant, order
 -- status choices, positive line quantities, 0-100 tax rates).
 begin;

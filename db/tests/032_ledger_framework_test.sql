@@ -1,7 +1,7 @@
 -- pgTAP: ledger append-only helper (ARCHITECTURE.md §20; issue #46).
 --
--- `core.apply_ledger_standards` wires an entity table as a ledger: forced
--- RLS with the tenant-isolation policy, the service-managed posting-link
+-- `core.apply_ledger_standards` wires an entity table as a ledger: the
+-- tenant key (no RLS), the service-managed posting-link
 -- columns, and the `ledger_immutable` trigger that rejects UPDATE and
 -- DELETE for every role (engine included). Inserts stay open, and the
 -- lifecycle trigger is gone (ledger rows have no docstatus lifecycle).

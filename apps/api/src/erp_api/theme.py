@@ -3,7 +3,7 @@
 ``GET /api/v1/meta/theme`` returns the tenant's theme override plus the
 compiled CSS; ``PUT``/``DELETE`` manage it (Tenant Admin only). The
 override is one ``meta.customization`` row (``target='theme'``,
-``kind='theme'``), so tenant isolation comes from RLS exactly like every
+``kind='theme'``), so tenant isolation comes from the engine's tenant scoping exactly like every
 other customization, writes are audited by the same trigger, and another
 tenant never receives the theme. Validation runs the shared token grammar
 + contrast rules (``erp_core.metadata.theme``), so the API rejects what

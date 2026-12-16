@@ -13,7 +13,7 @@ Four layers, enforced by the engine on every read and write:
    customizations): filter-DSL rows ANDed into every query, with
    ``$user.id`` / ``$user.tenant_id`` / ``$user.roles`` resolved per
    request. A row hidden by a record rule reads as 404, never 403.
-4. **Tenant isolation**: the transaction + RLS (§6.4), unchanged here.
+4. **Tenant isolation**: the tenant-scoped engine connection (§6.4), unchanged here.
 
 Tenant ``permission_rule`` customizations may only **tighten** module
 grants (§8): the effective rights are the intersection of the module

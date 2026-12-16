@@ -1,8 +1,8 @@
 -- pgTAP: notification tables, isolation and the email lookup (issues #54, #225).
 --
 -- notifications.notification (one row per recipient) and notifications.notification_email
--- (the worker's outbox) are plain engine tables: tenant-scoped with
--- forced RLS, writable only by erp_engine, invisible to every
+-- (the worker's outbox) are plain engine tables: tenant-scoped
+-- (no RLS), writable only by erp_engine, invisible to every
 -- other role. notifications.notification_template is a metadata entity with
 -- the shared entity standards. notifications.recipient_email resolves a
 -- member's address from identity.user without exposing it: it only

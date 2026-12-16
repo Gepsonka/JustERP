@@ -9,7 +9,7 @@ reports the company files over the tenant files, and
 theme layering: a company file overrides the tenant one for that
 company's users, and removing it falls back to the tenant file.
 
-Files live in ``core.tenant_asset`` (tenant-scoped RLS, audited like
+Files live in ``core.tenant_asset`` (tenant-scoped, audited like
 theme rows), not in the document attachment flow: brand assets belong
 to the tenant or company, not to a document. Only raster images are
 accepted (PNG, JPEG, WebP and ICO, sniffed from magic bytes, never

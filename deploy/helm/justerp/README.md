@@ -80,7 +80,7 @@ default the api pods get **no** owner URL, and those paths answer `503`
 `feature_unavailable` ("no owner database connection configured"); modules
 built into the image work as usual. Setting `database.ownerUrl` enables
 them, at the cost of owner privileges in every api pod (a compromised api
-pod could then bypass row-level security). The owner URL is the migrate
+pod could then bypass the engine and the database grants). The owner URL is the migrate
 one, so the simplest setting, ExternalSecrets included, is:
 
 ```yaml

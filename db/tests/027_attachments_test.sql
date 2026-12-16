@@ -1,5 +1,5 @@
 -- pgTAP: core.attachment table (migration 0027, issue #34).
--- Tenant-scoped with forced RLS, engine-only grants, lifecycle status
+-- Tenant-scoped (no RLS), engine-only grants, lifecycle status
 -- constraint. Uses throwaway tenants; rolled back at the end so the
 -- shared database stays clean.
 begin;

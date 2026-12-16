@@ -1,5 +1,5 @@
 -- pgTAP: migration 0022 orphan flags on meta.customization (§8, issue #16).
--- Columns, partial index, unchanged RLS/grants, and the flag lifecycle.
+-- Columns, partial index, unchanged grants, and the flag lifecycle.
 -- Run with `erp db test` (rollback at the end keeps the shared DB clean).
 begin;
 select plan(10);

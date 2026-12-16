@@ -1,7 +1,7 @@
 -- pgTAP: CRM module tables (issue #47, ARCHITECTURE.md §6.4, §22).
 --
--- Customer, Contact, Address, Lead, Opportunity: RLS is enabled and
--- forced, tenant isolation holds through the engine role, client roles
+-- Customer, Contact, Address, Lead, Opportunity: no RLS, tenant
+-- isolation holds through the engine, client roles
 -- hold no grants on business tables, the documented uniqueness rules
 -- hold (one primary contact per customer; customer e-mail unique per
 -- tenant), and the enum/range checks reject bad values.

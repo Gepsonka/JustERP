@@ -5,7 +5,7 @@ document shares in the engine but left management to direct database
 writes; this module is the self-service layer over the same tables, so
 the admin UI never touches SQL. Every route needs one of the admin roles
 (``Tenant Admin`` legacy plus the #92 ``Administrator`` / ``System
-Manager`` standards), is tenant-scoped by forced RLS, and is audited by
+Manager`` standards), is tenant-scoped by the engine, and is audited by
 the existing ``audit.change_log`` triggers on each table (§19). Writes
 take effect on the next request: role and profile rows are read
 per-request by ``PermissionStore``, and permission-rule saves invalidate

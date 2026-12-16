@@ -1,7 +1,7 @@
 -- pgTAP: runtime frontend bundle catalog (issue #67, ARCHITECTURE.md §17.5).
 --
 -- `meta.frontend_bundle` is platform state like `meta.installed_module`:
--- RLS is enabled and forced, the engine role can only read it, client roles hold
+-- no RLS, the engine role can only read it, client roles hold
 -- no grants, and one row per module records the validated bundle the
 -- serving route may hand out.
 begin;

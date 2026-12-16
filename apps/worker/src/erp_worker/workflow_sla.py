@@ -102,7 +102,7 @@ async def check_workflow_sla(
 ) -> dict[str, Any]:
     """Emit SLA-breach events for one tenant; returns counts (pure logic).
 
-    Takes an engine-transaction connection (forced RLS scopes every query
+    Takes an engine-transaction connection (the engine scopes every query
     to ``tenant_id``) so tests and the scheduled wrapper share it.
     """
     moment = now if now is not None else datetime.now(UTC)

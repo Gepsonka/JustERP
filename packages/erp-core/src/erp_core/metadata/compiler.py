@@ -48,7 +48,7 @@ notifications may have been missed — without ever blocking requests.
 Debugging a stale cache: check the ETag (``version:fingerprint``) on
 ``GET /api/v1/meta/{entity}`` against ``meta.metadata_version`` and the
 tenant's ``meta.customization`` rows; a tenant write that never moved the
-fingerprint means the write went to another tenant (RLS) or another
+fingerprint means the write went to another tenant (the engine's tenant scoping) or another
 target; a version bump no replica picked up means the ``meta_changed``
 listener is down (see the ``meta-changed-listener`` task logs).
 """

@@ -1,5 +1,5 @@
 -- pgTAP: import_export transfer jobs (issues #52, #223).
--- The job table is tenant-scoped infrastructure: engine-only access, forced
+-- The job table is tenant-scoped infrastructure: engine-only access, no
 -- RLS, no client-role grants, size caps on the stored payloads.
 begin;
 select plan(10);

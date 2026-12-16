@@ -207,7 +207,7 @@ class _TokenMinter:
 
 
 # ---------------------------------------------------------------------------
-# Seeds (owner connection, bypasses RLS)
+# Seeds (owner connection, not tenant-scoped)
 # ---------------------------------------------------------------------------
 
 

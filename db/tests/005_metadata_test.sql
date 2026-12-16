@@ -1,5 +1,5 @@
 -- pgTAP: metadata catalog (ARCHITECTURE.md §7.1, §7.5, §8, §9.5, §9.7, issue #7).
--- Tables, RLS, grants, the version counter, and tenant isolation for the
+-- Tables, grants, the version counter, and tenant isolation for the
 -- tenant-scoped tables. Run with `erp db test`.
 begin;
 select plan(26);

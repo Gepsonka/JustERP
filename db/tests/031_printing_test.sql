@@ -1,9 +1,9 @@
 -- pgTAP: printing formats and jobs (issue #51, ARCHITECTURE.md §20, §22).
 --
 -- Proves the module migrations created tenant-scoped tables with the
--- business columns, forced RLS, the tenant_isolation policy, no client
+-- business columns, no RLS or policy, no client
 -- grants, the uniqueness and check constraints, the idempotency guard,
--- and row-level isolation between tenants. Follows the 030 masterdata
+-- and composite tenant keys between tenants. Follows the 030 masterdata
 -- suite shape.
 begin;
 select plan(36);

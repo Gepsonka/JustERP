@@ -25,7 +25,7 @@ Permission aware: entity entries need the ``read`` grant (checked like
 and always included. Modules with no visible item are hidden, child
 entities never appear (there is no ``internal`` flag on ``meta.entity``
 yet, so ``is_child`` is the only exclusion), everything runs inside the
-request transaction so RLS scopes it to the caller tenant. The ``ETag``
+request transaction so the engine scopes it to the caller tenant. The ``ETag``
 hashes the metadata version plus the rendered content, so a permission
 or module change invalidates caches; ``enabled_modules`` lists the
 tenant's enabled modules that have at least one visible item for the

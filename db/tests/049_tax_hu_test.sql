@@ -1,7 +1,7 @@
 -- pgTAP: tax engine and Hungary pack storage (issue #63, §6.4, §20, §22).
 --
 -- The kernel TaxSettings singleton, the invoicing tax child tables and the
--- optional tax_hu rate/category/settings tables: RLS is forced, client
+-- optional tax_hu rate/category/settings tables: no RLS, client
 -- roles hold no grants, validity/money checks hold at the database level,
 -- a nullable line tax_rate keeps the provider/category default, and the
 -- engine role cannot read or write another tenant. Real tables are used

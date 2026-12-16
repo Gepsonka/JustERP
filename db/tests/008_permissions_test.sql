@@ -1,5 +1,5 @@
 -- pgTAP: permission catalog (ARCHITECTURE.md §15.2–§15.4, issue #26).
--- Tables, RLS, grants. Run with `erp db test`.
+-- Tables, grants. Run with `erp db test`.
 begin;
 select plan(24);
 

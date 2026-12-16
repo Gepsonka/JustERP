@@ -1,8 +1,8 @@
 -- pgTAP: Invoicing module tables (issue #60, ARCHITECTURE.md §6.4, §20, §22).
 --
 -- Sales Invoice and Purchase Invoice (+ child lines) and the Invoice
--- Settings singleton: RLS is enabled and forced, tenant isolation holds
--- through the engine role, client roles hold no grants on business
+-- Settings singleton: no RLS, tenant isolation holds
+-- through the engine, client roles hold no grants on business
 -- tables, child rows freeze with their parent, and the database checks
 -- hold the money/date/status rules whatever code writes the rows. The
 -- ledger itself (balanced vouchers) is asserted in 045; this file proves
