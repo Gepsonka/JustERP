@@ -19,7 +19,7 @@ import asyncpg
 import pytest
 import pytest_asyncio
 from erp_core import errors
-from erp_core.data import TenantConnection
+from erp_core.data import Table, TenantConnection
 from erp_core.db import close_pool, engine_transaction_for_job
 from erp_core.filters import FilterField
 from erp_core.metadata.compiler import invalidate_all_cached
@@ -34,6 +34,7 @@ ENGINE_DSN = os.environ.get(
 pytestmark = pytest.mark.db
 
 STORE_KEY = "t99.StoreItem"
+PLAIN_JOB = Table("t99.plain_job", columns=("status", "requested_by", "updated_at"))
 
 _DEFINITION = {
     "entity": "StoreItem",
@@ -364,15 +365,15 @@ async def test_table_store_tenant_isolation(
         "created_at": FilterField(name="created_at", column="created_at", fieldtype="datetime"),
     }
     async with engine_transaction_for_job(tenant_id=tenant_a, pool=engine_pool) as tx:
-        jobs_a = TableStore(tx.connection, "t99.plain_job", tenant_id=tenant_a, fields=fields)
+        jobs_a = TableStore(tx.connection, PLAIN_JOB, tenant_id=tenant_a, fields=fields)
         row_a = await jobs_a.insert({"status": "queued", "requested_by": tenant_a})
         assert row_a["tenant_id"] == tenant_a
     async with engine_transaction_for_job(tenant_id=tenant_b, pool=engine_pool) as tx:
-        jobs_b = TableStore(tx.connection, "t99.plain_job", tenant_id=tenant_b, fields=fields)
+        jobs_b = TableStore(tx.connection, PLAIN_JOB, tenant_id=tenant_b, fields=fields)
         row_b = await jobs_b.insert({"status": "running", "requested_by": tenant_b})
         assert row_b["tenant_id"] == tenant_b
     async with engine_transaction_for_job(tenant_id=tenant_a, pool=engine_pool) as tx:
-        jobs_a2 = TableStore(tx.connection, "t99.plain_job", tenant_id=tenant_a, fields=fields)
+        jobs_a2 = TableStore(tx.connection, PLAIN_JOB, tenant_id=tenant_a, fields=fields)
         assert await jobs_a2.find_by_id(UUID(str(row_b["id"]))) is None
         queued = await jobs_a2.find_many(
             {"field": "status", "op": "=", "value": "queued"},

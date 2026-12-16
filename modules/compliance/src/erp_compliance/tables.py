@@ -14,8 +14,64 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
+from erp_core.data import Table
 from erp_core.filters import FilterField
 from erp_core.store import TableStore
+
+EXPORT_JOB = Table(
+    "compliance.export_job",
+    columns=(
+        "kind",
+        "status",
+        "requested_by",
+        "params",
+        "total_entities",
+        "done_entities",
+        "row_counts",
+        "manifest",
+        "storage_key",
+        "result_data",
+        "result_name",
+        "file_size",
+        "file_sha256",
+        "download_count",
+        "max_downloads",
+        "cancel_requested",
+        "error",
+        "expires_at",
+        "updated_at",
+        "finished_at",
+    ),
+)
+ANONYMIZATION_RUN = Table(
+    "compliance.anonymization_run",
+    columns=(
+        "requested_by",
+        "scope",
+        "preview",
+        "preview_hash",
+        "confirmation",
+        "status",
+        "cancel_requested",
+        "result",
+        "error",
+        "updated_at",
+        "expires_at",
+        "finished_at",
+    ),
+)
+ANONYMIZATION_LOG = Table(
+    "compliance.anonymization_log",
+    columns=(
+        "run_id",
+        "requested_by",
+        "scope",
+        "entity_key",
+        "document_id",
+        "rows_affected",
+        "fields",
+    ),
+)
 
 _RUN_FIELDS: dict[str, FilterField] = {
     "id": FilterField(name="id", column="id", fieldtype="uuid"),
@@ -36,7 +92,7 @@ def _run_store(connection: Any, tenant_id: UUID) -> TableStore:
     """Tenant-scoped store for ``compliance.anonymization_run`` (no hand SQL)."""
     return TableStore(
         connection,
-        "compliance.anonymization_run",
+        ANONYMIZATION_RUN,
         tenant_id=tenant_id,
         fields=_RUN_FIELDS,
     )
@@ -46,7 +102,7 @@ def _log_store(connection: Any, tenant_id: UUID) -> TableStore:
     """Tenant-scoped store for ``compliance.anonymization_log`` (no hand SQL)."""
     return TableStore(
         connection,
-        "compliance.anonymization_log",
+        ANONYMIZATION_LOG,
         tenant_id=tenant_id,
         fields=_LOG_FIELDS,
     )
@@ -64,7 +120,7 @@ def _export_store(connection: Any, tenant_id: UUID) -> TableStore:
     """Tenant-scoped store for ``compliance.export_job`` (no hand SQL)."""
     return TableStore(
         connection,
-        "compliance.export_job",
+        EXPORT_JOB,
         tenant_id=tenant_id,
         fields=_EXPORT_FIELDS,
     )
