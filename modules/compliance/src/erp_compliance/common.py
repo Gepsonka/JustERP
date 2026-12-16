@@ -26,10 +26,10 @@ from typing import IO, Any, Final, Protocol
 from uuid import UUID
 
 import asyncpg
-from erp_api.resource.compiled import EngineHandle
 from erp_core import errors
 from erp_core.data.connection import TenantConnection
 from erp_core.db import EngineConnection
+from erp_core.sdk import EngineHandle
 from erp_core.storage import attachment_key
 
 from erp_compliance import limits
@@ -375,7 +375,7 @@ async def paged_list(
     page_size: int = 200,
 ) -> AsyncIterator[list[dict[str, Any]]]:
     """Yield list-endpoint pages (record rules and field levels apply)."""
-    from erp_api.resource.read import list_documents
+    from erp_core.sdk import list_documents
 
     cursor: str | None = None
     while True:

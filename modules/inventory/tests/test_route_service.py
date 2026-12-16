@@ -281,7 +281,7 @@ async def test_stock_service_provided_through_registry(
     inventory_tenants: dict[str, Any],
 ) -> None:
     """The module provides ``inventory.stock`` for other modules (§10.7)."""
-    from erp_api.registries import build_engine_registries
+    from erp_core.sdk import build_engine_registries
 
     registries = await build_engine_registries()
     try:

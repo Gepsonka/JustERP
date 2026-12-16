@@ -8,6 +8,7 @@ from uuid import UUID
 
 import asyncpg
 from erp_core import errors
+from erp_core.engine import EngineHandle
 from erp_core.hooks import HookEvent
 from erp_core.metadata.compiler import get_compiled_entity
 from erp_core.metadata.workflows import (
@@ -31,8 +32,17 @@ from erp_api.resource.common import (
     _row_to_document,
     _split_table,
 )
-from erp_core.engine import EngineHandle
-from erp_api.resource.compiled import CompiledRequest, _build_controller, _bundle_for, _ensure_any_grant, _flush_hook_side_effects, _insert_outbox, _qualified, _record_clause, reject_ledger_write
+from erp_api.resource.compiled import (
+    CompiledRequest,
+    _build_controller,
+    _bundle_for,
+    _ensure_any_grant,
+    _flush_hook_side_effects,
+    _insert_outbox,
+    _qualified,
+    _record_clause,
+    reject_ledger_write,
+)
 from erp_api.resource.errors import (
     _column_types,
     _unique_index_columns,

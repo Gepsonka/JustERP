@@ -21,12 +21,12 @@ import httpx
 import pytest
 import pytest_asyncio
 from erp_api.main import create_app
-from erp_core.registries import build_engine_registries
 from erp_core import errors
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.modules.manifest import load_manifest
 from erp_core.modules.registration import Module, ModuleEntry
+from erp_core.registries import build_engine_registries
 from erp_core.testing import create_identity_user, delete_identity_user
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -308,9 +308,9 @@ async def test_feature_unavailable_maps_to_503(post: dict[str, Any]) -> None:
 
 async def test_hook_context_sees_features(post: dict[str, Any]) -> None:
     """``ctx.features`` on the request path degrades for a disabled provider."""
-    from erp_core.engine import EngineHandle
     from erp_api.resource.write import RequestHookContext
     from erp_core.db import EngineTransaction
+    from erp_core.engine import EngineHandle
     from erp_core.modules.features import FeatureSkipped
 
     member = post

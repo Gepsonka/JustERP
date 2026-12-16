@@ -17,13 +17,13 @@ from uuid import UUID
 
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.modules.features import FeaturesView
+from erp_core.registries import EngineRegistries, get_engine_registries
 from fastapi import Depends, Request
 from fastapi.responses import JSONResponse, Response
 from fastapi.routing import APIRouter
 from pydantic import BaseModel, Field
 
 from erp_api.ratelimit import require_rate_limit
-from erp_core.registries import EngineRegistries, get_engine_registries
 
 router = APIRouter(prefix="/api/v1/meta", tags=["meta"], dependencies=[Depends(require_rate_limit)])
 

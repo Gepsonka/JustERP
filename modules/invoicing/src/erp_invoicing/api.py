@@ -38,13 +38,16 @@ from decimal import Decimal
 from typing import Annotated, Any
 from uuid import UUID
 
-from erp_api.registries import EngineRegistries, get_engine_registries
-from erp_api.resource.compiled import EngineHandle
-from erp_api.resource.read import read_document
-from erp_api.resource.write import create_document
 from erp_core import errors
 from erp_core.deps import RequestContext, TransactionContext
 from erp_core.permissions import PermissionStore, can, forbidden, require_permission
+from erp_core.sdk import (
+    EngineHandle,
+    EngineRegistries,
+    create_document,
+    get_engine_registries,
+    read_document,
+)
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
 

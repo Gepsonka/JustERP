@@ -46,11 +46,18 @@ from typing import Any
 from uuid import UUID
 
 from erp_core import errors
+from erp_core.engine import EngineHandle
 from erp_core.sdk.query import OTHER_KEY
 
 from erp_api.resource.common import _check_identifier, _offset_placeholders
-from erp_core.engine import EngineHandle
-from erp_api.resource.compiled import _bundle_for, _ensure_any_grant, _qualified, _read_spec, _readable_names, _record_clause
+from erp_api.resource.compiled import (
+    _bundle_for,
+    _ensure_any_grant,
+    _qualified,
+    _read_spec,
+    _readable_names,
+    _record_clause,
+)
 from erp_api.resource.filters import _compile_list_filter
 
 _AGGREGATE_LIMIT_DEFAULT = 10
@@ -254,8 +261,6 @@ def _text_label(*, field_type: str, key: str | None, link_names: dict[str, str])
     if field_type == "link":
         return link_names.get(key, key)
     return key
-
-
 
 
 async def _link_labels(

@@ -22,11 +22,6 @@ from decimal import Decimal
 from typing import Annotated, Any
 from uuid import UUID
 
-from erp_api.registries import EngineRegistries, get_engine_registries
-from erp_api.resource.common import _filter_fields, _offset_placeholders, _split_table
-from erp_api.resource.compiled import EngineHandle, _read_spec
-from erp_api.resource.read import read_document
-from erp_api.resource.write import create_document, patch_document
 from erp_core import errors
 from erp_core.deps import RequestContext, TransactionContext
 from erp_core.filters import compile_filter, compile_to_sql
@@ -37,6 +32,15 @@ from erp_core.permissions import (
     record_filter,
     require_permission,
 )
+from erp_core.sdk import (
+    EngineHandle,
+    EngineRegistries,
+    create_document,
+    get_engine_registries,
+    patch_document,
+    read_document,
+)
+from erp_core.sdk.query import filter_fields, offset_placeholders, read_spec, split_table
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -139,7 +143,7 @@ async def customer_summary(
     endpoint, so hidden rows never reach the counts.
     """
     tenant_id = UUID(ctx.tenant_id)
-    bundle, _select_list = await _read_spec(tx, tenant_id, CUSTOMER)
+    bundle, _select_list = await read_spec(tx, tenant_id, CUSTOMER)
     grants = await PermissionStore().for_entity(
         tx.connection, tenant_id=tenant_id, entity_key=CUSTOMER
     )
@@ -156,12 +160,12 @@ async def customer_summary(
     if node is not None:
         # Same compilation as ``compiled._record_clause``: hidden rows are
         # excluded before aggregation, not after.
-        predicate = compile_filter(node, fields=_filter_fields(bundle.spec), tenant_id=tenant_id)
+        predicate = compile_filter(node, fields=filter_fields(bundle.spec), tenant_id=tenant_id)
         if predicate is not None:
             sql, bound = compile_to_sql(predicate)
-            clauses.append(f"({_offset_placeholders(sql, len(params))})")
+            clauses.append(f"({offset_placeholders(sql, len(params))})")
             params.extend(bound.values())
-    schema, table = _split_table(bundle.entity.table)
+    schema, table = split_table(bundle.entity.table)
     rows = await tx.connection.fetch(
         f'SELECT c.status, COUNT(*) AS n FROM "{schema}"."{table}" c'
         f" WHERE c.tenant_id = $1 AND {' AND '.join(clauses)} GROUP BY c.status",

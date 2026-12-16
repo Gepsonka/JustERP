@@ -108,9 +108,7 @@ async def read_document(
     hidden by a record rule; ``fields`` is the comma list of the ``fields``
     query parameter (dot paths allowed).
     """
-    return await document_backend().read_document(
-        engine, entity_key, document_id, fields=fields
-    )
+    return await document_backend().read_document(engine, entity_key, document_id, fields=fields)
 
 
 async def list_documents(

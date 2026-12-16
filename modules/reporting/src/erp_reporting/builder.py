@@ -7,7 +7,7 @@ DSL, tree filters included), an optional ``group_by`` with ``measures``
 (count, sum, avg, min, max), ``sort`` and ``limit``.
 
 Execution compiles through the SAME engine path as the generic list and
-aggregate endpoints via the ``erp_api.resource.reporting`` seam:
+aggregate endpoints via the module SDK's query blocks (``erp_core.sdk.query``):
 metadata resolution (``read_spec``), the read grant gate
 (``ensure_any_grant``), the filter compiler (``compile_list_filter``),
 the record-rule predicate (``record_clause``), readable-field projection
@@ -25,21 +25,20 @@ import json
 from decimal import Decimal
 from typing import Any
 
-from erp_api.models import READABLE_STANDARD_FIELDS
-from erp_api.resource.compiled import EngineHandle
-from erp_api.resource.reporting import (
+from erp_core import errors
+from erp_core.sdk import EngineHandle, ensure_any_grant, permission_bundle
+from erp_core.sdk.query import (
     OTHER_KEY,
     aggregate_sql,
-    bundle_for,
     check_identifier,
     compile_list_filter,
     date_groups,
-    ensure_any_grant,
     link_labels,
     offset_placeholders,
     qualified,
     read_spec,
     readable_names,
+    readable_standard_fields,
     record_clause,
     resolve_group_field,
     resolve_measure_field,
@@ -49,7 +48,6 @@ from erp_api.resource.reporting import (
     strip_unreadable,
     text_label,
 )
-from erp_core import errors
 
 from erp_reporting.query_reports import _jsonable
 
@@ -175,7 +173,7 @@ async def _run_table(
     """Select readable fields for the caller's visible rows (list path)."""
     bundle, _ = await read_spec(engine.tx, engine.tenant_id, entity_key)
     spec = bundle.spec
-    grants = await bundle_for(engine, entity_key)
+    grants = await permission_bundle(engine, entity_key)
     # NOTE: the grant gate runs before field validation (like the list
     # endpoint): callers without any read grant read 403, never a 400
     # that leaks which fields exist.
@@ -184,9 +182,10 @@ async def _run_table(
         grants, engine=engine, entity_key=entity_key, spec=spec, compiled=bundle.entity
     )
 
+    standard = readable_standard_fields()
     plain = [name for name in cleaned["fields"] if "." not in name]
     dotted = [name for name in cleaned["fields"] if "." in name]
-    known = {**dict.fromkeys(READABLE_STANDARD_FIELDS), **dict.fromkeys(spec.writable)}
+    known = {**dict.fromkeys(standard), **dict.fromkeys(spec.writable)}
     known.update({field.name: None for field in bundle.entity.fields})
     unknown = sorted(name for name in plain if name not in known)
     if unknown:
@@ -196,9 +195,7 @@ async def _run_table(
                 {"field": name, "message": f"unknown field {name!r}"} for name in unknown
             ],
         )
-    unreadable = sorted(
-        name for name in plain if name not in READABLE_STANDARD_FIELDS and name not in readable
-    )
+    unreadable = sorted(name for name in plain if name not in standard and name not in readable)
     if unreadable:
         raise errors.ValidationError(
             f"Invalid fields {unreadable[0]!r}: not readable for your roles",
@@ -223,7 +220,7 @@ async def _run_table(
             for name in dict.fromkeys(["id", *plain])
             if name != "custom"
             and (
-                name in READABLE_STANDARD_FIELDS
+                name in standard
                 or name in column_fields
                 or (bundle.spec.is_child and name in ("parent", "parenttype", "parentfield"))
             )
@@ -346,7 +343,7 @@ async def _dot_joins(
                 f"Invalid field {link!r}: unknown link target",
                 field_errors=[{"field": link, "message": "unknown link target"}],
             ) from None
-        target_grants = await bundle_for(engine, target_key)
+        target_grants = await permission_bundle(engine, target_key)
         try:
             await ensure_any_grant(
                 target_grants, engine=engine, entity_key=target_key, right="read"
@@ -420,7 +417,7 @@ async def _run_grouped(
     """Group visible rows and reduce each group (aggregate path)."""
     bundle, _ = await read_spec(engine.tx, engine.tenant_id, entity_key)
     spec = bundle.spec
-    grants = await bundle_for(engine, entity_key)
+    grants = await permission_bundle(engine, entity_key)
     await ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
     readable = readable_names(
         grants, engine=engine, entity_key=entity_key, spec=spec, compiled=bundle.entity

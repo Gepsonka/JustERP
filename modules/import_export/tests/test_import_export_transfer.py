@@ -25,16 +25,19 @@ import asyncpg
 import httpx
 import pytest
 import pytest_asyncio
-from erp_api.main import create_app
-from erp_api.module_routers import clear_module_enabled_cache
-from erp_api.registries import EngineRegistries
 from erp_core.controllers import ControllerRegistry
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.errors import ValidationError
 from erp_core.hooks import HookRegistry
 from erp_core.metadata.compiler import invalidate_all_cached
-from erp_core.testing import create_identity_user, delete_identity_user
+from erp_core.sdk import EngineRegistries
+from erp_core.testing import (
+    clear_module_enabled_cache,
+    create_app,
+    create_identity_user,
+    delete_identity_user,
+)
 from erp_import_export import limits, mapping, parse
 from fastapi import FastAPI
 from scratch import drop_widget, ensure_widget

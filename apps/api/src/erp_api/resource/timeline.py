@@ -39,6 +39,7 @@ from typing import Any
 from uuid import UUID
 
 from erp_core import errors
+from erp_core.engine import EngineHandle
 
 from erp_api.models import READABLE_STANDARD_FIELDS
 from erp_api.resource.children import _child_request
@@ -47,8 +48,14 @@ from erp_api.resource.common import (
     CHILD_LINK_COLUMNS,
     _check_entity_key,
 )
-from erp_core.engine import EngineHandle
-from erp_api.resource.compiled import _bundle_for, _ensure_any_grant, _qualified, _read_spec, _readable_names, _record_clause
+from erp_api.resource.compiled import (
+    _bundle_for,
+    _ensure_any_grant,
+    _qualified,
+    _read_spec,
+    _readable_names,
+    _record_clause,
+)
 
 _TIMELINE_LIMIT_DEFAULT = 50
 _TIMELINE_LIMIT_MAX = 200

@@ -22,11 +22,10 @@ from uuid import UUID
 
 import asyncpg
 import httpx
-from erp_api.main import create_app
 from erp_compliance.api import compliance_store
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.storage import S3Settings, attachment_key
-from erp_core.testing import create_identity_user
+from erp_core.testing import create_app, create_identity_user
 from fastapi import FastAPI
 
 __all__ = [

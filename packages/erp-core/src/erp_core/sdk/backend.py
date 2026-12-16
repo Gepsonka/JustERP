@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from functools import cache
 from importlib.metadata import entry_points
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -61,6 +62,11 @@ class WriteSpec(Protocol):
         ...
 
     @property
+    def custom_fields(self) -> list[str]:
+        """Tenant custom fields, stored in the ``custom`` JSON column."""
+        ...
+
+    @property
     def writable(self) -> set[str]:
         """Fields a client may send on create or update."""
         ...
@@ -68,6 +74,11 @@ class WriteSpec(Protocol):
     @property
     def required(self) -> set[str]:
         """Fields a create must carry (metadata ``required``)."""
+        ...
+
+    @property
+    def is_child(self) -> bool:
+        """True for a child-table entity (rows carry ``parent``/``parentfield``)."""
         ...
 
 
@@ -388,7 +399,6 @@ class EngineBackend(DocumentBackend, Protocol):
         ...
 
 
-_engine: EngineBackend | None = None
 _documents_override: list[DocumentBackend] = []
 
 
@@ -409,13 +419,11 @@ def load_entry_point(name: str) -> Any:
     return found[0].load()
 
 
+@cache
 def engine_backend() -> EngineBackend:
     """The installed engine implementation (loaded once per process)."""
-    global _engine
-    if _engine is None:
-        loaded: EngineBackend = load_entry_point("engine")
-        _engine = loaded
-    return _engine
+    loaded: EngineBackend = load_entry_point("engine")
+    return loaded
 
 
 def document_backend() -> DocumentBackend:

@@ -49,18 +49,11 @@ from uuid import UUID
 
 import sqlglot
 import yaml
-from erp_api.resource.compiled import EngineHandle
-from erp_api.resource.reporting import (
-    bundle_for,
-    check_identifier,
-    ensure_any_grant,
-    qualified,
-    read_spec,
-    record_clause,
-)
 from erp_core import errors
 from erp_core.data.tenant_sql import analyze
 from erp_core.permissions import record_filter
+from erp_core.sdk import EngineHandle, ensure_any_grant, permission_bundle
+from erp_core.sdk.query import check_identifier, qualified, read_spec, record_clause
 from sqlglot import exp as _exp
 from sqlglot.errors import SqlglotError
 
@@ -950,7 +943,7 @@ async def run_query_report(
         sql, bound = _bind_parameters(report, params)
         bound[0] = engine.tenant_id
         entity_bundle, _ = await read_spec(engine.tx, engine.tenant_id, report.entity)
-        entity_grants = await bundle_for(engine, report.entity)
+        entity_grants = await permission_bundle(engine, report.entity)
         await ensure_any_grant(entity_grants, engine=engine, entity_key=report.entity, right="read")
         # NOTE: field permission levels are NOT applied to query reports —
         # columns are the author's responsibility — so the runnable-roles
@@ -978,7 +971,7 @@ async def _run_rows_scope(
     # positions after the report's bound values, then the row cap.
     clause, record_params = await record_clause(
         engine,
-        await bundle_for(engine, report.entity),
+        await permission_bundle(engine, report.entity),
         entity_bundle.spec,
         report.entity,
         "read",
@@ -1017,7 +1010,7 @@ async def _run_aggregate_scope(
 ) -> dict[str, Any]:
     """Run a pure-aggregate report: read grants everywhere, no record rules."""
     for entity_key in report.reads:
-        grants = await bundle_for(engine, entity_key)
+        grants = await permission_bundle(engine, entity_key)
         await ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
         node = record_filter(
             grants,

@@ -71,11 +71,10 @@ async def run_report_direct(
     Used to prove the run-time guards — read-only transaction, statement
     timeout, row cap — with reports validation would never accept.
     """
-    from erp_api.registries import EngineRegistries
-    from erp_api.resource.compiled import EngineHandle
     from erp_core.controllers import ControllerRegistry
     from erp_core.db import EngineTransaction
     from erp_core.hooks import HookRegistry
+    from erp_core.sdk import EngineHandle, EngineRegistries
     from erp_reporting import query_reports as _reports
 
     tx = EngineTransaction(connection, tenant_id=tenant_id)

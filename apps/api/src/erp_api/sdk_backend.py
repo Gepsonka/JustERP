@@ -15,7 +15,7 @@ integration tests build the app and reset its caches through it.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import Any, cast
+from typing import Any, cast, override
 from uuid import UUID
 
 from erp_core.db import EngineTransaction
@@ -30,26 +30,54 @@ from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 
 from erp_api import models, problem, ratelimit
-from erp_api.resource import aggregate, common, lifecycle, links, read, write
-from erp_api.resource import compiled as resource_compiled
-from erp_api.resource import filters as resource_filters
+from erp_api.resource import lifecycle, read, write
+from erp_api.resource.aggregate import (
+    _aggregate_sql,
+    _date_groups,
+    _link_labels,
+    _resolve_group_field,
+    _resolve_measure_field,
+    _text_label,
+)
+from erp_api.resource.common import (
+    _check_identifier,
+    _filter_fields,
+    _json_body,
+    _offset_placeholders,
+    _row_to_document,
+    _split_table,
+)
+from erp_api.resource.compiled import (
+    CompiledRequest,
+    _bundle_for,
+    _ensure_any_grant,
+    _field_levels,
+    _qualified,
+    _read_spec,
+    _readable_names,
+    _record_clause,
+    _strip_unreadable,
+)
 from erp_api.resource.errors import validate_write_values
+from erp_api.resource.filters import _compile_list_filter, _resolve_sort
+from erp_api.resource.links import _validate_link_values
 
 __all__ = ["ApiEngineBackend", "ApiIntegrationHost", "engine", "host"]
 
 
 def _write_spec(spec: WriteSpec) -> models.WriteSpec:
-    return cast(models.WriteSpec, spec)
+    return cast("models.WriteSpec", spec)
 
 
-def _request(spec: ReadSpec) -> resource_compiled.CompiledRequest:
-    return cast(resource_compiled.CompiledRequest, spec)
+def _request(spec: ReadSpec) -> CompiledRequest:
+    return cast("CompiledRequest", spec)
 
 
-class ApiEngineBackend:
+class ApiEngineBackend(EngineBackend):
     """:class:`~erp_core.sdk.backend.EngineBackend` over the generic resource engine."""
 
     # -- documents ----------------------------------------------------------------
+    @override
     async def read_document(
         self,
         engine: EngineHandle,
@@ -60,6 +88,7 @@ class ApiEngineBackend:
     ) -> dict[str, Any]:
         return await read.read_document(engine, entity_key, document_id, fields=fields)
 
+    @override
     async def list_documents(
         self,
         engine: EngineHandle,
@@ -81,30 +110,35 @@ class ApiEngineBackend:
             cursor=cursor,
         )
 
+    @override
     async def create_document(
         self, engine: EngineHandle, entity_key: str, values: dict[str, Any]
     ) -> dict[str, Any]:
         return await write.create_document(engine, entity_key, values)
 
+    @override
     async def patch_document(
         self, engine: EngineHandle, entity_key: str, document_id: UUID, body: dict[str, Any]
     ) -> dict[str, Any]:
         return await write.patch_document(engine, entity_key, document_id, body)
 
+    @override
     async def submit_document(
         self, engine: EngineHandle, entity_key: str, document_id: UUID, body: dict[str, Any]
     ) -> dict[str, Any]:
         return await lifecycle.submit_document(engine, entity_key, document_id, body)
 
+    @override
     async def cancel_document(
         self, engine: EngineHandle, entity_key: str, document_id: UUID, body: dict[str, Any]
     ) -> dict[str, Any]:
         return await lifecycle.cancel_document(engine, entity_key, document_id, body)
 
+    @override
     async def ensure_document_right(
         self, engine: EngineHandle, entity_key: str, right: str, document: Mapping[str, Any]
     ) -> None:
-        bundle = await resource_compiled._bundle_for(engine, entity_key)
+        bundle = await _bundle_for(engine, entity_key)
         if not can(
             bundle,
             roles=engine.roles,
@@ -115,6 +149,7 @@ class ApiEngineBackend:
         ):
             raise forbidden(entity_key, right)
 
+    @override
     async def validate_document(
         self, engine: EngineHandle, entity_key: str, values: Mapping[str, Any]
     ) -> dict[str, Any]:
@@ -123,7 +158,7 @@ class ApiEngineBackend:
         )
         spec = models.get_write_spec(str(engine.tenant_id), entity_key, entity, etag)
         validated = validate_write_values(entity_key, spec, dict(values))
-        await links._validate_link_values(
+        await _validate_link_values(
             engine, entity_key=entity_key, compiled=entity, spec=spec, values=validated
         )
         document: dict[str, Any] = {"docstatus": 0, **validated}
@@ -136,14 +171,17 @@ class ApiEngineBackend:
         return validated
 
     # -- metadata and permissions --------------------------------------------------
+    @override
     async def read_spec(
         self, tx: EngineTransaction, tenant_id: UUID, entity_key: str
     ) -> tuple[ReadSpec, str]:
-        return await resource_compiled._read_spec(tx, tenant_id, entity_key)
+        return await _read_spec(tx, tenant_id, entity_key)
 
+    @override
     async def permission_bundle(self, engine: EngineHandle, entity_key: str) -> PermissionBundle:
-        return await resource_compiled._bundle_for(engine, entity_key)
+        return await _bundle_for(engine, entity_key)
 
+    @override
     async def ensure_any_grant(
         self,
         bundle: PermissionBundle,
@@ -153,40 +191,50 @@ class ApiEngineBackend:
         right: str,
         document_id: UUID | str | None = None,
     ) -> None:
-        await resource_compiled._ensure_any_grant(
+        await _ensure_any_grant(
             bundle, engine=engine, entity_key=entity_key, right=right, document_id=document_id
         )
 
+    @override
     def field_levels(self, compiled: CompiledEntity) -> list[tuple[str, int]]:
-        return resource_compiled._field_levels(compiled)
+        return _field_levels(compiled)
 
+    @override
     async def reject_singleton_resource(self, engine: EngineHandle, entity_key: str) -> None:
         await write.reject_singleton_resource(engine, entity_key)
 
+    @override
     def readable_standard_fields(self) -> frozenset[str]:
         return frozenset(models.READABLE_STANDARD_FIELDS)
 
     # -- SQL building blocks ---------------------------------------------------------
+    @override
     def check_identifier(self, kind: str, value: str) -> str:
-        return common._check_identifier(kind, value)
+        return _check_identifier(kind, value)
 
+    @override
     def split_table(self, table: str) -> tuple[str, str]:
-        return common._split_table(table)
+        return _split_table(table)
 
+    @override
     def qualified(self, spec: ReadSpec) -> str:
-        return resource_compiled._qualified(_request(spec))
+        return _qualified(_request(spec))
 
+    @override
     def offset_placeholders(self, sql: str, offset: int) -> str:
-        return common._offset_placeholders(sql, offset)
+        return _offset_placeholders(sql, offset)
 
+    @override
     def filter_fields(
         self, spec: WriteSpec, *, table_alias: str | None = None
     ) -> dict[str, FilterField]:
-        return common._filter_fields(_write_spec(spec), table_alias=table_alias)
+        return _filter_fields(_write_spec(spec), table_alias=table_alias)
 
+    @override
     def row_to_document(self, row: Any) -> dict[str, Any]:
-        return common._row_to_document(row)
+        return _row_to_document(row)
 
+    @override
     async def record_clause(
         self,
         engine: EngineHandle,
@@ -200,7 +248,7 @@ class ApiEngineBackend:
         roles: Sequence[str] | None = None,
         user_id: UUID | str | None = None,
     ) -> tuple[str | None, list[Any]]:
-        return await resource_compiled._record_clause(
+        return await _record_clause(
             engine,
             bundle,
             _write_spec(spec),
@@ -212,6 +260,7 @@ class ApiEngineBackend:
             user_id=user_id,
         )
 
+    @override
     def readable_names(
         self,
         bundle: PermissionBundle,
@@ -221,13 +270,15 @@ class ApiEngineBackend:
         spec: WriteSpec,
         compiled: CompiledEntity,
     ) -> set[str]:
-        return resource_compiled._readable_names(
+        return _readable_names(
             bundle, engine=engine, entity_key=entity_key, spec=_write_spec(spec), compiled=compiled
         )
 
+    @override
     def strip_unreadable(self, document: dict[str, Any], *, readable: set[str]) -> dict[str, Any]:
-        return resource_compiled._strip_unreadable(document, readable=readable)
+        return _strip_unreadable(document, readable=readable)
 
+    @override
     async def compile_list_filter(
         self,
         engine: EngineHandle,
@@ -236,10 +287,11 @@ class ApiEngineBackend:
         grants: PermissionBundle,
         filters: str | None,
     ) -> tuple[str | None, list[Any]]:
-        return await resource_filters._compile_list_filter(
+        return await _compile_list_filter(
             engine, bundle=_request(bundle), grants=grants, filters=filters
         )
 
+    @override
     async def resolve_sort(
         self,
         engine: EngineHandle,
@@ -248,21 +300,25 @@ class ApiEngineBackend:
         grants: PermissionBundle,
         order_by: str | None,
     ) -> SortPlan:
-        return await resource_filters._resolve_sort(
+        return await _resolve_sort(
             engine, bundle=_request(bundle), grants=grants, order_by=order_by
         )
 
+    @override
     def aggregate_sql(self, measure: str, value_expr: str | None) -> tuple[str, str, str | None]:
-        return aggregate._aggregate_sql(measure, value_expr)
+        return _aggregate_sql(measure, value_expr)
 
+    @override
     def date_groups(self, *, rows: list[Any], bucket: str) -> list[dict[str, Any]]:
-        return aggregate._date_groups(rows=rows, bucket=bucket)
+        return _date_groups(rows=rows, bucket=bucket)
 
+    @override
     async def link_labels(
         self, engine: EngineHandle, *, target_key: str, keys: list[str]
     ) -> dict[str, str]:
-        return await aggregate._link_labels(engine, target_key=target_key, keys=keys)
+        return await _link_labels(engine, target_key=target_key, keys=keys)
 
+    @override
     def resolve_group_field(
         self,
         *,
@@ -272,10 +328,11 @@ class ApiEngineBackend:
         group_by: str,
         bucket: str | None,
     ) -> tuple[str, str, bool]:
-        return aggregate._resolve_group_field(
+        return _resolve_group_field(
             entity_key=entity_key, spec=spec, readable=readable, group_by=group_by, bucket=bucket
         )
 
+    @override
     def resolve_measure_field(
         self,
         *,
@@ -285,17 +342,20 @@ class ApiEngineBackend:
         measure: str,
         field: str | None,
     ) -> tuple[str, str] | None:
-        return aggregate._resolve_measure_field(
+        return _resolve_measure_field(
             entity_key=entity_key, spec=spec, readable=readable, measure=measure, field=field
         )
 
+    @override
     def text_label(self, *, field_type: str, key: str | None, link_names: dict[str, str]) -> str:
-        return aggregate._text_label(field_type=field_type, key=key, link_names=link_names)
+        return _text_label(field_type=field_type, key=key, link_names=link_names)
 
     # -- HTTP helpers ----------------------------------------------------------------
+    @override
     async def json_body(self, request: Request) -> dict[str, Any]:
-        return await common._json_body(request)
+        return await _json_body(request)
 
+    @override
     def problem_response(
         self,
         status: int,
@@ -321,6 +381,7 @@ class ApiEngineBackend:
             language=language,
         )
 
+    @override
     async def require_rate_limit(
         self, request: Request, ctx: RequestContext, response: Response
     ) -> None:

@@ -685,9 +685,7 @@ async def close_fiscal_year(
     A year with no income/expense postings closes with no journal. The
     retained account must be an enabled Equity leaf, validated early.
     """
-    from erp_api.resource.lifecycle import submit_document
-    from erp_api.resource.read import read_document
-    from erp_api.resource.write import create_document
+    from erp_core.sdk import create_document, read_document, submit_document
 
     from erp_accounting.posting import JOURNAL_ENTRY as _JE
 
@@ -816,8 +814,7 @@ async def reopen_fiscal_year(
     stays posted unless ``cancel_closing_entry`` is set, in which case
     it is cancelled (appending reversals, never edits).
     """
-    from erp_api.resource.lifecycle import cancel_document
-    from erp_api.resource.read import read_document
+    from erp_core.sdk import cancel_document, read_document
 
     from erp_accounting.posting import JOURNAL_ENTRY as _JE
 

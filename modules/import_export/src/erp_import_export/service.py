@@ -18,20 +18,19 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 from uuid import UUID
 
-from erp_api.models import get_write_spec
-from erp_api.resource.compiled import EngineHandle, _bundle_for, _field_levels
-from erp_api.resource.errors import validate_write_values
-from erp_api.resource.links import _validate_link_values
-from erp_api.resource.read import list_documents
-from erp_api.resource.write import (
-    RequestHookContext,
-    create_document,
-    patch_document,
-    reject_singleton_resource,
-)
 from erp_core import errors
-from erp_core.metadata.compiler import get_compiled_entity
 from erp_core.permissions import can
+from erp_core.sdk import (
+    EngineHandle,
+    create_document,
+    field_levels,
+    list_documents,
+    patch_document,
+    permission_bundle,
+    reject_singleton_resource,
+    validate_document,
+)
+from erp_core.sdk.query import read_spec
 
 from erp_import_export import limits, parse, tables
 from erp_import_export.mapping import build_values, suggest_mapping
@@ -55,14 +54,12 @@ async def _importable_fields(engine: EngineHandle, entity_key: str) -> list[dict
     with a flat spreadsheet row. Singleton entities reject transfers.
     """
     await reject_singleton_resource(engine, entity_key)
-    compiled, etag = await get_compiled_entity(
-        engine.tx, tenant_id=engine.tenant_id, entity_key=entity_key
-    )
-    grants = await _bundle_for(engine, entity_key)
-    spec = get_write_spec(str(engine.tenant_id), entity_key, compiled, etag)
+    resolved, _select_list = await read_spec(engine.tx, engine.tenant_id, entity_key)
+    compiled, spec = resolved.entity, resolved.spec
+    grants = await permission_bundle(engine, entity_key)
     writable = {
         name
-        for name, _ in _field_levels(compiled)
+        for name, _ in field_levels(compiled)
         if name
         in {
             field.name
@@ -74,7 +71,7 @@ async def _importable_fields(engine: EngineHandle, entity_key: str) -> list[dict
 
     allowed = set(
         writable_fields(
-            grants, roles=engine.roles, entity_key=entity_key, fields=_field_levels(compiled)
+            grants, roles=engine.roles, entity_key=entity_key, fields=field_levels(compiled)
         )
     )
     return [
@@ -181,7 +178,7 @@ async def _validate_row_preview(
     """Replay the pre-insert half of the create lifecycle, without writes."""
     # The create gate runs before the try: PermissionDenied is a DomainError,
     # so raising it inside would collapse a 403 into a per-row problem.
-    grants = await _bundle_for(engine, entity_key)
+    grants = await permission_bundle(engine, entity_key)
     if not can(
         grants,
         roles=engine.roles,
@@ -192,20 +189,7 @@ async def _validate_row_preview(
     ):
         raise errors.PermissionDenied(f"Import into {entity_key} is not allowed")
     try:
-        compiled, etag = await get_compiled_entity(
-            engine.tx, tenant_id=engine.tenant_id, entity_key=entity_key
-        )
-        spec = get_write_spec(str(engine.tenant_id), entity_key, compiled, etag)
-        validated = validate_write_values(entity_key, spec, dict(values))
-        await _validate_link_values(
-            engine, entity_key=entity_key, compiled=compiled, spec=spec, values=validated
-        )
-        doc: dict[str, Any] = {"docstatus": 0, **validated}
-        ctx = RequestHookContext(tenant_id=engine.tenant_id, user_id=engine.user_id, engine=engine)
-        await engine.registries.hooks.dispatch(
-            entity_key, "before_validate", doc, ctx, controller=None
-        )
-        await engine.registries.hooks.dispatch(entity_key, "validate", doc, ctx, controller=None)
+        await validate_document(engine, entity_key, values)
     except errors.ValidationError as exc:
         problems = list(exc.field_errors) or [{"field": "", "message": str(exc)}]
         return [{"field": item.get("field", ""), "message": item["message"]} for item in problems]
@@ -293,7 +277,7 @@ async def run_import(
         )
     # Upfront gate (same hoisting rule as the preview): without any write
     # right at all the run is a 403, not per-row failures.
-    grants = await _bundle_for(engine, entity_key)
+    grants = await permission_bundle(engine, entity_key)
     needed = "create" if mode == "create" else "write"
     if not can(
         grants,

@@ -28,10 +28,9 @@ from decimal import Decimal, InvalidOperation
 from typing import Any, Final
 from uuid import UUID
 
-from erp_api.resource.read import read_document
-from erp_api.resource.write import create_document
 from erp_core import errors
 from erp_core.naming import allocate_name
+from erp_core.sdk import create_document, read_document
 
 from erp_payments.documents import (
     BANK_ACCOUNT,

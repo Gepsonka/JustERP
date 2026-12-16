@@ -312,12 +312,10 @@ async def test_create_document_call_site_validates_tax_settings(
     invoicing_tenants: dict[str, Any],
 ) -> None:
     """The direct create path (used by settings seeding) runs kernel validation."""
-    from erp_api.registries import build_engine_registries
-    from erp_api.resource.compiled import EngineHandle
-    from erp_api.resource.write import create_document
     from erp_core import errors
     from erp_core.db import EngineTransaction
     from erp_core.permissions import PermissionBundle, PermissionRow
+    from erp_core.sdk import EngineHandle, build_engine_registries, create_document
 
     class AllowAll:
         async def for_entity(self, connection: Any, *, tenant_id: Any, entity_key: str) -> Any:

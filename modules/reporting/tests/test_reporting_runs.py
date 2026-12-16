@@ -295,11 +295,10 @@ def test_xlsx_renders_header_and_rows() -> None:
 
 async def test_export_applies_record_rules(seed: dict[str, Any]) -> None:
     """Exports render with the requester's visibility (record rules apply)."""
-    from erp_api.registries import EngineRegistries
-    from erp_api.resource.compiled import EngineHandle
     from erp_core.controllers import ControllerRegistry
     from erp_core.db import EngineTransaction
     from erp_core.hooks import HookRegistry
+    from erp_core.sdk import EngineHandle, EngineRegistries
     from reporting_helpers import add_record_rule
 
     admin = await _admin()

@@ -19,10 +19,10 @@ from typing import Any
 from uuid import UUID
 
 from erp_core import errors
+from erp_core.engine import EngineHandle
 from erp_core.metadata.compiler import get_compiled_entity
 
 from erp_api.resource.common import _check_entity_key
-from erp_core.engine import EngineHandle
 from erp_api.resource.write import create_document, patch_document
 
 #: Hard cap per bulk request; larger sets belong to the import/export jobs.

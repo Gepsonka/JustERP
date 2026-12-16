@@ -802,7 +802,7 @@ async def run_subject_export(
     SQL scoped by tenant_id, like the full export). Sizes accumulate per section so
     an oversized history aborts before the 10 MB cap is hit.
     """
-    from erp_api.resource.read import read_document
+    from erp_core.sdk import read_document
 
     connection = engine.tx.connection
     tenant_id = engine.tenant_id

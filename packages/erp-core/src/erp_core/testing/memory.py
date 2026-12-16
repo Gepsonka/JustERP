@@ -35,7 +35,7 @@ from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, date, datetime, time
 from decimal import Decimal
-from typing import Any, cast
+from typing import Any, cast, override
 from uuid import UUID, uuid4
 
 from erp_core import errors
@@ -45,7 +45,7 @@ from erp_core.engine import EngineHandle
 from erp_core.hooks import HookRegistry
 from erp_core.permissions import forbidden
 from erp_core.registries import EngineRegistries
-from erp_core.sdk.backend import override_documents
+from erp_core.sdk.backend import DocumentBackend, override_documents
 
 __all__ = ["InMemoryDocuments", "NoDatabaseError", "memory_engine"]
 
@@ -75,7 +75,7 @@ def memory_engine(
 ) -> EngineHandle:
     """An :class:`EngineHandle` for unit tests: a tenant, a user, no database."""
     tenant = tenant_id or uuid4()
-    connection = cast(EngineConnection, _NoDatabase())
+    connection = cast("EngineConnection", _NoDatabase())
     return EngineHandle(
         tx=EngineTransaction(connection, tenant_id=tenant),
         registries=registries
@@ -101,7 +101,7 @@ def _jsonable(value: Any) -> Any:
     return value
 
 
-class InMemoryDocuments:
+class InMemoryDocuments(DocumentBackend):
     """A :class:`~erp_core.sdk.backend.DocumentBackend` keeping documents in memory."""
 
     def __init__(self, *, name_prefixes: Mapping[str, str] | None = None) -> None:
@@ -126,6 +126,7 @@ class InMemoryDocuments:
         return [dict(row) for row in self._table(tenant_id, entity_key).values()]
 
     # -- DocumentBackend -----------------------------------------------------------
+    @override
     async def read_document(
         self,
         engine: EngineHandle,
@@ -141,6 +142,7 @@ class InMemoryDocuments:
         keep = {name.strip() for name in fields.split(",") if name.strip()} | {"id", "name"}
         return {key: value for key, value in document.items() if key in keep}
 
+    @override
     async def list_documents(
         self,
         engine: EngineHandle,
@@ -169,6 +171,7 @@ class InMemoryDocuments:
         more = start + limit < len(rows)
         return {"items": page, "next_cursor": str(start + limit) if more else None}
 
+    @override
     async def create_document(
         self, engine: EngineHandle, entity_key: str, values: dict[str, Any]
     ) -> dict[str, Any]:
@@ -193,6 +196,7 @@ class InMemoryDocuments:
         self._table(engine.tenant_id, entity_key)[document["id"]] = document
         return dict(document)
 
+    @override
     async def patch_document(
         self, engine: EngineHandle, entity_key: str, document_id: UUID, body: dict[str, Any]
     ) -> dict[str, Any]:
@@ -203,6 +207,7 @@ class InMemoryDocuments:
         changes = {key: value for key, value in body.items() if key != "version"}
         return self._stamp(engine, stored, _jsonable(changes))
 
+    @override
     async def submit_document(
         self, engine: EngineHandle, entity_key: str, document_id: UUID, body: dict[str, Any]
     ) -> dict[str, Any]:
@@ -210,6 +215,7 @@ class InMemoryDocuments:
             engine, entity_key, document_id, body, right="submit", source=_DRAFT, target=_SUBMITTED
         )
 
+    @override
     async def cancel_document(
         self, engine: EngineHandle, entity_key: str, document_id: UUID, body: dict[str, Any]
     ) -> dict[str, Any]:
@@ -223,12 +229,14 @@ class InMemoryDocuments:
             target=_CANCELLED,
         )
 
+    @override
     async def ensure_document_right(
         self, engine: EngineHandle, entity_key: str, right: str, document: Mapping[str, Any]
     ) -> None:
         del engine, document  # grants are global in the double, see ``deny``
         self._check(entity_key, right)
 
+    @override
     async def validate_document(
         self, engine: EngineHandle, entity_key: str, values: Mapping[str, Any]
     ) -> dict[str, Any]:

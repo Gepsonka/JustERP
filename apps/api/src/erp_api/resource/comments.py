@@ -40,13 +40,20 @@ from typing import Any
 from uuid import UUID
 
 from erp_core import errors, naming
+from erp_core.engine import EngineHandle
 from erp_core.outbox import emit_event
 
 from erp_api.resource.common import (
     _check_entity_key,
 )
-from erp_core.engine import EngineHandle
-from erp_api.resource.compiled import CompiledRequest, _bundle_for, _ensure_any_grant, _qualified, _read_spec, _record_clause
+from erp_api.resource.compiled import (
+    CompiledRequest,
+    _bundle_for,
+    _ensure_any_grant,
+    _qualified,
+    _read_spec,
+    _record_clause,
+)
 
 _COMMENT_LIMIT_DEFAULT = 50
 _COMMENT_LIMIT_MAX = 200

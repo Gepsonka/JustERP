@@ -12,9 +12,9 @@ from typing import Any
 
 import asyncpg
 import pytest
-from erp_api.module_routers import clear_module_enabled_cache
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.modules.features import invalidate_feature_cache
+from erp_core.testing import clear_module_enabled_cache
 from inventory_helpers import ADMIN_DSN, api_request, app_for
 
 pytestmark = pytest.mark.db

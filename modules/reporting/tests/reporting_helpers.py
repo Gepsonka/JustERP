@@ -15,13 +15,12 @@ from typing import Any
 from uuid import UUID
 
 import asyncpg
-from erp_api.main import create_app
-from erp_api.registries import EngineRegistries
 from erp_core.controllers import ControllerRegistry
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.hooks import HookRegistry
 from erp_core.metadata.compiler import invalidate_all_cached
-from erp_core.testing import create_identity_user
+from erp_core.sdk import EngineRegistries
+from erp_core.testing import create_app, create_identity_user
 from fastapi import FastAPI
 
 ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")

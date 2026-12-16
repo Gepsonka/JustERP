@@ -295,7 +295,7 @@ async def _resolve_ids(
     Returns ``(resolved, skipped_entities)``: per-entity id lists plus
     the linked entities the caller may not read (left out, never failed).
     """
-    from erp_api.resource.read import read_document
+    from erp_core.sdk import read_document
 
     connection = engine.tx.connection
     tenant_id = engine.tenant_id

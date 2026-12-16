@@ -27,8 +27,8 @@ if TYPE_CHECKING:
 
 __all__ = [
     "InMemoryDocuments",
-    "NoDatabaseError",
     "IntegrationHost",
+    "NoDatabaseError",
     "clear_module_enabled_cache",
     "create_app",
     "create_identity_user",

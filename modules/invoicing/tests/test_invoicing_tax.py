@@ -475,8 +475,8 @@ async def test_disabled_pack_is_refused_even_when_installed(
         )
     finally:
         await admin.close()
-    from erp_api.module_routers import clear_module_enabled_cache
     from erp_core.modules.features import invalidate_feature_cache
+    from erp_core.testing import clear_module_enabled_cache
 
     invalidate_feature_cache(str(tenant["tenant_id"]))
     clear_module_enabled_cache()

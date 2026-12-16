@@ -27,8 +27,8 @@ from decimal import Decimal
 from typing import Any, Final
 from uuid import UUID
 
-from erp_api.resource.lifecycle import cancel_document, submit_document
 from erp_core import errors
+from erp_core.sdk import cancel_document, submit_document
 
 from erp_purchasing.totals import (
     compute_line_amount,

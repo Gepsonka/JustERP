@@ -9,6 +9,7 @@ from uuid import UUID
 import asyncpg
 from erp_core import errors
 from erp_core.db import EngineConnection
+from erp_core.engine import EngineHandle
 from erp_core.metadata.compiler import get_compiled_entity
 from erp_core.permissions import writable_fields
 
@@ -21,8 +22,14 @@ from erp_api.resource.common import (
     _row_to_document,
     _split_table,
 )
-from erp_core.engine import EngineHandle
-from erp_api.resource.compiled import CompiledRequest, _bundle_for, _field_levels, _qualified, _readable_names, _strip_unreadable
+from erp_api.resource.compiled import (
+    CompiledRequest,
+    _bundle_for,
+    _field_levels,
+    _qualified,
+    _readable_names,
+    _strip_unreadable,
+)
 from erp_api.resource.errors import (
     _column_types,
     _unique_index_columns,

@@ -70,7 +70,7 @@ async def render_export(event: WorkerEvent, ctx: Any) -> dict[str, Any]:
 
 
 async def _render_claimed(ctx: Any, claimed: Any) -> dict[str, Any]:
-    from erp_api.resource.compiled import EngineHandle
+    from erp_core.sdk import EngineHandle
 
     tenant_id = claimed.tenant_id
     tx = EngineTransaction(ctx.connection, tenant_id=tenant_id)
@@ -117,9 +117,9 @@ def _worker_registries() -> Any:
     image for api, worker and migrate), but module code must not import
     it at module load time.
     """
-    from erp_api.registries import EngineRegistries
     from erp_core.controllers import ControllerRegistry
     from erp_core.hooks import HookRegistry
+    from erp_core.sdk import EngineRegistries
     from erp_core.services import get_service_registry
 
     return EngineRegistries(

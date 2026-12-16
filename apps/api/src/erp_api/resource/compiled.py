@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
@@ -16,7 +16,6 @@ from erp_core.filters import compile_filter, compile_to_sql
 from erp_core.metadata.compiler import CompiledEntity, get_compiled_entity
 from erp_core.permissions import (
     PermissionBundle,
-    PermissionStore,
     UserPermissionRow,
     forbidden,
     readable_fields,
@@ -26,9 +25,9 @@ from erp_core.permissions import (
     user_permission_defaults,
     user_permission_filter,
 )
+from erp_core.registries import EngineRegistries
 
 from erp_api.models import READABLE_STANDARD_FIELDS, WriteSpec, get_write_spec
-from erp_core.registries import EngineRegistries
 from erp_api.resource.common import (
     CHILD_LINK_COLUMNS,
     _check_entity_key,

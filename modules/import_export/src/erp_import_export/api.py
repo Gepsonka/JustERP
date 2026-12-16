@@ -21,11 +21,10 @@ import json
 from typing import Annotated
 from uuid import UUID
 
-from erp_api.registries import EngineRegistries, get_engine_registries
-from erp_api.resource.common import _json_body
-from erp_api.resource.compiled import EngineHandle
 from erp_core import errors
 from erp_core.deps import CurrentContext, TransactionContext
+from erp_core.sdk import EngineHandle, EngineRegistries, get_engine_registries
+from erp_core.sdk.http import json_body
 from fastapi import Depends, File, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
 from fastapi.routing import APIRouter
@@ -99,7 +98,7 @@ async def run_import_job(
 ) -> JSONResponse:
     """Run the confirmed import through the single write path (§20)."""
     del entity  # the job row carries the entity key; the path keeps URLs stable
-    body = await _json_body(request)
+    body = await json_body(request)
     column_mapping = body.get("column_mapping")
     if not isinstance(column_mapping, dict):
         raise errors.ValidationError(
@@ -183,7 +182,7 @@ async def start_export_job(
     registries: RegistriesContext,
 ) -> JSONResponse:
     """Export the list's current view as a finished-file job (§18)."""
-    body = await _json_body(request)
+    body = await json_body(request)
     columns = body.get("columns")
     if columns is not None and (
         not isinstance(columns, list) or not all(isinstance(item, str) for item in columns)

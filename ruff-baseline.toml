@@ -31,7 +31,7 @@
 "apps/api/src/erp_api/openapi_tenant.py" = ["C901"]
 "apps/api/src/erp_api/platform.py" = ["BLE001", "C901", "D101", "FBT002", "PLR0915", "PLR2004", "PLW0603", "S101", "TRY301"]
 "apps/api/src/erp_api/preferences.py" = ["C901", "PLR0911", "S608"]
-"apps/api/src/erp_api/registries.py" = ["BLE001", "PLW0603"]
+"packages/erp-core/src/erp_core/registries.py" = ["BLE001", "PLW0603"]
 "apps/api/src/erp_api/resource/aggregate.py" = ["ARG001", "C901", "PLR0912", "PLR0915", "S608"]
 "apps/api/src/erp_api/resource/attachments.py" = ["ARG001", "S101", "S608"]
 "apps/api/src/erp_api/resource/children.py" = ["S608"]

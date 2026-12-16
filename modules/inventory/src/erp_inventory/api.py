@@ -16,11 +16,9 @@ from __future__ import annotations
 from typing import Annotated, cast
 from uuid import UUID
 
-from erp_api.registries import EngineRegistries, get_engine_registries
-from erp_api.resource.compiled import EngineHandle
-from erp_api.resource.read import read_document
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.permissions import require_permission
+from erp_core.sdk import EngineHandle, EngineRegistries, get_engine_registries, read_document
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 

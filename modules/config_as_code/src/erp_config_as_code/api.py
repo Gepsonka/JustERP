@@ -31,10 +31,10 @@ from typing import Annotated, Any, Final
 from uuid import UUID
 
 import jsonschema
-from erp_api.ratelimit import require_rate_limit
 from erp_core import errors
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.modules.registration import Module
+from erp_core.sdk.http import require_rate_limit
 from fastapi import Depends, Query, Request
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRouter

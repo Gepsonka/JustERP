@@ -17,12 +17,10 @@ from __future__ import annotations
 from typing import Annotated, Any
 from uuid import UUID, uuid4
 
-from erp_api.registries import EngineRegistries, get_engine_registries
-from erp_api.resource.compiled import EngineHandle
-from erp_api.resource.write import create_document
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.errors import NotFound, ValidationError
 from erp_core.permissions import require_permission
+from erp_core.sdk import EngineHandle, EngineRegistries, create_document, get_engine_registries
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
