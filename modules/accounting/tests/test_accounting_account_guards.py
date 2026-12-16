@@ -3,15 +3,14 @@
 Posted accounts keep their shape and never disappear: deleting a
 posted account or a group with children fails, flipping `is_group` or
 `root_type` after postings fails, and parents must be group accounts.
-Every refusal is a 400 with a readable message (the database trigger
-holds the same rules for direct writes, proven in pgTAP `045`).
+Every refusal is a 400 with a readable message (the module's write
+hooks hold the same rules for every write, issue #359).
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-import asyncpg
 import pytest
 from test_accounting_helpers import api_request, app_for, create_doc, patch_doc, submit_entry
 
@@ -66,20 +65,14 @@ async def test_posted_accounts_keep_shape_and_history(
     )
     await _post(app, cash, income)
 
-    # The database refuses the delete outright. The generic DELETE path
-    # dispatches no module hooks and maps no database errors (a kernel
-    # gap tracked separately), so the guard may surface as a server
-    # error at the transport level or as a 4xx — either way the refusal
-    # holds and the rows survive.
+    # The account guard write hook refuses the delete: the generic 400
+    # (issue #359), and the rows survive.
     for target in (cash["id"], group["id"]):
-        try:
-            deleted = await api_request(
-                app, "DELETE", f"/api/v1/resource/{ACCOUNT}/{target}", json={"version": 1}
-            )
-        except asyncpg.RaiseError:
-            pass
-        else:
-            assert deleted.status_code >= 400, deleted.text
+        deleted = await api_request(
+            app, "DELETE", f"/api/v1/resource/{ACCOUNT}/{target}", json={"version": 1}
+        )
+        assert deleted.status_code == 400, deleted.text
+        assert deleted.json()["errors"][0]["code"] == "invalid"
         survived = await api_request(app, "GET", f"/api/v1/resource/{ACCOUNT}/{target}")
         assert survived.status_code == 200, survived.text
 

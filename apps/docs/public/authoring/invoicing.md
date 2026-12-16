@@ -25,9 +25,9 @@ Submitting an invoice resolves every account, builds plain mapping legs
 and calls the `accounting.posting` service once, in the document's
 transaction. `voucher_type` is `invoicing.SalesInvoice` or
 `invoicing.PurchaseInvoice`, `voucher_id` is the invoice id, and the
-posting date is the invoice's posting date. The deferred
-`gl_voucher_balanced` trigger re-checks the voucher at commit, so a
-partially posted invoice can never commit.
+posting date is the invoice's posting date. Accounting's
+`gl_voucher_balanced` write hook re-checks the voucher with the posted
+rows, so a partially posted invoice never lands.
 
 **Sales Invoice** (debit receivable; credit income and tax payable):
 

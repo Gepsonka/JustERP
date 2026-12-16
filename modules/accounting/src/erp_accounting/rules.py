@@ -4,7 +4,8 @@
 `service.post_gl_voucher` (the invoice/payment contract, issues #60/#61)
 enforce exactly the same per-line rules through this module — one
 validator, one closed-period helper — so the copies can never diverge
-again. The database triggers hold the same rules for direct writes.
+again. The module's write hooks (:mod:`erp_accounting.guards`) hold the
+same rules for every write.
 """
 
 from __future__ import annotations
@@ -37,11 +38,10 @@ __all__ = [
     "txn_places",
 ]
 
-#: Most legs one voucher may carry (issue #59 review): the deferred
-#: balance trigger re-aggregates the voucher per inserted row, so an
-#: unbounded voucher degrades toward O(n^2) at commit. A thousand
-#: balanced legs commit in a fraction of a second; anything larger is
-#: refused with a clear error instead of a slow commit.
+#: Most legs one voucher may carry (issue #59 review): a bound on the
+#: size of one posting batch (statement, guards and balance cache). A
+#: thousand balanced legs post in a fraction of a second; anything
+#: larger is refused with a clear error instead of a slow posting.
 MAX_VOUCHER_LINES: Final = 1000
 
 #: Outer sane bound on every amount (numeric(20,4)-style, issue #59

@@ -1,8 +1,8 @@
 # yaml-language-server: $schema=../../../../schemas/entity.schema.json
 # Fiscal Year: one accounting year (issue #59). `year_name` is the
 # business key (unique per tenant). Years never overlap per tenant: the
-# database refuses an overlapping range in the same transaction (overlap
-# guard trigger; an exclusion constraint would need the btree_gist
+# module's overlap write hook refuses an overlapping range (an exclusion
+# constraint would need the btree_gist
 # extension, which optional modules must not require). Monthly periods
 # (`accounting.FiscalPeriod`) are generated for a year by the posting
 # service; year-end closing creates a closing journal (income/expense to
