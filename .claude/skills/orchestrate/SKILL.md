@@ -144,7 +144,7 @@ Judge the work against all of these:
 - **Scope**: only what the issue asks for. No unrelated refactors, no dead code, no TODOs standing in for required work.
 - **Architecture**: follows `ARCHITECTURE.md`. In particular:
   - the engine is the only path to business tables;
-  - RLS stays forced and tenant-scoped;
+  - tenant isolation lives in the engine: every query is tenant-scoped through `tx.connection` and passes the tenant SQL guard (`tools/ci/check_tenant_sql.py`); Postgres gets no RLS, policies, triggers or functions (epic #364);
   - migrations are forward-only and follow expand/contract (never edit an applied migration);
   - expressions are parsed, never `eval`'d;
   - no secrets in metadata, YAML or code;

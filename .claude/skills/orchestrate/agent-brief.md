@@ -21,7 +21,7 @@ You are implementing one GitHub issue of JustERP, a metadata-driven, multi-tenan
 - Database:
   - migrations are forward-only, so never edit a migration that already exists;
   - add a new numbered file instead, and follow expand/contract;
-  - keep RLS forced and tenant-scoped, and keep client roles without grants on business tables.
+  - Postgres is plain storage (epic #364): add no RLS, policies, triggers or SQL functions; scope every query by `tenant_id` through `tx.connection` (the tenant SQL guard and `tools/ci/check_tenant_sql.py` must pass), and keep client roles without grants on business tables.
 - Your branch has its own private stack, started by the orchestrator: its own database `justerp_issue_<n>` in the one local Postgres instance (`justerp-pg` on `127.0.0.1:55432`, plain Postgres 17 plus pgTAP), its own auth sidecar and its own S3 bucket, with the branch's migrations applied and all modules installed. Its settings are in `.stack.env` at the root of your worktree (the brief says how to load them). Use it for everything that touches a database: pytest, the API, the web app, migrations, pgTAP. After you add a migration:
 
   ```bash
