@@ -106,6 +106,7 @@ _CAST_TYPES: Final = frozenset(
         "smallint",
         "text",
         "text[]",
+        "time",
         "timestamptz",
         "uuid",
         "uuid[]",
