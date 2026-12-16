@@ -7,6 +7,9 @@ delivery/receipt line it names), so a hand-built delivery-only or
 receipt-only line cannot escape the order quantity. The referenced
 source rows are locked before the quantities are compared, and every
 non-cancelled invoice (drafts allocate, cancelled frees) is counted.
+Source headers and lines are read and locked through the owner's
+``invoice_sources`` service (batched per level); billed quantities come
+from this module's own invoice lines.
 """
 
 from __future__ import annotations
@@ -22,7 +25,14 @@ from erp_core import errors
 
 from erp_invoicing.documents import InvoiceKind
 from erp_invoicing.money import to_decimal
-from erp_invoicing.sources import SOURCES, SourceSpec, parse_id
+from erp_invoicing.sources import (
+    SOURCES,
+    SourceLevel,
+    SourceSpec,
+    billed_quantities,
+    parse_id,
+    source_service,
+)
 
 __all__ = ["validate_sources", "validation_source"]
 
@@ -46,8 +56,8 @@ class _SourceState:
     document_id: UUID | None
     order_quantities: dict[UUID, Decimal]
     document_quantities: dict[UUID, Decimal]
-    order_lines: dict[UUID, dict[str, Any]]
-    document_lines: dict[UUID, dict[str, Any]]
+    order_lines: Mapping[UUID, Any]
+    document_lines: Mapping[UUID, Any]
     billed_order: dict[UUID, Decimal]
     billed_document: dict[UUID, Decimal]
 
@@ -67,61 +77,27 @@ async def _source_header(
     connection: asyncpg.Connection,
     *,
     tenant_id: UUID,
-    table: str,
+    spec: SourceSpec,
+    level: SourceLevel,
     source_id: UUID,
     label: str,
-) -> dict[str, Any]:
-    """Load one submitted source document (400 when missing or not submitted)."""
-    row = await connection.fetchrow(
-        f"SELECT * FROM {table} WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
-        source_id,
-        tenant_id,
+) -> Any:
+    """Load one submitted source document's header (400 when missing or not submitted)."""
+    headers = await source_service(spec).headers(
+        connection, tenant_id=tenant_id, level=level, ids=[source_id]
     )
-    if row is None:
+    header = headers.get(source_id)
+    if header is None:
         raise errors.ValidationError(
             f"Invalid invoice: the source {label} is unknown in this tenant",
             field_errors=[{"field": label, "message": "source document is unknown"}],
         )
-    if int(row["docstatus"]) != 1:
+    if int(header.docstatus) != 1:
         raise errors.ValidationError(
             f"Invalid invoice: the source {label} is not submitted",
             field_errors=[{"field": label, "message": "submit the source document first"}],
         )
-    return dict(row)
-
-
-async def _source_rows(
-    connection: asyncpg.Connection,
-    *,
-    tenant_id: UUID,
-    table: str,
-    ids: Sequence[UUID],
-    extra_columns: str = "",
-) -> dict[UUID, dict[str, Any]]:
-    """Load source lines by id (tenant-scoped)."""
-    if not ids:
-        return {}
-    rows = await connection.fetch(
-        f"SELECT id, parent_id, item, qty{extra_columns} FROM {table}"
-        " WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND deleted_at IS NULL",
-        tenant_id,
-        list(ids),
-    )
-    return {UUID(str(row["id"])): dict(row) for row in rows}
-
-
-async def _lock_rows(
-    connection: asyncpg.Connection, *, tenant_id: UUID, table: str, ids: Sequence[UUID]
-) -> None:
-    """Lock source lines in id order (serializes concurrent invoice submits)."""
-    if not ids:
-        return
-    await connection.fetch(
-        f"SELECT id FROM {table}"
-        " WHERE tenant_id = $1 AND id = ANY($2::uuid[]) ORDER BY id FOR UPDATE",
-        tenant_id,
-        sorted(set(ids)),
-    )
+    return header
 
 
 def _sum_by(lines: Sequence[Mapping[str, Any]], field: str) -> dict[UUID, Decimal]:
@@ -136,79 +112,6 @@ def _sum_by(lines: Sequence[Mapping[str, Any]], field: str) -> dict[UUID, Decima
             continue
         totals[key] = totals.get(key, Decimal(0)) + to_decimal(line.get("qty"))
     return totals
-
-
-async def _billed_order_rows(
-    connection: asyncpg.Connection,
-    *,
-    tenant_id: UUID,
-    spec: SourceSpec,
-    invoice_id: UUID,
-    ids: Sequence[UUID],
-) -> dict[UUID, Decimal]:
-    """Quantities billed by other invoices on these order lines."""
-    if not ids:
-        return {}
-    order_expr = spec.effective_order_expr()
-    line_table = spec.invoice_kind.line_table
-    parent_table = spec.invoice_kind.parent_table
-    document = spec.document
-    # Two spelled-out statements (with and without the delivery/receipt
-    # line join, see ``SourceSpec.document_join``) keep every join and its
-    # tenant predicate in literal text the CI tenant-SQL guard can prove.
-    if document is None:
-        sql = (
-            f"SELECT {order_expr} AS source, SUM(il.qty) AS qty"
-            f" FROM {line_table} il"
-            f" JOIN {parent_table} i ON i.id = il.parent_id AND i.tenant_id = il.tenant_id"
-            " WHERE il.tenant_id = $1 AND i.docstatus <> 2 AND i.id <> $3"
-            " AND il.deleted_at IS NULL AND i.deleted_at IS NULL"
-            f" AND {order_expr} = ANY($2::text[])"
-            f" GROUP BY {order_expr}"
-        )
-    else:
-        sql = (
-            f"SELECT {order_expr} AS source, SUM(il.qty) AS qty"
-            f" FROM {line_table} il"
-            f" JOIN {parent_table} i ON i.id = il.parent_id AND i.tenant_id = il.tenant_id"
-            f" LEFT JOIN {document.line_table} dl"
-            f" ON dl.id::text = il.{document.line_field}"
-            " AND dl.tenant_id = il.tenant_id AND dl.deleted_at IS NULL"
-            " WHERE il.tenant_id = $1 AND i.docstatus <> 2 AND i.id <> $3"
-            " AND il.deleted_at IS NULL AND i.deleted_at IS NULL"
-            f" AND {order_expr} = ANY($2::text[])"
-            f" GROUP BY {order_expr}"
-        )
-    rows = await connection.fetch(sql, tenant_id, [str(value) for value in ids], invoice_id)
-    return {UUID(str(row["source"])): to_decimal(row["qty"]) for row in rows}
-
-
-async def _billed_document_rows(
-    connection: asyncpg.Connection,
-    *,
-    tenant_id: UUID,
-    spec: SourceSpec,
-    invoice_id: UUID,
-    ids: Sequence[UUID],
-) -> dict[UUID, Decimal]:
-    """Quantities billed by other invoices on these delivery/receipt lines."""
-    document = spec.document
-    if document is None or not ids:
-        return {}
-    rows = await connection.fetch(
-        f"SELECT il.{document.line_field} AS source, SUM(il.qty) AS qty"
-        f" FROM {spec.invoice_kind.line_table} il"
-        f" JOIN {spec.invoice_kind.parent_table} i"
-        "   ON i.id = il.parent_id AND i.tenant_id = il.tenant_id"
-        " WHERE il.tenant_id = $1 AND i.docstatus <> 2 AND i.id <> $3"
-        " AND il.deleted_at IS NULL AND i.deleted_at IS NULL"
-        f" AND il.{document.line_field} = ANY($2::text[])"
-        f" GROUP BY il.{document.line_field}",
-        tenant_id,
-        [str(value) for value in ids],
-        invoice_id,
-    )
-    return {UUID(str(row["source"])): to_decimal(row["qty"]) for row in rows}
 
 
 async def _validate_headers(
@@ -229,7 +132,8 @@ async def _validate_headers(
         await _source_header(
             connection,
             tenant_id=tenant_id,
-            table=spec.order_table,
+            spec=spec,
+            level="order",
             source_id=order_id,
             label=spec.order_label,
         )
@@ -242,11 +146,12 @@ async def _validate_headers(
     document_header = await _source_header(
         connection,
         tenant_id=tenant_id,
-        table=document.table,
+        spec=spec,
+        level="document",
         source_id=document_id,
         label=document.label,
     )
-    linked_order = UUID(str(document_header[document.order_column]))
+    linked_order = UUID(str(document_header.order))
     if order_id is not None and linked_order != order_id:
         raise errors.ValidationError(
             f"Invalid invoice: the source {document.label} belongs to another {spec.order_label}",
@@ -260,7 +165,8 @@ async def _validate_headers(
     await _source_header(
         connection,
         tenant_id=tenant_id,
-        table=spec.order_table,
+        spec=spec,
+        level="order",
         source_id=linked_order,
         label=spec.order_label,
     )
@@ -271,7 +177,7 @@ def _derive_order_quantities(
     spec: SourceSpec,
     *,
     lines: Sequence[Mapping[str, Any]],
-    document_lines: Mapping[UUID, Mapping[str, Any]],
+    document_lines: Mapping[UUID, Any],
 ) -> dict[UUID, Decimal]:
     """Invoice quantities per effective order line (derived links included).
 
@@ -293,7 +199,7 @@ def _derive_order_quantities(
         source = document_lines.get(document_ref)
         if source is None:
             continue
-        linked = parse_id(source.get("linked_order"), field=spec.order_line_field)
+        linked = source.order_line
         if linked is None:
             continue
         totals[linked] = totals.get(linked, Decimal(0)) + to_decimal(line.get("qty"))
@@ -313,49 +219,34 @@ async def _load_source_state(
     order_id, document_id = await _validate_headers(
         connection, tenant_id=tenant_id, spec=spec, header=header
     )
+    service = source_service(spec)
     document = spec.document
     document_quantities = _sum_by(lines, document.line_field) if document is not None else {}
     document_lines = (
-        await _source_rows(
-            connection,
-            tenant_id=tenant_id,
-            table=document.line_table,
-            ids=list(document_quantities),
-            extra_columns=(f", {document.link_column}{document.link_cast} AS linked_order"),
+        await service.lines(
+            connection, tenant_id=tenant_id, level="document", ids=list(document_quantities)
         )
         if document is not None
         else {}
     )
     order_quantities = _derive_order_quantities(spec, lines=lines, document_lines=document_lines)
-    await _lock_rows(
-        connection, tenant_id=tenant_id, table=spec.order_line_table, ids=list(order_quantities)
+    await service.lock_lines(
+        connection, tenant_id=tenant_id, level="order", ids=list(order_quantities)
     )
     if document is not None:
-        await _lock_rows(
-            connection,
-            tenant_id=tenant_id,
-            table=document.line_table,
-            ids=list(document_quantities),
+        await service.lock_lines(
+            connection, tenant_id=tenant_id, level="document", ids=list(document_quantities)
         )
-    order_lines = await _source_rows(
-        connection,
-        tenant_id=tenant_id,
-        table=spec.order_line_table,
-        ids=list(order_quantities),
+    order_lines = await service.lines(
+        connection, tenant_id=tenant_id, level="order", ids=list(order_quantities)
     )
-    billed_order = await _billed_order_rows(
+    billed_order, billed_document = await billed_quantities(
         connection,
         tenant_id=tenant_id,
         spec=spec,
-        invoice_id=invoice_id,
-        ids=list(order_quantities),
-    )
-    billed_document = await _billed_document_rows(
-        connection,
-        tenant_id=tenant_id,
-        spec=spec,
-        invoice_id=invoice_id,
-        ids=list(document_quantities),
+        order_ids=list(order_quantities),
+        document_ids=list(document_quantities),
+        exclude_invoice=invoice_id,
     )
     return _SourceState(
         spec=spec,
@@ -388,7 +279,7 @@ def _check_document_line(
             field=document.line_field,
             reason="source line is unknown in this tenant",
         )
-    if state.document_id is None or UUID(str(source["parent_id"])) != state.document_id:
+    if state.document_id is None or source.parent_id != state.document_id:
         raise _refuse(
             f"Invalid invoice: a source {document.label} line belongs to another {document.label}",
             index=index,
@@ -396,7 +287,7 @@ def _check_document_line(
             reason=f"source line belongs to another {document.label}",
         )
     item_id = parse_id(line.get("item_id"), field="item_id")
-    if item_id is not None and item_id != UUID(str(source["item"])):
+    if item_id is not None and item_id != source.item:
         raise _refuse(
             f"Invalid invoice: the item differs from the source {document.label} line",
             index=index,
@@ -404,14 +295,15 @@ def _check_document_line(
             reason="must match the source line item",
         )
     others = state.billed_document.get(document_ref, Decimal(0))
-    if state.document_quantities.get(document_ref, Decimal(0)) + others > to_decimal(source["qty"]):
+    if state.document_quantities.get(document_ref, Decimal(0)) + others > to_decimal(source.qty):
         raise _refuse(
             f"Invalid invoice: the quantity over-bills the {document.label} line",
             index=index,
             field="qty",
-            reason=f"only {to_decimal(source['qty']) - others} left to invoice",
+            reason=f"only {to_decimal(source.qty) - others} left to invoice",
         )
-    return parse_id(source.get("linked_order"), field=state.spec.order_line_field)
+    linked: UUID | None = source.order_line
+    return linked
 
 
 def _check_order_line(
@@ -440,7 +332,7 @@ def _check_order_line(
             field=spec.order_line_field,
             reason="source line is unknown in this tenant",
         )
-    if state.order_id is None or UUID(str(source["parent_id"])) != state.order_id:
+    if state.order_id is None or source.parent_id != state.order_id:
         raise _refuse(
             f"Invalid invoice: a source {spec.order_label} line"
             f" belongs to another {spec.order_label}",
@@ -449,7 +341,7 @@ def _check_order_line(
             reason=f"source line belongs to another {spec.order_label}",
         )
     item_id = parse_id(line.get("item_id"), field="item_id")
-    if item_id is not None and item_id != UUID(str(source["item"])):
+    if item_id is not None and item_id != source.item:
         raise _refuse(
             f"Invalid invoice: the item differs from the source {spec.order_label} line",
             index=index,
@@ -457,12 +349,12 @@ def _check_order_line(
             reason="must match the source line item",
         )
     others = state.billed_order.get(target, Decimal(0))
-    if state.order_quantities.get(target, Decimal(0)) + others > to_decimal(source["qty"]):
+    if state.order_quantities.get(target, Decimal(0)) + others > to_decimal(source.qty):
         raise _refuse(
             f"Invalid invoice: the quantity over-bills the {spec.order_label} line",
             index=index,
             field="qty",
-            reason=f"only {to_decimal(source['qty']) - others} left to invoice",
+            reason=f"only {to_decimal(source.qty) - others} left to invoice",
         )
 
 

@@ -17,21 +17,25 @@ One :class:`SourceSpec` describes each of the four sources (sales
 order/delivery, purchase order/receipt), so the open-line queries, the
 over-billing validation and the conversion headers share one
 implementation and one test matrix. Sales, Purchasing and Inventory are
-optional feature dependencies (``ARCHITECTURE.md`` §9.12): the
-schema-qualified SQL here only runs when the provider feature is
-available, and nothing imports another module's Python package.
+optional feature dependencies (``ARCHITECTURE.md`` §9.12): source rows
+come from the owner's ``<module>.invoice_sources`` service (and item
+names from ``inventory.items``), only while that feature is available.
+Nothing here reads another module's tables or imports its package; the
+billed quantities come from this module's own invoice lines and are
+summed in Python per source line, in one query per check.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
-from typing import Final, Literal
+from typing import Any, Final, Literal
 from uuid import UUID
 
 import asyncpg
 from erp_core import errors
+from erp_core.services import get_service_registry
 
 from erp_invoicing.documents import (
     INVOICE_KINDS,
@@ -52,12 +56,14 @@ __all__ = [
     "SUPPLIER",
     "DocumentLevel",
     "SourceSpec",
+    "billed_quantities",
     "item_names",
     "open_lines",
     "parse_id",
     "party_name",
     "select_open_lines",
     "source_for",
+    "source_service",
 ]
 
 SALES_ORDER: Final = "sales.SalesOrder"
@@ -74,21 +80,12 @@ SourceLevel = Literal["order", "document"]
 
 @dataclass(frozen=True, slots=True)
 class DocumentLevel:
-    """The delivery/receipt level of a source: its header and line tables."""
+    """The delivery/receipt level of a source: how invoices reference it."""
 
     label: str
-    table: str
-    line_table: str
-    order_column: str
     header_field: str
     line_field: str
-    link_column: str
-    link_cast: str
-    order_line_join: str
-
-    def link(self, alias: str) -> str:
-        """SQL for a document line's order-line link, cast to text."""
-        return f"{alias}.{self.link_column}{self.link_cast}"
+    order_column: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,11 +95,12 @@ class SourceSpec:
     ``level`` is ``order`` (invoice directly from the order lines) or
     ``document`` (invoice from a delivery/receipt, whose lines link the
     order lines they fulfil). ``billing_spec`` is the document-level spec
-    of the same invoice kind, which carries the SQL that derives an
-    invoice line's order line: its own order link when present, otherwise
-    the link of the delivery/receipt line it names. Every query uses that
-    one expression, so a hand-built delivery-only line can never escape
-    the order-line cap.
+    of the same invoice kind: its fields derive an invoice line's
+    effective order line (its own order link when present, otherwise the
+    link of the delivery/receipt line it names). Every check uses that
+    one derivation, so a hand-built delivery-only line can never escape
+    the order-line cap. ``feature`` names the owner's
+    ``invoice_sources`` service, which is also the availability gate.
     """
 
     name: str
@@ -116,8 +114,6 @@ class SourceSpec:
     date_field: str
     level: SourceLevel
     order_label: str
-    order_table: str
-    order_line_table: str
     order_header_field: str
     order_line_field: str
     document: DocumentLevel | None = None
@@ -129,65 +125,15 @@ class SourceSpec:
 
     @property
     def billing_spec(self) -> SourceSpec:
-        """The document-level spec whose SQL derives the effective order line.
+        """The document-level spec that derives the effective order line.
 
         Order-level conversion specs have no delivery/receipt header, so
-        the open-line and billing queries borrow the sibling document
+        the open-line and billing checks borrow the sibling document
         spec of the same invoice kind; a document spec is its own.
         """
         if self.document is not None:
             return self
         return SOURCES[_DOCUMENT_SOURCE[self.invoice_kind.entity]]
-
-    def effective_order_expr(self, *, invoice_alias: str = "il", doc_alias: str = "dl") -> str:
-        """SQL for an invoice line's effective order line (derived, not stored)."""
-        document = self.document
-        if document is None:
-            return f"{invoice_alias}.{self.order_line_field}"
-        return f"COALESCE({invoice_alias}.{self.order_line_field}, {document.link(doc_alias)})"
-
-    def document_join(self, *, invoice_alias: str = "il", doc_alias: str = "dl") -> str:
-        """LEFT JOIN an invoice line to its delivery/receipt line (when applicable)."""
-        document = self.document
-        if document is None:
-            return ""
-        return (
-            f" LEFT JOIN {document.line_table} {doc_alias}"
-            f" ON {doc_alias}.id::text = {invoice_alias}.{document.line_field}"
-            f" AND {doc_alias}.tenant_id = {invoice_alias}.tenant_id"
-            f" AND {doc_alias}.deleted_at IS NULL"
-        )
-
-    def billed_order_sql(self, *, correlation: str) -> str:
-        """Correlated subquery: quantity billed on one order line by other invoices."""
-        order_expr = self.effective_order_expr()
-        return (
-            " COALESCE(("
-            f"  SELECT SUM(il.qty) FROM {self.invoice_kind.line_table} il"
-            f"  JOIN {self.invoice_kind.parent_table} i"
-            "    ON i.id = il.parent_id AND i.tenant_id = il.tenant_id"
-            f"  {self.document_join()}"
-            "  WHERE il.tenant_id = $1 AND i.docstatus <> 2"
-            "  AND il.deleted_at IS NULL AND i.deleted_at IS NULL"
-            f"  AND {order_expr} = {correlation}"
-            " ), 0)"
-        )
-
-    def billed_document_sql(self, *, correlation: str) -> str:
-        """Correlated subquery: quantity billed on one delivery/receipt line."""
-        document = self.document
-        if document is None:
-            return " 0"
-        return (
-            " COALESCE(("
-            f"  SELECT SUM(il.qty) FROM {self.invoice_kind.line_table} il"
-            f"  JOIN {self.invoice_kind.parent_table} i"
-            "    ON i.id = il.parent_id AND i.tenant_id = il.tenant_id"
-            "  WHERE il.tenant_id = $1 AND i.docstatus <> 2"
-            "  AND il.deleted_at IS NULL AND i.deleted_at IS NULL"
-            f"  AND il.{document.line_field} = {correlation}"
-            " ), 0)"
-        )
 
 
 _SALES_KIND = INVOICE_KINDS[SALES_INVOICE]
@@ -199,99 +145,88 @@ _DOCUMENT_SOURCE: Final = {
     PURCHASE_INVOICE: "purchase-receipt",
 }
 
+#: The source services (and features) of Sales and Purchasing.
+SALES_SOURCES: Final = "sales.invoice_sources"
+PURCHASE_SOURCES: Final = "purchasing.invoice_sources"
+#: Inventory's item lookups (item display names on converted lines).
+ITEMS_SERVICE: Final = "inventory.items"
+
+_SALES_ORDER: Final = SourceSpec(
+    name="sales-order",
+    invoice_kind=_SALES_KIND,
+    feature=SALES_SOURCES,
+    module_label="Sales",
+    source_key=SALES_ORDER,
+    party_entity=CUSTOMER,
+    party_field="customer",
+    party_id_field="customer_id",
+    date_field="order_date",
+    level="order",
+    order_label="sales order",
+    order_header_field="sales_order",
+    order_line_field="sales_order_line",
+)
+_PURCHASE_ORDER: Final = SourceSpec(
+    name="purchase-order",
+    invoice_kind=_PURCHASE_KIND,
+    feature=PURCHASE_SOURCES,
+    module_label="Purchasing",
+    source_key=PURCHASE_ORDER,
+    party_entity=SUPPLIER,
+    party_field="supplier",
+    party_id_field="supplier_id",
+    date_field="order_date",
+    level="order",
+    order_label="purchase order",
+    order_header_field="purchase_order",
+    order_line_field="purchase_order_line",
+)
+
 #: The four source documents, keyed by their conversion name.
 SOURCES: Final = {
-    "sales-order": SourceSpec(
-        name="sales-order",
-        invoice_kind=_SALES_KIND,
-        feature="sales.pricing",
-        module_label="Sales",
-        source_key=SALES_ORDER,
-        party_entity=CUSTOMER,
-        party_field="customer",
-        party_id_field="customer_id",
-        date_field="order_date",
-        level="order",
-        order_label="sales order",
-        order_table="sales.sales_order",
-        order_line_table="sales.sales_order_line",
-        order_header_field="sales_order",
-        order_line_field="sales_order_line",
-    ),
-    "delivery-note": SourceSpec(
+    "sales-order": _SALES_ORDER,
+    "delivery-note": replace(
+        _SALES_ORDER,
         name="delivery-note",
-        invoice_kind=_SALES_KIND,
-        feature="sales.pricing",
-        module_label="Sales",
         source_key=SALES_DELIVERY_NOTE,
-        party_entity=CUSTOMER,
-        party_field="customer",
-        party_id_field="customer_id",
         date_field="posting_date",
         level="document",
-        order_label="sales order",
-        order_table="sales.sales_order",
-        order_line_table="sales.sales_order_line",
-        order_header_field="sales_order",
-        order_line_field="sales_order_line",
         document=DocumentLevel(
             label="delivery note",
-            table="sales.delivery_note",
-            line_table="sales.delivery_note_line",
-            order_column="sales_order",
             header_field="delivery_note",
             line_field="delivery_note_line",
-            link_column="sales_order_line",
-            link_cast="::text",
-            order_line_join="ol.id = l.sales_order_line",
+            order_column="sales_order",
         ),
     ),
-    "purchase-order": SourceSpec(
-        name="purchase-order",
-        invoice_kind=_PURCHASE_KIND,
-        feature="purchasing.orders",
-        module_label="Purchasing",
-        source_key=PURCHASE_ORDER,
-        party_entity=SUPPLIER,
-        party_field="supplier",
-        party_id_field="supplier_id",
-        date_field="order_date",
-        level="order",
-        order_label="purchase order",
-        order_table="purchasing.purchase_order",
-        order_line_table="purchasing.purchase_order_line",
-        order_header_field="purchase_order",
-        order_line_field="purchase_order_line",
-    ),
-    "purchase-receipt": SourceSpec(
+    "purchase-order": _PURCHASE_ORDER,
+    "purchase-receipt": replace(
+        _PURCHASE_ORDER,
         name="purchase-receipt",
-        invoice_kind=_PURCHASE_KIND,
-        feature="purchasing.orders",
-        module_label="Purchasing",
         source_key=PURCHASE_RECEIPT,
-        party_entity=SUPPLIER,
-        party_field="supplier",
-        party_id_field="supplier_id",
         date_field="posting_date",
         level="document",
-        order_label="purchase order",
-        order_table="purchasing.purchase_order",
-        order_line_table="purchasing.purchase_order_line",
-        order_header_field="purchase_order",
-        order_line_field="purchase_order_line",
         document=DocumentLevel(
             label="purchase receipt",
-            table="purchasing.purchase_receipt",
-            line_table="purchasing.purchase_receipt_line",
-            order_column="purchase_order",
             header_field="purchase_receipt",
             line_field="purchase_receipt_line",
-            link_column="purchase_order_line",
-            link_cast="",
-            order_line_join="ol.id::text = l.purchase_order_line",
+            order_column="purchase_order",
         ),
     ),
 }
+
+
+def source_service(spec: SourceSpec) -> Any:
+    """The owner's ``invoice_sources`` service for ``spec``.
+
+    Callers check the feature first (it is the availability gate); a
+    missing provider behind an available feature is a wiring bug.
+    """
+    service = get_service_registry().optional(spec.feature)
+    if service is None:
+        raise errors.IntegrationError(
+            f"{spec.feature} is not registered; is {spec.module_label} installed?"
+        )
+    return service
 
 
 def source_for(name: str) -> SourceSpec:
@@ -369,28 +304,18 @@ def select_open_lines(
 
 
 async def party_name(
-    connection: asyncpg.Connection, *, tenant_id: UUID, entity: str, party_id: object
+    connection: asyncpg.Connection, *, tenant_id: UUID, spec: SourceSpec, party_id: object
 ) -> str | None:
-    """Display name of a customer or supplier (``None`` when unavailable).
+    """Display name of the source's customer or supplier (``None`` when unknown).
 
-    Only called from a conversion whose source feature is available, so
-    the party module's table exists (Sales hard-depends CRM, Purchasing
-    owns Supplier); an unknown or deleted party reads as no name.
+    Only called from a conversion whose source feature is available; the
+    owner's source service answers (Sales asks CRM for its customers).
     """
-    parsed = parse_id(party_id, field="customer")
+    parsed = parse_id(party_id, field=spec.party_field)
     if parsed is None:
         return None
-    if entity == CUSTOMER:
-        table, column = "crm.customer", "customer_name"
-    elif entity == SUPPLIER:
-        table, column = "purchasing.supplier", "supplier_name"
-    else:  # pragma: no cover - wiring guard
-        raise ValueError(f"unknown party entity {entity!r}")
-    name = await connection.fetchval(
-        f"SELECT {column} FROM {table} WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
-        parsed,
-        tenant_id,
-    )
+    names = await source_service(spec).party_names(connection, tenant_id=tenant_id, ids=[parsed])
+    name = names.get(parsed)
     return str(name) if name is not None else None
 
 
@@ -411,32 +336,103 @@ async def item_names(
     return {str(item_id): str(info.item_name) for item_id, info in found.items()}
 
 
+async def billed_quantities(
+    connection: asyncpg.Connection,
+    *,
+    tenant_id: UUID,
+    spec: SourceSpec,
+    order_ids: Sequence[UUID],
+    document_ids: Sequence[UUID] = (),
+    exclude_invoice: UUID | None = None,
+) -> tuple[dict[UUID, Decimal], dict[UUID, Decimal]]:
+    """Quantities billed by non-cancelled invoices: ``(per order line, per document line)``.
+
+    An invoice line counts against its effective order line: its own
+    order link, else the order line of the delivery/receipt line it names
+    (the owner's service says which live document lines deliver the
+    given order lines). Drafts allocate, cancelled invoices free their
+    quantities; ``exclude_invoice`` leaves out the invoice being
+    validated. One service call and one query on this module's own
+    invoice lines, whatever the number of source lines.
+    """
+    billing = spec.billing_spec
+    document = billing.document
+    if document is None:  # pragma: no cover - every invoice kind has a document level
+        raise errors.IntegrationError(f"{spec.name} has no delivery/receipt level")
+    orders = set(order_ids)
+    documents = set(document_ids)
+    links: dict[UUID, UUID] = (
+        await source_service(spec).document_lines_for(
+            connection, tenant_id=tenant_id, order_line_ids=sorted(orders)
+        )
+        if orders
+        else {}
+    )
+    if not orders and not documents:
+        return {}, {}
+    kind = spec.invoice_kind
+    rows = await connection.fetch(
+        f"SELECT il.{billing.order_line_field} AS order_ref,"
+        f" il.{document.line_field} AS document_ref, il.qty"
+        f" FROM {kind.line_table} il"
+        f" JOIN {kind.parent_table} i ON i.id = il.parent_id AND i.tenant_id = il.tenant_id"
+        " WHERE il.tenant_id = $1 AND i.docstatus <> 2"
+        " AND il.deleted_at IS NULL AND i.deleted_at IS NULL"
+        " AND ($4::uuid IS NULL OR i.id <> $4)"
+        f" AND (il.{billing.order_line_field} = ANY($2::text[])"
+        f" OR il.{document.line_field} = ANY($3::text[]))",
+        tenant_id,
+        [str(value) for value in orders],
+        [str(value) for value in documents | set(links)],
+        exclude_invoice,
+    )
+    billed_order: dict[UUID, Decimal] = {}
+    billed_document: dict[UUID, Decimal] = {}
+    for row in rows:
+        qty = to_decimal(row["qty"])
+        order_ref = parse_id(row["order_ref"], field=billing.order_line_field)
+        document_ref = parse_id(row["document_ref"], field=document.line_field)
+        effective = order_ref
+        if effective is None and document_ref is not None:
+            effective = links.get(document_ref)
+        if effective is not None and effective in orders:
+            billed_order[effective] = billed_order.get(effective, Decimal(0)) + qty
+        if document_ref is not None and document_ref in documents:
+            billed_document[document_ref] = billed_document.get(document_ref, Decimal(0)) + qty
+    return billed_order, billed_document
+
+
+def _open_line(
+    line: Any, *, remaining: Decimal, rate: object, tax_rate: object
+) -> dict[str, object]:
+    return {
+        "id": line.id,
+        "item": line.item,
+        "qty": to_decimal(line.qty),
+        "rate": to_decimal(rate),
+        "tax_rate": to_decimal(tax_rate),
+        "remaining": remaining,
+    }
+
+
 async def _order_lines(
     connection: asyncpg.Connection, *, tenant_id: UUID, spec: SourceSpec, order_id: UUID
 ) -> list[dict[str, object]]:
     """Order lines with the quantity still open for invoicing (derived links counted)."""
-    billed = spec.billing_spec.billed_order_sql(correlation="l.id::text")
-    rows = await connection.fetch(
-        "SELECT l.id, l.item, l.qty, l.rate, l.tax_rate," + billed + " AS billed"
-        f" FROM {spec.order_line_table} l"
-        " WHERE l.tenant_id = $1 AND l.parent_id = $2 AND l.parent_field = 'lines'"
-        " AND l.deleted_at IS NULL ORDER BY l.idx ASC, l.id ASC",
-        tenant_id,
-        order_id,
+    lines = await source_service(spec).lines_of(
+        connection, tenant_id=tenant_id, level="order", parent_id=order_id
+    )
+    billed, _ = await billed_quantities(
+        connection, tenant_id=tenant_id, spec=spec, order_ids=[line.id for line in lines]
     )
     open_lines: list[dict[str, object]] = []
-    for row in rows:
-        remaining = to_decimal(row["qty"]) - to_decimal(row["billed"])
+    for line in lines:
+        remaining = to_decimal(line.qty) - billed.get(line.id, Decimal(0))
         if remaining > 0:
             open_lines.append(
                 {
-                    "id": UUID(str(row["id"])),
-                    "item": UUID(str(row["item"])),
-                    "qty": to_decimal(row["qty"]),
-                    "rate": to_decimal(row["rate"]),
-                    "tax_rate": to_decimal(row["tax_rate"]),
-                    "remaining": remaining,
-                    "linked_order": UUID(str(row["id"])),
+                    **_open_line(line, remaining=remaining, rate=line.rate, tax_rate=line.tax_rate),
+                    "linked_order": line.id,
                 }
             )
     return open_lines
@@ -450,43 +446,40 @@ async def _document_lines(
     A line's open quantity is the smaller of what is unbilled on the
     delivery/receipt line itself and what is unbilled on the order line
     it fulfils, so invoicing the order first also closes the matching
-    delivery/receipt quantity (and vice versa).
+    delivery/receipt quantity (and vice versa). The rate falls back to
+    the order line's; the tax rate is the order line's.
     """
-    document = spec.document
-    if document is None:
-        return []
-    document_billed = spec.billed_document_sql(correlation="l.id::text")
-    order_billed = spec.billed_order_sql(correlation=document.link("l"))
-    rows = await connection.fetch(
-        "SELECT l.id, l.item, l.qty, COALESCE(l.rate, ol.rate) AS rate,"
-        f" ol.tax_rate AS tax_rate, {document.link('l')} AS linked_order,"
-        f"{document_billed} AS billed, ol.qty AS order_qty,{order_billed} AS order_billed"
-        f" FROM {document.line_table} l"
-        f" LEFT JOIN {spec.order_line_table} ol"
-        f"   ON {document.order_line_join} AND ol.tenant_id = l.tenant_id"
-        " WHERE l.tenant_id = $1 AND l.parent_id = $2 AND l.parent_field = 'lines'"
-        " AND l.deleted_at IS NULL ORDER BY l.idx ASC, l.id ASC",
-        tenant_id,
-        document_id,
+    service = source_service(spec)
+    lines = await service.lines_of(
+        connection, tenant_id=tenant_id, level="document", parent_id=document_id
+    )
+    links = [line.order_line for line in lines if line.order_line is not None]
+    orders = await service.lines(connection, tenant_id=tenant_id, level="order", ids=links)
+    billed_order, billed_document = await billed_quantities(
+        connection,
+        tenant_id=tenant_id,
+        spec=spec,
+        order_ids=list(orders),
+        document_ids=[line.id for line in lines],
     )
     open_lines: list[dict[str, object]] = []
-    for row in rows:
-        remaining = to_decimal(row["qty"]) - to_decimal(row["billed"])
-        linked_order = parse_id(row["linked_order"], field=spec.order_line_field)
-        if linked_order is not None and row["order_qty"] is not None:
-            order_remaining = to_decimal(row["order_qty"]) - to_decimal(row["order_billed"])
+    for line in lines:
+        remaining = to_decimal(line.qty) - billed_document.get(line.id, Decimal(0))
+        order = orders.get(line.order_line) if line.order_line is not None else None
+        if order is not None:
+            order_remaining = to_decimal(order.qty) - billed_order.get(order.id, Decimal(0))
             remaining = min(remaining, order_remaining)
         if remaining <= 0:
             continue
         open_lines.append(
             {
-                "id": UUID(str(row["id"])),
-                "item": UUID(str(row["item"])),
-                "qty": to_decimal(row["qty"]),
-                "rate": to_decimal(row["rate"]),
-                "tax_rate": to_decimal(row["tax_rate"]),
-                "remaining": remaining,
-                "linked_order": linked_order,
+                **_open_line(
+                    line,
+                    remaining=remaining,
+                    rate=line.rate if line.rate is not None else (order.rate if order else None),
+                    tax_rate=order.tax_rate if order is not None else None,
+                ),
+                "linked_order": line.order_line,
             }
         )
     return open_lines

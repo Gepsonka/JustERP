@@ -270,7 +270,7 @@ async def _require_sources_enabled(
     """Refuse source links when their optional provider is not enabled (§9.12)."""
     if not _has_source_links(header, lines, kind):
         return
-    feature = "sales.pricing" if kind.receivable else "purchasing.orders"
+    feature = validation_source(kind).feature
     if features is None or not await features.available(feature):
         raise errors.ValidationError(
             f"Invalid {kind.entity} document: its source module is not enabled",

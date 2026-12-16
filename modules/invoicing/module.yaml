@@ -36,12 +36,12 @@ uses:
   - feature: country.packs
     fallback: skip
     reason: Fill omitted currency/tax country from the tenant's enabled country pack and validate its party tax id; without an enabled pack the document keeps its metadata defaults and plain tax data
-  - feature: sales.pricing
+  - feature: sales.invoice_sources
     fallback: skip
-    reason: Create Sales Invoices from Sales Orders and Delivery Notes only when the Sales module is enabled
-  - feature: purchasing.orders
+    reason: Create Sales Invoices from Sales Orders and Delivery Notes only when the Sales module is enabled (orders, notes and their lines are read through the service)
+  - feature: purchasing.invoice_sources
     fallback: skip
-    reason: Create Purchase Invoices from Purchase Orders and Purchase Receipts only when the Purchasing module is enabled
+    reason: Create Purchase Invoices from Purchase Orders and Purchase Receipts only when the Purchasing module is enabled (orders, receipts and their lines are read through the service)
 # Stable top-level prefix for the conversion actions (ARCHITECTURE.md
 # §9.11): the module router mounts here in addition to
 # /api/v1/m/invoicing so the paths the web client uses never change.
