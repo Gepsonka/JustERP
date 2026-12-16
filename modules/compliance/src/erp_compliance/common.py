@@ -63,9 +63,10 @@ __all__ = [
     "zip_name",
 ]
 
-#: Transaction-local setting the immutability triggers honour for the
-#: anonymization service, and only for `personal_data` columns (platform
-#: migration 0058). Neutral on purpose: the kernel never names the module.
+#: Transaction-local setting the kernel's lifecycle rules honour for the
+#: anonymization service, and only for `personal_data` columns
+#: (`erp_core.kernel.document_guards`). Neutral on purpose: the kernel
+#: never names the module.
 ANONYMIZE_SETTING: Final = "app.anonymize_entity"
 
 

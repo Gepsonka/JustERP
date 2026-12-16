@@ -910,7 +910,7 @@ async def _check_tree(event: WriteEvent, spec: DocumentTable, rule: TreeRule) ->
         )
     batch = list(parents)
     shapes = await event.connection.fetch(
-        _TREE_WALK.format(table=table, parent=f'"{rule.parent}"'),
+        _tree_walk(table, f'"{rule.parent}"'),
         event.tenant_id,
         batch,
         [parents[row_id] for row_id in batch],
@@ -928,37 +928,42 @@ async def _check_tree(event: WriteEvent, spec: DocumentTable, rule: TreeRule) ->
             )
 
 
-#: One walk per batch: the batch's parents ($2 ids, $3 parents) override the
-#: stored ones. ``up`` climbs from each moved row ($4) to its root (a cycle
-#: returns to the row), ``down`` measures the subtree below it. Both stop
-#: past ``max_depth`` ($5) and on a revisited node, so a corrupted tree
-#: cannot loop.
-_TREE_WALK: Final = (
-    "WITH RECURSIVE batch(id, parent) AS ("
-    " SELECT * FROM unnest($2::uuid[], $3::uuid[])"
-    "), up(start, node, depth, path) AS ("
-    " SELECT b.id, b.parent, 1, ARRAY[b.id] FROM batch b WHERE b.id = ANY($4::uuid[])"
-    " UNION ALL"
-    " SELECT u.start, CASE WHEN o.id IS NOT NULL THEN o.parent ELSE t.{parent} END,"
-    " u.depth + 1, u.path || u.node"
-    " FROM up u LEFT JOIN batch o ON o.id = u.node"
-    " LEFT JOIN {table} t ON o.id IS NULL AND t.tenant_id = $1 AND t.id = u.node"
-    " AND t.deleted_at IS NULL"
-    " WHERE u.node IS NOT NULL AND u.depth <= $5 AND NOT (u.node = ANY(u.path))"
-    "), down(start, node, depth, path) AS ("
-    " SELECT m.id, m.id, 1, ARRAY[m.id] FROM unnest($4::uuid[]) AS m(id)"
-    " UNION ALL"
-    " SELECT d.start, c.id, d.depth + 1, d.path || c.id"
-    " FROM down d JOIN ("
-    "  SELECT s.id, s.{parent} AS parent FROM {table} s"
-    "  WHERE s.tenant_id = $1 AND s.deleted_at IS NULL AND NOT (s.id = ANY($2::uuid[]))"
-    "  UNION ALL SELECT b.id, b.parent FROM batch b"
-    " ) c ON c.parent = d.node"
-    " WHERE d.depth <= $5 AND NOT (c.id = ANY(d.path))"
-    ")"
-    " SELECT m.id AS start,"
-    " (SELECT bool_or(u.node = u.start) FROM up u WHERE u.start = m.id) AS cycle,"
-    " (SELECT max(u.depth) FROM up u WHERE u.start = m.id AND u.node IS NOT NULL) AS ancestors,"
-    " (SELECT max(d.depth) FROM down d WHERE d.start = m.id) AS height"
-    " FROM unnest($4::uuid[]) AS m(id)"
-)
+def _tree_walk(table: str, parent: str) -> str:
+    """The tree walk of one batch: cycles, ancestor depth and subtree height.
+
+    The batch's parents ($2 ids, $3 parents) override the stored ones.
+    ``up`` climbs from each moved row ($4) to its root (a cycle returns to
+    the row), ``down`` measures the subtree below it. Both stop past
+    ``max_depth`` ($5) and on a revisited node, so a corrupted tree
+    cannot loop. ``table`` and ``parent`` are quoted identifiers from the
+    catalog; every reference of the table is scoped by ``tenant_id = $1``.
+    """
+    return (
+        "WITH RECURSIVE batch(id, parent) AS ("  # noqa: S608 quoted catalog identifiers
+        " SELECT * FROM unnest($2::uuid[], $3::uuid[])"
+        "), up(start, node, depth, path) AS ("
+        " SELECT b.id, b.parent, 1, ARRAY[b.id] FROM batch b WHERE b.id = ANY($4::uuid[])"
+        " UNION ALL"
+        f" SELECT u.start, CASE WHEN o.id IS NOT NULL THEN o.parent ELSE t.{parent} END,"
+        " u.depth + 1, u.path || u.node"
+        " FROM up u LEFT JOIN batch o ON o.id = u.node"
+        f" LEFT JOIN {table} t ON o.id IS NULL AND t.tenant_id = $1 AND t.id = u.node"
+        " AND t.deleted_at IS NULL"
+        " WHERE u.node IS NOT NULL AND u.depth <= $5 AND NOT (u.node = ANY(u.path))"
+        "), down(start, node, depth, path) AS ("
+        " SELECT m.id, m.id, 1, ARRAY[m.id] FROM unnest($4::uuid[]) AS m(id)"
+        " UNION ALL"
+        " SELECT d.start, c.id, d.depth + 1, d.path || c.id"
+        " FROM down d JOIN ("
+        f"  SELECT s.id, s.{parent} AS parent FROM {table} s"
+        "  WHERE s.tenant_id = $1 AND s.deleted_at IS NULL AND NOT (s.id = ANY($2::uuid[]))"
+        "  UNION ALL SELECT b.id, b.parent FROM batch b"
+        " ) c ON c.parent = d.node"
+        " WHERE d.depth <= $5 AND NOT (c.id = ANY(d.path))"
+        ")"
+        " SELECT m.id AS start,"
+        " (SELECT bool_or(u.node = u.start) FROM up u WHERE u.start = m.id) AS cycle,"
+        " (SELECT max(u.depth) FROM up u WHERE u.start = m.id AND u.node IS NOT NULL) AS ancestors,"
+        " (SELECT max(d.depth) FROM down d WHERE d.start = m.id) AS height"
+        " FROM unnest($4::uuid[]) AS m(id)"
+    )

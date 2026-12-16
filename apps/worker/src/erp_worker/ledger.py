@@ -6,9 +6,9 @@ run reports zero drift. Cached balances (``<table>_balance``) are derived
 from entries, so the job converges every cache to exactly what the
 entries say: missing rows are inserted, changed rows corrected, and cache
 rows with no entries behind them removed. The job only ever writes
-balance tables, never ledger rows (which the ``ledger_immutable``
-trigger guards for every role, including the engine role this job runs
-as).
+balance tables, never ledger rows (which the kernel's append-only
+ledger rule guards on every write through the data layer, this job's
+included).
 """
 
 from __future__ import annotations

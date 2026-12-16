@@ -146,7 +146,7 @@ async def lock_order(connection: Any, *, tenant_id: UUID, order_id: UUID) -> Non
     """Take the order's row lock for one receipt submit or cancel.
 
     Received quantities live as the aggregate over submitted receipts
-    (never as stored counters: the child lifecycle trigger freezes
+    (never as stored counters: the kernel's child lifecycle rule freezes
     order lines once the order submits), so concurrent receipts for
     the same order serialize here instead of over-receiving. The lock
     releases at transaction end, covering the whole submit/cancel.

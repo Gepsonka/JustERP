@@ -193,7 +193,7 @@ async def _transition_docstatus(
     expected: int,
     hook_events: tuple[HookEvent, HookEvent],
 ) -> dict[str, Any]:
-    """Apply a submit/cancel transition with hooks, trigger guard and outbox."""
+    """Apply a submit/cancel transition with hooks, the kernel's lifecycle rule and outbox."""
     doc = {"docstatus": docstatus}
     ctx = RequestHookContext(
         tenant_id=engine.tenant_id,
@@ -212,8 +212,8 @@ async def _transition_docstatus(
     hooks = engine.registries.hooks
     await hooks.dispatch(entity_key, hook_events[0], doc, ctx, controller=controller)
     await hooks.dispatch(entity_key, hook_events[1], doc, ctx, controller=controller)
-    # Hooks may move the row through raw SQL (receipts completing orders);
-    # the platform version trigger bumps on every such content change, so
+    # Hooks may move the row (receipts completing orders); the kernel's
+    # version rule bumps on every such content change, so
     # guard the write on the post-hook version, not the entry one. A stale
     # caller still fails fast at the entry check above, and a concurrent
     # commit in between still misses below and 409s (issue #274, round 5).
@@ -741,7 +741,7 @@ async def run_workflow_transition(
         await hooks.dispatch(entity_key, hook_events[0], doc, ctx, controller=controller)
         await hooks.dispatch(entity_key, hook_events[1], doc, ctx, controller=controller)
     # Guard on the post-hook version (issue #274, round 5): hooks may have
-    # moved it through raw-SQL side effects that the version trigger bumped.
+    # moved it through side effects that the kernel's version rule bumped.
     guarded = await engine.tx.connection.fetchval(
         f"SELECT version FROM {_qualified(bundle)}"
         " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
