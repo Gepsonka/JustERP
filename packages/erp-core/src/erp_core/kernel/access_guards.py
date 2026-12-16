@@ -19,10 +19,12 @@ Guards (checks that raise, undoing the write through the layer's savepoint):
 - **Administrators.** The ``Administrator`` role cannot be removed or
   renamed; the last grant of an administrator role (``Administrator`` or the
   legacy ``Tenant Admin``) cannot be removed or moved, and its last active
-  holder cannot be deactivated. These checks lock the tenant's
-  administrator role rows (``FOR NO KEY UPDATE``, in id order) before they
-  count, so two concurrent changes that each leave one administrator
-  serialize, and the second one sees the first and fails.
+  holder cannot be deactivated. Deleting a role profile or a user, whose
+  foreign keys cascade their grants, must leave an active holder too.
+  These checks lock the tenant's administrator role rows (``FOR NO KEY
+  UPDATE``, in id order) before they count, so two concurrent changes that
+  each leave one administrator serialize, and the second one sees the first
+  and fails.
 - **Kernel.** ``core`` is the kernel, never a module: no
   ``meta.tenant_module`` row may name it.
 
@@ -38,9 +40,10 @@ above run on what they write):
   that left the bundle or the user go, new ones arrive; direct grants and
   other profiles' grants are never touched.
 
-Rows that foreign-key cascades delete (a deleted tenant, user, role or
-profile) never pass through the write layer, so no hook sees them, exactly as
-the cascades bypassed the old guards.
+Rows that foreign-key cascades delete never pass through the write layer, so
+the hooks above guard the deleted parent instead: a role profile and a user
+(see above), the ``Administrator`` role (it cannot go at all). Deleting a
+tenant stays unguarded: the whole tenant goes.
 """
 
 from __future__ import annotations
@@ -64,10 +67,12 @@ from erp_core.kernel import KERNEL_NAME
 from erp_core.tables import (
     DOC_SHARE,
     ROLE,
+    ROLE_PROFILE,
     ROLE_PROFILE_ROLE,
     TENANT,
     TENANT_MEMBER,
     TENANT_MODULE,
+    USER,
     USER_MODULE_PROFILE,
     USER_ROLE,
     USER_ROLE_PROFILE,
@@ -263,22 +268,88 @@ async def protect_last_admin_grant(event: WriteEvent) -> None:
 
 
 async def _require_admin_grants_left(
-    connection: Any, tenant_id: UUID, removed: set[GrantKey]
+    connection: Any, tenant_id: UUID, removed: set[GrantKey], *, active_only: bool = False
 ) -> None:
-    """Every administrator role that lost a grant keeps another one."""
+    """Every administrator role that lost a grant keeps another one.
+
+    ``active_only`` counts only grants of active members (a missing
+    membership row counts as active): a cascade that removes a holder's
+    grants must leave an administrator who can still sign in.
+    """
     admin_roles = await _lock_admin_roles(connection, tenant_id)
     touched = {role_id for _, role_id, _ in removed} & admin_roles.keys()
     if not touched:
         return
     rows = await connection.fetch(
-        "SELECT user_id, role_id, granted_via_profile_id FROM core.user_role"
-        " WHERE tenant_id = $1 AND role_id = ANY($2::uuid[])",
+        "SELECT ur.user_id, ur.role_id, ur.granted_via_profile_id,"
+        " coalesce(m.is_active, true) AS is_active"
+        " FROM core.user_role ur"
+        " LEFT JOIN core.tenant_member m"
+        "   ON m.tenant_id = ur.tenant_id AND m.user_id = ur.user_id"
+        " WHERE ur.tenant_id = $1 AND ur.role_id = ANY($2::uuid[])",
         tenant_id,
         sorted(touched, key=str),
     )
-    held = {UUID(str(row["role_id"])) for row in rows if _grant_key(row) not in removed}
+    held = {
+        UUID(str(row["role_id"]))
+        for row in rows
+        if _grant_key(row) not in removed and (row["is_active"] or not active_only)
+    }
     if touched - held:
         raise LastAdministratorError
+
+
+# ---------------------------------------------------------------------------
+# Cascades into core.user_role: deleting a role profile or a user
+# ---------------------------------------------------------------------------
+@before_write(ROLE_PROFILE)
+async def protect_admin_grants_of_profile(event: WriteEvent) -> None:
+    """Refuse deleting a profile whose cascaded grants leave no active administrator."""
+    profiles = {UUID(str(change.old["id"])) for change in event.changes if change.old is not None}
+    if event.op != "delete" or not profiles:
+        return
+    tenant_id = _tenant(event)
+    rows = await event.connection.fetch(
+        "SELECT user_id, role_id, granted_via_profile_id FROM core.user_role"
+        " WHERE tenant_id = $1 AND granted_via_profile_id = ANY($2::uuid[])",
+        tenant_id,
+        sorted(profiles, key=str),
+    )
+    if rows:
+        await _require_admin_grants_left(
+            event.connection, tenant_id, {_grant_key(row) for row in rows}, active_only=True
+        )
+
+
+@before_write(USER)
+async def protect_admin_grants_of_user(event: WriteEvent) -> None:
+    """Refuse deleting users whose cascaded grants leave a tenant without an active administrator.
+
+    ``core.user`` is global: the grants of the deleted users are read in
+    every tenant, then each tenant is checked under its own lock, in tenant
+    id order.
+    """
+    users = {UUID(str(change.old["id"])) for change in event.changes if change.old is not None}
+    if event.op != "delete" or not users:
+        return
+    connection = event.connection
+    if isinstance(connection, TenantConnection):
+        connection = connection.unscoped
+    rows = await connection.fetch(
+        "SELECT tenant_id, user_id, role_id, granted_via_profile_id FROM core.user_role"
+        " WHERE user_id = ANY($1::uuid[])",
+        sorted(users, key=str),
+    )
+    by_tenant: dict[UUID, set[GrantKey]] = {}
+    for row in rows:
+        by_tenant.setdefault(UUID(str(row["tenant_id"])), set()).add(_grant_key(row))
+    for tenant_id in sorted(by_tenant, key=str):
+        await _require_admin_grants_left(
+            TenantConnection(connection, tenant_id),
+            tenant_id,
+            by_tenant[tenant_id],
+            active_only=True,
+        )
 
 
 @after_write(USER_ROLE)

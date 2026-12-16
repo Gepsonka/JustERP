@@ -16,6 +16,12 @@
 # --- Kernel ------------------------------------------------------------------
 
 [[allow]]
+path = "packages/erp-core/src/erp_core/kernel/access_guards.py"
+scope = "protect_admin_grants_of_user"
+reason = "Deleting a global core.user row cascades its grants in every tenant: the guard reads the deleted users' grants across tenants, then checks each tenant on a connection scoped to it."
+findings = 1
+
+[[allow]]
 path = "packages/erp-core/src/erp_core/store.py"
 scope = "EntityStore.find_by_id"
 reason = "Dynamic entity table; the clause list starts with tenant_id = $1 bound to the store's tenant."

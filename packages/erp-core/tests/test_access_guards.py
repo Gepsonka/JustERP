@@ -131,6 +131,8 @@ def test_guards_are_kernel_hooks() -> None:
         "core.user_role_profile",
         "core.user_module_profile",
         "core.doc_share",
+        "core.role_profile",
+        "core.user",
         "meta.tenant_module",
     }
     for table in tables:
@@ -371,6 +373,45 @@ async def test_last_active_admin_cannot_be_deactivated(conn: asyncpg.Connection,
     member = await _make_user(conn, a)
     await _grant(a, member, "Sales User")
     await update(a.conn, TENANT_MEMBER, member, inactive)
+
+
+async def test_deleting_the_profile_of_the_last_admin_is_refused(
+    conn: asyncpg.Connection, a: Tenant
+) -> None:
+    owner, member = await _make_user(conn, a), await _make_user(conn, a)
+    profile_id = (await insert(a.conn, ROLE_PROFILE, {"name": "Owners"}))["id"]
+    await insert(
+        a.conn, ROLE_PROFILE_ROLE, {"profile_id": profile_id, "role_id": a.roles["Administrator"]}
+    )
+    await insert(a.conn, USER_ROLE_PROFILE, {"user_id": owner, "profile_id": profile_id})
+    with pytest.raises(LastAdministratorError):
+        await delete(a.conn, ROLE_PROFILE, profile_id)
+    # An inactive direct holder does not count; an active one does.
+    await _grant(a, member, "Administrator")
+    await update(a.conn, TENANT_MEMBER, member, {"is_active": False, "deactivated_at": NOW})
+    with pytest.raises(LastAdministratorError):
+        await delete(a.conn, ROLE_PROFILE, profile_id)
+    await update(a.conn, TENANT_MEMBER, member, {"is_active": True, "deactivated_at": None})
+    await delete(a.conn, ROLE_PROFILE, profile_id)
+    assert await _grants(a, owner) == set()
+
+
+async def test_deleting_the_last_admin_user_is_refused(
+    conn: asyncpg.Connection, a: Tenant, b: Tenant
+) -> None:
+    owner = await _make_user(conn, a)
+    await _grant(a, owner, "Tenant Admin")
+    # The user also administers tenant B, together with another admin there:
+    # tenant A alone refuses.
+    other_b = await _make_user(conn, b)
+    await insert(b.conn, USER_ROLE, {"user_id": owner, "role_id": b.roles["Tenant Admin"]})
+    await _grant(b, other_b, "Tenant Admin")
+    with pytest.raises(LastAdministratorError):
+        await delete(conn, USER, owner)
+    second = await _make_user(conn, a)
+    await _grant(a, second, "Tenant Admin")
+    await delete(conn, USER, owner)
+    assert await _grants(a, owner) == set()
 
 
 # ---------------------------------------------------------------------------

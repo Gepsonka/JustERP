@@ -378,6 +378,46 @@ async def test_role_profile_last_admin_guard(acc_seed: dict[str, Any]) -> None:
         )
 
 
+async def test_deleting_the_last_admin_profile_is_a_400(acc_seed: dict[str, Any]) -> None:
+    """Deleting a profile cascades its grants: the kernel guard keeps the last admin."""
+    admin_app = _app_for(acc_seed["member"], ("Tenant Admin",))
+    admin: asyncpg.Connection = acc_seed["admin"]
+    tenant_id = acc_seed["member"]["tenant_id"]
+    profile = await _request(
+        admin_app,
+        "POST",
+        "/api/v1/access/role-profiles",
+        json={"name": "Owners", "roles": ["Administrator"]},
+    )
+    assert profile.status_code == 201, profile.text
+    profile_id = profile.json()["id"]
+    assigned = await _request(
+        admin_app,
+        "POST",
+        f"/api/v1/access/role-profiles/{profile_id}/members",
+        json={"user_id": str(acc_seed["member"]["user_id"])},
+    )
+    assert assigned.status_code == 201, assigned.text
+
+    blocked = await _request(admin_app, "DELETE", f"/api/v1/access/role-profiles/{profile_id}")
+    assert blocked.status_code == 400, blocked.text
+    assert blocked.json()["detail"] == (
+        "The last administrator cannot be deactivated, removed or demoted"
+    )
+
+    admin_role = await admin.fetchval(
+        "SELECT id FROM core.role WHERE tenant_id = $1 AND name = 'Administrator'", tenant_id
+    )
+    await insert(
+        admin,
+        USER_ROLE,
+        {"user_id": acc_seed["plain"]["user_id"], "role_id": admin_role},
+        tenant_id=tenant_id,
+    )
+    allowed = await _request(admin_app, "DELETE", f"/api/v1/access/role-profiles/{profile_id}")
+    assert allowed.status_code == 204, allowed.text
+
+
 async def test_module_profiles_crud(acc_seed: dict[str, Any]) -> None:
     """Blocked-module bundles round-trip; foreign profiles 404."""
     admin_app = _app_for(acc_seed["member"], ("Tenant Admin",))
