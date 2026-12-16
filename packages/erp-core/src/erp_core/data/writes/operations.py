@@ -521,8 +521,10 @@ async def raw_write(
       selecting the rows it may touch: they are read ``FOR UPDATE`` and
       the before hooks get them as ``old`` (``new`` is ``None``) before the
       statement runs; after hooks pair them with the returned rows. The
-      hooks and the statement run inside a savepoint, so a raising hook
-      undoes the statement even if the caller catches the error;
+      pre-read, the hooks and the statement run inside a savepoint, so the
+      lock holds until the statement even on an autocommit connection, and
+      a raising hook undoes the statement even if the caller catches the
+      error;
     - ``op="insert"`` (``INSERT ... SELECT``): the inserted rows are only
       known once the statement ran, so the statement runs inside a
       savepoint, then the before hooks get ``RowChange(None, row)`` for
@@ -545,7 +547,11 @@ async def raw_write(
     reads the matching rows of every tenant ``FOR UPDATE``, and the hooks
     fire once per tenant with that tenant's rows, each event on a
     :class:`~erp_core.data.TenantConnection` scoped to it (module hooks
-    follow that tenant's enabled modules).
+    follow that tenant's enabled modules, read once per tenant before the
+    statement and used for both phases: a statement that disables the
+    hook's own module still fires that tenant's after hooks). For an
+    ``insert`` the tenants are only known after the statement, so their
+    enablement is read then.
 
     Every call site is allow-listed with a reason in
     ``tools/ci/raw_write_allowlist.toml``.
@@ -570,14 +576,17 @@ async def raw_write(
     if pre_read is None:
         raise WriteError(f"{table.name} has write hooks: a raw {op} needs pre_read")
     _check_where(table, pre_read)
-    old_rows = await store.select_locked(table, tenant, pre_read)
+    # The pre-read lock lives as long as the savepoint: on an autocommit
+    # connection it would otherwise be released before the statement runs.
     if op == "upsert":
         async with store.savepoint():
+            old_rows = await store.select_locked(table, tenant, pre_read)
             stored = await store.run_raw(sql, args)
             await hooks.fire("before", _pair(old_rows, [dict(row) for row in stored], table.key))
             await hooks.fire("after", _pair(old_rows, stored, table.key))
         return stored
     async with store.savepoint():
+        old_rows = await store.select_locked(table, tenant, pre_read)
         await hooks.fire("before", [RowChange(row, None) for row in old_rows])
         stored = await store.run_raw(sql, args)
         after = (
@@ -603,9 +612,16 @@ type _Shape = Literal["old", "new", "pairs"]
 
 
 class _PerTenant:
-    """Fires a cross-tenant raw write's hooks once per tenant (see :func:`raw_write`)."""
+    """Fires a cross-tenant raw write's hooks once per tenant (see :func:`raw_write`).
 
-    __slots__ = ("_connection", "_old", "_op", "_store", "_table")
+    A tenant's hook set is opened once (its enablement read once) and used
+    for the before and the after phase. Opening it again after the
+    statement would see the statement's own effect: disabling a module on
+    ``meta.tenant_module`` must still fire that module's after hooks, as
+    the enablement the write started from decides which hooks apply.
+    """
+
+    __slots__ = ("_connection", "_hooks", "_old", "_op", "_store", "_table")
 
     def __init__(self, connection: Any, store: RowStore, table: Table, op: WriteOp) -> None:
         self._connection = connection
@@ -613,19 +629,32 @@ class _PerTenant:
         self._table = table
         self._op: WriteOp = op
         self._old: dict[UUID, list[dict[str, Any]]] = {}
+        self._hooks: dict[UUID, _Hooks] = {}
+
+    async def _hooks_of(self, tenant: UUID) -> _Hooks:
+        hooks = self._hooks.get(tenant)
+        if hooks is None:
+            hooks = await _Hooks.open(
+                self._connection, self._store, self._table, tenant, self._op, raw=True
+            )
+            self._hooks[tenant] = hooks
+        return hooks
 
     async def pre_read(self, where: Where) -> list[dict[str, Any]]:
-        """Lock and remember the rows of every tenant ``where`` matches."""
+        """Lock and remember the rows of every tenant ``where`` matches.
+
+        Their hook sets are opened here, before the statement runs.
+        """
         rows = await self._store.select_locked_all_tenants(self._table, where)
         self._old = _by_tenant(self._table, rows)
+        for tenant in self._old:
+            await self._hooks_of(tenant)
         return rows
 
     async def fire(self, when: WriteWhen, rows: Sequence[dict[str, Any]], shape: _Shape) -> None:
         """Fire ``when`` per tenant of ``rows``: ``old`` rows, ``new`` rows or pairs."""
         for tenant, tenant_rows in _by_tenant(self._table, rows).items():
-            hooks = await _Hooks.open(
-                self._connection, self._store, self._table, tenant, self._op, raw=True
-            )
+            hooks = await self._hooks_of(tenant)
             if not hooks.active:
                 continue
             if shape == "old":
@@ -671,14 +700,15 @@ async def _raw_write_all_tenants(
     if pre_read is None:
         raise WriteError(f"{table.name} has write hooks: a raw {op} needs pre_read")
     _check_where(table, pre_read)
-    old_rows = await hooks.pre_read(pre_read)
     if op == "upsert":
         async with store.savepoint():
+            await hooks.pre_read(pre_read)
             stored = await store.run_raw(sql, args)
             await hooks.fire("before", stored, "pairs")
             await hooks.fire("after", stored, "pairs")
         return stored
     async with store.savepoint():
+        old_rows = await hooks.pre_read(pre_read)
         await hooks.fire("before", old_rows, "old")
         stored = await store.run_raw(sql, args)
         await hooks.fire("after", stored, "old" if op == "delete" else "pairs")

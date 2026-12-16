@@ -1616,8 +1616,10 @@ async def _run_uninstall(conn: asyncpg.Connection, job_id: UUID, module: str) ->
     # Platform work across every tenant that enabled the module: one
     # statement on the platform's owner connection (allow-listed raw write);
     # write hooks still fire once per tenant. ``conn`` is a plain
-    # connection, so each tenant's module hooks read enablement per call:
-    # there is no transaction memo to drop afterwards.
+    # connection: each tenant's enablement is read once, before the
+    # statement, and decides that tenant's before and after hooks (the
+    # statement disables the module, whose own after hooks still fire).
+    # There is no transaction memo to drop afterwards.
     await raw_write(
         conn,
         TENANT_MODULE,

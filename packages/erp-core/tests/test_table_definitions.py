@@ -5,7 +5,10 @@ a table with one writer is declared next to it, and a module declares only
 its own tables. This test reads every runtime source (kernel, apps, CLI,
 modules) and fails when the same table name is constructed literally in
 two places, so a second, drifting definition cannot come back. Tables
-built from a computed name (one per entity or ledger spec) are skipped.
+built from a computed name (one per entity or ledger spec) are invisible to
+that scan, so the builders of the sales and invoicing document tables and of
+the invoicing tax tables are imported and their names checked here, and the
+registry rejects a second definition of any of them at import time.
 """
 
 from __future__ import annotations
@@ -17,6 +20,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from erp_core.data import Table, WriteError
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -92,6 +96,56 @@ def test_each_table_is_defined_once() -> None:
         "tables defined more than once (import the one definition):\n"
         + "\n".join(f"  {name}: {', '.join(places)}" for name, places in sorted(duplicates.items()))
     )
+
+
+def _runtime_named_tables() -> dict[str, list[Table]]:
+    """The tables whose names are computed (one per document kind), by builder."""
+    documents = importlib.import_module("erp_invoicing.documents")
+    tax_module = importlib.import_module("erp_invoicing.tax")
+    sales = importlib.import_module("erp_sales.documents")
+    invoice_tables: dict[str, Table] = documents.INVOICE_WRITE_TABLES
+
+    class _Kind:
+        def __init__(self, receivable: bool) -> None:
+            self.receivable = receivable
+
+    tax = {tax_module.tax_write_table(_Kind(receivable)) for receivable in (True, False)}
+    assert {table.name for table in tax} == {
+        tax_module.SALES_INVOICE_TAX,
+        tax_module.PURCHASE_INVOICE_TAX,
+    }
+    return {
+        "erp_sales.documents.WRITE_TABLES": list(sales.WRITE_TABLES.values()),
+        "erp_invoicing.documents.INVOICE_WRITE_TABLES": list(invoice_tables.values()),
+        "erp_invoicing.tax tax tables": sorted(tax, key=lambda table: table.name),
+    }
+
+
+def test_runtime_named_tables_clash_with_no_literal_definition() -> None:
+    """A computed name is not defined a second time, literally or by another builder."""
+    literal = _definitions()
+    owners: dict[str, list[str]] = defaultdict(list)
+    for builder, tables in _runtime_named_tables().items():
+        assert tables, builder
+        for table in tables:
+            owners[table.name].append(builder)
+    assert len(owners) > 8  # sales and invoicing documents, their lines and the tax tables
+    duplicates = {
+        name: [*places, *literal.get(name, [])]
+        for name, places in owners.items()
+        if len(places) > 1 or name in literal
+    }
+    assert not duplicates, f"runtime-named tables defined twice: {duplicates}"
+
+
+def test_the_registry_rejects_a_second_definition_of_a_runtime_named_table() -> None:
+    """The import-time registry is what guards the computed names."""
+    for tables in _runtime_named_tables().values():
+        for table in tables:
+            same = Table(table.name, columns=table.columns, key=table.key)
+            assert same.columns == table.columns  # the same definition is accepted again
+            with pytest.raises(WriteError, match="already declared"):
+                Table(table.name, columns=(*table.columns, "drifted_column"), key=table.key)
 
 
 @pytest.mark.parametrize("module", _defining_modules())
