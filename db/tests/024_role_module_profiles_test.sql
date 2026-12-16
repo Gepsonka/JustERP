@@ -2,7 +2,7 @@
 -- Follows 003_tenancy_test.sql: seeds as the table owner,
 -- then runs isolation assertions as erp_engine.
 begin;
-select plan(22);
+select plan(15);
 
 select has_table('core', 'role_profile', 'core.role_profile exists');
 select has_table('core', 'role_profile_role', 'core.role_profile_role exists');
@@ -25,7 +25,7 @@ insert into core."user" (id, active_tenant_id, display_name) values
   ('bbbbbbbb-0000-0000-0000-000000000002', '22222222-2222-2222-2222-222222222222', 'RP2'),
   ('cccccccc-0000-0000-0000-000000000003', '11111111-1111-1111-1111-111111111111', 'RP3');
 
--- Tenant-scoped roles (Administrator/System Manager arrive via the seed trigger).
+-- Tenant-scoped roles.
 insert into core.role (id, tenant_id, name) values
   ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', '11111111-1111-1111-1111-111111111111', 'Tenant Admin'),
   ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaab', '11111111-1111-1111-1111-111111111111', 'Sales User'),
@@ -67,98 +67,30 @@ select is_empty(
       and grantee = 'PUBLIC'$$,
   'public have no grants on profile tables');
 
--- Standard roles are seeded with every tenant.
-select results_eq(
-  $$select name from core.role
-    where tenant_id = '11111111-1111-1111-1111-111111111111' and name in ('Administrator', 'System Manager')
-    order by 1$$,
-  $$values ('Administrator'), ('System Manager')$$,
-  'Administrator and System Manager are seeded per tenant');
+-- Standard-role seeding, profile sync, cross-tenant bundles and
+-- assignments, and the Administrator guardrails are kernel write hooks
+-- (issue #360): packages/erp-core/tests/test_access_guards.py.
 
--- Sync: the assignment created a profile-derived membership for u3.
-select is(
-  (select count(*)::int from core.user_role
-    where tenant_id = '11111111-1111-1111-1111-111111111111'
-      and user_id = 'cccccccc-0000-0000-0000-000000000003'
-      and role_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaab'
-      and granted_via_profile_id = 'aaaaaaaa-0000-0000-0001-000000000001'),
-  1, 'assigning a profile grants its roles with provenance');
-
--- Growing the bundle grants the new role to assigned users.
-insert into core.role_profile_role (tenant_id, profile_id, role_id) values
-  ('11111111-1111-1111-1111-111111111111', 'aaaaaaaa-0000-0000-0001-000000000001', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa');
-select is(
-  (select count(*)::int from core.user_role
-    where tenant_id = '11111111-1111-1111-1111-111111111111'
-      and user_id = 'cccccccc-0000-0000-0000-000000000003'
-      and granted_via_profile_id = 'aaaaaaaa-0000-0000-0001-000000000001'),
-  2, 'bundle changes propagate to assigned users');
-
--- A direct grant of the same role survives the bundle shrinking.
-insert into core.user_role (tenant_id, user_id, role_id) values
-  ('11111111-1111-1111-1111-111111111111', 'cccccccc-0000-0000-0000-000000000003', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaab');
-delete from core.role_profile_role
-  where profile_id = 'aaaaaaaa-0000-0000-0001-000000000001'
-    and role_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaab';
-select results_eq(
-  $$select granted_via_profile_id is null as direct from core.user_role
-    where tenant_id = '11111111-1111-1111-1111-111111111111'
-      and user_id = 'cccccccc-0000-0000-0000-000000000003'
-      and role_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaab'$$,
-  $$values (true)$$,
-  'shrinking the bundle keeps the direct grant, drops the synced one');
-
--- Unassigning drops the remaining synced rows.
-delete from core.user_role_profile
-  where user_id = 'cccccccc-0000-0000-0000-000000000003';
-select is_empty(
-  $$select 1 from core.user_role
-    where user_id = 'cccccccc-0000-0000-0000-000000000003'
-      and granted_via_profile_id is not null$$,
-  'unassigning a profile revokes its synced grants');
-
--- Cross-tenant bundles and assignments are rejected.
-select throws_ok(
-  $$insert into core.role_profile_role (tenant_id, profile_id, role_id) values
-    ('11111111-1111-1111-1111-111111111111', 'aaaaaaaa-0000-0000-0001-000000000001',
-     'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb')$$,
-  '23514'::char(5), null::text, 'a bundle cannot include another tenant''s role');
-select throws_ok(
-  $$insert into core.user_role_profile (tenant_id, user_id, profile_id) values
-    ('11111111-1111-1111-1111-111111111111', 'aaaaaaaa-0000-0000-0000-000000000001',
-     'bbbbbbbb-0000-0000-0001-000000000001')$$,
-  '23514'::char(5), null::text, 'an assignment cannot use another tenant''s profile');
-
--- Guardrails bind the engine role only (owners bypass, like every other
--- backstop trigger): act as erp_engine from here on, scoped to tenant A.
-grant usage on schema extensions to erp_engine; -- pgTAP functions; rolled back with the test
-set local role erp_engine;
-
--- Administrator guardrails: grant it to u1 alone, then try to take it away.
-insert into core.user_role (tenant_id, user_id, role_id)
-  select '11111111-1111-1111-1111-111111111111', 'aaaaaaaa-0000-0000-0000-000000000001', id
-  from core.role where tenant_id = '11111111-1111-1111-1111-111111111111' and name = 'Administrator';
-select throws_ok(
-  $$delete from core.user_role
-    where tenant_id = '11111111-1111-1111-1111-111111111111'
-      and user_id = 'aaaaaaaa-0000-0000-0000-000000000001'
-      and role_id in (select id from core.role where name = 'Administrator')$$,
-  '23514'::char(5), null::text, 'the last Administrator grant cannot be removed');
-insert into core.user_role (tenant_id, user_id, role_id)
-  select '11111111-1111-1111-1111-111111111111', 'cccccccc-0000-0000-0000-000000000003', id
-  from core.role where tenant_id = '11111111-1111-1111-1111-111111111111' and name = 'Administrator';
+-- A profile grant is a user_role row with provenance; a direct grant of the
+-- same role coexists with it (the partial unique indexes scope each kind).
+insert into core.user_role (tenant_id, user_id, role_id, granted_via_profile_id) values
+  ('11111111-1111-1111-1111-111111111111', 'cccccccc-0000-0000-0000-000000000003',
+   'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaab', 'aaaaaaaa-0000-0000-0001-000000000001');
 select lives_ok(
-  $$delete from core.user_role
-    where tenant_id = '11111111-1111-1111-1111-111111111111'
-      and user_id = 'aaaaaaaa-0000-0000-0000-000000000001'
-      and role_id in (select id from core.role where name = 'Administrator')$$,
-  'removing one of two Administrator grants succeeds');
+  $$insert into core.user_role (tenant_id, user_id, role_id) values
+    ('11111111-1111-1111-1111-111111111111', 'cccccccc-0000-0000-0000-000000000003',
+     'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaab')$$,
+  'a direct grant coexists with a profile grant of the same role');
 select throws_ok(
-  $$delete from core.role
-    where tenant_id = '11111111-1111-1111-1111-111111111111' and name = 'Administrator'$$,
-  '23514'::char(5), null::text, 'the Administrator role itself cannot be removed');
-
-
+  $$insert into core.user_role (tenant_id, user_id, role_id, granted_via_profile_id) values
+    ('11111111-1111-1111-1111-111111111111', 'cccccccc-0000-0000-0000-000000000003',
+     'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaab', 'aaaaaaaa-0000-0000-0001-000000000001')$$,
+  '23505'::char(5), null::text, 'one profile grants a role once');
+select throws_ok(
+  $$insert into core.user_role (tenant_id, user_id, role_id, granted_via_profile_id) values
+    ('11111111-1111-1111-1111-111111111111', 'cccccccc-0000-0000-0000-000000000003',
+     'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaab', 'bbbbbbbb-0000-0000-0001-000000000001')$$,
+  '23503'::char(5), null::text, 'a grant cannot name another tenant''s profile');
 
 select * from finish();
 rollback;

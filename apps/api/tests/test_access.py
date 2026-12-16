@@ -10,6 +10,7 @@ the admin gate, and audit rows for every change.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import uuid
 from collections.abc import AsyncIterator
@@ -21,9 +22,11 @@ import httpx
 import pytest
 import pytest_asyncio
 from erp_api.main import create_app
+from erp_core.data import WriteEvent, insert, write_hooks
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
+from erp_core.tables import ROLE, ROLE_PROFILE, TENANT, USER, USER_ROLE
 from erp_core.testing import create_identity_user, delete_identity_user
 from fastapi import FastAPI
 
@@ -37,56 +40,27 @@ async def _make_tenant(admin: asyncpg.Connection, tag: str) -> dict[str, Any]:
     tenant_id = uuid.uuid4()
     user_id = uuid.uuid4()
     await create_identity_user(admin, user_id, f"acc92-admin-{tag}-{user_id.hex}@test.example")
-    await admin.execute(
-        "INSERT INTO core.tenant (id, name, slug) VALUES ($1, $2, $3)",
-        tenant_id,
-        f"Access92 {tag}",
-        f"acc92-{tag}-{tenant_id.hex[:12]}",
+    # Through the write layer, like the platform: the kernel hooks seed the
+    # standard roles and the membership row.
+    await insert(
+        admin,
+        TENANT,
+        {"id": tenant_id, "name": f"Access92 {tag}", "slug": f"acc92-{tag}-{tenant_id.hex[:12]}"},
     )
-    await admin.execute(
-        'INSERT INTO core."user" (id, active_tenant_id) VALUES ($1, $2)',
-        user_id,
-        tenant_id,
-    )
-    await admin.execute(
-        "INSERT INTO core.role (id, tenant_id, name) VALUES ($1, $2, 'Tenant Admin')",
-        uuid.uuid4(),
-        tenant_id,
-    )
-    role_id = await admin.fetchval(
-        "SELECT id FROM core.role WHERE tenant_id = $1 AND name = 'Tenant Admin'", tenant_id
-    )
-    await admin.execute(
-        "INSERT INTO core.user_role (tenant_id, user_id, role_id) VALUES ($1, $2, $3)",
-        tenant_id,
-        user_id,
-        role_id,
-    )
+    await insert(admin, USER, {"id": user_id, "active_tenant_id": tenant_id})
+    role = await insert(admin, ROLE, {"name": "Tenant Admin"}, tenant_id=tenant_id)
+    await insert(admin, USER_ROLE, {"user_id": user_id, "role_id": role["id"]}, tenant_id=tenant_id)
     return {"tenant_id": tenant_id, "user_id": user_id}
 
 
 async def _add_user(admin: asyncpg.Connection, tenant_id: UUID, tag: str) -> dict[str, UUID]:
     user_id = uuid.uuid4()
     await create_identity_user(admin, user_id, f"acc92-user-{tag}-{user_id.hex}@test.example")
-    await admin.execute(
-        'INSERT INTO core."user" (id, active_tenant_id) VALUES ($1, $2)', user_id, tenant_id
-    )
+    await insert(admin, USER, {"id": user_id, "active_tenant_id": tenant_id})
     # Every member holds at least one role: the request membership check
     # rejects role-less users before the admin gate runs (401, not 403).
-    await admin.execute(
-        "INSERT INTO core.role (id, tenant_id, name) VALUES ($1, $2, 'Some Role')",
-        uuid.uuid4(),
-        tenant_id,
-    )
-    role_id = await admin.fetchval(
-        "SELECT id FROM core.role WHERE tenant_id = $1 AND name = 'Some Role'", tenant_id
-    )
-    await admin.execute(
-        "INSERT INTO core.user_role (tenant_id, user_id, role_id) VALUES ($1, $2, $3)",
-        tenant_id,
-        user_id,
-        role_id,
-    )
+    role = await insert(admin, ROLE, {"name": "Some Role"}, tenant_id=tenant_id)
+    await insert(admin, USER_ROLE, {"user_id": user_id, "role_id": role["id"]}, tenant_id=tenant_id)
     return {"tenant_id": tenant_id, "user_id": user_id}
 
 
@@ -403,6 +377,146 @@ async def test_role_profile_last_admin_guard(acc_seed: dict[str, Any]) -> None:
             plain_id,
             admin_role,
         )
+
+
+async def test_deleting_the_last_admin_profile_is_a_400(acc_seed: dict[str, Any]) -> None:
+    """Deleting a profile cascades its grants: the kernel guard keeps the last admin."""
+    admin_app = _app_for(acc_seed["member"], ("Tenant Admin",))
+    admin: asyncpg.Connection = acc_seed["admin"]
+    tenant_id = acc_seed["member"]["tenant_id"]
+    profile = await _request(
+        admin_app,
+        "POST",
+        "/api/v1/access/role-profiles",
+        json={"name": "Owners", "roles": ["Administrator"]},
+    )
+    assert profile.status_code == 201, profile.text
+    profile_id = profile.json()["id"]
+    assigned = await _request(
+        admin_app,
+        "POST",
+        f"/api/v1/access/role-profiles/{profile_id}/members",
+        json={"user_id": str(acc_seed["member"]["user_id"])},
+    )
+    assert assigned.status_code == 201, assigned.text
+
+    blocked = await _request(admin_app, "DELETE", f"/api/v1/access/role-profiles/{profile_id}")
+    assert blocked.status_code == 400, blocked.text
+    assert blocked.json()["detail"] == (
+        "The last administrator cannot be deactivated, removed or demoted"
+    )
+
+    admin_role = await admin.fetchval(
+        "SELECT id FROM core.role WHERE tenant_id = $1 AND name = 'Administrator'", tenant_id
+    )
+    await insert(
+        admin,
+        USER_ROLE,
+        {"user_id": acc_seed["plain"]["user_id"], "role_id": admin_role},
+        tenant_id=tenant_id,
+    )
+    allowed = await _request(admin_app, "DELETE", f"/api/v1/access/role-profiles/{profile_id}")
+    assert allowed.status_code == 204, allowed.text
+
+
+async def test_resaving_the_last_admin_profile_keeps_its_grants(
+    acc_seed: dict[str, Any],
+) -> None:
+    """PATCH of a bundle that keeps Administrator changes only the difference."""
+    admin_app = _app_for(acc_seed["member"], ("Tenant Admin",))
+    profile = await _request(
+        admin_app,
+        "POST",
+        "/api/v1/access/role-profiles",
+        json={"name": "Keepers", "roles": ["Administrator"]},
+    )
+    assert profile.status_code == 201, profile.text
+    profile_id = profile.json()["id"]
+    member_id = acc_seed["member"]["user_id"]
+    assigned = await _request(
+        admin_app,
+        "POST",
+        f"/api/v1/access/role-profiles/{profile_id}/members",
+        json={"user_id": str(member_id)},
+    )
+    assert assigned.status_code == 201, assigned.text
+    for roles in (["Administrator", "Some Role"], ["Administrator"]):
+        patched = await _request(
+            admin_app,
+            "PATCH",
+            f"/api/v1/access/role-profiles/{profile_id}",
+            json={"roles": roles},
+        )
+        assert patched.status_code == 200, patched.text
+        assert sorted(patched.json()["roles"]) == sorted(roles)
+    dropped = await _request(
+        admin_app, "PATCH", f"/api/v1/access/role-profiles/{profile_id}", json={"roles": []}
+    )
+    assert dropped.status_code == 400, dropped.text
+
+
+async def test_unassign_takes_the_admin_lock_first(acc_seed: dict[str, Any]) -> None:
+    """Profile delete (paused after its guard took the admin lock) ‖ unassign: no deadlock.
+
+    The profile bundles Administrator; a second active Administrator lets the
+    delete pass its guard. Without the unassign route's lock-first call, the
+    unassign held the assignment row and waited for the admin lock, while the
+    delete held the lock and waited for the row (its cascade): a deadlock.
+    """
+    admin_app = _app_for(acc_seed["member"], ("Tenant Admin",))
+    admin: asyncpg.Connection = acc_seed["admin"]
+    tenant_id = acc_seed["member"]["tenant_id"]
+    admin_role = await admin.fetchval(
+        "SELECT id FROM core.role WHERE tenant_id = $1 AND name = 'Administrator'", tenant_id
+    )
+    await insert(
+        admin,
+        USER_ROLE,
+        {"user_id": acc_seed["member"]["user_id"], "role_id": admin_role},
+        tenant_id=tenant_id,
+    )
+    profile = await _request(
+        admin_app,
+        "POST",
+        "/api/v1/access/role-profiles",
+        json={"name": "Racers", "roles": ["Administrator"]},
+    )
+    assert profile.status_code == 201, profile.text
+    profile_id = profile.json()["id"]
+    plain_id = acc_seed["plain"]["user_id"]
+    assigned = await _request(
+        admin_app,
+        "POST",
+        f"/api/v1/access/role-profiles/{profile_id}/members",
+        json={"user_id": str(plain_id)},
+    )
+    assert assigned.status_code == 201, assigned.text
+
+    fired = False
+
+    async def pause(event: WriteEvent) -> None:
+        nonlocal fired
+        if event.op == "delete" and not fired:
+            fired = True
+            await asyncio.sleep(0.5)
+
+    async def unassign_later() -> Any:
+        await asyncio.sleep(0.15)
+        return await _request(
+            admin_app, "DELETE", f"/api/v1/access/role-profiles/{profile_id}/members/{plain_id}"
+        )
+
+    # Registered after the kernel guard: the pause runs with the admin lock held.
+    registration = write_hooks.register(ROLE_PROFILE, pause, when="before")
+    try:
+        deleted, unassigned = await asyncio.gather(
+            _request(admin_app, "DELETE", f"/api/v1/access/role-profiles/{profile_id}"),
+            unassign_later(),
+        )
+    finally:
+        registration.remove()
+    assert deleted.status_code == 204, deleted.text
+    assert unassigned.status_code == 404, unassigned.text
 
 
 async def test_module_profiles_crud(acc_seed: dict[str, Any]) -> None:

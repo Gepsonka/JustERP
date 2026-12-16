@@ -14,6 +14,7 @@ from importlib.metadata import entry_points
 
 import typer
 from erp_core.db import MissingDatabaseUrlError
+from erp_core.kernel.access_guards import register_kernel_guards
 
 from erp_cli.build import build as build_command
 from erp_cli.db import db_app
@@ -82,6 +83,8 @@ def build_cli(groups: Mapping[str, typer.Typer] | None = None) -> typer.Typer:
         from the ``erp.cli`` entry points; pass ``{}`` for the kernel-only
         minimal CLI, or explicit groups in tests).
     """
+    # The kernel access and tenancy guards (issue #360), before any write.
+    register_kernel_guards()
     cli = typer.Typer(
         name="erp",
         help=(

@@ -2,8 +2,8 @@
 --
 -- Kernel user management on the identity schema (ARCHITECTURE.md §15.1): per-tenant
 -- membership state (active flag, user type, per-user settings), server-side
--- invitations carrying the tenant plus the initial roles or profiles, the
--- last-administrator backstop for deactivation, and privileged identity
+-- invitations carrying the tenant plus the initial roles or profiles, and
+-- privileged identity
 -- helpers (SECURITY DEFINER with a fixed search_path) for the rows the
 -- engine role may never read directly (identity."user", identity.session).
 --
@@ -11,7 +11,7 @@
 -- * Membership state lives in core.tenant_member, one row per
 --   (tenant_id, user_id). Membership itself is still defined by
 --   core.user_role rows; tenant_member rows are history (created with the
---   first grant, never deleted) and carry is_active, user_type
+--   first grant by a kernel write hook, issue #360; never deleted) and carry is_active, user_type
 --   (system/portal) and the per-user settings (default company, language,
 --   time zone). The per-request membership check (erp_core.db) additionally
 --   requires is_active, so deactivation takes effect on the next request.
@@ -53,25 +53,10 @@ create table core.tenant_member (
 );
 create index ix_tenant_member_user_id on core.tenant_member (user_id);
 
--- History, not lifecycle: every existing membership gets a row, and the
--- trigger below creates one with each future grant. Rows are never deleted
--- (deactivation flips is_active; removal keeps the row as the audit trail).
-insert into core.tenant_member (tenant_id, user_id)
-select distinct tenant_id, user_id from core.user_role
-on conflict do nothing;
-
-create or replace function core.ensure_tenant_member()
-returns trigger language plpgsql set search_path = '' as $$
-begin
-  insert into core.tenant_member (tenant_id, user_id)
-  values (NEW.tenant_id, NEW.user_id)
-  on conflict do nothing;
-  return NEW;
-end $$;
-
-create trigger trg_user_role_after_ensure_member
-  after insert on core.user_role
-  for each row execute function core.ensure_tenant_member();
+-- History, not lifecycle: the first grant in a tenant creates the row (a
+-- kernel write hook, erp_core.kernel.access_guards, issue #360). Rows are
+-- never deleted (deactivation flips is_active; removal keeps the row as the
+-- audit trail).
 
 -- ---------------------------------------------------------------------------
 -- 2. core.invitation: server-side invitation rows.
@@ -110,95 +95,9 @@ create unique index uq_invitation_pending_email on core.invitation (tenant_id, e
   where status = 'pending';
 
 -- ---------------------------------------------------------------------------
--- 3. Last-administrator backstop for deactivation (extends #92's guard).
+-- 3. Last-administrator backstop for deactivation: a kernel write hook
+--    (erp_core.kernel.access_guards, issue #360).
 -- ---------------------------------------------------------------------------
--- Deactivating the last active holder of an admin role (Administrator or the
--- legacy Tenant Admin) would orphan the tenant exactly like deleting the
--- grant, so it fails the same way. Only the engine role is bound (owner
--- writes, migrations and test teardown bypass, like protect_last_administrator).
-create or replace function core.protect_last_active_administrator()
-returns trigger
-language plpgsql set search_path = '' as $$
-declare
-  v_orphaned_role text;
-begin
-  if current_user <> 'erp_engine' then
-    return NEW;
-  end if;
-  if NEW.is_active or not OLD.is_active then
-    return NEW;
-  end if;
-  -- Per role lane: every admin role the user holds must keep another active
-  -- holder in this tenant.
-  select r.name into v_orphaned_role
-  from core.role r
-  join core.user_role ur on ur.role_id = r.id
-  where ur.tenant_id = NEW.tenant_id
-    and ur.user_id = NEW.user_id
-    and r.name in ('Administrator', 'Tenant Admin')
-    and not exists (
-      select 1
-      from core.user_role ur2
-      join core.role r2 on r2.id = ur2.role_id
-      left join core.tenant_member m2
-        on m2.tenant_id = ur2.tenant_id and m2.user_id = ur2.user_id
-      where ur2.tenant_id = NEW.tenant_id
-        and r2.name = r.name
-        and ur2.user_id <> NEW.user_id
-        and coalesce(m2.is_active, true)
-    )
-  limit 1;
-  if v_orphaned_role is not null then
-    raise exception 'cannot deactivate the last % holder (tenant %)', v_orphaned_role, NEW.tenant_id
-      using errcode = 'check_violation';
-  end if;
-  return NEW;
-end $$;
-
-create trigger trg_tenant_member_protect_last_administrator
-  before update of is_active on core.tenant_member
-  for each row execute function core.protect_last_active_administrator();
-
--- #92's grant guard covered the Administrator lane only; fresh tenants use
--- the legacy Tenant Admin role for their owner, so the same lane logic
--- applies to it. Behaviour for Administrator grants is unchanged.
-create or replace function core.protect_last_administrator()
-returns trigger
-language plpgsql set search_path = '' as $$
-declare
-  v_admin_role text;
-  v_admin_left boolean;
-begin
-  if current_user <> 'erp_engine' then
-    if TG_OP = 'DELETE' then return OLD; else return NEW; end if;
-  end if;
-  select r.name into v_admin_role
-  from core.role r
-  where r.id = OLD.role_id and r.name in ('Administrator', 'Tenant Admin');
-  if v_admin_role is null then
-    if TG_OP = 'DELETE' then return OLD; else return NEW; end if;
-  end if;
-  if not exists (select 1 from core.tenant t where t.id = OLD.tenant_id) then
-    if TG_OP = 'DELETE' then return OLD; else return NEW; end if;
-  end if;
-  select exists (
-    select 1
-    from core.user_role ur
-    join core.role r on r.id = ur.role_id
-    where ur.tenant_id = OLD.tenant_id
-      and r.name = v_admin_role
-      and not (
-        ur.user_id = OLD.user_id
-        and ur.role_id = OLD.role_id
-        and ur.granted_via_profile_id is not distinct from OLD.granted_via_profile_id
-      )
-  ) into v_admin_left;
-  if not v_admin_left then
-    raise exception 'cannot remove the last % grant (tenant %)', v_admin_role, OLD.tenant_id
-      using errcode = 'check_violation';
-  end if;
-  if TG_OP = 'DELETE' then return OLD; else return NEW; end if;
-end $$;
 
 -- ---------------------------------------------------------------------------
 -- 4. Privileged identity helpers (SECURITY DEFINER, fixed search_path).
@@ -333,92 +232,8 @@ begin
   return v_sessions;
 end $$;
 
--- Accept an invitation: the caller proves ownership of the invited address
--- with their verified JWT email (p_email). The function sets the audit
--- actor itself (the accepter may not be a member of any tenant yet), so
--- the audit trigger sees an attributable user.
-create or replace function core.accept_invitation(
-  p_invitation_id uuid, p_user_id uuid, p_email text
-)
-returns uuid
-language plpgsql security definer set search_path = '' as $$
-declare
-  v_inv core.invitation%ROWTYPE;
-  v_role_id uuid;
-begin
-  select * into v_inv from core.invitation where id = p_invitation_id;
-  if not found then
-    raise exception 'unknown invitation'
-      using errcode = 'no_data_found';
-  end if;
-  if lower(v_inv.email) <> lower(p_email) then
-    raise exception 'invitation was issued to a different email address'
-      using errcode = 'insufficient_privilege';
-  end if;
-  if v_inv.status = 'revoked' then
-    raise exception 'invitation was revoked'
-      using errcode = 'check_violation';
-  end if;
-  if v_inv.status = 'accepted' then
-    if v_inv.auth_user_id is not distinct from p_user_id then
-      return v_inv.tenant_id;
-    end if;
-    raise exception 'invitation was already accepted'
-      using errcode = 'check_violation';
-  end if;
-  -- Expiry is computed, never transitioned here: the raise rolls the
-  -- caller's transaction back, so a flip would never persist. Readers
-  -- (list, resend) treat a past-due pending row as expired.
-  if v_inv.status = 'expired' or v_inv.expires_at <= now() then
-    raise exception 'invitation has expired'
-      using errcode = 'check_violation';
-  end if;
-  -- The audit trigger's actor (the rows below carry their own tenant).
-  perform set_config('app.user_id', p_user_id::text, true);
-  -- The user row (one per auth account) plus membership state; a
-  -- re-invited deactivated user is reactivated by accepting.
-  insert into core."user" (id, active_tenant_id) values (p_user_id, v_inv.tenant_id)
-  on conflict (id) do update set active_tenant_id = excluded.active_tenant_id;
-  insert into core.tenant_member (tenant_id, user_id)
-  values (v_inv.tenant_id, p_user_id)
-  on conflict (tenant_id, user_id) do update
-    set is_active = true, user_type = v_inv.user_type,
-        deactivated_at = null, deactivated_by = null;
-  -- Initial grants: direct roles first (missing roles are skipped), then
-  -- the profiles (their sync triggers add the derived role rows).
-  for v_role_id in select unnest(coalesce(v_inv.role_ids, '{}')) loop
-    insert into core.user_role (tenant_id, user_id, role_id)
-    select v_inv.tenant_id, p_user_id, v_role_id
-    where exists (select 1 from core.role r where r.id = v_role_id and r.tenant_id = v_inv.tenant_id)
-    on conflict do nothing;
-  end loop;
-  if v_inv.role_profile_id is not null
-    and exists (select 1 from core.role_profile rp
-                where rp.id = v_inv.role_profile_id and rp.tenant_id = v_inv.tenant_id) then
-    insert into core.user_role_profile (tenant_id, user_id, profile_id)
-    values (v_inv.tenant_id, p_user_id, v_inv.role_profile_id)
-    on conflict do nothing;
-  end if;
-  if v_inv.module_profile_id is not null
-    and exists (select 1 from core.module_profile mp
-                where mp.id = v_inv.module_profile_id and mp.tenant_id = v_inv.tenant_id) then
-    insert into core.user_module_profile (tenant_id, user_id, profile_id)
-    values (v_inv.tenant_id, p_user_id, v_inv.module_profile_id)
-    on conflict do nothing;
-  end if;
-  -- The join must leave a usable membership: when every invited role was
-  -- deleted meanwhile, accepting would strand the user with no access, so
-  -- the invitation fails instead and an admin can re-invite.
-  if not exists (select 1 from core.user_role
-                   where tenant_id = v_inv.tenant_id and user_id = p_user_id) then
-    raise exception 'invitation no longer grants any role in this tenant'
-      using errcode = 'check_violation';
-  end if;
-  update core.invitation
-  set status = 'accepted', accepted_at = now(), auth_user_id = p_user_id
-  where id = v_inv.id;
-  return v_inv.tenant_id;
-end $$;
+-- Accepting an invitation is checked by core.check_invitation_acceptance
+-- (0042) and written by the API through the engine's write layer (#360).
 
 -- Pending invitations for one email address (the accept page lists them for
 -- the signed-in user, whatever tenant they currently belong to).
@@ -469,20 +284,14 @@ grant select, insert, update on core.tenant_member to erp_engine;
 grant select, insert, update on core.invitation to erp_engine;
 revoke all on core.tenant_member, core.invitation from public;
 
-revoke all on function core.ensure_tenant_member() from public;
-revoke all on function core.protect_last_active_administrator() from public;
 revoke all on function core.find_auth_user_id_by_email(text) from public;
 revoke all on function core.list_tenant_users(uuid) from public;
 revoke all on function core.list_user_sessions(uuid) from public;
 revoke all on function core.revoke_user_sessions(uuid) from public;
-revoke all on function core.accept_invitation(uuid, uuid, text) from public;
 revoke all on function core.my_pending_invitations(text) from public;
-grant execute on function core.ensure_tenant_member() to erp_engine;
-grant execute on function core.protect_last_active_administrator() to erp_engine;
 grant execute on function core.find_auth_user_id_by_email(text) to erp_engine;
 grant execute on function core.list_tenant_users(uuid) to erp_engine;
 grant execute on function core.list_user_sessions(uuid) to erp_engine;
 grant execute on function core.revoke_user_sessions(uuid) to erp_engine;
-grant execute on function core.accept_invitation(uuid, uuid, text) to erp_engine;
 grant execute on function core.my_pending_invitations(text) to erp_engine;
 

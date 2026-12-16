@@ -23,37 +23,8 @@ create table core.doc_share (
 
 create index ix_doc_share_lookup on core.doc_share (tenant_id, entity_key, shared_with_user_id);
 
--- The shared-with user (and the creator) must belong to the sharing tenant.
-create or replace function core.check_doc_share_tenant()
-returns trigger
-language plpgsql set search_path = '' as $$
-declare
-  v_user_tenant uuid;
-begin
-  if NEW.shared_with_user_id is not null then
-    select active_tenant_id into v_user_tenant
-    from core."user" where id = NEW.shared_with_user_id;
-    if v_user_tenant is null or v_user_tenant <> NEW.tenant_id then
-      raise exception 'doc_share recipient % is not a member of tenant %',
-        NEW.shared_with_user_id, NEW.tenant_id
-        using errcode = 'check_violation';
-    end if;
-  end if;
-  if NEW.created_by is not null then
-    select active_tenant_id into v_user_tenant
-    from core."user" where id = NEW.created_by;
-    if v_user_tenant is null or v_user_tenant <> NEW.tenant_id then
-      raise exception 'doc_share creator % is not a member of tenant %',
-        NEW.created_by, NEW.tenant_id
-        using errcode = 'check_violation';
-    end if;
-  end if;
-  return NEW;
-end $$;
-
-create trigger trg_doc_share_before_check_tenant
-  before insert or update on core.doc_share
-  for each row execute function core.check_doc_share_tenant();
+-- The shared-with user (and the creator) must belong to the sharing tenant:
+-- a kernel write hook checks it (erp_core.kernel.access_guards, issue #360).
 
 -- ---------------------------------------------------------------------------
 -- Grants (engine-only) + audit.
@@ -61,5 +32,4 @@ create trigger trg_doc_share_before_check_tenant
 
 grant select, insert, update, delete on core.doc_share to erp_engine;
 revoke all on core.doc_share from public;
-revoke all on function core.check_doc_share_tenant() from public;
 

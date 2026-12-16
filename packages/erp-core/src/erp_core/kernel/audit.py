@@ -96,6 +96,7 @@ __all__ = [
     "current_request_id",
     "ensure_entity_audit",
     "forget_column_types",
+    "register_kernel_audit",
 ]
 
 logger = logging.getLogger(__name__)
@@ -688,10 +689,21 @@ async def _guard_change_log(event: WriteEvent) -> None:
                 change.new.setdefault("request_id", request_id)
 
 
-def _register_kernel() -> None:
+def register_kernel_audit() -> None:
+    """Register the kernel audit hooks (idempotent).
+
+    Called by the API and the worker at startup, next to
+    :func:`~erp_core.kernel.access_guards.register_kernel_guards`, and when
+    this module is imported (:mod:`erp_core.tables` imports it), so scripts
+    and tests that write audited tables have them too. Hook order does not
+    matter for the guards: a hooked write runs in a savepoint, so a write a
+    guard refuses (before or after) leaves no audit row either.
+    """
     for name, redact in KERNEL_AUDITED_TABLES.items():
         audit_table(name, redact=redact)
-    write_hooks.register(AUDIT_TABLE, _guard_change_log, when="before")
+    registered = write_hooks.registrations(AUDIT_TABLE, "before")
+    if not any(entry.hook is _guard_change_log for entry in registered):
+        write_hooks.register(AUDIT_TABLE, _guard_change_log, when="before")
 
 
-_register_kernel()
+register_kernel_audit()

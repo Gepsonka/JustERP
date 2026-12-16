@@ -18,10 +18,16 @@ select identity.provision_user(v.id::uuid, v.email) from (values
   ('cccccccc-0000-0000-0000-000000000003', 'um3@example.com', 'x'),
   ('dddddddd-0000-0000-0000-000000000004', 'invited@example.com', 'x')) as v(id, email, encrypted_password);
 
--- Two tenants; Administrator/System Manager arrive via the seed trigger.
+-- Two tenants with their standard roles (the engine seeds them with every
+-- tenant through a kernel write hook, issue #360; owner SQL seeds them here).
 insert into core.tenant (id, name, slug) values
   ('11111111-1111-1111-1111-111111111111', 'Acme', 'acme'),
   ('22222222-2222-2222-2222-222222222222', 'Globex', 'globex');
+insert into core.role (tenant_id, name)
+  select t.id, r.name
+  from core.tenant t
+  cross join (values ('Administrator'), ('System Manager')) as r(name)
+  where t.id in ('11111111-1111-1111-1111-111111111111', '22222222-2222-2222-2222-222222222222');
 insert into core."user" (id, active_tenant_id, display_name) values
   ('aaaaaaaa-0000-0000-0000-000000000001', '11111111-1111-1111-1111-111111111111', 'UM1'),
   ('bbbbbbbb-0000-0000-0000-000000000002', '11111111-1111-1111-1111-111111111111', 'UM2'),
@@ -41,11 +47,15 @@ insert into core.user_role (tenant_id, user_id, role_id)
   select '22222222-2222-2222-2222-222222222222', 'cccccccc-0000-0000-0000-000000000003', id
   from core.role where tenant_id = '22222222-2222-2222-2222-222222222222' and name = 'Administrator';
 
--- Every seeded grant created its membership row (history backfill + trigger).
+-- Membership rows (the engine creates them with the first grant, issue #360).
+insert into core.tenant_member (tenant_id, user_id) values
+  ('11111111-1111-1111-1111-111111111111', 'aaaaaaaa-0000-0000-0000-000000000001'),
+  ('11111111-1111-1111-1111-111111111111', 'bbbbbbbb-0000-0000-0000-000000000002'),
+  ('22222222-2222-2222-2222-222222222222', 'cccccccc-0000-0000-0000-000000000003');
 select is(
   (select count(*)::int from core.tenant_member
     where tenant_id = '11111111-1111-1111-1111-111111111111'),
-  2, 'membership rows exist for every grant in A');
+  2, 'membership rows exist for every member of A');
 
 -- Grants.
 select table_privs_are('core', 'tenant_member', 'erp_engine',
@@ -67,8 +77,8 @@ select has_function('core', 'list_user_sessions', array['uuid'],
   'list_user_sessions exists');
 select has_function('core', 'revoke_user_sessions', array['uuid'],
   'revoke_user_sessions exists');
-select has_function('core', 'accept_invitation', array['uuid', 'uuid', 'text'],
-  'accept_invitation exists');
+select has_function('core', 'check_invitation_acceptance', array['uuid', 'uuid', 'text'],
+  'check_invitation_acceptance exists');
 select has_function('core', 'my_pending_invitations', array['text'],
   'my_pending_invitations exists');
 
@@ -97,13 +107,13 @@ select lives_ok(
 
 -- Wrong-email accept proves nothing about other tenants: insufficient privilege, not found.
 select throws_ok(
-  $$select core.accept_invitation(
+  $$select core.check_invitation_acceptance(
     (select id from core.invitation
       where tenant_id = '11111111-1111-1111-1111-111111111111' and status = 'pending'),
     'dddddddd-0000-0000-0000-000000000004', 'someone-else@example.com')$$,
   '42501'::char(5), null::text, 'accepting with the wrong email is forbidden');
 select throws_ok(
-  $$select core.accept_invitation('99999999-9999-9999-9999-999999999999',
+  $$select core.check_invitation_acceptance('99999999-9999-9999-9999-999999999999',
     'dddddddd-0000-0000-0000-000000000004', 'invited@example.com')$$,
   'P0002'::char(5), null::text, 'accepting an unknown invitation id is not found');
 
@@ -111,7 +121,7 @@ select throws_ok(
 update core.invitation set status = 'revoked', revoked_at = now()
   where tenant_id = '22222222-2222-2222-2222-222222222222' and email = 'invited@example.com';
 select throws_ok(
-  $$select core.accept_invitation(
+  $$select core.check_invitation_acceptance(
     (select id from core.invitation
       where tenant_id = '22222222-2222-2222-2222-222222222222' and email = 'invited@example.com'),
     'dddddddd-0000-0000-0000-000000000004', 'invited@example.com')$$,
@@ -119,7 +129,7 @@ select throws_ok(
 update core.invitation set status = 'pending', revoked_at = null, expires_at = now() - interval '1 hour'
   where tenant_id = '22222222-2222-2222-2222-222222222222' and email = 'invited@example.com';
 select throws_ok(
-  $$select core.accept_invitation(
+  $$select core.check_invitation_acceptance(
     (select id from core.invitation
       where tenant_id = '22222222-2222-2222-2222-222222222222' and email = 'invited@example.com'),
     'dddddddd-0000-0000-0000-000000000004', 'invited@example.com')$$,
@@ -127,22 +137,19 @@ select throws_ok(
 update core.invitation set status = 'expired', expires_at = now() + interval '1 day'
   where tenant_id = '22222222-2222-2222-2222-222222222222' and email = 'invited@example.com';
 select throws_ok(
-  $$select core.accept_invitation(
+  $$select core.check_invitation_acceptance(
     (select id from core.invitation
       where tenant_id = '22222222-2222-2222-2222-222222222222' and email = 'invited@example.com'),
     'dddddddd-0000-0000-0000-000000000004', 'invited@example.com')$$,
   '23514'::char(5), null::text, 'a stored-expired invitation cannot be accepted');
 
--- Guardrails bind the engine role only: act as erp_engine from here on.
+-- The administrator guardrails are kernel write hooks now (issue #360,
+-- tests in packages/erp-core/tests/test_access_guards.py); owner SQL is not
+-- guarded. Act as erp_engine from here on.
 grant usage on schema extensions to erp_engine; -- pgTAP functions; rolled back with the test
 set local role erp_engine;
 
--- The last administrator cannot be deactivated; with a second admin it works, and reactivate restores.
-select throws_ok(
-  $$update core.tenant_member set is_active = false, deactivated_at = now()
-    where tenant_id = '11111111-1111-1111-1111-111111111111'
-      and user_id = 'aaaaaaaa-0000-0000-0000-000000000001'$$,
-  '23514'::char(5), null::text, 'the last administrator cannot be deactivated');
+-- A second administrator; deactivation and reactivation leave audit rows.
 insert into core.user_role (tenant_id, user_id, role_id)
   select '11111111-1111-1111-1111-111111111111', 'bbbbbbbb-0000-0000-0000-000000000002', id
   from core.role where tenant_id = '11111111-1111-1111-1111-111111111111' and name in ('Tenant Admin', 'Administrator');
@@ -150,26 +157,18 @@ select lives_ok(
   $$update core.tenant_member set is_active = false, deactivated_at = now()
     where tenant_id = '11111111-1111-1111-1111-111111111111'
       and user_id = 'aaaaaaaa-0000-0000-0000-000000000001'$$,
-  'deactivating with another active administrator succeeds');
+  'the engine can deactivate a membership');
 select lives_ok(
   $$update core.tenant_member set is_active = true, deactivated_at = null
     where tenant_id = '11111111-1111-1111-1111-111111111111'
       and user_id = 'aaaaaaaa-0000-0000-0000-000000000001'$$,
   'reactivation restores the membership');
--- The extended grant guard also covers the legacy Tenant Admin lane: with
--- UM2 out of the lane, UM1's grant is the last one and cannot go.
 select lives_ok(
   $$delete from core.user_role
     where tenant_id = '11111111-1111-1111-1111-111111111111'
       and user_id = 'bbbbbbbb-0000-0000-0000-000000000002'
       and role_id in (select id from core.role where name = 'Tenant Admin')$$,
-  'removing one of two Tenant Admin grants succeeds');
-select throws_ok(
-  $$delete from core.user_role
-    where tenant_id = '11111111-1111-1111-1111-111111111111'
-      and user_id = 'aaaaaaaa-0000-0000-0000-000000000001'
-      and role_id in (select id from core.role where name = 'Tenant Admin')$$,
-  '23514'::char(5), null::text, 'the last Tenant Admin grant cannot be removed');
+  'the engine can remove a grant');
 
 -- Directory and lookup helpers.
 select is(
@@ -205,29 +204,32 @@ select is(
   (select count(*)::int from core.list_user_sessions('aaaaaaaa-0000-0000-0000-000000000001')),
   0, 'no sessions remain after revocation');
 
--- Accepting joins the tenant: membership, role grants, and invitation status flip together.
+-- The acceptance checks pass for the invited address and return the tenant;
+-- the API then writes the membership through the engine (issue #360).
 select is(
-  (select core.accept_invitation(
+  (select core.check_invitation_acceptance(
     (select id from core.invitation
       where tenant_id = '11111111-1111-1111-1111-111111111111'
         and email = 'invited@example.com' and status = 'pending'),
     'dddddddd-0000-0000-0000-000000000004', 'invited@example.com')),
-  '11111111-1111-1111-1111-111111111111'::uuid, 'accept returns the joined tenant');
-select is(
-  (select count(*)::int from core.user_role
-    where tenant_id = '11111111-1111-1111-1111-111111111111'
-      and user_id = 'dddddddd-0000-0000-0000-000000000004'),
-  1, 'accept grants the invited roles');
-select is(
-  (select status from core.invitation
-    where tenant_id = '11111111-1111-1111-1111-111111111111' and email = 'invited@example.com'),
-  'accepted', 'the invitation flips to accepted');
+  '11111111-1111-1111-1111-111111111111'::uuid, 'the checks return the invitation''s tenant');
+insert into core."user" (id, active_tenant_id)
+  values ('dddddddd-0000-0000-0000-000000000004', '11111111-1111-1111-1111-111111111111');
+update core.invitation
+  set status = 'accepted', accepted_at = now(), auth_user_id = 'dddddddd-0000-0000-0000-000000000004'
+  where tenant_id = '11111111-1111-1111-1111-111111111111' and email = 'invited@example.com';
 select lives_ok(
-  $$select core.accept_invitation(
+  $$select core.check_invitation_acceptance(
     (select id from core.invitation
       where tenant_id = '11111111-1111-1111-1111-111111111111' and email = 'invited@example.com'),
     'dddddddd-0000-0000-0000-000000000004', 'invited@example.com')$$,
-  'accepting twice is a harmless replay');
+  'checking an invitation the caller accepted is a harmless replay');
+select throws_ok(
+  $$select core.check_invitation_acceptance(
+    (select id from core.invitation
+      where tenant_id = '11111111-1111-1111-1111-111111111111' and email = 'invited@example.com'),
+    'cccccccc-0000-0000-0000-000000000003', 'invited@example.com')$$,
+  '23514'::char(5), null::text, 'an invitation accepted by someone else stays accepted');
 
 -- A pre-existing account accepts only with a confirmed email (issue #215
 -- follow-up): UM2's address already had an identity user when invited.
@@ -240,7 +242,7 @@ insert into core.invitation (tenant_id, email, role_ids, preexisting_auth_user)
   where tenant_id = '11111111-1111-1111-1111-111111111111' and name = 'System Manager';
 set local role erp_engine;
 select throws_ok(
-  $$select core.accept_invitation(
+  $$select core.check_invitation_acceptance(
     (select id from core.invitation
       where tenant_id = '11111111-1111-1111-1111-111111111111'
         and email = 'um2@example.com' and status = 'pending'),
@@ -251,7 +253,7 @@ update identity."user" set email_verified = true
   where id = 'bbbbbbbb-0000-0000-0000-000000000002';
 set local role erp_engine;
 select lives_ok(
-  $$select core.accept_invitation(
+  $$select core.check_invitation_acceptance(
     (select id from core.invitation
       where tenant_id = '11111111-1111-1111-1111-111111111111'
         and email = 'um2@example.com' and status = 'pending'),
