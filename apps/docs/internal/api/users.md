@@ -108,9 +108,12 @@ cannot be deactivated, removed or demoted_. The rule covers:
 These checks lock the tenant's admin role rows before they count, so two
 concurrent changes that each leave one administrator serialize and the
 second fails. The membership routes take that lock first, before any other
-row lock, so they never deadlock one another; a deadlock or serialization
-failure that still reaches the API answers a retryable 409. The first grant in a tenant also creates the user's
-`core.tenant_member` row through a kernel hook.
+row lock (as does the role-profile configuration kind), so they queue
+instead of deadlocking on each other; a deadlock or serialization failure
+that still reaches the API answers a retryable 409. The first grant in a
+tenant also creates the user's `core.tenant_member` row through a kernel
+hook. A role that no active member holds (every holder deactivated) is not
+held to the rule: losing another grant does not make it worse.
 
 ## Auth sidecar admin client (`erp_api/auth_admin.py`)
 

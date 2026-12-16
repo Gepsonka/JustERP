@@ -371,14 +371,15 @@ def create_app(
         )
 
     # A deadlock or serialization failure means a concurrent request won the
-    # same rows: the transaction rolled back, nothing changed, and the client
-    # may retry. A 409 instead of an unmapped 500.
+    # same rows: the database transaction rolled back and the client may
+    # retry. A 409 instead of an unmapped 500. (Side effects outside the
+    # database, such as sidecar calls, are not rolled back.)
     @app.exception_handler(asyncpg.DeadlockDetectedError)
     @app.exception_handler(asyncpg.SerializationError)
     async def retryable_conflict_handler(request: Request, exc: Exception) -> JSONResponse:
         logger.info("retryable database conflict: %s", type(exc).__name__)
         conflict = errors.ConflictError(
-            "A concurrent change conflicted with this request; nothing was changed, retry it."
+            "A concurrent change conflicted with this request and it was rolled back; retry it."
         )
         conflict.details = {"retryable": True}
         return await conflict_handler(request, conflict)

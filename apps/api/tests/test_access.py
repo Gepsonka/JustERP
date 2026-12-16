@@ -22,11 +22,11 @@ import httpx
 import pytest
 import pytest_asyncio
 from erp_api.main import create_app
-from erp_core.data import insert
+from erp_core.data import WriteEvent, insert, write_hooks
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
-from erp_core.tables import ROLE, TENANT, USER, USER_ROLE
+from erp_core.tables import ROLE, ROLE_PROFILE, TENANT, USER, USER_ROLE
 from erp_core.testing import create_identity_user, delete_identity_user
 from fastapi import FastAPI
 
@@ -455,16 +455,31 @@ async def test_resaving_the_last_admin_profile_keeps_its_grants(
     assert dropped.status_code == 400, dropped.text
 
 
-async def test_concurrent_profile_delete_and_unassign_never_deadlock(
-    acc_seed: dict[str, Any],
-) -> None:
-    """Deleting a profile while unassigning its member: both queue on the admin lock."""
+async def test_unassign_takes_the_admin_lock_first(acc_seed: dict[str, Any]) -> None:
+    """Profile delete (paused after its guard took the admin lock) ‖ unassign: no deadlock.
+
+    The profile bundles Administrator; a second active Administrator lets the
+    delete pass its guard. Without the unassign route's lock-first call, the
+    unassign held the assignment row and waited for the admin lock, while the
+    delete held the lock and waited for the row (its cascade): a deadlock.
+    """
     admin_app = _app_for(acc_seed["member"], ("Tenant Admin",))
+    admin: asyncpg.Connection = acc_seed["admin"]
+    tenant_id = acc_seed["member"]["tenant_id"]
+    admin_role = await admin.fetchval(
+        "SELECT id FROM core.role WHERE tenant_id = $1 AND name = 'Administrator'", tenant_id
+    )
+    await insert(
+        admin,
+        USER_ROLE,
+        {"user_id": acc_seed["member"]["user_id"], "role_id": admin_role},
+        tenant_id=tenant_id,
+    )
     profile = await _request(
         admin_app,
         "POST",
         "/api/v1/access/role-profiles",
-        json={"name": "Racers", "roles": ["Some Role"]},
+        json={"name": "Racers", "roles": ["Administrator"]},
     )
     assert profile.status_code == 201, profile.text
     profile_id = profile.json()["id"]
@@ -476,14 +491,32 @@ async def test_concurrent_profile_delete_and_unassign_never_deadlock(
         json={"user_id": str(plain_id)},
     )
     assert assigned.status_code == 201, assigned.text
-    deleted, unassigned = await asyncio.gather(
-        _request(admin_app, "DELETE", f"/api/v1/access/role-profiles/{profile_id}"),
-        _request(
+
+    fired = False
+
+    async def pause(event: WriteEvent) -> None:
+        nonlocal fired
+        if event.op == "delete" and not fired:
+            fired = True
+            await asyncio.sleep(0.5)
+
+    async def unassign_later() -> Any:
+        await asyncio.sleep(0.15)
+        return await _request(
             admin_app, "DELETE", f"/api/v1/access/role-profiles/{profile_id}/members/{plain_id}"
-        ),
-    )
+        )
+
+    # Registered after the kernel guard: the pause runs with the admin lock held.
+    registration = write_hooks.register(ROLE_PROFILE, pause, when="before")
+    try:
+        deleted, unassigned = await asyncio.gather(
+            _request(admin_app, "DELETE", f"/api/v1/access/role-profiles/{profile_id}"),
+            unassign_later(),
+        )
+    finally:
+        registration.remove()
     assert deleted.status_code == 204, deleted.text
-    assert unassigned.status_code in (204, 404), unassigned.text
+    assert unassigned.status_code == 404, unassigned.text
 
 
 async def test_module_profiles_crud(acc_seed: dict[str, Any]) -> None:
