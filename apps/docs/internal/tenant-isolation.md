@@ -59,16 +59,24 @@ kernel and module code reach tenant rows.
 
 ## Runtime guard
 
-With `ERP_TENANT_SQL_GUARD=enforce` the `TenantConnection` checks every
-statement before it reaches Postgres and raises `TenantScopeError` when:
+The `TenantConnection` checks every statement before it reaches Postgres
+(`fetch`, `fetchrow`, `fetchval`, `execute`, `executemany`, `fetchmany`,
+`cursor`, and every run of a `prepare()`d statement). A statement fails when:
 
 - `analyze()` cannot prove the statement anchored, or
 - a tenant predicate is bound to a value other than the connection's tenant.
 
-The analysis is cached per SQL text. Every pytest run enables the guard
-through the `erp_core.pytest_plugin` plugin (a `pytest11` entry point of
-`erp-core`), so the whole test suite, module tests included, runs under it.
-It is off by default outside tests; see `.env.example`.
+`ERP_TENANT_SQL_GUARD` decides what a failure does:
+
+| Mode      | Where                                                                                          | Effect                                                                                                                                                                                           |
+| --------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `log`     | default (production, development, everything outside tests)                                    | logs a `tenant_sql_guard` warning on the `erp_core.tenant_sql_guard` logger with the statement fingerprint, the reason and the statement text (never a parameter value), then runs the statement |
+| `enforce` | every pytest run (the `erp_core.pytest_plugin` plugin, a `pytest11` entry point of `erp-core`) | raises `TenantScopeError`; the statement does not run                                                                                                                                            |
+| `off`     | explicit opt-out                                                                               | no check                                                                                                                                                                                         |
+
+The analysis is cached per SQL text, so the check costs a dictionary lookup
+on the hot path. `TenantScopeError` is a developer-facing error: it is not
+mapped to an API error code and surfaces as a 500.
 
 ## CI guard
 
@@ -100,12 +108,16 @@ dynamic names) goes into `tools/ci/tenant_sql_allowlist.toml`:
 path = "modules/quality/src/erp_quality/service.py"
 scope = "QualityService.summary"
 reason = "Dynamic entity table; the clause list starts with tenant_id = $1 bound to tx.connection.tenant_id."
+findings = 1
 ```
 
 - `path` is repository-relative; `scope` is the `Class.function` the guard
   prints, without the brackets.
-- `reason` says why every statement there is confined to one tenant. An
-  entry without a reason fails.
+- `reason` says, as a full sentence, why every statement there is confined
+  to one tenant. An entry whose reason is not a sentence fails.
+- `findings` is how many findings the guard reports in that function. New
+  SQL in an allow-listed function changes the count and fails the guard,
+  so it is reviewed instead of riding on the old entry.
 - An entry that no longer matches a finding fails too: remove it when the
   code changes.
 - Allow-listed code still runs under the runtime guard in tests, so its

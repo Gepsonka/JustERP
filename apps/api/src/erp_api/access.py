@@ -218,10 +218,11 @@ async def list_users(
     rows = await tx.connection.fetch(
         "SELECT u.id AS id, u.display_name AS display_name,"
         " coalesce(array_agg(r.name) FILTER (WHERE r.name IS NOT NULL), '{}') AS roles"
-        ' FROM core."user" u'
-        " LEFT JOIN core.user_role ur ON ur.user_id = u.id AND ur.tenant_id = $1"
+        " FROM core.tenant_member m"
+        ' JOIN core."user" u ON u.id = m.user_id'
+        " LEFT JOIN core.user_role ur ON ur.tenant_id = m.tenant_id AND ur.user_id = u.id"
         " LEFT JOIN core.role r ON r.id = ur.role_id AND r.tenant_id = ur.tenant_id"
-        " WHERE (u.active_tenant_id = $1 OR ur.user_id IS NOT NULL)"
+        " WHERE m.tenant_id = $1"
         + (" AND u.display_name ILIKE $2" if needle else "")
         + " GROUP BY u.id, u.display_name"
         " ORDER BY u.display_name NULLS LAST, u.id LIMIT 101",
@@ -1250,7 +1251,7 @@ async def _store_user_permission(
         " (tenant_id, user_id, entity_key, value, apply_to_all, entities,"
         "  is_default, created_by)"
         " VALUES ($1, $2, $3, $4, $5, $6, $7, $8)"
-        " ON CONFLICT ON CONSTRAINT uq_user_permission DO UPDATE SET"
+        " ON CONFLICT (tenant_id, user_id, entity_key, value) DO UPDATE SET"
         " apply_to_all = $5, entities = $6, is_default = $7"
         " RETURNING id, user_id, entity_key, value, apply_to_all,"
         " entities, is_default, created_at,"

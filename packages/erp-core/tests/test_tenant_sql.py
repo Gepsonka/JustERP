@@ -10,10 +10,12 @@ import pytest
 from erp_core.data import (
     GLOBAL_TABLES,
     MEMBER_TABLES,
+    NULLABLE_TENANT_TABLES,
     TenantConnection,
     TenantScopeError,
     analyze,
     check_tenant_scope,
+    guard_mode,
 )
 
 CASES: list[tuple[str, bool]] = [
@@ -96,6 +98,170 @@ CASES: list[tuple[str, bool]] = [
 ]
 
 
+#: Shapes the analysis must REFUSE (issue #343 review): each would let a
+#: statement reach another tenant's rows if it were accepted.
+REFUSED: dict[str, str] = {
+    # Outer joins: ON anchors only the nullable side, nothing of a FULL join.
+    "left join anchors the preserved side": (
+        "SELECT a.* FROM sales.sales_order a"
+        " LEFT JOIN crm.customer b ON a.tenant_id = $1 AND b.tenant_id = $1"
+    ),
+    "left join edge without WHERE": (
+        "SELECT o.* FROM sales.sales_order o LEFT JOIN crm.customer c"
+        " ON c.id = o.customer AND c.tenant_id = o.tenant_id AND c.tenant_id = $1"
+    ),
+    "right join anchors the preserved side": (
+        "SELECT * FROM sales.sales_order a RIGHT JOIN crm.customer b"
+        " ON a.tenant_id = $1 AND b.tenant_id = a.tenant_id"
+    ),
+    "full join": (
+        "SELECT * FROM sales.sales_order a FULL JOIN crm.customer b"
+        " ON a.tenant_id = $1 AND b.tenant_id = $1"
+    ),
+    "left join using anchors preserved from nullable": (
+        "SELECT * FROM sales.sales_order a LEFT JOIN crm.customer b USING (tenant_id)"
+        " WHERE b.tenant_id = $1"
+    ),
+    "directory anchored from a nullable membership": (
+        'SELECT u.* FROM core."user" u LEFT JOIN core.user_role m'
+        " ON u.id = m.user_id AND m.tenant_id = $1"
+    ),
+    "is null branch on an outer-joined table": (
+        "SELECT a.* FROM sales.sales_order a LEFT JOIN core.managed_index b"
+        " ON b.id = a.index_id WHERE a.tenant_id = $1"
+        " AND (b.tenant_id = $1 OR b.tenant_id IS NULL)"
+    ),
+    "is null branch on a NOT NULL tenant column": (
+        "SELECT * FROM crm.customer WHERE (tenant_id = $1 OR tenant_id IS NULL)"
+    ),
+    # Correlated subqueries anchor an outer source only from a positive
+    # EXISTS / IN that is a top-level conjunct of the outer WHERE.
+    "not exists": (
+        "SELECT * FROM sales.sales_order a WHERE NOT EXISTS"
+        " (SELECT 1 FROM crm.customer b WHERE b.tenant_id = $1 AND a.tenant_id = $1)"
+    ),
+    "not in": (
+        "DELETE FROM sales.sales_order a WHERE a.id NOT IN"
+        " (SELECT id FROM crm.customer b WHERE b.tenant_id = $1 AND a.tenant_id = $1)"
+    ),
+    "or exists": (
+        "SELECT * FROM sales.sales_order a WHERE a.id = $2 OR EXISTS"
+        " (SELECT 1 FROM crm.customer b WHERE b.tenant_id = $1 AND a.tenant_id = $1)"
+    ),
+    "case when exists": (
+        "SELECT * FROM sales.sales_order a WHERE CASE WHEN EXISTS"
+        " (SELECT 1 WHERE a.tenant_id = $1) THEN true ELSE true END"
+    ),
+    "scalar subquery in the select list": (
+        "SELECT a.id, (SELECT count(*) FROM crm.customer b WHERE b.tenant_id = a.tenant_id"
+        " AND a.tenant_id = $1) FROM sales.sales_order a"
+    ),
+    "subquery in SET": (
+        "UPDATE sales.sales_order a SET status = (SELECT 'x' WHERE a.tenant_id = $1)"
+    ),
+    "left join lateral": (
+        "SELECT a.* FROM sales.sales_order a LEFT JOIN LATERAL (SELECT 1 FROM crm.customer b"
+        " WHERE b.tenant_id = a.tenant_id AND a.tenant_id = $1) l ON true"
+    ),
+    "unqualified outer column from a NOT EXISTS": (
+        "SELECT * FROM sales.sales_order a WHERE NOT EXISTS (SELECT 1 WHERE tenant_id = $1)"
+    ),
+    # Cross-tenant writes.
+    "ON CONFLICT DO UPDATE without the tenant in the target": (
+        "INSERT INTO sales.sales_order (tenant_id, id, status) VALUES ($1, $2, $3)"
+        " ON CONFLICT (id) DO UPDATE SET status = excluded.status"
+    ),
+    "ON CONFLICT ON CONSTRAINT DO UPDATE": (
+        "INSERT INTO sales.sales_order (tenant_id, id, status) VALUES ($1, $2, $3)"
+        " ON CONFLICT ON CONSTRAINT uq_x DO UPDATE SET status = excluded.status"
+    ),
+    "ON CONFLICT DO UPDATE moving the row to another tenant": (
+        "INSERT INTO sales.sales_order (tenant_id, id) VALUES ($1, $2)"
+        " ON CONFLICT (tenant_id, id) DO UPDATE SET tenant_id = excluded.tenant_id"
+    ),
+    "ON CONFLICT DO UPDATE with an unscoped subquery": (
+        "INSERT INTO sales.sales_order (tenant_id, id, total) VALUES ($1, $2, 0)"
+        " ON CONFLICT (tenant_id, id) DO UPDATE SET total = (SELECT max(total) FROM crm.customer)"
+    ),
+    "UPDATE SET tenant_id from a column": (
+        "UPDATE sales.sales_order SET tenant_id = customer WHERE tenant_id = $1"
+    ),
+    # Statements that cannot be analysed.
+    "DO block": "DO $$ BEGIN DELETE FROM sales.sales_order; END $$",
+    "PREPARE": "PREPARE p AS DELETE FROM sales.sales_order",
+    "EXECUTE": "EXECUTE p",
+    "EXPLAIN ANALYZE": "EXPLAIN ANALYZE DELETE FROM sales.sales_order",
+    "LOCK TABLE": "LOCK TABLE sales.sales_order",
+    "multiple statements": (
+        "SELECT 1 FROM crm.customer WHERE tenant_id = $1;"
+        " SELECT 1 FROM crm.customer WHERE tenant_id = $1"
+    ),
+    "select into": "SELECT * INTO TEMP x FROM sales.sales_order WHERE tenant_id = $1",
+    "unknown table function": "SELECT * FROM sales.sales_order_fn()",
+    "tenant function fed from a column": (
+        "SELECT core.my_default_company(t.id, $1) FROM core.tenant t WHERE t.id = $1"
+    ),
+    # Unpinned shapes (tests review).
+    "UPDATE ... FROM": (
+        "UPDATE sales.sales_order a SET status = 'x' FROM crm.customer c WHERE a.tenant_id = $1"
+    ),
+    "DELETE ... USING": (
+        "DELETE FROM sales.sales_order a USING crm.customer c WHERE a.tenant_id = $1"
+    ),
+    "unscoped CTE": ("WITH x AS (SELECT * FROM crm.customer) SELECT * FROM x"),
+    "UNION inside a subquery": (
+        "SELECT * FROM (SELECT id FROM sales.sales_order WHERE tenant_id = $1"
+        " UNION SELECT id FROM crm.customer) s"
+    ),
+    "not equal": "SELECT * FROM crm.customer WHERE tenant_id <> $1",
+    "negated equality": "SELECT * FROM crm.customer WHERE NOT (tenant_id = $1)",
+    "nested OR": "SELECT * FROM crm.customer WHERE (tenant_id = $1 OR (id = $2 OR id = $3))",
+}
+
+ACCEPTED: dict[str, str] = {
+    "positive EXISTS anchors the outer source": (
+        "SELECT * FROM sales.sales_order a WHERE EXISTS"
+        " (SELECT 1 FROM crm.customer b WHERE b.tenant_id = $1 AND a.tenant_id = $1)"
+    ),
+    "positive IN anchors the outer source": (
+        "SELECT * FROM sales.sales_order a WHERE a.id IN"
+        " (SELECT b.id FROM crm.customer b WHERE b.tenant_id = $1 AND a.tenant_id = $1)"
+    ),
+    "left join with the nullable side anchored from the preserved one": (
+        "SELECT * FROM sales.sales_order a LEFT JOIN crm.customer b"
+        " ON b.tenant_id = a.tenant_id AND b.id = a.customer WHERE a.tenant_id = $1"
+    ),
+    "nullable tenant table with the shared-row branch": (
+        "SELECT * FROM core.managed_index WHERE (tenant_id = $1 OR tenant_id IS NULL)"
+    ),
+    "ON CONFLICT DO UPDATE on the tenant key": (
+        "INSERT INTO sales.sales_order (tenant_id, id, status) VALUES ($1, $2, $3)"
+        " ON CONFLICT (tenant_id, id) DO UPDATE SET status = excluded.status"
+    ),
+    "tenant function with a bound tenant": "SELECT * FROM core.list_tenant_users($1)",
+}
+
+
+@pytest.mark.parametrize("name", sorted(REFUSED))
+def test_unsafe_shapes_are_refused(name: str) -> None:
+    result = analyze(REFUSED[name])
+    assert not result.ok, f"{name!r} must be refused"
+    assert result.touches_tenant_tables
+
+
+@pytest.mark.parametrize("name", sorted(ACCEPTED))
+def test_safe_shapes_are_accepted(name: str) -> None:
+    result = analyze(ACCEPTED[name])
+    assert result.ok, result.violations
+    assert 1 in result.tenant_params
+
+
+def test_set_of_the_tenant_column_is_a_checked_parameter() -> None:
+    result = analyze("UPDATE sales.sales_order SET tenant_id = $2 WHERE tenant_id = $1")
+    assert result.ok
+    assert result.tenant_params == frozenset({1, 2})
+
+
 @pytest.mark.parametrize(("sql", "scoped"), CASES)
 def test_analysis_proves_or_refuses_tenant_scope(sql: str, scoped: bool) -> None:
     result = analyze(sql)
@@ -118,7 +284,7 @@ def test_check_refuses_a_predicate_bound_to_another_tenant() -> None:
     sql = "SELECT * FROM crm.customer WHERE tenant_id = $1"
     check_tenant_scope(sql, [tenant], tenant)
     check_tenant_scope(sql, [str(tenant)], tenant)
-    with pytest.raises(TenantScopeError, match="not the scoped tenant"):
+    with pytest.raises(TenantScopeError, match="not bound to the scoped tenant"):
         check_tenant_scope(sql, [other], tenant)
     with pytest.raises(TenantScopeError, match="no bound value"):
         check_tenant_scope(sql, [], tenant)
@@ -201,3 +367,81 @@ async def test_global_tables_match_the_catalogue() -> None:
         f"undeclared global relations: {sorted(catalogue - declared)}; "
         f"declared but not global: {sorted(declared - catalogue)}"
     )
+
+
+async def test_log_mode_reports_without_values_and_runs(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    tenant, other = UUID(int=1), UUID(int=7)
+    raw = _Recorder()
+    connection = TenantConnection(raw, tenant)
+    monkeypatch.setenv("ERP_TENANT_SQL_GUARD", "log")
+    with caplog.at_level("WARNING", logger="erp_core.tenant_sql_guard"):
+        await connection.fetch("SELECT * FROM crm.customer WHERE tenant_id = $1", other)
+    assert len(raw.calls) == 1, "log mode lets the statement run"
+    record = caplog.records[-1]
+    assert record.__dict__["event"] == "tenant_sql_guard"
+    assert len(record.__dict__["fingerprint"]) == 16
+    assert str(other) not in caplog.text, "parameter values never reach the log"
+
+
+def test_default_mode_is_log(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("ERP_TENANT_SQL_GUARD", raising=False)
+    assert guard_mode() == "log"
+    monkeypatch.setenv("ERP_TENANT_SQL_GUARD", "off")
+    assert guard_mode() == "off"
+
+
+class _Statement:
+    def __init__(self) -> None:
+        self.runs: list[tuple[object, ...]] = []
+
+    async def fetch(self, *args: object) -> list[object]:
+        self.runs.append(args)
+        return []
+
+
+class _Preparer(_Recorder):
+    def __init__(self) -> None:
+        super().__init__()
+        self.statement = _Statement()
+
+    async def prepare(self, query: str) -> _Statement:
+        return self.statement
+
+    async def fetchmany(self, query: str, rows: list[tuple[object, ...]]) -> list[object]:
+        self.calls.append((query, tuple(rows)))
+        return []
+
+
+async def test_prepared_statements_and_fetchmany_are_guarded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tenant = UUID(int=1)
+    raw = _Preparer()
+    connection = TenantConnection(raw, tenant)
+    monkeypatch.setenv("ERP_TENANT_SQL_GUARD", "enforce")
+    statement = await connection.prepare("SELECT * FROM crm.customer WHERE tenant_id = $1")
+    await statement.fetch(tenant)
+    with pytest.raises(TenantScopeError, match="not bound to the scoped tenant"):
+        await statement.fetch(UUID(int=2))
+    assert raw.statement.runs == [(tenant,)]
+    sql = "SELECT * FROM crm.customer WHERE tenant_id = $1 AND id = $2"
+    await connection.fetchmany(sql, [(tenant, 1)])
+    with pytest.raises(TenantScopeError):
+        await connection.fetchmany(sql, [(tenant, 1), (UUID(int=2), 2)])
+
+
+@pytest.mark.db
+async def test_nullable_tenant_tables_match_the_catalogue() -> None:
+    """Only the declared tables may use the ``tenant_id IS NULL`` shared-row branch."""
+    connection = await asyncpg.connect(ADMIN_DSN)
+    try:
+        rows = await connection.fetch(
+            "SELECT table_schema || '.' || table_name AS name FROM information_schema.columns"
+            " WHERE column_name = 'tenant_id' AND is_nullable = 'YES'"
+            " AND table_schema NOT IN ('pg_catalog', 'information_schema', 'extensions')"
+        )
+    finally:
+        await connection.close()
+    assert {str(row["name"]) for row in rows} == set(NULLABLE_TENANT_TABLES)

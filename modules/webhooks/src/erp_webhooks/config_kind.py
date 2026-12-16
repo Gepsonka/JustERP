@@ -280,9 +280,8 @@ async def _apply_webhook(ctx: ApplyContext, data: Mapping[str, Any], action: str
         assert created is not None
         await ctx.connection.execute(
             "insert into webhooks.webhook_secret (subscription_id, tenant_id, secret_cipher)"
-            " values ($1, $2, $3) on conflict (subscription_id) do update"
-            " set secret_cipher = excluded.secret_cipher, tenant_id = excluded.tenant_id,"
-            " rotated_at = now()",
+            " values ($1, $2, $3) on conflict (tenant_id, subscription_id) do update"
+            " set secret_cipher = excluded.secret_cipher, rotated_at = now()",
             created["id"],
             ctx.tenant_id,
             _encrypt_webhook_secret(plaintext),
@@ -316,9 +315,8 @@ async def _apply_webhook(ctx: ApplyContext, data: Mapping[str, Any], action: str
             )
         await ctx.connection.execute(
             "insert into webhooks.webhook_secret (subscription_id, tenant_id, secret_cipher)"
-            " values ($1, $2, $3) on conflict (subscription_id) do update"
-            " set secret_cipher = excluded.secret_cipher, tenant_id = excluded.tenant_id,"
-            " rotated_at = now()",
+            " values ($1, $2, $3) on conflict (tenant_id, subscription_id) do update"
+            " set secret_cipher = excluded.secret_cipher, rotated_at = now()",
             row["id"],
             ctx.tenant_id,
             _encrypt_webhook_secret(plaintext),

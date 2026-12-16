@@ -104,10 +104,8 @@ async def provision_secret(
     await connection.execute(
         "INSERT INTO webhooks.webhook_secret (subscription_id, tenant_id, secret_cipher)"
         " VALUES ($1, $2, $3)"
-        " ON CONFLICT (subscription_id) DO UPDATE"
-        " SET secret_cipher = EXCLUDED.secret_cipher,"
-        "     tenant_id = EXCLUDED.tenant_id,"
-        "     rotated_at = now()",
+        " ON CONFLICT (tenant_id, subscription_id) DO UPDATE"
+        " SET secret_cipher = EXCLUDED.secret_cipher, rotated_at = now()",
         subscription_id,
         tenant_id,
         cipher,

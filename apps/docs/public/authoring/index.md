@@ -592,7 +592,7 @@ rows = await tx.connection.fetch(
 ```
 
 This is enforced. In every pytest run (`ERP_TENANT_SQL_GUARD=enforce`, set
-by the `erp_core` pytest plugin) the connection raises `TenantScopeError`
+by the `erp_core` pytest plugin; production logs instead) the connection raises `TenantScopeError`
 for a statement it cannot prove confined to the tenant, or one whose tenant
 parameter is another tenant's id. In CI, `tools/ci/check_tenant_sql.py`
 checks every SQL literal in your module statically. Write SQL the check can

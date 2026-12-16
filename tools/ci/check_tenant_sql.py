@@ -18,7 +18,8 @@ Module code must also not reach around the tenant-scoped connection
 ``TenantConnection.unscoped``): that bypasses the runtime guard.
 
 What the static check cannot prove is listed, per function, in
-``tools/ci/tenant_sql_allowlist.toml`` with a reason. Those functions build
+``tools/ci/tenant_sql_allowlist.toml`` with a reason and the number of
+findings the function has, so new SQL in an allow-listed function fails. Those functions build
 their SQL dynamically from tenant-scoped pieces (the store, the filter
 compiler, the generic API), run cross-tenant platform work on purpose
 (tenant creation, the worker's dispatcher) or read global tables. Every
@@ -29,8 +30,8 @@ Run with the project environment::
 
     uv run python tools/ci/check_tenant_sql.py
 
-Exit codes: ``0`` clean, ``1`` at least one unproven query or stale
-allow-list entry.
+Exit codes: ``0`` clean, ``1`` at least one unproven query or an allow-list
+problem (stale entry, changed finding count, reason not a sentence).
 """
 
 from __future__ import annotations
@@ -76,26 +77,48 @@ class Finding:
         return f"{self.path}:{self.line} [{self.scope}] {self.message}"
 
 
-def _fold(node: ast.expr) -> str | None:
-    """Text of a string expression, f-string holes as opaque identifiers."""
+_MAX_VARIANTS = 16
+
+
+def _fold(node: ast.expr, holes: list[int] | None = None) -> list[str]:
+    """Every text a string expression can take; non-literal parts become holes.
+
+    f-string placeholders and non-literal operands of a ``+`` concatenation
+    (a variable holding a WHERE clause, a helper call) become opaque
+    ``__fxN__`` identifiers: a dynamic table name then counts as a tenant
+    table and a dynamic condition proves nothing. A conditional operand
+    (``" AND x = $2" if wanted else ""``) yields one text per branch, so
+    every variant the code can run is analysed.
+    """
+    counter = holes if holes is not None else [0]
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
-        return node.value
+        return [node.value]
     if isinstance(node, ast.JoinedStr):
-        parts: list[str] = []
-        for index, value in enumerate(node.values):
-            if isinstance(value, ast.Constant) and isinstance(value.value, str):
-                parts.append(value.value)
-            else:
-                parts.append(f"__fx{index}__")
-        return "".join(parts)
+        return [
+            "".join(
+                value.value
+                if isinstance(value, ast.Constant) and isinstance(value.value, str)
+                else _hole(counter)
+                for value in node.values
+            )
+        ]
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
-        left, right = _fold(node.left), _fold(node.right)
-        if left is not None and right is not None:
-            return left + right
-    return None
+        lefts, rights = _fold(node.left, counter), _fold(node.right, counter)
+        return [left + right for left in lefts for right in rights][:_MAX_VARIANTS]
+    if isinstance(node, ast.IfExp):
+        return [*_fold(node.body, counter), *_fold(node.orelse, counter)][:_MAX_VARIANTS]
+    return [f" {_hole(counter)} "]
+
+
+def _hole(counter: list[int]) -> str:
+    counter[0] += 1
+    return f"__fx{counter[0]}__"
 
 
 def _is_string_expr(node: ast.AST) -> bool:
+    """A string literal, f-string, or a ``+`` concatenation with one of them."""
+    if isinstance(node, ast.IfExp):
+        return _is_string_expr(node.body) or _is_string_expr(node.orelse)
     if isinstance(node, ast.Constant):
         return isinstance(node.value, str)
     if isinstance(node, ast.JoinedStr):
@@ -103,8 +126,7 @@ def _is_string_expr(node: ast.AST) -> bool:
     return (
         isinstance(node, ast.BinOp)
         and isinstance(node.op, ast.Add)
-        and _is_string_expr(node.left)
-        and _is_string_expr(node.right)
+        and (_is_string_expr(node.left) or _is_string_expr(node.right))
     )
 
 
@@ -177,11 +199,11 @@ class _Visitor(ast.NodeVisitor):
         for child in ast.walk(node):
             if child is not node:
                 self._inner.add(id(child))
-        text = _fold(node)
-        if text is None or not _SQL_START.match(text) or not _SQL_BODY.search(text):
-            return
-        result = analyze(text)
-        for violation in result.violations:
+        violations: list[str] = []
+        for text in _fold(node):
+            if _SQL_START.match(text) and _SQL_BODY.search(text):
+                violations.extend(v for v in analyze(text).violations if v not in violations)
+        for violation in violations:
             self._add(node, violation)
 
     def _add(self, node: ast.AST, message: str) -> None:
@@ -213,6 +235,9 @@ class AllowEntry:
     path: str
     scope: str
     reason: str
+    #: how many findings the function is expected to have; new SQL in an
+    #: allow-listed function changes the count and fails the guard
+    findings: int = 0
 
 
 def load_allowlist(path: Path) -> list[AllowEntry]:
@@ -221,37 +246,48 @@ def load_allowlist(path: Path) -> list[AllowEntry]:
     entries: list[AllowEntry] = []
     for raw in data.get("allow", []):
         reason = str(raw.get("reason", "")).strip()
-        entries.append(AllowEntry(str(raw["path"]), str(raw["scope"]), reason))
+        entries.append(
+            AllowEntry(str(raw["path"]), str(raw["scope"]), reason, int(raw.get("findings", 0)))
+        )
     return entries
 
 
-def evaluate(
-    findings: list[Finding], entries: list[AllowEntry]
-) -> tuple[list[Finding], list[AllowEntry], list[AllowEntry]]:
-    """Split into (unallowed findings, stale entries, entries without a reason)."""
+def evaluate(findings: list[Finding], entries: list[AllowEntry]) -> tuple[list[Finding], list[str]]:
+    """Split into (unallowed findings, allow-list problems).
+
+    An entry is a problem when it matches no finding (stale), when the
+    function's finding count differs from ``findings`` (new or removed SQL
+    in an allow-listed function must be reviewed), or when its reason is not
+    a full sentence.
+    """
     by_key = {(e.path, e.scope): e for e in entries}
-    used: set[tuple[str, str]] = set()
+    counts: dict[tuple[str, str], int] = {}
     remaining: list[Finding] = []
     for finding in findings:
         key = (finding.path, finding.scope)
         if key in by_key:
-            used.add(key)
+            counts[key] = counts.get(key, 0) + 1
         else:
             remaining.append(finding)
-    stale = [e for e in entries if (e.path, e.scope) not in used]
-    unreasoned = [e for e in entries if not e.reason]
-    return remaining, stale, unreasoned
+    problems: list[str] = []
+    for entry in entries:
+        where = f"{entry.path} [{entry.scope}]"
+        found = counts.get((entry.path, entry.scope), 0)
+        if not found:
+            problems.append(f"STALE allow-list entry (no finding left): {where}")
+        elif found != entry.findings:
+            problems.append(
+                f"allow-list entry expects {entry.findings} finding(s), found {found}: {where}"
+            )
+        if not entry.reason.endswith(".") or not entry.reason[:1].isupper():
+            problems.append(f"allow-list reason must be a full sentence: {where}")
+    return remaining, problems
 
 
-def _iter_report(
-    remaining: list[Finding], stale: list[AllowEntry], unreasoned: list[AllowEntry]
-) -> Iterator[str]:
+def _iter_report(remaining: list[Finding], problems: list[str]) -> Iterator[str]:
     for finding in remaining:
         yield f"UNSCOPED {finding.render()}"
-    for entry in stale:
-        yield f"STALE allow-list entry (no finding left): {entry.path} [{entry.scope}]"
-    for entry in unreasoned:
-        yield f"allow-list entry without a reason: {entry.path} [{entry.scope}]"
+    yield from problems
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -268,14 +304,14 @@ def main(argv: list[str] | None = None) -> int:
         for finding in findings:
             print(finding.render())
         return 0
-    remaining, stale, unreasoned = evaluate(findings, load_allowlist(args.allowlist))
-    lines = list(_iter_report(remaining, stale, unreasoned))
+    remaining, problems = evaluate(findings, load_allowlist(args.allowlist))
+    lines = list(_iter_report(remaining, problems))
     for line in lines:
         print(line)
     if lines:
         print(
-            f"\n{len(remaining)} unscoped tenant quer(ies), {len(stale)} stale and "
-            f"{len(unreasoned)} unreasoned allow-list entr(ies). Add the tenant predicate "
+            f"\n{len(remaining)} unscoped tenant quer(ies), {len(problems)} allow-list "
+            "problem(s). Add the tenant predicate "
             "(alias.tenant_id = $n), or, when the query is provably scoped another way, an "
             f"entry with a reason in {ALLOWLIST.relative_to(ROOT)}.",
             file=sys.stderr,

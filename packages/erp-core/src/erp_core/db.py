@@ -69,7 +69,13 @@ class MembershipRevokedError(ValueError):
     (``core.user_role``), the service account is disabled or missing
     (``core.service_account``), or the ids are not usable UUIDs. The API maps
     this to 401 so revocation takes effect before token expiry (§15.1).
+    ``code`` is stable for logs and tests: ``membership_revoked`` by default,
+    ``tenant_context_missing`` when a transaction has no tenant at all.
     """
+
+    def __init__(self, message: str, *, code: str = "membership_revoked") -> None:
+        super().__init__(message)
+        self.code = code
 
 
 class EngineSettings(BaseSettings):
@@ -180,7 +186,9 @@ class EngineTransaction:
     def tenant_id(self) -> UUID:
         """The tenant this transaction (and its connection) is scoped to."""
         if self._tenant_id is None:
-            raise MembershipRevokedError("no tenant context set for this transaction")
+            raise MembershipRevokedError(
+                "no tenant context set for this transaction", code="tenant_context_missing"
+            )
         return self._tenant_id
 
     @property

@@ -44,6 +44,9 @@ create table if not exists webhooks.webhook_secret (
   secret_cipher text not null,
   created_at timestamptz not null default now(),
   rotated_at timestamptz,
+  -- upserts conflict on (tenant_id, subscription_id), so a secret can never
+  -- be rewritten from another tenant (issue #343)
+  constraint uq_webhook_secret_tenant_subscription unique (tenant_id, subscription_id),
   constraint fk_webhook_secret_subscription foreign key (tenant_id, subscription_id)
     references webhooks.webhook_subscription (tenant_id, id) on delete cascade
 );

@@ -24,6 +24,7 @@ from erp_core.data.connection import (
 from erp_core.data.tenant_sql import (
     GLOBAL_TABLES,
     MEMBER_TABLES,
+    NULLABLE_TENANT_TABLES,
     ScopeAnalysis,
     analyze,
     is_tenant_table,
@@ -36,6 +37,7 @@ __all__ = [
     "GLOBAL_TABLES",
     "GUARD_ENV",
     "MEMBER_TABLES",
+    "NULLABLE_TENANT_TABLES",
     "EntityStore",
     "ScopeAnalysis",
     "TableStore",

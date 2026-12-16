@@ -3,12 +3,15 @@
 # (issue #343). Every query these functions run in tests still passes the
 # runtime guard (erp_core.data.TenantConnection), which checks the final SQL
 # and that every tenant predicate is bound to the transaction's tenant.
-# An entry that no longer matches a finding fails the guard: remove it.
+# An entry that no longer matches a finding fails the guard (remove it), and so
+# does a function whose finding count changes: new SQL in an allow-listed
+# function must be reviewed and the count updated.
 #
 # [[allow]]
 # path = "<repository-relative file>"
 # scope = "<Class.function as the guard prints it, without the brackets>"
-# reason = "<why every statement there is confined to one tenant>"
+# reason = "<why every statement there is confined to one tenant, as a sentence>."
+# findings = <how many findings the guard reports in that function>
 
 # --- Kernel ------------------------------------------------------------------
 
@@ -16,265 +19,330 @@
 path = "packages/erp-core/src/erp_core/store.py"
 scope = "EntityStore.find_by_id"
 reason = "Dynamic entity table; the clause list starts with tenant_id = $1 bound to the store's tenant."
+findings = 1
 
 [[allow]]
 path = "packages/erp-core/src/erp_core/store.py"
 scope = "EntityStore.find_many"
 reason = "Dynamic entity table and filter; the clause list starts with tenant_id = $1 bound to the store's tenant, the filter compiler scopes its link subqueries."
+findings = 1
 
 [[allow]]
 path = "packages/erp-core/src/erp_core/store.py"
 scope = "EntityStore.insert"
 reason = "Dynamic entity table; the column list starts with tenant_id fed from $1, the store's tenant."
+findings = 1
 
 [[allow]]
 path = "packages/erp-core/src/erp_core/store.py"
 scope = "EntityStore.update"
 reason = "Dynamic entity table; WHERE tenant_id = $1 AND id = $2, the store's tenant."
+findings = 1
 
 [[allow]]
 path = "packages/erp-core/src/erp_core/store.py"
 scope = "EntityStore.soft_delete"
 reason = "Dynamic entity table; WHERE tenant_id = $1 AND id = $2, the store's tenant."
+findings = 1
 
 [[allow]]
 path = "packages/erp-core/src/erp_core/store.py"
 scope = "TableStore.find_by_id"
 reason = "Dynamic module table; the clause list starts with tenant_id = $1 bound to the store's tenant."
+findings = 1
 
 [[allow]]
 path = "packages/erp-core/src/erp_core/store.py"
 scope = "TableStore.find_many"
 reason = "Dynamic module table and filter; the clause list starts with tenant_id = $1 bound to the store's tenant."
+findings = 1
 
 [[allow]]
 path = "packages/erp-core/src/erp_core/store.py"
 scope = "TableStore.insert"
 reason = "Dynamic module table; the column list starts with tenant_id fed from $1, the store's tenant."
+findings = 1
 
 [[allow]]
 path = "packages/erp-core/src/erp_core/ledger.py"
 scope = "_apply_balance_deltas"
 reason = "Dynamic ledger balance table; every VALUES row starts with the tenant_id parameter of the posting tenant, the conflict key leads with tenant_id."
+findings = 1
 
 [[allow]]
 path = "packages/erp-core/src/erp_core/ledger.py"
 scope = "_set_balance"
 reason = "Dynamic ledger balance table; the column list starts with tenant_id fed from $1."
+findings = 1
 
 [[allow]]
 path = "packages/erp-core/src/erp_core/ledger.py"
 scope = "post_entries"
 reason = "Dynamic ledger entry table; the column list starts with tenant_id fed from $1."
+findings = 1
 
 [[allow]]
 path = "packages/erp-core/src/erp_core/ledger.py"
 scope = "reverse_entries"
 reason = "Dynamic ledger entry table; the column list starts with tenant_id fed from $1."
+findings = 1
 
 [[allow]]
 path = "apps/api/src/erp_api/resource/read.py"
 scope = "list_documents"
 reason = "Generic list over a dynamic entity table; the clause list starts with tenant_id = $1 (engine.tenant_id), filters and dot sorts carry their own tenant predicates."
+findings = 1
 
 [[allow]]
 path = "apps/api/src/erp_api/resource/read.py"
 scope = "search_documents"
 reason = "Generic search over a dynamic entity table; the clause list starts with tenant_id = $1 (engine.tenant_id)."
+findings = 1
 
 [[allow]]
 path = "apps/api/src/erp_api/resource/aggregate.py"
 scope = "aggregate_documents"
 reason = "Generic aggregate over a dynamic entity table; the clause list starts with tenant_id = $1 (engine.tenant_id), link-label lookups bind the same tenant."
+findings = 4
 
 [[allow]]
 path = "apps/api/src/erp_api/resource/filters.py"
 scope = "_dot_sort_expr"
 reason = "Dot-path sort subquery over dynamic tables; every hop carries alias.tenant_id = $n bound to engine.tenant_id."
+findings = 1
 
 [[allow]]
 path = "apps/api/src/erp_api/resource/write.py"
 scope = "create_document"
 reason = "Dynamic entity table; insert_columns starts with tenant_id fed from $1 (engine.tenant_id)."
+findings = 1
 
 [[allow]]
 path = "apps/api/src/erp_api/resource/write.py"
 scope = "ensure_settings_document"
 reason = "Dynamic singleton table; insert_columns starts with tenant_id fed from $1 (engine.tenant_id)."
+findings = 1
 
 [[allow]]
 path = "apps/api/src/erp_api/resource/write.py"
 scope = "patch_document"
 reason = "Dynamic entity table and SET list; WHERE id = $k AND tenant_id = $k+1 (engine.tenant_id) with positions computed after the SET parameters."
+findings = 1
 
 [[allow]]
 path = "apps/api/src/erp_api/resource/children.py"
 scope = "_insert_child_rows"
 reason = "Dynamic child table; the column list starts with tenant_id fed from the parent's tenant parameter."
+findings = 1
 
 [[allow]]
 path = "apps/api/src/erp_api/resource/children.py"
 scope = "_save_child_diff"
 reason = "Dynamic child table and SET list; WHERE id = $k AND tenant_id = $k+1 (engine.tenant_id)."
+findings = 1
 
 [[allow]]
 path = "apps/api/src/erp_api/resource/lifecycle.py"
 scope = "amend_document"
 reason = "Dynamic entity table; insert_columns starts with tenant_id fed from $1 (engine.tenant_id)."
+findings = 1
 
 [[allow]]
 path = "packages/erp-core/src/erp_core/db.py"
 scope = "list_user_tenants"
 reason = "Tenant switcher: deliberately cross-tenant, every row keyed by the caller's own user_id (user_role / tenant_member), returns only id, name, slug and the caller's default company."
+findings = 4
 
 [[allow]]
 path = "packages/erp-core/src/erp_core/metadata/customizations.py"
 scope = "refresh_orphan_flags"
 reason = "Platform-wide maintenance on the owner connection after a module upgrade: reads every tenant's customizations; each update is keyed by the row's own tenant_id and id."
+findings = 1
 
 [[allow]]
 path = "packages/erp-core/src/erp_core/modules/lifecycle.py"
 scope = "fetch_enabled_tenant_ids"
 reason = "Platform module upgrade: lists the tenants that enabled a module (ids only) so each tenant's hooks run in their own scoped transaction."
+findings = 1
 
 [[allow]]
 path = "packages/erp-core/src/erp_core/platform/tenants.py"
 scope = "fetch_tenant_id"
 reason = "Platform operator path: resolves a tenant slug to its id (core.tenant has no other key); no tenant data is read."
+findings = 1
 
 [[allow]]
 path = "apps/api/src/erp_api/platform.py"
 scope = "platform_health"
 reason = "Platform operator API (platform_admin only): counts tenants across the platform."
+findings = 1
 
 [[allow]]
 path = "apps/api/src/erp_api/platform.py"
 scope = "platform_list_tenants"
 reason = "Platform operator API (platform_admin only): lists tenants with module and member counts, no tenant documents."
+findings = 3
 
 [[allow]]
 path = "apps/api/src/erp_api/platform.py"
 scope = "platform_get_tenant"
 reason = "Platform operator API (platform_admin only): one tenant's registry row by slug."
+findings = 1
 
 [[allow]]
 path = "apps/api/src/erp_api/platform.py"
 scope = "platform_create_tenant"
 reason = "Platform operator API (platform_admin only): creates the tenant row itself (its id is generated by the insert)."
+findings = 2
 
 [[allow]]
 path = "apps/api/src/erp_api/platform.py"
 scope = "platform_list_modules"
 reason = "Platform operator API (platform_admin only): counts enabling tenants per module."
+findings = 1
 
 [[allow]]
 path = "apps/api/src/erp_api/platform.py"
 scope = "platform_uninstall_module"
 reason = "Platform operator API (platform_admin only): lists the tenants that still enable a module before uninstalling it."
+findings = 2
 
 [[allow]]
 path = "apps/api/src/erp_api/platform.py"
 scope = "_run_uninstall"
 reason = "Platform module uninstall job: removes the module's tenant_module rows for every tenant on purpose."
+findings = 2
 
 [[allow]]
 path = "apps/worker/src/erp_worker/dispatcher.py"
 scope = "dispatch_batch"
 reason = "Outbox dispatcher (erp_worker role): moves every tenant's committed events to the queue; each message carries its row's tenant_id and handlers run in that tenant's scoped transaction."
+findings = 3
 
 [[allow]]
 path = "apps/worker/src/erp_worker/scheduler.py"
 scope = "run_tick"
 reason = "Scheduler (erp_worker role): lists active tenants and keeps per-(tenant, schedule) state; jobs are enqueued with their tenant_id and run in that tenant's scoped transaction."
+findings = 3
 
 [[allow]]
 path = "tools/erp-cli/src/erp_cli/metadata.py"
 scope = "_compile_all"
 reason = "Operator CLI on the owner connection: compiles every tenant's metadata, each tenant through EngineTransaction(tenant_id=...)."
+findings = 4
 
 [[allow]]
 path = "tools/erp-cli/src/erp_cli/metadata.py"
 scope = "_fetch_orphans"
 reason = "Operator CLI on the owner connection: reports orphaned customizations across tenants (platform maintenance)."
+findings = 4
 
 [[allow]]
 path = "tools/erp-cli/src/erp_cli/modules.py"
 scope = "_fetch_installed"
 reason = "Operator CLI on the owner connection: module enablement across tenants."
+findings = 1
 
 [[allow]]
 path = "tools/erp-cli/src/erp_cli/modules.py"
 scope = "_run_upgrade_hooks"
 reason = "Operator CLI on the owner connection: lists enabling tenants, then runs each tenant's hooks in its own scoped transaction."
+findings = 2
 
 [[allow]]
 path = "tools/erp-cli/src/erp_cli/tenant.py"
 scope = "_create_tenant_rows"
 reason = "Operator CLI on the owner connection: creates the tenant row itself."
+findings = 1
 
 [[allow]]
 path = "tools/erp-cli/src/erp_cli/tenant.py"
 scope = "_fetch_tenant_id"
 reason = "Operator CLI on the owner connection: resolves a tenant slug to its id."
+findings = 1
 
 [[allow]]
 path = "tools/erp-cli/src/erp_cli/tenant.py"
 scope = "_list_flow"
 reason = "Operator CLI on the owner connection: lists tenants with counts."
+findings = 3
 
 [[allow]]
 path = "tools/erp-cli/src/erp_cli/tenant.py"
 scope = "_show_flow"
 reason = "Operator CLI on the owner connection: one tenant's registry row by slug."
+findings = 1
 
 [[allow]]
 path = "tools/erp-cli/src/erp_cli/tenant.py"
 scope = "_load_sample_data"
 reason = "Dynamic demo-row insert on a TenantConnection; the column list starts with tenant_id fed from $1."
+findings = 1
+
+[[allow]]
+path = "apps/api/src/erp_api/users.py"
+scope = "list_sessions"
+reason = "Reads one user's identity sessions through core.list_user_sessions; identity rows are not tenant data and the route first requires the user to be a member of the caller's tenant."
+findings = 1
+
+[[allow]]
+path = "apps/api/src/erp_api/users.py"
+scope = "_revoke_invitation_link"
+reason = "Self-service invitee path: core.my_pending_invitations lists the caller's own invitations by verified email across tenants, by design."
+findings = 1
+
+[[allow]]
+path = "apps/api/src/erp_api/users.py"
+scope = "my_pending_invitations"
+reason = "Self-service invitee path: core.my_pending_invitations lists the caller's own invitations by verified email across tenants, by design."
+findings = 1
 
 # --- Modules -----------------------------------------------------------------
 
 [[allow]]
 path = "modules/compliance/src/erp_compliance/api.py"
 scope = "_heavy_slot"
-reason = "acquire() is a threading.BoundedSemaphore (heavy-request cap), not a database connection"
+reason = "Acquire() is a threading.BoundedSemaphore (heavy-request cap), not a database connection."
+findings = 1
 
 [[allow]]
 path = "modules/compliance/src/erp_compliance/common.py"
 scope = "_side_pool"
-reason = "the side-channel pool is only handed out through side_connection(), which wraps every connection in a TenantConnection for the request tenant"
+reason = "The side-channel pool is only handed out through side_connection(), which wraps every connection in a TenantConnection for the request tenant."
+findings = 1
 
 [[allow]]
 path = "modules/compliance/src/erp_compliance/common.py"
 scope = "side_connection"
-reason = "acquires a side-pool connection and yields it only as TenantConnection(conn, tenant_id), so every statement on it passes the tenant guard"
+reason = "Acquires a side-pool connection and yields it only as TenantConnection(conn, tenant_id), so every statement on it passes the tenant guard."
+findings = 1
 
 [[allow]]
 path = "modules/config_as_code/src/erp_config_as_code/cli.py"
 scope = "_tenant_id"
-reason = "operator CLI resolves the --tenant slug to its id on the platform-owner connection; it reads one core.tenant row by slug, nothing else"
+reason = "Operator CLI resolves the --tenant slug to its id on the platform-owner connection; it reads one core.tenant row by slug, nothing else."
+findings = 1
 
 [[allow]]
 path = "modules/config_as_code/src/erp_config_as_code/cli.py"
 scope = "_export_flow"
-reason = "operator CLI connections: the owner connection only resolves the slug, the engine connection is wrapped in a TenantConnection by export_tenant()"
+reason = "Operator CLI connections: the owner connection only resolves the slug, the engine connection is wrapped in a TenantConnection by export_tenant()."
+findings = 2
 
 [[allow]]
 path = "modules/config_as_code/src/erp_config_as_code/cli.py"
 scope = "_plan_flow"
-reason = "operator CLI connections: the owner connection only resolves the slug, the engine connection is wrapped in a TenantConnection by plan_for_apply()"
+reason = "Operator CLI connections: the owner connection only resolves the slug, the engine connection is wrapped in a TenantConnection by plan_for_apply()."
+findings = 2
 
 [[allow]]
 path = "modules/config_as_code/src/erp_config_as_code/cli.py"
 scope = "_apply_flow"
-reason = "operator CLI engine connection, wrapped in a TenantConnection for the plan's tenant by apply_plan()"
+reason = "Operator CLI engine connection, wrapped in a TenantConnection for the plan's tenant by apply_plan()."
+findings = 1
 
 [[allow]]
-path = "modules/reporting/src/erp_reporting/query_reports.py"
-scope = "_run_rows_scope"
-reason = "wraps registered report SQL that validate_query_report proved tenant-scoped with analyze() (every anchor :tenant_id = $1, bound to the request tenant); the wrapper's own table is anchored to $1"
-
-[[allow]]
-path = "modules/reporting/src/erp_reporting/query_reports.py"
-scope = "_run_aggregate_scope"
-reason = "wraps registered report SQL that validate_query_report proved tenant-scoped with analyze() (every anchor :tenant_id = $1, bound to the request tenant)"
+path = "modules/compliance/src/erp_compliance/anonymize.py"
+scope = "_update_personal_row"
+reason = "Dynamic entity table and SET list; the WHERE is tenant_id = $k AND id = $k+1 with the run's tenant, positions computed after the SET parameters."
+findings = 1

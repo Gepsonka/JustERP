@@ -180,11 +180,11 @@ async def test_tenant_connection_refuses_unscoped_and_foreign_statements(
         )
         with pytest.raises(TenantScopeError, match="no tenant predicate"):
             await tx.connection.fetchval("SELECT count(*) FROM core.company")
-        with pytest.raises(TenantScopeError, match="not the scoped tenant"):
+        with pytest.raises(TenantScopeError, match="not bound to the scoped tenant"):
             await tx.connection.fetchval(
                 "SELECT count(*) FROM core.company WHERE tenant_id = $1", other.tenant_id
             )
-        with pytest.raises(TenantScopeError, match="not the scoped tenant"):
+        with pytest.raises(TenantScopeError, match="not bound to the scoped tenant"):
             await tx.connection.fetchval(
                 "SELECT count(*) FROM core.tenant WHERE id = $1", other.tenant_id
             )

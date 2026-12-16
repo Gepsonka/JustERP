@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import shutil
 import sys
 from pathlib import Path
@@ -67,13 +68,38 @@ def test_module_bypassing_the_tenant_connection_is_flagged(tmp_path: Path) -> No
     }
 
 
-def test_stale_and_unreasoned_allow_list_entries_fail() -> None:
+def test_stale_unreasoned_and_recounted_allow_list_entries_fail() -> None:
     entries = [
-        guard.AllowEntry("a.py", "f", "scoped by x"),
-        guard.AllowEntry("b.py", "g", ""),
+        guard.AllowEntry("a.py", "f", "Scoped by x.", 1),
+        guard.AllowEntry("b.py", "g", "", 1),
+        guard.AllowEntry("c.py", "h", "Scoped by y.", 1),
+        guard.AllowEntry("d.py", "k", "Scoped by z.", 2),
     ]
-    findings = [guard.Finding("b.py", "g", 1, "unscoped")]
-    remaining, stale, unreasoned = guard.evaluate(findings, entries)
+    findings = [
+        guard.Finding("b.py", "g", 1, "unscoped"),
+        guard.Finding("c.py", "h", 1, "unscoped"),
+        guard.Finding("c.py", "h", 9, "new SQL in an allow-listed function"),
+        guard.Finding("d.py", "k", 1, "unscoped"),
+        guard.Finding("d.py", "k", 2, "unscoped"),
+    ]
+    remaining, problems = guard.evaluate(findings, entries)
     assert remaining == []
-    assert [e.path for e in stale] == ["a.py"]
-    assert [e.path for e in unreasoned] == ["b.py"]
+    assert problems == [
+        "STALE allow-list entry (no finding left): a.py [f]",
+        "allow-list reason must be a full sentence: b.py [g]",
+        "allow-list entry expects 1 finding(s), found 2: c.py [h]",
+    ]
+
+
+def test_dynamic_operands_are_holes_and_conditionals_fork() -> None:
+    """A non-literal ``+`` operand proves nothing; each conditional branch is analysed."""
+    tree = ast.parse(
+        "def f(where, wanted):\n"
+        "    a = 'SELECT id FROM crm.customer WHERE ' + where\n"
+        "    b = ('SELECT id FROM crm.customer WHERE tenant_id = $1'\n"
+        "         + (' AND id = $2' if wanted else ' OR id = $2'))\n"
+    )
+    visitor = guard._Visitor("x.py", module_code=False)
+    visitor.visit(tree)
+    lines = sorted({f.line for f in visitor.findings})
+    assert lines == [2, 3]
