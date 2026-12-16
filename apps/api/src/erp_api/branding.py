@@ -29,7 +29,7 @@ from uuid import UUID
 
 from erp_core import errors
 from erp_core.attachments import sniff_image_type
-from erp_core.data import Table, delete_where, raw_write
+from erp_core.data import NOW, Excluded, Ne, Table, delete_where, upsert
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.metadata.theme import fetch_brand_asset
 from fastapi import Depends, File, Request, Response, UploadFile, status
@@ -311,66 +311,39 @@ async def _branding(ctx: CurrentContext, tx: TransactionContext) -> BrandingResp
 
 
 async def _store_asset(
-    kind: str, data: bytes, media_type: str, ctx: CurrentContext, tx: TransactionContext
+    kind: str, data: bytes, media_type: str, company_id: UUID | None, tx: TransactionContext
 ) -> Any:
-    # The conflict target is a partial unique index, which the write
-    # layer's upsert cannot name: a raw upsert, still firing the hooks.
-    rows = await raw_write(
+    # Two partial unique indexes: (tenant_id, kind) for the tenant-wide
+    # asset, (tenant_id, company_id, kind) for a company's own.
+    conflict, index = (
+        (["kind"], {"company_id": None})
+        if company_id is None
+        else (["company_id", "kind"], {"company_id": Ne(None)})
+    )
+    row = await upsert(
         tx.connection,
         TENANT_ASSET,
-        "insert into core.tenant_asset"
-        " (tenant_id, company_id, kind, media_type, data, byte_size, sha256)"
-        " values ($1::uuid, null, $2, $3, $4, $5, $6)"
-        " on conflict (tenant_id, kind) where company_id is null do update"
-        " set media_type = excluded.media_type, data = excluded.data,"
-        " byte_size = excluded.byte_size, sha256 = excluded.sha256, updated_at = now()"
-        " returning *",
-        ctx.tenant_id,
-        kind,
-        media_type,
-        data,
-        len(data),
-        hashlib.sha256(data).hexdigest(),
-        op="upsert",
-        pre_read={"kind": kind, "company_id": None},
+        {
+            "company_id": company_id,
+            "kind": kind,
+            "media_type": media_type,
+            "data": data,
+            "byte_size": len(data),
+            "sha256": hashlib.sha256(data).hexdigest(),
+        },
+        conflict=conflict,
+        conflict_where=index,
+        update={
+            "media_type": Excluded(),
+            "data": Excluded(),
+            "byte_size": Excluded(),
+            "sha256": Excluded(),
+            "updated_at": NOW,
+        },
     )
-    if not rows:  # pragma: no cover - INSERT ... RETURNING always yields a row
+    if row is None:  # pragma: no cover - INSERT ... RETURNING always yields a row
         raise errors.IntegrationError("Brand upload did not persist")
-    return rows[0]
-
-
-async def _store_company_asset(
-    kind: str,
-    data: bytes,
-    media_type: str,
-    company_id: UUID,
-    ctx: CurrentContext,
-    tx: TransactionContext,
-) -> Any:
-    # Partial unique index again (see _store_asset): a raw upsert.
-    rows = await raw_write(
-        tx.connection,
-        TENANT_ASSET,
-        "insert into core.tenant_asset"
-        " (tenant_id, company_id, kind, media_type, data, byte_size, sha256)"
-        " values ($1::uuid, $2, $3, $4, $5, $6, $7)"
-        " on conflict (tenant_id, company_id, kind) where company_id is not null do update"
-        " set media_type = excluded.media_type, data = excluded.data,"
-        " byte_size = excluded.byte_size, sha256 = excluded.sha256, updated_at = now()"
-        " returning *",
-        ctx.tenant_id,
-        company_id,
-        kind,
-        media_type,
-        data,
-        len(data),
-        hashlib.sha256(data).hexdigest(),
-        op="upsert",
-        pre_read={"company_id": company_id, "kind": kind},
-    )
-    if not rows:  # pragma: no cover - INSERT ... RETURNING always yields a row
-        raise errors.IntegrationError("Brand upload did not persist")
-    return rows[0]
+    return row
 
 
 async def _delete_asset(kind: str, tx: TransactionContext, company_id: UUID | None) -> None:
@@ -406,7 +379,7 @@ async def write_asset(
     _require_admin(ctx)
     _check_kind(kind)
     data, media_type = await _read_upload(kind, file)
-    row = await _store_asset(kind, data, media_type, ctx, tx)
+    row = await _store_asset(kind, data, media_type, None, tx)
     return _meta(kind, row, company_id=None)
 
 
@@ -491,7 +464,7 @@ async def write_company_asset(
     parsed = parse_company_id(company_id)
     await require_live_company(parsed, ctx, tx)
     data, media_type = await _read_upload(kind, file)
-    row = await _store_company_asset(kind, data, media_type, parsed, ctx, tx)
+    row = await _store_asset(kind, data, media_type, parsed, tx)
     return _meta(kind, row, company_id=parsed)
 
 

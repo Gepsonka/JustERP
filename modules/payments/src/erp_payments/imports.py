@@ -30,7 +30,7 @@ from uuid import UUID
 
 from erp_core import errors
 from erp_core.naming import allocate_name
-from erp_core.sdk import create_document, raw_write, read_document
+from erp_core.sdk import create_document, read_document, upsert_many
 
 from erp_payments.documents import (
     BANK_ACCOUNT,
@@ -381,36 +381,33 @@ async def import_statement(
         fresh.append((line_name, line, fingerprint))
     created = 0
     if fresh:
-        # One statement for the whole file. The dedup conflict target is a
-        # partial unique index (live rows only), which the write API cannot
-        # name, hence raw_write; a concurrent import of the same rows loses.
-        inserted = await raw_write(
+        # One statement per batch for the whole file. The dedup key is the
+        # partial unique index on live rows; a concurrent import of the same
+        # rows loses (DO NOTHING: only the inserted rows come back).
+        inserted = await upsert_many(
             connection,
             STATEMENT_LINE_TABLE,
-            "INSERT INTO payments.bank_statement_line"
-            " (tenant_id, name, bank_account, statement, line_date, description,"
-            "  amount, currency_code, reference, status, fingerprint,"
-            "  owner_id, created_by, modified_by)"
-            " SELECT $1::uuid, l.name, $2::uuid, $3::uuid, l.line_date, l.description,"
-            "  l.amount, $4::text, l.reference, 'Unmatched', l.fingerprint,"
-            "  $5::uuid, $5::uuid, $5::uuid"
-            " FROM unnest($6::text[], $7::date[], $8::text[], $9::numeric[], $10::text[],"
-            "  $11::text[]) AS l(name, line_date, description, amount, reference, fingerprint)"
-            " ON CONFLICT (tenant_id, bank_account, fingerprint)"
-            " WHERE deleted_at IS NULL DO NOTHING"
-            " RETURNING *",
-            tenant_id,
-            bank_account_id,
-            statement_id,
-            currency,
-            engine.user_id,
-            [name for name, _, _ in fresh],
-            [line.line_date for _, line, _ in fresh],
-            [line.description for _, line, _ in fresh],
-            [line.amount for _, line, _ in fresh],
-            [line.reference for _, line, _ in fresh],
-            [fingerprint for _, _, fingerprint in fresh],
-            op="insert",
+            [
+                {
+                    "name": name,
+                    "bank_account": bank_account_id,
+                    "statement": statement_id,
+                    "line_date": line.line_date,
+                    "description": line.description,
+                    "amount": line.amount,
+                    "currency_code": currency,
+                    "reference": line.reference,
+                    "status": "Unmatched",
+                    "fingerprint": fingerprint,
+                    "owner_id": engine.user_id,
+                    "created_by": engine.user_id,
+                    "modified_by": engine.user_id,
+                }
+                for name, line, fingerprint in fresh
+            ],
+            conflict=["bank_account", "fingerprint"],
+            conflict_where={"deleted_at": None},
+            update=None,
             tenant_id=tenant_id,
         )
         created = len(inserted)

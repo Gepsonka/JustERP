@@ -34,7 +34,7 @@ from uuid import UUID
 
 import asyncpg
 from erp_core import errors
-from erp_core.data import NOW, Table, insert, raw_write, update, update_where, upsert
+from erp_core.data import NOW, Append, Table, insert, update, update_where, upsert
 from erp_core.deps import RequestContext, bearer_scheme, get_verifier
 from erp_core.metadata.sync import INSTALLED_MODULE
 from erp_core.modules.activation import plan_disable
@@ -441,16 +441,11 @@ async def _running_job(conn: asyncpg.Connection) -> asyncpg.Record | None:
 
 
 async def _append_log(conn: asyncpg.Connection, job_id: UUID, line: str) -> None:
-    # Text concatenation has no write-layer expression: a raw update.
-    await raw_write(
+    await update(
         conn,
         PLATFORM_JOB,
-        "update core.platform_job set log = log || $2, updated_at = now()"
-        " where id = $1 returning *",
         job_id,
-        line if line.endswith("\n") else line + "\n",
-        op="update",
-        pre_read={"id": job_id},
+        {"log": Append(line if line.endswith("\n") else line + "\n"), "updated_at": NOW},
     )
 
 

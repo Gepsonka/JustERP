@@ -1329,6 +1329,6 @@ async def test_statement_import_writes_its_lines_in_one_statement(
             )
             assert imported.status_code == 200, imported.text
             assert imported.json()["line_count"] == count
-            assert [(event.op, len(event.changes)) for event in events] == [("insert", count)]
+            assert [(event.op, len(event.changes)) for event in events] == [("upsert", count)]
     finally:
         registration.remove()

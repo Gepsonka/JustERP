@@ -29,7 +29,7 @@ from typing import Any, Final
 from uuid import UUID
 
 from erp_core import errors
-from erp_core.data import NOW, Excluded, Table, delete_where, raw_write, upsert
+from erp_core.data import NOW, Excluded, Like, Table, delete_where, upsert
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.metadata.customizations import CUSTOMIZATION
 from erp_core.metadata.theme import (
@@ -246,23 +246,20 @@ async def write_theme(
     css = theme_to_css(resolved)
     etag = _etag_for(css)
     author = created_by(ctx)
-    # The conflict target is a partial unique index, which the write
-    # layer's upsert cannot name: a raw upsert, still firing the hooks.
-    await raw_write(
+    # One tenant theme row: the partial unique index on (tenant_id) where
+    # target = 'theme' and kind = 'theme'.
+    await upsert(
         tx.connection,
         CUSTOMIZATION,
-        "insert into meta.customization (tenant_id, target, kind, payload, created_by)"
-        " values ($1::uuid, $2, $3, $4::jsonb, $5)"
-        " on conflict (tenant_id) where target = 'theme' and kind = 'theme' do update"
-        " set payload = excluded.payload, updated_at = now()"
-        " returning *",
-        ctx.tenant_id,
-        _TARGET,
-        _KIND,
-        json.dumps(body, sort_keys=True),
-        author,
-        op="upsert",
-        pre_read={"target": _TARGET, "kind": _KIND},
+        {
+            "target": _TARGET,
+            "kind": _KIND,
+            "payload": json.dumps(body, sort_keys=True),
+            "created_by": author,
+        },
+        conflict=["tenant_id"],
+        conflict_where={"target": _TARGET, "kind": _KIND},
+        update={"payload": Excluded(), "updated_at": NOW},
     )
     response.headers["ETag"] = etag
     return ThemeResponse(id=resolved.id, name=resolved.name, override=body, css=css, etag=etag)
@@ -412,23 +409,20 @@ async def write_company_theme(
     if merged is None:  # pragma: no cover - body is always a mapping here
         merged = dict(body)
     validate_theme_override(merged)
-    # Partial unique index again (see write_theme): a raw upsert.
-    await raw_write(
+    # One row per company layer: the partial unique index on (tenant_id,
+    # target) where kind = 'theme' and target like 'theme/company/%'.
+    await upsert(
         tx.connection,
         CUSTOMIZATION,
-        "insert into meta.customization (tenant_id, target, kind, payload, created_by)"
-        " values ($1::uuid, $2, $3, $4::jsonb, $5)"
-        " on conflict (tenant_id, target)"
-        " where kind = 'theme' and target like 'theme/company/%' do update"
-        " set payload = excluded.payload, updated_at = now()"
-        " returning *",
-        ctx.tenant_id,
-        target,
-        _KIND,
-        json.dumps(body, sort_keys=True),
-        created_by(ctx),
-        op="upsert",
-        pre_read={"target": target, "kind": _KIND},
+        {
+            "target": target,
+            "kind": _KIND,
+            "payload": json.dumps(body, sort_keys=True),
+            "created_by": created_by(ctx),
+        },
+        conflict=["target"],
+        conflict_where={"kind": _KIND, "target": Like("theme/company/%")},
+        update={"payload": Excluded(), "updated_at": NOW},
     )
     effective = _effective_theme(tenant_layer, body, parsed)
     response.headers["ETag"] = effective.etag

@@ -33,7 +33,7 @@ from erp_core.countries import (
     resolve_country_pack,
 )
 from erp_core.hooks import HookEvent
-from erp_core.sdk import NOW, raw_write, update
+from erp_core.sdk import NOW, Column, update
 
 from erp_invoicing import posting
 from erp_invoicing.currency import (
@@ -321,17 +321,15 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
         await posting.post_invoice(
             connection, tenant_id=tenant_id, plan=plan, services=ctx.services
         )
-        # Column-to-column assignment (outstanding = grand_total): raw_write.
-        await raw_write(
+        await update(
             connection,
             parent_write_table(kind),
-            f"UPDATE {kind.parent_table} SET status = 'Unpaid',"
-            " outstanding_amount = grand_total, modified_at = now()"
-            " WHERE id = $1 AND tenant_id = $2 RETURNING *",
             document_id,
-            tenant_id,
-            op="update",
-            pre_read={"id": document_id},
+            {
+                "status": "Unpaid",
+                "outstanding_amount": Column("grand_total"),
+                "modified_at": NOW,
+            },
             tenant_id=tenant_id,
         )
 

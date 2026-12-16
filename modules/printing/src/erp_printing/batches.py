@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from typing import Any, Final
 from uuid import UUID
 
-from erp_core.sdk import NOW, Increment, Lt, Table, raw_write, update
+from erp_core.sdk import NOW, Column, Increment, Lt, Table, update
 from erp_core.storage import S3Settings, attachment_key, get_s3_client, presigned_get_url
 
 from erp_printing.pdf import PdfUnavailableError
@@ -236,23 +236,21 @@ async def finish_batch(
     result_mime: str,
 ) -> None:
     """Mark a claimed batch done with its stored file."""
-    # ``done_count = total`` copies one column into another: the write API
-    # has no column-reference value, so this stays a raw write.
-    await raw_write(
+    await update(
         connection,
         PRINT_BATCH,
-        "UPDATE printing.print_batch SET status = 'done', result_key = $3,"
-        " result_size = $4, result_mime = $5, done_count = total,"
-        " finished_at = now(), modified_at = now(), version = version + 1"
-        " WHERE id = $1 AND tenant_id = $2 AND status = 'rendering'"
-        " RETURNING *",
         batch_id,
-        tenant_id,
-        result_key,
-        result_size,
-        result_mime,
-        op="update",
-        pre_read={"id": batch_id, "status": "rendering"},
+        {
+            "status": "done",
+            "result_key": result_key,
+            "result_size": result_size,
+            "result_mime": result_mime,
+            "done_count": Column("total"),
+            "finished_at": NOW,
+            "modified_at": NOW,
+            "version": Increment(1),
+        },
+        where={"status": "rendering"},
         tenant_id=tenant_id,
     )
 

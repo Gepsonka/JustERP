@@ -20,7 +20,7 @@ import json
 import logging
 import re
 from dataclasses import dataclass
-from datetime import UTC
+from datetime import UTC, timedelta
 from typing import Annotated, Any, Final
 from uuid import UUID
 
@@ -29,12 +29,13 @@ from erp_core import db, errors
 from erp_core.auth import TokenVerificationError
 from erp_core.data import (
     NOW,
+    Excluded,
     NotIn,
+    NowPlus,
     Table,
     delete_where,
     insert,
     insert_many,
-    raw_write,
     update,
     upsert,
     upsert_many,
@@ -1250,38 +1251,39 @@ async def invite_user(body: InviteIn, ctx: CurrentContext, tx: TransactionContex
     # Only link the id once its core.user row exists (created at accept).
     auth_user_id = await _invitation_auth_user(tx, raw_auth_id)
     try:
-        # The pending-email key is a partial unique index: its ON CONFLICT
-        # target carries a predicate the upsert API cannot express.
-        rows = await raw_write(
+        # One pending invitation per (tenant, email): the partial unique
+        # index where status = 'pending'. Re-inviting refreshes that row.
+        row = await upsert(
             tx.connection,
             INVITATION,
-            "INSERT INTO core.invitation"
-            " (tenant_id, email, role_ids, role_profile_id, module_profile_id,"
-            " user_type, auth_user_id, invited_by, preexisting_auth_user)"
-            " VALUES ($1, $2, $3::uuid[], $4, $5, $6, $7, $8, $9)"
-            " ON CONFLICT (tenant_id, email) WHERE status = 'pending'"
-            " DO UPDATE SET role_ids = excluded.role_ids,"
-            " role_profile_id = excluded.role_profile_id,"
-            " module_profile_id = excluded.module_profile_id,"
-            " user_type = excluded.user_type, auth_user_id = excluded.auth_user_id,"
-            " invited_by = excluded.invited_by, expires_at = now() + interval '7 days'"
-            " RETURNING *",
-            tenant_id,
-            email,
-            list(role_ids),
-            role_profile_id,
-            module_profile_id,
-            body.user_type,
-            auth_user_id,
-            UUID(ctx.user_id),
-            preexisting_auth_user,
-            op="upsert",
-            pre_read={"email": email, "status": "pending"},
+            {
+                "email": email,
+                "role_ids": list(role_ids),
+                "role_profile_id": role_profile_id,
+                "module_profile_id": module_profile_id,
+                "user_type": body.user_type,
+                "auth_user_id": auth_user_id,
+                "invited_by": UUID(ctx.user_id),
+                "preexisting_auth_user": preexisting_auth_user,
+            },
+            conflict=["email"],
+            conflict_where={"status": "pending"},
+            update={
+                "role_ids": Excluded(),
+                "role_profile_id": Excluded(),
+                "module_profile_id": Excluded(),
+                "user_type": Excluded(),
+                "auth_user_id": Excluded(),
+                "invited_by": Excluded(),
+                "expires_at": NowPlus(timedelta(days=7)),
+            },
         )
     except BaseException as exc:
         _reraise_membership_error(exc)
         raise
-    invitation = await _invitation_out(tx, rows[0], email_sent=email_sent)
+    if row is None:  # pragma: no cover - INSERT ... RETURNING always yields a row
+        raise errors.IntegrationError("Invitation did not persist")
+    invitation = await _invitation_out(tx, row, email_sent=email_sent)
     if email_sent is False:
         # Delivery failed (typically no SMTP locally): the invitation is
         # still pending and the accept page lists it by email.

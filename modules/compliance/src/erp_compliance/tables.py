@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from erp_core.data import NOW, In, Increment, Lt, Table, raw_write, update, update_where
+from erp_core.data import NOW, Column, In, Increment, Lt, Ne, Table, update, update_where
 from erp_core.filters import FilterField
 from erp_core.store import TableStore
 
@@ -444,20 +444,15 @@ async def claim_download(connection: Any, *, tenant_id: UUID, job_id: UUID) -> b
     download_count < max_downloads RETURNING`` serializes concurrent
     downloads on the row lock, so replays read back no row.
     """
-    rows = await raw_write(
+    row = await update(
         connection,
         EXPORT_JOB,
-        "UPDATE compliance.export_job SET download_count = download_count + 1,"
-        " updated_at = now() WHERE id = $1 AND tenant_id = $2"
-        " AND max_downloads IS NOT NULL AND download_count < max_downloads"
-        " RETURNING *",
         job_id,
-        tenant_id,
-        op="update",
-        pre_read={"id": job_id},
+        {"download_count": Increment(1), "updated_at": NOW},
+        where={"max_downloads": Ne(None), "download_count": Lt(Column("max_downloads"))},
         tenant_id=tenant_id,
     )
-    return bool(rows)
+    return row is not None
 
 
 async def mark_expired(
