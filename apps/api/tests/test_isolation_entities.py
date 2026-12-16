@@ -395,6 +395,25 @@ async def _snapshot(admin: asyncpg.Connection, table: str, row_id: UUID) -> obje
     return None if row is None else {k: str(v) for k, v in dict(row).items()}
 
 
+def _failing_client(app: FastAPI, problems: list[str]) -> httpx.AsyncClient:
+    """A client that records every 5xx as a problem, whatever the request.
+
+    A runtime guard refusal (``TenantScopeError``, an unscoped statement)
+    surfaces as a 500; no request in these suites may pass with one.
+    """
+
+    async def _record_server_error(response: httpx.Response) -> None:
+        if response.status_code >= 500:
+            request = response.request
+            problems.append(f"{request.method} {request.url.path} -> {response.status_code}")
+
+    return httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://test",
+        event_hooks={"response": [_record_server_error]},
+    )
+
+
 async def _check_own_row(
     client: httpx.AsyncClient, key: str, own: UUID, problems: list[str]
 ) -> bool | None:
@@ -523,8 +542,7 @@ async def test_every_entity_is_isolated_between_tenants(world: dict[str, Any]) -
     problems: list[str] = []
     links_checked = links_controlled = 0
     assert len(world["entities"]) >= 30, "the entity enumeration went hollow"
-    transport = httpx.ASGITransport(app=_app_for(world["a"]))
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+    async with _failing_client(_app_for(world["a"]), problems) as client:
         for entity in world["entities"]:
             key = entity["key"]
             readable = await _check_own_row(client, key, rows[key]["a"], problems)
@@ -631,9 +649,7 @@ def _sweep_problem(
             text = text.replace(fragment, "")
     leaked = any(b_id in text for b_id in b_ids) or "ISOB-" in text
     described = f"{method} {template} ({url})"
-    if response.status_code >= 500:
-        # A TenantScopeError (unscoped statement) surfaces here.
-        return f"{described} -> {response.status_code}"
+    # 5xx (a TenantScopeError surfaces as one) is recorded by _failing_client.
     if response.is_success and _PATH_PARAM.search(template):
         # The path names one of B's rows: any success reached it.
         return f"{described} -> {response.status_code}"
@@ -666,8 +682,7 @@ async def test_every_module_route_is_isolated_between_tenants(world: dict[str, A
 
     problems: list[str] = []
     swept = 0
-    transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+    async with _failing_client(app, problems) as client:
         for method, template in routes:
             if _SWEEP_SKIP.search(template):
                 continue
