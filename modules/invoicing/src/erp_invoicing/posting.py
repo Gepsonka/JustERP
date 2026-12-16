@@ -662,6 +662,7 @@ async def post_invoice(
         voucher_type=plan.kind.entity,
         voucher_id=plan.invoice_id,
         posting_date=plan.posting_date,
+        services=services,
         lines=[
             {
                 "account": str(leg.account),

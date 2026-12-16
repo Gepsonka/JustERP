@@ -9,6 +9,7 @@ again. The database triggers hold the same rules for direct writes.
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Any, Final
@@ -16,6 +17,7 @@ from uuid import UUID
 
 import asyncpg
 from erp_core import errors
+from erp_core.services import get_service_registry
 from erp_core.store import EntityStore
 
 __all__ = [
@@ -51,6 +53,9 @@ MAX_AMOUNT: Final = Decimal(10000000000000000)
 #: review): the transaction currency's own places win whenever
 #: masterdata names them, otherwise two.
 DEFAULT_PLACES: Final = 2
+
+#: Feature and service that own currencies (masterdata; ``uses`` with ``skip``).
+CURRENCY_SERVICE: Final = "masterdata.currency"
 
 #: The ledger's base scale (issue #59 review): debit/credit legs are
 #: base-currency amounts and always carry at most two decimals. There
@@ -155,52 +160,44 @@ def check_magnitude(value: Decimal, *, where: str, field: str, voucher: str) -> 
 
 
 async def currency_places(
-    connection: asyncpg.Connection, *, tenant_id: UUID, code: str
-) -> int | None:
-    """Decimal places of an ISO currency code, or ``None`` when unknown.
-
-    A missing masterdata table reads as unknown (the module left
-    mid-request), never as a failure (§9.12). The lookup runs in a
-    savepoint: catching the error without one would leave the request
-    transaction aborted.
-    """
-    try:
-        store = await EntityStore.for_entity(connection, "masterdata.Currency", tenant_id=tenant_id)
-    except errors.NotFound:
-        return None
-    try:
-        async with connection.transaction():
-            row = await store.find_one(
-                {
-                    "and": [
-                        {"field": "code", "op": "=", "value": code},
-                        {"field": "active", "op": "=", "value": True},
-                    ]
-                }
-            )
-    except asyncpg.UndefinedTableError:
-        return None
-    if row is None:
-        return None
-    places = row.get("decimal_places")
-    return int(places) if places is not None else None
-
-
-async def txn_places(
     connection: asyncpg.Connection,
     *,
     tenant_id: UUID,
+    codes: Iterable[str],
+    services: Any = None,
+) -> dict[str, int] | None:
+    """Decimal places of the active currencies among ``codes``, in one service call.
+
+    Asks the ``masterdata.currency`` service (``services``: the caller's
+    registry, else the process registry). ``None`` when no provider is
+    registered: codes stay plain ISO text and currency checks skip
+    (§9.12). Unknown or inactive codes are absent from the result.
+    """
+    registry = services if services is not None else get_service_registry()
+    service = registry.optional(CURRENCY_SERVICE)
+    if service is None:
+        return None
+    wanted = sorted({str(code).strip().upper() for code in codes if code})
+    if not wanted:
+        return {}
+    found = await service.active_currencies(connection, tenant_id=tenant_id, codes=wanted)
+    return {str(code): int(rule.decimal_places) for code, rule in found.items()}
+
+
+def txn_places(
+    *,
     txn_currency: str | None,
     validate_currency: bool,
+    known: Mapping[str, int] | None,
 ) -> int:
     """Decimal places a transaction amount must fit.
 
-    The transaction currency's own places win when masterdata resolves
-    them, else two. Base legs never consult this: they validate against
-    the fixed :data:`BASE_PLACES`.
+    The transaction currency's own places win when masterdata resolved
+    them (``known``, from :func:`currency_places`), else two. Base legs
+    never consult this: they validate against the fixed :data:`BASE_PLACES`.
     """
-    if validate_currency and txn_currency:
-        places = await currency_places(connection, tenant_id=tenant_id, code=txn_currency)
+    if validate_currency and txn_currency and known is not None:
+        places = known.get(txn_currency.upper())
         if places is not None:
             return places
     return DEFAULT_PLACES

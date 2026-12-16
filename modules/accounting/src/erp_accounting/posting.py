@@ -15,6 +15,7 @@ rolls everything back together (``ARCHITECTURE.md`` §20).
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -101,6 +102,7 @@ async def validate_journal_lines(
     tenant_id: UUID,
     entry_id: UUID,
     validate_currency: bool = False,
+    services: Any = None,
 ) -> tuple[date, list[JournalLine]]:
     """Validate a draft Journal Entry for posting (submit path).
 
@@ -135,6 +137,17 @@ async def validate_journal_lines(
             ],
         )
     voucher = f"{JOURNAL_ENTRY} document"
+    # Every line's currency rules from one ``masterdata.currency`` call.
+    known = (
+        await rules.currency_places(
+            connection,
+            tenant_id=tenant_id,
+            codes=[str(raw["transaction_currency"]) for raw in raw_lines],
+            services=services,
+        )
+        if validate_currency
+        else None
+    )
     lines: list[JournalLine] = []
     for index, raw in enumerate(raw_lines):
         where = f"lines[{index}]"
@@ -191,11 +204,8 @@ async def validate_journal_lines(
         )
         if txn_currency == "":
             txn_currency = None
-        places = await rules.txn_places(
-            connection,
-            tenant_id=tenant_id,
-            txn_currency=txn_currency,
-            validate_currency=validate_currency,
+        places = rules.txn_places(
+            txn_currency=txn_currency, validate_currency=validate_currency, known=known
         )
         rules.check_line_amounts(
             debit=debit,
@@ -252,43 +262,21 @@ async def validate_journal_lines(
             f"Invalid {JOURNAL_ENTRY} document: the voucher total must be positive",
             field_errors=[{"field": "lines", "message": "the voucher total must be positive"}],
         )
-    if validate_currency:
-        await _validate_currency_codes(connection, tenant_id=tenant_id, lines=lines)
+    if validate_currency and known is not None:
+        _validate_currency_codes(lines, known=known)
     return posting_date, lines
 
 
-async def _validate_currency_codes(
-    connection: asyncpg.Connection, *, tenant_id: UUID, lines: list[JournalLine]
-) -> None:
-    """Check line currency codes against ``masterdata.Currency`` (gated).
+def _validate_currency_codes(lines: list[JournalLine], *, known: Mapping[str, int]) -> None:
+    """Refuse a line currency that is not an active ``masterdata.Currency`` (gated).
 
-    Runs only when the caller enabled ``masterdata.currency``: a missing
-    table reads as skip (the module left mid-request), never as a failure
-    — codes stay plain ISO text without the module (§9.12).
+    ``known`` holds the active codes ``masterdata.currency`` resolved for
+    this entry; without the provider the caller skips the check and codes
+    stay plain ISO text (§9.12).
     """
     for line in lines:
         code = line.transaction_currency
-        if not code:
-            continue
-        try:
-            currency_store = await EntityStore.for_entity(
-                connection, "masterdata.Currency", tenant_id=tenant_id
-            )
-        except errors.NotFound:
-            return
-        try:
-            async with connection.transaction():
-                found = await currency_store.find_one(
-                    {
-                        "and": [
-                            {"field": "code", "op": "=", "value": code},
-                            {"field": "active", "op": "=", "value": True},
-                        ]
-                    }
-                )
-        except asyncpg.UndefinedTableError:
-            return
-        if found is None:
+        if code and code.upper() not in known:
             raise errors.ValidationError(
                 f"Invalid {JOURNAL_ENTRY} document: currency {code!r} is not active",
                 field_errors=[
@@ -336,6 +324,7 @@ async def post_journal_entry(
     tenant_id: UUID,
     entry_id: UUID,
     validate_currency: bool = False,
+    services: Any = None,
 ) -> list[UUID]:
     """Validate and post a draft Journal Entry (submit path, same txn).
 
@@ -346,7 +335,11 @@ async def post_journal_entry(
     commit.
     """
     posting_date, lines = await validate_journal_lines(
-        connection, tenant_id=tenant_id, entry_id=entry_id, validate_currency=validate_currency
+        connection,
+        tenant_id=tenant_id,
+        entry_id=entry_id,
+        validate_currency=validate_currency,
+        services=services,
     )
     fiscal_year_id = await _resolve_fiscal_year(
         connection, tenant_id=tenant_id, entry_id=entry_id, posting_date=posting_date
