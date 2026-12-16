@@ -41,6 +41,7 @@ from erp_core.config_kinds import (
 from erp_core.data.connection import TenantConnection
 from erp_core.db import EngineConnection, EngineTransaction
 from erp_core.metadata.compiler import get_compiled_entity
+from erp_core.sdk import ensure_catalog_hooks
 
 from erp_config_as_code.model import (
     FORMAT_VERSION,
@@ -427,6 +428,9 @@ async def apply_plan(
                 for name in pending_conflicts
             ),
         )
+    # Kinds write entity tables, from the CLI too: the kernel's catalog
+    # hooks (document rules) must be in place first.
+    await ensure_catalog_hooks(connection)
     ctx = ApplyContext(
         connection=connection,
         tenant_id=tenant_id,

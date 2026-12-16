@@ -17,7 +17,8 @@ import asyncpg
 import pytest
 import pytest_asyncio
 from erp_core.data import Table, TenantConnection, delete, update
-from erp_core.kernel.document_guards import DocumentRuleError, load_document_hooks
+from erp_core.kernel.catalog_hooks import reload_catalog_hooks
+from erp_core.kernel.document_guards import DocumentRuleError
 from pilot_fixture import (
     ADMIN_DSN,
     ENGINE_DSN,
@@ -154,7 +155,7 @@ async def test_pilot_buy_then_sell_keeps_the_bin_and_ledger(pilot: dict[str, Any
         engine = await asyncpg.connect(ENGINE_DSN)
         try:
             # Below the API, the data layer hits the kernel's append-only rule.
-            await load_document_hooks(engine)
+            await reload_catalog_hooks(engine)
             scoped = TenantConnection(engine, tenant_id)
             entries = Table("inventory.stock_ledger_entry", columns=("qty",), register=False)
             async with engine.transaction():

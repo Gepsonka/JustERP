@@ -25,7 +25,8 @@ from erp_api.resource import lifecycle
 from erp_core.data import Table, TenantConnection, update
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
-from erp_core.kernel.document_guards import DocumentRuleError, load_document_hooks
+from erp_core.kernel.catalog_hooks import reload_catalog_hooks
+from erp_core.kernel.document_guards import DocumentRuleError
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.testing import create_identity_user, delete_identity_user
 from fastapi import FastAPI
@@ -416,7 +417,7 @@ async def test_data_layer_rejects_writes_to_submitted_documents(members: dict[st
             )
         ).json()
         assert submitted["docstatus"] == 1
-        await load_document_hooks(admin)
+        await reload_catalog_hooks(admin)
         with pytest.raises(DocumentRuleError) as exc:
             await update(
                 TenantConnection(admin, members["tenant_id"]),

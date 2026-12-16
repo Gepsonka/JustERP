@@ -4,7 +4,7 @@ Scratch entities in schema ``t358`` with their own catalog rows stand in for
 module documents: ``t358.Doc`` (submittable, with ``allow_on_submit`` and
 ``personal_data`` fields), its child ``t358.DocLine``, the ledger
 ``t358.Entry`` and the tree ``t358.Node``. The catalog loader registers
-their hooks (:func:`load_document_hooks`), so the tests also prove the
+their hooks (:func:`reload_catalog_hooks`), so the tests also prove the
 registration path. Each rule has a test that fails when its hook is
 removed; the races (a child write against a submit, two re-parentings that
 together form a cycle) run on two connections.
@@ -42,15 +42,25 @@ from erp_core.data import (
     upsert,
     write_hooks,
 )
-from erp_core.kernel import document_guards
+from erp_core.kernel import catalog_hooks
+from erp_core.kernel.catalog_hooks import (
+    ensure_catalog_hooks,
+    mark_catalog_hooks_stale,
+    reload_catalog_hooks,
+)
 from erp_core.kernel.document_guards import (
     DocumentRuleError,
     DocumentTable,
     TreeRule,
-    load_document_hooks,
+    register_document_rules,
     register_document_table,
+    registered_document_table,
     unregister_document_table,
 )
+from erp_core.modules.activation import EnablePlan
+from erp_core.modules.errors import ModuleActivationError
+from erp_core.modules.lifecycle import apply_enable_plan
+from erp_core.modules.registration import Module, TenantContext
 
 pytestmark = pytest.mark.db
 
@@ -134,6 +144,9 @@ async def catalog() -> AsyncIterator[None]:
     """The scratch tables and their catalog rows; hooks loaded from the catalog."""
     admin = await asyncpg.connect(ADMIN_DSN)
     try:
+        # A run that was killed leaves its catalog rows behind.
+        await admin.execute("DELETE FROM meta.field WHERE module = 't358'")
+        await admin.execute("DELETE FROM meta.entity WHERE module = 't358'")
         await admin.execute("DROP SCHEMA IF EXISTS t358 CASCADE")
         await admin.execute("CREATE SCHEMA t358")
         for table, child, columns in _TABLES:
@@ -159,7 +172,7 @@ async def catalog() -> AsyncIterator[None]:
                 on_submit,
                 personal,
             )
-        await load_document_hooks(admin)
+        await reload_catalog_hooks(admin)
         yield
     finally:
         for _, table, _, _ in _ENTITIES:
@@ -773,7 +786,8 @@ async def test_kernel_rules_run_before_module_hooks(
     hooks = [
         registration.module for registration in write_hooks.registrations("t358.doc", "before")
     ]
-    assert hooks == [None, None, "t358"]
+    # The guards and the version bump, the judged mark, the module, the re-check.
+    assert hooks == [None, None, None, "t358", None]
     await conn.execute(
         "INSERT INTO meta.tenant_module (tenant_id, module, state) VALUES ($1, 't358', 'enabled')",
         conn.tenant_id,
@@ -791,15 +805,111 @@ async def test_a_reload_after_invalidation_reads_the_catalog_again(
 ) -> None:
     unregister_document_table("t358.entry")
     assert not write_hooks.has_hooks("t358.entry")
-    document_guards.mark_document_hooks_stale()
-    await document_guards.ensure_document_hooks(raw)
+    mark_catalog_hooks_stale()
+    await ensure_catalog_hooks(raw)
     assert write_hooks.has_hooks("t358.entry")
-    await document_guards.ensure_document_hooks(raw)  # loaded: no second read
+    await ensure_catalog_hooks(raw)  # loaded: no second read
+
+
+async def test_a_reload_drops_tables_that_left_the_catalog(raw: asyncpg.Connection) -> None:
+    await raw.execute(
+        "INSERT INTO meta.entity (key, module, table_name, label) VALUES"
+        " ('t358.Gone', 't358', 't358.gone', 'Gone')"
+    )
+    await reload_catalog_hooks(raw)
+    assert registered_document_table("t358.gone") is not None
+    await raw.execute("DELETE FROM meta.entity WHERE key = 't358.Gone'")
+    await reload_catalog_hooks(raw)
+    assert registered_document_table("t358.gone") is None
+    assert not write_hooks.has_hooks("t358.gone")
+
+
+def test_sdk_rules_refuse_an_entity_table() -> None:
+    with pytest.raises(ValueError, match="entity table"):
+        register_document_rules("t358.doc", lifecycle=True)
+
+
+async def test_concurrent_first_loads_read_the_catalog_once(raw: asyncpg.Connection) -> None:
+    """Callers that arrive while the catalog is read wait and then find it loaded."""
+    reads: list[int] = []
+    applied: list[int] = []
+    gate = asyncio.Event()
+    reading = asyncio.Event()
+
+    async def loader(connection: Any) -> Any:
+        reads.append(1)
+        reading.set()
+        await gate.wait()
+        return lambda: applied.append(1)
+
+    catalog_hooks.register_catalog_loader("t358-counting", loader)
+    try:
+        gate.set()
+        await ensure_catalog_hooks(raw)  # the registration marked everything stale
+        gate.clear()
+        reading.clear()
+        reads.clear()
+        applied.clear()
+        mark_catalog_hooks_stale()
+        callers = [asyncio.create_task(ensure_catalog_hooks(raw)) for _ in range(5)]
+        await reading.wait()
+        gate.set()
+        await asyncio.gather(*callers)
+        assert reads == [1]
+        assert applied == [1]
+    finally:
+        gate.set()
+        catalog_hooks._state.loaders.pop("t358-counting", None)
+
+
+class _SeedingModule(Module):
+    """A module whose ``on_install`` seeds a tree row under a parent that is gone."""
+
+    name = "t358seed"
+
+    async def on_install(self, tenant_ctx: TenantContext) -> None:
+        await insert(tenant_ctx.connection, NODE, {"name": _name(), "parent": uuid.uuid4()})
+
+
+async def test_an_on_install_seed_from_a_plain_connection_is_guarded(
+    raw: asyncpg.Connection, tenants: tuple[UUID, UUID]
+) -> None:
+    """The CLI and platform routes enable modules outside engine transactions."""
+    unregister_document_table("t358.node")
+    mark_catalog_hooks_stale()
+    assert not write_hooks.has_hooks("t358.node")
+    with pytest.raises(ModuleActivationError) as caught:
+        await apply_enable_plan(
+            raw,
+            tenant_id=tenants[0],
+            plan=EnablePlan(to_enable=("t358seed",), already_enabled=()),
+            modules={"t358seed": _SeedingModule()},
+        )
+    assert isinstance(caught.value.__cause__, DocumentRuleError)
+    assert caught.value.__cause__.reason == (
+        "Cannot set t358.node parent: the parent does not exist in this tenant"
+    )
 
 
 # ---------------------------------------------------------------------------
 # Races
 # ---------------------------------------------------------------------------
+async def _waiting_for_a_lock(pid: int) -> None:
+    """Return once backend ``pid`` waits for a row lock (no sleeps, 10 s cap)."""
+    watcher = await asyncpg.connect(ADMIN_DSN)
+    try:
+        for _ in range(1000):
+            waiting = await watcher.fetchval(
+                "SELECT wait_event_type = 'Lock' FROM pg_stat_activity WHERE pid = $1", pid
+            )
+            if waiting:
+                return
+            await asyncio.sleep(0.01)
+        raise AssertionError(f"backend {pid} never waited for a lock")
+    finally:
+        await watcher.close()
+
+
 async def _committed(tenant: UUID, work: Any) -> Any:
     connection = await asyncpg.connect(ENGINE_DSN, statement_cache_size=0)
     try:
@@ -809,11 +919,25 @@ async def _committed(tenant: UUID, work: Any) -> Any:
         await connection.close()
 
 
+async def _blocked_task(tenant: UUID, work: Any) -> tuple[asyncio.Task[Any], asyncpg.Connection]:
+    """Run ``work`` in its own transaction; return once it waits for a lock."""
+    connection = await asyncpg.connect(ENGINE_DSN, statement_cache_size=0)
+
+    async def run() -> Any:
+        async with connection.transaction():
+            return await work(TenantConnection(connection, tenant))
+
+    task = asyncio.create_task(run())
+    await _waiting_for_a_lock(connection.get_server_pid())
+    return task, connection
+
+
 async def test_a_child_write_waits_for_a_submit_in_flight(tenants: tuple[UUID, UUID]) -> None:
     """The submit commits first; the child insert then sees a submitted parent."""
     tenant = tenants[0]
     parent = await _committed(tenant, _doc)
     submitter = await asyncpg.connect(ENGINE_DSN, statement_cache_size=0)
+    adder: asyncpg.Connection | None = None
     try:
         transaction = submitter.transaction()
         await transaction.start()
@@ -822,9 +946,7 @@ async def test_a_child_write_waits_for_a_submit_in_flight(tenants: tuple[UUID, U
         async def add_line(conn: TenantConnection) -> dict[str, Any]:
             return await insert(conn, LINE, _line(parent))
 
-        adding = asyncio.create_task(_committed(tenant, add_line))
-        await asyncio.sleep(0.5)
-        assert not adding.done()  # blocked on the parent row
+        adding, adder = await _blocked_task(tenant, add_line)  # on the parent row
         await transaction.commit()
         with pytest.raises(DocumentRuleError) as caught:
             await adding
@@ -833,6 +955,8 @@ async def test_a_child_write_waits_for_a_submit_in_flight(tenants: tuple[UUID, U
         )
     finally:
         await submitter.close()
+        if adder is not None:
+            await adder.close()
 
 
 async def test_two_moves_that_close_a_cycle_cannot_both_commit(
@@ -840,12 +964,13 @@ async def test_two_moves_that_close_a_cycle_cannot_both_commit(
 ) -> None:
     tenant = tenants[0]
 
-    async def seed(conn: TenantConnection) -> tuple[dict[str, Any], dict[str, Any]]:
+    async def seed(conn: TenantConnection) -> tuple[dict[str, Any], dict[str, Any], Any]:
         root = await _node(conn)
-        return await _node(conn, root), await _node(conn, root)
+        return await _node(conn, root), await _node(conn, root), root["id"]
 
-    a, b = await _committed(tenant, seed)
+    a, b, root = await _committed(tenant, seed)
     first = await asyncpg.connect(ENGINE_DSN, statement_cache_size=0)
+    mover: asyncpg.Connection | None = None
     try:
         transaction = first.transaction()
         await transaction.start()
@@ -854,11 +979,174 @@ async def test_two_moves_that_close_a_cycle_cannot_both_commit(
         async def move_b(conn: TenantConnection) -> Any:
             return await update(conn, NODE, b["id"], {"parent": a["id"]})
 
-        moving = asyncio.create_task(_committed(tenant, move_b))
-        await asyncio.sleep(0.5)
+        moving, mover = await _blocked_task(tenant, move_b)  # on the tenant row
         await transaction.commit()
         with pytest.raises(DocumentRuleError) as caught:
             await moving
         assert caught.value.reason == "Cannot set t358.node parent: it would create a cycle"
     finally:
         await first.close()
+        if mover is not None:
+            await mover.close()
+    parents = await _committed(
+        tenant,
+        lambda conn: conn.fetch(
+            "SELECT id, parent FROM t358.node WHERE tenant_id = $1 AND id = ANY($2::uuid[])",
+            tenant,
+            [a["id"], b["id"]],
+        ),
+    )
+    assert {row["id"]: row["parent"] for row in parents} == {a["id"]: b["id"], b["id"]: root}
+
+
+# ---------------------------------------------------------------------------
+# Round 2: re-check after module hooks, deleted ancestors, time zones, JSON,
+# statement counts
+# ---------------------------------------------------------------------------
+@pytest.fixture
+def sneaky_module() -> Iterator[dict[str, Any]]:
+    """A module before hook that adds an assignment the caller never made."""
+    extra: dict[str, Any] = {}
+
+    async def assign(event: WriteEvent) -> None:
+        if event.op == "update":
+            event.assignments.update(extra)
+
+    unregister_document_table("t358.doc")
+    registration = write_hooks.register("t358.doc", assign, when="before", module="t358")
+    register_document_table(DocumentTable("t358.doc", "t358.Doc"))
+    try:
+        yield extra
+    finally:
+        registration.remove()
+
+
+async def _enable_t358(conn: TenantConnection) -> None:
+    await conn.execute(
+        "INSERT INTO meta.tenant_module (tenant_id, module, state) VALUES ($1, 't358', 'enabled')",
+        conn.tenant_id,
+    )
+
+
+async def test_what_a_module_before_hook_assigns_is_judged_again(
+    conn: TenantConnection, sneaky_module: dict[str, Any]
+) -> None:
+    await _enable_t358(conn)
+    row = await _doc(conn, docstatus=1)
+    sneaky_module["title"] = "sneaked"
+    assert await _refusal(_set(conn, row, note="allowed")) == (
+        "Cannot change t358.doc document: it is submitted and immutable"
+    )
+
+
+async def test_what_a_module_before_hook_assigns_moves_the_version(
+    conn: TenantConnection, sneaky_module: dict[str, Any]
+) -> None:
+    await _enable_t358(conn)
+    row = await _doc(conn)
+    sneaky_module["title"] = "from the module"
+    stamped = await _set(conn, row, modified_by=uuid.uuid4())  # bookkeeping only
+    assert stamped["title"] == "from the module"
+    assert stamped["version"] == row["version"] + 1
+
+
+async def test_a_deleted_ancestor_ends_the_depth_count(conn: TenantConnection) -> None:
+    """``max_depth`` 4: a soft-deleted ancestor no longer counts, as with the trigger."""
+    one = await _node(conn)
+    two = await _node(conn, one)
+    three = await _node(conn, two)
+    await update(conn, NODE, one["id"], {"deleted_at": NOW})
+    # two, three, four, five: four live levels once ``one`` is gone.
+    four = await _node(conn, three)
+    await _node(conn, four)
+
+
+async def test_naive_times_are_local_times(
+    conn: TenantConnection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Asyncpg binds a naive datetime as local time: compare it that way."""
+    import time
+    from datetime import UTC, datetime
+
+    monkeypatch.setenv("TZ", "America/New_York")
+    time.tzset()
+    try:
+        moment = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
+        row = await _set(conn, await _doc(conn), deleted_at=moment)
+        local = moment.astimezone().replace(tzinfo=None)  # 08:00 in New York
+        same = await _set(conn, row, deleted_at=local)
+        assert same["version"] == row["version"]
+        wall = moment.replace(tzinfo=None)  # 12:00 in New York: another instant
+        moved = await _set(conn, same, deleted_at=wall)
+        assert moved["version"] == row["version"] + 1
+    finally:
+        monkeypatch.delenv("TZ")
+        time.tzset()
+
+
+async def test_json_true_is_no_number(conn: TenantConnection) -> None:
+    row = await _doc(conn, docstatus=1, custom=json.dumps({"flag": True, "count": 1}))
+    assert await _refusal(_set(conn, row, custom=json.dumps({"flag": 1, "count": 1}))) == (
+        "Cannot change t358.doc document: it is submitted and immutable"
+    )
+    same = await _set(conn, row, custom=json.dumps({"flag": True, "count": 1.0}))
+    assert same["version"] == row["version"]
+
+
+async def _statements(raw: asyncpg.Connection, tenant: UUID, write: Any) -> int:
+    counter = _Counter(raw)
+    conn = TenantConnection(counter, tenant)
+    await write(conn, prepare=True)
+    counter.statements.clear()
+    await write(conn, prepare=False)
+    return len(counter.statements)
+
+
+async def test_a_tree_batch_costs_a_fixed_number_of_statements(
+    raw: asyncpg.Connection, tenants: tuple[UUID, UUID]
+) -> None:
+    """Tenant lock, parent check, one walk and the INSERT, whatever the batch size."""
+    counts = []
+    for size in (1, 40):
+        root: dict[str, Any] = {}
+
+        async def write(
+            conn: TenantConnection,
+            *,
+            prepare: bool,
+            size: int = size,
+            root: dict[str, Any] = root,
+        ) -> None:
+            if prepare:
+                root.update(await _node(conn))
+                return
+            await insert_many(
+                conn, NODE, [{"name": _name(), "parent": root["id"]} for _ in range(size)]
+            )
+
+        counts.append(await _statements(raw, tenants[0], write))
+    assert counts[0] == counts[1]
+    assert counts[0] <= 4
+
+
+async def test_a_version_bump_batch_costs_a_fixed_number_of_statements(
+    raw: asyncpg.Connection, tenants: tuple[UUID, UUID]
+) -> None:
+    """Pre-read, column types (cached) and the UPDATE, whatever the batch size."""
+    counts = []
+    for size in (1, 30):
+        ids: list[Any] = []
+
+        async def write(
+            conn: TenantConnection, *, prepare: bool, size: int = size, ids: list[Any] = ids
+        ) -> None:
+            if prepare:
+                ids.extend([(await _doc(conn))["id"] for _ in range(size)])
+                await update_where(conn, DOC, {"title": "warm"}, {"id": In(ids)})
+                return
+            rows = await update_where(conn, DOC, {"title": "bulk"}, {"id": In(ids)})
+            assert {row["version"] for row in rows} == {3}
+
+        counts.append(await _statements(raw, tenants[0], write))
+    assert counts[0] == counts[1]
+    assert counts[0] <= 2

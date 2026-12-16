@@ -31,6 +31,7 @@ from erp_core import naming
 from erp_core.data import Table, insert, insert_many
 from erp_core.data.connection import TenantConnection
 from erp_core.db import EngineTransaction, resolve_database_url
+from erp_core.kernel.catalog_hooks import ensure_catalog_hooks
 from erp_core.metadata.compiler import get_compiled_entity
 from erp_core.modules.activation import plan_disable, plan_enable
 from erp_core.modules.errors import ModuleActivationError
@@ -291,6 +292,8 @@ async def _load_sample_data(
     Returns (rows loaded, files loaded). Guarded by
     ``meta.tenant_sample_seed``: each tenant loads sample data at most once.
     """
+    # Sample rows are entity rows: the kernel's catalog hooks first.
+    await ensure_catalog_hooks(engine_conn)
     async with engine_conn.transaction():
         await engine_conn.execute("select set_config('app.user_id', $1, true)", str(user_id))
         engine_conn = TenantConnection(engine_conn, tenant_id)

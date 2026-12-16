@@ -2,8 +2,8 @@
 
 These rules used to be Postgres triggers on every entity table. They are
 kernel write hooks now (``module=None``), so they hold on every path that
-writes through :mod:`erp_core.data.writes` (the API, services, jobs, the
-CLI and :func:`~erp_core.data.raw_write`), in the writer's transaction. They
+writes through :mod:`erp_core.data.writes` once the process loaded them
+(see below), in the writer's transaction. They
 judge a write before its statement; only a raw update, whose new rows are
 known after its statement alone, is judged (and its version bumped) after
 it. A refusal raises :class:`DocumentRuleError`, and the write layer's
@@ -46,18 +46,23 @@ names the written entity, a submitted or cancelled row (or the child row of
 one) may change exactly its ``personal_data`` columns and custom keys plus
 bookkeeping, with ``docstatus`` pinned.
 
-Which tables are entity tables comes from the catalog (``meta.entity``):
-:func:`ensure_document_hooks` reads it at API and worker startup and, once
-per process (again after the metadata cache is invalidated), when an
-engine transaction opens; the
-metadata sync reloads it after it changed the catalog, and
+Which tables are entity tables comes from the catalog (``meta.entity``).
+This module registers a catalog loader with
+:mod:`erp_core.kernel.catalog_hooks`, whose
+:func:`~erp_core.kernel.catalog_hooks.ensure_catalog_hooks` every writing
+path awaits first (API and worker startup, engine transactions, module
+enablement and its ``on_install`` seeds, the CLI's sample data, the
+``config_as_code`` apply); the metadata sync reloads it, and
 :func:`erp_core.store.entity_write_table` registers the entity it builds a
-table for. Registration is idempotent.
+table for. Registration is idempotent; a reload drops the rules of tables
+that left the catalog. A module table that is no entity asks for rules with
+:func:`register_document_rules`.
 
 Order on a table: these before hooks run first (registering them moves
 hooks registered earlier behind them, module hooks and other kernel hooks
 alike; the access guards of :mod:`erp_core.kernel.access_guards` watch no
-entity table), then module before hooks, then
+entity table), then module before hooks, then a kernel re-check that judges
+(and bumps) again whatever those changed, then
 the statement, then the after hooks (module guards are after hooks; the
 kernel's after registrations, which act on raw updates only, come last).
 Among the kernel's: the ledger or lifecycle guard, the tree guard, then the
@@ -75,7 +80,8 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
@@ -92,6 +98,7 @@ from erp_core.data.write_hooks import (
 )
 from erp_core.data.writes import NOW, Expr, In, Increment, Table, update_where
 from erp_core.data.writes.rowstore import SqlStore, store_for
+from erp_core.kernel.catalog_hooks import register_catalog_loader
 
 if TYPE_CHECKING:
     from erp_core.metadata.compiler import CompiledEntity
@@ -101,9 +108,6 @@ __all__ = [
     "DocumentRuleError",
     "DocumentTable",
     "TreeRule",
-    "ensure_document_hooks",
-    "load_document_hooks",
-    "mark_document_hooks_stale",
     "register_document_rules",
     "register_document_table",
     "registered_document_table",
@@ -239,49 +243,111 @@ def _tree_rule(value: Any) -> TreeRule | None:
     )
 
 
-#: What this process registered, per table: the rules and their registrations.
-_registered: dict[str, tuple[DocumentTable, list[HookRegistration]]] = {}
-
-
 @dataclass(slots=True)
-class _CatalogState:
-    """Whether the catalog must be read again before the next engine transaction."""
+class _Registered:
+    """The hooks this process registered for one table."""
 
-    stale: bool = True
+    spec: DocumentTable
+    first: list[HookRegistration]  # before: the guards, then the judged mark
+    final: HookRegistration  # before: the re-check after every other before hook
+    after: list[HookRegistration]  # after: raw updates only
 
 
-_catalog = _CatalogState()
+#: What this process registered, per table.
+_registered: dict[str, _Registered] = {}
+
+#: The event the first pass judged, with its assignments and new rows then.
+_judged: ContextVar[tuple[WriteEvent, Any] | None] = ContextVar(
+    "document_rules_judged", default=None
+)
+
+
+def _snapshot(event: WriteEvent) -> tuple[dict[str, Any], list[dict[str, Any] | None]]:
+    rows = [dict(change.new) if change.new is not None else None for change in event.changes]
+    return dict(event.assignments), rows
+
+
+def _mark_judged() -> WriteHook:
+    async def document_rules_judged(event: WriteEvent) -> None:
+        """Remember what the first pass judged (assignments and new rows)."""
+        if event.when == "before":
+            _judged.set((event, _snapshot(event)))
+
+    return document_rules_judged
+
+
+def _recheck(guards: Sequence[WriteHook]) -> WriteHook:
+    async def document_rules_recheck(event: WriteEvent) -> None:
+        """Judge again what a module before hook changed after the first pass."""
+        if event.when != "before" or event.op == "delete":
+            return
+        judged = _judged.get()
+        if judged is not None and judged[0] is event and judged[1] == _snapshot(event):
+            return
+        for guard in guards:
+            await guard(event)
+
+    return document_rules_recheck
+
+
+def _in_order(known: _Registered) -> bool:
+    current = list(write_hooks.registrations(known.spec.table, "before"))
+    first = len(known.first)
+    return (
+        [entry.hook for entry in current[:first]] == [entry.hook for entry in known.first]
+        and bool(current)
+        and current[-1].hook is known.final.hook
+    )
+
+
+def _place(spec: DocumentTable, hooks: Sequence[WriteHook], final: WriteHook) -> _Registered:
+    """Register ``hooks`` first and ``final`` last among the table's before hooks."""
+    first_hooks = [*hooks, _mark_judged()]
+    ours = {id(hook) for hook in (*first_hooks, final)}
+    others = [
+        entry
+        for entry in write_hooks.registrations(spec.table, "before")
+        if id(entry.hook) not in ours
+    ]
+    for entry in others:
+        entry.remove()
+    first = [write_hooks.register(spec.table, hook, when="before") for hook in first_hooks]
+    for entry in others:
+        write_hooks.register(entry.table, entry.hook, when="before", module=entry.module)
+    last = write_hooks.register(spec.table, final, when="before")
+    return _Registered(spec, first, last, [])
 
 
 def register_document_table(spec: DocumentTable) -> None:
     """Register the kernel hooks of ``spec`` (idempotent; replaces changed rules).
 
-    The kernel's hooks go first on the table: before hooks registered
-    earlier (module hooks) are moved behind them.
+    The guards (and the version bump) go first among the table's before
+    hooks, and a re-check goes last: hooks registered in between (module
+    hooks) run after the first pass, and whatever they changed is judged
+    again before the statement. A second call with the same rules only
+    restores that order when hooks registered since broke it.
     """
     known = _registered.get(spec.table)
-    if known is not None and known[0] == spec:
+    if known is not None and known.spec == spec:
+        if not _in_order(known):
+            for entry in (*known.first, known.final):
+                entry.remove()
+            hooks = [entry.hook for entry in known.first[:-1]]
+            placed = _place(spec, hooks, known.final.hook)
+            known.first, known.final = placed.first, placed.final
         return
     if known is not None:
-        for registration in known[1]:
-            registration.remove()
+        unregister_document_table(spec.table)
     hooks = spec.hooks()
-    earlier = list(write_hooks.registrations(spec.table, "before"))
-    for registration in earlier:
-        registration.remove()
-    registrations = [write_hooks.register(spec.table, hook, when="before") for hook in hooks]
-    for registration in earlier:
-        write_hooks.register(
-            registration.table, registration.hook, when="before", module=registration.module
-        )
-    registrations += [write_hooks.register(spec.table, hook, when="after") for hook in hooks]
-    _registered[spec.table] = (spec, registrations)
+    placed = _place(spec, hooks, _recheck(hooks))
+    placed.after = [write_hooks.register(spec.table, hook, when="after") for hook in hooks]
+    _registered[spec.table] = placed
 
 
 def registered_document_table(table: str) -> DocumentTable | None:
     """The rules this process enforces on ``table`` (``None``: not an entity table here)."""
     known = _registered.get(table)
-    return known[0] if known is not None else None
+    return known.spec if known is not None else None
 
 
 def register_document_rules(
@@ -303,6 +369,9 @@ def register_document_rules(
     the module is enabled, as the former triggers did.
     """
     name = table if isinstance(table, str) else table.name
+    known = _registered.get(name)
+    if known is not None and known.spec.cataloged:
+        raise ValueError(f"{name} is an entity table: the catalog holds its document rules")
     register_document_table(
         DocumentTable(
             table=name, entity=name, lifecycle=lifecycle, versioned=version, cataloged=False
@@ -314,30 +383,36 @@ def unregister_document_table(table: str) -> None:
     """Remove the kernel hooks of ``table`` (tests; a no-op when none)."""
     known = _registered.pop(table, None)
     if known is not None:
-        for registration in known[1]:
+        for registration in (*known.first, known.final, *known.after):
             registration.remove()
 
 
-async def load_document_hooks(connection: Any) -> None:
-    """Register the hooks of every entity table in the catalog (``meta.entity``)."""
+async def _load_catalog(connection: Any) -> Callable[[], None]:
+    """The catalog loader (:mod:`erp_core.kernel.catalog_hooks`): every entity table's rules.
+
+    Reads ``meta.entity``; the returned ``apply`` registers what is new or
+    changed, removes the rules of tables that left the catalog, and forgets
+    the cached column types.
+    """
     rows = await connection.fetch(
         "SELECT key, table_name, is_child, definition ? 'ledger' AS ledger,"
         " definition -> 'tree' AS tree FROM meta.entity ORDER BY key"
     )
-    for row in rows:
-        register_document_table(DocumentTable.from_catalog(row))
-    _catalog.stale = False
+    specs = [DocumentTable.from_catalog(row) for row in rows]
+
+    def apply() -> None:
+        current = {spec.table for spec in specs}
+        for table, known in list(_registered.items()):
+            if known.spec.cataloged and table not in current:
+                unregister_document_table(table)
+        for spec in specs:
+            register_document_table(spec)
+        _json_columns.clear()
+
+    return apply
 
 
-async def ensure_document_hooks(connection: Any) -> None:
-    """Load the catalog's entity tables unless this process has them already."""
-    if _catalog.stale:
-        await load_document_hooks(connection)
-
-
-def mark_document_hooks_stale() -> None:
-    """Reload the catalog on the next :func:`ensure_document_hooks` (metadata changed)."""
-    _catalog.stale = True
+register_catalog_loader("document_rules", _load_catalog)
 
 
 # ---------------------------------------------------------------------------
@@ -416,11 +491,8 @@ def _comparable(stored: Any, value: Any) -> Any:
             converted = UUID(str(value))
         elif isinstance(stored, str) and isinstance(value, UUID):
             converted = str(value)
-        elif isinstance(stored, datetime):
-            moment = datetime.fromisoformat(value) if isinstance(value, str) else value
-            # asyncpg binds a naive datetime to timestamptz as UTC.
-            naive = isinstance(moment, datetime) and moment.tzinfo is None
-            converted = moment.replace(tzinfo=UTC) if naive and stored.tzinfo else moment
+        elif isinstance(stored, datetime) and stored.tzinfo is not None:
+            converted = _aware(value)
         elif isinstance(stored, date) and isinstance(value, str):
             converted = date.fromisoformat(value)
     except (ValueError, TypeError):
@@ -428,12 +500,44 @@ def _comparable(stored: Any, value: Any) -> Any:
     return converted
 
 
+def _aware(value: Any) -> Any:
+    """``value`` as the aware moment a ``timestamptz`` stores, or ``value`` itself.
+
+    asyncpg binds a naive :class:`~datetime.datetime` as the process's
+    local time (``astimezone``), so a naive value means local time here
+    too. A naive text is read in the server's time zone, which this process
+    does not know: it stays as it is and counts as a change.
+    """
+    if isinstance(value, str):
+        moment = datetime.fromisoformat(value)
+        return moment if moment.tzinfo is not None else value
+    if isinstance(value, datetime) and value.tzinfo is None:
+        return value.astimezone(UTC)
+    return value
+
+
+def _canonical_json(value: Any) -> Any:
+    """A JSON value compared as ``jsonb`` compares it: ``true`` is no ``1``, ``1`` is ``1.0``."""
+    if isinstance(value, bool) or value is None:
+        return ("literal", value)
+    if isinstance(value, int | float | Decimal):
+        try:
+            return ("number", Decimal(str(value)))
+        except InvalidOperation:
+            return ("number", str(value))
+    if isinstance(value, Mapping):
+        return ("object", {str(key): _canonical_json(item) for key, item in value.items()})
+    if isinstance(value, list | tuple):
+        return ("array", [_canonical_json(item) for item in value])
+    return ("text", value)
+
+
 def _same(stored: Any, value: Any, *, json_column: bool) -> bool:
     """Whether writing ``value`` leaves ``stored`` unchanged (when in doubt: no)."""
     if stored is None or value is None:
         return stored is None and value is None
     if json_column:
-        return bool(_json(stored) == _json(value))
+        return bool(_canonical_json(_json(stored)) == _canonical_json(_json(value)))
     if _numeric(stored):
         try:
             return Decimal(str(stored)) == Decimal(str(value))
@@ -465,7 +569,7 @@ def _custom_changed(
     skip = set(allowed)
     before = {key: value for key, value in _custom(old).items() if key not in skip}
     after = {key: value for key, value in _custom(written).items() if key not in skip}
-    return before != after
+    return bool(_canonical_json(before) != _canonical_json(after))
 
 
 _json_columns: dict[str, frozenset[str]] = {}
@@ -981,7 +1085,9 @@ def _tree_walk(table: str, parent: str) -> str:
 
     The batch's parents ($2 ids, $3 parents) override the stored ones.
     ``up`` climbs from each moved row ($4) to its root (a cycle returns to
-    the row), ``down`` measures the subtree below it. Both stop past
+    the row) and stops at a soft-deleted ancestor, which does not count
+    towards the depth (as the trigger did); ``down`` measures the subtree
+    below it. Both stop past
     ``max_depth`` ($5) and on a revisited node, so a corrupted tree
     cannot loop. ``table`` and ``parent`` are quoted identifiers from the
     catalog; every reference of the table is scoped by ``tenant_id = $1``.
@@ -1011,7 +1117,10 @@ def _tree_walk(table: str, parent: str) -> str:
         ")"
         " SELECT m.id AS start,"
         " (SELECT bool_or(u.node = u.start) FROM up u WHERE u.start = m.id) AS cycle,"
-        " (SELECT max(u.depth) FROM up u WHERE u.start = m.id AND u.node IS NOT NULL) AS ancestors,"
+        " (SELECT max(u.depth) FROM up u LEFT JOIN batch o ON o.id = u.node"
+        f" LEFT JOIN {table} a ON o.id IS NULL AND a.tenant_id = $1 AND a.id = u.node"
+        " AND a.deleted_at IS NULL"
+        " WHERE u.start = m.id AND (o.id IS NOT NULL OR a.id IS NOT NULL)) AS ancestors,"
         " (SELECT max(d.depth) FROM down d WHERE d.start = m.id) AS height"
         " FROM unnest($4::uuid[]) AS m(id)"
     )
