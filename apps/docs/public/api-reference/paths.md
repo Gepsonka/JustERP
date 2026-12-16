@@ -307,6 +307,7 @@ Tags: `access`
 | Status | Description |
 | --- | --- |
 | `204` | Successful Response |
+| `400` | Its grants would remove the last active administrator. |
 | `403` | Caller is not a tenant admin. |
 | `404` | Unknown role profile. |
 | `422` | Validation Error |
@@ -900,6 +901,7 @@ Tags: `users`
 | `403` | Caller is not a tenant admin. |
 | `404` | Unknown invitation in this tenant. |
 | `422` | Validation Error |
+| `500` | The auth sidecar could not end the invitee's set-password link; the revocation is rolled back and can be retried. |
 
 ## `/api/v1/me`
 
@@ -2311,6 +2313,29 @@ Tags: `users`
 | `204` | Every session revoked. |
 | `401` | Missing or invalid token. |
 
+## `/api/v1/realtime/stream`
+
+### `GET /api/v1/realtime/stream`
+
+Stream Realtime
+
+Operation ID: `stream_realtime_api_v1_realtime_stream_get`
+
+Tags: `realtime`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | query | yes | `array[string]` |
+
+| Status | Description |
+| --- | --- |
+| `200` | SSE hint stream |
+| `401` | Missing or invalid bearer token |
+| `403` | No read permission on a requested entity |
+| `404` | Unknown entity |
+| `422` | Validation Error |
+| `429` | Rate limit or concurrent-stream cap exceeded |
+
 ## `/api/v1/resource/{entity}`
 
 ### `GET /api/v1/resource/{entity}`
@@ -3245,7 +3270,7 @@ Tags: `users`
 
 | Status | Description |
 | --- | --- |
-| `200` | Count of revoked sessions/tokens. |
+| `200` | Count of revoked sessions. |
 | `403` | Caller is not a tenant admin. |
 | `404` | Unknown user in this tenant. |
 | `422` | Validation Error |
