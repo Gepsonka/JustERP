@@ -21,12 +21,14 @@ from typing import Any
 from uuid import UUID
 
 from erp_core import errors
+from erp_core.sdk import NOW, update
 
 from erp_sales import documents
 from erp_sales.documents import (
     DELIVERY_NOTE,
     DOCUMENT_KINDS,
     SALES_ORDER,
+    WRITE_TABLES,
     DocumentKind,
     delivered_per_order_line,
     undelivered_lines,
@@ -44,6 +46,8 @@ __all__ = [
     "refuse_empty_delivery_before_submit",
     "reverse_delivery_before_cancel",
 ]
+
+_ORDER_TABLE = WRITE_TABLES["sales.sales_order"]
 
 STOCK_ENTRY: str = "inventory.StockEntry"
 #: Inventory's stock service (hard dependency): reports a stock entry's state.
@@ -222,11 +226,13 @@ async def mark_order_to_deliver_on_submit(doc: Any, ctx: Any) -> None:
     if raw is None:
         raise errors.IntegrationError(f"{SALES_ORDER} submit hook has no document id")
     document_id = raw if isinstance(raw, UUID) else UUID(str(raw))
-    await engine.tx.connection.execute(
-        "UPDATE sales.sales_order SET status = 'To Deliver', modified_at = now()"
-        " WHERE id = $1 AND tenant_id = $2 AND status = 'Draft' AND deleted_at IS NULL",
+    await update(
+        engine.tx.connection,
+        _ORDER_TABLE,
         document_id,
-        tenant_id,
+        {"status": "To Deliver", "modified_at": NOW},
+        where={"status": "Draft", "deleted_at": None},
+        tenant_id=tenant_id,
     )
 
 
@@ -259,11 +265,13 @@ async def mark_order_cancelled_on_cancel(doc: Any, ctx: Any) -> None:
                 }
             ],
         )
-    await engine.tx.connection.execute(
-        "UPDATE sales.sales_order SET status = 'Cancelled', modified_at = now()"
-        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
+    await update(
+        engine.tx.connection,
+        _ORDER_TABLE,
         document_id,
-        tenant_id,
+        {"status": "Cancelled", "modified_at": NOW},
+        where={"deleted_at": None},
+        tenant_id=tenant_id,
     )
 
 
@@ -441,12 +449,12 @@ async def post_delivery_on_submit(doc: Any, ctx: Any) -> None:
         },
     )
     submitted = await submit_document(engine, STOCK_ENTRY, UUID(str(entry["id"])), {"version": 1})
-    await connection.execute(
-        "UPDATE sales.delivery_note SET stock_entry = $1, modified_at = now()"
-        " WHERE id = $2 AND tenant_id = $3",
-        UUID(str(submitted["id"])),
+    await update(
+        connection,
+        WRITE_TABLES["sales.delivery_note"],
         document_id,
-        tenant_id,
+        {"stock_entry": UUID(str(submitted["id"])), "modified_at": NOW},
+        tenant_id=tenant_id,
     )
     # Completion counts the submitting note too: `on_submit` runs before
     # the engine flips docstatus, so the note is not submitted yet.
@@ -478,11 +486,13 @@ async def post_delivery_on_submit(doc: Any, ctx: Any) -> None:
     if order_lines and all(
         covered.get(line_id, Decimal(0)) >= qty for line_id, qty in order_lines.items()
     ):
-        await connection.execute(
-            "UPDATE sales.sales_order SET status = 'Completed', modified_at = now()"
-            " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
+        await update(
+            connection,
+            _ORDER_TABLE,
             note["sales_order"],
-            tenant_id,
+            {"status": "Completed", "modified_at": NOW},
+            where={"deleted_at": None},
+            tenant_id=tenant_id,
         )
 
 
@@ -538,9 +548,10 @@ async def reverse_delivery_before_cancel(doc: Any, ctx: Any) -> None:
             exclude_note_id=document_id,
         )
         if remaining:
-            await connection.execute(
-                "UPDATE sales.sales_order SET status = 'To Deliver', modified_at = now()"
-                " WHERE id = $1 AND tenant_id = $2",
+            await update(
+                connection,
+                _ORDER_TABLE,
                 order_id,
-                tenant_id,
+                {"status": "To Deliver", "modified_at": NOW},
+                tenant_id=tenant_id,
             )

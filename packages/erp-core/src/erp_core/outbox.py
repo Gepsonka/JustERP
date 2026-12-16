@@ -18,6 +18,8 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Final, Literal
 from uuid import UUID
 
+from erp_core.data.writes import Table, insert
+
 if TYPE_CHECKING:
     from erp_core.db import EngineConnection
 
@@ -74,6 +76,11 @@ def is_standard_event_type(event_type_value: str) -> bool:
     return event_type_value.rpartition(".")[2] in STANDARD_EVENT_KINDS
 
 
+OUTBOX: Final = Table(
+    "events.outbox", columns=("event_type", "entity_key", "document_id", "payload")
+)
+
+
 async def emit_event(
     connection: EngineConnection,
     *,
@@ -91,15 +98,18 @@ async def emit_event(
     """
     if not event_type:
         raise ValueError("event_type must not be blank")
-    row_id = await connection.fetchval(
-        "INSERT INTO events.outbox (tenant_id, event_type, entity_key, document_id, payload)"
-        " VALUES ($1, $2, $3, $4, $5::jsonb) RETURNING id",
-        tenant_id,
-        event_type,
-        entity_key,
-        document_id,
-        _payload_json(payload),
+    row = await insert(
+        connection,
+        OUTBOX,
+        {
+            "event_type": event_type,
+            "entity_key": entity_key,
+            "document_id": document_id,
+            "payload": _payload_json(payload),
+        },
+        tenant_id=tenant_id,
     )
+    row_id = row["id"]
     if not isinstance(row_id, UUID):
         raise TypeError(f"outbox insert returned {type(row_id).__name__}, expected UUID")
     return row_id

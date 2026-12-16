@@ -16,6 +16,7 @@ from typing import Any
 from uuid import UUID
 
 import pytest
+from erp_core.data import WriteEvent, write_hooks
 from payments_helpers import (
     allocation,
     api_request,
@@ -1296,3 +1297,38 @@ async def test_foreign_bank_without_a_quote_reports_unavailable(
     assert summary["gl_balance"] is None
     assert summary["difference"] is None
     assert summary["unavailable_reason"] == "no exchange rate for the statement date"
+
+
+async def test_statement_import_writes_its_lines_in_one_statement(
+    payments_tenants: dict[str, Any],
+) -> None:
+    """A many-line file costs one line insert, not one per line (#356)."""
+    tenants = payments_tenants
+    app = app_for(tenants["users"]["admin"], ("Tenant Admin",))
+    events: list[WriteEvent] = []
+
+    async def record(event: WriteEvent) -> None:
+        events.append(event)
+
+    registration = write_hooks.register("payments.bank_statement_line", record, when="after")
+    try:
+        for account, count in (("6700", 3), ("6800", 60)):
+            bank = await create_bank_account(
+                app, account=tenants["accounts"][account], bank_name=f"Count Bank {account}"
+            )
+            rows = "".join(
+                f"2026-02-{1 + index % 28:02d},Line {index},{index + 1}.00,R-{index}\n"
+                for index in range(count)
+            )
+            events.clear()
+            imported = await _import(
+                app,
+                bank["id"],
+                csv_text="Date,Description,Amount,Reference\n" + rows,
+                closing=str(sum(range(1, count + 1))),
+            )
+            assert imported.status_code == 200, imported.text
+            assert imported.json()["line_count"] == count
+            assert [(event.op, len(event.changes)) for event in events] == [("insert", count)]
+    finally:
+        registration.remove()

@@ -15,6 +15,7 @@ from typing import Annotated
 from uuid import UUID
 
 from erp_core import errors
+from erp_core.data import Table, delete, insert
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.engine import EngineHandle
 from erp_core.metadata.compiler import get_compiled_entity
@@ -32,6 +33,19 @@ from erp_api.resource.read import read_document
 
 router = APIRouter(
     prefix="/api/v1/shares", tags=["shares"], dependencies=[Depends(require_rate_limit)]
+)
+
+DOC_SHARE = Table(
+    "core.doc_share",
+    columns=(
+        "entity_key",
+        "document_id",
+        "shared_with_user_id",
+        "can_write",
+        "can_submit",
+        "can_share",
+        "created_by",
+    ),
 )
 
 RegistriesContext = Annotated[EngineRegistries, Depends(get_engine_registries)]
@@ -158,21 +172,18 @@ async def create_share(
                 ],
             )
     try:
-        row = await tx.connection.fetchrow(
-            "INSERT INTO core.doc_share"
-            " (tenant_id, entity_key, document_id, shared_with_user_id,"
-            "  can_write, can_submit, can_share, created_by)"
-            " VALUES ($1, $2, $3, $4, $5, $6, $7, $8)"
-            " RETURNING id, entity_key, document_id, shared_with_user_id,"
-            "  can_write, can_submit, can_share, created_by, created_at",
-            engine.tenant_id,
-            body.entity_key,
-            body.document_id,
-            body.shared_with_user_id,
-            body.can_write,
-            body.can_submit,
-            body.can_share,
-            engine.user_id,
+        row = await insert(
+            tx.connection,
+            DOC_SHARE,
+            {
+                "entity_key": body.entity_key,
+                "document_id": body.document_id,
+                "shared_with_user_id": body.shared_with_user_id,
+                "can_write": body.can_write,
+                "can_submit": body.can_submit,
+                "can_share": body.can_share,
+                "created_by": engine.user_id,
+            },
         )
     except Exception as exc:
         if "uq_doc_share_user" in str(exc):
@@ -181,8 +192,7 @@ async def create_share(
                 field_errors=[{"field": "shared_with_user_id", "message": "duplicate share"}],
             ) from exc
         raise
-    assert row is not None
-    return JSONResponse(status_code=201, content=_row_to_out(dict(row)))
+    return JSONResponse(status_code=201, content=_row_to_out(row))
 
 
 @router.get(
@@ -245,7 +255,5 @@ async def delete_share(
     await get_compiled_entity(tx, tenant_id=engine.tenant_id, entity_key=entity_key)
     grants = await _bundle_for(engine, entity_key)
     await _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="share")
-    await tx.connection.execute(
-        "DELETE FROM core.doc_share WHERE tenant_id = $1 AND id = $2", engine.tenant_id, share_id
-    )
+    await delete(tx.connection, DOC_SHARE, share_id)
     return Response(status_code=204)

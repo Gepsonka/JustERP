@@ -20,6 +20,10 @@ from collections.abc import Iterable
 from typing import Any, Final
 from uuid import UUID
 
+from erp_core.sdk import insert_many, upsert_many
+
+from erp_printing.service import PRINT_FORMAT, PRINT_FORMAT_VERSION
+
 __all__ = [
     "DEFAULT_FORMATS",
     "FORMATS_SERVICE",
@@ -89,47 +93,50 @@ async def seed_formats(
         "SELECT key FROM meta.entity WHERE is_active AND table_name IS NOT NULL"
     )
     available = {row["key"] for row in entity_rows}
-    inserted: list[str] = []
-    for entity_key, title, template, header, footer in formats:
-        if entity_key not in available or (entity_key, title) in have:
-            continue
-        row = await connection.fetchrow(
-            "INSERT INTO printing.print_format"
-            " (tenant_id, name, entity_key, title, template, header_html, footer_html,"
-            "  paper_size, orientation, is_default, disabled, is_system, template_version)"
-            " VALUES ($1, $2, $3, $4, $5, $6, $7, 'A4', 'portrait', true, false, true, 1)"
-            " RETURNING id, entity_key, title, template, header_html, footer_html,"
-            " paper_size, orientation, template_version",
-            tenant_id,
-            f"SYS-{entity_key}-{title}",
-            entity_key,
-            title,
-            template,
-            header,
-            footer,
-        )
-        assert row is not None
-        # Pin version 1 so upgrades and renders share the same history shape
-        # as tenant formats (slice 1: every save is a version).
-        await connection.execute(
-            "INSERT INTO printing.print_format_version"
-            " (tenant_id, name, format_id, version_number, entity_key, title,"
-            "  template, header_html, footer_html, paper_size, orientation)"
-            " VALUES ($1, $2, $3, 1, $4, $5, $6, $7, $8, $9, $10)"
-            " ON CONFLICT DO NOTHING",
-            tenant_id,
-            f"SYSVER-{entity_key}-{title}",
-            row["id"],
-            entity_key,
-            title,
-            template,
-            header,
-            footer,
-            "A4",
-            "portrait",
-        )
-        inserted.append(title)
-    return inserted
+    missing = [
+        {
+            "name": f"SYS-{entity_key}-{title}",
+            "entity_key": entity_key,
+            "title": title,
+            "template": template,
+            "header_html": header,
+            "footer_html": footer,
+            "paper_size": "A4",
+            "orientation": "portrait",
+            "is_default": True,
+            "disabled": False,
+            "is_system": True,
+            "template_version": 1,
+        }
+        for entity_key, title, template, header, footer in formats
+        if entity_key in available and (entity_key, title) not in have
+    ]
+    rows = await insert_many(connection, PRINT_FORMAT, missing, tenant_id=tenant_id)
+    # Pin version 1 so upgrades and renders share the same history shape
+    # as tenant formats (slice 1: every save is a version). The formats are
+    # new, so only a leftover version name can conflict: keep that row.
+    await upsert_many(
+        connection,
+        PRINT_FORMAT_VERSION,
+        [
+            {
+                "name": f"SYSVER-{row['entity_key']}-{row['title']}",
+                "format_id": row["id"],
+                "version_number": 1,
+                "entity_key": row["entity_key"],
+                "title": row["title"],
+                "template": row["template"],
+                "header_html": row["header_html"],
+                "footer_html": row["footer_html"],
+                "paper_size": "A4",
+                "orientation": "portrait",
+            }
+            for row in rows
+        ],
+        conflict=["name"],
+        tenant_id=tenant_id,
+    )
+    return [str(row["title"]) for row in rows]
 
 
 class PrintFormatsService:

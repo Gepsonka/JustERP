@@ -5,11 +5,13 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from functools import lru_cache
+from typing import TYPE_CHECKING, Any, Final
 from uuid import UUID
 
 from erp_core import errors
 from erp_core.controllers import Controller
+from erp_core.data import Table, insert, insert_many
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.engine import EngineHandle
 from erp_core.filters import compile_filter, compile_to_sql
@@ -80,6 +82,33 @@ async def _compiled_request(
 
 def _qualified(compiled: CompiledRequest) -> str:
     return f'"{compiled.schema}"."{compiled.table}"'
+
+
+#: Standard document columns the resource layer writes besides the
+#: entity's own fields (child link columns included for child entities).
+_DOCUMENT_WRITE_COLUMNS: Final = (
+    "name",
+    "custom",
+    "docstatus",
+    "workflow_state",
+    "owner_id",
+    "created_by",
+    "modified_by",
+    "modified_at",
+    "version",
+    "deleted_at",
+    *CHILD_LINK_COLUMNS,
+)
+
+
+def entity_table(compiled: CompiledRequest) -> Table:
+    """The write-layer :class:`Table` of a compiled entity (§6.2, issue #356)."""
+    return _entity_table(compiled.entity.table, tuple(compiled.spec.column_fields))
+
+
+@lru_cache(maxsize=1024)
+def _entity_table(name: str, columns: tuple[str, ...]) -> Table:
+    return Table(name, columns=(*columns, *_DOCUMENT_WRITE_COLUMNS), tenant_column="tenant_id")
 
 
 def reject_ledger_write(entity_key: str, compiled: CompiledEntity, *, action: str) -> None:
@@ -430,6 +459,15 @@ def _build_controller(
 # ---------------------------------------------------------------------------
 # Outbox + audit writes (same transaction)
 # ---------------------------------------------------------------------------
+OUTBOX: Final = Table(
+    "events.outbox",
+    columns=("event_type", "entity_key", "document_id", "payload", "dispatched_at"),
+)
+CHANGE_LOG: Final = Table(
+    "audit.change_log", columns=("entity", "document_id", "action", "diff", "actor")
+)
+
+
 async def _insert_outbox(
     tx: TransactionContext,
     *,
@@ -439,14 +477,16 @@ async def _insert_outbox(
     document_id: UUID,
     payload: dict[str, Any],
 ) -> None:
-    await tx.connection.execute(
-        "INSERT INTO events.outbox (tenant_id, event_type, entity_key, document_id, payload)"
-        " VALUES ($1, $2, $3, $4, $5::jsonb)",
-        tenant_id,
-        event_type,
-        entity_key,
-        document_id,
-        json.dumps(payload, default=_json_default),
+    await insert(
+        tx.connection,
+        OUTBOX,
+        {
+            "event_type": event_type,
+            "entity_key": entity_key,
+            "document_id": document_id,
+            "payload": json.dumps(payload, default=_json_default),
+        },
+        tenant_id=tenant_id,
     )
 
 
@@ -495,15 +535,20 @@ async def _flush_hook_side_effects(
             document_id=document_id,
             payload=dict(staged["payload"]),
         )
-    for reason in hook_ctx.escalations:
-        await engine.tx.connection.execute(
-            "INSERT INTO audit.change_log (tenant_id, entity, document_id, action, diff, actor)"
-            " VALUES ($1, $2, $3, 'sudo', $4::jsonb, $5)",
-            engine.tenant_id,
-            entity_key,
-            document_id,
-            json.dumps({"reason": reason}, default=_json_default),
-            engine.user_id,
+    if hook_ctx.escalations:
+        await insert_many(
+            engine.tx.connection,
+            CHANGE_LOG,
+            [
+                {
+                    "entity": entity_key,
+                    "document_id": document_id,
+                    "action": "sudo",
+                    "diff": json.dumps({"reason": reason}, default=_json_default),
+                    "actor": engine.user_id,
+                }
+                for reason in hook_ctx.escalations
+            ],
         )
 
 

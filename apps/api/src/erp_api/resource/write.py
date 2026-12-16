@@ -10,6 +10,7 @@ from uuid import UUID
 
 import asyncpg
 from erp_core import errors, naming
+from erp_core.data import NOW, Increment, insert, update, upsert
 from erp_core.engine import EngineHandle
 from erp_core.hooks import HookContext
 from erp_core.kernel.validation import validate_kernel_document
@@ -38,7 +39,6 @@ from erp_api.resource.children import (
 from erp_api.resource.common import (
     _bind_value,
     _check_entity_key,
-    _check_identifier,
     _json_default,
     _split_table,
 )
@@ -51,6 +51,7 @@ from erp_api.resource.compiled import (
     _flush_hook_side_effects,
     _qualified,
     _reject_unwritable_fields,
+    entity_table,
     reject_ledger_write,
     share_field_union,
     user_permission_link_defaults,
@@ -344,29 +345,21 @@ async def ensure_settings_document(
         entity_key, spec, stored_columns, column_types=column_types
     )
     check_text_values(entity_key, stored_custom)
-    insert_columns = ["tenant_id", "name", "owner_id", "created_by", "modified_by"]
-    insert_values: list[Any] = [
-        engine.tenant_id,
-        name,
-        engine.user_id,
-        engine.user_id,
-        engine.user_id,
-    ]
+    row_values: dict[str, Any] = {
+        "name": name,
+        "owner_id": engine.user_id,
+        "created_by": engine.user_id,
+        "modified_by": engine.user_id,
+    }
     for field_name in spec.column_fields:
         if field_name in stored_columns:
-            insert_columns.append(field_name)
-            insert_values.append(_bind_value(stored_columns[field_name]))
-    insert_columns.append("custom")
-    insert_values.append(json.dumps(stored_custom, default=_json_default))
-    placeholders = ", ".join(f"${index}" for index in range(1, len(insert_columns) + 1))
-    quoted = ", ".join(f'"{_check_identifier("column", col)}"' for col in insert_columns)
+            row_values[field_name] = _bind_value(stored_columns[field_name])
+    row_values["custom"] = json.dumps(stored_custom, default=_json_default)
     field_names = set(spec.writable) | set(spec.read_only)
     unique_columns = await _unique_index_columns(engine.tx.connection, schema, table)
     try:
-        created = await engine.tx.connection.fetchrow(
-            f"INSERT INTO {_qualified(bundle)} ({quoted}) VALUES ({placeholders})"
-            " ON CONFLICT (tenant_id) DO NOTHING RETURNING id, version",
-            *insert_values,
+        created = await upsert(
+            engine.tx.connection, entity_table(bundle), row_values, conflict=["tenant_id"]
         )
     except asyncpg.PostgresError as exc:
         reraise_db_error(entity_key, exc, unique_columns=unique_columns, field_names=field_names)
@@ -544,36 +537,24 @@ async def create_document(
         entity_key, spec, stored_columns, column_types=column_types
     )
     check_text_values(entity_key, stored_custom)
-    insert_columns = ["tenant_id", "name", "owner_id", "created_by", "modified_by"]
-    insert_values: list[Any] = [
-        engine.tenant_id,
-        doc["name"],
-        engine.user_id,
-        engine.user_id,
-        engine.user_id,
-    ]
+    insert_values: dict[str, Any] = {
+        "name": doc["name"],
+        "owner_id": engine.user_id,
+        "created_by": engine.user_id,
+        "modified_by": engine.user_id,
+    }
     for name in spec.column_fields:
         if name in stored_columns:
-            insert_columns.append(name)
-            insert_values.append(_bind_value(stored_columns[name]))
-    insert_columns.append("custom")
-    insert_values.append(json.dumps(stored_custom, default=_json_default))
+            insert_values[name] = _bind_value(stored_columns[name])
+    insert_values["custom"] = json.dumps(stored_custom, default=_json_default)
     if initial_state is not None:
-        insert_columns.append("workflow_state")
-        insert_values.append(initial_state)
-    placeholders = ", ".join(f"${index}" for index in range(1, len(insert_columns) + 1))
-    quoted = ", ".join(f'"{_check_identifier("column", name)}"' for name in insert_columns)
+        insert_values["workflow_state"] = initial_state
     field_names = set(spec.writable) | set(spec.read_only)
     unique_columns = await _unique_index_columns(engine.tx.connection, schema, table)
     try:
-        row = await engine.tx.connection.fetchrow(
-            f"INSERT INTO {_qualified(bundle)} ({quoted}) VALUES ({placeholders})"
-            " RETURNING id, version",
-            *insert_values,
-        )
+        row = await insert(engine.tx.connection, entity_table(bundle), insert_values)
     except asyncpg.PostgresError as exc:
         reraise_db_error(entity_key, exc, unique_columns=unique_columns, field_names=field_names)
-    assert row is not None
     document_id = UUID(str(row["id"]))
     for field_name, (child_bundle, rows) in prepared_children.items():
         await _insert_child_rows(
@@ -787,29 +768,26 @@ async def patch_document(
         entity_key, spec, stored_columns, column_types=column_types
     )
     check_text_values(entity_key, stored_custom)
-    assignments: list[str] = []
-    params: list[Any] = []
-    for name in spec.column_fields:
-        if name in stored_columns:
-            params.append(_bind_value(stored_columns[name]))
-            assignments.append(f'"{_check_identifier("column", name)}" = ${len(params)}')
-    params.append(json.dumps(stored_custom, default=_json_default))
-    assignments.append(f'"custom" = ${len(params)}')
-    params.append(engine.user_id)
-    assignments.append(f'"modified_by" = ${len(params)}')
-    assignments.append('"modified_at" = now()')
-    assignments.append('"version" = "version" + 1')
-    params.extend([document_id, engine.tenant_id, expected])
-    id_pos, tenant_pos, version_pos = len(params) - 2, len(params) - 1, len(params)
+    changes: dict[str, Any] = {
+        name: _bind_value(stored_columns[name])
+        for name in spec.column_fields
+        if name in stored_columns
+    }
+    changes.update(
+        custom=json.dumps(stored_custom, default=_json_default),
+        modified_by=engine.user_id,
+        modified_at=NOW,
+        version=Increment(1),
+    )
     field_names = set(spec.writable) | set(spec.read_only)
     unique_columns = await _unique_index_columns(engine.tx.connection, schema, table)
     try:
-        updated = await engine.tx.connection.fetchrow(
-            f"UPDATE {_qualified(bundle)} SET {', '.join(assignments)}"
-            f" WHERE id = ${id_pos} AND tenant_id = ${tenant_pos}"
-            f" AND version = ${version_pos} AND deleted_at IS NULL"
-            " RETURNING version",
-            *params,
+        updated = await update(
+            engine.tx.connection,
+            entity_table(bundle),
+            document_id,
+            changes,
+            where={"version": expected, "deleted_at": None},
         )
     except asyncpg.PostgresError as exc:
         reraise_db_error(entity_key, exc, unique_columns=unique_columns, field_names=field_names)

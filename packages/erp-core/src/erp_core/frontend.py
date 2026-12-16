@@ -42,6 +42,7 @@ from typing import TYPE_CHECKING, Any, Final
 from packaging.specifiers import SpecifierSet
 from packaging.version import InvalidVersion, Version
 
+from erp_core.data.writes import NOW, Excluded, Table, delete, upsert
 from erp_core.platform import is_valid_module_name
 
 if TYPE_CHECKING:
@@ -603,30 +604,45 @@ def manifest_to_dict(manifest: BundleManifest) -> dict[str, Any]:
     }
 
 
+_BUNDLE_COLUMNS: Final = (
+    "version",
+    "entry",
+    "integrity",
+    "files",
+    "navigation",
+    "key_id",
+    "manifest",
+)
+FRONTEND_BUNDLE: Final = Table(
+    "meta.frontend_bundle", columns=(*_BUNDLE_COLUMNS, "installed_at"), key=("module",)
+)
+
+
 async def upsert_bundle_row(conn: asyncpg.Connection, manifest: BundleManifest) -> None:
     """Record the bundle in ``meta.frontend_bundle`` (one row per module)."""
-    await conn.execute(
-        "insert into meta.frontend_bundle"
-        " (module, version, entry, integrity, files, navigation, key_id, manifest)"
-        " values ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7, $8::jsonb)"
-        " on conflict (module) do update set version = excluded.version,"
-        " entry = excluded.entry, integrity = excluded.integrity,"
-        " files = excluded.files, navigation = excluded.navigation,"
-        " key_id = excluded.key_id, manifest = excluded.manifest, installed_at = now()",
-        manifest.name,
-        manifest.version,
-        manifest.entry,
-        manifest.entry_integrity,
-        json.dumps([{"path": f.path, "sha384": f.sha384, "size": f.size} for f in manifest.files]),
-        json.dumps(list(manifest.navigation)),
-        manifest.signature.key_id if manifest.signature is not None else None,
-        json.dumps(manifest_to_dict(manifest)),
+    await upsert(
+        conn,
+        FRONTEND_BUNDLE,
+        {
+            "module": manifest.name,
+            "version": manifest.version,
+            "entry": manifest.entry,
+            "integrity": manifest.entry_integrity,
+            "files": json.dumps(
+                [{"path": f.path, "sha384": f.sha384, "size": f.size} for f in manifest.files]
+            ),
+            "navigation": json.dumps(list(manifest.navigation)),
+            "key_id": manifest.signature.key_id if manifest.signature is not None else None,
+            "manifest": json.dumps(manifest_to_dict(manifest)),
+        },
+        conflict=["module"],
+        update={**dict.fromkeys(_BUNDLE_COLUMNS, Excluded()), "installed_at": NOW},
     )
 
 
 async def delete_bundle_row(conn: asyncpg.Connection, module: str) -> None:
     """Forget the bundle record (uninstall keeps tenant data, drops the code)."""
-    await conn.execute("delete from meta.frontend_bundle where module = $1", module)
+    await delete(conn, FRONTEND_BUNDLE, module)
 
 
 async def fetch_bundle_row(conn: asyncpg.Connection, module: str) -> Mapping[str, Any] | None:

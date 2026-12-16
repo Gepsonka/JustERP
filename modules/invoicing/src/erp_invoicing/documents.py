@@ -26,6 +26,7 @@ from uuid import UUID
 
 import asyncpg
 from erp_core import errors
+from erp_core.sdk import NOW, Table, update
 from erp_core.tax import (
     TaxBreakdown,
     TaxContext,
@@ -121,6 +122,40 @@ INVOICE_KINDS: Final = {
 def kind_for(entity: str) -> InvoiceKind:
     """The mapping for ``entity`` (``KeyError`` is a wiring bug)."""
     return INVOICE_KINDS[entity]
+
+
+#: Write-layer tables of the invoice headers and lines, by table name.
+INVOICE_WRITE_TABLES: Final = {
+    table.name: table
+    for kind in INVOICE_KINDS.values()
+    for table in (
+        Table(
+            kind.parent_table,
+            columns=(
+                "currency_code",
+                "base_currency",
+                "exchange_rate",
+                "subtotal",
+                "tax_total",
+                "grand_total",
+                "outstanding_amount",
+                "status",
+                "modified_at",
+            ),
+        ),
+        Table(kind.line_table, columns=("amount",)),
+    )
+}
+
+
+def parent_write_table(kind: InvoiceKind) -> Table:
+    """The write-layer :class:`Table` of ``kind``'s header rows."""
+    return INVOICE_WRITE_TABLES[kind.parent_table]
+
+
+def line_write_table(kind: InvoiceKind) -> Table:
+    """The write-layer :class:`Table` of ``kind``'s line rows."""
+    return INVOICE_WRITE_TABLES[kind.line_table]
 
 
 def normalize_currency(value: object) -> str:
@@ -379,13 +414,9 @@ async def recalculate(
                 params={"currency": currency, "base": base},
             )
     line_amounts = _validate_and_price_lines(lines, places=places, rounding=rounding)
+    line_table = line_write_table(kind)
     for line, amount in zip(lines, line_amounts, strict=True):
-        await connection.execute(
-            f"UPDATE {kind.line_table} SET amount = $1 WHERE id = $2 AND tenant_id = $3",
-            amount,
-            line["id"],
-            tenant_id,
-        )
+        await update(connection, line_table, line["id"], {"amount": amount}, tenant_id=tenant_id)
     context = await _tax_context(
         connection,
         tenant_id=tenant_id,
@@ -446,18 +477,19 @@ async def recalculate(
         grand_total=grand_total,
         line_amounts=line_amounts,
     )
-    await connection.execute(
-        f"UPDATE {kind.parent_table}"
-        " SET currency_code = $1, base_currency = $2, exchange_rate = $3,"
-        " subtotal = $4, tax_total = $5, grand_total = $6, modified_at = now()"
-        " WHERE id = $7 AND tenant_id = $8",
-        currency,
-        base,
-        rate,
-        result.subtotal,
-        result.tax_total,
-        result.grand_total,
+    await update(
+        connection,
+        parent_write_table(kind),
         invoice_id,
-        tenant_id,
+        {
+            "currency_code": currency,
+            "base_currency": base,
+            "exchange_rate": rate,
+            "subtotal": result.subtotal,
+            "tax_total": result.tax_total,
+            "grand_total": result.grand_total,
+            "modified_at": NOW,
+        },
+        tenant_id=tenant_id,
     )
     return result

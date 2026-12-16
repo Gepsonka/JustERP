@@ -33,10 +33,11 @@ from uuid import UUID
 
 import asyncpg
 from erp_core import errors
+from erp_core.sdk import NOW, update
 
 from erp_invoicing.accounts import accounts_service
 from erp_invoicing.currency import base_currency, currency_info, quote_rate
-from erp_invoicing.documents import PURCHASE_INVOICE, SALES_INVOICE
+from erp_invoicing.documents import INVOICE_WRITE_TABLES, PURCHASE_INVOICE, SALES_INVOICE
 from erp_invoicing.money import to_decimal
 
 __all__ = [
@@ -312,14 +313,12 @@ class InvoiceService:
                         ],
                     )
             status = invoice_status(grand_total, new_outstanding)
-            await connection.execute(
-                f"UPDATE {INVOICE_TABLES[entity]}"
-                " SET outstanding_amount = $1, status = $2, modified_at = now()"
-                " WHERE id = $3 AND tenant_id = $4",
-                new_outstanding,
-                status,
+            await update(
+                connection,
+                INVOICE_WRITE_TABLES[INVOICE_TABLES[entity]],
                 invoice_id,
-                tenant_id,
+                {"outstanding_amount": new_outstanding, "status": status, "modified_at": NOW},
+                tenant_id=tenant_id,
             )
             results.append(
                 {

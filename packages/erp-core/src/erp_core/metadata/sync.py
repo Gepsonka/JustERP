@@ -31,6 +31,17 @@ import asyncpg
 import yaml
 from jsonschema.validators import validator_for
 
+from erp_core.data.writes import (
+    NOW,
+    Excluded,
+    In,
+    Table,
+    insert_many,
+    raw_write,
+    update,
+    update_where,
+    upsert,
+)
 from erp_core.errors import ValidationError
 from erp_core.metadata.indexes import drop_field_index, ensure_field_index, field_needs_index
 from erp_core.naming import is_fixed_series, validate_naming_rule
@@ -39,6 +50,92 @@ from erp_core.permissions import RIGHTS
 _VALID_MODULE = re.compile(r"^[a-z][a-z0-9_]*$")
 _VIEW_TYPES = frozenset({"form", "list", "kanban", "calendar", "report"})
 _NOTIFY_CHANNEL = "meta_changed"
+
+#: ``meta.permission`` right flags, in :data:`RIGHTS` order.
+_PERMISSION_FLAGS: Final = tuple(f"can_{right}" for right in RIGHTS)
+
+# The global metadata tables this sync writes (no tenant column).
+ENTITY: Final = Table(
+    "meta.entity",
+    columns=(
+        "module",
+        "table_name",
+        "label",
+        "is_child",
+        "is_submittable",
+        "is_singleton",
+        "naming_rule",
+        "title_field",
+        "search_fields",
+        "track_changes",
+        "definition",
+        "is_active",
+        "updated_at",
+    ),
+    key=("key",),
+    tenant_column=None,
+)
+FIELD: Final = Table(
+    "meta.field",
+    columns=(
+        "module",
+        "fieldtype",
+        "label",
+        "storage",
+        "options",
+        "required",
+        "read_only",
+        "unique_field",
+        "default_val",
+        "depends_on",
+        "permlevel",
+        "allow_on_submit",
+        "personal_data",
+        "in_list_view",
+        "in_filter",
+        "is_active",
+        "updated_at",
+    ),
+    key=("entity_key", "fieldname"),
+    tenant_column=None,
+)
+VIEW: Final = Table(
+    "meta.view",
+    columns=("entity_key", "view_type", "module", "layout", "is_active", "updated_at"),
+    key=("key",),
+    tenant_column=None,
+)
+WORKFLOW: Final = Table(
+    "meta.workflow",
+    columns=("module", "name", "definition", "is_active", "updated_at"),
+    key=("entity_key",),
+    tenant_column=None,
+)
+PERMISSION: Final = Table(
+    "meta.permission",
+    columns=(
+        "entity_key",
+        "role",
+        "permlevel",
+        "module",
+        "if_owner",
+        *_PERMISSION_FLAGS,
+        "is_active",
+        "updated_at",
+    ),
+    tenant_column=None,
+)
+RECORD_RULE: Final = Table(
+    "meta.record_rule",
+    columns=("entity_key", "module", "roles", "apply_to", "filter", "is_active", "updated_at"),
+    tenant_column=None,
+)
+INSTALLED_MODULE: Final = Table(
+    "meta.installed_module",
+    columns=("version", "state", "updated_at"),
+    key=("name",),
+    tenant_column=None,
+)
 
 
 class MetadataError(Exception):
@@ -831,6 +928,7 @@ async def _sync_permissions(
     desired = {
         (row.entity_key, row.role, row.permlevel, row.if_owner): row for row in metadata.permissions
     }
+    inserts: list[dict[str, Any]] = []
     for key, row in desired.items():
         record = existing.get(key)
         flags = (
@@ -849,22 +947,19 @@ async def _sync_permissions(
             row.can_share,
             row.can_set_user_permissions,
         )
+        flag_values = dict(zip(_PERMISSION_FLAGS, flags, strict=True))
         if record is None:
-            await conn.execute(
-                "insert into meta.permission (entity_key, role, permlevel, module,"
-                " can_read, can_write, can_create, can_delete, can_submit, can_cancel,"
-                " can_amend, can_email, can_report, can_import, can_export, can_print,"
-                " can_share, can_set_user_permissions, if_owner, is_active)"
-                " values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,"
-                " $15, $16, $17, $18, $19, true)",
-                row.entity_key,
-                row.role,
-                row.permlevel,
-                row.module,
-                *flags,
-                row.if_owner,
+            inserts.append(
+                {
+                    "entity_key": row.entity_key,
+                    "role": row.role,
+                    "permlevel": row.permlevel,
+                    "module": row.module,
+                    **flag_values,
+                    "if_owner": row.if_owner,
+                    "is_active": True,
+                }
             )
-            changed = True
         else:
             same = (
                 bool(record["can_read"]) == row.can_read
@@ -884,33 +979,24 @@ async def _sync_permissions(
                 and bool(record["is_active"])
             )
             if not same:
-                await conn.execute(
-                    "update meta.permission set can_read = $5, can_write = $6,"
-                    " can_create = $7, can_delete = $8, can_submit = $9, can_cancel = $10,"
-                    " can_amend = $11, can_email = $12, can_report = $13,"
-                    " can_import = $14, can_export = $15, can_print = $16,"
-                    " can_share = $17, can_set_user_permissions = $18,"
-                    " is_active = true, updated_at = now()"
-                    " where module = $1 and entity_key = $2 and role = $3"
-                    " and permlevel = $4 and if_owner = $19",
-                    row.module,
-                    row.entity_key,
-                    row.role,
-                    row.permlevel,
-                    *flags,
-                    row.if_owner,
+                await update(
+                    conn,
+                    PERMISSION,
+                    record["id"],
+                    {**flag_values, "is_active": True, "updated_at": NOW},
                 )
                 changed = True
+    if inserts:
+        await insert_many(conn, PERMISSION, inserts)
+        changed = True
     deactivate_ids = [
         record["id"]
         for key, record in existing.items()
         if key not in desired and bool(record["is_active"])
     ]
     if deactivate_ids:
-        await conn.execute(
-            "update meta.permission set is_active = false, updated_at = now()"
-            " where id = any($1::uuid[])",
-            deactivate_ids,
+        await update_where(
+            conn, PERMISSION, {"is_active": False, "updated_at": NOW}, {"id": In(deactivate_ids)}
         )
         changed = True
     return len(desired), len(deactivate_ids), changed
@@ -933,6 +1019,8 @@ async def _sync_record_rules(
     )
     changed = False
     matched_ids: set[UUID] = set()
+    inserts: list[dict[str, Any]] = []
+    reactivate_ids: list[UUID] = []
     for row in metadata.record_rules:
         match = None
         for record in existing:
@@ -945,36 +1033,36 @@ async def _sync_record_rules(
                 match = record
                 break
         if match is None:
-            await conn.execute(
-                "insert into meta.record_rule"
-                " (entity_key, module, roles, apply_to, filter, is_active)"
-                " values ($1, $2, $3, $4, $5::jsonb, true)",
-                row.entity_key,
-                row.module,
-                list(row.roles),
-                list(row.apply_to),
-                row.filter_json,
+            inserts.append(
+                {
+                    "entity_key": row.entity_key,
+                    "module": row.module,
+                    "roles": list(row.roles),
+                    "apply_to": list(row.apply_to),
+                    "filter": row.filter_json,
+                    "is_active": True,
+                }
             )
-            changed = True
         else:
             matched_ids.add(match["id"])
-            if not bool(match["is_active"]):
-                await conn.execute(
-                    "update meta.record_rule set is_active = true, updated_at = now()"
-                    " where id = $1",
-                    match["id"],
-                )
-                changed = True
+            if not bool(match["is_active"]) and match["id"] not in reactivate_ids:
+                reactivate_ids.append(match["id"])
+    if inserts:
+        await insert_many(conn, RECORD_RULE, inserts)
+        changed = True
+    if reactivate_ids:
+        await update_where(
+            conn, RECORD_RULE, {"is_active": True, "updated_at": NOW}, {"id": In(reactivate_ids)}
+        )
+        changed = True
     deactivate_ids = [
         record["id"]
         for record in existing
         if record["id"] not in matched_ids and bool(record["is_active"])
     ]
     if deactivate_ids:
-        await conn.execute(
-            "update meta.record_rule set is_active = false, updated_at = now()"
-            " where id = any($1::uuid[])",
-            deactivate_ids,
+        await update_where(
+            conn, RECORD_RULE, {"is_active": False, "updated_at": NOW}, {"id": In(deactivate_ids)}
         )
         changed = True
     return len(metadata.record_rules), len(deactivate_ids), changed
@@ -1154,28 +1242,24 @@ async def _sync_in_transaction(
     changed = False
 
     desired_entities = {entity.key: entity for entity in metadata.entities}
+    new_entities: list[dict[str, Any]] = []
     for entity in metadata.entities:
         record = existing_entities.get(entity.key)
+        values = {
+            "table_name": entity.table_name,
+            "label": entity.label,
+            "is_child": entity.is_child,
+            "is_submittable": entity.is_submittable,
+            "is_singleton": entity.is_singleton,
+            "naming_rule": entity.naming_rule,
+            "title_field": entity.title_field,
+            "search_fields": entity.search_fields,
+            "track_changes": entity.track_changes,
+            "definition": entity.definition,
+            "is_active": True,
+        }
         if record is None:
-            await conn.execute(
-                "insert into meta.entity (key, module, table_name, label, is_child,"
-                " is_submittable, is_singleton, naming_rule, title_field, search_fields,"
-                " track_changes, definition, is_active)"
-                " values ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, $11, $12::jsonb, true)",
-                entity.key,
-                entity.module,
-                entity.table_name,
-                entity.label,
-                entity.is_child,
-                entity.is_submittable,
-                entity.is_singleton,
-                entity.naming_rule,
-                entity.title_field,
-                entity.search_fields,
-                entity.track_changes,
-                entity.definition,
-            )
-            changed = True
+            new_entities.append({"key": entity.key, "module": entity.module, **values})
         else:
             same = (
                 record["table_name"] == entity.table_name
@@ -1192,68 +1276,48 @@ async def _sync_in_transaction(
                 and bool(record["is_active"])
             )
             if not same:
-                await conn.execute(
-                    "update meta.entity set table_name = $2, label = $3, is_child = $4,"
-                    " is_submittable = $5, is_singleton = $6, naming_rule = $7::jsonb,"
-                    " title_field = $8, search_fields = $9, track_changes = $10,"
-                    " definition = $11::jsonb,"
-                    " is_active = true, updated_at = now() where key = $1",
-                    entity.key,
-                    entity.table_name,
-                    entity.label,
-                    entity.is_child,
-                    entity.is_submittable,
-                    entity.is_singleton,
-                    entity.naming_rule,
-                    entity.title_field,
-                    entity.search_fields,
-                    entity.track_changes,
-                    entity.definition,
-                )
+                await update(conn, ENTITY, entity.key, {**values, "updated_at": NOW})
                 changed = True
+    if new_entities:
+        await insert_many(conn, ENTITY, new_entities)
+        changed = True
     deactivated_entities = [
         key
         for key, record in existing_entities.items()
         if key not in desired_entities and bool(record["is_active"])
     ]
     if deactivated_entities:
-        await conn.execute(
-            "update meta.entity set is_active = false, updated_at = now()"
-            " where key = any($1::text[])",
-            deactivated_entities,
+        await update_where(
+            conn, ENTITY, {"is_active": False, "updated_at": NOW}, {"key": In(deactivated_entities)}
         )
         changed = True
 
     desired_fields = {(item.entity_key, item.fieldname): item for item in metadata.fields}
+    new_fields: list[dict[str, Any]] = []
     for item in metadata.fields:
         record = existing_fields.get((item.entity_key, item.fieldname))
+        field_values = {
+            "module": item.module,
+            "fieldtype": item.fieldtype,
+            "label": item.label,
+            "storage": item.storage,
+            "options": item.options,
+            "required": item.required,
+            "read_only": item.read_only,
+            "unique_field": item.unique_field,
+            "default_val": item.default_val,
+            "depends_on": item.depends_on,
+            "permlevel": item.permlevel,
+            "allow_on_submit": item.allow_on_submit,
+            "personal_data": item.personal_data,
+            "in_list_view": item.in_list_view,
+            "in_filter": item.in_filter,
+            "is_active": True,
+        }
         if record is None:
-            await conn.execute(
-                "insert into meta.field (entity_key, fieldname, module, fieldtype, label,"
-                " storage, options, required, read_only, unique_field, default_val,"
-                " depends_on, permlevel, allow_on_submit, personal_data, in_list_view,"
-                " in_filter, is_active)"
-                " values ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10, $11::jsonb,"
-                " $12, $13, $14, $15, $16, $17, true)",
-                item.entity_key,
-                item.fieldname,
-                item.module,
-                item.fieldtype,
-                item.label,
-                item.storage,
-                item.options,
-                item.required,
-                item.read_only,
-                item.unique_field,
-                item.default_val,
-                item.depends_on,
-                item.permlevel,
-                item.allow_on_submit,
-                item.personal_data,
-                item.in_list_view,
-                item.in_filter,
+            new_fields.append(
+                {"entity_key": item.entity_key, "fieldname": item.fieldname, **field_values}
             )
-            changed = True
         else:
             same = (
                 record["module"] == item.module
@@ -1274,45 +1338,40 @@ async def _sync_in_transaction(
                 and bool(record["is_active"])
             )
             if not same:
-                await conn.execute(
-                    "update meta.field set module = $3, fieldtype = $4, label = $5,"
-                    " storage = $6, options = $7::jsonb, required = $8, read_only = $9,"
-                    " unique_field = $10, default_val = $11::jsonb, depends_on = $12,"
-                    " permlevel = $13, allow_on_submit = $14, personal_data = $15,"
-                    " in_list_view = $16, in_filter = $17,"
-                    " is_active = true, updated_at = now()"
-                    " where entity_key = $1 and fieldname = $2",
-                    item.entity_key,
-                    item.fieldname,
-                    item.module,
-                    item.fieldtype,
-                    item.label,
-                    item.storage,
-                    item.options,
-                    item.required,
-                    item.read_only,
-                    item.unique_field,
-                    item.default_val,
-                    item.depends_on,
-                    item.permlevel,
-                    item.allow_on_submit,
-                    item.personal_data,
-                    item.in_list_view,
-                    item.in_filter,
+                await update(
+                    conn,
+                    FIELD,
+                    (item.entity_key, item.fieldname),
+                    {**field_values, "updated_at": NOW},
                 )
                 changed = True
+    if new_fields:
+        await insert_many(conn, FIELD, new_fields)
+        changed = True
     deactivated_fields = [
         key
         for key, record in existing_fields.items()
         if key not in desired_fields and bool(record["is_active"])
     ]
     if deactivated_fields:
-        await conn.execute(
+        # One statement for a set of (entity_key, fieldname) pairs: the
+        # write API has no composite-key IN predicate. pre_read covers
+        # every pair (and possibly a few more rows of this module).
+        await raw_write(
+            conn,
+            FIELD,
             "update meta.field set is_active = false, updated_at = now()"
             " where (entity_key, fieldname) in (select entity_key, fieldname"
-            " from unnest($1::text[], $2::text[]) as u(entity_key, fieldname))",
+            " from unnest($1::text[], $2::text[]) as u(entity_key, fieldname))"
+            " returning *",
             [key[0] for key in deactivated_fields],
             [key[1] for key in deactivated_fields],
+            op="update",
+            pre_read={
+                "module": metadata.module,
+                "entity_key": In({key[0] for key in deactivated_fields}),
+                "fieldname": In({key[1] for key in deactivated_fields}),
+            },
         )
         changed = True
 
@@ -1320,19 +1379,17 @@ async def _sync_in_transaction(
     await _sync_tree_standards(conn, metadata, existing_entities)
 
     desired_views = {view.key: view for view in metadata.views}
+    new_views: list[dict[str, Any]] = []
     for view in metadata.views:
         record = existing_views.get(view.key)
+        view_values = {
+            "entity_key": view.entity_key,
+            "view_type": view.view_type,
+            "layout": view.layout,
+            "is_active": True,
+        }
         if record is None:
-            await conn.execute(
-                "insert into meta.view (key, entity_key, view_type, module, layout,"
-                " is_active) values ($1, $2, $3, $4, $5::jsonb, true)",
-                view.key,
-                view.entity_key,
-                view.view_type,
-                view.module,
-                view.layout,
-            )
-            changed = True
+            new_views.append({"key": view.key, "module": view.module, **view_values})
         else:
             same = (
                 record["entity_key"] == view.entity_key
@@ -1341,43 +1398,36 @@ async def _sync_in_transaction(
                 and bool(record["is_active"])
             )
             if not same:
-                await conn.execute(
-                    "update meta.view set entity_key = $2, view_type = $3, layout = $4::jsonb,"
-                    " is_active = true, updated_at = now() where key = $1",
-                    view.key,
-                    view.entity_key,
-                    view.view_type,
-                    view.layout,
-                )
+                await update(conn, VIEW, view.key, {**view_values, "updated_at": NOW})
                 changed = True
+    if new_views:
+        await insert_many(conn, VIEW, new_views)
+        changed = True
     deactivated_views = [
         key
         for key, record in existing_views.items()
         if key not in desired_views and bool(record["is_active"])
     ]
     if deactivated_views:
-        await conn.execute(
-            "update meta.view set is_active = false, updated_at = now()"
-            " where key = any($1::text[])",
-            deactivated_views,
+        await update_where(
+            conn, VIEW, {"is_active": False, "updated_at": NOW}, {"key": In(deactivated_views)}
         )
         changed = True
 
     desired_workflows = {wflow.entity_key: wflow for wflow in metadata.workflows}
     deactivated_workflows: list[str] = []
     if has_workflow_table:
+        new_workflows: list[dict[str, Any]] = []
         for wflow in metadata.workflows:
             record = existing_workflows.get(wflow.entity_key)
+            workflow_values = {
+                "module": wflow.module,
+                "name": wflow.name,
+                "definition": wflow.definition,
+                "is_active": True,
+            }
             if record is None:
-                await conn.execute(
-                    "insert into meta.workflow (entity_key, module, name, definition,"
-                    " is_active) values ($1, $2, $3, $4::jsonb, true)",
-                    wflow.entity_key,
-                    wflow.module,
-                    wflow.name,
-                    wflow.definition,
-                )
-                changed = True
+                new_workflows.append({"entity_key": wflow.entity_key, **workflow_values})
             else:
                 same = (
                     record["module"] == wflow.module
@@ -1386,26 +1436,27 @@ async def _sync_in_transaction(
                     and bool(record["is_active"])
                 )
                 if not same:
-                    await conn.execute(
-                        "update meta.workflow set module = $2, name = $3,"
-                        " definition = $4::jsonb, is_active = true, updated_at = now()"
-                        " where entity_key = $1",
+                    await update(
+                        conn,
+                        WORKFLOW,
                         wflow.entity_key,
-                        wflow.module,
-                        wflow.name,
-                        wflow.definition,
+                        {**workflow_values, "updated_at": NOW},
                     )
                     changed = True
+        if new_workflows:
+            await insert_many(conn, WORKFLOW, new_workflows)
+            changed = True
         deactivated_workflows = [
             key
             for key, record in existing_workflows.items()
             if key not in desired_workflows and bool(record["is_active"])
         ]
         if deactivated_workflows:
-            await conn.execute(
-                "update meta.workflow set is_active = false, updated_at = now()"
-                " where entity_key = any($1::text[])",
-                deactivated_workflows,
+            await update_where(
+                conn,
+                WORKFLOW,
+                {"is_active": False, "updated_at": NOW},
+                {"entity_key": In(deactivated_workflows)},
             )
             changed = True
 
@@ -1428,13 +1479,12 @@ async def _sync_in_transaction(
         or installed["version"] != metadata.version
         or installed["state"] != "installed"
     ):
-        await conn.execute(
-            "insert into meta.installed_module (name, version, state)"
-            " values ($1, $2, 'installed')"
-            " on conflict (name) do update set version = $2, state = 'installed',"
-            " updated_at = now()",
-            metadata.module,
-            metadata.version,
+        await upsert(
+            conn,
+            INSTALLED_MODULE,
+            {"name": metadata.module, "version": metadata.version, "state": "installed"},
+            conflict=["name"],
+            update={"version": Excluded(), "state": Excluded(), "updated_at": NOW},
         )
         changed = True
 

@@ -10,11 +10,11 @@ trigger); these helpers only ever insert into it.
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from erp_core.data import Table
+from erp_core.data import NOW, In, Increment, Lt, Table, raw_write, update, update_where
 from erp_core.filters import FilterField
 from erp_core.store import TableStore
 
@@ -285,13 +285,18 @@ async def start_export(
     connection: Any, *, tenant_id: UUID, job_id: UUID, total_entities: int
 ) -> None:
     """Mark a queued job running (idempotent retry of a crashed start)."""
-    await connection.execute(
-        "UPDATE compliance.export_job SET status = 'running', total_entities = $3,"
-        " done_entities = 0, updated_at = now()"
-        " WHERE id = $1 AND tenant_id = $2 AND status IN ('queued', 'running')",
+    await update(
+        connection,
+        EXPORT_JOB,
         job_id,
-        tenant_id,
-        total_entities,
+        {
+            "status": "running",
+            "total_entities": total_entities,
+            "done_entities": 0,
+            "updated_at": NOW,
+        },
+        where={"status": In(["queued", "running"])},
+        tenant_id=tenant_id,
     )
 
 
@@ -304,13 +309,12 @@ async def report_export_progress(
     row_counts: dict[str, Any],
 ) -> None:
     """Persist progress from the side connection (visible to pollers)."""
-    await connection.execute(
-        "UPDATE compliance.export_job SET done_entities = $3, row_counts = $4::jsonb,"
-        " updated_at = now() WHERE id = $1 AND tenant_id = $2",
+    await update(
+        connection,
+        EXPORT_JOB,
         job_id,
-        tenant_id,
-        done_entities,
-        json.dumps(row_counts),
+        {"done_entities": done_entities, "row_counts": json.dumps(row_counts), "updated_at": NOW},
+        tenant_id=tenant_id,
     )
 
 
@@ -328,32 +332,34 @@ async def finish_export(
     file_sha256: str,
 ) -> None:
     """Mark an export done with its manifest, location and integrity hash."""
-    await connection.execute(
-        "UPDATE compliance.export_job SET status = 'done', row_counts = $3::jsonb,"
-        " manifest = $4::jsonb, storage_key = $5, result_data = $6, result_name = $7,"
-        " file_size = $8, file_sha256 = $9, updated_at = now(), finished_at = now()"
-        " WHERE id = $1 AND tenant_id = $2",
+    await update(
+        connection,
+        EXPORT_JOB,
         job_id,
-        tenant_id,
-        json.dumps(row_counts),
-        json.dumps(manifest),
-        storage_key,
-        result_data,
-        result_name,
-        file_size,
-        file_sha256,
+        {
+            "status": "done",
+            "row_counts": json.dumps(row_counts),
+            "manifest": json.dumps(manifest),
+            "storage_key": storage_key,
+            "result_data": result_data,
+            "result_name": result_name,
+            "file_size": file_size,
+            "file_sha256": file_sha256,
+            "updated_at": NOW,
+            "finished_at": NOW,
+        },
+        tenant_id=tenant_id,
     )
 
 
 async def fail_export(connection: Any, *, tenant_id: UUID, job_id: UUID, error: str) -> None:
     """Mark an export failed with the (secret-free) cause."""
-    await connection.execute(
-        "UPDATE compliance.export_job SET status = 'failed', error = $3,"
-        " updated_at = now(), finished_at = now()"
-        " WHERE id = $1 AND tenant_id = $2",
+    await update(
+        connection,
+        EXPORT_JOB,
         job_id,
-        tenant_id,
-        error[:2000],
+        {"status": "failed", "error": error[:2000], "updated_at": NOW, "finished_at": NOW},
+        tenant_id=tenant_id,
     )
 
 
@@ -369,36 +375,37 @@ async def expired_export_keys(connection: Any, *, tenant_id: UUID) -> list[dict[
 
 async def expire_stale_previews(connection: Any, *, tenant_id: UUID) -> int:
     """Cancel preview runs past their TTL (never executed, never may run)."""
-    status = await connection.execute(
-        "UPDATE compliance.anonymization_run SET status = 'cancelled',"
-        " updated_at = now(), finished_at = now()"
-        " WHERE tenant_id = $1 AND status = 'preview' AND expires_at < now()",
-        tenant_id,
+    rows = await update_where(
+        connection,
+        ANONYMIZATION_RUN,
+        {"status": "cancelled", "updated_at": NOW, "finished_at": NOW},
+        {"status": "preview", "expires_at": Lt(datetime.now(UTC))},
+        tenant_id=tenant_id,
     )
-    try:
-        return int(str(status).split()[-1])
-    except (ValueError, IndexError):
-        return 0
+    return len(rows)
 
 
 async def cancel_export(connection: Any, *, tenant_id: UUID, job_id: UUID) -> None:
     """Mark an export cancelled (the runner checks the flag between chunks)."""
-    await connection.execute(
-        "UPDATE compliance.export_job SET status = 'cancelled',"
-        " updated_at = now(), finished_at = now()"
-        " WHERE id = $1 AND tenant_id = $2 AND status IN ('queued', 'running')",
+    await update(
+        connection,
+        EXPORT_JOB,
         job_id,
-        tenant_id,
+        {"status": "cancelled", "updated_at": NOW, "finished_at": NOW},
+        where={"status": In(["queued", "running"])},
+        tenant_id=tenant_id,
     )
 
 
 async def request_export_cancel(connection: Any, *, tenant_id: UUID, job_id: UUID) -> None:
     """Flag a running export for cancellation (checked between chunks)."""
-    await connection.execute(
-        "UPDATE compliance.export_job SET cancel_requested = true, updated_at = now()"
-        " WHERE id = $1 AND tenant_id = $2 AND status IN ('queued', 'running')",
+    await update(
+        connection,
+        EXPORT_JOB,
         job_id,
-        tenant_id,
+        {"cancel_requested": True, "updated_at": NOW},
+        where={"status": In(["queued", "running"])},
+        tenant_id=tenant_id,
     )
 
 
@@ -421,11 +428,12 @@ async def get_export_for_download(
 
 async def record_download(connection: Any, *, tenant_id: UUID, job_id: UUID) -> None:
     """Count a download (unlimited links; one-time links use claim_download)."""
-    await connection.execute(
-        "UPDATE compliance.export_job SET download_count = download_count + 1,"
-        " updated_at = now() WHERE id = $1 AND tenant_id = $2",
+    await update(
+        connection,
+        EXPORT_JOB,
         job_id,
-        tenant_id,
+        {"download_count": Increment(1), "updated_at": NOW},
+        tenant_id=tenant_id,
     )
 
 
@@ -436,36 +444,30 @@ async def claim_download(connection: Any, *, tenant_id: UUID, job_id: UUID) -> b
     download_count < max_downloads RETURNING`` serializes concurrent
     downloads on the row lock, so replays read back no row.
     """
-    row = await connection.fetchrow(
+    rows = await raw_write(
+        connection,
+        EXPORT_JOB,
         "UPDATE compliance.export_job SET download_count = download_count + 1,"
         " updated_at = now() WHERE id = $1 AND tenant_id = $2"
         " AND max_downloads IS NOT NULL AND download_count < max_downloads"
-        " RETURNING id",
+        " RETURNING *",
         job_id,
         tenant_id,
+        op="update",
+        pre_read={"id": job_id},
+        tenant_id=tenant_id,
     )
-    return row is not None
+    return bool(rows)
 
 
 async def mark_expired(
     connection: Any, *, tenant_id: UUID, job_id: UUID, clear_location: bool = True
 ) -> None:
     """Expire an export (retention/deletion): optionally forget the location."""
+    values: dict[str, Any] = {"status": "expired", "updated_at": NOW}
     if clear_location:
-        await connection.execute(
-            "UPDATE compliance.export_job SET status = 'expired', storage_key = NULL,"
-            " result_data = NULL, updated_at = now()"
-            " WHERE id = $1 AND tenant_id = $2",
-            job_id,
-            tenant_id,
-        )
-    else:
-        await connection.execute(
-            "UPDATE compliance.export_job SET status = 'expired', updated_at = now()"
-            " WHERE id = $1 AND tenant_id = $2",
-            job_id,
-            tenant_id,
-        )
+        values |= {"storage_key": None, "result_data": None}
+    await update(connection, EXPORT_JOB, job_id, values, tenant_id=tenant_id)
 
 
 # --------------------------------------------------------------------------
@@ -529,33 +531,34 @@ async def mark_run_preview(
     confirmation: str,
 ) -> None:
     """Store a dry-run preview with the hash and phrase execute must replay."""
-    await connection.execute(
-        "UPDATE compliance.anonymization_run SET preview = $3::jsonb,"
-        " preview_hash = $4, confirmation = $5, updated_at = now()"
-        " WHERE id = $1 AND tenant_id = $2",
+    await update(
+        connection,
+        ANONYMIZATION_RUN,
         run_id,
-        tenant_id,
-        json.dumps(preview),
-        preview_hash,
-        confirmation,
+        {
+            "preview": json.dumps(preview),
+            "preview_hash": preview_hash,
+            "confirmation": confirmation,
+            "updated_at": NOW,
+        },
+        tenant_id=tenant_id,
     )
 
 
 async def claim_run(connection: Any, *, tenant_id: UUID, run_id: UUID) -> dict[str, Any] | None:
     """Atomically claim a preview run (exactly one executor leaves preview).
 
-    The ``UPDATE ... WHERE status = 'preview' RETURNING`` serializes
+    The ``UPDATE ... WHERE status = 'preview' RETURNING *`` serializes
     concurrent executes on the row lock: the winner proceeds, losers get
     no row and fail closed with 409.
     """
-    row = await connection.fetchrow(
-        "UPDATE compliance.anonymization_run SET status = 'running', updated_at = now()"
-        " WHERE id = $1 AND tenant_id = $2 AND status = 'preview'"
-        " RETURNING id, scope, preview, preview_hash, confirmation, status,"
-        " cancel_requested, result, error, created_at, updated_at, expires_at,"
-        " finished_at, tenant_id, requested_by",
+    row = await update(
+        connection,
+        ANONYMIZATION_RUN,
         run_id,
-        tenant_id,
+        {"status": "running", "updated_at": NOW},
+        where={"status": "preview"},
+        tenant_id=tenant_id,
     )
     return _render(row) if row is not None else None
 
@@ -568,44 +571,47 @@ async def finish_run(
     result: dict[str, Any],
 ) -> None:
     """Mark a run done with the per-entity counts and scrubbed field names."""
-    await connection.execute(
-        "UPDATE compliance.anonymization_run SET status = 'done', result = $3::jsonb,"
-        " updated_at = now(), finished_at = now() WHERE id = $1 AND tenant_id = $2",
+    await update(
+        connection,
+        ANONYMIZATION_RUN,
         run_id,
-        tenant_id,
-        json.dumps(result),
+        {"status": "done", "result": json.dumps(result), "updated_at": NOW, "finished_at": NOW},
+        tenant_id=tenant_id,
     )
 
 
 async def fail_run(connection: Any, *, tenant_id: UUID, run_id: UUID, error: str) -> None:
     """Mark a run failed with the (secret-free) cause."""
-    await connection.execute(
-        "UPDATE compliance.anonymization_run SET status = 'failed', error = $3,"
-        " updated_at = now(), finished_at = now() WHERE id = $1 AND tenant_id = $2",
+    await update(
+        connection,
+        ANONYMIZATION_RUN,
         run_id,
-        tenant_id,
-        error[:2000],
+        {"status": "failed", "error": error[:2000], "updated_at": NOW, "finished_at": NOW},
+        tenant_id=tenant_id,
     )
 
 
 async def cancel_run(connection: Any, *, tenant_id: UUID, run_id: UUID) -> None:
     """Mark a run cancelled (the runner checks the flag between entities)."""
-    await connection.execute(
-        "UPDATE compliance.anonymization_run SET status = 'cancelled',"
-        " updated_at = now(), finished_at = now()"
-        " WHERE id = $1 AND tenant_id = $2 AND status IN ('preview', 'running')",
+    await update(
+        connection,
+        ANONYMIZATION_RUN,
         run_id,
-        tenant_id,
+        {"status": "cancelled", "updated_at": NOW, "finished_at": NOW},
+        where={"status": In(["preview", "running"])},
+        tenant_id=tenant_id,
     )
 
 
 async def request_run_cancel(connection: Any, *, tenant_id: UUID, run_id: UUID) -> None:
     """Flag a running anonymization for cancellation (checked between entities)."""
-    await connection.execute(
-        "UPDATE compliance.anonymization_run SET cancel_requested = true, updated_at = now()"
-        " WHERE id = $1 AND tenant_id = $2 AND status = 'running'",
+    await update(
+        connection,
+        ANONYMIZATION_RUN,
         run_id,
-        tenant_id,
+        {"cancel_requested": True, "updated_at": NOW},
+        where={"status": "running"},
+        tenant_id=tenant_id,
     )
 
 

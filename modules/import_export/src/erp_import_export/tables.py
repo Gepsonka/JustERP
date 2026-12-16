@@ -12,6 +12,47 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
+from erp_core.sdk import NOW, Table, insert, update
+
+TRANSFER_JOB = Table(
+    "import_export.transfer_job",
+    columns=(
+        "kind",
+        "entity_key",
+        "status",
+        "requested_by",
+        "params",
+        "file_name",
+        "content_type",
+        "file_data",
+        "result_name",
+        "result_type",
+        "result_data",
+        "total_rows",
+        "done_rows",
+        "failed_rows",
+        "summary",
+        "expires_at",
+        "updated_at",
+    ),
+)
+
+#: Columns ``update_job`` may set (the rest are fixed at creation).
+_UPDATABLE = frozenset(
+    {
+        "status",
+        "params",
+        "result_name",
+        "result_type",
+        "result_data",
+        "total_rows",
+        "done_rows",
+        "failed_rows",
+        "summary",
+        "expires_at",
+    }
+)
+
 _JOB_COLUMNS = (
     "id, tenant_id, kind, entity_key, status, requested_by, params,"
     " file_name, content_type,"
@@ -34,6 +75,15 @@ def _json_object(value: Any) -> dict[str, Any]:
             return {}
         return dict(parsed) if isinstance(parsed, dict) else {}
     return {}
+
+
+def _job_view(row: dict[str, Any]) -> dict[str, Any]:
+    """A stored row in the ``_JOB_COLUMNS`` shape: byte sizes, never the bytes."""
+    view = {key: value for key, value in row.items() if key not in ("file_data", "result_data")}
+    for column, size in (("file_data", "file_bytes"), ("result_data", "result_bytes")):
+        data = row.get(column)
+        view[size] = len(data) if data is not None else None
+    return view
 
 
 def _serialize_job(row: Any) -> dict[str, Any]:
@@ -66,23 +116,22 @@ async def create_job(
     total_rows: int = 0,
 ) -> dict[str, Any]:
     """Insert a transfer job row; return the rendered job."""
-    row = await connection.fetchrow(
-        "INSERT INTO import_export.transfer_job"
-        " (tenant_id, kind, entity_key, requested_by, params,"
-        "  file_name, content_type, file_data, total_rows)"
-        " VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9)"
-        f" RETURNING {_JOB_COLUMNS}",
-        tenant_id,
-        kind,
-        entity_key,
-        requested_by,
-        json.dumps(params),
-        file_name,
-        content_type,
-        file_data,
-        total_rows,
+    row = await insert(
+        connection,
+        TRANSFER_JOB,
+        {
+            "kind": kind,
+            "entity_key": entity_key,
+            "requested_by": requested_by,
+            "params": json.dumps(params),
+            "file_name": file_name,
+            "content_type": content_type,
+            "file_data": file_data,
+            "total_rows": total_rows,
+        },
+        tenant_id=tenant_id,
     )
-    return _serialize_job(row)
+    return _serialize_job(_job_view(row))
 
 
 async def get_job(connection: Any, *, tenant_id: UUID, job_id: UUID) -> dict[str, Any] | None:
@@ -120,30 +169,13 @@ async def get_job_result(
 
 async def update_job(connection: Any, *, tenant_id: UUID, job_id: UUID, **fields: Any) -> None:
     """Update whitelisted job columns of one job of ``tenant_id``."""
-    allowed = {
-        "status",
-        "params",
-        "result_name",
-        "result_type",
-        "result_data",
-        "total_rows",
-        "done_rows",
-        "failed_rows",
-        "summary",
-        "expires_at",
-    }
-    assignments: list[str] = []
-    values: list[Any] = [tenant_id]
+    values: dict[str, Any] = {}
     for key, value in fields.items():
-        if key not in allowed:
+        if key not in _UPDATABLE:
             raise ValueError(f"transfer_job: cannot update {key!r}")
-        values.append(json.dumps(value) if key in ("params", "summary") else value)
-        assignments.append(f"{key} = ${len(values)}")
-    if not assignments:
+        values[key] = json.dumps(value) if key in ("params", "summary") else value
+    if not values:
         return
-    values.append(job_id)
-    await connection.execute(
-        f"UPDATE import_export.transfer_job SET {', '.join(assignments)},"
-        f" updated_at = now() WHERE tenant_id = $1 AND id = ${len(values)}",
-        *values,
+    await update(
+        connection, TRANSFER_JOB, job_id, {**values, "updated_at": NOW}, tenant_id=tenant_id
     )

@@ -48,8 +48,21 @@ from erp_core import errors
 from erp_core.config_kinds.canonical import hash_canonical
 from erp_core.config_kinds.model import ApplyContext, ConfigKind
 from erp_core.config_kinds.registry import identify, register_config_kind
+from erp_core.data.writes import (
+    NOW,
+    Excluded,
+    In,
+    Increment,
+    Table,
+    delete_where,
+    insert,
+    insert_many,
+    update,
+    upsert,
+)
 from erp_core.db import EngineConnection, EngineTransaction
 from erp_core.metadata.compiler import CompiledEntity, get_compiled_entity
+from erp_core.metadata.customizations import CUSTOMIZATION
 
 __all__ = [
     "KERNEL_KINDS",
@@ -60,6 +73,15 @@ __all__ = [
 _MODULE_NAME: Final = re.compile(r"^[a-z][a-z0-9_]*$")
 _ROLE_NAME_MIN: Final = 1
 _ROLE_NAME_MAX: Final = 100
+
+ROLE: Final = Table("core.role", columns=("name", "description"))
+ROLE_PROFILE: Final = Table("core.role_profile", columns=("name", "description"))
+ROLE_PROFILE_ROLE: Final = Table(
+    "core.role_profile_role", columns=("profile_id", "role_id"), key=("profile_id", "role_id")
+)
+MODULE_PROFILE: Final = Table(
+    "core.module_profile", columns=("name", "description", "blocked_modules")
+)
 
 
 def _coerce_json(value: Any) -> Any:
@@ -503,13 +525,15 @@ async def _apply_customization(ctx: ApplyContext, data: Mapping[str, Any], actio
         ]
         wanted = _customization_identifier({"target": target, "kind": kind, "payload": payload})
         assigned = identify("customizations", candidates)
-        for index, row in enumerate(rows):
-            if assigned[index] == wanted or _customization_identifier(candidates[index]) == wanted:
-                await ctx.connection.execute(
-                    "delete from meta.customization where tenant_id = $1 and id = $2",
-                    ctx.tenant_id,
-                    row["id"],
-                )
+        doomed = [
+            row["id"]
+            for index, row in enumerate(rows)
+            if assigned[index] == wanted or _customization_identifier(candidates[index]) == wanted
+        ]
+        if doomed:
+            await delete_where(
+                ctx.connection, CUSTOMIZATION, {"id": In(doomed)}, tenant_id=ctx.tenant_id
+            )
         from erp_core.metadata.compiler import invalidate_cached_entity
 
         entity_key = _resolve_entity(target, catalog.entities)
@@ -547,20 +571,23 @@ async def _apply_customization(ctx: ApplyContext, data: Mapping[str, Any], actio
             for row, candidate in zip(rows, candidates, strict=True)
             if _customization_identifier(candidate) == wanted
         ]
-    for row in matched:
-        await ctx.connection.execute(
-            "delete from meta.customization where tenant_id = $1 and id = $2",
-            ctx.tenant_id,
-            row["id"],
+    if matched:
+        await delete_where(
+            ctx.connection,
+            CUSTOMIZATION,
+            {"id": In([row["id"] for row in matched])},
+            tenant_id=ctx.tenant_id,
         )
-    await ctx.connection.execute(
-        "insert into meta.customization (tenant_id, target, kind, payload, created_by)"
-        " values ($1, $2, $3, $4::jsonb, $5)",
-        ctx.tenant_id,
-        target,
-        kind,
-        json.dumps(payload, sort_keys=True, default=str),
-        ctx.actor,
+    await insert(
+        ctx.connection,
+        CUSTOMIZATION,
+        {
+            "target": target,
+            "kind": kind,
+            "payload": json.dumps(payload, sort_keys=True, default=str),
+            "created_by": ctx.actor,
+        },
+        tenant_id=ctx.tenant_id,
     )
     from erp_core.metadata.compiler import invalidate_cached_entity
 
@@ -605,28 +632,23 @@ async def _apply_role(ctx: ApplyContext, data: Mapping[str, Any], action: str) -
                 "the Administrator role cannot be removed while its tenant exists",
                 field_errors=[{"field": "name", "message": "the Administrator role is protected"}],
             )
-        deleted = await ctx.connection.execute(
-            "delete from core.role where tenant_id = $1 and name = $2", ctx.tenant_id, name
-        )
-        if deleted.split()[-1] == "0":
+        deleted = await delete_where(ctx.connection, ROLE, {"name": name}, tenant_id=ctx.tenant_id)
+        if not deleted:
             return "skipped: role already absent"
         return "deleted"
     existing = await ctx.connection.fetchval(
         "select id from core.role where tenant_id = $1 and name = $2", ctx.tenant_id, name
     )
     if existing is None:
-        await ctx.connection.execute(
-            "insert into core.role (tenant_id, name, description) values ($1, $2, $3)",
-            ctx.tenant_id,
-            name,
-            description,
+        await insert(
+            ctx.connection,
+            ROLE,
+            {"name": name, "description": description},
+            tenant_id=ctx.tenant_id,
         )
         return "created"
-    await ctx.connection.execute(
-        "update core.role set description = $1 where tenant_id = $2 and id = $3",
-        description,
-        ctx.tenant_id,
-        existing,
+    await update(
+        ctx.connection, ROLE, existing, {"description": description}, tenant_id=ctx.tenant_id
     )
     return "updated"
 
@@ -708,10 +730,10 @@ async def _apply_role_profile(ctx: ApplyContext, data: Mapping[str, Any], action
             field_errors=[{"field": "description", "message": "must be a string or null"}],
         )
     if action == "delete":
-        deleted = await ctx.connection.execute(
-            "delete from core.role_profile where tenant_id = $1 and name = $2", ctx.tenant_id, name
+        deleted = await delete_where(
+            ctx.connection, ROLE_PROFILE, {"name": name}, tenant_id=ctx.tenant_id
         )
-        if deleted.split()[-1] == "0":
+        if not deleted:
             return "skipped: profile already absent"
         return "deleted"
     role_ids = await _resolve_role_ids(ctx, profile=name, roles=data.get("roles", []))
@@ -720,36 +742,33 @@ async def _apply_role_profile(ctx: ApplyContext, data: Mapping[str, Any], action
     )
     outcome = "created"
     if profile_id is None:
-        row = await ctx.connection.fetchrow(
-            "insert into core.role_profile (tenant_id, name, description)"
-            " values ($1, $2, $3) returning id",
-            ctx.tenant_id,
-            name,
-            description,
+        row = await insert(
+            ctx.connection,
+            ROLE_PROFILE,
+            {"name": name, "description": description},
+            tenant_id=ctx.tenant_id,
         )
-        assert row is not None
         profile_id = row["id"]
     else:
-        await ctx.connection.execute(
-            "update core.role_profile set description = $1 where tenant_id = $2 and id = $3",
-            description,
-            ctx.tenant_id,
+        await update(
+            ctx.connection,
+            ROLE_PROFILE,
             profile_id,
+            {"description": description},
+            tenant_id=ctx.tenant_id,
         )
-        await ctx.connection.execute(
-            "delete from core.role_profile_role where tenant_id = $1 and profile_id = $2",
-            ctx.tenant_id,
-            profile_id,
+        await delete_where(
+            ctx.connection, ROLE_PROFILE_ROLE, {"profile_id": profile_id}, tenant_id=ctx.tenant_id
         )
         outcome = "updated"
-    for role_id in role_ids:
-        await ctx.connection.execute(
-            "insert into core.role_profile_role (tenant_id, profile_id, role_id)"
-            " values ($1, $2, $3) on conflict do nothing",
-            ctx.tenant_id,
-            profile_id,
-            role_id,
-        )
+    # The profile has no bundled roles at this point, so only a repeated
+    # role name could collide (uq_role_profile_role): bundle each role once.
+    await insert_many(
+        ctx.connection,
+        ROLE_PROFILE_ROLE,
+        [{"profile_id": profile_id, "role_id": role_id} for role_id in dict.fromkeys(role_ids)],
+        tenant_id=ctx.tenant_id,
+    )
     return outcome
 
 
@@ -800,12 +819,10 @@ async def _apply_module_profile(ctx: ApplyContext, data: Mapping[str, Any], acti
             field_errors=[{"field": "description", "message": "must be a string or null"}],
         )
     if action == "delete":
-        deleted = await ctx.connection.execute(
-            "delete from core.module_profile where tenant_id = $1 and name = $2",
-            ctx.tenant_id,
-            name,
+        deleted = await delete_where(
+            ctx.connection, MODULE_PROFILE, {"name": name}, tenant_id=ctx.tenant_id
         )
-        if deleted.split()[-1] == "0":
+        if not deleted:
             return "skipped: profile already absent"
         return "deleted"
     blocked = _check_blocked_modules(name, data.get("blocked_modules", []))
@@ -813,22 +830,19 @@ async def _apply_module_profile(ctx: ApplyContext, data: Mapping[str, Any], acti
         "select id from core.module_profile where tenant_id = $1 and name = $2", ctx.tenant_id, name
     )
     if profile_id is None:
-        await ctx.connection.execute(
-            "insert into core.module_profile (tenant_id, name, description, blocked_modules)"
-            " values ($1, $2, $3, $4)",
-            ctx.tenant_id,
-            name,
-            description,
-            blocked,
+        await insert(
+            ctx.connection,
+            MODULE_PROFILE,
+            {"name": name, "description": description, "blocked_modules": blocked},
+            tenant_id=ctx.tenant_id,
         )
         return "created"
-    await ctx.connection.execute(
-        "update core.module_profile set description = $1, blocked_modules = $2"
-        " where tenant_id = $3 and id = $4",
-        description,
-        blocked,
-        ctx.tenant_id,
+    await update(
+        ctx.connection,
+        MODULE_PROFILE,
         profile_id,
+        {"description": description, "blocked_modules": blocked},
+        tenant_id=ctx.tenant_id,
     )
     return "updated"
 
@@ -1221,20 +1235,23 @@ async def _apply_settings(ctx: ApplyContext, data: Mapping[str, Any], action: st
         )
     assignments["name"] = document_name
     names = sorted(assignments)
-    columns_sql = ", ".join(f'"{name}"' for name in names)
-    placeholders = ", ".join(f"${index}" for index in range(2, 2 + len(names)))
-    updates_sql = ", ".join(f'"{name}" = excluded."{name}"' for name in names)
+    singleton = Table(
+        f"{schema}.{table}",
+        columns=(*names, "created_by", "modified_at", "version"),
+        tenant_column="tenant_id",
+    )
     try:
-        await ctx.connection.execute(
-            f'insert into "{schema}"."{table}" (tenant_id, {columns_sql}, created_by)'
-            f" values ($1, {placeholders}, ${2 + len(names)})"
-            " on conflict (tenant_id) do update set "
-            + updates_sql
-            + ", modified_at = now(), version = "
-            + f'"{table}".version + 1',
-            ctx.tenant_id,
-            *[assignments[name] for name in names],
-            ctx.actor,
+        await upsert(
+            ctx.connection,
+            singleton,
+            {**{name: assignments[name] for name in names}, "created_by": ctx.actor},
+            conflict=["tenant_id"],
+            update={
+                **dict.fromkeys(names, Excluded()),
+                "modified_at": NOW,
+                "version": Increment(1),
+            },
+            tenant_id=ctx.tenant_id,
         )
     except Exception as exc:
         message = str(exc)

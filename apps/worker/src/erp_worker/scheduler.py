@@ -23,11 +23,14 @@ from datetime import datetime
 from uuid import UUID
 
 import asyncpg
+from erp_core.data import Table, upsert
 from erp_core.jobs import ScheduleRegistry, cron_next_after
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from erp_worker.runner import SCHEDULER_LOCK_KEY, enqueue_job, scheduled_tick_id, utcnow
+
+SCHEDULE_STATE = Table("events.schedule_state", columns=("last_enqueued_at",), key=("schedule",))
 
 logger = logging.getLogger(__name__)
 
@@ -132,14 +135,13 @@ async def run_tick(
                         },
                         event_id=scheduled_tick_id(str(spec), tenant_id, fire_time),
                     )
-                    await connection.execute(
-                        "INSERT INTO events.schedule_state (schedule, tenant_id, last_enqueued_at)"
-                        " VALUES ($1, $2, $3)"
-                        " ON CONFLICT (schedule, tenant_id) DO UPDATE"
-                        " SET last_enqueued_at = EXCLUDED.last_enqueued_at",
-                        str(spec),
-                        tenant_id,
-                        fire_time,
+                    await upsert(
+                        connection,
+                        SCHEDULE_STATE,
+                        {"schedule": str(spec), "last_enqueued_at": fire_time},
+                        conflict=["schedule"],
+                        update=["last_enqueued_at"],
+                        tenant_id=tenant_id,
                     )
                     enqueued += 1
                 fired.append(str(spec))

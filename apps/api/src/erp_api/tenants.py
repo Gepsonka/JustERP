@@ -10,9 +10,11 @@ validated against these settings.
 
 from __future__ import annotations
 
+from typing import Any
 from uuid import UUID
 
 from erp_core import errors
+from erp_core.data import NOW, Table, update_where
 from erp_core.deps import CurrentContext, TransactionContext
 from fastapi import Depends
 from fastapi.routing import APIRouter
@@ -21,6 +23,13 @@ from pydantic import BaseModel, ConfigDict
 from erp_api.access import ADMIN_ROLES
 from erp_api.i18n import fetch_tenant_language, validate_tenant_languages
 from erp_api.ratelimit import require_rate_limit
+
+#: ``core.tenant`` is keyed by its own ``id``, which is the tenant column.
+TENANT = Table(
+    "core.tenant",
+    columns=("default_language", "allowed_languages", "modified_at"),
+    tenant_column="id",
+)
 
 router = APIRouter(
     prefix="/api/v1/tenants", tags=["tenants"], dependencies=[Depends(require_rate_limit)]
@@ -109,18 +118,12 @@ async def update_current_tenant(
         body.allowed_languages if body.allowed_languages is not None else configured,
     )
     # validate_tenant_languages normalizes; write only what the caller sent.
+    changes: dict[str, Any] = {"modified_at": NOW}
     if body.default_language is not None:
-        await tx.connection.execute(
-            "UPDATE core.tenant SET default_language = $2, modified_at = now() WHERE id = $1",
-            tenant_id,
-            new_default,
-        )
+        changes["default_language"] = new_default
     if body.allowed_languages is not None:
-        await tx.connection.execute(
-            "UPDATE core.tenant SET allowed_languages = $2, modified_at = now() WHERE id = $1",
-            tenant_id,
-            new_allowed,
-        )
+        changes["allowed_languages"] = new_allowed
+    await update_where(tx.connection, TENANT, changes, {})
     return await read_current_tenant(ctx, tx)
 
 

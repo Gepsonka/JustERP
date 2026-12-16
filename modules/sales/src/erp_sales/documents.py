@@ -22,6 +22,7 @@ from uuid import UUID
 
 import asyncpg
 from erp_core import errors
+from erp_core.sdk import NOW, Table, update
 from erp_core.services import get_service_registry
 
 from erp_sales.pricing import PRICING_SERVICE, DefaultPricingService
@@ -42,6 +43,7 @@ __all__ = [
     "QUOTATION_LINE",
     "SALES_ORDER",
     "SALES_ORDER_LINE",
+    "WRITE_TABLES",
     "DocumentKind",
     "currency_rounding",
     "delivered_per_order_line",
@@ -89,6 +91,28 @@ DOCUMENT_KINDS: Final = {
         line_table="sales.delivery_note_line",
         date_field="posting_date",
     ),
+}
+
+#: Write-layer tables of the parents and lines, by table name.
+WRITE_TABLES: Final = {
+    table.name: table
+    for kind in DOCUMENT_KINDS.values()
+    for table in (
+        Table(
+            kind.parent_table,
+            columns=(
+                "subtotal",
+                "discount_total",
+                "tax_total",
+                "grand_total",
+                "status",
+                "stock_entry",
+                "deleted_at",
+                "modified_at",
+            ),
+        ),
+        Table(kind.line_table, columns=("rate", "amount")),
+    )
 }
 
 
@@ -197,6 +221,7 @@ async def recalculate_totals(
     else:
         customer_id = None
     priced_lines: list[dict[str, Any]] = []
+    line_table = WRITE_TABLES[kind.line_table]
     for index, row in enumerate(rows):
         where = f"lines[{index}]"
         try:
@@ -241,11 +266,12 @@ async def recalculate_totals(
                     ],
                 )
             rate_raw = resolved
-            await connection.execute(
-                f"UPDATE {kind.line_table} SET rate = $1 WHERE id = $2 AND tenant_id = $3",
-                Decimal(str(resolved)),
+            await update(
+                connection,
+                line_table,
                 row["id"],
-                tenant_id,
+                {"rate": Decimal(str(resolved))},
+                tenant_id=tenant_id,
             )
         line = {
             "qty": row["qty"],
@@ -261,23 +287,22 @@ async def recalculate_totals(
                 field_errors=[{"field": where, "message": str(exc)}],
             ) from exc
         priced_lines.append(line)
-        await connection.execute(
-            f"UPDATE {kind.line_table} SET amount = $1 WHERE id = $2 AND tenant_id = $3",
-            priced.amount,
-            row["id"],
-            tenant_id,
+        await update(
+            connection, line_table, row["id"], {"amount": priced.amount}, tenant_id=tenant_id
         )
     totals = compute_totals(priced_lines, decimal_places=decimal_places, rounding=rounding)
-    await connection.execute(
-        f"UPDATE {kind.parent_table}"
-        " SET subtotal = $1, discount_total = $2, tax_total = $3, grand_total = $4,"
-        " modified_at = now() WHERE id = $5 AND tenant_id = $6",
-        totals.subtotal,
-        totals.discount_total,
-        totals.tax_total,
-        totals.grand_total,
+    await update(
+        connection,
+        WRITE_TABLES[kind.parent_table],
         document_id,
-        tenant_id,
+        {
+            "subtotal": totals.subtotal,
+            "discount_total": totals.discount_total,
+            "tax_total": totals.tax_total,
+            "grand_total": totals.grand_total,
+            "modified_at": NOW,
+        },
+        tenant_id=tenant_id,
     )
     return totals
 

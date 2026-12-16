@@ -29,6 +29,7 @@ from uuid import UUID
 
 from erp_core import errors
 from erp_core.attachments import sniff_image_type
+from erp_core.data import Table, delete_where, raw_write
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.metadata.theme import fetch_brand_asset
 from fastapi import Depends, File, Request, Response, UploadFile, status
@@ -57,6 +58,19 @@ _MAX_IMAGE_DIMENSION: Final = 2048
 _MAX_IMAGE_PIXELS: Final = 8_388_608
 
 _KINDS: Final = ("logo", "favicon")
+
+TENANT_ASSET: Final = Table(
+    "core.tenant_asset",
+    columns=(
+        "company_id",
+        "kind",
+        "media_type",
+        "data",
+        "byte_size",
+        "sha256",
+        "updated_at",
+    ),
+)
 
 
 class AssetMeta(BaseModel):
@@ -299,24 +313,30 @@ async def _branding(ctx: CurrentContext, tx: TransactionContext) -> BrandingResp
 async def _store_asset(
     kind: str, data: bytes, media_type: str, ctx: CurrentContext, tx: TransactionContext
 ) -> Any:
-    row = await tx.connection.fetchrow(
+    # The conflict target is a partial unique index, which the write
+    # layer's upsert cannot name: a raw upsert, still firing the hooks.
+    rows = await raw_write(
+        tx.connection,
+        TENANT_ASSET,
         "insert into core.tenant_asset"
         " (tenant_id, company_id, kind, media_type, data, byte_size, sha256)"
         " values ($1::uuid, null, $2, $3, $4, $5, $6)"
         " on conflict (tenant_id, kind) where company_id is null do update"
         " set media_type = excluded.media_type, data = excluded.data,"
         " byte_size = excluded.byte_size, sha256 = excluded.sha256, updated_at = now()"
-        " returning media_type, data, byte_size, sha256, updated_at",
+        " returning *",
         ctx.tenant_id,
         kind,
         media_type,
         data,
         len(data),
         hashlib.sha256(data).hexdigest(),
+        op="upsert",
+        pre_read={"kind": kind, "company_id": None},
     )
-    if row is None:  # pragma: no cover - INSERT ... RETURNING always yields a row
+    if not rows:  # pragma: no cover - INSERT ... RETURNING always yields a row
         raise errors.IntegrationError("Brand upload did not persist")
-    return row
+    return rows[0]
 
 
 async def _store_company_asset(
@@ -327,14 +347,17 @@ async def _store_company_asset(
     ctx: CurrentContext,
     tx: TransactionContext,
 ) -> Any:
-    row = await tx.connection.fetchrow(
+    # Partial unique index again (see _store_asset): a raw upsert.
+    rows = await raw_write(
+        tx.connection,
+        TENANT_ASSET,
         "insert into core.tenant_asset"
         " (tenant_id, company_id, kind, media_type, data, byte_size, sha256)"
         " values ($1::uuid, $2, $3, $4, $5, $6, $7)"
         " on conflict (tenant_id, company_id, kind) where company_id is not null do update"
         " set media_type = excluded.media_type, data = excluded.data,"
         " byte_size = excluded.byte_size, sha256 = excluded.sha256, updated_at = now()"
-        " returning media_type, data, byte_size, sha256, updated_at",
+        " returning *",
         ctx.tenant_id,
         company_id,
         kind,
@@ -342,31 +365,19 @@ async def _store_company_asset(
         data,
         len(data),
         hashlib.sha256(data).hexdigest(),
+        op="upsert",
+        pre_read={"company_id": company_id, "kind": kind},
     )
-    if row is None:  # pragma: no cover - INSERT ... RETURNING always yields a row
+    if not rows:  # pragma: no cover - INSERT ... RETURNING always yields a row
         raise errors.IntegrationError("Brand upload did not persist")
-    return row
+    return rows[0]
 
 
-async def _delete_asset(
-    kind: str, ctx: CurrentContext, tx: TransactionContext, company_id: UUID | None
-) -> None:
-    if company_id is None:
-        deleted = await tx.connection.execute(
-            "delete from core.tenant_asset"
-            " where tenant_id = $1::uuid and kind = $2 and company_id is null",
-            ctx.tenant_id,
-            kind,
-        )
-    else:
-        deleted = await tx.connection.execute(
-            "delete from core.tenant_asset"
-            " where tenant_id = $1::uuid and kind = $2 and company_id = $3",
-            ctx.tenant_id,
-            kind,
-            company_id,
-        )
-    if deleted.split()[-1] == "0":
+async def _delete_asset(kind: str, tx: TransactionContext, company_id: UUID | None) -> None:
+    deleted = await delete_where(
+        tx.connection, TENANT_ASSET, {"kind": kind, "company_id": company_id}
+    )
+    if not deleted:
         raise errors.NotFound(f"No {kind} is stored")
 
 
@@ -409,7 +420,7 @@ async def delete_asset(kind: str, ctx: CurrentContext, tx: TransactionContext) -
     """Remove one tenant brand file; the shell falls back to the default."""
     _require_admin(ctx)
     _check_kind(kind)
-    await _delete_asset(kind, ctx, tx, None)
+    await _delete_asset(kind, tx, None)
 
 
 @router.get(
@@ -498,7 +509,7 @@ async def delete_company_asset(
     _check_kind(kind)
     parsed = parse_company_id(company_id)
     await require_live_company(parsed, ctx, tx)
-    await _delete_asset(kind, ctx, tx, parsed)
+    await _delete_asset(kind, tx, parsed)
 
 
 @router.get(

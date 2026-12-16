@@ -24,6 +24,7 @@ from uuid import UUID
 
 from erp_core import errors
 from erp_core.data import register_tenant_function
+from erp_core.sdk import NOW, Excluded, Table, insert, insert_many, upsert
 
 from erp_notifications import defaults, templates
 from erp_notifications.queue import enqueue_email_job
@@ -61,6 +62,61 @@ EMAIL_PREFERENCE_ENTITY: Final[str] = "core.Notification"
 EMAIL_PREFERENCE_VIEW: Final[str] = "email"
 
 NOTIFY_JOB: Final[str] = "notifications.send_email"
+
+NOTIFICATION_TEMPLATE: Final = Table(
+    "notifications.notification_template",
+    columns=(
+        "name",
+        "template_key",
+        "subject",
+        "body_text",
+        "body_html",
+        "channels",
+        "link_entity",
+    ),
+)
+NOTIFICATION: Final = Table(
+    "notifications.notification",
+    columns=(
+        "user_id",
+        "template",
+        "subject",
+        "body_text",
+        "body_html",
+        "link_entity",
+        "link_id",
+        "read_at",
+    ),
+)
+NOTIFICATION_EMAIL: Final = Table(
+    "notifications.notification_email",
+    columns=(
+        "notification_id",
+        "to_user_id",
+        "to_email",
+        "subject",
+        "body_text",
+        "body_html",
+        "status",
+        "attempts",
+        "last_error",
+        "next_attempt_at",
+        "updated_at",
+    ),
+)
+USER_VIEW_SETTINGS: Final = Table(
+    "core.user_view_settings",
+    columns=(
+        "name",
+        "user_id",
+        "entity_key",
+        "view_type",
+        "settings",
+        "created_by",
+        "modified_at",
+        "modified_by",
+    ),
+)
 
 #: ``link_entity`` values become frontend record links
 #: (``/app/{entity}/{id}``), so they must be plain entity keys.
@@ -239,19 +295,20 @@ async def set_email_opt_out(
 ) -> None:
     """Persist the user's email preference (upsert, caller-scoped)."""
     settings = json.dumps({"email_enabled": not opted_out}, sort_keys=True)
-    await connection.execute(
-        "INSERT INTO core.user_view_settings"
-        " (tenant_id, name, user_id, entity_key, view_type, settings, created_by)"
-        " VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7)"
-        " ON CONFLICT (tenant_id, user_id, entity_key, view_type) DO UPDATE"
-        " SET settings = excluded.settings, modified_at = now(), modified_by = excluded.created_by",
-        tenant_id,
-        f"{user_id}/{EMAIL_PREFERENCE_ENTITY}/{EMAIL_PREFERENCE_VIEW}",
-        user_id,
-        EMAIL_PREFERENCE_ENTITY,
-        EMAIL_PREFERENCE_VIEW,
-        settings,
-        user_id,
+    await upsert(
+        connection,
+        USER_VIEW_SETTINGS,
+        {
+            "name": f"{user_id}/{EMAIL_PREFERENCE_ENTITY}/{EMAIL_PREFERENCE_VIEW}",
+            "user_id": user_id,
+            "entity_key": EMAIL_PREFERENCE_ENTITY,
+            "view_type": EMAIL_PREFERENCE_VIEW,
+            "settings": settings,
+            "created_by": user_id,
+        },
+        conflict=["user_id", "entity_key", "view_type"],
+        update={"settings": Excluded(), "modified_at": NOW, "modified_by": user_id},
+        tenant_id=tenant_id,
     )
 
 
@@ -364,24 +421,24 @@ async def notify(
         else None
     )
 
-    created: list[dict[str, Any]] = []
-    for recipient in members:
-        row = await connection.fetchrow(
-            "INSERT INTO notifications.notification"
-            " (tenant_id, user_id, template, subject, body_text, body_html, link_entity, link_id)"
-            " VALUES ($1, $2, $3, $4, $5, $6, $7, $8)"
-            " RETURNING id, user_id",
-            tenant_id,
-            recipient,
-            template,
-            subject,
-            body_text,
-            body_html,
-            entity,
-            parsed_link_id,
-        )
-        assert row is not None
-        created.append({"id": row["id"], "user_id": row["user_id"]})
+    rows = await insert_many(
+        connection,
+        NOTIFICATION,
+        [
+            {
+                "user_id": recipient,
+                "template": template,
+                "subject": subject,
+                "body_text": body_text,
+                "body_html": body_html,
+                "link_entity": entity,
+                "link_id": parsed_link_id,
+            }
+            for recipient in members
+        ],
+        tenant_id=tenant_id,
+    )
+    created: list[dict[str, Any]] = [{"id": row["id"], "user_id": row["user_id"]} for row in rows]
 
     emails: list[dict[str, Any]] = []
     if CHANNEL_EMAIL in wanted_channels:
@@ -393,41 +450,40 @@ async def notify(
                 "SELECT notifications.recipient_email($1, $2)", tenant_id, recipient
             )
             if not address or "\r" in address or "\n" in address:
-                email_row = await connection.fetchrow(
-                    "INSERT INTO notifications.notification_email"
-                    " (tenant_id, notification_id, to_user_id, to_email, subject,"
-                    "  body_text, body_html, status, attempts, last_error)"
-                    " VALUES ($1, $2, $3, $4, $5, $6, $7, 'dead', 0,"
-                    "  'no email address for this user')"
-                    " RETURNING id, to_user_id",
-                    tenant_id,
-                    item["id"],
-                    recipient,
-                    address or "",
-                    subject,
-                    body_text,
-                    body_html,
+                email_row = await insert(
+                    connection,
+                    NOTIFICATION_EMAIL,
+                    {
+                        "notification_id": item["id"],
+                        "to_user_id": recipient,
+                        "to_email": address or "",
+                        "subject": subject,
+                        "body_text": body_text,
+                        "body_html": body_html,
+                        "status": "dead",
+                        "attempts": 0,
+                        "last_error": "no email address for this user",
+                    },
+                    tenant_id=tenant_id,
                 )
-                assert email_row is not None
                 emails.append(
                     {"id": email_row["id"], "user_id": email_row["to_user_id"], "status": "dead"}
                 )
                 continue
-            email_row = await connection.fetchrow(
-                "INSERT INTO notifications.notification_email"
-                " (tenant_id, notification_id, to_user_id, to_email, subject,"
-                "  body_text, body_html, status)"
-                " VALUES ($1, $2, $3, $4, $5, $6, $7, 'queued')"
-                " RETURNING id, to_user_id",
-                tenant_id,
-                item["id"],
-                recipient,
-                address,
-                subject,
-                body_text,
-                body_html,
+            email_row = await insert(
+                connection,
+                NOTIFICATION_EMAIL,
+                {
+                    "notification_id": item["id"],
+                    "to_user_id": recipient,
+                    "to_email": address,
+                    "subject": subject,
+                    "body_text": body_text,
+                    "body_html": body_html,
+                    "status": "queued",
+                },
+                tenant_id=tenant_id,
             )
-            assert email_row is not None
             await enqueue_email_job(
                 connection,
                 queue="default",

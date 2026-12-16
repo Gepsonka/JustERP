@@ -33,6 +33,7 @@ from urllib.parse import parse_qs, urlsplit, urlunsplit
 
 import asyncpg
 import typer
+from erp_core.data import Table, insert
 from erp_core.db import resolve_database_url
 
 from erp_cli.common import repo_root
@@ -60,6 +61,11 @@ __all__ = [
 #: Distinct from the module migration lock (939407) and the worker
 #: scheduler leadership key (939472).
 PLATFORM_MIGRATION_LOCK_KEY: Final[int] = 939406
+
+#: The tracking table every applied platform migration is recorded in.
+PLATFORM_MIGRATIONS: Final = Table(
+    "migrations.platform_migrations", columns=("name", "checksum"), key=("version",)
+)
 
 #: Hosts ``erp db reset`` accepts: the local machine only.
 LOCAL_HOSTS: Final[frozenset[str]] = frozenset({"localhost", "127.0.0.1", "::1"})
@@ -252,12 +258,14 @@ async def apply_platform_migrations(
             try:
                 async with conn.transaction():
                     await conn.execute(sql)
-                    await conn.execute(
-                        "insert into migrations.platform_migrations (version, name, checksum)"
-                        " values ($1, $2, $3)",
-                        migration.version,
-                        migration.name,
-                        migration.checksum,
+                    await insert(
+                        conn,
+                        PLATFORM_MIGRATIONS,
+                        {
+                            "version": migration.version,
+                            "name": migration.name,
+                            "checksum": migration.checksum,
+                        },
                     )
             except asyncpg.PostgresError as exc:
                 raise PlatformMigrationError(

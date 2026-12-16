@@ -28,6 +28,7 @@ from uuid import UUID
 import asyncpg
 from erp_core import errors
 from erp_core.ledger import reverse_entries
+from erp_core.sdk import update_where
 from erp_core.services import ServiceRegistry
 from erp_core.tax import (
     TaxProvider,
@@ -56,7 +57,7 @@ from erp_invoicing.documents import (
 )
 from erp_invoicing.money import BASE_PLACES, MAX_AMOUNT, allocate_cents, to_decimal
 from erp_invoicing.source_validation import validate_sources, validation_source
-from erp_invoicing.tax import TaxRow, load_tax_lines, tax_table
+from erp_invoicing.tax import TaxRow, load_tax_lines, tax_write_table
 
 __all__ = [
     "POSTING_SERVICE",
@@ -434,13 +435,12 @@ async def _store_tax_accounts(
     """Persist the primary tax account on every stored tax row (one UPDATE)."""
     if account is None:
         return
-    await connection.execute(
-        f"UPDATE {tax_table(kind)} SET tax_account = $1"
-        " WHERE tenant_id = $2 AND parent_id = $3 AND parent_field = $4",
-        account,
-        tenant_id,
-        invoice_id,
-        "tax_breakdown",
+    await update_where(
+        connection,
+        tax_write_table(kind),
+        {"tax_account": account},
+        {"parent_id": invoice_id, "parent_field": "tax_breakdown"},
+        tenant_id=tenant_id,
     )
 
 

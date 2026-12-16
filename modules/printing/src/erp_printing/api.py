@@ -36,13 +36,22 @@ from erp_core.deps import CurrentContext, RequestContext, TransactionContext
 from erp_core.metadata.compiler import get_compiled_entity
 from erp_core.permissions import require_permission
 from erp_core.sdk import (
+    NOW,
     EngineHandle,
     EngineRegistries,
+    Increment,
+    Ne,
+    Table,
     ensure_any_grant,
     get_engine_registries,
+    insert,
+    insert_many,
     list_documents,
     permission_bundle,
+    raw_write,
     read_document,
+    update,
+    update_where,
 )
 from erp_core.storage import s3_settings_from_env
 from fastapi import APIRouter, Depends, Query, Response
@@ -51,6 +60,7 @@ from pydantic import BaseModel, Field
 from erp_printing.batches import (
     MAX_BATCH_DOCUMENTS,
     MAX_LIST_ROWS,
+    PRINT_BATCH,
     download_url_for_batch,
     emit_batch_requested,
 )
@@ -63,6 +73,9 @@ from erp_printing.sandbox import (
 from erp_printing.sanitize import PREVIEW_CSP, sanitize_preview_html
 from erp_printing.service import (
     MAX_SNAPSHOT_BYTES,
+    PRINT_FORMAT,
+    PRINT_FORMAT_VERSION,
+    PRINT_JOB,
     build_template_context,
     download_url_for_job,
     emit_render_requested,
@@ -77,6 +90,19 @@ from erp_printing.service import (
 )
 
 __all__ = ["router"]
+
+PRINT_LOG = Table(
+    "printing.print_log",
+    columns=(
+        "name",
+        "entity_key",
+        "document_id",
+        "format_id",
+        "format_version",
+        "output_kind",
+        "requested_by",
+    ),
+)
 
 FORMAT = "printing.PrintFormat"
 JOB = "printing.PrintJob"
@@ -422,13 +448,12 @@ async def _load_format_or_404(tx: TransactionContext, ctx: CurrentContext, forma
 async def _clear_other_defaults(
     tx: TransactionContext, ctx: CurrentContext, *, entity_key: str, keep_id: UUID
 ) -> None:
-    await tx.connection.execute(
-        "UPDATE printing.print_format SET is_default = false, modified_at = now(),"
-        " version = version + 1 WHERE tenant_id = $1 AND entity_key = $2"
-        " AND id <> $3 AND is_default AND deleted_at IS NULL",
-        UUID(ctx.tenant_id),
-        entity_key,
-        keep_id,
+    await update_where(
+        tx.connection,
+        PRINT_FORMAT,
+        {"is_default": False, "modified_at": NOW, "version": Increment(1)},
+        {"entity_key": entity_key, "id": Ne(keep_id), "is_default": True, "deleted_at": None},
+        tenant_id=UUID(ctx.tenant_id),
     )
 
 
@@ -461,16 +486,23 @@ async def _require_document_print(
 
 
 async def _write_format_version(connection: Any, *, tenant_id: UUID, format_row: Any) -> None:
-    """Pin one immutable version row for the current format state."""
+    """Pin one immutable version row for the current format state.
+
+    ``ON CONFLICT DO NOTHING`` without a target skips both the unique name
+    and the partial ``(format_id, version_number)`` index, which the
+    upsert API cannot name: a raw write.
+    """
     version = int(format_row["template_version"] or 1)
-    await connection.execute(
+    await raw_write(
+        connection,
+        PRINT_FORMAT_VERSION,
         "INSERT INTO printing.print_format_version"
         " (tenant_id, name, format_id, version_number, entity_key, title,"
         "  template, header_html, footer_html, header_first_page_html,"
         "  footer_first_page_html, paper_size, orientation,"
         "  show_page_numbers, show_watermark)"
         " VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)"
-        " ON CONFLICT DO NOTHING",
+        " ON CONFLICT DO NOTHING RETURNING *",
         tenant_id,
         f"PRINTFVER-{str(format_row['id'])[:8]}-v{version}",
         format_row["id"],
@@ -486,6 +518,9 @@ async def _write_format_version(connection: Any, *, tenant_id: UUID, format_row:
         str(format_row.get("orientation") or "portrait"),
         bool(format_row.get("show_page_numbers", True)),
         bool(format_row.get("show_watermark", True)),
+        op="upsert",
+        pre_read={"format_id": format_row["id"], "version_number": version},
+        tenant_id=tenant_id,
     )
 
 
@@ -501,20 +536,40 @@ async def _write_print_log(
     requested_by: UUID,
 ) -> None:
     """Append the audit row for one queued render (pdf/html/email)."""
-    await connection.execute(
-        "INSERT INTO printing.print_log"
-        " (tenant_id, name, entity_key, document_id, format_id,"
-        "  format_version, output_kind, requested_by)"
-        " VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
-        tenant_id,
-        f"PRINTLOG-{uuid.uuid4().hex[:12]}",
-        entity_key,
-        document_id,
-        format_id,
-        format_version,
-        output_kind,
-        requested_by,
+    await insert(
+        connection,
+        PRINT_LOG,
+        _print_log_row(
+            entity_key=entity_key,
+            document_id=document_id,
+            format_id=format_id,
+            format_version=format_version,
+            output_kind=output_kind,
+            requested_by=requested_by,
+        ),
+        tenant_id=tenant_id,
     )
+
+
+def _print_log_row(
+    *,
+    entity_key: str,
+    document_id: UUID | None,
+    format_id: UUID | None,
+    format_version: int,
+    output_kind: str,
+    requested_by: UUID,
+) -> dict[str, Any]:
+    """One ``printing.print_log`` row (a fresh name per render)."""
+    return {
+        "name": f"PRINTLOG-{uuid.uuid4().hex[:12]}",
+        "entity_key": entity_key,
+        "document_id": document_id,
+        "format_id": format_id,
+        "format_version": format_version,
+        "output_kind": output_kind,
+        "requested_by": requested_by,
+    }
 
 
 def _log_to_out(row: Any) -> PrintLogOut:
@@ -835,48 +890,39 @@ async def create_format(
         raise errors.ValidationError(f"unknown entity {body.entity!r}") from exc
     _ = compiled
     try:
-        row = await tx.connection.fetchrow(
-            "INSERT INTO printing.print_format (tenant_id, name, entity_key, title,"
-            " template, header_html, footer_html, header_first_page_html,"
-            " footer_first_page_html, paper_size, orientation,"
-            " margin_top_mm, margin_bottom_mm, margin_left_mm, margin_right_mm,"
-            " custom_width_mm, custom_height_mm, show_page_numbers, show_watermark,"
-            " is_default, disabled, is_system, template_version)"
-            " VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,"
-            " $14, $15, $16, $17, $18, $19, $20, $21, false, 1)"
-            " RETURNING id, name, entity_key, title, template, header_html, footer_html,"
-            " header_first_page_html, footer_first_page_html,"
-            " paper_size, orientation, margin_top_mm, margin_bottom_mm,"
-            " margin_left_mm, margin_right_mm, custom_width_mm, custom_height_mm,"
-            " show_page_numbers, show_watermark,"
-            " is_default, disabled, is_system, template_version",
-            UUID(ctx.tenant_id),
-            f"PRINTF-{body.title}",
-            body.entity,
-            body.title,
-            body.template,
-            body.header_html,
-            body.footer_html,
-            body.header_first_page_html,
-            body.footer_first_page_html,
-            body.paper_size,
-            body.orientation,
-            body.margin_top_mm,
-            body.margin_bottom_mm,
-            body.margin_left_mm,
-            body.margin_right_mm,
-            body.custom_width_mm,
-            body.custom_height_mm,
-            body.show_page_numbers,
-            body.show_watermark,
-            body.is_default,
-            body.disabled,
+        row = await insert(
+            tx.connection,
+            PRINT_FORMAT,
+            {
+                "name": f"PRINTF-{body.title}",
+                "entity_key": body.entity,
+                "title": body.title,
+                "template": body.template,
+                "header_html": body.header_html,
+                "footer_html": body.footer_html,
+                "header_first_page_html": body.header_first_page_html,
+                "footer_first_page_html": body.footer_first_page_html,
+                "paper_size": body.paper_size,
+                "orientation": body.orientation,
+                "margin_top_mm": body.margin_top_mm,
+                "margin_bottom_mm": body.margin_bottom_mm,
+                "margin_left_mm": body.margin_left_mm,
+                "margin_right_mm": body.margin_right_mm,
+                "custom_width_mm": body.custom_width_mm,
+                "custom_height_mm": body.custom_height_mm,
+                "show_page_numbers": body.show_page_numbers,
+                "show_watermark": body.show_watermark,
+                "is_default": body.is_default,
+                "disabled": body.disabled,
+                "is_system": False,
+                "template_version": 1,
+            },
+            tenant_id=UUID(ctx.tenant_id),
         )
     except asyncpg.UniqueViolationError as exc:
         raise errors.ConflictError(
             f"a print format titled {body.title!r} already exists for {body.entity}"
         ) from exc
-    assert row is not None
     await _write_format_version(tx.connection, tenant_id=UUID(ctx.tenant_id), format_row=row)
     if body.is_default:
         await _clear_other_defaults(tx, ctx, entity_key=body.entity, keep_id=row["id"])
@@ -996,26 +1042,18 @@ async def update_format(
         if "custom_height_mm" in updates
         else (row.get("custom_height_mm") if updates.get("paper_size") == "Custom" else None),
     )
-    # $1 is the tenant and $2 the format; the new values follow.
-    set_clauses = [f"{column} = ${index + 3}" for index, column in enumerate(updates)]
-    params: list[Any] = list(updates.values())
+    values: dict[str, Any] = dict(updates)
     if template_changed:
-        set_clauses.append("template_version = template_version + 1")
-    set_clauses.extend(("modified_at = now()", "version = version + 1"))
+        values["template_version"] = Increment(1)
+    values |= {"modified_at": NOW, "version": Increment(1)}
     try:
-        updated = await tx.connection.fetchrow(
-            "UPDATE printing.print_format"
-            f" SET {', '.join(set_clauses)}"
-            " WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL"
-            " RETURNING id, name, entity_key, title, template, header_html, footer_html,"
-            " header_first_page_html, footer_first_page_html,"
-            " paper_size, orientation, margin_top_mm, margin_bottom_mm,"
-            " margin_left_mm, margin_right_mm, custom_width_mm, custom_height_mm,"
-            " show_page_numbers, show_watermark,"
-            " is_default, disabled, is_system, template_version",
-            UUID(ctx.tenant_id),
+        updated = await update(
+            tx.connection,
+            PRINT_FORMAT,
             format_id,
-            *params,
+            values,
+            where={"deleted_at": None},
+            tenant_id=UUID(ctx.tenant_id),
         )
     except asyncpg.UniqueViolationError as exc:
         raise errors.ConflictError("that title is already used for this entity") from exc
@@ -1045,11 +1083,12 @@ async def delete_format(ctx: DeleteFormat, tx: TransactionContext, format_id: UU
         raise errors.ConflictError(
             "module print formats cannot be deleted: disable them or save an edited copy"
         )
-    await tx.connection.execute(
-        "UPDATE printing.print_format SET deleted_at = now(), modified_at = now()"
-        " WHERE id = $1 AND tenant_id = $2",
+    await update(
+        tx.connection,
+        PRINT_FORMAT,
         format_id,
-        UUID(ctx.tenant_id),
+        {"deleted_at": NOW, "modified_at": NOW},
+        tenant_id=UUID(ctx.tenant_id),
     )
     return Response(status_code=204)
 
@@ -1149,22 +1188,21 @@ async def render_document(
     if existing is not None:
         return await _job_response(tx, existing)
     try:
-        row = await tx.connection.fetchrow(
-            "INSERT INTO printing.print_job (tenant_id, name, format_id, entity_key,"
-            " document_id, document_version, format_version, document_snapshot,"
-            " status, requested_by)"
-            " VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, 'queued', $9)"
-            " RETURNING id, status, entity_key, document_id, format_id,"
-            " format_version, document_version, error, pdf_key, pdf_size",
-            tenant_id,
-            f"PRINTJOB-{body.document_id.hex[:8]}-{uuid.uuid4().hex[:8]}",
-            format_id,
-            body.entity,
-            body.document_id,
-            document_version,
-            format_version,
-            json.dumps(document, default=str),
-            UUID(ctx.user_id),
+        row = await insert(
+            tx.connection,
+            PRINT_JOB,
+            {
+                "name": f"PRINTJOB-{body.document_id.hex[:8]}-{uuid.uuid4().hex[:8]}",
+                "format_id": format_id,
+                "entity_key": body.entity,
+                "document_id": body.document_id,
+                "document_version": document_version,
+                "format_version": format_version,
+                "document_snapshot": json.dumps(document, default=str),
+                "status": "queued",
+                "requested_by": UUID(ctx.user_id),
+            },
+            tenant_id=tenant_id,
         )
     except asyncpg.UniqueViolationError:
         existing = await tx.connection.fetchrow(
@@ -1182,7 +1220,6 @@ async def render_document(
         )
         assert existing is not None
         return await _job_response(tx, existing)
-    assert row is not None
     await emit_render_requested(tx.connection, tenant_id=tenant_id, job_id=row["id"])
     await _write_print_log(
         tx.connection,
@@ -1293,26 +1330,23 @@ async def restore_version(
     if version is None:
         raise errors.NotFound(f"unknown version {body.version} for format {format_id}")
     await _validate_templates(str(version["template"]))
-    updated = await tx.connection.fetchrow(
-        "UPDATE printing.print_format SET title = $1, template = $2,"
-        " header_html = $3, footer_html = $4, paper_size = $5, orientation = $6,"
-        " template_version = template_version + 1,"
-        " modified_at = now(), version = version + 1"
-        " WHERE id = $7 AND tenant_id = $8 AND deleted_at IS NULL"
-        " RETURNING id, name, entity_key, title, template, header_html, footer_html,"
-        " header_first_page_html, footer_first_page_html,"
-        " paper_size, orientation, margin_top_mm, margin_bottom_mm,"
-        " margin_left_mm, margin_right_mm, custom_width_mm, custom_height_mm,"
-        " show_page_numbers, show_watermark,"
-        " is_default, disabled, is_system, template_version",
-        str(version["title"]),
-        str(version["template"]),
-        str(version["header_html"] or ""),
-        str(version["footer_html"] or ""),
-        str(version["paper_size"]),
-        str(version["orientation"]),
+    updated = await update(
+        tx.connection,
+        PRINT_FORMAT,
         format_id,
-        UUID(ctx.tenant_id),
+        {
+            "title": str(version["title"]),
+            "template": str(version["template"]),
+            "header_html": str(version["header_html"] or ""),
+            "footer_html": str(version["footer_html"] or ""),
+            "paper_size": str(version["paper_size"]),
+            "orientation": str(version["orientation"]),
+            "template_version": Increment(1),
+            "modified_at": NOW,
+            "version": Increment(1),
+        },
+        where={"deleted_at": None},
+        tenant_id=UUID(ctx.tenant_id),
     )
     assert updated is not None
     await _write_format_version(tx.connection, tenant_id=UUID(ctx.tenant_id), format_row=updated)
@@ -1428,30 +1462,32 @@ async def render_list(
         limit=body.limit,
     )
     tenant_id = UUID(ctx.tenant_id)
-    batch = await tx.connection.fetchrow(
-        "INSERT INTO printing.print_batch (tenant_id, name, entity_key, format_id,"
-        " format_version, mode, status, total, done_count, document_ids,"
-        " list_params, document_snapshots, list_columns, requested_by)"
-        " VALUES ($1, $2, $3, NULL, 1, 'list', 'queued', $4, 0, '{}',"
-        " $5::jsonb, $6::jsonb, $7::jsonb, $8)"
-        " RETURNING id, status, entity_key, mode, total, done_count,"
-        " error, result_key, result_size, result_mime",
-        tenant_id,
-        f"PRINTBATCH-{uuid.uuid4().hex[:8]}",
-        body.entity,
-        len(rows),
-        json.dumps(
-            {
-                "filters": body.filters,
-                "order_by": body.order_by,
-                "title": body.title or body.entity,
-            }
-        ),
-        json.dumps(rows, default=str),
-        json.dumps(columns),
-        UUID(ctx.user_id),
+    batch = await insert(
+        tx.connection,
+        PRINT_BATCH,
+        {
+            "name": f"PRINTBATCH-{uuid.uuid4().hex[:8]}",
+            "entity_key": body.entity,
+            "format_id": None,
+            "format_version": 1,
+            "mode": "list",
+            "status": "queued",
+            "total": len(rows),
+            "done_count": 0,
+            "document_ids": [],
+            "list_params": json.dumps(
+                {
+                    "filters": body.filters,
+                    "order_by": body.order_by,
+                    "title": body.title or body.entity,
+                }
+            ),
+            "document_snapshots": json.dumps(rows, default=str),
+            "list_columns": json.dumps(columns),
+            "requested_by": UUID(ctx.user_id),
+        },
+        tenant_id=tenant_id,
     )
-    assert batch is not None
     await emit_batch_requested(tx.connection, tenant_id=tenant_id, batch_id=batch["id"])
     await _write_print_log(
         tx.connection,
@@ -1529,43 +1565,45 @@ async def render_batch(
     tenant_id = UUID(ctx.tenant_id)
     format_id: UUID = default_format["id"]
     format_version = int(default_format["template_version"] or 1)
-    batch = await tx.connection.fetchrow(
-        "INSERT INTO printing.print_batch (tenant_id, name, entity_key, format_id,"
-        " format_version, mode, status, total, done_count, document_ids,"
-        " list_params, document_snapshots, list_columns, requested_by)"
-        " VALUES ($1, $2, $3, $4, $5, $6, 'queued', $7, 0, $8::uuid[],"
-        " '{}'::jsonb, $9::jsonb, '[]'::jsonb, $10)"
-        " RETURNING id, status, entity_key, mode, total, done_count,"
-        " error, result_key, result_size, result_mime",
-        tenant_id,
-        f"PRINTBATCH-{uuid.uuid4().hex[:8]}",
-        body.entity,
-        format_id,
-        format_version,
-        body.mode,
-        len(snapshots),
-        list(body.document_ids),
-        json.dumps(snapshots, default=str),
-        UUID(ctx.user_id),
+    batch = await insert(
+        tx.connection,
+        PRINT_BATCH,
+        {
+            "name": f"PRINTBATCH-{uuid.uuid4().hex[:8]}",
+            "entity_key": body.entity,
+            "format_id": format_id,
+            "format_version": format_version,
+            "mode": body.mode,
+            "status": "queued",
+            "total": len(snapshots),
+            "done_count": 0,
+            "document_ids": list(body.document_ids),
+            "list_params": "{}",
+            "document_snapshots": json.dumps(snapshots, default=str),
+            "list_columns": "[]",
+            "requested_by": UUID(ctx.user_id),
+        },
+        tenant_id=tenant_id,
     )
-    assert batch is not None
     await emit_batch_requested(tx.connection, tenant_id=tenant_id, batch_id=batch["id"])
+    log_rows: list[dict[str, Any]] = []
     for snapshot in snapshots:
         snapshot_id = snapshot.get("id")
         try:
             parsed_id = UUID(str(snapshot_id)) if snapshot_id else None
         except ValueError:
             parsed_id = None
-        await _write_print_log(
-            tx.connection,
-            tenant_id=tenant_id,
-            entity_key=body.entity,
-            document_id=parsed_id,
-            format_id=format_id,
-            format_version=format_version,
-            output_kind="pdf",
-            requested_by=UUID(ctx.user_id),
+        log_rows.append(
+            _print_log_row(
+                entity_key=body.entity,
+                document_id=parsed_id,
+                format_id=format_id,
+                format_version=format_version,
+                output_kind="pdf",
+                requested_by=UUID(ctx.user_id),
+            )
         )
+    await insert_many(tx.connection, PRINT_LOG, log_rows, tenant_id=tenant_id)
     return await _batch_response(tx, batch)
 
 

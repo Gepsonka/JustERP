@@ -29,7 +29,9 @@ from typing import Any, Final
 from uuid import UUID
 
 from erp_core import errors
+from erp_core.data import NOW, Excluded, Table, delete_where, raw_write, upsert
 from erp_core.deps import CurrentContext, TransactionContext
+from erp_core.metadata.customizations import CUSTOMIZATION
 from erp_core.metadata.theme import (
     company_id_for_target,
     company_theme_target,
@@ -60,6 +62,20 @@ _MODE_ENTITY: Final = "theme"
 _MODE_VIEW: Final = "mode"
 _MODES: Final = frozenset({"light", "dark", "system"})
 _DEFAULT_MODE: Final = "system"
+
+USER_VIEW_SETTINGS: Final = Table(
+    "core.user_view_settings",
+    columns=(
+        "name",
+        "user_id",
+        "entity_key",
+        "view_type",
+        "settings",
+        "created_by",
+        "modified_by",
+        "modified_at",
+    ),
+)
 
 
 class ThemeResponse(BaseModel):
@@ -230,16 +246,23 @@ async def write_theme(
     css = theme_to_css(resolved)
     etag = _etag_for(css)
     author = created_by(ctx)
-    await tx.connection.execute(
+    # The conflict target is a partial unique index, which the write
+    # layer's upsert cannot name: a raw upsert, still firing the hooks.
+    await raw_write(
+        tx.connection,
+        CUSTOMIZATION,
         "insert into meta.customization (tenant_id, target, kind, payload, created_by)"
         " values ($1::uuid, $2, $3, $4::jsonb, $5)"
         " on conflict (tenant_id) where target = 'theme' and kind = 'theme' do update"
-        " set payload = excluded.payload, updated_at = now()",
+        " set payload = excluded.payload, updated_at = now()"
+        " returning *",
         ctx.tenant_id,
         _TARGET,
         _KIND,
         json.dumps(body, sort_keys=True),
         author,
+        op="upsert",
+        pre_read={"target": _TARGET, "kind": _KIND},
     )
     response.headers["ETag"] = etag
     return ThemeResponse(id=resolved.id, name=resolved.name, override=body, css=css, etag=etag)
@@ -262,12 +285,7 @@ async def delete_theme(ctx: CurrentContext, tx: TransactionContext) -> None:
     holds.
     """
     require_admin(ctx, action="Theme writes")
-    await tx.connection.execute(
-        "delete from meta.customization where tenant_id = $1::uuid and target = $2 and kind = $3",
-        ctx.tenant_id,
-        _TARGET,
-        _KIND,
-    )
+    await delete_where(tx.connection, CUSTOMIZATION, {"target": _TARGET, "kind": _KIND})
 
 
 # ---------------------------------------------------------------------------
@@ -385,13 +403,7 @@ async def write_company_theme(
     if not theme_layer_has_tokens(body):
         # A layer with no token changes inherits the tenant theme: keep
         # no row so a cleared company falls back without a stale override.
-        await tx.connection.execute(
-            "delete from meta.customization"
-            " where tenant_id = $1::uuid and target = $2 and kind = $3",
-            ctx.tenant_id,
-            target,
-            _KIND,
-        )
+        await delete_where(tx.connection, CUSTOMIZATION, {"target": target, "kind": _KIND})
         effective = _effective_theme(tenant_layer, None, parsed)
         response.headers["ETag"] = effective.etag
         return effective
@@ -400,17 +412,23 @@ async def write_company_theme(
     if merged is None:  # pragma: no cover - body is always a mapping here
         merged = dict(body)
     validate_theme_override(merged)
-    await tx.connection.execute(
+    # Partial unique index again (see write_theme): a raw upsert.
+    await raw_write(
+        tx.connection,
+        CUSTOMIZATION,
         "insert into meta.customization (tenant_id, target, kind, payload, created_by)"
         " values ($1::uuid, $2, $3, $4::jsonb, $5)"
         " on conflict (tenant_id, target)"
         " where kind = 'theme' and target like 'theme/company/%' do update"
-        " set payload = excluded.payload, updated_at = now()",
+        " set payload = excluded.payload, updated_at = now()"
+        " returning *",
         ctx.tenant_id,
         target,
         _KIND,
         json.dumps(body, sort_keys=True),
         created_by(ctx),
+        op="upsert",
+        pre_read={"target": target, "kind": _KIND},
     )
     effective = _effective_theme(tenant_layer, body, parsed)
     response.headers["ETag"] = effective.etag
@@ -433,13 +451,12 @@ async def delete_company_theme(
     require_admin(ctx, action="Theme writes")
     parsed = parse_company_id(company_id)
     await require_live_company(parsed, ctx, tx)
-    deleted = await tx.connection.execute(
-        "delete from meta.customization where tenant_id = $1::uuid and target = $2 and kind = $3",
-        ctx.tenant_id,
-        company_theme_target(str(parsed)),
-        _KIND,
+    deleted = await delete_where(
+        tx.connection,
+        CUSTOMIZATION,
+        {"target": company_theme_target(str(parsed)), "kind": _KIND},
     )
-    if deleted.split()[-1] == "0":
+    if not deleted:
         raise errors.NotFound(f"No theme is set for company {parsed}")
 
 
@@ -504,19 +521,19 @@ async def write_theme_mode(
         )
     user_id = _caller_user_id(ctx)
     raw = json.dumps({"mode": mode}, sort_keys=True, separators=(",", ":"))
-    await tx.connection.execute(
-        "insert into core.user_view_settings"
-        " (tenant_id, name, user_id, entity_key, view_type, settings, created_by)"
-        " values ($1::uuid, $2, $3, $4, $5, $6::jsonb, $7)"
-        " on conflict (tenant_id, user_id, entity_key, view_type) do update"
-        " set settings = excluded.settings, modified_at = now(), modified_by = excluded.created_by",
-        ctx.tenant_id,
-        _mode_settings_name(user_id),
-        user_id,
-        _MODE_ENTITY,
-        _MODE_VIEW,
-        raw,
-        user_id,
+    await upsert(
+        tx.connection,
+        USER_VIEW_SETTINGS,
+        {
+            "name": _mode_settings_name(user_id),
+            "user_id": user_id,
+            "entity_key": _MODE_ENTITY,
+            "view_type": _MODE_VIEW,
+            "settings": raw,
+            "created_by": user_id,
+        },
+        conflict=["user_id", "entity_key", "view_type"],
+        update={"settings": Excluded(), "modified_at": NOW, "modified_by": user_id},
     )
     # No metadata invalidation: the mode is a per-user setting (§8 layer 4),
     # not a compilation input, and never joins the metadata ETag.

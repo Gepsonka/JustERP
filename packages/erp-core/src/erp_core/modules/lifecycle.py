@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from erp_core.data.connection import TenantConnection
+from erp_core.data.writes import NOW, Excluded, In, Table, update_where, upsert_many
 from erp_core.db import EngineConnection
 from erp_core.modules.activation import DisablePlan, EnablePlan
 from erp_core.modules.errors import ModuleActivationError
@@ -76,6 +77,9 @@ def _scope(connection: EngineConnection, tenant_id: UUID) -> EngineConnection:
     return TenantConnection(connection, tenant_id)
 
 
+TENANT_MODULE = Table("meta.tenant_module", columns=("state", "updated_at"), key=("module",))
+
+
 async def apply_enable_plan(
     connection: EngineConnection,
     *,
@@ -104,15 +108,13 @@ async def apply_enable_plan(
                 list(plan.to_enable),
             )
             existing = {str(row["module"]): str(row["state"]) for row in rows}
-        for name in plan.to_enable:
-            await connection.execute(
-                "insert into meta.tenant_module (tenant_id, module, state)"
-                " values ($1, $2, 'enabled')"
-                " on conflict (tenant_id, module) do update"
-                " set state = 'enabled', updated_at = now()",
-                tenant_id,
-                name,
-            )
+        await upsert_many(
+            connection,
+            TENANT_MODULE,
+            [{"module": name, "state": "enabled"} for name in dict.fromkeys(plan.to_enable)],
+            conflict=["module"],
+            update={"state": Excluded(), "updated_at": NOW},
+        )
         for name in plan.to_enable:
             module = modules.get(name)
             if module is None:
@@ -144,12 +146,12 @@ async def apply_disable_plan(
     """Disable ``plan.to_disable`` for ``tenant_id`` (data kept, no hooks)."""
     async with connection.transaction():
         connection = _scope(connection, tenant_id)
-        for name in plan.to_disable:
-            await connection.execute(
-                "update meta.tenant_module set state = 'disabled', updated_at = now()"
-                " where tenant_id = $1 and module = $2",
-                tenant_id,
-                name,
+        if plan.to_disable:
+            await update_where(
+                connection,
+                TENANT_MODULE,
+                {"state": "disabled", "updated_at": NOW},
+                {"module": In(plan.to_disable)},
             )
     return tuple(plan.to_disable)
 

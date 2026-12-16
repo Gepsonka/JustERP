@@ -33,6 +33,7 @@ from erp_core.countries import (
     resolve_country_pack,
 )
 from erp_core.hooks import HookEvent
+from erp_core.sdk import NOW, raw_write, update
 
 from erp_invoicing import posting
 from erp_invoicing.currency import (
@@ -41,7 +42,13 @@ from erp_invoicing.currency import (
     currency_service,
     valid_currency_code,
 )
-from erp_invoicing.documents import InvoiceKind, kind_for, recalculate, to_date
+from erp_invoicing.documents import (
+    InvoiceKind,
+    kind_for,
+    parent_write_table,
+    recalculate,
+    to_date,
+)
 from erp_invoicing.money import to_decimal
 
 __all__ = ["HOOK_EVENTS", "PLAN_ATTR", "entity_hooks", "validate_settings"]
@@ -314,12 +321,18 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
         await posting.post_invoice(
             connection, tenant_id=tenant_id, plan=plan, services=ctx.services
         )
-        await connection.execute(
+        # Column-to-column assignment (outstanding = grand_total): raw_write.
+        await raw_write(
+            connection,
+            parent_write_table(kind),
             f"UPDATE {kind.parent_table} SET status = 'Unpaid',"
             " outstanding_amount = grand_total, modified_at = now()"
-            " WHERE id = $1 AND tenant_id = $2",
+            " WHERE id = $1 AND tenant_id = $2 RETURNING *",
             document_id,
             tenant_id,
+            op="update",
+            pre_read={"id": document_id},
+            tenant_id=tenant_id,
         )
 
     async def before_cancel(doc: Any, ctx: Any) -> None:
@@ -354,11 +367,12 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
         engine, tenant_id, document_id = _request_state(ctx, entity)
         if document_id is None:
             raise errors.IntegrationError(f"{entity} cancel hook has no document id")
-        await engine.tx.connection.execute(
-            f"UPDATE {kind.parent_table} SET status = 'Cancelled', outstanding_amount = 0,"
-            " modified_at = now() WHERE id = $1 AND tenant_id = $2",
+        await update(
+            engine.tx.connection,
+            parent_write_table(kind),
             document_id,
-            tenant_id,
+            {"status": "Cancelled", "outstanding_amount": 0, "modified_at": NOW},
+            tenant_id=tenant_id,
         )
 
     # Hook names must be unique in registration logs and metrics; the

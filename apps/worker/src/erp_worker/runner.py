@@ -44,6 +44,7 @@ if TYPE_CHECKING:
     from erp_core.services import ServiceRegistry
 
 import asyncpg
+from erp_core.data import NOW, Table, insert, update, upsert
 from erp_core.db import engine_transaction_for_job
 from erp_core.events import EventHandlerRegistry, WorkerEvent
 from erp_core.jobs import (
@@ -64,6 +65,16 @@ VISIBILITY_TIMEOUT_SECONDS: Final[int] = 60
 
 #: Advisory lock key for scheduler leadership (``pg_try_advisory_lock``).
 SCHEDULER_LOCK_KEY: Final[int] = 939472
+
+HANDLER_DELIVERIES: Final = Table(
+    "events.handler_deliveries",
+    columns=("attempts", "finished_at"),
+    key=("handler", "event_id"),
+)
+DEAD_LETTERS: Final = Table(
+    "events.dead_letters",
+    columns=("queue", "handler", "event_id", "message", "attempts", "last_error"),
+)
 
 
 class RunnerSettings(BaseSettings):
@@ -199,15 +210,12 @@ async def _claim_delivery(
     ran to completion (``done``) or is running concurrently (``inflight``)
     — either way the caller must not run side effects again.
     """
-    row = await connection.fetchrow(
-        "INSERT INTO events.handler_deliveries (tenant_id, handler, event_id, attempts)"
-        " VALUES ($1, $2, $3, $4)"
-        " ON CONFLICT (tenant_id, handler, event_id) DO NOTHING"
-        " RETURNING finished_at",
-        tenant_id,
-        handler,
-        event_id,
-        attempts,
+    row = await upsert(
+        connection,
+        HANDLER_DELIVERIES,
+        {"handler": handler, "event_id": event_id, "attempts": attempts},
+        conflict=["handler", "event_id"],
+        tenant_id=tenant_id,
     )
     if row is not None:
         return "run"
@@ -235,17 +243,18 @@ async def _file_dead_letter(
     last_error: str,
 ) -> None:
     """Record an exhausted message for ops triage (``events.dead_letters``)."""
-    await connection.execute(
-        "INSERT INTO events.dead_letters"
-        " (tenant_id, queue, handler, event_id, message, attempts, last_error)"
-        " VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7)",
-        tenant_id,
-        queue,
-        handler,
-        event_id,
-        json.dumps(dict(message)),
-        attempts,
-        last_error[:5000],
+    await insert(
+        connection,
+        DEAD_LETTERS,
+        {
+            "queue": queue,
+            "handler": handler,
+            "event_id": event_id,
+            "message": json.dumps(dict(message)),
+            "attempts": attempts,
+            "last_error": last_error[:5000],
+        },
+        tenant_id=tenant_id,
     )
 
 
@@ -298,12 +307,11 @@ async def run_event_handler(
             if claim == "inflight":
                 return HandlerOutcome(disposition="skipped_inflight")
             await _invoke(tx.connection)
-            await tx.connection.execute(
-                "UPDATE events.handler_deliveries SET finished_at = now()"
-                " WHERE tenant_id = $1 AND handler = $2 AND event_id = $3",
-                event.tenant_id,
-                handler_name,
-                event.event_id,
+            await update(
+                tx.connection,
+                HANDLER_DELIVERIES,
+                (handler_name, event.event_id),
+                {"finished_at": NOW},
             )
     except TimeoutError:
         logger.warning("handler %s timed out for event %s", handler_name, event.event_id)
@@ -355,12 +363,11 @@ async def run_job_handler(
                     return HandlerOutcome(disposition="skipped_inflight")
             await _invoke(tx.connection)
             if event_id is not None:
-                await tx.connection.execute(
-                    "UPDATE events.handler_deliveries SET finished_at = now()"
-                    " WHERE tenant_id = $1 AND handler = $2 AND event_id = $3",
-                    tenant_id,
-                    handler_name,
-                    event_id,
+                await update(
+                    tx.connection,
+                    HANDLER_DELIVERIES,
+                    (handler_name, event_id),
+                    {"finished_at": NOW},
                 )
     except TimeoutError:
         logger.warning("job %s timed out for tenant %s", handler_name, tenant_id)

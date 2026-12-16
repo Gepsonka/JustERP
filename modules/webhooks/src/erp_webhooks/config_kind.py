@@ -25,6 +25,9 @@ from erp_core.config_kinds.canonical import hash_canonical
 from erp_core.config_kinds.model import ApplyContext, ConfigKind
 from erp_core.config_kinds.safety import SECRET_REF_PREFIX, resolve_secret
 from erp_core.db import EngineConnection
+from erp_core.sdk import NOW, Increment, delete_where, insert, update
+
+from erp_webhooks.tables import WEBHOOK_SUBSCRIPTION, store_secret
 
 __all__ = ["WEBHOOKS_KIND"]
 
@@ -234,12 +237,10 @@ async def _apply_webhook(ctx: ApplyContext, data: Mapping[str, Any], action: str
             field_errors=[{"field": "name", "message": "webhooks module is not installed"}],
         )
     if action == "delete":
-        deleted = await ctx.connection.execute(
-            "delete from webhooks.webhook_subscription where tenant_id = $1 and name = $2",
-            ctx.tenant_id,
-            name,
+        deleted = await delete_where(
+            ctx.connection, WEBHOOK_SUBSCRIPTION, {"name": name}, tenant_id=ctx.tenant_id
         )
-        if deleted.split()[-1] == "0":
+        if not deleted:
             return "skipped: subscription already absent"
         return "deleted"
     ref = data.get("secret_ref")
@@ -265,38 +266,39 @@ async def _apply_webhook(ctx: ApplyContext, data: Mapping[str, Any], action: str
                 " in the target (set the variable or pass an explicit secret)",
                 field_errors=[{"field": "secret_ref", "message": "cannot be resolved"}],
             )
-        created = await ctx.connection.fetchrow(
-            "insert into webhooks.webhook_subscription"
-            " (tenant_id, name, title, target_url, event_types, active, created_by)"
-            " values ($1, $2, $3, $4, $5, $6, $7) returning id",
-            ctx.tenant_id,
-            name,
-            validated["title"],
-            validated["target_url"],
-            validated["event_types"],
-            validated["active"],
-            ctx.actor,
+        created = await insert(
+            ctx.connection,
+            WEBHOOK_SUBSCRIPTION,
+            {
+                "name": name,
+                "title": validated["title"],
+                "target_url": validated["target_url"],
+                "event_types": validated["event_types"],
+                "active": validated["active"],
+                "created_by": ctx.actor,
+            },
+            tenant_id=ctx.tenant_id,
         )
-        assert created is not None
-        await ctx.connection.execute(
-            "insert into webhooks.webhook_secret (subscription_id, tenant_id, secret_cipher)"
-            " values ($1, $2, $3) on conflict (tenant_id, subscription_id) do update"
-            " set secret_cipher = excluded.secret_cipher, rotated_at = now()",
-            created["id"],
-            ctx.tenant_id,
-            _encrypt_webhook_secret(plaintext),
+        await store_secret(
+            ctx.connection,
+            tenant_id=ctx.tenant_id,
+            subscription_id=created["id"],
+            cipher=_encrypt_webhook_secret(plaintext),
         )
         return "created"
-    await ctx.connection.execute(
-        "update webhooks.webhook_subscription set title = $1, target_url = $2,"
-        " event_types = $3, active = $4, modified_at = now(), version = version + 1"
-        " where id = $5 and tenant_id = $6",
-        validated["title"],
-        validated["target_url"],
-        validated["event_types"],
-        validated["active"],
+    await update(
+        ctx.connection,
+        WEBHOOK_SUBSCRIPTION,
         row["id"],
-        ctx.tenant_id,
+        {
+            "title": validated["title"],
+            "target_url": validated["target_url"],
+            "event_types": validated["event_types"],
+            "active": validated["active"],
+            "modified_at": NOW,
+            "version": Increment(1),
+        },
+        tenant_id=ctx.tenant_id,
     )
     has_secret = await ctx.connection.fetchval(
         "select exists (select 1 from webhooks.webhook_secret"
@@ -313,13 +315,11 @@ async def _apply_webhook(ctx: ApplyContext, data: Mapping[str, Any], action: str
                 f"webhook {name!r} has no secret and {ref!r} cannot be resolved",
                 field_errors=[{"field": "secret_ref", "message": "cannot be resolved"}],
             )
-        await ctx.connection.execute(
-            "insert into webhooks.webhook_secret (subscription_id, tenant_id, secret_cipher)"
-            " values ($1, $2, $3) on conflict (tenant_id, subscription_id) do update"
-            " set secret_cipher = excluded.secret_cipher, rotated_at = now()",
-            row["id"],
-            ctx.tenant_id,
-            _encrypt_webhook_secret(plaintext),
+        await store_secret(
+            ctx.connection,
+            tenant_id=ctx.tenant_id,
+            subscription_id=row["id"],
+            cipher=_encrypt_webhook_secret(plaintext),
         )
         return "updated (secret adopted)"
     return "updated (secret kept)"

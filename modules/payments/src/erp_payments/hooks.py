@@ -23,14 +23,17 @@ from uuid import UUID
 
 from erp_core import errors
 from erp_core.hooks import HookEvent
+from erp_core.sdk import NOW, update, update_where
 
 from erp_payments import posting
 from erp_payments.currency import valid_currency_code
 from erp_payments.documents import (
     ADVANCE_ACCOUNT,
+    ALLOCATION_TABLE,
     BANK_ACCOUNT,
     BANK_STATEMENT,
     BANK_STATEMENT_LINE,
+    ENTRY_TABLE,
     EXCHANGE_GAIN_LOSS_ACCOUNT,
     INVOICE_ENTITIES,
     PAYMENT_ENTRY,
@@ -189,14 +192,12 @@ def payment_entry_hooks() -> dict[HookEvent, Hook]:
         if invoice_service is None:  # pragma: no cover - prepare already refused
             raise errors.IntegrationError("invoicing service disappeared during submit")
         for item in plan.allocations:
-            await connection.execute(
-                "UPDATE payments.payment_allocation SET invoice_base_amount = $1"
-                " WHERE tenant_id = $2 AND parent_id = $3 AND invoice = $4"
-                " AND deleted_at IS NULL",
-                item.invoice_base_amount,
-                tenant_id,
-                document_id,
-                item.invoice_id,
+            await update_where(
+                connection,
+                ALLOCATION_TABLE,
+                {"invoice_base_amount": item.invoice_base_amount},
+                {"parent_id": document_id, "invoice": item.invoice_id, "deleted_at": None},
+                tenant_id=tenant_id,
             )
         await invoice_service.apply_allocations(
             connection,
@@ -210,16 +211,18 @@ def payment_entry_hooks() -> dict[HookEvent, Hook]:
                 for item in plan.allocations
             ],
         )
-        await connection.execute(
-            "UPDATE payments.payment_entry"
-            " SET status = 'Submitted', base_currency = $1, exchange_rate = $2,"
-            " unallocated_amount = $3, modified_at = now()"
-            " WHERE id = $4 AND tenant_id = $5",
-            plan.base_currency,
-            plan.exchange_rate,
-            plan.unallocated_amount,
+        await update(
+            connection,
+            ENTRY_TABLE,
             document_id,
-            tenant_id,
+            {
+                "status": "Submitted",
+                "base_currency": plan.base_currency,
+                "exchange_rate": plan.exchange_rate,
+                "unallocated_amount": plan.unallocated_amount,
+                "modified_at": NOW,
+            },
+            tenant_id=tenant_id,
         )
 
     async def before_cancel(doc: Any, ctx: Any) -> None:
@@ -276,11 +279,12 @@ def payment_entry_hooks() -> dict[HookEvent, Hook]:
         engine, tenant_id, document_id = _request_state(ctx, PAYMENT_ENTRY)
         if document_id is None:
             raise errors.IntegrationError(f"{PAYMENT_ENTRY} cancel hook has no document id")
-        await engine.tx.connection.execute(
-            "UPDATE payments.payment_entry SET status = 'Cancelled', modified_at = now()"
-            " WHERE id = $1 AND tenant_id = $2",
+        await update(
+            engine.tx.connection,
+            ENTRY_TABLE,
             document_id,
-            tenant_id,
+            {"status": "Cancelled", "modified_at": NOW},
+            tenant_id=tenant_id,
         )
 
     for hook in (

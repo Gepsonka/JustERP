@@ -24,6 +24,7 @@ from uuid import UUID
 
 from erp_core import errors
 from erp_core.deps import CurrentContext, TransactionContext
+from erp_core.sdk import NOW, delete, update, update_where
 from fastapi import APIRouter, Query
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -238,13 +239,14 @@ async def write_email_preference(
 async def mark_all_read(ctx: CurrentContext, tx: TransactionContext) -> ReadAllResult:
     """Mark every unread row of the caller read; returns how many."""
     user_id = _caller_user_id(ctx)
-    status = await tx.connection.execute(
-        "UPDATE notifications.notification SET read_at = now()"
-        " WHERE tenant_id = $1::uuid AND user_id = $2 AND read_at IS NULL",
-        ctx.tenant_id,
-        user_id,
+    rows = await update_where(
+        tx.connection,
+        notify_service.NOTIFICATION,
+        {"read_at": NOW},
+        {"user_id": user_id, "read_at": None},
+        tenant_id=ctx.tenant_id,
     )
-    return ReadAllResult(marked=int(status.split()[-1]))
+    return ReadAllResult(marked=len(rows))
 
 
 @router.post(
@@ -260,13 +262,13 @@ async def mark_read(
 ) -> NotificationItem:
     """Mark one of the caller's rows read; foreign ids 404."""
     user_id = _caller_user_id(ctx)
-    row = await tx.connection.fetchrow(
-        f"UPDATE notifications.notification SET read_at = now()"
-        f" WHERE tenant_id = $1::uuid AND user_id = $2 AND id = $3"
-        f" RETURNING {_NOTIFICATION_COLUMNS}",
-        ctx.tenant_id,
-        user_id,
+    row = await update(
+        tx.connection,
+        notify_service.NOTIFICATION,
         notification_id,
+        {"read_at": NOW},
+        where={"user_id": user_id},
+        tenant_id=ctx.tenant_id,
     )
     if row is None:
         raise errors.NotFound(f"Unknown notification {notification_id}")
@@ -286,13 +288,12 @@ async def delete_notification(
 ) -> None:
     """Delete one of the caller's rows; foreign ids 404."""
     user_id = _caller_user_id(ctx)
-    deleted = await tx.connection.fetchval(
-        "DELETE FROM notifications.notification"
-        " WHERE tenant_id = $1::uuid AND user_id = $2 AND id = $3"
-        " RETURNING id",
-        ctx.tenant_id,
-        user_id,
+    deleted = await delete(
+        tx.connection,
+        notify_service.NOTIFICATION,
         notification_id,
+        where={"user_id": user_id},
+        tenant_id=ctx.tenant_id,
     )
     if deleted is None:
         raise errors.NotFound(f"Unknown notification {notification_id}")

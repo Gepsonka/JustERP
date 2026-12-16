@@ -31,6 +31,7 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from erp_core import errors
+from erp_core.data.writes import NOW, Lt, Table, delete, delete_where, insert, update
 from erp_core.storage import (
     S3Settings,
     attachment_key,
@@ -58,6 +59,24 @@ __all__ = [
     "sniff_image_type",
     "storage_object_name",
 ]
+
+ATTACHMENT = Table(
+    "core.attachment",
+    columns=(
+        "parent_entity",
+        "parent_id",
+        "field_name",
+        "storage_key",
+        "filename",
+        "content_type",
+        "size_bytes",
+        "checksum_sha256",
+        "status",
+        "uploaded_by",
+        "attached_at",
+        "deleted_at",
+    ),
+)
 
 #: Default cap for one file (25 MiB); override with ``ATTACHMENTS_MAX_BYTES``.
 DEFAULT_MAX_BYTES = 25_000_000
@@ -297,21 +316,20 @@ async def request_upload(
         str(parent_id) if parent_id is not None else "unfiled",
         storage_object_name(safe_name),
     )
-    row = await connection.fetchrow(
-        """INSERT INTO core.attachment
-             (tenant_id, parent_entity, parent_id, field_name, storage_key,
-              filename, content_type, size_bytes, uploaded_by)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-           RETURNING id""",
-        tenant_id,
-        parent_entity,
-        parent_id,
-        field_name,
-        key,
-        safe_name,
-        declared_type,
-        size_bytes,
-        uploaded_by,
+    row = await insert(
+        connection,
+        ATTACHMENT,
+        {
+            "parent_entity": parent_entity,
+            "parent_id": parent_id,
+            "field_name": field_name,
+            "storage_key": key,
+            "filename": safe_name,
+            "content_type": declared_type,
+            "size_bytes": size_bytes,
+            "uploaded_by": uploaded_by,
+        },
+        tenant_id=tenant_id,
     )
     upload_url = presigned_put_url(
         s3,
@@ -408,14 +426,12 @@ async def finalize_upload(
                     {"field": "content_type", "message": "bytes are not that image type"}
                 ],
             )
-    updated = await connection.fetchrow(
-        """UPDATE core.attachment
-              SET status = 'attached', checksum_sha256 = $3, attached_at = now()
-            WHERE id = $1 AND tenant_id = $2
-            RETURNING *""",
+    updated = await update(
+        connection,
+        ATTACHMENT,
         row["id"],
-        tenant_id,
-        digest,
+        {"status": "attached", "checksum_sha256": digest, "attached_at": NOW},
+        tenant_id=tenant_id,
     )
     return _row_to_attachment(updated)
 
@@ -524,12 +540,12 @@ async def delete_attachment(connection: Any, *, tenant_id: uuid.UUID, attachment
     row = await _load_for_tenant(connection, tenant_id, attachment_id)
     if row["status"] == "deleted":
         return
-    await connection.execute(
-        """UPDATE core.attachment
-              SET status = 'deleted', deleted_at = now()
-            WHERE id = $1 AND tenant_id = $2""",
+    await update(
+        connection,
+        ATTACHMENT,
         row["id"],
-        tenant_id,
+        {"status": "deleted", "deleted_at": NOW},
+        tenant_id=tenant_id,
     )
 
 
@@ -578,18 +594,15 @@ async def claim_attachments(
                     {"field": field_name, "message": f"{candidate} belongs to another document"}
                 ],
             )
-        await connection.execute(
-            """UPDATE core.attachment
-                  SET parent_entity = $3, parent_id = $4, field_name = $5,
-                      status = 'attached',
-                      attached_at = COALESCE(attached_at, now())
-                WHERE id = $1 AND tenant_id = $2""",
-            candidate,
-            tenant_id,
-            parent_entity,
-            parent_id,
-            field_name,
-        )
+        changes: dict[str, Any] = {
+            "parent_entity": parent_entity,
+            "parent_id": parent_id,
+            "field_name": field_name,
+            "status": "attached",
+        }
+        if row["attached_at"] is None:
+            changes["attached_at"] = NOW
+        await update(connection, ATTACHMENT, candidate, changes, tenant_id=tenant_id)
         claimed.append(str(candidate))
     return claimed
 
@@ -633,13 +646,16 @@ async def purge_attachments(
         else:
             stats["skipped"] += 1
 
-    removed = await connection.fetch(
-        """DELETE FROM core.attachment
-            WHERE tenant_id = $1 AND status = 'deleted'
-              AND deleted_at < now() - make_interval(days => $2)
-            RETURNING id, storage_key""",
-        tenant_id,
-        resolved.retention_days,
+    # now() is the transaction timestamp, so the cutoff equals the old
+    # in-statement ``now() - make_interval(...)``.
+    cutoff = await connection.fetchval(
+        "SELECT now() - make_interval(days => $1)", resolved.retention_days
+    )
+    removed = await delete_where(
+        connection,
+        ATTACHMENT,
+        {"status": "deleted", "deleted_at": Lt(cutoff)},
+        tenant_id=tenant_id,
     )
     for row in removed:
         try:
@@ -683,11 +699,7 @@ async def _purge_row(
             row["id"],
         )
         return False
-    await connection.execute(
-        "DELETE FROM core.attachment WHERE id = $1 AND tenant_id = $2",
-        row["id"],
-        tenant_id,
-    )
+    await delete(connection, ATTACHMENT, row["id"], tenant_id=tenant_id)
     return True
 
 
