@@ -264,9 +264,7 @@ async def receive(tx, lines):
 
 
 async def release(tx, item_ids):
-    await sdk.update_where(
-        tx.connection, STOCK_BIN, {"reserved": 0}, {"item_id": sdk.In(item_ids)}
-    )
+    await sdk.update_where(tx.connection, STOCK_BIN, {"reserved": 0}, {"item_id": sdk.In(item_ids)})
 ```
 
 - **Tables.** `Table("schema.table", columns=(...), key=("id",))`: `columns`
