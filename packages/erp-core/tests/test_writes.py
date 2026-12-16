@@ -13,7 +13,7 @@ import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from datetime import timedelta
 from decimal import Decimal
-from typing import Any
+from typing import Any, Self
 from uuid import UUID
 
 import asyncpg
@@ -1498,17 +1498,40 @@ _RAW_STATEMENTS: dict[WriteOp, str] = {
 }
 
 
+#: The same statements for every tenant: no ``$1``, the rows named by ``code``.
+_RAW_ALL_TENANTS: dict[WriteOp, str] = {
+    "update": "UPDATE t356.item SET qty = 2 WHERE code = 'LK' RETURNING *",
+    "delete": "DELETE FROM t356.item WHERE code = 'LK' RETURNING *",
+    "upsert": (
+        "INSERT INTO t356.item (tenant_id, code, qty) SELECT tenant_id, 'LK', 3"
+        " FROM t356.item WHERE code = 'LK'"
+        " ON CONFLICT (tenant_id, code) DO UPDATE SET qty = EXCLUDED.qty RETURNING *"
+    ),
+}
+
+
+@pytest.mark.parametrize("all_tenants", [False, True])
 @pytest.mark.parametrize("op", ["update", "delete", "upsert"])
 async def test_a_raw_pre_read_runs_inside_the_savepoint(
-    conn: TenantConnection, raw: _Counting, op: WriteOp
+    conn: TenantConnection, raw: _Counting, op: WriteOp, all_tenants: bool
 ) -> None:
     await insert(conn, ITEM, {"code": "LK", "qty": 1})
     hooks = _Recorder(ITEM)
     raw.order.clear()
     try:
-        await raw_write(
-            conn, ITEM, _RAW_STATEMENTS[op], conn.tenant_id, op=op, pre_read={"code": "LK"}
-        )
+        if all_tenants:
+            await raw_write(
+                raw,
+                ITEM,
+                _RAW_ALL_TENANTS[op],
+                op=op,
+                pre_read={"code": "LK"},
+                all_tenants=True,
+            )
+        else:
+            await raw_write(
+                conn, ITEM, _RAW_STATEMENTS[op], conn.tenant_id, op=op, pre_read={"code": "LK"}
+            )
     finally:
         hooks.remove()
     locking = [i for i, text in enumerate(raw.order) if "FOR UPDATE" in text]
@@ -1517,9 +1540,10 @@ async def test_a_raw_pre_read_runs_inside_the_savepoint(
     assert [change.old["qty"] for change in hooks.of("after")[0].changes if change.old] == [1]
 
 
+@pytest.mark.parametrize("all_tenants", [False, True])
 @pytest.mark.parametrize("op", ["update", "delete"])
 async def test_a_raw_pre_read_stays_locked_until_the_statement_on_an_autocommit_connection(
-    committed_tenant: UUID, op: WriteOp
+    committed_tenant: UUID, op: WriteOp, all_tenants: bool
 ) -> None:
     """No outer transaction: the pre-read's ``FOR UPDATE`` must outlive the before hooks."""
     writer = await asyncpg.connect(ENGINE_DSN, statement_cache_size=0)
@@ -1541,17 +1565,69 @@ async def test_a_raw_pre_read_stays_locked_until_the_statement_on_an_autocommit_
 
         registration = write_hooks.register(ITEM, probe, when="before")
         try:
-            await raw_write(
-                scoped,
-                ITEM,
-                _RAW_STATEMENTS[op],
-                committed_tenant,
-                op=op,
-                pre_read={"code": "LK"},
-            )
+            if all_tenants:
+                await raw_write(
+                    writer,
+                    ITEM,
+                    _RAW_ALL_TENANTS[op],
+                    op=op,
+                    pre_read={"code": "LK"},
+                    all_tenants=True,
+                )
+            else:
+                await raw_write(
+                    scoped,
+                    ITEM,
+                    _RAW_STATEMENTS[op],
+                    committed_tenant,
+                    op=op,
+                    pre_read={"code": "LK"},
+                )
         finally:
             registration.remove()
     finally:
         await writer.close()
         await other.close()
     assert locked == [True]
+
+
+class _FailingCommit:
+    """A transaction whose commit fails, like a deferred constraint at COMMIT."""
+
+    async def start(self) -> None:
+        return None
+
+    async def commit(self) -> None:
+        raise RuntimeError("deferred constraint violated")
+
+    async def rollback(self) -> None:
+        return None
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        await self.commit()
+
+
+class _FailingCommitConnection:
+    def transaction(self, **kwargs: Any) -> _FailingCommit:
+        return _FailingCommit()
+
+
+async def test_a_failed_commit_forgets_the_enablement_memo() -> None:
+    scoped = TenantConnection(_FailingCommitConnection(), uuid.uuid4())
+    memo = frozenset({"t356mod"})
+
+    scoped.enabled_modules_memo = memo
+    explicit = scoped.transaction()
+    await explicit.start()
+    with pytest.raises(RuntimeError, match="deferred"):
+        await explicit.commit()
+    assert scoped.enabled_modules_memo is None
+
+    scoped.enabled_modules_memo = memo
+    with pytest.raises(RuntimeError, match="deferred"):
+        async with scoped.transaction():
+            pass  # the commit at the end of the block fails
+    assert scoped.enabled_modules_memo is None

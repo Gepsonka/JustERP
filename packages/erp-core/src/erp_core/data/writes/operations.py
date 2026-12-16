@@ -549,9 +549,9 @@ async def raw_write(
     :class:`~erp_core.data.TenantConnection` scoped to it (module hooks
     follow that tenant's enabled modules, read once per tenant before the
     statement and used for both phases: a statement that disables the
-    hook's own module still fires that tenant's after hooks). For an
-    ``insert`` the tenants are only known after the statement, so their
-    enablement is read then.
+    hook's own module still fires that tenant's after hooks). An
+    ``insert`` (and an ``upsert`` row with no pre-read row) learns its
+    tenants only after the statement, so their enablement is read then.
 
     Every call site is allow-listed with a reason in
     ``tools/ci/raw_write_allowlist.toml``.

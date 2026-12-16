@@ -80,8 +80,8 @@ _TARGET = rf'(?:{_NAME}\.{_NAME}|"[^"]*"|%s|%\(\w+\)s|\{{[^}}]*\}}|__fx\d+__)'
 #: be an expression (``n = n + 1``), ``NULL`` or a placeholder.
 WRITE = re.compile(
     rf"\b(?P<verb>(?:INSERT\s+INTO\s+{_TARGET}"
-    rf"|DELETE\s+FROM\s+{_TARGET}"
-    rf"|MERGE\s+INTO\s+{_TARGET}"
+    rf"|DELETE\s+FROM\s+(?:ONLY\s+)?{_TARGET}"
+    rf"|MERGE\s+INTO\s+(?:ONLY\s+)?{_TARGET}"
     rf"|TRUNCATE\s+(?:TABLE\s+)?(?:ONLY\s+)?{_TARGET}"
     rf"|COPY\s+{_TARGET}(?:\s*\([^)]*\))?\s+FROM)(?!\w)"
     rf"|UPDATE\s+(?:ONLY\s+)?{_TARGET}(?:\s+(?:AS\s+)?(?!SET\b)\w+)?\s+SET(?!\w)\s*\S)",

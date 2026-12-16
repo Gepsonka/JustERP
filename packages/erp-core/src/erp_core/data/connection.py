@@ -187,6 +187,13 @@ class _RollbackForgetting:
             if rolled_back:
                 self._forget()
 
+    async def commit(self) -> None:
+        try:
+            await self._transaction.commit()
+        except BaseException:
+            self._forget()  # a failed commit (a deferred constraint) commits nothing
+            raise
+
     async def rollback(self) -> None:
         try:
             await self._transaction.rollback()
