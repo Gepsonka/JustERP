@@ -23,6 +23,13 @@ Surface:
 - **registries** — :class:`EngineRegistries`, :class:`HookRegistry`,
   :class:`ServiceRegistry`, :class:`FeaturesView`;
 - **errors** — :mod:`erp_core.errors` as :data:`errors`;
+- **table writes** (since 1.1.0) — :class:`Table`, :func:`insert`,
+  :func:`insert_many`, :func:`update`, :func:`update_where`, :func:`delete`,
+  :func:`delete_where`, :func:`upsert`, :func:`upsert_many`,
+  :func:`raw_write`, the value expressions and predicates, and the write
+  hooks (:func:`before_write`, :func:`after_write`, :class:`WriteEvent`):
+  the single write path for every row a module writes outside the document
+  lifecycle (:mod:`erp_core.data.writes`);
 - **SQL building blocks** for module aggregates — :mod:`erp_core.sdk.query`;
 - **HTTP helpers** for module routes — :mod:`erp_core.sdk.http`.
 
@@ -37,7 +44,40 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from erp_core import errors
-from erp_core.data import TenantConnection
+from erp_core.data import (
+    DEFAULT,
+    NOW,
+    AddExcluded,
+    Cast,
+    Excluded,
+    Ge,
+    Gt,
+    In,
+    Increment,
+    JsonbMerge,
+    Le,
+    Lt,
+    Ne,
+    NotIn,
+    RowChange,
+    Table,
+    TenantConnection,
+    WriteError,
+    WriteEvent,
+    WriteHook,
+    after_write,
+    before_write,
+    delete,
+    delete_where,
+    insert,
+    insert_many,
+    raw_write,
+    update,
+    update_where,
+    upsert,
+    upsert_many,
+    write_hooks,
+)
 from erp_core.db import EngineTransaction
 from erp_core.engine import EngineHandle
 from erp_core.hooks import HookContext, HookRegistry
@@ -61,39 +101,70 @@ if TYPE_CHECKING:
     from erp_core.permissions import PermissionBundle
 
 __all__ = [
+    "DEFAULT",
+    "NOW",
     "SDK_VERSION",
+    "AddExcluded",
+    "Cast",
     "DocumentBackend",
     "EngineBackend",
     "EngineHandle",
     "EngineRegistries",
     "EngineTransaction",
+    "Excluded",
     "FeaturesView",
+    "Ge",
+    "Gt",
     "HookContext",
     "HookRegistry",
+    "In",
+    "Increment",
+    "JsonbMerge",
+    "Le",
+    "Lt",
+    "Ne",
+    "NotIn",
     "ReadSpec",
+    "RowChange",
     "ServiceRegistry",
     "SortPlan",
+    "Table",
     "TenantConnection",
+    "WriteError",
+    "WriteEvent",
+    "WriteHook",
     "WriteSpec",
+    "after_write",
+    "before_write",
     "build_engine_registries",
     "cancel_document",
     "create_document",
+    "delete",
+    "delete_where",
     "ensure_any_grant",
     "ensure_document_right",
     "errors",
     "field_levels",
     "get_engine_registries",
+    "insert",
+    "insert_many",
     "list_documents",
     "patch_document",
     "permission_bundle",
+    "raw_write",
     "read_document",
     "reject_singleton_resource",
     "submit_document",
+    "update",
+    "update_where",
+    "upsert",
+    "upsert_many",
     "validate_document",
+    "write_hooks",
 ]
 
 #: Version of this surface (semver): bump minor to add, major to break.
-SDK_VERSION = "1.0.0"
+SDK_VERSION = "1.1.0"
 
 
 # ---------------------------------------------------------------------------

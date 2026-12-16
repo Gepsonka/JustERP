@@ -69,6 +69,7 @@ __all__ = [
     "Ne",
     "NotIn",
     "Now",
+    "RowStore",
     "Table",
     "WriteError",
     "delete",
@@ -317,9 +318,6 @@ class _Predicate:
     def render(self, column: str, bind: _Binder) -> str:
         return f"{column} {self.operator} {bind(self.value)}"
 
-    def matches(self, current: Any) -> bool:  # pragma: no cover - overridden
-        raise NotImplementedError
-
     def __repr__(self) -> str:
         return f"{type(self).__name__}({self.value!r})"
 
@@ -394,7 +392,244 @@ type Where = Mapping[str, Any]
 
 
 # ---------------------------------------------------------------------------
-# Statement building
+# Row stores: Postgres, or the in-memory double of erp_core.testing
+# ---------------------------------------------------------------------------
+class RowStore:
+    """Where the rows of a write live; the write functions own the hook logic.
+
+    :class:`_SqlStore` runs statements on a (tenant-scoped) connection. The
+    in-memory double (:class:`erp_core.testing.InMemoryTables`) subclasses
+    this so module unit tests get the same validation, tenant injection and
+    hook semantics without Postgres: pass it (or a ``TenantConnection``
+    around it) wherever a connection goes.
+    """
+
+    async def select_locked(
+        self, table: Table, tenant: UUID | None, where: Where
+    ) -> list[dict[str, Any]]:
+        """The rows ``where`` matches, locked for the rest of the transaction."""
+        raise NotImplementedError
+
+    async def select_conflicting(
+        self,
+        table: Table,
+        tenant: UUID | None,
+        natural: Sequence[str],
+        rows: Sequence[Mapping[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """The existing rows whose ``natural`` key equals one of ``rows``', locked."""
+        raise NotImplementedError
+
+    async def insert_rows(
+        self, table: Table, tenant: UUID | None, rows: Sequence[Mapping[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """Insert ``rows``; return them as stored."""
+        raise NotImplementedError
+
+    async def upsert_rows(
+        self,
+        table: Table,
+        tenant: UUID | None,
+        rows: Sequence[Mapping[str, Any]],
+        *,
+        keys: Sequence[str],
+        assignments: Mapping[str, Any],
+    ) -> list[dict[str, Any]]:
+        """Insert ``rows`` or apply ``assignments`` on conflict; return what changed."""
+        raise NotImplementedError
+
+    async def update_rows(
+        self, table: Table, tenant: UUID | None, values: Mapping[str, Any], where: Where
+    ) -> list[dict[str, Any]]:
+        """Apply ``values`` to the rows ``where`` matches; return them."""
+        raise NotImplementedError
+
+    async def delete_rows(
+        self, table: Table, tenant: UUID | None, where: Where
+    ) -> list[dict[str, Any]]:
+        """Delete the rows ``where`` matches; return them."""
+        raise NotImplementedError
+
+    async def run_raw(self, sql: str, args: Sequence[Any]) -> list[dict[str, Any]]:
+        """Run a raw write statement (:func:`raw_write`)."""
+        raise NotImplementedError
+
+
+def _where_sql(table: Table, where: Where, tenant: UUID | None, bind: _Binder) -> str:
+    clauses: list[str] = []
+    if table.tenant_column is not None:
+        clauses.append(f'"{table.tenant_column}" = {bind(tenant)}')
+    for name, value in where.items():
+        column = table.column(name)
+        if value is None:
+            clauses.append(f"{column} IS NULL")
+        elif isinstance(value, _Predicate):
+            clauses.append(value.render(column, bind))
+        else:
+            clauses.append(f"{column} = {bind(value)}")
+    return " AND ".join(clauses) if clauses else "TRUE"
+
+
+def _value_sql(name: str, value: Any, *, bind: _Binder, target: str) -> str:
+    return value.render(target, name, bind) if isinstance(value, Expr) else bind(value)
+
+
+def _assignments(table: Table, values: Mapping[str, Any], *, upsert: bool, bind: _Binder) -> str:
+    parts = []
+    for name, value in values.items():
+        column = table.column(name)
+        target = f"{table.qualified}.{column}" if upsert else column
+        parts.append(f"{column} = {_value_sql(name, value, bind=bind, target=target)}")
+    return ", ".join(parts)
+
+
+def _insert_sql(
+    table: Table,
+    rows: Sequence[Mapping[str, Any]],
+    *,
+    columns: list[str],
+    tenant: UUID | None,
+    bind: _Binder,
+) -> str:
+    names = ([table.tenant_column] if table.tenant_column else []) + columns
+    tuples = []
+    for row in rows:
+        items = [bind(tenant)] if table.tenant_column else []
+        for name in columns:
+            if name in row:
+                items.append(_value_sql(name, row[name], bind=bind, target=""))
+            else:
+                items.append("DEFAULT")
+        tuples.append(f"({', '.join(items)})")
+    quoted = ", ".join(f'"{name}"' for name in names)
+    return f"INSERT INTO {table.qualified} ({quoted}) VALUES {', '.join(tuples)}"  # noqa: S608 identifiers from the Table, values bound
+
+
+def _columns_of(rows: Sequence[Mapping[str, Any]]) -> list[str]:
+    columns: dict[str, None] = {}
+    for row in rows:
+        columns.update(dict.fromkeys(row))
+    return list(columns)
+
+
+def _chunks[T](rows: Sequence[T], width: int) -> Iterator[Sequence[T]]:
+    size = max(1, MAX_PARAMS // max(1, width))
+    for start in range(0, len(rows), size):
+        yield rows[start : start + size]
+
+
+class _SqlStore(RowStore):
+    """Rows in Postgres, through the caller's (tenant-guarded) connection."""
+
+    __slots__ = ("_connection",)
+
+    def __init__(self, connection: Any) -> None:
+        self._connection = connection
+
+    async def _fetch(self, sql: str, params: Sequence[Any]) -> list[dict[str, Any]]:
+        return [dict(row) for row in await self._connection.fetch(sql, *params)]
+
+    @override
+    async def select_locked(
+        self, table: Table, tenant: UUID | None, where: Where
+    ) -> list[dict[str, Any]]:
+        bind = _Binder()
+        condition = _where_sql(table, where, tenant, bind)
+        sql = f"SELECT * FROM {table.qualified} WHERE {condition} FOR UPDATE"  # noqa: S608 identifiers from the Table, values bound
+        return await self._fetch(sql, bind.params)
+
+    @override
+    async def select_conflicting(
+        self,
+        table: Table,
+        tenant: UUID | None,
+        natural: Sequence[str],
+        rows: Sequence[Mapping[str, Any]],
+    ) -> list[dict[str, Any]]:
+        if not natural:
+            return await self.select_locked(table, tenant, {})
+        found: list[dict[str, Any]] = []
+        columns = ", ".join(table.column(column) for column in natural)
+        for chunk in _chunks(rows, len(natural)):
+            bind = _Binder()
+            condition = _where_sql(table, {}, tenant, bind)
+            tuples = ", ".join(
+                "(" + ", ".join(bind(row.get(column)) for column in natural) + ")" for row in chunk
+            )
+            sql = (
+                f"SELECT * FROM {table.qualified} WHERE {condition}"  # noqa: S608 identifiers from the Table, values bound
+                f" AND ({columns}) IN ({tuples}) FOR UPDATE"
+            )
+            found.extend(await self._fetch(sql, bind.params))
+        return found
+
+    @override
+    async def insert_rows(
+        self, table: Table, tenant: UUID | None, rows: Sequence[Mapping[str, Any]]
+    ) -> list[dict[str, Any]]:
+        columns = _columns_of(rows)
+        stored: list[dict[str, Any]] = []
+        for chunk in _chunks(rows, len(columns) + 1):
+            bind = _Binder()
+            sql = _insert_sql(table, chunk, columns=columns, tenant=tenant, bind=bind)
+            stored.extend(await self._fetch(sql + " RETURNING *", bind.params))
+        return stored
+
+    @override
+    async def upsert_rows(
+        self,
+        table: Table,
+        tenant: UUID | None,
+        rows: Sequence[Mapping[str, Any]],
+        *,
+        keys: Sequence[str],
+        assignments: Mapping[str, Any],
+    ) -> list[dict[str, Any]]:
+        columns = _columns_of(rows)
+        target = ", ".join(f'"{column}"' for column in keys)
+        stored: list[dict[str, Any]] = []
+        for chunk in _chunks(rows, len(columns) + 1 + len(assignments)):
+            bind = _Binder()
+            sql = _insert_sql(table, chunk, columns=columns, tenant=tenant, bind=bind)
+            if assignments:
+                sets = _assignments(table, assignments, upsert=True, bind=bind)
+                sql += f" ON CONFLICT ({target}) DO UPDATE SET {sets}"
+            else:
+                sql += f" ON CONFLICT ({target}) DO NOTHING"
+            stored.extend(await self._fetch(sql + " RETURNING *", bind.params))
+        return stored
+
+    @override
+    async def update_rows(
+        self, table: Table, tenant: UUID | None, values: Mapping[str, Any], where: Where
+    ) -> list[dict[str, Any]]:
+        bind = _Binder()
+        assignments = _assignments(table, values, upsert=False, bind=bind)
+        condition = _where_sql(table, where, tenant, bind)
+        sql = f"UPDATE {table.qualified} SET {assignments} WHERE {condition} RETURNING *"  # noqa: S608 identifiers from the Table, values bound
+        return await self._fetch(sql, bind.params)
+
+    @override
+    async def delete_rows(
+        self, table: Table, tenant: UUID | None, where: Where
+    ) -> list[dict[str, Any]]:
+        bind = _Binder()
+        condition = _where_sql(table, where, tenant, bind)
+        sql = f"DELETE FROM {table.qualified} WHERE {condition} RETURNING *"  # noqa: S608 identifiers from the Table, values bound
+        return await self._fetch(sql, bind.params)
+
+    @override
+    async def run_raw(self, sql: str, args: Sequence[Any]) -> list[dict[str, Any]]:
+        return await self._fetch(sql, args)
+
+
+def _store_for(connection: Any) -> RowStore:
+    raw = connection.unscoped if isinstance(connection, TenantConnection) else connection
+    return raw if isinstance(raw, RowStore) else _SqlStore(connection)
+
+
+# ---------------------------------------------------------------------------
+# Validation shared by every store
 # ---------------------------------------------------------------------------
 def _resolve_tenant(connection: Any, table: Table, tenant_id: UUID | str | None) -> UUID | None:
     """The tenant a write on ``table`` is confined to (``None`` for global tables)."""
@@ -410,84 +645,22 @@ def _resolve_tenant(connection: Any, table: Table, tenant_id: UUID | str | None)
     return resolved
 
 
-def _where_sql(table: Table, where: Where, tenant: UUID | None, bind: _Binder) -> str:
-    clauses: list[str] = []
-    if table.tenant_column is not None:
-        clauses.append(f'"{table.tenant_column}" = {bind(tenant)}')
-    for name, value in where.items():
-        column = table.column(name)
-        if value is None:
-            clauses.append(f"{column} IS NULL")
-        elif isinstance(value, _Predicate):
-            clauses.append(value.render(column, bind))
-        elif isinstance(value, Expr):
-            raise WriteError(f"{type(value).__name__} is a value, not a predicate")
-        else:
-            clauses.append(f"{column} = {bind(value)}")
-    return " AND ".join(clauses) if clauses else "TRUE"
-
-
-def _value_sql(name: str, value: Any, *, op: str, bind: _Binder, target: str) -> str:
-    if isinstance(value, Expr):
-        if op not in value.allowed:
-            raise WriteError(f"{type(value).__name__} cannot be used in an {op}")
-        return value.render(target, name, bind)
-    if isinstance(value, _Predicate):
-        raise WriteError(f"{type(value).__name__} is a predicate, not a value")
-    return bind(value)
-
-
-def _check_values(table: Table, values: Mapping[str, Any]) -> None:
-    for name in values:
+def _check_values(table: Table, values: Mapping[str, Any], op: str) -> None:
+    for name, value in values.items():
         if name == table.tenant_column:
             raise WriteError(f"{table.name}.{name} is set by the write layer, omit it")
         table.column(name)
+        if isinstance(value, _Predicate):
+            raise WriteError(f"{type(value).__name__} is a predicate, not a value")
+        if isinstance(value, Expr) and op not in value.allowed:
+            raise WriteError(f"{type(value).__name__} cannot be used in an {op}")
 
 
-def _assignments(table: Table, values: Mapping[str, Any], op: str, bind: _Binder) -> str:
-    parts = []
-    for name, value in values.items():
-        column = table.column(name)
-        target = column if op == "update" else f"{table.qualified}.{column}"
-        parts.append(f"{column} = {_value_sql(name, value, op=op, bind=bind, target=target)}")
-    return ", ".join(parts)
-
-
-def _insert_columns(table: Table, rows: Sequence[Mapping[str, Any]]) -> list[str]:
-    columns: dict[str, None] = {}
-    for row in rows:
-        _check_values(table, row)
-        columns.update(dict.fromkeys(row))
-    return list(columns)
-
-
-def _chunks(rows: Sequence[dict[str, Any]], width: int) -> Iterator[Sequence[dict[str, Any]]]:
-    size = max(1, MAX_PARAMS // max(1, width))
-    for start in range(0, len(rows), size):
-        yield rows[start : start + size]
-
-
-def _insert_sql(
-    table: Table,
-    rows: Sequence[Mapping[str, Any]],
-    *,
-    columns: list[str],
-    tenant: UUID | None,
-    bind: _Binder,
-    op: str,
-) -> str:
-    names = ([table.tenant_column] if table.tenant_column else []) + columns
-    tuples = []
-    for row in rows:
-        items = [bind(tenant)] if table.tenant_column else []
-        for name in columns:
-            if name in row:
-                items.append(_value_sql(name, row[name], op=op, bind=bind, target=""))
-            else:
-                items.append("DEFAULT")
-        tuples.append(f"({', '.join(items)})")
-    quoted = ", ".join(f'"{name}"' for name in names)
-    return f"INSERT INTO {table.qualified} ({quoted}) VALUES {', '.join(tuples)}"  # noqa: S608 identifiers from the Table, values bound
+def _check_where(table: Table, where: Where) -> None:
+    for name, value in where.items():
+        table.column(name)
+        if isinstance(value, Expr):
+            raise WriteError(f"{type(value).__name__} is a value, not a predicate")
 
 
 def _key_of(row: Mapping[str, Any], columns: Sequence[str]) -> tuple[str, ...]:
@@ -505,19 +678,6 @@ def _key_where(table: Table, key: Any) -> dict[str, Any]:
     if len(values) != len(table.key):
         raise WriteError(f"{table.name} is keyed by {', '.join(table.key)}")
     return dict(zip(table.key, values, strict=True))
-
-
-async def _fetch(connection: Any, sql: str, params: Sequence[Any]) -> list[dict[str, Any]]:
-    return [dict(row) for row in await connection.fetch(sql, *params)]
-
-
-async def _read_for_update(
-    connection: Any, table: Table, where: Where, tenant: UUID | None
-) -> list[dict[str, Any]]:
-    bind = _Binder()
-    condition = _where_sql(table, where, tenant, bind)
-    sql = f"SELECT * FROM {table.qualified} WHERE {condition} FOR UPDATE"  # noqa: S608 identifiers from the Table, values bound
-    return await _fetch(connection, sql, bind.params)
 
 
 async def _fire(
@@ -589,24 +749,12 @@ async def insert_many(
         changes = [RowChange(None, row) for row in pending]
         await _fire(connection, table, changes, op="insert", when="before", tenant=tenant)
         pending = [dict(change.new or {}) for change in changes]
-    columns = _insert_columns(table, pending)
-    stored: list[dict[str, Any]] = []
-    for chunk in _chunks(pending, len(columns) + 1):
-        bind = _Binder()
-        sql = (
-            _insert_sql(table, chunk, columns=columns, tenant=tenant, bind=bind, op="insert")
-            + " RETURNING *"
-        )
-        stored.extend(await _fetch(connection, sql, bind.params))
+    for row in pending:
+        _check_values(table, row, "insert")
+    stored = await _store_for(connection).insert_rows(table, tenant, pending)
     if hooked:
-        await _fire(
-            connection,
-            table,
-            [RowChange(None, row) for row in stored],
-            op="insert",
-            when="after",
-            tenant=tenant,
-        )
+        after = [RowChange(None, row) for row in stored]
+        await _fire(connection, table, after, op="insert", when="after", tenant=tenant)
     return stored
 
 
@@ -655,10 +803,9 @@ async def upsert_many(
     keys = [_identifier("conflict column", column) for column in conflict]
     if not keys:
         raise WriteError("an upsert needs its conflict columns")
-    for column in keys:
-        if column != table.tenant_column:
-            table.column(column)
     natural = [column for column in keys if column != table.tenant_column]
+    for column in natural:
+        table.column(column)
     if table.tenant_column and table.tenant_column not in keys:
         keys.insert(0, table.tenant_column)
     assignments: dict[str, Any] = (
@@ -668,63 +815,23 @@ async def upsert_many(
         if isinstance(update, Mapping)
         else dict.fromkeys(update, Excluded())
     )
+    _check_values(table, assignments, "upsert")
+    store = _store_for(connection)
     hooked = write_hooks.has_hooks(table.name)
     old_rows: list[dict[str, Any]] = []
     if hooked:
-        old_rows = await _read_conflicting(connection, table, natural, pending, tenant)
+        old_rows = await store.select_conflicting(table, tenant, natural, pending)
         old_by_key = {_key_of(row, natural): row for row in old_rows}
         changes = [RowChange(old_by_key.get(_key_of(row, natural)), row) for row in pending]
         await _fire(connection, table, changes, op="upsert", when="before", tenant=tenant)
         pending = [dict(change.new or {}) for change in changes]
-    columns = _insert_columns(table, pending)
-    stored: list[dict[str, Any]] = []
-    for chunk in _chunks(pending, len(columns) + 1 + len(assignments)):
-        bind = _Binder()
-        sql = _insert_sql(table, chunk, columns=columns, tenant=tenant, bind=bind, op="upsert")
-        target = ", ".join(f'"{column}"' for column in keys)
-        if assignments:
-            sql += f" ON CONFLICT ({target}) DO UPDATE SET " + _assignments(
-                table, assignments, "upsert", bind
-            )
-        else:
-            sql += f" ON CONFLICT ({target}) DO NOTHING"
-        stored.extend(await _fetch(connection, sql + " RETURNING *", bind.params))
+    for row in pending:
+        _check_values(table, row, "insert")
+    stored = await store.upsert_rows(table, tenant, pending, keys=keys, assignments=assignments)
     if hooked:
-        await _fire(
-            connection,
-            table,
-            _pair(old_rows, stored, natural),
-            op="upsert",
-            when="after",
-            tenant=tenant,
-        )
+        after = _pair(old_rows, stored, natural)
+        await _fire(connection, table, after, op="upsert", when="after", tenant=tenant)
     return stored
-
-
-async def _read_conflicting(
-    connection: Any,
-    table: Table,
-    natural: Sequence[str],
-    rows: Sequence[Mapping[str, Any]],
-    tenant: UUID | None,
-) -> list[dict[str, Any]]:
-    """The existing rows ``rows`` conflict with, locked (one statement per batch)."""
-    if not natural:
-        return await _read_for_update(connection, table, {}, tenant)
-    found: list[dict[str, Any]] = []
-    for chunk in _chunks(list(map(dict, rows)), len(natural)):
-        bind = _Binder()
-        condition = _where_sql(table, {}, tenant, bind)
-        columns = ", ".join(table.column(column) for column in natural)
-        tuples = ", ".join(
-            "(" + ", ".join(bind(row.get(column)) for column in natural) + ")" for row in chunk
-        )
-        sql = (
-            f"SELECT * FROM {table.qualified} WHERE {condition}"  # noqa: S608 identifiers from the Table, values bound
-            f" AND ({columns}) IN ({tuples}) FOR UPDATE"
-        )
-        found.extend(await _fetch(connection, sql, bind.params))
-    return found
 
 
 # ---------------------------------------------------------------------------
@@ -756,31 +863,20 @@ async def update_where(
     """Set ``values`` on every row ``where`` matches (one statement); return them."""
     if not values:
         raise WriteError(f"an update of {table.name} needs at least one value")
-    _check_values(table, values)
+    _check_values(table, values, "update")
+    _check_where(table, where)
     tenant = _resolve_tenant(connection, table, tenant_id)
+    store = _store_for(connection)
     hooked = write_hooks.has_hooks(table.name)
     old_rows: list[dict[str, Any]] = []
     if hooked:
-        old_rows = await _read_for_update(connection, table, where, tenant)
+        old_rows = await store.select_locked(table, tenant, where)
         preview = [RowChange(row, {**row, **values}) for row in old_rows]
         await _fire(connection, table, preview, op="update", when="before", tenant=tenant)
-    bind = _Binder()
-    assignments = _assignments(table, values, "update", bind)
-    condition = _where_sql(table, where, tenant, bind)
-    stored = await _fetch(
-        connection,
-        f"UPDATE {table.qualified} SET {assignments} WHERE {condition} RETURNING *",  # noqa: S608 identifiers from the Table, values bound
-        bind.params,
-    )
+    stored = await store.update_rows(table, tenant, values, where)
     if hooked:
-        await _fire(
-            connection,
-            table,
-            _pair(old_rows, stored, table.key),
-            op="update",
-            when="after",
-            tenant=tenant,
-        )
+        after = _pair(old_rows, stored, table.key)
+        await _fire(connection, table, after, op="update", when="after", tenant=tenant)
     return stored
 
 
@@ -809,31 +905,18 @@ async def delete_where(
     tenant_id: UUID | str | None = None,
 ) -> list[dict[str, Any]]:
     """Delete every row ``where`` matches (one statement); return the deleted rows."""
+    _check_where(table, where)
     tenant = _resolve_tenant(connection, table, tenant_id)
+    store = _store_for(connection)
     hooked = write_hooks.has_hooks(table.name)
     if hooked:
-        old_rows = await _read_for_update(connection, table, where, tenant)
-        await _fire(
-            connection,
-            table,
-            [RowChange(row, None) for row in old_rows],
-            op="delete",
-            when="before",
-            tenant=tenant,
-        )
-    bind = _Binder()
-    condition = _where_sql(table, where, tenant, bind)
-    sql = f"DELETE FROM {table.qualified} WHERE {condition} RETURNING *"  # noqa: S608 identifiers from the Table, values bound
-    stored = await _fetch(connection, sql, bind.params)
+        old_rows = await store.select_locked(table, tenant, where)
+        before = [RowChange(row, None) for row in old_rows]
+        await _fire(connection, table, before, op="delete", when="before", tenant=tenant)
+    stored = await store.delete_rows(table, tenant, where)
     if hooked:
-        await _fire(
-            connection,
-            table,
-            [RowChange(row, None) for row in stored],
-            op="delete",
-            when="after",
-            tenant=tenant,
-        )
+        after = [RowChange(row, None) for row in stored]
+        await _fire(connection, table, after, op="delete", when="after", tenant=tenant)
     return stored
 
 
@@ -858,25 +941,27 @@ async def raw_write(
     table has hooks, ``sql`` must end in ``RETURNING *`` (the after hooks
     get the affected rows) and an update, upsert or delete must pass
     ``pre_read``, the predicate that selects the rows it may touch (read
-    ``FOR UPDATE`` for the before hooks' ``old``). Returns the rows the
-    statement returns (none without ``RETURNING``).
+    ``FOR UPDATE`` for the before hooks' ``old``; ``new`` is ``None`` there).
+    Returns the rows the statement returns (none without ``RETURNING``).
 
     Every call site is allow-listed with a reason in
     ``tools/ci/raw_write_allowlist.toml``.
     """
     tenant = _resolve_tenant(connection, table, tenant_id)
+    store = _store_for(connection)
     if not write_hooks.has_hooks(table.name):
-        return await _fetch(connection, sql, args)
+        return await store.run_raw(sql, args)
     if not re.search(r"\bRETURNING\s+\*\s*;?\s*$", sql, re.IGNORECASE):
         raise WriteError(f"{table.name} has write hooks: the raw statement must RETURNING *")
     old_rows: list[dict[str, Any]] = []
     if op != "insert":
         if pre_read is None:
             raise WriteError(f"{table.name} has write hooks: a raw {op} needs pre_read")
-        old_rows = await _read_for_update(connection, table, pre_read, tenant)
+        _check_where(table, pre_read)
+        old_rows = await store.select_locked(table, tenant, pre_read)
         before = [RowChange(row, None) for row in old_rows]
         await _fire(connection, table, before, op=op, when="before", tenant=tenant, raw=True)
-    stored = await _fetch(connection, sql, args)
+    stored = await store.run_raw(sql, args)
     after = (
         [RowChange(row, None) for row in stored]
         if op == "delete"
