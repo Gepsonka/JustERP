@@ -21,9 +21,9 @@ import httpx
 import pytest
 import pytest_asyncio
 from erp_api.main import create_app
+from erp_core.data import insert
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
-from erp_core.data import insert
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.tables import ROLE, TENANT, USER, USER_ROLE
 from erp_core.testing import create_identity_user, delete_identity_user
