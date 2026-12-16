@@ -81,7 +81,7 @@ begin
       from meta.field
       where entity_key = v_entity_key and personal_data and is_active;
     -- Tenant-declared custom fields (meta.customization, tenant-scoped by
-    -- RLS) flagged personal_data join the allowed custom keys.
+    -- the engine) flagged personal_data join the allowed custom keys.
     select coalesce(array_agg(payload->>'name'), '{}')
       into v_tenant_personal_custom
       from meta.customization
@@ -228,6 +228,7 @@ declare
   v_parent_schema text;
   v_parent_name text;
   v_parent_id uuid;
+  v_tenant_id uuid;
   v_parent_field text;
   v_docstatus smallint;
   v_personal_columns text[];
@@ -237,9 +238,11 @@ declare
 begin
   if tg_op = 'DELETE' then
     v_parent_id := old.parent_id;
+    v_tenant_id := old.tenant_id;
     v_parent_field := old.parent_field;
   else
     v_parent_id := new.parent_id;
+    v_tenant_id := new.tenant_id;
     v_parent_field := new.parent_field;
   end if;
 
@@ -274,9 +277,12 @@ begin
 
   v_parent_schema := split_part(v_parent_table, '.', 1);
   v_parent_name := split_part(v_parent_table, '.', 2);
-  execute format('select docstatus from %I.%I where id = $1',
+  -- The parent is looked up in the child row's own tenant: without RLS
+  -- (issue #343) the tenant predicate is what keeps a child from attaching
+  -- to another tenant's document.
+  execute format('select docstatus from %I.%I where tenant_id = $2 and id = $1',
     v_parent_schema, v_parent_name)
-    into v_docstatus using v_parent_id;
+    into v_docstatus using v_parent_id, v_tenant_id;
   -- FOUND is unreliable after EXECUTE ... INTO (migration 0014), so test
   -- the NOT NULL column for NULL instead: no row means an orphan (or
   -- cross-tenant) parent reference.

@@ -80,7 +80,9 @@ async def _compiled_for_request(
         user_id=user_id,
         accept_language=request.headers.get("accept-language"),
     )
-    overrides = await fetch_string_overrides(tx.connection, entity_key=entity, language=language)
+    overrides = await fetch_string_overrides(
+        tx.connection, tenant_id=tx.tenant_id, entity_key=entity, language=language
+    )
     localized = localize_compiled_entity(
         filtered.model_dump(mode="json"),
         entity_key=entity,

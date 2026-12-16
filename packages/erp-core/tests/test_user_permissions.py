@@ -2,7 +2,7 @@
 
 Pure unit tests for :func:`user_permission_filter` and
 :func:`user_permission_defaults` — the read-path clause builder and the
-create-path default picker. Database behaviour (RLS isolation, engine
+create-path default picker. Database behaviour (tenant isolation, engine
 enforcement end to end) is covered by ``db/tests/022`` and
 ``apps/api/tests/test_user_permissions.py``.
 """

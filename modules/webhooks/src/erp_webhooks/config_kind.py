@@ -280,9 +280,8 @@ async def _apply_webhook(ctx: ApplyContext, data: Mapping[str, Any], action: str
         assert created is not None
         await ctx.connection.execute(
             "insert into webhooks.webhook_secret (subscription_id, tenant_id, secret_cipher)"
-            " values ($1, $2, $3) on conflict (subscription_id) do update"
-            " set secret_cipher = excluded.secret_cipher, tenant_id = excluded.tenant_id,"
-            " rotated_at = now()",
+            " values ($1, $2, $3) on conflict (tenant_id, subscription_id) do update"
+            " set secret_cipher = excluded.secret_cipher, rotated_at = now()",
             created["id"],
             ctx.tenant_id,
             _encrypt_webhook_secret(plaintext),
@@ -291,16 +290,19 @@ async def _apply_webhook(ctx: ApplyContext, data: Mapping[str, Any], action: str
     await ctx.connection.execute(
         "update webhooks.webhook_subscription set title = $1, target_url = $2,"
         " event_types = $3, active = $4, modified_at = now(), version = version + 1"
-        " where id = $5",
+        " where id = $5 and tenant_id = $6",
         validated["title"],
         validated["target_url"],
         validated["event_types"],
         validated["active"],
         row["id"],
+        ctx.tenant_id,
     )
     has_secret = await ctx.connection.fetchval(
-        "select exists (select 1 from webhooks.webhook_secret where subscription_id = $1)",
+        "select exists (select 1 from webhooks.webhook_secret"
+        " where subscription_id = $1 and tenant_id = $2)",
         row["id"],
+        ctx.tenant_id,
     )
     if not bool(has_secret):
         # Adopt the target store's secret for subscriptions that never had
@@ -313,9 +315,8 @@ async def _apply_webhook(ctx: ApplyContext, data: Mapping[str, Any], action: str
             )
         await ctx.connection.execute(
             "insert into webhooks.webhook_secret (subscription_id, tenant_id, secret_cipher)"
-            " values ($1, $2, $3) on conflict (subscription_id) do update"
-            " set secret_cipher = excluded.secret_cipher, tenant_id = excluded.tenant_id,"
-            " rotated_at = now()",
+            " values ($1, $2, $3) on conflict (tenant_id, subscription_id) do update"
+            " set secret_cipher = excluded.secret_cipher, rotated_at = now()",
             row["id"],
             ctx.tenant_id,
             _encrypt_webhook_secret(plaintext),

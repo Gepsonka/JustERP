@@ -149,7 +149,7 @@ async def _fallback(
     right fallback. A chart with no matching account is a 400 naming the
     setting instead of a ledger rejection.
     """
-    clauses = ["tenant_id = $1", "deleted_at IS NULL", "not is_group", "not disabled"]
+    clauses = ["deleted_at IS NULL", "not is_group", "not disabled"]
     params: list[object] = [tenant_id]
     if account_type is not None:
         params.append(account_type)
@@ -161,9 +161,8 @@ async def _fallback(
         params.append(currency)
         clauses.append(f"(currency is null or upper(currency) = upper(${len(params)}))")
     row = await connection.fetchrow(
-        "SELECT id FROM accounting.account WHERE "
-        + " AND ".join(clauses)
-        + " ORDER BY account_code, id LIMIT 1",
+        f"SELECT id FROM accounting.account WHERE tenant_id = $1 AND {' AND '.join(clauses)}"
+        " ORDER BY account_code, id LIMIT 1",
         *params,
     )
     if row is None:

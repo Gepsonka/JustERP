@@ -223,7 +223,7 @@ async def _validate_mentions(
             raise _invalid_mention(user_id, "is not a member of this tenant")
         role_rows = await engine.tx.connection.fetch(
             "SELECT r.name FROM core.role r"
-            " JOIN core.user_role ur ON ur.role_id = r.id"
+            " JOIN core.user_role ur ON ur.tenant_id = r.tenant_id AND ur.role_id = r.id"
             " WHERE ur.tenant_id = $1 AND ur.user_id = $2",
             engine.tenant_id,
             UUID(user_id),
@@ -251,9 +251,14 @@ async def _actor_labels(engine: EngineHandle, user_ids: Sequence[UUID]) -> dict[
     unique = list(dict.fromkeys(user_ids))
     if not unique:
         return {}
+    # Only members of this tenant are labelled: the user directory is
+    # shared by every tenant.
     rows = await engine.tx.connection.fetch(
-        'SELECT id, display_name FROM core."user" WHERE id = ANY($1::uuid[])',
+        'SELECT u.id, u.display_name FROM core."user" u'
+        " WHERE u.id = ANY($1::uuid[]) AND EXISTS (SELECT 1 FROM core.user_role m"
+        " WHERE m.tenant_id = $2 AND m.user_id = u.id)",
         unique,
+        engine.tenant_id,
     )
     return {str(row["id"]): row["display_name"] for row in rows}
 
@@ -329,7 +334,7 @@ async def list_mentionable(
         candidate = row["id"]
         role_rows = await engine.tx.connection.fetch(
             "SELECT r.name FROM core.role r"
-            " JOIN core.user_role ur ON ur.role_id = r.id"
+            " JOIN core.user_role ur ON ur.tenant_id = r.tenant_id AND ur.role_id = r.id"
             " WHERE ur.tenant_id = $1 AND ur.user_id = $2",
             engine.tenant_id,
             candidate,
@@ -625,12 +630,13 @@ async def patch_comment(
     row = await engine.tx.connection.fetchrow(
         "UPDATE core.comment SET body = $1, mentions = $2::jsonb, edited_at = now(),"
         " modified_at = now(), modified_by = $3, version = version + 1"
-        " WHERE id = $4 AND deleted_at IS NULL"
+        " WHERE tenant_id = $5 AND id = $4 AND deleted_at IS NULL"
         f" RETURNING {_COMMENT_COLUMNS}, version",
         body,
         json.dumps(mentions),
         engine.user_id,
         comment_id,
+        engine.tenant_id,
     )
     assert row is not None
     await emit_event(
@@ -664,9 +670,10 @@ async def delete_comment(
     stamped = await engine.tx.connection.fetchrow(
         "UPDATE core.comment SET deleted_at = now(), modified_at = now(),"
         " modified_by = $1, version = version + 1"
-        " WHERE id = $2 AND deleted_at IS NULL RETURNING version",
+        " WHERE tenant_id = $3 AND id = $2 AND deleted_at IS NULL RETURNING version",
         engine.user_id,
         comment_id,
+        engine.tenant_id,
     )
     if stamped is None:
         # Unreachable through the API (the locked _load_comment above sees

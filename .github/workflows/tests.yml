@@ -106,6 +106,26 @@ env:
   FORCE_COLOR: "1"
 
 jobs:
+  tenant-sql:
+    if: inputs.python != '[]' || inputs.modules != '[]'
+    name: tenant SQL guard (every query carries its tenant)
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # v10.3.0
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
+        with:
+          version: 0.13.11
+          enable-cache: true
+      - run: uv sync --all-packages --all-groups
+      # Issue #343: tenant isolation is the engine's job, so every SQL literal
+      # touching a tenant table must be provably scoped (or allow-listed).
+      - name: static tenant-scope proof of every SQL literal
+        run: uv run python tools/ci/check_tenant_sql.py
+      - name: guard self-tests
+        run: uv run pytest tools/ci/tests/test_check_tenant_sql.py -q
+
   python:
     if: inputs.python != '[]'
     name: python (${{ matrix.scope.name }})

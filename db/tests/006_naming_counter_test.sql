@@ -1,7 +1,7 @@
 -- pgTAP: naming counter table (issue #10).
--- Forced RLS, tenant isolation, engine-only grants. Run with `erp db test`.
+-- Tenant key, engine-only grants, no RLS. Run with `erp db test`.
 begin;
-select plan(11);
+select plan(9);
 
 select has_table('core', 'naming_counter', 'core.naming_counter exists');
 select columns_are('core', 'naming_counter',
@@ -15,15 +15,7 @@ select is(
   'tenant_id,series_key',
   'naming_counter primary key is (tenant_id, series_key)');
 
--- RLS is enabled and forced.
-select is(
-  (select (c.relrowsecurity and c.relforcerowsecurity)::int
-     from pg_class c join pg_namespace n on n.oid = c.relnamespace
-    where n.nspname = 'core' and c.relname = 'naming_counter'),
-  1, 'RLS is enabled and forced on naming_counter');
 
-select policies_are('core', 'naming_counter', array['tenant_isolation'],
-  'naming_counter is tenant-scoped');
 
 -- Engine grants: full DML; nobody else gets anything.
 select table_privs_are('core', 'naming_counter', 'erp_engine',

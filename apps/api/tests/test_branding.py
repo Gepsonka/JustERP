@@ -238,10 +238,8 @@ def _upload(data: bytes, filename: str = "logo.png") -> dict[str, Any]:
 
 
 async def _admin(tenant_id: UUID | None = None) -> asyncpg.Connection:
-    conn = await asyncpg.connect(ADMIN_DSN)
-    if tenant_id is not None:
-        await conn.execute("SELECT set_config('app.tenant_id', $1, false)", str(tenant_id))
-    return conn
+    del tenant_id  # every read names its tenant; the admin connection needs no setting
+    return await asyncpg.connect(ADMIN_DSN)
 
 
 async def test_branding_defaults_to_empty(seed: dict[str, Any]) -> None:

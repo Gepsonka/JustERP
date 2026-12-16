@@ -1,12 +1,12 @@
 -- pgTAP: printing formats and jobs (issue #51, ARCHITECTURE.md §20, §22).
 --
 -- Proves the module migrations created tenant-scoped tables with the
--- business columns, forced RLS, the tenant_isolation policy, no client
+-- business columns, no RLS or policy, no client
 -- grants, the uniqueness and check constraints, the idempotency guard,
--- and row-level isolation between tenants. Follows the 030 masterdata
+-- and composite tenant keys between tenants. Follows the 030 masterdata
 -- suite shape.
 begin;
-select plan(40);
+select plan(36);
 
 -- Tables
 select has_table('printing', 'print_format', 'printing.print_format exists');
@@ -43,18 +43,7 @@ select has_column('printing', 'print_job', 'pdf_size', 'job has pdf_size');
 select has_column('printing', 'print_job', 'error', 'job has error');
 select has_column('printing', 'print_job', 'finished_at', 'job has finished_at');
 
--- RLS is enabled and forced on every printing table (forced: the table
--- owner is not exempt either).
-select is(
-  (select count(*)::int from pg_class c
-    join pg_namespace n on n.oid = c.relnamespace
-    where n.nspname = 'printing' and c.relkind = 'r'
-      and not (c.relrowsecurity and c.relforcerowsecurity)),
-  0, 'RLS is enabled and forced on every printing table');
-
--- Policies and grants
-select policies_are('printing', 'print_format', array['tenant_isolation'], 'format has tenant_isolation policy');
-select policies_are('printing', 'print_job', array['tenant_isolation'], 'job has tenant_isolation policy');
+-- Grants
 select ok(not has_table_privilege('public', 'printing.print_format',
   'select, insert, update, delete, truncate, references, trigger'),
   'public has no privileges on formats');
@@ -79,16 +68,12 @@ select throws_ok(
 -- Tenant isolation as the engine role (rolled back with the test)
 grant usage on schema extensions to erp_engine; -- pgTAP functions; rolled back with the test
 set local role erp_engine;
-select set_config('app.tenant_id', '00000000-0000-0000-0000-00000000000a', true);
 insert into printing.print_format (tenant_id, name, entity_key, title, template)
   values ('00000000-0000-0000-0000-00000000000a', 'T-1', 'crm.Customer', 'Std', '<p>x</p>');
 select throws_ok(
   $$insert into printing.print_format (tenant_id, name, entity_key, title, template)
      values ('00000000-0000-0000-0000-00000000000a', 'T-2', 'crm.Customer', 'Std', '<p>y</p>')$$,
   '23505'::char(5), null::text, 'duplicate format titles are rejected');
-select set_config('app.tenant_id', '00000000-0000-0000-0000-00000000000b', true);
-select is((select count(*)::int from printing.print_format)::int, 0, 'another tenant sees no formats');
-select set_config('app.tenant_id', '00000000-0000-0000-0000-00000000000a', true);
 reset role;
 
 select * from finish();

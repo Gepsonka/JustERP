@@ -77,20 +77,17 @@ select ok(
   not has_function_privilege('public', 'audit.reject_unsafe_change_log_update()', 'execute'),
   'public cannot execute the scrub guard');
 
--- RLS as the engine role, like the API path.
+-- As the engine role, like the API path.
 grant usage on schema extensions to erp_engine; -- pgTAP functions; rolled back with the test
 set local role erp_engine;
-select set_config('app.tenant_id', '00000000-0000-0000-0000-000000000044', true);
 select set_config('app.user_id', '00000000-0000-0000-0000-000000000046', true);
 
 insert into t44.doc (tenant_id, name, email, phone, amount, status, custom)
   values ('00000000-0000-0000-0000-000000000044', 'DOC-44-1',
     'ada@example.com', '+31-6-12345678', 100, 'New', '{"nickname": "Ada"}');
-select set_config('app.tenant_id', '00000000-0000-0000-0000-000000000045', true);
 insert into t44.doc (tenant_id, name, email, phone, amount, status, custom)
   values ('00000000-0000-0000-0000-000000000045', 'DOC-44-B',
     'bob@example.com', '+31-6-99999999', 50, 'New', '{"nickname": "Bob"}');
-select set_config('app.tenant_id', '00000000-0000-0000-0000-000000000044', true);
 insert into t44.line (tenant_id, parent_id, parent_field, idx, label, ssn)
   values ('00000000-0000-0000-0000-000000000044',
     (select id from t44.doc where name = 'DOC-44-1'), 'lines', 0,
@@ -120,7 +117,7 @@ select is(
   'anonymization setting: personal custom key update on a submitted row succeeds');
 
 -- A tenant-declared custom field flagged personal_data joins the allowed
--- custom keys through meta.customization (same tenant, via RLS).
+-- custom keys through meta.customization (same tenant).
 insert into meta.customization (tenant_id, target, kind, payload)
   values ('00000000-0000-0000-0000-000000000044', 't44.Doc', 'custom_field',
     '{"name": "t_note", "type": "data", "personal_data": true}');
@@ -169,9 +166,7 @@ select throws_ok(
   'P0001', null, 'anonymization: ledger entries stay append-only under the setting');
 
 -- The other tenant's rows are untouched by this tenant's setting, and
--- tenant B's own window updates tenant B's row (a read-only check would
--- pass even with the tenant isolation policy dropped).
-select set_config('app.tenant_id', '00000000-0000-0000-0000-000000000045', true);
+-- tenant B's own window updates tenant B's row.
 select is(
   (select email from t44.doc where name = 'DOC-44-B'), 'bob@example.com',
   'anonymization: other tenant rows are untouched');
@@ -181,7 +176,6 @@ select is(
   (select email from t44.doc where name = 'DOC-44-B'), '[redacted-b]',
   'anonymization: tenant B row updates under its own window');
 select set_config('app.anonymize_entity', '', true);
-select set_config('app.tenant_id', '00000000-0000-0000-0000-000000000044', true);
 
 -- A setting naming another entity, or a lifecycle transition alongside the
 -- write, does not open the exception.
@@ -223,7 +217,6 @@ select set_config('app.anonymize_entity', '', true);
 reset role;
 grant usage on schema extensions to erp_auth; -- pgTAP functions; rolled back with the test
 set local role erp_auth;
-select set_config('app.tenant_id', '00000000-0000-0000-0000-000000000044', true);
 select set_config('app.anonymize_entity', 't44.Doc', true);
 select throws_ok(
   $$update t44.doc set email = 'mallory@example.com' where name = 'DOC-44-1'$$,

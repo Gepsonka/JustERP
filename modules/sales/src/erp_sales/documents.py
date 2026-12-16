@@ -298,22 +298,21 @@ async def delivered_per_order_line(
     lines without a link never count. ``exclude_note_id`` leaves one note
     out, so the submit guard does not count the submitting note twice.
     """
-    status_filter = " AND n.docstatus = 1" if submitted_only else " AND n.docstatus != 2"
-    params: list[Any] = [tenant_id, order_id]
-    exclusion = ""
-    if exclude_note_id is not None:
-        params.append(exclude_note_id)
-        exclusion = f" AND n.id != ${len(params)}"
+    # Submitted notes only (docstatus 1), or every non-cancelled note (0, 1).
+    statuses = [1] if submitted_only else [0, 1]
     rows = await connection.fetch(
         "SELECT l.sales_order_line AS order_line, COALESCE(SUM(l.qty), 0) AS qty"
         " FROM sales.delivery_note_line l"
         " JOIN sales.delivery_note n ON n.id = l.parent_id AND n.tenant_id = l.tenant_id"
         " WHERE l.tenant_id = $1 AND n.sales_order = $2 AND l.sales_order_line IS NOT NULL"
         " AND l.parent_field = 'lines' AND l.deleted_at IS NULL AND n.deleted_at IS NULL"
-        + status_filter
-        + exclusion
-        + " GROUP BY l.sales_order_line",
-        *params,
+        " AND n.docstatus = ANY($3::smallint[])"
+        " AND ($4::uuid IS NULL OR n.id != $4)"
+        " GROUP BY l.sales_order_line",
+        tenant_id,
+        order_id,
+        statuses,
+        exclude_note_id,
     )
     return {UUID(str(row["order_line"])): Decimal(str(row["qty"])) for row in rows}
 

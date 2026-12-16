@@ -82,7 +82,7 @@ begin
   ) then
     alter table printing.print_format_version
       add constraint fk_print_format_version_format_id
-      foreign key (format_id) references printing.print_format (id);
+      foreign key (tenant_id, format_id) references printing.print_format (tenant_id, id);
   end if;
 end $$;
 
@@ -169,7 +169,7 @@ begin
   ) then
     alter table printing.print_batch
       add constraint fk_print_batch_format_id
-      foreign key (format_id) references printing.print_format (id);
+      foreign key (tenant_id, format_id) references printing.print_format (tenant_id, id);
   end if;
 end $$;
 

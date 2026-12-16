@@ -1,7 +1,7 @@
 -- CRM sales pipeline (issue #47): Contact, Address, Lead, Opportunity,
 -- and the promoted Customer columns.
 -- Forward-only: created through core.create_entity_table so standard
--- columns, indexes, RLS, grants and the audit trigger stay consistent.
+-- columns, indexes, grants and the audit trigger stay consistent.
 
 -- Promote the POC Customer: company/person kind, tax id, website,
 -- industry, tags. Existing rows read as companies via the default.

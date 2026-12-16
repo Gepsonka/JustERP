@@ -229,13 +229,13 @@ async def resolve_request_language(
 
 
 async def fetch_string_overrides(
-    connection: Any, *, entity_key: str, language: str
+    connection: Any, *, tenant_id: UUID, entity_key: str, language: str
 ) -> dict[str, str]:
     """Tenant ``string_override`` rows relevant to one entity and language.
 
     Covers metadata paths under the entity (``<entity>.fields.…``) and
     catalog keys; the chain merge (requested → base) happens in
-    :func:`merge_overrides`. RLS scopes the read to the current tenant.
+    :func:`merge_overrides`. Only ``tenant_id``'s rows are read.
     An empty ``entity_key`` returns every override (the frontend string
     merge layers tenant values over both kernel and module catalogs).
     """
@@ -244,14 +244,16 @@ async def fetch_string_overrides(
         # prefix, so one LIKE covers every metadata path under the entity.
         rows = await connection.fetch(
             "SELECT target, payload FROM meta.customization"
-            " WHERE kind = 'string_override' AND NOT is_orphaned"
+            " WHERE tenant_id = $2 AND kind = 'string_override' AND NOT is_orphaned"
             " AND target LIKE $1",
             f"{entity_key}.%",
+            tenant_id,
         )
     else:
         rows = await connection.fetch(
             "SELECT target, payload FROM meta.customization"
-            " WHERE kind = 'string_override' AND NOT is_orphaned"
+            " WHERE tenant_id = $1 AND kind = 'string_override' AND NOT is_orphaned",
+            tenant_id,
         )
     merged: list[dict[str, Any]] = []
     for row in rows:

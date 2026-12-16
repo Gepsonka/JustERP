@@ -54,7 +54,7 @@ field list, so a patch that drops a dimension fails the compile):
 ## Wire the tables
 
 The module migration creates **two** tables. The entry table goes through
-the ledger helper (forced RLS, tenant isolation, engine grants, audit
+the ledger helper (standard columns, unique `(tenant_id, id)`, engine grants, audit
 trigger, posting-link columns, and the `ledger_immutable` trigger that
 rejects `UPDATE` and `DELETE` for every role):
 

@@ -22,14 +22,6 @@ create table if not exists meta.workflow (
 );
 create index if not exists ix_workflow_module on meta.workflow (module);
 
-alter table meta.workflow enable row level security;
-alter table meta.workflow force row level security;
-drop policy if exists engine_all on meta.workflow;
-create policy engine_all on meta.workflow
-  for all to erp_engine using (true) with check (true);
-drop policy if exists deny_all on meta.workflow;
-create policy deny_all on meta.workflow for all to public using (false);
-
 -- One row per (tenant, entity, document, state) the SLA job has already
 -- escalated: the job inserts before emitting, so a retry or a second
 -- scheduler tick never double-emits (§16).
@@ -43,15 +35,6 @@ create table if not exists core.workflow_sla_breach (
   constraint pk_workflow_sla_breach primary key (tenant_id, entity_key, document_id, state)
 );
 create index if not exists ix_sla_breach_tenant on core.workflow_sla_breach (tenant_id);
-
-alter table core.workflow_sla_breach enable row level security;
-alter table core.workflow_sla_breach force row level security;
-drop policy if exists engine_all on core.workflow_sla_breach;
-create policy engine_all on core.workflow_sla_breach
-  for all to erp_engine using (true) with check (true);
-drop policy if exists tenant_isolation on core.workflow_sla_breach;
-create policy tenant_isolation on core.workflow_sla_breach
-  for all to public using (false);
 
 -- Fan out meta_changed for the compiler cache (like meta.view, 0021).
 create or replace function meta.notify_meta_changed()

@@ -12,7 +12,7 @@
 on the parent row, which raised the question for one-to-many sub-records
 (sales order lines, BOM items): nest them as JSONB arrays, or give them
 their own tables? JSONB arrays are simpler to sync and version, but cannot
-be indexed per line, cannot carry their own RLS-independent lifecycle, and
+be indexed per line, cannot carry their own independent lifecycle, and
 make partial updates rewrite the whole parent.
 
 ## Decision
@@ -34,7 +34,14 @@ parent transaction ([§12](/root/ARCHITECTURE#12-generic-api)).
 ## Consequences
 
 - More tables, but each is a plain relational table: normal indexes, normal
-  RLS, normal migrations. The `create_entity_table` helper owns the pattern.
+  constraints, normal migrations. The `create_entity_table` helper owns the
+  pattern.
+
+  > Update (#343, Dec 2026): the original text said "normal RLS". Tenant
+  > isolation no longer uses Postgres row-level security; the engine scopes every
+  > statement with `tenant_id` and child tables keep composite `(tenant_id, id)`
+  > foreign keys.
+
 - Migration 0014/0015 fixed the first generation of child triggers — the
   pattern's sharp edges are in trigger messaging, not the model.
 

@@ -28,6 +28,7 @@ import asyncpg
 import typer
 import yaml
 from erp_core import naming
+from erp_core.data.connection import TenantConnection
 from erp_core.db import EngineTransaction
 from erp_core.metadata.compiler import get_compiled_entity
 from erp_core.modules.activation import plan_disable, plan_enable
@@ -286,11 +287,8 @@ async def _load_sample_data(
     ``meta.tenant_sample_seed``: each tenant loads sample data at most once.
     """
     async with engine_conn.transaction():
-        await engine_conn.execute(
-            "select set_config('app.tenant_id', $1, true), set_config('app.user_id', $2, true)",
-            str(tenant_id),
-            str(user_id),
-        )
+        await engine_conn.execute("select set_config('app.user_id', $1, true)", str(user_id))
+        engine_conn = TenantConnection(engine_conn, tenant_id)
         seeded = await engine_conn.fetchval(
             "select 1 from meta.tenant_sample_seed where tenant_id = $1", tenant_id
         )

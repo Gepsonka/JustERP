@@ -110,13 +110,14 @@ record-rule compilation as the generic list endpoint (the
 filter and `AND` it
 into the query before aggregating, never aggregate first and filter
 later), so hidden rows never reach the counts. Tenant scoping comes from
-the `tenant_id` filter inside the tenant's RLS-secured transaction.
+the `tenant_id` filter bound on the tenant-scoped connection
+(`tx.connection`); the database does not filter by tenant.
 
 ## The guarantees
 
 - **Context is not optional.** Every module router mounts with
   router-level dependencies — authentication and tenant resolution, the
-  tenant-scoped engine transaction (RLS), the rate-limit buckets, and the
+  tenant-scoped engine transaction (`tx.connection`), the rate-limit buckets, and the
   enablement guard — so a route without them cannot be shipped.
 - **Grants are the author's job.** Use
   `Depends(require_permission("<module>.<Entity>", "<right>"))` for the

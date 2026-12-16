@@ -406,8 +406,8 @@ def _iso(value: Any) -> str | None:
 
 
 async def _directory(tx: TransactionContext) -> list[dict[str, Any]]:
-    """Every membership in the caller's tenant (RLS-scoped by the helper)."""
-    rows = await tx.connection.fetch("SELECT * FROM core.list_tenant_users()")
+    """Every membership in the caller's tenant (the helper filters by it)."""
+    rows = await tx.connection.fetch("SELECT * FROM core.list_tenant_users($1)", tx.tenant_id)
     return [dict(row) for row in rows]
 
 
@@ -464,7 +464,9 @@ async def _require_member(
 ) -> dict[str, Any]:
     """Directory row for a member of the caller's tenant (404 otherwise)."""
     row = await tx.connection.fetchrow(
-        "SELECT * FROM core.list_tenant_users() WHERE user_id = $1", user_id
+        "SELECT * FROM core.list_tenant_users($1) WHERE user_id = $2",
+        tenant_id,
+        user_id,
     )
     if row is None:
         raise errors.NotFound(f"Unknown user {user_id} in this tenant")
@@ -1039,7 +1041,11 @@ async def list_sessions(user_id: UUID, ctx: CurrentContext, tx: TransactionConte
     """List a member's active sessions and last sign-in."""
     _require_admin(ctx)
     row = await _require_member(tx, tenant_id=UUID(ctx.tenant_id), user_id=user_id)
-    sessions = await tx.connection.fetch("SELECT * FROM core.list_user_sessions($1)", user_id)
+    # Identity sessions are not tenant data (the user's membership was checked
+    # above), so this read runs outside the tenant guard on purpose.
+    sessions = await tx.connection.unscoped.fetch(
+        "SELECT * FROM core.list_user_sessions($1)", user_id
+    )
     return SessionsOut(
         user_id=user_id,
         last_sign_in_at=_iso(row["last_sign_in_at"]),
@@ -1344,8 +1350,9 @@ async def resend_invitation(
             email_sent = False
     if auth_user_id is not None:
         await tx.connection.execute(
-            "UPDATE core.invitation SET auth_user_id = $1 WHERE id = $2",
+            "UPDATE core.invitation SET auth_user_id = $1 WHERE tenant_id = $2 AND id = $3",
             auth_user_id,
+            tenant_id,
             invitation_id,
         )
         row = await tx.connection.fetchrow(
@@ -1417,7 +1424,10 @@ async def _revoke_invitation_link(tx: TransactionContext, email: str) -> None:
     invitation (in any tenant) is gone. A sidecar failure raises, so the
     revocation rolls back and can be retried.
     """
-    remaining = await tx.connection.fetchval(
+    # Deliberately cross-tenant: the link lives while any tenant still has a
+    # pending invitation for the address, so this count runs outside the
+    # tenant guard and returns a number, never another tenant's rows.
+    remaining = await tx.connection.unscoped.fetchval(
         "SELECT count(*) FROM core.my_pending_invitations($1)", email
     )
     if int(remaining or 0) > 0:

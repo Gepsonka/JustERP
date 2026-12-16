@@ -5,7 +5,7 @@
 -- `meta.record_rule` holds row filters in the filter DSL (§15.3) with
 -- `$user.*` variables, resolved by the engine per request. Tenant layers
 -- live in `meta.customization` kinds `permission_rule` / `record_rule`
--- (tenant-scoped, forced RLS) and may only tighten module grants.
+-- (tenant-scoped) and may only tighten module grants.
 -- Only the engine touches these tables.
 set lock_timeout = '5s';
 
@@ -62,16 +62,6 @@ create table meta.record_rule (
 create index ix_record_rule_entity_key on meta.record_rule (entity_key);
 create index ix_record_rule_module on meta.record_rule (module);
 
--- RLS: enabled and forced; engine-only like the rest of the catalog.
-alter table meta.permission enable row level security;
-alter table meta.permission force row level security;
-create policy engine_all on meta.permission
-  for all to erp_engine using (true) with check (true);
-
-alter table meta.record_rule enable row level security;
-alter table meta.record_rule force row level security;
-create policy engine_all on meta.record_rule
-  for all to erp_engine using (true) with check (true);
-
+-- Engine-only like the rest of the catalog.
 grant select, insert, update, delete on meta.permission, meta.record_rule to erp_engine;
 revoke all on meta.permission, meta.record_rule from public;

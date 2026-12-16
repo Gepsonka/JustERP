@@ -313,7 +313,7 @@ async def load_theme_for_print(
 async def load_format_for_render(
     connection: Any, *, tenant_id: UUID, format_id: UUID
 ) -> dict[str, Any]:
-    """Load a format row for rendering (RLS scopes it to the tenant).
+    """Load one format row of ``tenant_id`` for rendering.
 
     Raises :class:`LookupError` when the format is gone or belongs to
     another tenant (the caller maps it to 404).
@@ -326,8 +326,9 @@ async def load_format_for_render(
         " show_page_numbers, show_watermark,"
         " is_default, disabled, is_system,"
         " template_version, version"
-        " FROM printing.print_format WHERE id = $1 AND deleted_at IS NULL",
+        " FROM printing.print_format WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
         format_id,
+        tenant_id,
     )
     if row is None:
         raise LookupError(f"unknown print format {format_id}")

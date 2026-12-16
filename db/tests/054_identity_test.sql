@@ -3,7 +3,7 @@
 -- the engine role cannot read them; deleting an identity user cascades
 -- into the kernel; the privileged helpers read the sidecar's tables.
 begin;
-select plan(31);
+select plan(29);
 
 -- Shape: the six BetterAuth tables, uuid ids, snake_case columns.
 select tables_are('identity',
@@ -15,7 +15,7 @@ select has_column('identity', 'user', 'last_sign_in_at', 'the directory reads th
 
 -- The sidecar role: login, no RLS bypass, DML on identity, nothing in core.
 select ok((select rolcanlogin from pg_roles where rolname = 'erp_auth'), 'erp_auth can log in');
-select ok(not (select rolbypassrls from pg_roles where rolname = 'erp_auth'), 'erp_auth never bypasses RLS');
+select ok(not (select rolbypassrls from pg_roles where rolname = 'erp_auth'), 'erp_auth does not have BYPASSRLS');
 select table_privs_are('identity', 'user', 'erp_auth',
   array['DELETE', 'INSERT', 'SELECT', 'UPDATE'], 'erp_auth has DML on identity users');
 select table_privs_are('identity', 'session', 'erp_auth',
@@ -51,11 +51,6 @@ set local role erp_engine;
 select throws_ok('select count(*) from identity."user"', '42501'::char(5), null::text,
   'the engine role is refused identity reads');
 reset role;
-
--- RLS is forced, and only the sidecar role has a policy.
-select ok((select relforcerowsecurity from pg_class where oid = 'identity.user'::regclass),
-  'identity users have forced RLS');
-select policies_are('identity', 'user', array['sidecar_only'], 'identity users: sidecar policy only');
 
 -- The owner-only provisioning helper.
 select is(has_function_privilege('erp_engine', 'identity.provision_user(uuid, text, boolean)', 'execute'),

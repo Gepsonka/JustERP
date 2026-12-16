@@ -1,7 +1,7 @@
 -- Master data reference tables (issue #45, ARCHITECTURE.md §20).
 -- Currency and exchange rates, units of measure with conversions, and
 -- countries. Forward-only: created through core.create_entity_table so
--- standard columns, indexes, RLS, grants and the audit trigger stay
+-- standard columns, indexes, grants and the audit trigger stay
 -- consistent.
 create schema if not exists masterdata;
 

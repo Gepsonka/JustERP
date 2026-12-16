@@ -47,7 +47,7 @@ begin
   return coalesce(new, old);
 end $$;
 
--- Idempotent standards for an entity table: columns, RLS policy, grants, indexes, audit trigger.
+-- Idempotent standards for an entity table: columns, grants, indexes, audit trigger.
 -- Called by create_entity_table, and directly to upgrade tables created by the 0001 helper.
 create or replace function core.apply_entity_standards(p_schema text, p_table text, p_is_child boolean default false)
 returns void language plpgsql as $$
@@ -64,15 +64,6 @@ begin
     execute format('create index if not exists %I on %I.%I (parent_id, parent_field, idx)',
       'ix_' || p_table || '_parent', p_schema, p_table);
   end if;
-
-  execute format('alter table %I.%I enable row level security', p_schema, p_table);
-  execute format('alter table %I.%I force row level security', p_schema, p_table);
-  execute format('drop policy if exists tenant_isolation on %I.%I', p_schema, p_table);
-  execute format(
-    $p$create policy tenant_isolation on %I.%I
-         using (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
-         with check (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)$p$,
-    p_schema, p_table);
 
   -- Single data path (§6.4, §23): only the engine touches business tables.
   execute format('grant usage on schema %I to erp_engine', p_schema);

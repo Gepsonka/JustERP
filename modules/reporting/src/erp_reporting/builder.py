@@ -144,9 +144,13 @@ async def run_builder(
 async def _base_where(
     engine: EngineHandle, *, bundle: Any, grants: Any, entity_key: str, filters: Any
 ) -> tuple[list[str], list[Any]]:
-    """Tenant scope, soft-delete guard, filters DSL and record rules."""
+    """Soft-delete guard, filters DSL and record rules, with the tenant as ``$1``.
+
+    The tenant predicate itself (``"_base".tenant_id = $1``) is spelled
+    out in each caller's statement so the CI tenant-SQL guard can prove it.
+    """
     params: list[Any] = [engine.tenant_id]
-    clauses = ["tenant_id = $1", "deleted_at IS NULL"]
+    clauses = ["deleted_at IS NULL"]
     filter_sql, filter_params = await compile_list_filter(
         engine,
         bundle=bundle,
@@ -232,7 +236,6 @@ async def _run_table(
     # NOTE: the base table is aliased so dot-path subqueries correlate
     # to the outer row; unqualified base predicates stay unambiguous
     # because no join adds a second table to the FROM clause.
-    from_clause = f'{qualified(bundle)} AS "_base"{joins.sql}'
     sort = await resolve_sort(engine, bundle=bundle, grants=grants, order_by=cleaned["sort"])
     if sort.is_dot:
         select_list += f', ({offset_placeholders(sort.expr_sql, len(params))}) AS "__sort"'
@@ -248,8 +251,8 @@ async def _run_table(
         )
     params.append(cleaned["limit"] + 1)
     rows = await engine.tx.connection.fetch(
-        f"SELECT {select_list} FROM {from_clause}"
-        f" WHERE {' AND '.join(clauses)}"
+        f'SELECT {select_list} FROM {qualified(bundle)} AS "_base"'
+        f""" WHERE "_base".tenant_id = $1 AND {" AND ".join(clauses)}"""
         f" ORDER BY {order_clause}"
         f" LIMIT ${len(params)}",
         *params,
@@ -285,7 +288,6 @@ class _DotJoins:
     """
 
     def __init__(self) -> None:
-        self.sql = ""
         self.selects: dict[str, str] = {}
         self.aliases: dict[str, str] = {}
 
@@ -364,7 +366,7 @@ async def _dot_joins(
         # NOTE: the base table is aliased ``_base`` by the caller, so
         # the correlated reference binds to the outer row even for
         # self-joins (a bare table name would bind to the inner scan).
-        where = f'"id" = "_base"."{link_column}" AND "tenant_id" = $1 AND "deleted_at" IS NULL'
+        where = f'"id" = "_base"."{link_column}" AND "deleted_at" IS NULL'
         target_clause, target_extra = await record_clause(
             engine,
             target_grants,
@@ -403,9 +405,11 @@ async def _dot_joins(
             else:
                 column = check_identifier("column", leaf)
                 leaf_expr = f'"{column}"'
-            result.selects[select_alias] = (
-                f'(SELECT {leaf_expr} FROM "{schema}"."{table}" WHERE {where})'
+            subquery = (
+                f'SELECT {leaf_expr} FROM "{schema}"."{table}" AS "_t"'
+                f' WHERE "_t"."tenant_id" = $1 AND {where}'
             )
+            result.selects[select_alias] = f"({subquery})"
             result.aliases[select_alias.strip('"')] = full
     return result, extra
 
@@ -451,14 +455,15 @@ async def _run_grouped(
     clauses, params = await _base_where(
         engine, bundle=bundle, grants=grants, entity_key=entity_key, filters=cleaned["filters"]
     )
-    having = f" HAVING {' AND '.join(having_parts)}" if having_parts else ""
+    having = " AND ".join(having_parts) if having_parts else "TRUE"
     where = " AND ".join(clauses)
     # NOTE: no user input reaches SQL here: the group expression comes
     # from the aggregate resolver (quoted identifiers from metadata) and
     # every value travels as a bound parameter.
     rows = await engine.tx.connection.fetch(
-        f"SELECT {group_expr} AS gkey, {select_list} FROM {qualified(bundle)}"
-        f" WHERE {where} GROUP BY 1{having} ORDER BY 1 ASC NULLS LAST"
+        f'SELECT {group_expr} AS gkey, {select_list} FROM {qualified(bundle)} AS "_base"'
+        f' WHERE "_base".tenant_id = $1 AND {where}'
+        f" GROUP BY 1 HAVING {having} ORDER BY 1 ASC NULLS LAST"
         f" LIMIT ${len(params) + 1}",
         *params,
         BUILDER_MAX_GROUPS + 1,
@@ -519,7 +524,9 @@ async def _run_grouped(
                 }
             )
     total_rows = await engine.tx.connection.fetchval(
-        f"SELECT COUNT(*) FROM {qualified(bundle)} WHERE {where}", *params
+        f'SELECT COUNT(*) FROM {qualified(bundle)} AS "_base"'
+        f' WHERE "_base".tenant_id = $1 AND {where}',
+        *params,
     )
     return {
         "entity": entity_key,

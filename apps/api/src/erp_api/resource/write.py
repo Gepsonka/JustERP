@@ -147,7 +147,7 @@ def _workflow_edit_check(
 class RequestHookContext:
     """A :class:`HookContext` over the request transaction.
 
-    ``get`` reads through the same transaction (RLS applies), ``insert``
+    ``get`` reads through the same transaction (tenant scoping applies), ``insert``
     creates through the engine so hooks and audit run, ``emit`` stages
     outbox rows for the same-transaction write, and ``sudo`` records its
     escalation (v0 has no privilege layers yet — see TODO(#26) — so it

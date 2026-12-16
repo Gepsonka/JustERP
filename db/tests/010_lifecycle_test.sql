@@ -27,10 +27,9 @@ select ok(
 update meta.field set allow_on_submit = true
   where entity_key = 'crm.Customer' and fieldname = 'phone';
 
--- RLS as the engine role, like the API path.
+-- As the engine role, like the API path.
 grant usage on schema extensions to erp_engine; -- pgTAP functions; rolled back with the test
 set local role erp_engine;
-select set_config('app.tenant_id', '00000000-0000-0000-0000-0000000000c1', true);
 select set_config('app.user_id', '00000000-0000-0000-0000-0000000000c2', true);
 
 insert into crm.customer (tenant_id, name, customer_name)

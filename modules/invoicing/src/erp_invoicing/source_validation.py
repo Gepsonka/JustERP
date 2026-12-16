@@ -150,20 +150,36 @@ async def _billed_order_rows(
     if not ids:
         return {}
     order_expr = spec.effective_order_expr()
-    rows = await connection.fetch(
-        f"SELECT {order_expr} AS source, SUM(il.qty) AS qty"
-        f" FROM {spec.invoice_kind.line_table} il"
-        f" JOIN {spec.invoice_kind.parent_table} i"
-        "   ON i.id = il.parent_id AND i.tenant_id = il.tenant_id"
-        f" {spec.document_join()}"
-        " WHERE il.tenant_id = $1 AND i.docstatus <> 2 AND i.id <> $3"
-        " AND il.deleted_at IS NULL AND i.deleted_at IS NULL"
-        f" AND {order_expr} = ANY($2::text[])"
-        f" GROUP BY {order_expr}",
-        tenant_id,
-        [str(value) for value in ids],
-        invoice_id,
-    )
+    line_table = spec.invoice_kind.line_table
+    parent_table = spec.invoice_kind.parent_table
+    document = spec.document
+    # Two spelled-out statements (with and without the delivery/receipt
+    # line join, see ``SourceSpec.document_join``) keep every join and its
+    # tenant predicate in literal text the CI tenant-SQL guard can prove.
+    if document is None:
+        sql = (
+            f"SELECT {order_expr} AS source, SUM(il.qty) AS qty"
+            f" FROM {line_table} il"
+            f" JOIN {parent_table} i ON i.id = il.parent_id AND i.tenant_id = il.tenant_id"
+            " WHERE il.tenant_id = $1 AND i.docstatus <> 2 AND i.id <> $3"
+            " AND il.deleted_at IS NULL AND i.deleted_at IS NULL"
+            f" AND {order_expr} = ANY($2::text[])"
+            f" GROUP BY {order_expr}"
+        )
+    else:
+        sql = (
+            f"SELECT {order_expr} AS source, SUM(il.qty) AS qty"
+            f" FROM {line_table} il"
+            f" JOIN {parent_table} i ON i.id = il.parent_id AND i.tenant_id = il.tenant_id"
+            f" LEFT JOIN {document.line_table} dl"
+            f" ON dl.id::text = il.{document.line_field}"
+            " AND dl.tenant_id = il.tenant_id AND dl.deleted_at IS NULL"
+            " WHERE il.tenant_id = $1 AND i.docstatus <> 2 AND i.id <> $3"
+            " AND il.deleted_at IS NULL AND i.deleted_at IS NULL"
+            f" AND {order_expr} = ANY($2::text[])"
+            f" GROUP BY {order_expr}"
+        )
+    rows = await connection.fetch(sql, tenant_id, [str(value) for value in ids], invoice_id)
     return {UUID(str(row["source"])): to_decimal(row["qty"]) for row in rows}
 
 

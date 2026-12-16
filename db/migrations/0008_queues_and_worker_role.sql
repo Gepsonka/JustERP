@@ -7,7 +7,7 @@
 -- small ``queue.*`` function API, instead of one table keyed by queue
 -- name: per-queue tables keep the grants exactly as narrow as before
 -- (table privileges alone restrict ``erp_engine`` to the queues it sends
--- to, with no RLS and no in-function role checks), keep raw-table queries
+-- to, with no in-function role checks), keep raw-table queries
 -- in tests and tooling nearly identical, and avoid a hot shared table.
 -- Column names (``msg_id``, ``read_ct``, ``enqueued_at``, ``vt``,
 -- ``message``) mirror the queue extension this transport replaces, so the
@@ -20,8 +20,7 @@
 -- compatibility with the extension-named objects on purpose.
 set lock_timeout = '5s';
 
--- Worker role: a platform login with no BYPASSRLS (the attribute is never
--- granted below), used only by the outbox dispatcher. The dispatcher reads
+-- Worker role: a platform login (never a superuser), used only by the outbox dispatcher. The dispatcher reads
 -- events.outbox across tenants but must NOT be able to read any business
 -- table, so it gets no grants outside the queue schema and events.outbox.
 do $$ begin
@@ -37,15 +36,8 @@ grant usage on schema events to erp_worker;
 grant select on events.outbox to erp_worker;
 grant update (dispatched_at) on events.outbox to erp_worker;
 
--- Forced RLS still applies to erp_worker, and without tenant context the
--- tenant_isolation policy hides every row. These platform policies open
--- exactly the dispatch path, nothing else.
-drop policy if exists worker_dispatch_select on events.outbox;
-create policy worker_dispatch_select on events.outbox
-  as permissive for select to erp_worker using (true);
-drop policy if exists worker_dispatch_update on events.outbox;
-create policy worker_dispatch_update on events.outbox
-  as permissive for update to erp_worker using (true) with check (true);
+-- erp_worker holds no other table grants: the grants above open exactly the
+-- dispatch path, nothing else.
 
 -- Let the migration/test role act as the worker (same pattern as
 -- erp_engine in 0003). No inheritance.

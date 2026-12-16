@@ -109,7 +109,7 @@ tenant ids never leak. `modules/payments/metadata/permissions.yaml`
 defines Payments Manager, Payments User and Bank Reconciliation; Tenant
 Admin holds everything.
 Payment staff also need the accounting/invoicing read roles for account
-and invoice pickers. Every table has forced RLS and no client grants;
+and invoice pickers. Every query is tenant-scoped and no table has client grants;
 `payments_*` tests prove tenant isolation with the other tenant's real
 ids, the abuse paths (foreign/invalid/cancelled invoices, double submit,
 stale drafts), JPY/KWD rounding, statement idempotency and matching

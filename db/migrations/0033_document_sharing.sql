@@ -56,16 +56,8 @@ create trigger trg_doc_share_before_check_tenant
   for each row execute function core.check_doc_share_tenant();
 
 -- ---------------------------------------------------------------------------
--- RLS (forced, tenant-scoped, engine-only) + audit.
+-- Grants (engine-only) + audit.
 -- ---------------------------------------------------------------------------
-alter table core.doc_share enable row level security;
-alter table core.doc_share force row level security;
-
-drop policy if exists tenant_isolation on core.doc_share;
-create policy tenant_isolation on core.doc_share
-  for all to erp_engine
-  using (tenant_id = current_setting('app.tenant_id', true)::uuid)
-  with check (tenant_id = current_setting('app.tenant_id', true)::uuid);
 
 grant select, insert, update, delete on core.doc_share to erp_engine;
 revoke all on core.doc_share from public;

@@ -108,7 +108,7 @@ fails (or `200`/`201` when all pass).
 ## Import and export
 
 Jobs live in `import_export.transfer_job` (the `import_export` module's own
-migration; `FORCE ROW LEVEL SECURITY`, tenant-isolated,
+migration; every query scoped by `tenant_id`,
 requester-or-Tenant-Admin reads). The flow is
 upload → preview (suggested mapping, coerced sample, dry-run validation
 of the first 25 rows inside a rolled-back transaction) → run. Every row

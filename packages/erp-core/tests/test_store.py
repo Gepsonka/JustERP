@@ -19,6 +19,7 @@ import asyncpg
 import pytest
 import pytest_asyncio
 from erp_core import errors
+from erp_core.data import TenantConnection
 from erp_core.db import close_pool, engine_transaction_for_job
 from erp_core.filters import FilterField
 from erp_core.metadata.compiler import invalidate_all_cached
@@ -97,14 +98,6 @@ async def _ensure_store(admin: asyncpg.Connection) -> None:
           updated_at timestamptz NOT NULL DEFAULT now()
         )"""
     )
-    await admin.execute("ALTER TABLE t99.plain_job ENABLE ROW LEVEL SECURITY")
-    await admin.execute("ALTER TABLE t99.plain_job FORCE ROW LEVEL SECURITY")
-    await admin.execute("DROP POLICY IF EXISTS tenant_isolation ON t99.plain_job")
-    await admin.execute(
-        "CREATE POLICY tenant_isolation ON t99.plain_job"
-        " USING (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)"
-        " WITH CHECK (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)"
-    )
     await admin.execute("GRANT ALL ON t99.plain_job TO erp_engine")
 
 
@@ -180,8 +173,9 @@ async def _store(
     connection = await pool.acquire()
     transaction = connection.transaction()
     await transaction.start()
-    await connection.execute("SELECT set_config('app.tenant_id', $1, true)", str(tenant_id))
-    store = await EntityStore.for_entity(connection, entity_key, tenant_id=tenant_id)
+    store = await EntityStore.for_entity(
+        TenantConnection(connection, tenant_id), entity_key, tenant_id=tenant_id
+    )
     return store, _TxGuard(pool, connection, transaction)
 
 

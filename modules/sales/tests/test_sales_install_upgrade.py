@@ -19,6 +19,7 @@ from typing import Any
 import asyncpg
 import pytest
 import pytest_asyncio
+from erp_core.data import TenantConnection
 from erp_core.metadata.sync import sync_module_metadata
 from erp_core.modules.migrations import apply_module_migrations, verify_module_migrations
 from erp_core.testing import create_identity_user, delete_identity_user
@@ -89,8 +90,9 @@ async def test_on_install_seeds_formats_idempotently_where_printing_is_enabled(
     try:
         # No printing: silent, nothing inserted.
         async with admin.transaction():
-            await admin.execute("SELECT set_config('app.tenant_id', $1, true)", str(tenant_id))
-            ctx = SimpleNamespace(connection=admin, tenant_id=tenant_id)
+            ctx = SimpleNamespace(
+                connection=TenantConnection(admin, tenant_id), tenant_id=tenant_id
+            )
             await sales_module.on_install(ctx)
             count = await admin.fetchval(
                 "SELECT COUNT(*) FROM printing.print_format WHERE tenant_id = $1", tenant_id
@@ -103,8 +105,9 @@ async def test_on_install_seeds_formats_idempotently_where_printing_is_enabled(
             tenant_id,
         )
         async with admin.transaction():
-            await admin.execute("SELECT set_config('app.tenant_id', $1, true)", str(tenant_id))
-            ctx = SimpleNamespace(connection=admin, tenant_id=tenant_id)
+            ctx = SimpleNamespace(
+                connection=TenantConnection(admin, tenant_id), tenant_id=tenant_id
+            )
             await sales_module.on_install(ctx)
             await sales_module.on_install(ctx)
             await sales_module.on_upgrade(ctx, "0.1.0")

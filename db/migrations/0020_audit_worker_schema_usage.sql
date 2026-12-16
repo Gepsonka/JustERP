@@ -9,8 +9,8 @@
 -- first worker-role run failed with "permission denied for schema audit").
 --
 -- This grants USAGE ON SCHEMA audit to erp_worker and nothing else. USAGE
--- implies no table access: change_log keeps forced RLS with no worker
--- policy, and the table privileges are unchanged (engine keeps
+-- implies no table access: change_log has no worker grant, and
+-- the table privileges are unchanged (engine keeps
 -- SELECT + INSERT, worker keeps none). A previous revision of this number
 -- granted the functions to erp_engine; that file was deleted unmerged and
 -- its grants revoked, so the engine still cannot run either function.

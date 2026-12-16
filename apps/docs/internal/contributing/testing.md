@@ -8,7 +8,7 @@ from [Setup](index.md#setup-clone-to-green) (`DATABASE_URL` pointing at it);
 pure suites run anywhere.
 
 ```bash
-uv run erp db test                                 # pgTAP: constraints, RLS, triggers
+uv run erp db test                                 # pgTAP: constraints, tenant keys, triggers
 ```
 
 ```bash

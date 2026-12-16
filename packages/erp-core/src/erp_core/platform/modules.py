@@ -108,8 +108,8 @@ async def ensure_modules(
 ) -> tuple[dict[str, ModuleOutcome], list[str]]:
     """Apply pending migrations and sync metadata for ``names`` in order.
 
-    ``conn`` is an owner-level connection (sees every tenant, bypasses
-    RLS like the CLI). ``names`` must already be in dependency order (see
+    ``conn`` is an owner-level connection (sees every tenant, is not
+    tenant-scoped, like the CLI). ``names`` must already be in dependency order (see
     :func:`ordered_closure`). The kernel syncs separately via
     ``erp kernel sync`` (never through this path). Returns per-module
     outcomes plus warning lines (orphaned/revived customizations).

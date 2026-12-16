@@ -2,7 +2,7 @@
 -- Follows 003_tenancy_test.sql: seeds as the table owner, then runs
 -- isolation assertions as erp_engine.
 begin;
-select plan(13);
+select plan(10);
 
 select has_table('core', 'doc_share', 'core.doc_share exists');
 select has_column('core', 'doc_share', 'entity_key', 'doc_share names its entity');
@@ -54,9 +54,7 @@ select throws_ok(
             'bbbbbbbb-0000-0000-0000-000000000002')$$,
   '23514'::char(5), null::text, 'shares cannot name another tenant''s member');
 
--- Policies and grants.
-select policies_are('core', 'doc_share', array['tenant_isolation'],
-  'doc_share has the tenant_isolation policy');
+-- Grants.
 select table_privs_are('core', 'doc_share', 'erp_engine',
   array['DELETE', 'INSERT', 'SELECT', 'UPDATE'], 'engine has full DML on doc shares');
 select is_empty(
@@ -64,18 +62,6 @@ select is_empty(
     where table_schema = 'core' and table_name = 'doc_share'
       and grantee = 'PUBLIC'$$,
   'public have no grants on doc shares');
-
--- Isolation as the engine, scoped to tenant A.
-grant usage on schema extensions to erp_engine; -- pgTAP functions; rolled back with the test
-set local role erp_engine;
-select set_config('app.tenant_id', '11111111-1111-1111-1111-111111111111', true);
-
-select is((select count(*)::int from core.doc_share), 2,
-  'tenant A sees only its own shares');
-select is(
-  (select count(*)::int from core.doc_share
-    where shared_with_user_id is null),
-  1, 'tenant A sees its everyone share but never tenant B rows');
 
 select * from finish();
 rollback;

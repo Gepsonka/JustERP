@@ -7,7 +7,7 @@
 --
 -- `compliance.export_job` is the record of one export: the API creates the
 -- row, runs the export inline in the request (keyset-paged reads inside the
--- request-scoped tenant transaction/RLS, streamed into a ZIP in S3), and
+-- request-scoped tenant transaction, streamed into a ZIP in S3), and
 -- serves status, progress and the short-lived download from it. Full
 -- exports store the ZIP in S3 under the tenant prefix; data-subject
 -- exports are small enough to ride on the row itself (bounded by the size
@@ -76,6 +76,8 @@ create index ix_export_job_tenant_status
 create table compliance.anonymization_run (
   id uuid constraint pk_anonymization_run primary key default core.uuid_v7(),
   tenant_id uuid not null,
+  -- composite FK target: a log row stays in its run's tenant (issue #343)
+  constraint uq_anonymization_run_tenant_id_id unique (tenant_id, id),
   requested_by uuid not null,
   scope jsonb not null default '{}'
     constraint ck_anonymization_run_scope_object check (jsonb_typeof(scope) = 'object'),
@@ -107,9 +109,9 @@ create index ix_anonymization_run_tenant_status
 create table compliance.anonymization_log (
   id uuid constraint pk_anonymization_log primary key default core.uuid_v7(),
   tenant_id uuid not null,
-  run_id uuid not null
-    constraint fk_anonymization_log_run
-    references compliance.anonymization_run (id) on delete cascade,
+  run_id uuid not null,
+  constraint fk_anonymization_log_run foreign key (tenant_id, run_id)
+    references compliance.anonymization_run (tenant_id, id) on delete cascade,
   requested_by uuid not null,
   scope jsonb not null default '{}'
     constraint ck_anonymization_log_scope_object check (jsonb_typeof(scope) = 'object'),
@@ -145,26 +147,6 @@ create trigger anonymization_log_append_only
 
 -- Tenant-scoped, engine-only: no client role holds any grant, so every
 -- read and write goes through the engine after the Tenant Admin check.
-alter table compliance.export_job enable row level security;
-alter table compliance.export_job force row level security;
-drop policy if exists tenant_isolation on compliance.export_job;
-create policy tenant_isolation on compliance.export_job
-  using (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
-  with check (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
-
-alter table compliance.anonymization_run enable row level security;
-alter table compliance.anonymization_run force row level security;
-drop policy if exists tenant_isolation on compliance.anonymization_run;
-create policy tenant_isolation on compliance.anonymization_run
-  using (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
-  with check (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
-
-alter table compliance.anonymization_log enable row level security;
-alter table compliance.anonymization_log force row level security;
-drop policy if exists tenant_isolation on compliance.anonymization_log;
-create policy tenant_isolation on compliance.anonymization_log
-  using (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
-  with check (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
 
 grant usage on schema compliance to erp_engine;
 grant select, insert, update, delete

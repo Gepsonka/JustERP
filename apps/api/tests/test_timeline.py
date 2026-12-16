@@ -385,7 +385,6 @@ async def test_rolled_back_write_leaves_no_rows(timeline_seed: dict[str, Any]) -
 
     try:
         async with admin.transaction():
-            await admin.execute("SELECT set_config('app.tenant_id', $1, true)", str(tenant_id))
             await admin.execute("SELECT set_config('app.user_id', $1, true)", str(user_id))
             await admin.execute(
                 "INSERT INTO t28.shop_order (tenant_id, name, title) VALUES ($1, $2, $3)",
@@ -538,7 +537,6 @@ async def test_sudo_visible_only_to_admin(timeline_seed: dict[str, Any]) -> None
 
     created = await _request(app, "POST", f"/api/v1/resource/{PARENT}", json={"title": "Escalated"})
     doc = created.json()
-    await admin.execute("SELECT set_config('app.tenant_id', $1, true)", str(tenant_id))
     await admin.execute(
         "INSERT INTO audit.change_log (tenant_id, entity, document_id, action, diff, actor)"
         " VALUES ($1, $2, $3, 'sudo', $4::jsonb, $5)",

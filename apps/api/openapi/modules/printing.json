@@ -458,7 +458,7 @@
         ]
       },
       "get": {
-        "description": "Get one format (404 for another tenant's row: RLS scopes the read).",
+        "description": "Get one format (404 for another tenant's row: the read is tenant-scoped).",
         "operationId": "printing_get_format",
         "parameters": [
           {

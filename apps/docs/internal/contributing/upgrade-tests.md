@@ -134,9 +134,10 @@ upgrade (unexpected orphan, collision, or dropped customization).
   script (`tools/erp-cli`), `modules/`, `schemas/`, and
   `db/migrations/`. Older refs fail fast with the sync/install
   error naming the ref.
-- Engine connections use `erp_engine`, never the admin superuser:
-  RLS policies target `erp_engine` and superusers bypass RLS, so compiling
-  as superuser would leak every tenant's customizations into one document.
+- Engine connections use `erp_engine` through the tenant-scoped
+  connection, never the admin superuser, so the compile runs the same
+  tenant-scoped queries (and the same tenant SQL guard) as production
+  and never mixes tenants' customizations into one document.
   The old before-snapshot connects the same way with the old code.
 - The flow binds the fixture to the first active form+list entity it finds
   and skips `naming_override` when that entity has no naming rule.

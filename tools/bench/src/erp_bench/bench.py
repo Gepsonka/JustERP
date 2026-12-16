@@ -213,7 +213,6 @@ async def _measure_updates(
     """Time document updates (hooks, audit trigger, outbox included)."""
     admin = await asyncpg.connect(config.admin_dsn)
     try:
-        await admin.execute("SELECT set_config('app.tenant_id', $1, false)", str(tenant_id))
         rows = await admin.fetch(
             "SELECT id, version FROM crm.customer"
             " WHERE tenant_id = $1 AND deleted_at IS NULL"
@@ -313,7 +312,6 @@ async def explain_scenario(
     sql, values = _mirror_sql(scenario, params)
     admin = await asyncpg.connect(config.admin_dsn)
     try:
-        await admin.execute("SELECT set_config('app.tenant_id', $1, false)", str(tenant_id))
         rows = await admin.fetch(f"EXPLAIN (ANALYZE, BUFFERS) {sql}", str(tenant_id), *values)
         return "\n".join(str(r[0]) for r in rows)
     finally:

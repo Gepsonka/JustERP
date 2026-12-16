@@ -1,12 +1,12 @@
 -- pgTAP: Payments module tables and guards (issue #61, ARCHITECTURE.md §6.4, §20, §22).
 --
 -- Payment Entry, its allocation child, the settings singleton and the
--- bank statement tables: RLS is enabled and forced, client roles hold no
+-- bank statement tables: no RLS, client roles hold no
 -- grants, the database refuses over-allocation/foreign/cancelled
 -- invoices and locks matched statement lines. Real tables are used and
 -- the file ends with a rollback, so nothing persists.
 begin;
-select plan(40);
+select plan(39);
 
 select has_schema('payments', 'payments schema exists');
 select has_table('payments', 'payment_entry', 'payment entry table exists');
@@ -16,14 +16,6 @@ select has_table('payments', 'bank_account', 'bank account table exists');
 select has_table('payments', 'bank_statement', 'bank statement table exists');
 select has_table('payments', 'bank_statement_line', 'bank statement line table exists');
 
-select ok(
-  (select count(*)::int from pg_class c
-    join pg_namespace n on n.oid = c.relnamespace
-    where n.nspname = 'payments' and c.relname in
-      ('payment_entry', 'payment_allocation', 'payment_settings',
-       'bank_account', 'bank_statement', 'bank_statement_line')
-      and c.relrowsecurity and c.relforcerowsecurity) = 6,
-  'RLS is enabled and forced on every payments table');
 
 select ok(not has_table_privilege('public', 'payments.payment_entry',
   'select, insert, update, delete, truncate, references, trigger'),

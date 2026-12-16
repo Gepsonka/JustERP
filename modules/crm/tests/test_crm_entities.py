@@ -2,8 +2,9 @@
 
 Tenant isolation of every new entity, the validation rules the single
 write path enforces (400s), the uniqueness rules (409s), and the
-forced-RLS posture of the module tables: a connection without a tenant
-context sees nothing.
+engine-side isolation of the module tables (issue #343): every row carries
+a tenant, and a tenant-scoped connection neither reads another tenant's
+rows nor runs a statement without the tenant predicate.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from uuid import UUID
 import asyncpg
 import pytest
 from crm_helpers import ADMIN_DSN, api_request, app_for
+from erp_core.data import TenantConnection, TenantScopeError
 from erp_core.db import close_pool
 
 pytestmark = pytest.mark.db
@@ -164,7 +166,7 @@ async def test_primary_contact_is_unique_per_customer(
     assert ok_other.status_code == 201, ok_other.text
 
 
-async def test_tables_force_rls_and_hide_rows_without_tenant(
+async def test_tables_carry_tenant_and_hide_rows_from_other_tenants(
     crm_tenants: dict[str, Any],
 ) -> None:
     app = app_for(crm_tenants["users"]["admin"], ("Tenant Admin",))
@@ -173,26 +175,33 @@ async def test_tables_force_rls_and_hide_rows_without_tenant(
     admin = await asyncpg.connect(ADMIN_DSN)
     try:
         for table in ("customer", "contact", "address", "lead", "opportunity"):
-            forced = await admin.fetchval(
-                "SELECT relrowsecurity AND relforcerowsecurity FROM pg_class"
-                " WHERE oid = $1::regclass",
-                f"crm.{table}",
+            nullable = await admin.fetchval(
+                "SELECT is_nullable FROM information_schema.columns"
+                " WHERE table_schema = 'crm' AND table_name = $1 AND column_name = 'tenant_id'",
+                table,
             )
-            assert forced is True, table
+            assert nullable == "NO", table
     finally:
         await admin.close()
 
-    engine = await asyncpg.connect(ENGINE_DSN)
+    other_tenant = UUID(str(crm_tenants["other"]["tenant_id"]))
+    engine = TenantConnection(await asyncpg.connect(ENGINE_DSN), other_tenant)
     try:
-        # No tenant context: the forced policy hides every row.
+        # The other tenant cannot reach the row even by its known id.
         assert (
             await engine.fetchval(
-                "SELECT count(*) FROM crm.customer WHERE id = $1", UUID(customer["id"])
+                "SELECT count(*) FROM crm.customer WHERE id = $1 AND tenant_id = $2",
+                UUID(customer["id"]),
+                other_tenant,
             )
             == 0
         )
+        with pytest.raises(TenantScopeError):
+            await engine.fetchval(
+                "SELECT count(*) FROM crm.customer WHERE id = $1", UUID(customer["id"])
+            )
     finally:
-        await engine.close()
+        await engine.unscoped.close()
     await close_pool()
 
 

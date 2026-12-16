@@ -10,7 +10,7 @@ served by the tenant-admin endpoints in
 `apps/api/src/erp_api/customization.py`, next to the custom-field routes
 documented in [Custom fields](../custom-fields.md). Reads need the
 entity's read grant; every write needs the Tenant Admin role (anything
-else gets a 403). All rows are tenant-scoped by forced row-level security,
+else gets a 403). Every query is scoped by the caller's `tenant_id`,
 validated against the compiled metadata (unknown views, fields, and
 operations are rejected with 400), audited through the `meta.customization`
 trigger, and invalidate the compiled-metadata cache (the ETag moves, so

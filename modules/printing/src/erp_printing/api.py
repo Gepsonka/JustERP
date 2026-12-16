@@ -775,7 +775,7 @@ async def list_formats(
 ) -> list[PrintFormatOut]:
     """List the tenant's print formats, newest first (members may read)."""
     _ = ctx
-    clauses = ["tenant_id = $1", "deleted_at IS NULL"]
+    clauses = ["deleted_at IS NULL"]
     params: list[Any] = [UUID(ctx.tenant_id)]
     if entity:
         clauses.append("entity_key = $2")
@@ -790,7 +790,7 @@ async def list_formats(
         " show_page_numbers, show_watermark,"
         " is_default, disabled, is_system,"
         " template_version FROM printing.print_format"
-        f" WHERE {' AND '.join(clauses)} ORDER BY modified_at DESC",
+        f" WHERE tenant_id = $1 AND {' AND '.join(clauses)} ORDER BY modified_at DESC",
         *params,
     )
     return [_row_to_out(row) for row in rows]
@@ -913,7 +913,7 @@ async def format_fields(
     operation_id="printing_get_format",
 )
 async def get_format(ctx: ReadFormat, tx: TransactionContext, format_id: UUID) -> PrintFormatOut:
-    """Get one format (404 for another tenant's row: RLS scopes the read)."""
+    """Get one format (404 for another tenant's row: the read is tenant-scoped)."""
     _ = ctx
     return _row_to_out(await _load_format_or_404(tx, ctx, format_id))
 
@@ -990,7 +990,8 @@ async def update_format(
         if "custom_height_mm" in updates
         else (row.get("custom_height_mm") if updates.get("paper_size") == "Custom" else None),
     )
-    set_clauses = [f"{column} = ${index + 1}" for index, column in enumerate(updates)]
+    # $1 is the tenant and $2 the format; the new values follow.
+    set_clauses = [f"{column} = ${index + 3}" for index, column in enumerate(updates)]
     params: list[Any] = list(updates.values())
     if template_changed:
         set_clauses.append("template_version = template_version + 1")
@@ -999,17 +1000,16 @@ async def update_format(
         updated = await tx.connection.fetchrow(
             "UPDATE printing.print_format"
             f" SET {', '.join(set_clauses)}"
-            f" WHERE id = ${len(params) + 1} AND tenant_id = ${len(params) + 2}"
-            " AND deleted_at IS NULL"
+            " WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL"
             " RETURNING id, name, entity_key, title, template, header_html, footer_html,"
             " header_first_page_html, footer_first_page_html,"
             " paper_size, orientation, margin_top_mm, margin_bottom_mm,"
             " margin_left_mm, margin_right_mm, custom_width_mm, custom_height_mm,"
             " show_page_numbers, show_watermark,"
             " is_default, disabled, is_system, template_version",
-            *params,
-            format_id,
             UUID(ctx.tenant_id),
+            format_id,
+            *params,
         )
     except asyncpg.UniqueViolationError as exc:
         raise errors.ConflictError("that title is already used for this entity") from exc
@@ -1370,7 +1370,7 @@ async def list_logs(
 ) -> list[PrintLogOut]:
     """Who printed or previewed what, with which format+version (admins)."""
     _ = ctx
-    clauses = ["tenant_id = $1", "deleted_at IS NULL"]
+    clauses = ["deleted_at IS NULL"]
     params: list[Any] = [UUID(ctx.tenant_id)]
     if entity:
         clauses.append("entity_key = $2")
@@ -1378,7 +1378,8 @@ async def list_logs(
     rows = await tx.connection.fetch(
         "SELECT id, entity_key, document_id, format_id, format_version,"
         " output_kind, requested_by, created_at FROM printing.print_log"
-        f" WHERE {' AND '.join(clauses)} ORDER BY created_at DESC LIMIT {int(limit)}",
+        f" WHERE tenant_id = $1 AND {' AND '.join(clauses)}"
+        f" ORDER BY created_at DESC LIMIT {int(limit)}",
         *params,
     )
     return [_log_to_out(row) for row in rows]

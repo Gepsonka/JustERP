@@ -2,7 +2,7 @@
 -- Follows 025_document_sharing_test.sql: seeds as the table owner, then runs
 -- isolation assertions as erp_engine.
 begin;
-select plan(13);
+select plan(11);
 
 select has_table('core', 'idempotency_key', 'core.idempotency_key exists');
 select has_column('core', 'idempotency_key', 'tenant_id', 'keys are tenant-scoped');
@@ -39,9 +39,7 @@ select throws_ok(
             'op-1', 'fp-2')$$,
   '23505'::char(5), null::text, 'duplicate keys are rejected');
 
--- Policies and grants.
-select policies_are('core', 'idempotency_key', array['tenant_isolation'],
-  'idempotency_key has the tenant_isolation policy');
+-- Grants.
 select table_privs_are('core', 'idempotency_key', 'erp_engine',
   array['DELETE', 'INSERT', 'SELECT', 'UPDATE'], 'engine has full DML on idempotency keys');
 select is_empty(
@@ -49,14 +47,6 @@ select is_empty(
     where table_schema = 'core' and table_name = 'idempotency_key'
       and grantee = 'PUBLIC'$$,
   'public have no grants on idempotency keys');
-
--- Isolation as the engine, scoped to tenant A.
-grant usage on schema extensions to erp_engine; -- pgTAP functions; rolled back with the test
-set local role erp_engine;
-select set_config('app.tenant_id', '11111111-1111-1111-1111-111111111111', true);
-
-select is((select count(*)::int from core.idempotency_key), 1,
-  'tenant A sees only its own key');
 
 select * from finish();
 rollback;

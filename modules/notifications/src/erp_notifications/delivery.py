@@ -142,19 +142,21 @@ def deliver_email_message(
         client.send_message(message)
 
 
-async def _lock_email(connection: Any, *, email_id: UUID) -> Any | None:
+async def _lock_email(connection: Any, *, tenant_id: UUID, email_id: UUID) -> Any | None:
     """Lock one outbox row for this attempt (serializes concurrent runs)."""
     return await connection.fetchrow(
         "SELECT id, tenant_id, notification_id, to_user_id, to_email, subject,"
         " body_text, body_html, status, attempts"
-        " FROM notifications.notification_email WHERE id = $1 FOR UPDATE",
+        " FROM notifications.notification_email WHERE id = $1 AND tenant_id = $2 FOR UPDATE",
         email_id,
+        tenant_id,
     )
 
 
 async def _mark_terminal(
     connection: Any,
     *,
+    tenant_id: UUID,
     email_id: UUID,
     status: str,
     error: str | None = None,
@@ -163,24 +165,26 @@ async def _mark_terminal(
         "UPDATE notifications.notification_email"
         " SET status = $2, attempts = attempts + 1, last_error = $3,"
         " next_attempt_at = NULL, updated_at = now()"
-        " WHERE id = $1",
+        " WHERE id = $1 AND tenant_id = $4",
         email_id,
         status,
         error,
+        tenant_id,
     )
 
 
 async def _mark_attempt(
-    connection: Any, *, email_id: UUID, error: str, next_attempt_at: datetime
+    connection: Any, *, tenant_id: UUID, email_id: UUID, error: str, next_attempt_at: datetime
 ) -> None:
     await connection.execute(
         "UPDATE notifications.notification_email"
         " SET status = 'failed', attempts = attempts + 1, last_error = $2,"
         " next_attempt_at = $3, updated_at = now()"
-        " WHERE id = $1",
+        " WHERE id = $1 AND tenant_id = $4",
         email_id,
         error[:500],
         next_attempt_at,
+        tenant_id,
     )
 
 
@@ -196,11 +200,18 @@ async def _record_failure(
     email_id = UUID(str(row["id"]))
     safe_error = f"{type(error).__name__}: {getattr(error, 'smtp_code', '')}{error}".strip()[:500]
     if attempts >= MAX_ATTEMPTS or not should_retry_smtp(error):
-        await _mark_terminal(connection, email_id=email_id, status="dead", error=safe_error)
+        await _mark_terminal(
+            connection,
+            tenant_id=ctx.tenant_id,
+            email_id=email_id,
+            status="dead",
+            error=safe_error,
+        )
         return
     delay = email_backoff(attempts)
     await _mark_attempt(
         connection,
+        tenant_id=ctx.tenant_id,
         email_id=email_id,
         error=safe_error,
         next_attempt_at=datetime.now(UTC) + timedelta(seconds=delay),
@@ -236,7 +247,7 @@ async def send_email(ctx: Any, email_id: str) -> None:
     connection = ctx.connection
     tenant_id = ctx.tenant_id
     eid = UUID(email_id)
-    row = await _lock_email(connection, email_id=eid)
+    row = await _lock_email(connection, tenant_id=tenant_id, email_id=eid)
     if row is None:
         logger.warning("send_email: unknown email %s; dropping", email_id)
         return
@@ -247,6 +258,7 @@ async def send_email(ctx: Any, email_id: str) -> None:
     ):
         await _mark_terminal(
             connection,
+            tenant_id=tenant_id,
             email_id=eid,
             status="dead",
             error="recipient opted out of email notifications",
@@ -272,7 +284,7 @@ async def send_email(ctx: Any, email_id: str) -> None:
     except Exception as exc:  # network, TLS, auth, SMTP refusal
         await _record_failure(connection, ctx, row, error=exc)
         return
-    await _mark_terminal(connection, email_id=eid, status="sent")
+    await _mark_terminal(connection, tenant_id=tenant_id, email_id=eid, status="sent")
 
 
 @scheduled(
@@ -290,9 +302,10 @@ async def prune_emails(ctx: Any) -> None:
     """Delete terminal email rows past the retention window (daily)."""
     deleted = await ctx.connection.fetchval(
         "WITH deleted AS (DELETE FROM notifications.notification_email"
-        " WHERE status IN ('sent', 'dead')"
+        " WHERE tenant_id = $2 AND status IN ('sent', 'dead')"
         " AND updated_at < now() - make_interval(days => $1)"
         " RETURNING 1) SELECT count(*) FROM deleted",
         EMAIL_RETENTION_DAYS,
+        ctx.tenant_id,
     )
     logger.info("pruned %d terminal notification emails", deleted or 0)

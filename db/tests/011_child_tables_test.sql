@@ -6,7 +6,7 @@
 -- parent is a draft (docstatus 0). Orphan rows are rejected, and tables with
 -- no catalog mapping stay permissive. Run with `erp db test`.
 begin;
-select plan(15);
+select plan(14);
 
 -- Catalog fixture: a parent with a `table` field targeting the child.
 insert into meta.entity (key, module, table_name, label, is_child, definition)
@@ -29,10 +29,9 @@ select ok(
   not has_function_privilege('public', 'core.enforce_child_parent_lifecycle()', 'execute'),
   'public cannot execute the child lifecycle guard');
 
--- RLS as the engine role, like the API path.
+-- As the engine role, like the API path.
 grant usage on schema extensions to erp_engine; -- pgTAP functions; rolled back with the test
 set local role erp_engine;
-select set_config('app.tenant_id', '00000000-0000-0000-0000-0000000000c1', true);
 select set_config('app.user_id', '00000000-0000-0000-0000-0000000000c2', true);
 
 insert into tst.kid_order (tenant_id, name) values ('00000000-0000-0000-0000-0000000000c1', 'KO-1');
@@ -59,11 +58,10 @@ select throws_ok(
     values ('00000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-000000000099', 'items', 0)$$,
   '23503'::char(5), null::text, 'orphan child row is rejected');
 
--- A parent hidden by RLS (another tenant) reads as missing, not leaked.
-select set_config('app.tenant_id', '00000000-0000-0000-0000-0000000000d1', true);
+-- A parent of another tenant must not accept child rows: the lifecycle
+-- trigger looks the parent up in the child row's own tenant.
 insert into tst.kid_order (id, tenant_id, name)
   values ('00000000-0000-0000-0000-0000000000d2', '00000000-0000-0000-0000-0000000000d1', 'KO-FOREIGN');
-select set_config('app.tenant_id', '00000000-0000-0000-0000-0000000000c1', true);
 select throws_ok(
   $$insert into tst.kid_order_item (tenant_id, parent_id, parent_field, idx)
     values ('00000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-0000000000d2', 'items', 0)$$,
@@ -99,16 +97,11 @@ select throws_ok(
   $$delete from tst.kid_order_item where parent_field = 'items'$$,
   'P0001'::char(5), null::text, 'cancelled: child delete is rejected');
 
--- Cross-tenant RLS still applies to child rows.
-select set_config('app.tenant_id', '00000000-0000-0000-0000-0000000000d1', true);
-select is((select count(*)::int from tst.kid_order_item)::int, 0,
-  'another tenant sees no child rows');
 
 -- Scratch tables without a catalog mapping stay permissive (mid-install).
 reset role;
 select core.create_entity_table('tst', 'loose_item', true);
 set local role erp_engine;
-select set_config('app.tenant_id', '00000000-0000-0000-0000-0000000000c1', true);
 select set_config('app.user_id', '00000000-0000-0000-0000-0000000000c2', true);
 select lives_ok(
   $$insert into tst.loose_item (tenant_id, parent_id, parent_field)

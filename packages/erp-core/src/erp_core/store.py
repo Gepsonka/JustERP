@@ -2,8 +2,8 @@
 
 ``EntityStore`` is the thin typed helper module developers reach for
 before hand-writing SQL. It is deliberately **not an ORM**: tables are
-generated from YAML metadata, tenancy is enforced by Postgres GUCs + RLS
-rather than app-level scoping, and the pool runs with prepared statements
+generated from YAML metadata, tenancy is enforced by the engine (every
+statement names the tenant, issue #343), and the pool runs with prepared statements
 disabled for pgbouncer. The store adds one thing on top of the
 tenant-scoped connection the caller already holds:
 
@@ -20,8 +20,8 @@ jobs) uses the store to stop re-implementing tenant + soft-delete
 scoping by hand. Genuinely complex SQL — reporting builders, ledger
 aggregations with joins — stays raw.
 
-Typical use (inside a request or job transaction whose ``app.tenant_id``
-is already set; RLS still applies)::
+Typical use (inside a request or job transaction; the connection is the
+transaction's tenant-scoped ``TenantConnection``)::
 
     store = await EntityStore.for_entity(connection, "sales.ItemPrice",
                                           tenant_id=tenant_id)
@@ -414,9 +414,8 @@ class EntityStore:
         """Load the compiled entity and bind a store to it (one metadata read).
 
         Uses the same cached compile as the generic API, scoped to the
-        caller's tenant (customizations ride the connection's RLS, like
-        every metadata read). Raises :class:`NotFound` for unknown
-        entities.
+        caller's tenant (customizations are read for ``tenant_id``). Raises
+        :class:`NotFound` for unknown entities.
         """
         from erp_core.db import EngineTransaction
         from erp_core.metadata.compiler import get_compiled_entity

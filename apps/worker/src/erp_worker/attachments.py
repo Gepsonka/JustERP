@@ -4,8 +4,8 @@ A daily ``@scheduled`` job, fanned out once per active tenant: purge
 ``pending`` uploads older than the TTL, ``attached`` rows whose parent
 document is gone, and soft-deleted rows past the retention window.
 Idempotent (re-running converges), bounded per run (``ATTACHMENTS_CLEANUP_BATCH``),
-and tenant-safe — it runs on the handler's engine transaction, so forced
-RLS confines every query to ``ctx.tenant_id``.
+and tenant-safe — it runs on the handler's engine transaction, so the
+engine confines every query to ``ctx.tenant_id``.
 
 Storage objects are deleted before their rows; a storage failure skips
 the row for the next run instead of leaking an orphan object.

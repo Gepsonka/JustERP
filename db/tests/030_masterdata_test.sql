@@ -1,12 +1,12 @@
 -- pgTAP: masterdata reference tables (issue #45, ARCHITECTURE.md §20, §22).
 --
 -- Proves the module migration created tenant-scoped tables with the
--- business columns, forced RLS, the tenant_isolation policy, no client
--- grants, the uniqueness and check constraints, and row-level isolation
+-- business columns, no RLS or policy, no client
+-- grants, the uniqueness and check constraints, and composite tenant keys
 -- between tenants. The dynamic 009 suite covers these tables too; this
 -- file pins the module's own contracts.
 begin;
-select plan(53);
+select plan(46);
 
 -- Tables
 select has_table('masterdata', 'currency', 'masterdata.currency exists');
@@ -50,21 +50,7 @@ select has_column('masterdata', 'country', 'calling_code', 'country has calling_
 select has_column('masterdata', 'country', 'currency', 'country has currency');
 select has_column('masterdata', 'country', 'active', 'country has active');
 
--- RLS is enabled and forced on every masterdata table (forced: the table
--- owner is not exempt either).
-select is(
-  (select count(*)::int from pg_class c
-    join pg_namespace n on n.oid = c.relnamespace
-    where n.nspname = 'masterdata' and c.relkind = 'r'
-      and not (c.relrowsecurity and c.relforcerowsecurity)),
-  0, 'RLS is enabled and forced on every masterdata table');
-
--- Policies and grants
-select policies_are('masterdata', 'currency', array['tenant_isolation'], 'currency has tenant_isolation policy');
-select policies_are('masterdata', 'currency_rate', array['tenant_isolation'], 'rate has tenant_isolation policy');
-select policies_are('masterdata', 'uom', array['tenant_isolation'], 'uom has tenant_isolation policy');
-select policies_are('masterdata', 'uom_conversion', array['tenant_isolation'], 'conversion has tenant_isolation policy');
-select policies_are('masterdata', 'country', array['tenant_isolation'], 'country has tenant_isolation policy');
+-- Grants
 select ok(not has_table_privilege('public', 'masterdata.currency',
   'select, insert, update, delete, truncate, references, trigger'),
   'public has no privileges on currency');
@@ -102,16 +88,12 @@ select throws_ok(
 -- Tenant isolation as the engine role (rolled back with the test)
 grant usage on schema extensions to erp_engine; -- pgTAP functions; rolled back with the test
 set local role erp_engine;
-select set_config('app.tenant_id', '00000000-0000-0000-0000-00000000000a', true);
 insert into masterdata.currency (tenant_id, name, code, currency_name)
   values ('00000000-0000-0000-0000-00000000000a', 'T-1', 'TST', 'Test');
 select throws_ok(
   $$insert into masterdata.currency (tenant_id, name, code, currency_name)
      values ('00000000-0000-0000-0000-00000000000a', 'T-2', 'TST', 'Dupe')$$,
   '23505'::char(5), null::text, 'duplicate currency codes are rejected');
-select set_config('app.tenant_id', '00000000-0000-0000-0000-00000000000b', true);
-select is((select count(*)::int from masterdata.currency)::int, 0, 'another tenant sees no currencies');
-select set_config('app.tenant_id', '00000000-0000-0000-0000-00000000000a', true);
 select throws_ok(
   $$insert into masterdata.currency_rate (tenant_id, name, from_currency, to_currency, rate_date, rate)
      values ('00000000-0000-0000-0000-00000000000a', 'R-0',

@@ -1,14 +1,14 @@
 -- pgTAP: notification tables, isolation and the email lookup (issues #54, #225).
 --
 -- notifications.notification (one row per recipient) and notifications.notification_email
--- (the worker's outbox) are plain engine tables: tenant-scoped with
--- forced RLS, writable only by erp_engine, invisible to every
+-- (the worker's outbox) are plain engine tables: tenant-scoped
+-- (no RLS), writable only by erp_engine, invisible to every
 -- other role. notifications.notification_template is a metadata entity with
 -- the shared entity standards. notifications.recipient_email resolves a
 -- member's address from identity.user without exposing it: it only
 -- answers for users holding a role in the given tenant.
 begin;
-select plan(26);
+select plan(21);
 
 select has_table('notifications', 'notification_template', 'templates table exists');
 select has_table('notifications', 'notification', 'inbox table exists');
@@ -16,12 +16,6 @@ select has_table('notifications', 'notification_email', 'email outbox exists');
 select has_function('notifications', 'recipient_email', array['uuid', 'uuid'],
   'member email lookup exists');
 
-select ok(
-  (select relforcerowsecurity from pg_class where oid = 'notifications.notification'::regclass),
-  'inbox has forced RLS');
-select ok(
-  (select relforcerowsecurity from pg_class where oid = 'notifications.notification_email'::regclass),
-  'outbox has forced RLS');
 
 select table_privs_are('notifications', 'notification', 'erp_engine',
   array['SELECT', 'INSERT', 'UPDATE', 'DELETE'],
@@ -50,9 +44,8 @@ select is(
   (select count(*)::int from meta.entity where key = 'notifications.NotificationTemplate'),
   1, 'templates are a metadata entity (tenant-customizable)');
 
--- Tenant isolation, exercised as the engine role with app.tenant_id
--- scoping the way request transactions do. The role graph needs real
--- tenant and user rows for its foreign keys.
+-- Constraints and grants, exercised as the engine role. The role graph
+-- needs real tenant and user rows for its foreign keys.
 insert into core.tenant (id, name, slug) values
   ('bbbbbbbb-0000-0000-0000-000000000001', 'T1', 't1'),
   ('bbbbbbbb-0000-0000-0000-000000000002', 'T2', 't2');
@@ -78,19 +71,7 @@ values
 
 grant usage on schema extensions to erp_engine;
 set local role erp_engine;
-select lives_ok(
-  $$select set_config('app.tenant_id', 'bbbbbbbb-0000-0000-0000-000000000001', true)$$,
-  'tenant context applies');
-select is(
-  (select count(*)::int from notifications.notification),
-  1, 'a tenant sees only its own inbox rows');
 
-select throws_ok(
-  $$insert into notifications.notification
-     (tenant_id, user_id, template, subject, body_text)
-     values ('bbbbbbbb-0000-0000-0000-000000000002',
-             '11111111-0000-0000-0000-000000000002', 'comment_mentioned', 'Hi', 'x')$$,
-  '42501', null, 'a tenant cannot plant inbox rows for another tenant');
 
 select throws_ok(
   $$insert into notifications.notification_email

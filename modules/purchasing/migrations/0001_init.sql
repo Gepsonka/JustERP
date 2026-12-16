@@ -18,7 +18,7 @@
 -- child tables, so the receipt submit hook checks it instead.
 --
 -- Forward-only: created through `core.create_entity_table` so standard
--- columns, indexes, RLS, grants and the audit trigger stay consistent.
+-- columns, indexes, grants and the audit trigger stay consistent.
 
 create schema if not exists purchasing;
 

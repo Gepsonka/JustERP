@@ -84,6 +84,7 @@ const sidebars: SidebarsConfig = {
         "feature-dependencies",
         "i18n-architecture",
         "metadata-compiler",
+        "tenant-isolation",
         "adr/README",
         "adr/template",
         "adr/distribution-manifest",

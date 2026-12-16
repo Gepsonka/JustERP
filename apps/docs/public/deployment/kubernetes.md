@@ -43,9 +43,9 @@ your passwords:
 
 ```sql
 -- As the owner role the migrate URL uses, before `helm install`:
-CREATE ROLE erp_engine LOGIN NOBYPASSRLS PASSWORD '<strong secret>';
-CREATE ROLE erp_worker LOGIN NOBYPASSRLS PASSWORD '<strong secret>';
-CREATE ROLE erp_auth   LOGIN NOBYPASSRLS PASSWORD '<strong secret>';
+CREATE ROLE erp_engine LOGIN PASSWORD '<strong secret>';
+CREATE ROLE erp_worker LOGIN PASSWORD '<strong secret>';
+CREATE ROLE erp_auth   LOGIN PASSWORD '<strong secret>';
 ```
 
 Put the role URLs in the Secrets below. Behind PgBouncer use transaction
@@ -59,7 +59,8 @@ default the api pods get **no** owner URL, and those paths answer `503`
 `feature_unavailable` ("no owner database connection configured"); modules
 built into the image work as usual. Setting `database.ownerUrl` enables
 them, at the cost of owner privileges in every api pod (a compromised api
-pod could then bypass row-level security). The owner URL is the migrate
+pod could then use owner privileges on every schema, including
+`identity`). The owner URL is the migrate
 one, so the simplest setting, ExternalSecrets included, is:
 
 ```yaml

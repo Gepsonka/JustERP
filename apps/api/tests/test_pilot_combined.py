@@ -151,18 +151,14 @@ async def test_pilot_buy_then_sell_keeps_the_bin_and_ledger(pilot: dict[str, Any
 
         engine = await asyncpg.connect(ENGINE_DSN)
         try:
-            # Transaction-local tenant context like the engine's request
-            # scope: without it RLS sees zero rows and the trigger never
-            # fires.
+            # The engine role hits the append-only trigger directly.
             async with engine.transaction():
-                await engine.execute("SELECT set_config('app.tenant_id', $1, true)", str(tenant_id))
                 with pytest.raises(asyncpg.PostgresError, match="append-only"):
                     await engine.execute(
                         "UPDATE inventory.stock_ledger_entry SET qty = 999 WHERE id = $1",
                         ledger_id,
                     )
             async with engine.transaction():
-                await engine.execute("SELECT set_config('app.tenant_id', $1, true)", str(tenant_id))
                 with pytest.raises(asyncpg.PostgresError, match="append-only"):
                     await engine.execute(
                         "DELETE FROM inventory.stock_ledger_entry WHERE id = $1", ledger_id

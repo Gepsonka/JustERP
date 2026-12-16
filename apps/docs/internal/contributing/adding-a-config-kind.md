@@ -44,8 +44,8 @@ A kind is a `ConfigKind` (`packages/erp-core/src/erp_core/config_kinds/model.py`
 - `file` — the export file, e.g. `"workflows.yaml"`.
 - `export(connection, tenant_id)` — every item as plain YAML-safe
   mappings, **sorted deterministically**, filtered by `tenant_id`
-  explicitly (owner and engine connections must agree; the compiler is
-  the only reader allowed to rely on RLS).
+  explicitly (owner and engine connections must agree; the database does
+  not filter by tenant).
 - `identifier(data)` — the stable natural key (entity plus field name,
   role name, subscription name, …). Never database ids or timestamps:
   identifiers are what make re-applying idempotent.

@@ -5,7 +5,7 @@ document shares in the engine but left management to direct database
 writes; this module is the self-service layer over the same tables, so
 the admin UI never touches SQL. Every route needs one of the admin roles
 (``Tenant Admin`` legacy plus the #92 ``Administrator`` / ``System
-Manager`` standards), is tenant-scoped by forced RLS, and is audited by
+Manager`` standards), is tenant-scoped by the engine, and is audited by
 the existing ``audit.change_log`` triggers on each table (§19). Writes
 take effect on the next request: role and profile rows are read
 per-request by ``PermissionStore``, and permission-rule saves invalidate
@@ -138,7 +138,7 @@ async def _admin_member_count(
         return int(
             await tx.connection.fetchval(
                 "SELECT count(DISTINCT ur.user_id) FROM core.user_role ur"
-                " JOIN core.role r ON r.id = ur.role_id"
+                " JOIN core.role r ON r.id = ur.role_id AND r.tenant_id = ur.tenant_id"
                 " WHERE ur.tenant_id = $1 AND r.name = 'Administrator'",
                 tenant_id,
             )
@@ -147,7 +147,7 @@ async def _admin_member_count(
     return int(
         await tx.connection.fetchval(
             "SELECT count(DISTINCT ur.user_id) FROM core.user_role ur"
-            " JOIN core.role r ON r.id = ur.role_id"
+            " JOIN core.role r ON r.id = ur.role_id AND r.tenant_id = ur.tenant_id"
             " WHERE ur.tenant_id = $1 AND r.name = 'Administrator' AND ur.user_id <> $2",
             tenant_id,
             exclude_user_id,
@@ -218,10 +218,15 @@ async def list_users(
     rows = await tx.connection.fetch(
         "SELECT u.id AS id, u.display_name AS display_name,"
         " coalesce(array_agg(r.name) FILTER (WHERE r.name IS NOT NULL), '{}') AS roles"
-        ' FROM core."user" u'
-        " LEFT JOIN core.user_role ur ON ur.user_id = u.id AND ur.tenant_id = $1"
-        " LEFT JOIN core.role r ON r.id = ur.role_id"
-        " WHERE (u.active_tenant_id = $1 OR ur.user_id IS NOT NULL)"
+        " FROM core.tenant_member m"
+        ' JOIN core."user" u ON u.id = m.user_id'
+        " LEFT JOIN core.user_role ur ON ur.tenant_id = m.tenant_id AND ur.user_id = u.id"
+        " LEFT JOIN core.role r ON r.id = ur.role_id AND r.tenant_id = ur.tenant_id"
+        " WHERE m.tenant_id = $1"
+        # tenant_member rows outlive a removal (history): only current
+        # members, who still hold a role here, are listed.
+        " AND EXISTS (SELECT 1 FROM core.user_role x"
+        " WHERE x.tenant_id = m.tenant_id AND x.user_id = m.user_id)"
         + (" AND u.display_name ILIKE $2" if needle else "")
         + " GROUP BY u.id, u.display_name"
         " ORDER BY u.display_name NULLS LAST, u.id LIMIT 101",
@@ -342,7 +347,10 @@ async def update_role(
         if cleaned != name:
             try:
                 await tx.connection.execute(
-                    "UPDATE core.role SET name = $1 WHERE id = $2", cleaned, role_id
+                    "UPDATE core.role SET name = $1 WHERE id = $2 AND tenant_id = $3",
+                    cleaned,
+                    role_id,
+                    tenant_id,
                 )
             except Exception as exc:
                 if "uq_role_tenant_id_name" in str(exc):
@@ -353,13 +361,17 @@ async def update_role(
                 raise
     if body.description is not None:
         await tx.connection.execute(
-            "UPDATE core.role SET description = $1 WHERE id = $2",
+            "UPDATE core.role SET description = $1 WHERE id = $2 AND tenant_id = $3",
             body.description.strip() or None,
             role_id,
+            tenant_id,
         )
     if body.desk_access is not None:
         await tx.connection.execute(
-            "UPDATE core.role SET desk_access = $1 WHERE id = $2", body.desk_access, role_id
+            "UPDATE core.role SET desk_access = $1 WHERE id = $2 AND tenant_id = $3",
+            body.desk_access,
+            role_id,
+            tenant_id,
         )
     refreshed = await _role_row(tx, tenant_id, role_id)
     assert refreshed is not None
@@ -404,7 +416,9 @@ async def delete_role(role_id: UUID, ctx: CurrentContext, tx: TransactionContext
             f"Cannot remove the last Administrator grant (tenant {tenant_id})",
             field_errors=[{"field": "role", "message": "the last Administrator cannot go"}],
         )
-    await tx.connection.execute("DELETE FROM core.role WHERE id = $1", role_id)
+    await tx.connection.execute(
+        "DELETE FROM core.role WHERE id = $1 AND tenant_id = $2", role_id, tenant_id
+    )
     return Response(status_code=204)
 
 
@@ -423,7 +437,7 @@ async def _profile_role_names(
 ) -> list[str]:
     rows = await tx.connection.fetch(
         "SELECT r.name AS name FROM core.role_profile_role rpr"
-        " JOIN core.role r ON r.id = rpr.role_id"
+        " JOIN core.role r ON r.id = rpr.role_id AND r.tenant_id = rpr.tenant_id"
         " WHERE rpr.tenant_id = $1 AND rpr.profile_id = $2 ORDER BY r.name",
         tenant_id,
         profile_id,
@@ -657,7 +671,10 @@ async def update_role_profile(
         if cleaned != str(row["name"]):
             try:
                 await tx.connection.execute(
-                    "UPDATE core.role_profile SET name = $1 WHERE id = $2", cleaned, profile_id
+                    "UPDATE core.role_profile SET name = $1 WHERE id = $2 AND tenant_id = $3",
+                    cleaned,
+                    profile_id,
+                    tenant_id,
                 )
             except Exception as exc:
                 if "uq_role_profile_tenant_id_name" in str(exc):
@@ -668,9 +685,10 @@ async def update_role_profile(
                 raise
     if body.description is not None:
         await tx.connection.execute(
-            "UPDATE core.role_profile SET description = $1 WHERE id = $2",
+            "UPDATE core.role_profile SET description = $1 WHERE id = $2 AND tenant_id = $3",
             body.description.strip() or None,
             profile_id,
+            tenant_id,
         )
     if body.roles is not None:
         await _set_profile_roles(
@@ -705,8 +723,11 @@ async def delete_role_profile(
 ) -> Response:
     """Delete a profile; synced grants go with it, direct grants stay."""
     _require_admin(ctx)
-    await _get_role_profile(tx, _tenant_id(ctx), profile_id)
-    await tx.connection.execute("DELETE FROM core.role_profile WHERE id = $1", profile_id)
+    tenant_id = _tenant_id(ctx)
+    await _get_role_profile(tx, tenant_id, profile_id)
+    await tx.connection.execute(
+        "DELETE FROM core.role_profile WHERE id = $1 AND tenant_id = $2", profile_id, tenant_id
+    )
     return Response(status_code=204)
 
 
@@ -779,6 +800,7 @@ async def unassign_role_profile(
     # trigger stays the race backstop).
     derived_admin = await tx.connection.fetchrow(
         "SELECT 1 FROM core.user_role ur JOIN core.role r ON r.id = ur.role_id"
+        " AND r.tenant_id = ur.tenant_id"
         " WHERE ur.tenant_id = $1 AND ur.user_id = $2 AND r.name = 'Administrator'"
         " AND ur.granted_via_profile_id = $3",
         tenant_id,
@@ -791,6 +813,7 @@ async def unassign_role_profile(
     ):
         direct_admin = await tx.connection.fetchrow(
             "SELECT 1 FROM core.user_role ur JOIN core.role r ON r.id = ur.role_id"
+            " AND r.tenant_id = ur.tenant_id"
             " WHERE ur.tenant_id = $1 AND ur.user_id = $2 AND r.name = 'Administrator'"
             " AND ur.granted_via_profile_id IS NULL",
             tenant_id,
@@ -993,7 +1016,10 @@ async def update_module_profile(
         if cleaned != str(row["name"]):
             try:
                 await tx.connection.execute(
-                    "UPDATE core.module_profile SET name = $1 WHERE id = $2", cleaned, profile_id
+                    "UPDATE core.module_profile SET name = $1 WHERE id = $2 AND tenant_id = $3",
+                    cleaned,
+                    profile_id,
+                    tenant_id,
                 )
             except Exception as exc:
                 if "uq_module_profile_tenant_id_name" in str(exc):
@@ -1004,15 +1030,17 @@ async def update_module_profile(
                 raise
     if body.description is not None:
         await tx.connection.execute(
-            "UPDATE core.module_profile SET description = $1 WHERE id = $2",
+            "UPDATE core.module_profile SET description = $1 WHERE id = $2 AND tenant_id = $3",
             body.description.strip() or None,
             profile_id,
+            tenant_id,
         )
     if body.blocked_modules is not None:
         await tx.connection.execute(
-            "UPDATE core.module_profile SET blocked_modules = $1 WHERE id = $2",
+            "UPDATE core.module_profile SET blocked_modules = $1 WHERE id = $2 AND tenant_id = $3",
             _clean_modules(body.blocked_modules),
             profile_id,
+            tenant_id,
         )
     refreshed = await _get_module_profile(tx, tenant_id, profile_id)
     members = int(
@@ -1040,8 +1068,11 @@ async def delete_module_profile(
 ) -> Response:
     """Delete a module profile; members keep their roles, blocks lift."""
     _require_admin(ctx)
-    await _get_module_profile(tx, _tenant_id(ctx), profile_id)
-    await tx.connection.execute("DELETE FROM core.module_profile WHERE id = $1", profile_id)
+    tenant_id = _tenant_id(ctx)
+    await _get_module_profile(tx, tenant_id, profile_id)
+    await tx.connection.execute(
+        "DELETE FROM core.module_profile WHERE id = $1 AND tenant_id = $2", profile_id, tenant_id
+    )
     return Response(status_code=204)
 
 
@@ -1224,7 +1255,7 @@ async def _store_user_permission(
         " (tenant_id, user_id, entity_key, value, apply_to_all, entities,"
         "  is_default, created_by)"
         " VALUES ($1, $2, $3, $4, $5, $6, $7, $8)"
-        " ON CONFLICT ON CONSTRAINT uq_user_permission DO UPDATE SET"
+        " ON CONFLICT (tenant_id, user_id, entity_key, value) DO UPDATE SET"
         " apply_to_all = $5, entities = $6, is_default = $7"
         " RETURNING id, user_id, entity_key, value, apply_to_all,"
         " entities, is_default, created_at,"
@@ -1379,14 +1410,19 @@ async def delete_user_permission(
 ) -> Response:
     """Lift one restriction; the member's next request sees every record."""
     _require_admin(ctx)
+    tenant_id = _tenant_id(ctx)
     row = await tx.connection.fetchrow(
         "SELECT id FROM core.user_permission WHERE id = $1 AND tenant_id = $2",
         permission_id,
-        _tenant_id(ctx),
+        tenant_id,
     )
     if row is None:
         raise errors.NotFound(f"Unknown User Permission {permission_id}")
-    await tx.connection.execute("DELETE FROM core.user_permission WHERE id = $1", permission_id)
+    await tx.connection.execute(
+        "DELETE FROM core.user_permission WHERE id = $1 AND tenant_id = $2",
+        permission_id,
+        tenant_id,
+    )
     return Response(status_code=204)
 
 
@@ -1607,7 +1643,9 @@ async def save_matrix_cell(
     if requested == granted:
         if existing is not None:
             await tx.connection.execute(
-                "DELETE FROM meta.customization WHERE id = $1", existing["id"]
+                "DELETE FROM meta.customization WHERE id = $1 AND tenant_id = $2",
+                existing["id"],
+                tenant_id,
             )
         invalidate_cached_entity(tenant_id=ctx.tenant_id, entity_key=body.entity)
         return JSONResponse(content={"reset": True, "entity": body.entity})
@@ -1624,9 +1662,10 @@ async def save_matrix_cell(
         )
     else:
         await tx.connection.execute(
-            "UPDATE meta.customization SET payload = $1::jsonb WHERE id = $2",
+            "UPDATE meta.customization SET payload = $1::jsonb WHERE id = $2 AND tenant_id = $3",
             stored,
             existing["id"],
+            tenant_id,
         )
     invalidate_cached_entity(tenant_id=ctx.tenant_id, entity_key=body.entity)
     return JSONResponse(content={"reset": False, "entity": body.entity})
@@ -1671,6 +1710,10 @@ async def reset_matrix_cell(
             f"No tenant override for {role!r} on {entity!r}"
             f" (permlevel {permlevel}, if_owner={if_owner})"
         )
-    await tx.connection.execute("DELETE FROM meta.customization WHERE id = $1", existing["id"])
+    await tx.connection.execute(
+        "DELETE FROM meta.customization WHERE id = $1 AND tenant_id = $2",
+        existing["id"],
+        tenant_id,
+    )
     invalidate_cached_entity(tenant_id=ctx.tenant_id, entity_key=entity)
     return JSONResponse(content={"reset": True, "entity": entity})

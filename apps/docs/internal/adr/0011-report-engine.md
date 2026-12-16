@@ -10,7 +10,13 @@
 
 [§18](/root/ARCHITECTURE#18-reporting) defines four report types (report
 builder, query reports, script reports, dashboards), all executed against the
-tenant's own Postgres data with RLS and record rules applied.
+tenant's own Postgres data with tenant scoping and record rules applied.
+
+> Update (#343, Dec 2026): tenant isolation no longer uses Postgres row-level
+> security. The engine scopes every statement with `tenant_id`, proven by
+> `erp_core.data.tenant_sql.analyze`; reports run through the same guarded
+> `TenantConnection`.
+
 [§24](/root/ARCHITECTURE#24-performance-and-scaling) names a read replica for
 reports and exports and materialized views for aggregates, and
 [§27](/root/ARCHITECTURE#27-decisions) listed "query builder only vs add

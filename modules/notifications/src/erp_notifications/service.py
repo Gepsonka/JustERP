@@ -23,9 +23,14 @@ from typing import Any, Final
 from uuid import UUID
 
 from erp_core import errors
+from erp_core.data import register_tenant_function
 
 from erp_notifications import defaults, templates
 from erp_notifications.queue import enqueue_email_job
+
+# notifications.recipient_email(p_tenant_id, p_user_id) reads one tenant's
+# member address: callers must pass the tenant as a bound $n (issue #343).
+register_tenant_function("notifications.recipient_email", tenant_arg=0)
 
 __all__ = [
     "CHANNEL_EMAIL",
@@ -121,7 +126,7 @@ async def _role_user_ids(connection: Any, *, tenant_id: UUID, role: str) -> list
     """Every current member holding ``role`` in the tenant."""
     rows = await connection.fetch(
         "SELECT ur.user_id AS user_id FROM core.user_role ur"
-        " JOIN core.role r ON r.id = ur.role_id"
+        " JOIN core.role r ON r.id = ur.role_id AND r.tenant_id = ur.tenant_id"
         " WHERE ur.tenant_id = $1 AND r.name = $2",
         tenant_id,
         role,

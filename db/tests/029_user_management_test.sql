@@ -1,8 +1,8 @@
 -- pgTAP: user management and invitations (issue #215).
--- Seeds as the table owner (bypasses RLS), then runs guardrail and
+-- Seeds as the table owner, then runs guardrail and
 -- isolation assertions as erp_engine, following 024_role_module_profiles_test.sql.
 begin;
-select plan(48);
+select plan(46);
 
 select has_table('core', 'tenant_member', 'core.tenant_member exists');
 select has_table('core', 'invitation', 'core.invitation exists');
@@ -47,12 +47,7 @@ select is(
     where tenant_id = '11111111-1111-1111-1111-111111111111'),
   2, 'membership rows exist for every grant in A');
 
--- Policies and grants.
-select policies_are('core', 'tenant_member',
-  array['tenant_isolation', 'tenant_member_self_read'],
-  'tenant_member isolates tenants and lets the switcher read the caller''s own rows');
-select policies_are('core', 'invitation', array['tenant_isolation'],
-  'invitation has the tenant_isolation policy');
+-- Grants.
 select table_privs_are('core', 'tenant_member', 'erp_engine',
   array['INSERT', 'SELECT', 'UPDATE'], 'engine can read and flip membership state');
 select table_privs_are('core', 'invitation', 'erp_engine',
@@ -66,7 +61,7 @@ select is_empty(
 -- Helpers exist with the engine grant.
 select has_function('core', 'find_auth_user_id_by_email', array['text'],
   'find_auth_user_id_by_email exists');
-select has_function('core', 'list_tenant_users', array[]::text[],
+select has_function('core', 'list_tenant_users', array['uuid'],
   'list_tenant_users exists');
 select has_function('core', 'list_user_sessions', array['uuid'],
   'list_user_sessions exists');
@@ -138,10 +133,9 @@ select throws_ok(
     'dddddddd-0000-0000-0000-000000000004', 'invited@example.com')$$,
   '23514'::char(5), null::text, 'a stored-expired invitation cannot be accepted');
 
--- Guardrails bind the engine role only: act as erp_engine from here on, scoped to A.
+-- Guardrails bind the engine role only: act as erp_engine from here on.
 grant usage on schema extensions to erp_engine; -- pgTAP functions; rolled back with the test
 set local role erp_engine;
-select set_config('app.tenant_id', '11111111-1111-1111-1111-111111111111', true);
 
 -- The last administrator cannot be deactivated; with a second admin it works, and reactivate restores.
 select throws_ok(
@@ -177,15 +171,15 @@ select throws_ok(
       and role_id in (select id from core.role where name = 'Tenant Admin')$$,
   '23514'::char(5), null::text, 'the last Tenant Admin grant cannot be removed');
 
--- Directory and lookup helpers, still scoped to A.
+-- Directory and lookup helpers.
 select is(
-  (select count(*)::int from core.list_tenant_users()),
+  (select count(*)::int from core.list_tenant_users('11111111-1111-1111-1111-111111111111')),
   2, 'tenant A lists exactly its own members');
 select is(
-  (select email from core.list_tenant_users() where user_id = 'aaaaaaaa-0000-0000-0000-000000000001'),
+  (select email from core.list_tenant_users('11111111-1111-1111-1111-111111111111') where user_id = 'aaaaaaaa-0000-0000-0000-000000000001'),
   'um1@example.com', 'the directory exposes the auth email');
 select is(
-  (select roles from core.list_tenant_users() where user_id = 'aaaaaaaa-0000-0000-0000-000000000001'),
+  (select roles from core.list_tenant_users('11111111-1111-1111-1111-111111111111') where user_id = 'aaaaaaaa-0000-0000-0000-000000000001'),
   array['Administrator', 'Tenant Admin'], 'the directory aggregates every effective role');
 select is(
   (select core.find_auth_user_id_by_email('UM2@EXAMPLE.COM')),

@@ -119,7 +119,7 @@ async def switch_tenant(body: SwitchTenantRequest, ctx: CurrentContext) -> None:
     try:
         # Scope the transaction to the *target* tenant: opening it already
         # proves membership there, and the update below is then confined to
-        # that tenant by RLS.
+        # that tenant by the engine's tenant_id predicate.
         async with db.engine_transaction_for(
             user_id=ctx.user_id,
             tenant_id=str(body.tenant_id),

@@ -1,14 +1,11 @@
 -- pgTAP: tenant and company brand assets (issue #109).
 --
 -- Covers migration 0060/0063 (core.tenant_asset with bytea storage,
--- redacted audit) and 0062 (tenant_member_self_read): table and
--- columns, forced RLS with the tenant isolation policy, engine-only
--- grants, unique scope indexes, the audit trigger (metadata only, never
--- the bytes), cross-tenant read/write refusal, the self-read policy
--- shape (SELECT only, own rows), and my_default_company (own live
--- company, null when soft-deleted or foreign).
+-- redacted audit): table and columns, engine-only grants, unique scope
+-- indexes, the audit trigger (metadata only, never the bytes), and
+-- my_default_company (own live company, null when soft-deleted or foreign).
 begin;
-select plan(34);
+select plan(25);
 
 select has_table('core', 'tenant_asset', 'core.tenant_asset exists');
 select has_pk('core', 'tenant_asset', 'brand assets have a primary key');
@@ -23,14 +20,6 @@ select has_column('core', 'tenant_asset', 'media_type', 'assets record the sniff
 select has_column('core', 'tenant_asset', 'data', 'assets store the bytes');
 select has_column('core', 'tenant_asset', 'byte_size', 'assets store the size');
 select has_column('core', 'tenant_asset', 'sha256', 'assets store the content hash');
-select is(
-  (select count(*)::int from pg_class c
-    join pg_namespace n on n.oid = c.relnamespace
-    where n.nspname = 'core' and c.relname = 'tenant_asset'
-      and c.relrowsecurity and c.relforcerowsecurity),
-  1, 'RLS is enabled and forced on core.tenant_asset');
-select policies_are('core', 'tenant_asset', array['tenant_isolation'],
-  'tenant assets isolate by tenant');
 select table_privs_are('core', 'tenant_asset', 'erp_engine',
   array['SELECT', 'INSERT', 'UPDATE', 'DELETE'], 'engine manages brand assets');
 select is_empty(
@@ -44,14 +33,6 @@ select has_index('core', 'tenant_asset', 'uq_tenant_asset_company_kind',
   'company assets are unique per company and kind');
 select has_trigger('core', 'tenant_asset', 'audit_change',
   'brand asset writes are audited');
-select policies_are('core', 'tenant_member',
-  array['tenant_isolation', 'tenant_member_self_read'],
-  'memberships isolate by tenant, self reads by user');
-select is(
-  (select count(*)::int from pg_policies
-    where schemaname = 'core' and tablename = 'tenant_member'
-      and policyname = 'tenant_member_self_read' and cmd = 'SELECT'),
-  1, 'the membership self-read policy is SELECT-only');
 select has_function('core', 'my_default_company', array['uuid', 'uuid'],
   'the default-company lookup exists');
 select function_privs_are('core', 'my_default_company', array['uuid', 'uuid'], 'erp_engine',
@@ -91,7 +72,6 @@ update core.tenant_member
 -- Guardrail behaviour, as erp_engine scoped to tenant A / user A.
 grant usage on schema extensions to erp_engine; -- pgTAP functions; rolled back with the test
 set local role erp_engine;
-select set_config('app.tenant_id', 'a0000000-0000-4000-8000-000000000046', true);
 select set_config('app.user_id', 'aaaaaaaa-0000-4000-8000-000000000046', true);
 
 select lives_ok(
@@ -114,28 +94,7 @@ select ok(
     where tenant_id = 'a0000000-0000-4000-8000-000000000046'
       and entity = 'core.tenant_asset' order by created_at desc limit 1),
   'the redacted audit row stays small');
-select is(
-  (select count(*)::int from core.tenant_asset
-    where tenant_id = 'b0000000-0000-4000-8000-000000000046'),
-  0, 'tenant B sees none of tenant A brand files');
-select throws_ok(
-  $$insert into core.tenant_asset (tenant_id, kind, media_type, data, byte_size, sha256)
-    values ('b0000000-0000-4000-8000-000000000046', 'logo', 'image/png', '\x89504e47'::bytea, 4,
-            '0019dfc4b7f26e36c3a57836d28516b1849d1a84c54d7d2053ea8f2d0526a7fe')$$,
-  '42501', null, 'writing into another tenant is refused');
-select set_config('app.tenant_id', '', true);
-select is(
-  (select count(*)::int from core.tenant_member),
-  1, 'outside any tenant a caller sees only their own membership row');
 select set_config('app.user_id', 'bbbbbbbb-0000-4000-8000-000000000046', true);
-select is(
-  (select count(*)::int from core.tenant_member),
-  1, 'each caller sees exactly their own row');
-select is(
-  (select count(*)::int from core.tenant_member
-    where user_id = 'aaaaaaaa-0000-4000-8000-000000000046'),
-  0, 'another user''s membership row stays invisible');
-select set_config('app.tenant_id', 'a0000000-0000-4000-8000-000000000046', true);
 select set_config('app.user_id', 'aaaaaaaa-0000-4000-8000-000000000046', true);
 select is(
   core.my_default_company(

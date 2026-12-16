@@ -9,7 +9,7 @@
 -- statements and their reconciliation against payments.
 --
 -- Forward-only: created through `core.create_entity_table` so standard
--- columns, forced RLS, grants, lifecycle guards, version bumps and the
+-- columns, grants, lifecycle guards, version bumps and the
 -- audit trigger stay consistent. No foreign keys to other modules'
 -- tables: accounting and invoicing are hard dependencies of the module
 -- at the build level, but their rows are validated through services and
@@ -270,7 +270,6 @@ begin
   end if;
   return new;
 end $$;
-
 
 create trigger check_payment_allocation
   before insert or update on payments.payment_allocation

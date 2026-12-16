@@ -1289,7 +1289,7 @@ async def drill_down(
     if account is None:
         raise errors.NotFound(f"Unknown accounting.Account {account_id} in this tenant")
 
-    clauses = ["e.tenant_id = $1", "e.deleted_at IS NULL"]
+    clauses = ["e.deleted_at IS NULL"]
     params: list[object] = [tenant_id, account_id]
     if from_date is not None:
         params.append(from_date)
@@ -1300,7 +1300,10 @@ async def drill_down(
     if exclude_closing:
         clauses.append("NOT COALESCE(j.is_closing_entry, false)")
     where = " AND ".join(clauses)
-    subtree = (
+    # The recursive subtree CTE is spelled out in each statement (not shared
+    # through a variable) so the tenant predicates stay in one literal the
+    # CI tenant-SQL guard can prove.
+    summary = await connection.fetchrow(
         "WITH RECURSIVE subtree(id) AS ("
         " SELECT id FROM accounting.account"
         "  WHERE id = $2 AND tenant_id = $1 AND deleted_at IS NULL"
@@ -1308,21 +1311,26 @@ async def drill_down(
         " SELECT c.id FROM accounting.account c"
         "  JOIN subtree s ON c.parent_account = s.id"
         " WHERE c.tenant_id = $1 AND c.deleted_at IS NULL)"
-    )
-    summary = await connection.fetchrow(
-        subtree + " SELECT COUNT(*) AS total, COALESCE(SUM(e.debit), 0) AS debit,"
+        " SELECT COUNT(*) AS total, COALESCE(SUM(e.debit), 0) AS debit,"
         " COALESCE(SUM(e.credit), 0) AS credit"
         " FROM accounting.gl_entry e"
         " LEFT JOIN accounting.journal_entry j ON j.id = e.source_id"
         " AND j.tenant_id = e.tenant_id AND e.source_entity = 'accounting.JournalEntry'"
-        f" WHERE {where} AND e.account IN (SELECT id FROM subtree)",
+        f" WHERE e.tenant_id = $1 AND {where} AND e.account IN (SELECT id FROM subtree)",
         *params,
     )
     if summary is None:  # pragma: no cover - a COUNT row always comes back
         raise errors.IntegrationError("Drill-down summary query returned no row")
     page_params = [*params, limit, offset]
     rows = await connection.fetch(
-        subtree + " SELECT e.id, e.posting_date, e.account, a.account_code, a.account_name,"
+        "WITH RECURSIVE subtree(id) AS ("
+        " SELECT id FROM accounting.account"
+        "  WHERE id = $2 AND tenant_id = $1 AND deleted_at IS NULL"
+        " UNION ALL"
+        " SELECT c.id FROM accounting.account c"
+        "  JOIN subtree s ON c.parent_account = s.id"
+        " WHERE c.tenant_id = $1 AND c.deleted_at IS NULL)"
+        " SELECT e.id, e.posting_date, e.account, a.account_code, a.account_name,"
         " a.root_type, e.debit, e.credit, e.transaction_currency,"
         " e.transaction_amount, e.exchange_rate, e.party_type, e.party, e.remarks,"
         " e.is_reversal, e.source_entity, e.source_id, j.name AS voucher_name"
@@ -1330,7 +1338,7 @@ async def drill_down(
         " JOIN accounting.account a ON a.id = e.account AND a.tenant_id = e.tenant_id"
         " LEFT JOIN accounting.journal_entry j ON j.id = e.source_id"
         " AND j.tenant_id = e.tenant_id AND e.source_entity = 'accounting.JournalEntry'"
-        f" WHERE {where} AND e.account IN (SELECT id FROM subtree)"
+        f" WHERE e.tenant_id = $1 AND {where} AND e.account IN (SELECT id FROM subtree)"
         " ORDER BY e.posting_date DESC, e.created_at DESC, e.id DESC"
         f" LIMIT ${len(page_params) - 1} OFFSET ${len(page_params)}",
         *page_params,

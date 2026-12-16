@@ -42,6 +42,7 @@ from uuid import UUID
 
 import asyncpg
 
+from erp_core.data.connection import TenantConnection
 from erp_core.errors import IntegrationError, ValidationError
 
 __all__ = [
@@ -431,8 +432,8 @@ async def _allocate_separate(
     The dedicated naming pool (``erp_core.db.get_naming_pool``) keeps a
     request holding its own connection from ever starving the allocator.
     The separate connection is tenant-scoped like every engine connection
-    (``app.tenant_id`` is set transaction-locally, so forced RLS confines
-    the write to this tenant). Only this statement holds the row lock, so
+    (a :class:`~erp_core.data.TenantConnection`, so the counter statement
+    must name this tenant). Only this statement holds the row lock, so
     concurrent creates never serialize on a lock held for the whole request;
     a request that later rolls back still burns its number (gaps allowed).
     """
@@ -442,9 +443,8 @@ async def _allocate_separate(
 
     async def _run() -> int:
         async with resolved_pool.acquire() as connection, connection.transaction():
-            await connection.execute("SELECT set_config('app.tenant_id', $1, true)", str(tenant_id))
             return await allocate_series_value(
-                connection, tenant_id=tenant_id, series_key=series_key
+                TenantConnection(connection, tenant_id), tenant_id=tenant_id, series_key=series_key
             )
 
     try:

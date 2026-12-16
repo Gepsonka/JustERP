@@ -1,0 +1,178 @@
+---
+title: "Tenant isolation"
+---
+
+# Tenant isolation in the engine (`ARCHITECTURE.md` §6.4)
+
+Postgres has **no row-level security and no policies**. The engine isolates
+tenants: every statement on a tenant table carries
+`tenant_id = <request tenant>` as a bound parameter, and two guards prove it.
+The database keeps integrity: composite `(tenant_id, x)` foreign keys, a
+unique `(tenant_id, id)` index on every entity table and the existing
+tenant-consistency triggers make a cross-tenant reference impossible even
+when application code is wrong.
+
+## The data layer (`erp_core.data`)
+
+The kernel package `packages/erp-core/src/erp_core/data/` is the one way
+kernel and module code reach tenant rows.
+
+- **`TenantConnection`** is what `tx.connection` is in every request and job
+  transaction. It wraps the `erp_engine` connection, carries `tenant_id`
+  and keeps the asyncpg API (`fetch`, `fetchrow`, `fetchval`, `execute`,
+  `executemany`, `cursor`, `transaction`, …). Raw SQL binds
+  `tx.connection.tenant_id`:
+
+  ```python
+  await tx.connection.fetch(
+      "SELECT id FROM sales.sales_order WHERE tenant_id = $1 AND status = $2",
+      tx.connection.tenant_id,
+      "open",
+  )
+  ```
+
+  `TenantConnection.unscoped` returns the raw connection for the few kernel
+  paths that run statements the analysis cannot prove (DDL, catalogue reads
+  with dynamic names). Module code never uses it.
+
+- **`EntityStore`** (metadata entities) and **`TableStore`** (plain module
+  tables) build scoped queries: every query adds `tenant_id = $1` and,
+  where the table has it, `deleted_at IS NULL`. Use them before writing raw
+  SQL.
+
+- **`analyze()`** (`tenant_sql.py`, built on sqlglot) proves that each
+  tenant-table reference in a statement is anchored:
+  - `alias.tenant_id = $n` in the `WHERE` or `JOIN … ON` of the same query
+    block (a top-level `AND` conjunct; an `OR` anchors only if every branch
+    does);
+  - `alias.tenant_id = other.tenant_id` where `other` is anchored (also
+    across a correlated subquery), or `JOIN … USING (tenant_id)`;
+  - an `INSERT` whose `tenant_id` column comes from `$n` (or from an
+    anchored source in `INSERT … SELECT`);
+  - `core."user"` only by `id = $n` or joined to an anchored membership
+    table; `core.tenant` is keyed by `id`.
+
+  Every relation not in `GLOBAL_TABLES` is a tenant table, so an unknown or
+  dynamic table name fails closed. `GLOBAL_TABLES` lists the relations
+  without tenant data; `packages/erp-core/tests/test_tenant_sql.py` keeps it
+  in sync with the catalogue, so a new global table must be added there.
+
+## SQL functions
+
+A function call is checked wherever it appears (select list, `FROM`,
+`LATERAL`, `WHERE`):
+
+- A function that reads one tenant's rows takes the tenant id as an
+  argument, which must be a bound `$n` (the runtime guard checks it), and
+  is called schema-qualified. Kernel ones are listed in `TENANT_FUNCTIONS`;
+  a module declares its own once, at import time of the code that calls it:
+
+  ```python
+  from erp_core.data import register_tenant_function
+
+  register_tenant_function("notifications.recipient_email", tenant_arg=0)
+  ```
+
+  The CI guard reads the same calls from the module source, so the
+  declaration covers both guards.
+
+- Kernel functions that read or write no tenant rows (identity lookups,
+  owner-only DDL helpers, platform metadata) are listed in
+  `GLOBAL_FUNCTIONS`; functions in `GLOBAL_SCHEMAS` (`queue`, `pg_catalog`,
+  ...) are allowed too.
+- Any other schema-qualified function is refused, and so are functions that
+  run SQL from a string (`query_to_xml`, `table_to_xml`, `dblink`, ...).
+
+## Runtime guard
+
+The `TenantConnection` checks every statement before it reaches Postgres
+(`fetch`, `fetchrow`, `fetchval`, `execute`, `executemany`, `fetchmany`,
+`cursor`, and every run of a `prepare()`d statement). A statement fails when:
+
+- `analyze()` cannot prove the statement anchored, or
+- a tenant predicate is bound to a value other than the connection's tenant.
+
+`ERP_TENANT_SQL_GUARD` decides what a failure does:
+
+| Mode      | Where                                                                                          | Effect                                                                                                                                                                                           |
+| --------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `log`     | default (production, development, everything outside tests)                                    | logs a `tenant_sql_guard` warning on the `erp_core.tenant_sql_guard` logger with the statement fingerprint, the reason and the statement text (never a parameter value), then runs the statement |
+| `enforce` | every pytest run (the `erp_core.pytest_plugin` plugin, a `pytest11` entry point of `erp-core`) | raises `TenantScopeError`; the statement does not run                                                                                                                                            |
+| `off`     | explicit opt-out                                                                               | no check                                                                                                                                                                                         |
+
+The analysis is cached per SQL text, so the check costs a dictionary lookup
+on the hot path. `TenantScopeError` is a developer-facing error: it is not
+mapped to an API error code and surfaces as a 500.
+
+## CI guard
+
+```bash
+uv run python tools/ci/check_tenant_sql.py
+```
+
+`tools/ci/check_tenant_sql.py` runs `analyze()` statically on every SQL
+literal (constants, concatenations and f-strings starting with
+`SELECT`/`WITH`/`INSERT`/`UPDATE`/`DELETE`) in runtime Python: the kernel,
+`apps/`, `modules/` and the CLI. f-string placeholders become opaque
+names, so a dynamic table counts as a tenant table and a dynamic `WHERE`
+proves nothing. It also fails module code that reaches around the tenant
+connection (`get_pool()`, `pool.acquire()`, `asyncpg.connect()`,
+`TenantConnection.unscoped`). A finding prints as
+`path:line [Class.function] message`. `--list` prints every finding, allow-listed or not.
+
+### Adding an allow-list entry
+
+First try to make the statement provable: bind the tenant, join on
+`tenant_id`, or move the query into `EntityStore`/`TableStore`. Only a
+statement that is scoped but cannot be proven statically (SQL assembled at
+runtime from scoped pieces, deliberate cross-tenant platform work such as
+tenant creation or the worker's dispatcher, reads of global tables through
+dynamic names) goes into `tools/ci/tenant_sql_allowlist.toml`:
+
+```toml
+[[allow]]
+path = "modules/quality/src/erp_quality/service.py"
+scope = "QualityService.summary"
+reason = "Dynamic entity table; the clause list starts with tenant_id = $1 bound to tx.connection.tenant_id."
+findings = 1
+```
+
+- `path` is repository-relative; `scope` is the `Class.function` the guard
+  prints, without the brackets.
+- `reason` says, as a full sentence, why every statement there is confined
+  to one tenant. An entry whose reason is not a sentence fails.
+- `findings` is how many findings the guard reports in that function. New
+  SQL in an allow-listed function changes the count and fails the guard,
+  so it is reviewed instead of riding on the old entry.
+- An entry that no longer matches a finding fails too: remove it when the
+  code changes.
+- Allow-listed code still runs under the runtime guard in tests, so its
+  tests must exercise those statements.
+
+## Schema rules
+
+- Every tenant table has `tenant_id uuid not null`, leading its indexes.
+- A table that others reference has a unique `(tenant_id, id)` key
+  (entity tables get it from `core.create_entity_table`), and references
+  between tenant tables are composite `(tenant_id, x)` foreign keys
+  (`db/migrations/0070_tenant_integrity.sql`, module migrations).
+- Metadata link fields are plain `uuid` columns validated by the engine,
+  because their target may live in an optional module.
+- `app.user_id` is still set per transaction as the audit trigger's actor;
+  it grants nothing.
+- Grants, triggers and functions are what is in place today: the engine has
+  no grants on `identity.*` or `core.platform_job`, and `erp_auth` sees only
+  `identity.*` and `core.token_claims`. A later epic (#364) moves them into
+  Python too.
+
+## Tests
+
+- pgTAP keeps constraints, triggers and grants:
+  `db/tests/009_tenant_isolation_test.sql` asserts that no table has row
+  security and no policy exists; `db/tests/055_tenant_integrity_test.sql`
+  covers the composite keys.
+- Python isolation suites prove isolation through the API:
+  `apps/api/tests/test_isolation.py` and `modules/*/tests/*isolation*`
+  call every route with tenant A's token against tenant B's ids.
+- Query reports (reporting module) are refused at registration unless
+  `analyze()` proves every table anchored to `:tenant_id`.

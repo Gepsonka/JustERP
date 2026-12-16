@@ -69,7 +69,6 @@ async def run(config: BenchConfig) -> dict[str, Any]:
     created_customization = False
     updated_customization = False
     try:
-        await admin.execute("SELECT set_config('app.tenant_id', $1, false)", str(tenant_id))
         report["gold_rows"] = int(
             await admin.fetchval(
                 "SELECT count(*) FROM crm.customer"

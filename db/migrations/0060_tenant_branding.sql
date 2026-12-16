@@ -29,13 +29,6 @@ create unique index uq_tenant_asset_tenant_kind
 create unique index uq_tenant_asset_company_kind
   on core.tenant_asset (tenant_id, company_id, kind) where company_id is not null;
 
-alter table core.tenant_asset enable row level security;
-alter table core.tenant_asset force row level security;
-create policy tenant_isolation on core.tenant_asset
-  for all to erp_engine
-  using (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
-  with check (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
-
 grant select, insert, update, delete on core.tenant_asset to erp_engine;
 revoke all on core.tenant_asset from public;
 

@@ -17,6 +17,7 @@ from uuid import UUID
 import asyncpg
 import pytest
 import pytest_asyncio
+from erp_core.data import TenantConnection, TenantScopeError
 from erp_core.db import close_pool, engine_transaction_for
 from erp_core.testing import create_identity_user, delete_identity_user
 
@@ -224,15 +225,17 @@ async def test_customer_table_has_standard_columns(admin: asyncpg.Connection) ->
         )
     }
     assert columns >= _STANDARD_COLUMNS | _CUSTOMER_COLUMNS
-    policy = await admin.fetchval(
-        "SELECT policyname FROM pg_policies"
-        " WHERE schemaname = 'crm' AND tablename = 'customer'"
-        " AND policyname = 'tenant_isolation'"
+    # The engine isolates tenants by this column (issue #343): every row
+    # must carry one.
+    nullable = await admin.fetchval(
+        "SELECT is_nullable FROM information_schema.columns"
+        " WHERE table_schema = 'crm' AND table_name = 'customer'"
+        " AND column_name = 'tenant_id'"
     )
-    assert policy == "tenant_isolation"
+    assert nullable == "NO"
 
 
-async def test_engine_insert_defaults_status_and_rls_isolates_tenants(
+async def test_engine_insert_defaults_status_and_engine_isolates_tenants(
     tenants: tuple[UUID, UUID], _pool_teardown: None
 ) -> None:
     first, second = tenants
@@ -269,8 +272,20 @@ async def test_engine_insert_defaults_status_and_rls_isolates_tenants(
     async with engine_transaction_for(
         user_id=str(second_user), tenant_id=str(second), principal_type="user"
     ) as tx:
-        # Tenant B sees none of tenant A's rows (RLS safety net, §6.4).
-        assert await tx.connection.fetchval("SELECT count(*) FROM crm.customer") == 0
+        # Tenant B sees none of tenant A's rows (§6.4): its scoped read is
+        # empty, an unscoped read is refused, and so is naming tenant A.
+        assert (
+            await tx.connection.fetchval(
+                "SELECT count(*) FROM crm.customer WHERE tenant_id = $1", second
+            )
+            == 0
+        )
+        with pytest.raises(TenantScopeError):
+            await tx.connection.fetchval("SELECT count(*) FROM crm.customer")
+        with pytest.raises(TenantScopeError):
+            await tx.connection.fetchval(
+                "SELECT count(*) FROM crm.customer WHERE tenant_id = $1", first
+            )
         second_id = await tx.connection.fetchval(
             "INSERT INTO crm.customer (tenant_id, name, customer_name)"
             " VALUES ($1, $2, $3) RETURNING id",
@@ -284,15 +299,26 @@ async def test_engine_insert_defaults_status_and_rls_isolates_tenants(
         user_id=str(first_user), tenant_id=str(first), principal_type="user"
     ) as tx:
         names = {
-            record["name"] for record in await tx.connection.fetch("SELECT name FROM crm.customer")
+            record["name"]
+            for record in await tx.connection.fetch(
+                "SELECT name FROM crm.customer WHERE tenant_id = $1", first
+            )
         }
         assert names == {first_name}
 
-    # A connection without tenant context sees nothing, even for a known id.
-    engine = await _connect_engine()
+    # Tenant B cannot reach tenant A's row even by its known id: scoped to
+    # B it reads nothing, and a lookup by id alone is refused.
+    engine = TenantConnection(await _connect_engine(), second)
     try:
         assert (
-            await engine.fetchval("SELECT count(*) FROM crm.customer WHERE id = $1", first_id) == 0
+            await engine.fetchval(
+                "SELECT count(*) FROM crm.customer WHERE id = $1 AND tenant_id = $2",
+                first_id,
+                second,
+            )
+            == 0
         )
+        with pytest.raises(TenantScopeError):
+            await engine.fetchval("SELECT count(*) FROM crm.customer WHERE id = $1", first_id)
     finally:
-        await engine.close()
+        await engine.unscoped.close()

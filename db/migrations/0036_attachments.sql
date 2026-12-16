@@ -2,7 +2,7 @@
 -- Forward-only (never edit 0001–0026).
 --
 -- ``core.attachment`` holds one row per file linked to a document. It is
--- tenant-scoped with forced RLS and engine-only: no other role holds any
+-- tenant-scoped and engine-only: no other role holds any
 -- grant, so every read and write goes through
 -- the engine, which enforces the parent document's permission bundle on
 -- every call (§15.4). The storage key is tenant-namespaced with a
@@ -50,13 +50,6 @@ comment on column core.attachment.filename is
   'Original filename sanitized for display and Content-Disposition.';
 comment on column core.attachment.checksum_sha256 is
   'SHA-256 of the stored object, verified at finalize.';
-
-alter table core.attachment enable row level security;
-alter table core.attachment force row level security;
-drop policy if exists tenant_isolation on core.attachment;
-create policy tenant_isolation on core.attachment
-  using (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
-  with check (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
 
 -- Single data path (§6.4): only the engine touches the table, including
 -- the cleanup job, which runs on an engine-role connection.

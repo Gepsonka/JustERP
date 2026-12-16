@@ -40,7 +40,7 @@ select is(
   true, 'erp_worker can log in');
 select is(
   (select rolbypassrls from pg_roles where rolname = 'erp_worker'),
-  false, 'erp_worker does not bypass RLS');
+  false, 'erp_worker does not have BYPASSRLS');
 
 -- Outbox grants: SELECT on the table, UPDATE scoped to dispatched_at only
 -- (a column grant does not show up as a table privilege).
@@ -63,7 +63,7 @@ select table_privs_are('core', 'company', 'erp_worker',
 select table_privs_are('crm', 'customer', 'erp_worker',
   array[]::text[], 'worker has no privileges on crm.customer');
 
--- Seed one pending row as the table owner (bypasses RLS).
+-- Seed one pending row as the table owner.
 insert into events.outbox (tenant_id, event_type, entity_key, payload) values
   ('aaaaaaaa-0000-0000-0000-000000000001', 'crm.Customer.created', 'crm.Customer', '{}');
 

@@ -16,7 +16,7 @@ Parity is measured by what the software can do, not by its code. JustERP is desi
 - **Apps, Odoo-style.** Everything is a module. Admins enable apps per tenant from an Apps catalog, and bridge modules (`auto_install`) connect apps without coupling them.
 - **Extend, never fork.** Modules change other modules only through declared extension points: entity and view patches, lifecycle hooks, controller mixins, services, frontend slots and widgets.
 - **No-code customization that survives upgrades.** Tenant custom fields, form layouts, workflows, permissions and print formats are stored as separate layers on top of module definitions.
-- **Multi-tenant and secure by default.** Shared database with `tenant_id` on every row, enforced by the engine and by forced Row Level Security. Only the engine touches business tables.
+- **Multi-tenant and secure by default.** Shared database with `tenant_id` on every row, enforced by the engine: every query carries the tenant predicate, proven by a runtime guard and a CI check; composite `(tenant_id, …)` keys keep references inside one tenant. Only the engine touches business tables.
 - **API-first.** Everything in the UI is available through the public, versioned API, plus outbound and inbound webhooks.
 - **Ledgers you can rebuild.** Stock and accounting balances are caches derived from append-only ledgers.
 
@@ -24,7 +24,7 @@ Parity is measured by what the software can do, not by its code. JustERP is desi
 
 | Layer          | Technology                                                                     |
 | -------------- | ------------------------------------------------------------------------------ |
-| Database       | Plain PostgreSQL 17 (RLS, built-in queues; only pgcrypto), pgTAP tests         |
+| Database       | Plain PostgreSQL 17 (built-in queues; only pgcrypto), pgTAP tests              |
 | Auth           | BetterAuth sidecar (`apps/auth`), ES256 JWT verified by the API via JWKS       |
 | Files          | RustFS (S3-compatible), presigned URLs                                         |
 | Backend        | FastAPI engine + worker, Python 3.12, uv workspaces, ruff, mypy strict, pytest |
@@ -251,7 +251,7 @@ Shared rules live in `skills/`:
 
 - `CLEAN_CODE.md`: language-agnostic rules and ERP invariants
 - `FASTAPI.md`: Python via uv, pytest
-- `POSTGRES.md`: schema, RLS, ledgers, pgTAP
+- `POSTGRES.md`: schema, tenant keys, ledgers, pgTAP
 - `REACT.md`: TypeScript and pnpm, Vitest
 - `FRONTEND_TESTING.md`: Vitest unit tests and Playwright E2E
 - `DOCS.md`: documentation is written in Docusaurus

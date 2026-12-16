@@ -21,6 +21,7 @@ from uuid import UUID
 import asyncpg
 import pytest
 import pytest_asyncio
+from erp_core.data import TenantConnection
 from erp_core.modules.activation import plan_disable, plan_enable
 from erp_core.modules.errors import ModuleActivationError
 from erp_core.modules.lifecycle import (
@@ -84,10 +85,9 @@ class RecordingModule(Module):
         self.__dict__["reinstall_on_enable"] = reinstall
 
     async def on_install(self, tenant_ctx: TenantContext) -> None:
-        setting = await tenant_ctx.connection.fetchval(
-            "select current_setting('app.tenant_id', true)"
-        )
-        assert setting == str(tenant_ctx.tenant_id), "hook connection is not tenant-scoped"
+        connection = tenant_ctx.connection
+        assert isinstance(connection, TenantConnection), "hook connection is not tenant-scoped"
+        assert connection.tenant_id == tenant_ctx.tenant_id, "hook connection is not tenant-scoped"
         self._calls.append(("install", self.__dict__["name"], tenant_ctx.tenant_id))
         # Prove hook writes participate in the enable transaction: the
         # failure test rolls this marker back with the tenant_module rows.
@@ -105,10 +105,9 @@ class RecordingModule(Module):
 
     async def on_upgrade(self, tenant_ctx: TenantContext, from_version: str) -> None:
         assert from_version, "from_version must be provided"
-        setting = await tenant_ctx.connection.fetchval(
-            "select current_setting('app.tenant_id', true)"
-        )
-        assert setting == str(tenant_ctx.tenant_id), "upgrade hook is not tenant-scoped"
+        connection = tenant_ctx.connection
+        assert isinstance(connection, TenantConnection), "upgrade hook is not tenant-scoped"
+        assert connection.tenant_id == tenant_ctx.tenant_id, "upgrade hook is not tenant-scoped"
         self._calls.append(("upgrade", self.__dict__["name"], tenant_ctx.tenant_id))
         if self._use_marker:
             await tenant_ctx.connection.execute(

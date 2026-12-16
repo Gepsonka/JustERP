@@ -1,8 +1,8 @@
 -- pgTAP: Role Profiles and Module Profiles (issue #92, slice 1).
--- Follows 003_tenancy_test.sql: seeds as the table owner (bypasses RLS),
+-- Follows 003_tenancy_test.sql: seeds as the table owner,
 -- then runs isolation assertions as erp_engine.
 begin;
-select plan(29);
+select plan(22);
 
 select has_table('core', 'role_profile', 'core.role_profile exists');
 select has_table('core', 'role_profile_role', 'core.role_profile_role exists');
@@ -48,17 +48,7 @@ insert into core.module_profile (id, tenant_id, name, blocked_modules) values
   ('aaaaaaaa-0000-0000-0002-000000000001', '11111111-1111-1111-1111-111111111111', 'No Accounting', array['accounting']),
   ('bbbbbbbb-0000-0000-0002-000000000001', '22222222-2222-2222-2222-222222222222', 'No HR', array['hr']);
 
--- Policies and grants.
-select policies_are('core', 'role_profile', array['tenant_isolation'],
-  'role_profile has the tenant_isolation policy');
-select policies_are('core', 'role_profile_role', array['tenant_isolation'],
-  'role_profile_role has the tenant_isolation policy');
-select policies_are('core', 'user_role_profile', array['tenant_isolation'],
-  'user_role_profile has the tenant_isolation policy');
-select policies_are('core', 'module_profile', array['tenant_isolation'],
-  'module_profile has the tenant_isolation policy');
-select policies_are('core', 'user_module_profile', array['tenant_isolation'],
-  'user_module_profile has the tenant_isolation policy');
+-- Grants.
 select table_privs_are('core', 'role_profile', 'erp_engine',
   array['DELETE', 'INSERT', 'SELECT', 'UPDATE'], 'engine has full DML on role profiles');
 select table_privs_are('core', 'role_profile_role', 'erp_engine',
@@ -143,7 +133,6 @@ select throws_ok(
 -- backstop trigger): act as erp_engine from here on, scoped to tenant A.
 grant usage on schema extensions to erp_engine; -- pgTAP functions; rolled back with the test
 set local role erp_engine;
-select set_config('app.tenant_id', '11111111-1111-1111-1111-111111111111', true);
 
 -- Administrator guardrails: grant it to u1 alone, then try to take it away.
 insert into core.user_role (tenant_id, user_id, role_id)
@@ -169,13 +158,7 @@ select throws_ok(
     where tenant_id = '11111111-1111-1111-1111-111111111111' and name = 'Administrator'$$,
   '23514'::char(5), null::text, 'the Administrator role itself cannot be removed');
 
--- Isolation: still the engine, still scoped to tenant A.
 
-select is((select count(*)::int from core.role_profile), 1,
-  'tenant A sees only its own role profiles');
-select is((select blocked_modules from core.module_profile where name = 'No Accounting'),
-  array['accounting'],
-  'tenant A cannot see tenant B''s blocked modules');
 
 select * from finish();
 rollback;

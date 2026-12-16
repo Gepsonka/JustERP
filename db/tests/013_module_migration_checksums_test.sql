@@ -3,7 +3,7 @@
 -- nullable (adopt-on-next-run for pre-checksum rows) and constrained to
 -- SHA-256 hex when present.
 begin;
-select plan(10);
+select plan(9);
 
 select has_table('meta', 'module_migrations', 'module_migrations exists');
 select has_pk('meta', 'module_migrations', 'ledger keyed by (module, filename)');
@@ -11,10 +11,6 @@ select has_column('meta', 'module_migrations', 'checksum', 'checksum column exis
 select col_is_null('meta', 'module_migrations', 'checksum',
   'checksum is nullable for pre-checksum rows (adopt, not fail)');
 
-select is(
-  (select relrowsecurity and relforcerowsecurity from pg_class
-    where oid = 'meta.module_migrations'::regclass),
-  true, 'module_migrations has RLS enabled and forced');
 
 select table_privs_are('meta', 'module_migrations', 'erp_engine',
   array['SELECT', 'INSERT', 'UPDATE', 'DELETE'], 'engine owns module_migrations');

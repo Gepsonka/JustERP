@@ -432,7 +432,7 @@ async def trial_balance(
     commit). Tenant-scoped; foreign years read as empty, never as errors
     that leak existence.
     """
-    clauses = ["e.tenant_id = $1", "e.deleted_at IS NULL"]
+    clauses = ["e.deleted_at IS NULL"]
     params: list[Any] = [tenant_id]
     if fiscal_year_id is not None:
         # By posting date, not the denormalised year link (issue #59
@@ -458,7 +458,7 @@ async def trial_balance(
         " FROM accounting.gl_entry e"
         " JOIN accounting.account a ON a.id = e.account"
         " AND a.tenant_id = e.tenant_id AND a.deleted_at IS NULL"
-        f" WHERE {' AND '.join(clauses)}"
+        f" WHERE e.tenant_id = $1 AND {' AND '.join(clauses)}"
         " GROUP BY e.account, a.account_code, a.account_name, a.root_type, a.account_type"
         " ORDER BY a.account_code",
         *params,

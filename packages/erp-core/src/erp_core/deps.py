@@ -3,8 +3,8 @@
 :func:`get_request_context` verifies the bearer token with :mod:`erp_core.auth`
 and maps the token claims (``ARCHITECTURE.md`` §15.1) onto a frozen
 context value. :func:`get_request_transaction` builds on it and opens one
-tenant-scoped transaction per request (``app.tenant_id`` / ``app.user_id``
-set transaction-locally, §6.4) with the §15.1 membership check enforced.
+tenant-scoped transaction per request (its connection carries the tenant,
+§6.4) with the §15.1 membership check enforced.
 """
 
 from __future__ import annotations
@@ -199,17 +199,13 @@ CurrentContext = Annotated[RequestContext, Depends(get_request_context)]
 async def _current_user_roles(tenant_id: str, user_id: str) -> tuple[str, ...]:
     """Resolve a user's current role names from ``core.user_role``.
 
-    Runs on a pooled connection scoped to the token's tenant, so forced
-    RLS confines the read exactly like the request transaction will. A
-    short transaction keeps the ``set_config`` call transaction-local:
-    ``set_config(..., true)`` outside a transaction would leak the tenant
-    onto the pooled session for its next borrower.
+    Runs on a pooled connection; both reads name the token's tenant and
+    user explicitly, exactly like the request transaction will.
     """
     pool = await get_pool()
     connection = await pool.acquire()
     try:
         async with connection.transaction():
-            await connection.execute("SELECT set_config('app.tenant_id', $1, true)", tenant_id)
             try:
                 roles = await current_roles_for(connection, tenant_id=tenant_id, user_id=user_id)
                 if not await is_member_active(connection, tenant_id=tenant_id, user_id=user_id):
@@ -231,9 +227,9 @@ async def get_request_transaction(
     """FastAPI dependency: one tenant-scoped transaction per request (§11).
 
     Verifies the bearer token (via :func:`get_request_context`), then opens
-    a transaction on the ``erp_engine`` pool with ``app.tenant_id`` /
-    ``app.user_id`` set transaction-locally (§6.4) and the §15.1 membership
-    check enforced. Commits on clean exit (running ``after_commit``
+    a transaction on the ``erp_engine`` pool scoped to the token's tenant
+    (§6.4, a :class:`~erp_core.data.TenantConnection`) with the §15.1
+    membership check enforced. Commits on clean exit (running ``after_commit``
     callbacks); rolls back on any exception. Every endpoint that touches
     data depends on this (directly or via ``require_permission``) instead of
     :func:`get_request_context`.

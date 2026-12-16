@@ -25,11 +25,5 @@ create table core.service_account (
 create index ix_service_account_tenant_id on core.service_account (tenant_id);
 create index ix_service_account_owner_user_id on core.service_account (owner_user_id);
 
-alter table core.service_account enable row level security;
-alter table core.service_account force row level security;
-create policy tenant_isolation on core.service_account
-  for all to erp_engine
-  using (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
-  with check (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
 grant select, insert, update, delete on core.service_account to erp_engine;
 revoke all on core.service_account from public;

@@ -12,7 +12,7 @@
 -- opt-out lives on the field itself (``ignore_user_permissions`` in the
 -- entity YAML or a tenant ``property_override``), not here.
 --
--- Rows are tenant-scoped with forced RLS (engine-only, like core.role /
+-- Rows are tenant-scoped (engine-only, like core.role /
 -- core.user_role). No NOTIFY trigger: user permissions are loaded through
 -- the per-request PermissionStore, so writes are visible on the next
 -- request without cache invalidation.
@@ -43,14 +43,7 @@ create table core.user_permission (
 create index ix_user_permission_lookup
   on core.user_permission (tenant_id, user_id);
 
--- RLS: enabled and forced; engine-only tenant isolation.
-alter table core.user_permission enable row level security;
-alter table core.user_permission force row level security;
-create policy tenant_isolation on core.user_permission
-  for all to erp_engine
-  using (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
-  with check (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
-
+-- Engine-only; the engine scopes rows by tenant_id.
 grant select, insert, update, delete on core.user_permission to erp_engine;
 revoke all on core.user_permission from public;
 

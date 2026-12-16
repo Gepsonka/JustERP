@@ -44,6 +44,8 @@ select core.apply_entity_standards('notifications', 'notification_template', fal
 create table if not exists notifications.notification (
   id uuid primary key default core.uuid_v7(),
   tenant_id uuid not null,
+  -- composite FK target for notification_email (issue #343)
+  constraint uq_notification_tenant_id_id unique (tenant_id, id),
   user_id uuid not null,
   template text not null,
   subject text not null,
@@ -54,13 +56,6 @@ create table if not exists notifications.notification (
   read_at timestamptz,
   created_at timestamptz not null default now()
 );
-
-alter table notifications.notification enable row level security;
-alter table notifications.notification force row level security;
-drop policy if exists tenant_isolation on notifications.notification;
-create policy tenant_isolation on notifications.notification
-  using (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
-  with check (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
 
 grant usage on schema notifications to erp_engine;
 grant select, insert, update, delete on notifications.notification to erp_engine;
@@ -79,7 +74,9 @@ create index if not exists ix_notification_unread
 create table if not exists notifications.notification_email (
   id uuid primary key default core.uuid_v7(),
   tenant_id uuid not null,
-  notification_id uuid references notifications.notification (id) on delete set null,
+  notification_id uuid,
+  constraint fk_notification_email_notification foreign key (tenant_id, notification_id)
+    references notifications.notification (tenant_id, id) on delete set null (notification_id),
   to_user_id uuid not null,
   to_email text not null,
   subject text not null,
@@ -93,13 +90,6 @@ create table if not exists notifications.notification_email (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
-
-alter table notifications.notification_email enable row level security;
-alter table notifications.notification_email force row level security;
-drop policy if exists tenant_isolation on notifications.notification_email;
-create policy tenant_isolation on notifications.notification_email
-  using (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
-  with check (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
 
 grant select, insert, update, delete on notifications.notification_email to erp_engine;
 revoke all on notifications.notification_email from public;

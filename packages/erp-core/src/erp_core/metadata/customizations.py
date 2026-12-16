@@ -704,16 +704,18 @@ async def refresh_orphan_flags(connection: asyncpg.Connection) -> dict[str, list
             await connection.execute(
                 "update meta.customization set is_orphaned = true, orphan_reason = $2,"
                 " orphaned_at = coalesce(orphaned_at, now()), updated_at = now()"
-                " where id = $1",
+                " where tenant_id = $3 and id = $1",
                 row["id"],
                 reason,
+                row["tenant_id"],
             )
             orphaned.append({**entry, "reason": reason})
         elif reason is None and flagged:
             await connection.execute(
                 "update meta.customization set is_orphaned = false, orphan_reason = null,"
-                " orphaned_at = null, updated_at = now() where id = $1",
+                " orphaned_at = null, updated_at = now() where tenant_id = $2 and id = $1",
                 row["id"],
+                row["tenant_id"],
             )
             revived.append(entry)
     return {"orphaned": orphaned, "revived": revived}

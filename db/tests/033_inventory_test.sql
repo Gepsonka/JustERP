@@ -1,14 +1,14 @@
 -- pgTAP: Inventory module tables (issue #50, ARCHITECTURE.md §6.4, §22).
 --
--- Item, Warehouse, Stock Entry (+ child lines): RLS is enabled and
--- forced, tenant isolation holds through the engine role, client roles
+-- Item, Warehouse, Stock Entry (+ child lines): no RLS, tenant
+-- isolation holds through the engine, client roles
 -- hold no grants on business tables, and the business rules hold (unique
 -- codes and names per tenant, entry-type and positive-qty checks). The
 -- stock ledger entry table carries the `ledger_immutable` trigger (no
 -- UPDATE or DELETE for any role) and no lifecycle trigger; the Bin cache
 -- table carries the dimension unique index the posting upsert needs.
 begin;
-select plan(27);
+select plan(26);
 
 select has_schema('inventory', 'inventory schema exists');
 select has_table('inventory', 'item', 'item table exists');
@@ -19,14 +19,6 @@ select has_table('inventory', 'stock_ledger_entry', 'stock ledger entry table ex
 select has_table('inventory', 'stock_ledger_entry_balance', 'bin cache table exists');
 select has_table('inventory', 'reorder_state', 'reorder state table exists');
 
-select ok(
-  (select count(*)::int from pg_class c
-    join pg_namespace n on n.oid = c.relnamespace
-    where n.nspname = 'inventory' and c.relname in
-      ('item', 'warehouse', 'stock_entry', 'stock_entry_line',
-       'stock_ledger_entry', 'stock_ledger_entry_balance', 'reorder_state')
-      and c.relrowsecurity and c.relforcerowsecurity) = 7,
-  'RLS is enabled and forced on every inventory table');
 
 select ok(not has_table_privilege('public', 'inventory.item',
   'select, insert, update, delete, truncate, references, trigger'),
@@ -66,7 +58,7 @@ select has_index('inventory', 'stock_ledger_entry_balance', 'uq_stock_ledger_ent
   'bin cache dimension uniqueness index exists');
 
 -- Every tenant insert defaults through the engine role; cross-tenant
--- reads stay empty (RLS policy, not application filtering).
+-- reads are the engine's concern (scoped by tenant_id in Python).
 select lives_ok(
   $$insert into inventory.item (tenant_id, name, item_code, item_name, owner_id, created_by, modified_by)
      values ('11111111-1111-1111-1111-111111111111', 'ITEM-00001', 'TAP-1', 'Tap Item',
@@ -108,7 +100,6 @@ select throws_ok(
 -- deletes are refused for every role (append-only, like the framework).
 grant usage on schema extensions to erp_engine; -- pgTAP functions; rolled back with the test
 set local role erp_engine;
-select set_config('app.tenant_id', '00000000-0000-0000-0000-00000000003d', true);
 select set_config('app.user_id', '00000000-0000-0000-0000-00000000003e', true);
 
 insert into inventory.stock_ledger_entry

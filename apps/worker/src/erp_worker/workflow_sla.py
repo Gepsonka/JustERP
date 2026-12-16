@@ -80,8 +80,9 @@ async def _effective_workflows(
     tenant_workflows: dict[str, dict[str, Any]] = {}
     for row in await connection.fetch(
         "SELECT target, payload FROM meta.customization"
-        " WHERE kind = 'workflow' AND NOT COALESCE(is_orphaned, false)"
-        " ORDER BY created_at"
+        " WHERE tenant_id = $1 AND kind = 'workflow' AND NOT COALESCE(is_orphaned, false)"
+        " ORDER BY created_at",
+        tenant_id,
     ):
         raw_payload = row["payload"]
         payload = json.loads(raw_payload) if isinstance(raw_payload, str) else raw_payload
@@ -101,7 +102,7 @@ async def check_workflow_sla(
 ) -> dict[str, Any]:
     """Emit SLA-breach events for one tenant; returns counts (pure logic).
 
-    Takes an engine-transaction connection (forced RLS scopes every query
+    Takes an engine-transaction connection (the engine scopes every query
     to ``tenant_id``) so tests and the scheduled wrapper share it.
     """
     moment = now if now is not None else datetime.now(UTC)

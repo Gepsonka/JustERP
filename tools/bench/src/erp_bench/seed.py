@@ -96,7 +96,6 @@ async def load_rows(config: BenchConfig, tenant_ids: dict[str, uuid.UUID]) -> in
         try:
             for plan in config.tenants:
                 tenant_id = tenant_ids[plan.slug]
-                await admin.execute("SELECT set_config('app.tenant_id', $1, false)", str(tenant_id))
                 remaining = plan.rows
                 start = 0
                 while remaining > 0:
@@ -130,7 +129,6 @@ async def load_rows(config: BenchConfig, tenant_ids: dict[str, uuid.UUID]) -> in
                 )
         finally:
             await admin.execute("ALTER TABLE crm.customer ENABLE TRIGGER audit_change")
-            await admin.execute("SELECT set_config('app.tenant_id', '', false)")
         await admin.execute("VACUUM (ANALYZE) crm.customer")
     finally:
         await admin.close()

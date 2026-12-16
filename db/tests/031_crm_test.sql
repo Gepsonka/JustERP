@@ -1,12 +1,12 @@
 -- pgTAP: CRM module tables (issue #47, ARCHITECTURE.md §6.4, §22).
 --
--- Customer, Contact, Address, Lead, Opportunity: RLS is enabled and
--- forced, tenant isolation holds through the engine role, client roles
+-- Customer, Contact, Address, Lead, Opportunity: no RLS, tenant
+-- isolation holds through the engine, client roles
 -- hold no grants on business tables, the documented uniqueness rules
 -- hold (one primary contact per customer; customer e-mail unique per
 -- tenant), and the enum/range checks reject bad values.
 begin;
-select plan(20);
+select plan(19);
 
 select has_schema('crm', 'crm schema exists');
 select has_table('crm', 'customer', 'customer table exists');
@@ -15,13 +15,6 @@ select has_table('crm', 'address', 'address table exists');
 select has_table('crm', 'lead', 'lead table exists');
 select has_table('crm', 'opportunity', 'opportunity table exists');
 
-select ok(
-  (select count(*)::int from pg_class c
-    join pg_namespace n on n.oid = c.relnamespace
-    where n.nspname = 'crm' and c.relname in
-      ('customer', 'contact', 'address', 'lead', 'opportunity')
-      and c.relrowsecurity and c.relforcerowsecurity) = 5,
-  'RLS is enabled and forced on every CRM table');
 
 select ok(not has_table_privilege('public', 'crm.customer',
   'select, insert, update, delete, truncate, references, trigger'),
@@ -39,7 +32,7 @@ select has_index('crm', 'customer', 'uq_customer_tenant_id_email',
   'customer e-mail uniqueness index exists');
 
 -- Every tenant insert defaults through the engine role; cross-tenant
--- reads stay empty (RLS policy, not application filtering).
+-- reads are the engine's concern (scoped by tenant_id in Python).
 select lives_ok(
   $$insert into crm.customer (tenant_id, name, customer_name, owner_id, created_by, modified_by)
      values ('11111111-1111-1111-1111-111111111111', 'CUST-00001', 'Tap Co',
@@ -108,10 +101,8 @@ select throws_ok(
              '11111111-1111-1111-1111-111111111111')$$,
   '23505'::char(5), null::text, 'second primary contact for the same customer rejected');
 
-select is(
-  (select count(*)::int from crm.customer
-    where tenant_id = '33333333-3333-3333-3333-333333333333'),
-  0, 'another tenant sees none of the tap rows');
+-- Every CRM row carries its tenant (isolation is the engine's job, #343).
+select col_not_null('crm', 'customer', 'tenant_id', 'every customer row carries its tenant');
 
 select * from finish();
 rollback;

@@ -3,10 +3,9 @@
 --
 -- What this migration does:
 --   1. Hardens audit.log_change() so permission/membership tables can be
---      audited: the tenant falls back to ``app.tenant_id`` when the row
---      itself carries none (meta.permission / meta.record_rule are global
---      catalog tables), and a write outside any tenant context is skipped
---      instead of breaking. document_id stays NULL for rows without a
+--      audited: a row that carries no tenant (meta.permission /
+--      meta.record_rule are global catalog tables written by module sync)
+--      is skipped instead of breaking the write. document_id stays NULL for rows without a
 --      single ``id`` column (core.user_role has a composite key), so
 --      audit.change_log.document_id becomes nullable.
 --   2. Converts audit.change_log to native RANGE partitioning on
@@ -26,13 +25,13 @@
 --      meta.customization layer, so permission and membership changes leave
 --      rows in audit.change_log. Pure-global identity tables (core.tenant,
 --      core."user", core.platform_admin) are deliberately skipped: they
---      carry no tenant_id, so their rows could never satisfy the forced
---      tenant_isolation policy.
+--      carry no tenant_id, so their rows could never be attributed to a
+--      tenant in audit.change_log.
 --
 -- Roll back by hand (only before any later migration touches these
 -- objects): detach and drop every change_log_* partition, recreate the
 -- unpartitioned table from 0001 (document_id not null), copy the rows
--- back, re-apply the 0002 policy/grants, drop the two functions, restore
+-- back, re-apply the 0002 grants, drop the two functions, restore
 -- audit.log_change() from 0003, and drop the five triggers added below.
 set lock_timeout = '5s';
 
@@ -61,15 +60,11 @@ begin
     v_diff := coalesce(v_new, v_old);
   end if;
 
-  -- Tenant-scoped rows carry their own tenant; global catalog rows
-  -- (meta.permission, meta.record_rule) borrow the acting tenant so the
-  -- forced tenant_isolation policy still holds. Outside any tenant context
-  -- (module sync) there is nothing attributable: skip instead of breaking
-  -- the write.
+  -- Tenant rows carry their own tenant. Global catalog rows
+  -- (meta.permission, meta.record_rule) are written only by module sync,
+  -- outside any tenant: there is nothing attributable, so skip instead of
+  -- breaking the write.
   v_tenant := (coalesce(v_new, v_old) ->> 'tenant_id')::uuid;
-  if v_tenant is null then
-    v_tenant := nullif(current_setting('app.tenant_id', true), '')::uuid;
-  end if;
   if v_tenant is null then
     return coalesce(new, old);
   end if;
@@ -228,14 +223,6 @@ drop table audit.change_log_legacy;
 create index ix_change_log_tenant_doc on audit.change_log (tenant_id, document_id);
 create index ix_change_log_timeline
   on audit.change_log (tenant_id, entity, document_id, created_at desc, id desc);
-
--- RLS (policies live on the partitioned parent and cover every partition).
-alter table audit.change_log enable row level security;
-alter table audit.change_log force row level security;
-drop policy if exists tenant_isolation on audit.change_log;
-create policy tenant_isolation on audit.change_log
-  using (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
-  with check (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
 
 -- Single data path (§6.4, §23): only the engine writes audit rows.
 grant select, insert on audit.change_log to erp_engine;

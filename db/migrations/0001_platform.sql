@@ -6,7 +6,7 @@ create schema if not exists meta;
 create schema if not exists audit;
 create schema if not exists events;
 
--- Engine role (no bypassrls, ever)
+-- Engine role: a plain login, never a superuser
 do $$ begin
   if not exists (select 1 from pg_roles where rolname = 'erp_engine') then
     create role erp_engine with login password 'postgres';
@@ -45,8 +45,6 @@ begin
       unique (tenant_id, name)
     );$q$, p_schema, p_table);
   execute v_q;
-  execute format('alter table %I.%I enable row level security', p_schema, p_table);
-  execute format('alter table %I.%I force row level security', p_schema, p_table);
   execute format('create index if not exists ix_%I_tenant_id on %I.%I (tenant_id)', p_table, p_schema, p_table);
 end $$;
 

@@ -1,7 +1,7 @@
 """``compliance.export_job`` / ``anonymization_run`` / ``anonymization_log`` rows (issue #71).
 
-Every helper takes the request's engine connection, so the forced RLS
-tenant policies apply exactly as for business tables: an id from another
+Every helper takes the request's tenant-scoped engine connection and
+filters by ``tenant_id`` exactly as for business tables: an id from another
 tenant reads as missing (404), never as forbidden. The anonymization log
 is append-only at the database level (no update/delete grant, rejecting
 trigger); these helpers only ever insert into it.

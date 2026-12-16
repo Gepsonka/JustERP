@@ -60,7 +60,7 @@ without letting the engine read queued payloads.
   handler claim re-sends nothing twice; the row lock plus the
   `queued → failed → sent/dead` transitions keep attempts
   single-flight.
-- `notifications.notification` is FORCE RLS tenant-scoped and every inbox
+- every `notifications.notification` query binds the caller's `tenant_id`, and every inbox
   endpoint filters by the caller's user id — a user reads only
   their own rows, and foreign ids answer `404`.
 - Template rendering is the strict `{{ dotted.name }}` substitution

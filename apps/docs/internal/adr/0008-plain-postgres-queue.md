@@ -27,9 +27,8 @@ worker relied on.
 
 - One table pair per queue (not one table keyed by queue name): per-queue
   tables keep the grants exactly as narrow as before — table privileges
-  alone restrict `erp_engine` to the queues it sends to, with no RLS and
-  no in-function role checks — and keep raw-table queries in tests and
-  tooling nearly identical.
+  alone restrict `erp_engine` to the queues it sends to, with no in-function role checks — and keep
+  raw-table queries in tests and tooling nearly identical.
 - Column names (`msg_id`, `read_ct`, `enqueued_at`, `vt`, `message`) stay
   pgmq's, so the worker change is mostly renames.
 - Visibility leases use wall-clock time (`clock_timestamp()`), not
@@ -42,7 +41,7 @@ worker relied on.
 ## Alternatives considered
 
 - **Single table keyed by queue name:** rejected — restricting the engine
-  to its queues would need RLS or in-function role checks instead of plain
+  to its queues would need in-function role checks instead of plain
   table privileges, and the tenant-isolation suite would need an allowlist
   entry for a non-tenant table.
 - **Keep pgmq, install the extension ourselves:** rejected — self-hosting

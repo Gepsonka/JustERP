@@ -11,7 +11,8 @@ next to the share routes (`apps/api/src/erp_api/shares.py`) and the
 permission inspector (`apps/api/src/erp_api/inspector.py`, slice 1).
 Every route needs one of the admin roles (`Tenant Admin` legacy, or the
 #92 `Administrator` / `System Manager` standards — anything else gets a
-403), is tenant-scoped by forced row-level security, and is audited
+403), is tenant-scoped by the engine (every query binds the caller's
+`tenant_id`), and is audited
 through the existing `audit.change_log` triggers on each table (§19).
 Writes take effect on the next request: role and profile rows are read
 per-request by `PermissionStore`, and permission-rule saves invalidate

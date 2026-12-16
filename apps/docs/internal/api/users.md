@@ -59,8 +59,8 @@ The engine role has no grants on `identity.*` (the auth sidecar's
 tables), so directory reads and session management go through helpers
 that scope themselves:
 
-- `core.list_tenant_users()` — directory rows for the caller's tenant
-  (`app.tenant_id`), with email and last sign-in from `identity.user` and
+- `core.list_tenant_users(tenant_id)` — directory rows for the caller's tenant
+  (passed by the engine), with email and last sign-in from `identity.user` and
   `identity.session`.
 - `core.find_auth_user_id_by_email(text)` — resolve an identity user id
   by email.
@@ -72,8 +72,8 @@ that scope themselves:
 - `core.accept_invitation(uuid, uuid, text)` — validates status, expiry,
   and email match, then creates the user row, reactivates the membership,
   grants roles/profiles (missing roles are skipped; zero effective grants
-  fail the accept), and marks the invitation accepted. Sets its own tenant
-  context so forced RLS and the audit trigger attribute correctly.
+  fail the accept), and marks the invitation accepted. Sets `app.user_id`
+  so the audit trigger attributes the change correctly.
 - `core.my_pending_invitations(text)` — pending rows for one email,
   whatever tenant the caller belongs to.
 

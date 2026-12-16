@@ -86,8 +86,8 @@ degrades to skipping when the module is absent. Statements also declare
 the amounts carry the base-currency symbol from Invoice Settings,
 without it they show the same two-place ledger amounts without a symbol.
 There is no separate "statements administrator": whoever may read the
-ledger may read the statements, and tenant isolation is enforced by the
-same tenant-scoped ledger policies.
+ledger may read the statements, and every statement query is scoped to
+your tenant like the ledger itself.
 
 Statements cover the whole posting history by date, not just closed
 periods. Draft journal entries never reach the ledger; cancelled

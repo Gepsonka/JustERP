@@ -480,7 +480,7 @@ async def test_render_cross_tenant_is_404(
         json={"entity": CUSTOMER, "document_id": customer["id"]},
     )
     assert stolen.status_code == 404, stolen.text
-    # Tenant A's format id is unknown in tenant B (RLS scopes the load).
+    # Tenant A's format id is unknown in tenant B (the load is tenant-scoped).
     own = await _seed_format(admin_app, title="Own")
     foreign = await _request(other_app, "GET", f"{FORMATS}/{own['id']}")
     assert foreign.status_code == 404, foreign.text

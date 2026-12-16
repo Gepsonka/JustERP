@@ -1,8 +1,9 @@
 """Invoicing tenant isolation (issue #60, ARCHITECTURE.md §5).
 
-RLS is the safety net, but every generic path must also read a foreign
-document as 404 and refuse a link to a foreign row, so ids from another
-tenant never leak existence. The second tenant's real ids are used.
+Every statement is scoped to the request tenant by the engine, and every
+generic path must also read a foreign document as 404 and refuse a link to
+a foreign row, so ids from another tenant never leak existence. The
+second tenant's real ids are used.
 """
 
 from __future__ import annotations

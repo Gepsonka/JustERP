@@ -13,7 +13,7 @@ Four layers, enforced by the engine on every read and write:
    customizations): filter-DSL rows ANDed into every query, with
    ``$user.id`` / ``$user.tenant_id`` / ``$user.roles`` resolved per
    request. A row hidden by a record rule reads as 404, never 403.
-4. **Tenant isolation**: the transaction + RLS (§6.4), unchanged here.
+4. **Tenant isolation**: the tenant-scoped engine connection (§6.4), unchanged here.
 
 Tenant ``permission_rule`` customizations may only **tighten** module
 grants (§8): the effective rights are the intersection of the module
@@ -690,7 +690,8 @@ class PermissionStore:
             str(item)
             for record in await connection.fetch(
                 "SELECT mp.blocked_modules FROM core.module_profile mp"
-                " JOIN core.user_module_profile ump ON ump.profile_id = mp.id"
+                " JOIN core.user_module_profile ump"
+                " ON ump.tenant_id = mp.tenant_id AND ump.profile_id = mp.id"
                 " WHERE ump.tenant_id = $1 AND ump.user_id = $2",
                 tenant_id,
                 user_id,

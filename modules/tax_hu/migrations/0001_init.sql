@@ -8,7 +8,7 @@
 -- through the `tax.provider.hu` service/feature seam.
 --
 -- Forward-only: created through `core.create_entity_table` so the standard
--- columns, RLS, grants and audit trigger stay consistent.
+-- columns, grants and audit trigger stay consistent.
 set lock_timeout = '5s';
 
 create schema if not exists tax_hu;

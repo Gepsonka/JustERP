@@ -1,11 +1,11 @@
 -- pgTAP: runtime frontend bundle catalog (issue #67, ARCHITECTURE.md §17.5).
 --
 -- `meta.frontend_bundle` is platform state like `meta.installed_module`:
--- RLS is enabled and forced, the engine role can only read it, client roles hold
+-- no RLS, the engine role can only read it, client roles hold
 -- no grants, and one row per module records the validated bundle the
 -- serving route may hand out.
 begin;
-select plan(12);
+select plan(11);
 
 select has_table('meta', 'frontend_bundle', 'frontend_bundle table exists');
 select has_column('meta', 'frontend_bundle', 'module', 'module column exists');
@@ -17,12 +17,6 @@ select has_column('meta', 'frontend_bundle', 'navigation', 'navigation column ex
 select has_column('meta', 'frontend_bundle', 'key_id', 'key_id column exists');
 select has_column('meta', 'frontend_bundle', 'manifest', 'manifest column exists');
 
-select ok(
-  (select count(*)::int from pg_class c
-    join pg_namespace n on n.oid = c.relnamespace
-    where n.nspname = 'meta' and c.relname = 'frontend_bundle'
-      and c.relrowsecurity and c.relforcerowsecurity) = 1,
-  'RLS is enabled and forced on meta.frontend_bundle');
 
 select ok(not has_table_privilege('public', 'meta.frontend_bundle',
   'select, insert, update, delete, truncate, references, trigger'),

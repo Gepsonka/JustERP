@@ -6,7 +6,7 @@
 -- the kernel's tree trigger through the metadata sync, not here).
 -- JournalEntry (+ child JournalEntryLine) is the submittable manual
 -- voucher. The general ledger is the append-only `gl_entry` table wired
--- through `core.apply_ledger_standards` (forced RLS, tenant isolation,
+-- through `core.apply_ledger_standards` (tenant_id column,
 -- engine grants, audit trigger, posting-link columns, and the
 -- ledger_immutable trigger that rejects UPDATE and DELETE for every
 -- role), with the generated `gl_entry_balance` cache exposed as the
@@ -14,7 +14,7 @@
 -- FiscalPeriod carry the open/closed state that the posting guards read.
 --
 -- Forward-only: created through `core.create_entity_table` so standard
--- columns, indexes, RLS, grants and the audit trigger stay consistent.
+-- columns, indexes, grants and the audit trigger stay consistent.
 -- Single final shape (the module is unreleased): money is finite and
 -- bounded, reversals link their originals, postings obey the period,
 -- year and currency guards, and accounts/periods/years guard their

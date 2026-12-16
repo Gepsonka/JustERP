@@ -18,9 +18,14 @@ dependencies = [
   "pyyaml>=6",
   "jsonschema>=4.26.0",
   "babel>=2.14",
+  # The tenant SQL guard (erp_core.data, issue #343) proves scoping through the AST.
+  "sqlglot~=30.27",
   # zoneinfo has no IANA database on Windows without it (Linux reads /usr/share/zoneinfo).
   "tzdata>=2024.1; sys_platform == 'win32'",
 ]
+
+[project.entry-points.pytest11]
+erp_core_tenant_guard = "erp_core.pytest_plugin"
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
