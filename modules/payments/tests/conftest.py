@@ -7,9 +7,9 @@ from typing import Any
 
 import asyncpg
 import pytest_asyncio
-from erp_api.module_routers import clear_module_enabled_cache
 from erp_core.db import close_pool
 from erp_core.metadata.compiler import invalidate_all_cached
+from erp_core.testing import clear_module_enabled_cache
 from payments_helpers import (
     add_user,
     cleanup_tenant,

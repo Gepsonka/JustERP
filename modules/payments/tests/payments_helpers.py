@@ -15,9 +15,8 @@ from uuid import UUID
 
 import asyncpg
 import httpx
-from erp_api.main import create_app
 from erp_core.deps import RequestContext, get_request_context
-from erp_core.testing import create_identity_user, delete_identity_user
+from erp_core.testing import create_app, create_identity_user, delete_identity_user
 from fastapi import FastAPI
 
 DEFAULT_DSN = "postgresql://postgres:postgres@127.0.0.1:55433/justerp"

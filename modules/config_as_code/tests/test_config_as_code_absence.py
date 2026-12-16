@@ -9,11 +9,11 @@ kind-consuming engine exist. In-memory only (no database).
 
 from __future__ import annotations
 
-from erp_api.main import create_app
 from erp_cli.cli import build_cli
 from erp_config_as_code import ConfigAsCodeModule
 from erp_core.modules.manifest import ModuleManifest
 from erp_core.modules.registration import ModuleEntry, register_modules
+from erp_core.testing import create_app
 
 
 def _entries(*names: str) -> dict[str, ModuleEntry]:

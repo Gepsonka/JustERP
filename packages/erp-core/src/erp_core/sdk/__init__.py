@@ -1,0 +1,224 @@
+"""The module SDK: the one stable backend API JustERP modules build on (issue #347).
+
+Module backends (``modules/<name>/src``) import the engine only through
+this package and the public kernel modules (``erp_core.errors``,
+``erp_core.permissions``, ``erp_core.data``, ...); they never import the
+API app (``erp_api``) or a ``_private`` kernel name, and CI enforces both
+(``tools/ci/check_module_imports.py``). The surface follows semantic
+versioning through :data:`SDK_VERSION`: a minor release only adds, a
+breaking change is a major release with a migration note.
+
+Surface:
+
+- **engine handle** — :class:`EngineHandle` (transaction, registries,
+  actor), built per request from :func:`get_engine_registries`;
+- **documents** — :func:`read_document`, :func:`list_documents`,
+  :func:`create_document`, :func:`patch_document`,
+  :func:`submit_document`, :func:`cancel_document`: the single write path,
+  so grants, record rules, hooks, validation, audit and outbox apply;
+- **permissions and validation** — :func:`ensure_document_right`,
+  :func:`validate_document`, :func:`permission_bundle`,
+  :func:`ensure_any_grant`, :func:`field_levels`,
+  :func:`reject_singleton_resource`;
+- **registries** — :class:`EngineRegistries`, :class:`HookRegistry`,
+  :class:`ServiceRegistry`, :class:`FeaturesView`;
+- **errors** — :mod:`erp_core.errors` as :data:`errors`;
+- **SQL building blocks** for module aggregates — :mod:`erp_core.sdk.query`;
+- **HTTP helpers** for module routes — :mod:`erp_core.sdk.http`.
+
+The API app implements the engine half (:mod:`erp_core.sdk.backend`);
+unit tests swap the documents half for the in-memory double in
+:mod:`erp_core.testing`.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any
+
+from erp_core import errors
+from erp_core.data import TenantConnection
+from erp_core.db import EngineTransaction
+from erp_core.engine import EngineHandle
+from erp_core.hooks import HookContext, HookRegistry
+from erp_core.modules.features import FeaturesView
+from erp_core.registries import EngineRegistries, build_engine_registries, get_engine_registries
+from erp_core.sdk.backend import (
+    DocumentBackend,
+    EngineBackend,
+    ReadSpec,
+    SortPlan,
+    WriteSpec,
+    document_backend,
+    engine_backend,
+)
+from erp_core.services import ServiceRegistry
+
+if TYPE_CHECKING:
+    from uuid import UUID
+
+    from erp_core.metadata.compiler import CompiledEntity
+    from erp_core.permissions import PermissionBundle
+
+__all__ = [
+    "SDK_VERSION",
+    "DocumentBackend",
+    "EngineBackend",
+    "EngineHandle",
+    "EngineRegistries",
+    "EngineTransaction",
+    "FeaturesView",
+    "HookContext",
+    "HookRegistry",
+    "ReadSpec",
+    "ServiceRegistry",
+    "SortPlan",
+    "TenantConnection",
+    "WriteSpec",
+    "build_engine_registries",
+    "cancel_document",
+    "create_document",
+    "ensure_any_grant",
+    "ensure_document_right",
+    "errors",
+    "field_levels",
+    "get_engine_registries",
+    "list_documents",
+    "patch_document",
+    "permission_bundle",
+    "read_document",
+    "reject_singleton_resource",
+    "submit_document",
+    "validate_document",
+]
+
+#: Version of this surface (semver): bump minor to add, major to break.
+SDK_VERSION = "1.0.0"
+
+
+# ---------------------------------------------------------------------------
+# Documents (the single write path)
+# ---------------------------------------------------------------------------
+async def read_document(
+    engine: EngineHandle, entity_key: str, document_id: UUID, *, fields: str | None = None
+) -> dict[str, Any]:
+    """Read one document the caller may see.
+
+    ``NotFound`` when it does not exist, belongs to another tenant or is
+    hidden by a record rule; ``fields`` is the comma list of the ``fields``
+    query parameter (dot paths allowed).
+    """
+    return await document_backend().read_document(engine, entity_key, document_id, fields=fields)
+
+
+async def list_documents(
+    engine: EngineHandle,
+    entity_key: str,
+    *,
+    filters: str | None = None,
+    fields: str | None = None,
+    order_by: str | None = None,
+    limit: int = 20,
+    cursor: str | None = None,
+) -> dict[str, Any]:
+    """One keyset page of visible documents: ``{"items": [...], "next_cursor": ...}``.
+
+    ``filters`` is the JSON filter DSL of the list endpoint; pass the
+    returned ``next_cursor`` back to read the next page.
+    """
+    return await document_backend().list_documents(
+        engine,
+        entity_key,
+        filters=filters,
+        fields=fields,
+        order_by=order_by,
+        limit=limit,
+        cursor=cursor,
+    )
+
+
+async def create_document(
+    engine: EngineHandle, entity_key: str, values: dict[str, Any]
+) -> dict[str, Any]:
+    """Create one document through the full write lifecycle; return it as stored."""
+    return await document_backend().create_document(engine, entity_key, values)
+
+
+async def patch_document(
+    engine: EngineHandle, entity_key: str, document_id: UUID, body: dict[str, Any]
+) -> dict[str, Any]:
+    """Update one document; ``body["version"]`` must match (``ConflictError`` otherwise)."""
+    return await document_backend().patch_document(engine, entity_key, document_id, body)
+
+
+async def submit_document(
+    engine: EngineHandle, entity_key: str, document_id: UUID, body: dict[str, Any]
+) -> dict[str, Any]:
+    """Submit a draft document; ``body`` carries ``version`` (and allowed edits)."""
+    return await document_backend().submit_document(engine, entity_key, document_id, body)
+
+
+async def cancel_document(
+    engine: EngineHandle, entity_key: str, document_id: UUID, body: dict[str, Any]
+) -> dict[str, Any]:
+    """Cancel a submitted document; ``body`` carries ``version``."""
+    return await document_backend().cancel_document(engine, entity_key, document_id, body)
+
+
+# ---------------------------------------------------------------------------
+# Permissions and validation
+# ---------------------------------------------------------------------------
+async def ensure_document_right(
+    engine: EngineHandle, entity_key: str, right: str, document: Mapping[str, Any]
+) -> None:
+    """Raise ``PermissionDenied`` unless the caller holds ``right`` on ``document``.
+
+    ``document`` is a stored document (as read): owner-only grants
+    (``if_owner``) judge its ``owner_id``.
+    """
+    await document_backend().ensure_document_right(engine, entity_key, right, document)
+
+
+async def validate_document(
+    engine: EngineHandle, entity_key: str, values: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Validate ``values`` as a new document without writing anything.
+
+    Runs type coercion, link checks and the ``before_validate`` /
+    ``validate`` hooks; raises ``ValidationError`` (with ``field_errors``)
+    on the first failure and returns the coerced values otherwise.
+    """
+    return await document_backend().validate_document(engine, entity_key, values)
+
+
+async def permission_bundle(engine: EngineHandle, entity_key: str) -> PermissionBundle:
+    """The caller's effective grants on ``entity_key`` (cached per request)."""
+    return await engine_backend().permission_bundle(engine, entity_key)
+
+
+async def ensure_any_grant(
+    bundle: PermissionBundle,
+    *,
+    engine: EngineHandle,
+    entity_key: str,
+    right: str,
+    document_id: UUID | str | None = None,
+) -> None:
+    """Raise unless one of the caller's roles grants ``right`` on ``entity_key``.
+
+    With ``document_id`` a missing grant reads as ``NotFound`` (never leak
+    that a hidden document exists).
+    """
+    await engine_backend().ensure_any_grant(
+        bundle, engine=engine, entity_key=entity_key, right=right, document_id=document_id
+    )
+
+
+def field_levels(compiled: CompiledEntity) -> list[tuple[str, int]]:
+    """``(field, permlevel)`` pairs for :func:`erp_core.permissions.writable_fields`."""
+    return engine_backend().field_levels(compiled)
+
+
+async def reject_singleton_resource(engine: EngineHandle, entity_key: str) -> None:
+    """Refuse generic document access to a singleton entity (use its settings API)."""
+    await engine_backend().reject_singleton_resource(engine, entity_key)

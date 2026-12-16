@@ -39,6 +39,7 @@ from typing import Any
 from uuid import UUID
 
 from erp_core import errors
+from erp_core.engine import EngineHandle
 
 from erp_api.models import READABLE_STANDARD_FIELDS
 from erp_api.resource.children import _child_request
@@ -48,7 +49,6 @@ from erp_api.resource.common import (
     _check_entity_key,
 )
 from erp_api.resource.compiled import (
-    EngineHandle,
     _bundle_for,
     _ensure_any_grant,
     _qualified,

@@ -25,6 +25,7 @@ from uuid import UUID
 
 from erp_core import attachments, errors
 from erp_core.attachments import attachment_settings
+from erp_core.engine import EngineHandle
 from erp_core.permissions import forbidden, require_module_allowed
 from erp_core.storage import (
     S3Settings,
@@ -37,7 +38,6 @@ from fastapi import Depends
 from erp_api.resource.common import _check_entity_key
 from erp_api.resource.compiled import (
     CompiledRequest,
-    EngineHandle,
     _bundle_for,
     _ensure_any_grant,
     _qualified,

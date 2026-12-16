@@ -14,10 +14,9 @@ from typing import Any
 import asyncpg
 import pytest_asyncio
 from crm_helpers import ADMIN_DSN, add_user, make_member
-from erp_api.module_routers import clear_module_enabled_cache
 from erp_core.db import close_pool
 from erp_core.metadata.compiler import invalidate_all_cached
-from erp_core.testing import delete_identity_user
+from erp_core.testing import clear_module_enabled_cache, delete_identity_user
 
 
 @pytest_asyncio.fixture

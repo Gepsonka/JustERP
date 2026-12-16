@@ -491,11 +491,10 @@ from __future__ import annotations
 from typing import Annotated, Any
 from uuid import UUID
 
-from erp_api.resource.common import _filter_fields, _offset_placeholders, _split_table
-from erp_api.resource.compiled import _read_spec
 from erp_core.deps import RequestContext, TransactionContext
 from erp_core.filters import compile_filter, compile_to_sql
 from erp_core.permissions import PermissionStore, record_filter, require_permission
+from erp_core.sdk.query import filter_fields, offset_placeholders, read_spec, split_table
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
@@ -524,7 +523,7 @@ async def quality_summary(
 ) -> QualitySummary:
     """Count visible checks per result (tenant-scoped, record rules apply)."""
     tenant_id = UUID(ctx.tenant_id)
-    bundle, _select_list = await _read_spec(tx, tenant_id, QUALITY_CHECK)
+    bundle, _select_list = await read_spec(tx, tenant_id, QUALITY_CHECK)
     grants = await PermissionStore().for_entity(
         tx.connection, tenant_id=tenant_id, entity_key=QUALITY_CHECK
     )
@@ -539,14 +538,14 @@ async def quality_summary(
     clauses = ["tenant_id = $1", "deleted_at IS NULL"]
     params: list[Any] = [tenant_id]
     if node is not None:
-        # Same compilation as ``compiled._record_clause``: hidden rows are
+        # Same compilation as ``sdk.query.record_clause``: hidden rows are
         # excluded before aggregation, not after.
-        predicate = compile_filter(node, fields=_filter_fields(bundle.spec))
+        predicate = compile_filter(node, fields=filter_fields(bundle.spec))
         if predicate is not None:
             sql, bound = compile_to_sql(predicate)
-            clauses.append(f"({_offset_placeholders(sql, len(params))})")
+            clauses.append(f"({offset_placeholders(sql, len(params))})")
             params.extend(bound.values())
-    schema, table = _split_table(bundle.entity.table)
+    schema, table = split_table(bundle.entity.table)
     rows = await tx.connection.fetch(
         f'SELECT result, COUNT(*) AS n FROM "{schema}"."{table}"'
         f" WHERE {' AND '.join(clauses)} GROUP BY result",
@@ -556,7 +555,11 @@ async def quality_summary(
     return QualitySummary(counts=counts, total=sum(counts.values()))
 ```
 
-This mirrors `modules/crm/src/erp_crm/api.py`, the reference router.
+This mirrors `modules/crm/src/erp_crm/api.py`, the reference router. The
+engine helpers come from the module SDK (`erp_core.sdk` and its `query`
+blocks), never from the API app (`erp_api`): see
+[The module SDK](./sdk.md) for the full surface, and the CI guard that
+rejects `erp_api` imports and private `erp_core` names under `modules/`.
 `require_permission(entity, right)` rejects callers without the grant
 (403); the tenant comes from the authenticated session, never from the
 request body.
@@ -892,10 +895,17 @@ itself — with pytest:
   `load_module_metadata`, compile it with `compile_module`, and assert on
   fields, views and permissions. The CRM module's
   `test_customer_meta.py` is the pattern to copy.
+- **Unit tests on the in-memory SDK double** (no database, no API app):
+  write business logic against `erp_core.sdk` and run it on
+  `erp_core.testing.InMemoryDocuments` — tenant scoping, version locks and
+  docstatus steps included. The CRM module's `test_crm_convert_unit.py` is
+  the pattern; see [Testing without a database](./sdk.md#testing-without-a-database).
 - **Database tests** (`pytest -m db`): install the module against the test
   database, exercise hooks, routers and jobs end to end, then uninstall.
   The CRM module's `test_crm_api.py` / `test_crm_customer.py` show the
-  harness; keep database tests in the module's own `tests/` directory.
+  harness; keep database tests in the module's own `tests/` directory and
+  build the app with `erp_core.testing.create_app()`, never by importing
+  `erp_api`.
 
 At minimum, assert that your entity compiles, your hook rejects the case
 it guards, and your router is mounted under `/api/v1/m/<module>`. Add an

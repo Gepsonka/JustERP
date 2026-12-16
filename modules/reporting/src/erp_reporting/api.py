@@ -31,12 +31,11 @@ import json
 from typing import Annotated, Any
 from uuid import UUID
 
-from erp_api.registries import EngineRegistries, get_engine_registries
-from erp_api.resource.compiled import EngineHandle
-from erp_api.resource.reporting import json_body
 from erp_core import errors
 from erp_core.deps import CurrentContext, RequestContext, TransactionContext
 from erp_core.permissions import require_permission
+from erp_core.sdk import EngineHandle, EngineRegistries, get_engine_registries
+from erp_core.sdk.http import json_body
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
@@ -346,7 +345,7 @@ async def get_dashboard(
     registries: RegistriesContext,
 ) -> JSONResponse:
     """Load a dashboard the caller may read (layout validated on render)."""
-    from erp_api.resource.read import read_document
+    from erp_core.sdk import read_document
 
     engine = _engine(ctx, tx, registries)
     dashboard = await read_document(engine, DASHBOARD, dashboard_id)
@@ -368,7 +367,7 @@ async def run_dashboard(
     read; a widget whose source the viewer cannot read fails
     individually (``{"error": ...}``) without hiding the other widgets.
     """
-    from erp_api.resource.read import read_document
+    from erp_core.sdk import read_document
 
     engine = _engine(ctx, tx, registries)
     dashboard = await read_document(engine, DASHBOARD, dashboard_id)

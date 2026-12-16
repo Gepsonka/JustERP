@@ -10,6 +10,7 @@ from erp_core.metadata.compiler import start_meta_invalidation_listener
 from erp_core.modules.discovery import discover_modules
 from erp_core.modules.manifest import ModuleManifest
 from erp_core.modules.registration import ModuleEntry, register_modules
+from erp_core.sdk.backend import engine_backend
 
 import erp_worker.attachments  # registers the attachment cleanup schedule
 import erp_worker.indexes  # registers the custom-field index schedule
@@ -47,6 +48,9 @@ async def run() -> None:
     and event handlers with retries, and the scheduler fans out
     ``@scheduled`` ticks — all until SIGTERM/SIGINT.
     """
+    # Module jobs call the module SDK: resolve its backend before any loop
+    # starts, so a missing or foreign backend stops the worker (issue #347).
+    engine_backend()
     discovered = discover_modules()
     entries = {
         name: ModuleEntry(

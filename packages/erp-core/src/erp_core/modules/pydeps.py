@@ -23,6 +23,7 @@ from packaging.utils import canonicalize_name  # pyright: ignore[reportMissingIm
 from packaging.version import Version  # pyright: ignore[reportMissingImports]  # provided by project venv (typed)
 
 __all__ = [
+    "RESERVED_ENTRY_POINT_GROUP",
     "LockPackage",
     "check_requirement_supported",
     "parse_requirement",
@@ -79,12 +80,17 @@ def check_requirement_supported(req: Requirement, *, where: str) -> None:
         )
 
 
+#: Entry-point group only the engine may declare (the module SDK backend).
+RESERVED_ENTRY_POINT_GROUP = "erp.sdk"
+
+
 def read_module_requirements(source_dir: Path) -> list[Requirement]:
     """Validated ``project.dependencies`` for one module source directory.
 
     Reads ``backend/pyproject.toml`` then ``pyproject.toml``; returns [] when
     the module ships no Python package. Raises :class:`ValueError` naming
-    the file for unparsable entries or unsupported (URL/VCS/path) ones —
+    the file for unparsable entries or unsupported (URL/VCS/path) ones, and
+    for a module that declares the engine-only ``erp.sdk`` entry points —
     callers add their module context.
     """
     for candidate in (source_dir / "backend" / "pyproject.toml", source_dir / "pyproject.toml"):
@@ -101,6 +107,13 @@ def read_module_requirements(source_dir: Path) -> list[Requirement]:
         project = data.get("project")
         if not isinstance(project, dict):
             return []
+        entry_groups = project.get("entry-points")
+        if isinstance(entry_groups, dict) and RESERVED_ENTRY_POINT_GROUP in entry_groups:
+            raise ValueError(
+                f"{candidate}: declares [project.entry-points.{RESERVED_ENTRY_POINT_GROUP!r}],"
+                " which only the engine (erp-api) may provide; a module cannot replace the"
+                " module SDK backend (issue #347)"
+            )
         raw = project.get("dependencies", [])
         if not isinstance(raw, list):
             return []

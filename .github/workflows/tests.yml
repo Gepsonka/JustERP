@@ -106,6 +106,9 @@ env:
   FORCE_COLOR: "1"
 
 jobs:
+  # Boundary guards: besides the tenant SQL guard (#343), this job also hosts
+  # the module-boundary check (#347, tools/ci/check_module_imports.py). The
+  # job id and name stay as they are so required-check names do not change.
   tenant-sql:
     if: inputs.python != '[]' || inputs.modules != '[]'
     name: tenant SQL guard (every query carries its tenant)
@@ -125,6 +128,12 @@ jobs:
         run: uv run python tools/ci/check_tenant_sql.py
       - name: guard self-tests
         run: uv run pytest tools/ci/tests/test_check_tenant_sql.py -q
+      # Issue #347: modules build on the module SDK (erp_core.sdk) only; no
+      # erp_api import and no private erp_core name under modules/.
+      - name: module import boundary (no erp_api, no private kernel names)
+        run: uv run python tools/ci/check_module_imports.py
+      - name: module import guard self-tests
+        run: uv run pytest tools/ci/tests/test_check_module_imports.py -q
 
   python:
     if: inputs.python != '[]'

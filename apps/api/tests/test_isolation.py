@@ -2444,9 +2444,9 @@ async def test_features_are_tenant_scoped(seed: dict[str, Any]) -> None:
     nobody enabled. Neither body nor validator leaks a tenant id, and
     each tenant's ETag round-trips independently.
     """
-    from erp_api.registries import build_engine_registries
     from erp_core.modules.manifest import ModuleManifest
     from erp_core.modules.registration import Module, ModuleEntry
+    from erp_core.registries import build_engine_registries
 
     class CourierModule(Module):
         name = "courier"

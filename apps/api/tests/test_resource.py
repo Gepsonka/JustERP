@@ -25,7 +25,6 @@ import pytest
 import pytest_asyncio
 from erp_api.main import create_app
 from erp_api.models import WriteSpec
-from erp_api.registries import EngineRegistries
 from erp_api.resource import (
     _parse_order_by,
     data_violation_error,
@@ -43,6 +42,7 @@ from erp_core.metadata.compiler import (
     CompiledField,
     invalidate_all_cached,
 )
+from erp_core.registries import EngineRegistries
 from erp_core.testing import create_identity_user, delete_identity_user
 from fastapi import FastAPI
 from scratch import delete_widget_rows, drop_widget, ensure_widget

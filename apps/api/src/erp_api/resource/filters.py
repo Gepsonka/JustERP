@@ -8,6 +8,7 @@ from typing import Any
 from uuid import UUID
 
 from erp_core import errors
+from erp_core.engine import EngineHandle
 from erp_core.filters import (
     MAX_CONDITIONS,
     MAX_DEPTH,
@@ -34,7 +35,6 @@ from erp_api.resource.common import (
 )
 from erp_api.resource.compiled import (
     CompiledRequest,
-    EngineHandle,
     _bundle_for,
     _ensure_any_grant,
     _field_levels,

@@ -18,7 +18,7 @@ from uuid import UUID
 import asyncpg
 import httpx
 import pytest
-from erp_api.main import create_app
+from erp_core.testing import create_app
 from reporting_helpers import (
     ADMIN_DSN,
     REPORTING_PREFIXES,

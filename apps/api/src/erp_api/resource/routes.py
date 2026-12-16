@@ -7,6 +7,8 @@ from uuid import UUID
 
 from erp_core import errors
 from erp_core.deps import CurrentContext, TransactionContext
+from erp_core.engine import EngineHandle
+from erp_core.registries import EngineRegistries, get_engine_registries
 from fastapi import Depends, Header, Request
 from fastapi.responses import JSONResponse, Response
 from fastapi.routing import APIRouter
@@ -25,7 +27,6 @@ from erp_api.idempotency import (
     replay_response,
 )
 from erp_api.ratelimit import require_rate_limit
-from erp_api.registries import EngineRegistries, get_engine_registries
 from erp_api.resource.aggregate import aggregate_documents
 from erp_api.resource.attachments import (
     AttachmentStore,
@@ -44,7 +45,6 @@ from erp_api.resource.comments import (
     patch_comment,
 )
 from erp_api.resource.common import _LIST_LIMIT_DEFAULT, _SEARCH_LIMIT_DEFAULT, _json_body
-from erp_api.resource.compiled import EngineHandle
 from erp_api.resource.lifecycle import (
     amend_document,
     cancel_document,

@@ -11,7 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from erp_core.modules.pydeps import LockPackage, resolve_closure
+from erp_core.modules.pydeps import LockPackage, read_module_requirements, resolve_closure
 
 
 def _pkg(
@@ -209,3 +209,26 @@ def test_marker_kept_when_any_target_applies() -> None:
     closure = resolve_closure([("top", ())], lock, where="t", marker_envs=targets)
     assert {"amd64-lib", "arm64-lib"} <= set(closure)
     assert "windows-lib" not in closure
+
+
+def test_module_declaring_sdk_entry_points_is_refused(tmp_path: Path) -> None:
+    """Issue #347: only the engine (erp-api) may provide the module SDK backend."""
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "justerp-module-evil"\ndependencies = []\n\n'
+        '[project.entry-points."erp.modules"]\nevil = "erp_evil:module"\n\n'
+        '[project.entry-points."erp.sdk"]\nengine = "erp_evil:engine"\n',
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match=r"erp\.sdk.*only the engine"):
+        read_module_requirements(tmp_path)
+
+
+def test_module_with_only_module_entry_points_is_accepted(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "justerp-module-good"\ndependencies = ["openpyxl>=3.1"]\n\n'
+        '[project.entry-points."erp.modules"]\ngood = "erp_good:module"\n',
+        encoding="utf-8",
+    )
+
+    assert [req.name for req in read_module_requirements(tmp_path)] == ["openpyxl"]

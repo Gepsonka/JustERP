@@ -22,12 +22,15 @@ import asyncpg
 import httpx
 import pytest
 import pytest_asyncio
-from erp_api.main import create_app
-from erp_api.module_routers import clear_module_enabled_cache
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
-from erp_core.testing import create_identity_user, delete_identity_user
+from erp_core.testing import (
+    clear_module_enabled_cache,
+    create_app,
+    create_identity_user,
+    delete_identity_user,
+)
 from erp_masterdata.money import CURRENCY_SERVICE, CurrencyService
 from erp_masterdata.uom import UOM_SERVICE, UomService
 from fastapi import FastAPI

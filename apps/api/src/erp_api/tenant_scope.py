@@ -6,8 +6,7 @@ from uuid import UUID
 
 from erp_core.deps import TransactionContext
 from erp_core.modules.features import FeaturesView
-
-from erp_api.registries import EngineRegistries
+from erp_core.registries import EngineRegistries
 
 __all__ = ["enabled_modules", "feature_view"]
 

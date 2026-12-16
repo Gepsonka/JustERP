@@ -19,13 +19,13 @@ import httpx
 import pytest
 import pytest_asyncio
 from erp_api.main import create_app
-from erp_api.registries import EngineRegistries
 from erp_core.controllers import ControllerRegistry
 from erp_core.countries import CountryDefaults, CountryPack, country_pack_feature
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.hooks import HookRegistry
 from erp_core.modules.features import FeatureRegistry
 from erp_core.modules.manifest import ModuleManifest
+from erp_core.registries import EngineRegistries
 from erp_core.services import ServiceRegistry
 from erp_core.testing import delete_identity_user
 from fastapi import FastAPI

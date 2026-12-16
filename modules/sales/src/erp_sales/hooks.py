@@ -392,7 +392,7 @@ async def post_delivery_on_submit(doc: Any, ctx: Any) -> None:
     cover every line.
     """
     del doc
-    from erp_api.resource.lifecycle import submit_document
+    from erp_core.sdk import submit_document
 
     engine, tenant_id = _engine_state(ctx, DELIVERY_NOTE)
     raw = getattr(ctx, "document_id", None)
@@ -492,7 +492,7 @@ async def reverse_delivery_before_cancel(doc: Any, ctx: Any) -> None:
     to To Deliver. A missing entry (never submitted) cancels cleanly.
     """
     del doc
-    from erp_api.resource.lifecycle import cancel_document
+    from erp_core.sdk import cancel_document
 
     engine, tenant_id = _engine_state(ctx, DELIVERY_NOTE)
     raw = getattr(ctx, "document_id", None)

@@ -12,8 +12,8 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from erp_api.module_routers import clear_module_enabled_cache
 from erp_core.modules.features import invalidate_feature_cache
+from erp_core.testing import clear_module_enabled_cache
 from invoicing_helpers import (
     api_request,
     app_for,

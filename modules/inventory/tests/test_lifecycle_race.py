@@ -2,19 +2,19 @@
 
 The row lock in the transition paths serializes concurrent writers and the
 locked version check rejects losers: without it, concurrent transitions on
-one document all succeed. Looped to prove none of this is flaky.
+one document all succeed. Looped to prove none of this is flaky. The
+stale-version race between load and lock is an engine test
+(``apps/api/tests/test_lifecycle.py``): it patches engine internals, which
+module tests never import (issue #347).
 """
 
 from __future__ import annotations
 
 import asyncio
 from typing import Any
-from uuid import UUID
 
-import asyncpg
 import pytest
-from erp_api.resource import lifecycle
-from inventory_helpers import ADMIN_DSN, api_request, app_for
+from inventory_helpers import api_request, app_for
 
 pytestmark = pytest.mark.db
 
@@ -77,64 +77,3 @@ async def test_concurrent_cancel_single_winner(inventory_tenants: dict[str, Any]
         final = await api_request(admin_app, "GET", f"/api/v1/resource/{ENTRY}/{submitted['id']}")
         assert final.json()["docstatus"] == 2, final.text
         assert final.json()["version"] == submitted["version"] + 1, final.text
-
-
-async def test_stale_submit_after_concurrent_commit(
-    inventory_tenants: dict[str, Any], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A writer committing between load and lock still loses with a 409."""
-    admin_app = app_for(inventory_tenants["users"]["admin"], ("Tenant Admin",))
-    item_response = await api_request(
-        admin_app,
-        "POST",
-        f"/api/v1/resource/{ITEM}",
-        json={"item_code": "RACE-S", "item_name": "s"},
-    )
-    warehouse_response = await api_request(
-        admin_app, "POST", f"/api/v1/resource/{WAREHOUSE}", json={"warehouse_name": "race s store"}
-    )
-    entry_response = await api_request(
-        admin_app,
-        "POST",
-        f"/api/v1/resource/{ENTRY}",
-        json={
-            "entry_type": "Receipt",
-            "posting_date": "2026-07-01",
-            "lines": [
-                {
-                    "item": item_response.json()["id"],
-                    "qty": "3",
-                    "target_warehouse": warehouse_response.json()["id"],
-                }
-            ],
-        },
-    )
-    entry = entry_response.json()
-    version = entry["version"]
-    original = lifecycle._load_for_action
-
-    async def racing(*args: Any, **kwargs: Any) -> Any:
-        result = await original(*args, **kwargs)
-        conn = await asyncpg.connect(ADMIN_DSN)
-        try:
-            await conn.execute(
-                "UPDATE inventory.stock_entry SET posting_date = '2026-01-02' WHERE id = $1",
-                UUID(entry["id"]),
-            )
-        finally:
-            await conn.close()
-        return result
-
-    monkeypatch.setattr(lifecycle, "_load_for_action", racing)
-    response = await api_request(
-        admin_app,
-        "POST",
-        f"/api/v1/resource/{ENTRY}/{entry['id']}/actions/submit",
-        json={"version": version},
-    )
-    assert response.status_code == 409, response.text
-    assert response.json()["details"]["current_version"] == version + 1
-    reread = await api_request(admin_app, "GET", f"/api/v1/resource/{ENTRY}/{entry['id']}")
-    assert reread.json()["docstatus"] == 0, reread.text
-    assert reread.json()["posting_date"] == "2026-01-02", reread.text
-    assert reread.json()["version"] == version + 1, reread.text

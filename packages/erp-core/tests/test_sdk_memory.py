@@ -1,0 +1,265 @@
+"""Module SDK resolution and its in-memory double (issue #347).
+
+No database: these pin the double's contract (tenant scoping, optimistic
+locking, docstatus steps, denied rights, paging) and how the SDK routes
+document operations to an override and finds the installed engine.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from decimal import Decimal
+from types import SimpleNamespace
+from typing import Any
+from uuid import UUID
+
+import pytest
+from erp_core import errors, sdk
+from erp_core.sdk import backend
+from erp_core.testing import (
+    InMemoryDocuments,
+    NoDatabaseError,
+    memory_engine,
+    override_documents,
+)
+
+ENTITY = "t.Widget"
+
+
+@pytest.fixture
+def docs() -> Iterator[InMemoryDocuments]:
+    """An empty in-memory documents backend behind ``erp_core.sdk``."""
+    with InMemoryDocuments(name_prefixes={ENTITY: "W"}).install() as installed:
+        yield installed
+
+
+async def _widget(engine: sdk.EngineHandle, **values: Any) -> dict[str, Any]:
+    return await sdk.create_document(engine, ENTITY, {"widget_name": "Acme", **values})
+
+
+async def test_created_documents_look_like_engine_documents(docs: InMemoryDocuments) -> None:
+    engine = memory_engine()
+
+    created = await _widget(engine, price=Decimal("9.90"), owner=engine.user_id)
+
+    assert created["name"] == "W-00001"
+    assert created["docstatus"] == 0
+    assert created["version"] == 1
+    assert created["tenant_id"] == str(engine.tenant_id)
+    assert created["owner_id"] == str(engine.user_id)
+    assert created["price"] == "9.90"
+    assert created["owner"] == str(engine.user_id)
+    assert await sdk.read_document(engine, ENTITY, UUID(created["id"])) == created
+    assert docs.documents(engine.tenant_id, ENTITY) == [created]
+
+
+async def test_tenants_never_see_each_others_documents(docs: InMemoryDocuments) -> None:
+    tenant_a, tenant_b = memory_engine(), memory_engine()
+    created = await _widget(tenant_a)
+    document_id = UUID(created["id"])
+    submitted = UUID((await _widget(tenant_a))["id"])
+    await sdk.submit_document(tenant_a, ENTITY, submitted, {"version": 1})
+
+    with pytest.raises(errors.NotFound) as missing:
+        await sdk.read_document(tenant_b, ENTITY, document_id)
+    with pytest.raises(errors.NotFound):
+        await sdk.patch_document(tenant_b, ENTITY, document_id, {"version": 1, "x": 1})
+    with pytest.raises(errors.NotFound):
+        await sdk.submit_document(tenant_b, ENTITY, document_id, {"version": 1})
+    with pytest.raises(errors.NotFound):
+        await sdk.cancel_document(tenant_b, ENTITY, submitted, {"version": 2})
+    assert (missing.value.code, missing.value.params) == ("not_found", {"entity": ENTITY})
+    assert (await sdk.list_documents(tenant_b, ENTITY))["items"] == []
+    # Name counters are per tenant too, like naming series.
+    assert (await _widget(tenant_b))["name"] == "W-00001"
+    assert [row["docstatus"] for row in docs.documents(tenant_a.tenant_id, ENTITY)] == [0, 1]
+
+
+async def test_patch_needs_the_current_version(docs: InMemoryDocuments) -> None:
+    engine = memory_engine()
+    created = await _widget(engine)
+    document_id = UUID(created["id"])
+
+    patched = await sdk.patch_document(engine, ENTITY, document_id, {"version": 1, "x": "y"})
+    with pytest.raises(errors.ConflictError) as stale:
+        await sdk.patch_document(engine, ENTITY, document_id, {"version": 1, "x": "z"})
+    with pytest.raises(errors.ValidationError) as missing:
+        await sdk.patch_document(engine, ENTITY, document_id, {"x": "z"})
+    with pytest.raises(errors.ValidationError) as not_int:
+        await sdk.patch_document(engine, ENTITY, document_id, {"version": "2", "x": "z"})
+
+    assert patched["x"] == "y"
+    assert patched["version"] == 2
+    assert stale.value.code == "stale_version"
+    assert stale.value.details["current_version"] == 2
+    assert (missing.value.code, not_int.value.code) == ("required", "invalid")
+    assert docs.documents(engine.tenant_id, ENTITY)[0]["x"] == "y"
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["id", "tenant_id", "name", "docstatus", "owner_id", "created_at", "modified_by", "version"],
+)
+async def test_standard_columns_are_read_only(docs: InMemoryDocuments, field: str) -> None:
+    engine = memory_engine()
+    created = await _widget(engine)
+
+    with pytest.raises(errors.ValidationError) as on_create:
+        await _widget(engine, **{field: "forged"})
+    if field != "version":
+        with pytest.raises(errors.ValidationError) as on_patch:
+            await sdk.patch_document(
+                engine, ENTITY, UUID(created["id"]), {"version": 1, field: "forged"}
+            )
+        assert on_patch.value.field_errors[0]["field"] == field
+
+    assert (on_create.value.code, on_create.value.params) == ("invalid", {"entity": ENTITY})
+    assert on_create.value.field_errors == [
+        {"field": field, "code": "invalid", "message": f"field {field!r} is read-only"}
+    ]
+    assert docs.documents(engine.tenant_id, ENTITY) == [created]
+
+
+async def test_submit_and_cancel_walk_the_docstatus(docs: InMemoryDocuments) -> None:
+    engine = memory_engine()
+    document_id = UUID((await _widget(engine))["id"])
+
+    with pytest.raises(errors.ValidationError):
+        await sdk.cancel_document(engine, ENTITY, document_id, {"version": 1})
+    with pytest.raises(errors.ConflictError) as stale:
+        await sdk.submit_document(engine, ENTITY, document_id, {"version": 7})
+    submitted = await sdk.submit_document(
+        engine, ENTITY, document_id, {"version": 1, "widget_name": "ignored"}
+    )
+    with pytest.raises(errors.ValidationError) as frozen:
+        await sdk.patch_document(engine, ENTITY, document_id, {"version": 2, "x": 1})
+    with pytest.raises(errors.ValidationError):
+        await sdk.submit_document(engine, ENTITY, document_id, {"version": 2})
+    cancelled = await sdk.cancel_document(engine, ENTITY, document_id, {"version": 2})
+    with pytest.raises(errors.ValidationError) as read_only:
+        await sdk.patch_document(engine, ENTITY, document_id, {"version": 3, "x": 1})
+
+    assert stale.value.details["current_version"] == 1
+    assert (submitted["docstatus"], cancelled["docstatus"]) == (1, 2)
+    assert submitted["widget_name"] == "Acme"  # lifecycle bodies carry only ``version``
+    assert frozen.value.field_errors[0]["field"] == "x"
+    assert read_only.value.field_errors[0]["field"] == "docstatus"
+    assert cancelled["version"] == 3
+    assert len(docs.documents(engine.tenant_id, ENTITY)) == 1
+
+
+async def test_allow_on_submit_fields_stay_writable() -> None:
+    docs = InMemoryDocuments(allow_on_submit={ENTITY: {"phone"}})
+    with docs.install():
+        engine = memory_engine()
+        document_id = UUID((await _widget(engine))["id"])
+        await sdk.submit_document(engine, ENTITY, document_id, {"version": 1})
+
+        patched = await sdk.patch_document(
+            engine, ENTITY, document_id, {"version": 2, "phone": "+36-1-555-0100"}
+        )
+
+    assert (patched["phone"], patched["docstatus"], patched["version"]) == ("+36-1-555-0100", 1, 3)
+
+
+async def test_store_is_isolated_from_callers(docs: InMemoryDocuments) -> None:
+    engine = memory_engine()
+    values: dict[str, Any] = {"widget_name": "Acme", "tags": ["a"]}
+    created = await sdk.create_document(engine, ENTITY, values)
+    document_id = UUID(created["id"])
+
+    values["tags"].append("from-input")
+    created["tags"].append("from-create")
+    (await sdk.read_document(engine, ENTITY, document_id))["tags"].append("from-read")
+    (await sdk.list_documents(engine, ENTITY))["items"][0]["tags"].append("from-list")
+    docs.documents(engine.tenant_id, ENTITY)[0]["tags"].append("from-inspection")
+    body: dict[str, Any] = {"version": 1, "meta": {"k": "v"}}
+    patched = await sdk.patch_document(engine, ENTITY, document_id, body)
+    body["meta"]["k"] = "changed"
+    patched["meta"]["k"] = "changed-too"
+
+    stored = await sdk.read_document(engine, ENTITY, document_id)
+    assert stored["tags"] == ["a"]
+    assert stored["meta"] == {"k": "v"}
+
+
+async def test_denied_rights_raise_permission_denied(docs: InMemoryDocuments) -> None:
+    engine = memory_engine()
+    created = await _widget(engine)
+    docs.deny(ENTITY, "submit")
+    docs.deny(ENTITY, "write")
+
+    with pytest.raises(errors.PermissionDenied):
+        await sdk.submit_document(engine, ENTITY, UUID(created["id"]), {"version": 1})
+    with pytest.raises(errors.PermissionDenied):
+        await sdk.ensure_document_right(engine, ENTITY, "write", created)
+    await sdk.ensure_document_right(engine, ENTITY, "read", created)
+    assert await sdk.validate_document(engine, ENTITY, {"a": 1}) == {"a": 1}
+
+
+async def test_list_pages_in_creation_order(docs: InMemoryDocuments) -> None:
+    engine = memory_engine()
+    names = [(await _widget(engine))["name"] for _ in range(3)]
+
+    first = await sdk.list_documents(engine, ENTITY, limit=2, fields="widget_name")
+    second = await sdk.list_documents(engine, ENTITY, limit=2, cursor=first["next_cursor"])
+
+    assert [row["name"] for row in first["items"]] == names[:2]
+    assert set(first["items"][0]) == {"id", "name", "widget_name"}
+    assert [row["name"] for row in second["items"]] == names[2:]
+    assert second["next_cursor"] is None
+    with pytest.raises(NotImplementedError):
+        await sdk.list_documents(engine, ENTITY, filters='{"field": "x"}')
+    assert len(docs.documents(engine.tenant_id, ENTITY)) == 3
+
+
+async def test_database_access_on_the_double_fails_loudly() -> None:
+    engine = memory_engine()
+
+    with pytest.raises(NoDatabaseError, match="no database"):
+        await engine.tx.connection.fetch("SELECT 1")
+
+
+def test_override_routes_documents_and_nests() -> None:
+    outer, inner = InMemoryDocuments(), InMemoryDocuments()
+
+    with override_documents(outer):
+        assert backend.document_backend() is outer
+    assert not hasattr(backend, "override_documents")  # test-only, lives in erp_core.testing
+
+    with outer.install():
+        assert backend.document_backend() is outer
+        with inner.install():
+            assert backend.document_backend() is inner
+        assert backend.document_backend() is outer
+
+
+def test_missing_engine_is_a_clear_error() -> None:
+    with pytest.raises(RuntimeError, match=r"erp\.sdk:nope"):
+        backend.load_entry_point("nope")
+
+
+class _FakeEntryPoint:
+    """An entry point declared by ``dist`` (only what the selection reads)."""
+
+    def __init__(self, dist: str) -> None:
+        self.dist = SimpleNamespace(name=dist)
+
+
+def test_only_the_engine_distribution_may_declare_the_backend() -> None:
+    engine = _FakeEntryPoint("erp_api")
+
+    assert backend.select_entry_point("engine", [engine]) is engine
+    with pytest.raises(RuntimeError, match=r"reserved for the engine.*justerp-module-evil"):
+        backend.select_entry_point("engine", [engine, _FakeEntryPoint("justerp-module-evil")])
+    with pytest.raises(RuntimeError, match=r"refusing.*justerp-module-evil"):
+        backend.select_entry_point("host", [_FakeEntryPoint("justerp_module.evil")])
+    with pytest.raises(RuntimeError, match="found 2"):
+        backend.select_entry_point("engine", [engine, _FakeEntryPoint("erp-api")])
+    with pytest.raises(RuntimeError, match="found 0"):
+        backend.select_entry_point("engine", [])
+
+
+def test_sdk_version_is_semver() -> None:
+    major, minor, patch = (int(part) for part in sdk.SDK_VERSION.split("."))
+    assert (major, minor, patch) >= (1, 0, 0)

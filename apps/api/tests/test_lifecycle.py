@@ -22,6 +22,7 @@ import pytest
 import pytest_asyncio
 from asyncpg.exceptions import RaiseError
 from erp_api.main import create_app
+from erp_api.resource import lifecycle
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
@@ -435,6 +436,46 @@ async def test_non_submittable_entity_rejects_submit(members: dict[str, Any]) ->
         json={"version": doc["version"]},
     )
     assert refused.status_code == 400
+
+
+async def test_stale_submit_after_concurrent_commit(
+    members: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A writer committing between load and lock still loses with a 409 (issue #274).
+
+    Moved here from the inventory suite (issue #347): it patches the
+    engine's ``_load_for_action``, an internal module tests never import.
+    """
+    app = _app_for(members["users"]["admin"], ("Tenant Admin",))
+    doc = await _create_widget(app, "Race BV")
+    version = doc["version"]
+    original = lifecycle._load_for_action
+
+    async def racing(*args: Any, **kwargs: Any) -> Any:
+        result = await original(*args, **kwargs)
+        conn = await _admin_conn()
+        try:
+            await conn.execute(
+                "UPDATE t99.widget SET phone = '+31-20-7654321' WHERE id = $1", UUID(doc["id"])
+            )
+        finally:
+            await conn.close()
+        return result
+
+    monkeypatch.setattr(lifecycle, "_load_for_action", racing)
+    response = await _request(
+        app,
+        "POST",
+        f"/api/v1/resource/{WIDGET}/{doc['id']}/actions/submit",
+        json={"version": version},
+    )
+    assert response.status_code == 409, response.text
+    assert response.json()["details"]["current_version"] == version + 1
+    monkeypatch.undo()
+    reread = await _request(app, "GET", f"/api/v1/resource/{WIDGET}/{doc['id']}")
+    assert reread.json()["docstatus"] == 0, reread.text
+    assert reread.json()["phone"] == "+31-20-7654321", reread.text
+    assert reread.json()["version"] == version + 1, reread.text
 
 
 async def test_meta_reports_caller_rights_per_role(members: dict[str, Any]) -> None:

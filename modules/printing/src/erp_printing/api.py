@@ -31,13 +31,19 @@ from typing import Annotated, Any
 from uuid import UUID
 
 import asyncpg
-from erp_api.registries import EngineRegistries, get_engine_registries
-from erp_api.resource.compiled import EngineHandle, _bundle_for, _ensure_any_grant
-from erp_api.resource.read import list_documents, read_document
 from erp_core import errors
 from erp_core.deps import CurrentContext, RequestContext, TransactionContext
 from erp_core.metadata.compiler import get_compiled_entity
 from erp_core.permissions import require_permission
+from erp_core.sdk import (
+    EngineHandle,
+    EngineRegistries,
+    ensure_any_grant,
+    get_engine_registries,
+    list_documents,
+    permission_bundle,
+    read_document,
+)
 from erp_core.storage import s3_settings_from_env
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field
@@ -448,8 +454,8 @@ async def _require_document_print(
     hidden row still reads as 404 and a visible row without the grant
     reads as 403. Tenant Admin keeps the grant through module permissions.
     """
-    bundle = await _bundle_for(engine, entity_key)
-    await _ensure_any_grant(
+    bundle = await permission_bundle(engine, entity_key)
+    await ensure_any_grant(
         bundle, engine=engine, entity_key=entity_key, right="print", document_id=document_id
     )
 

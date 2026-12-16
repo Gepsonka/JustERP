@@ -17,10 +17,10 @@ from typing import Any
 import asyncpg
 import pytest
 import pytest_asyncio
-from erp_api.module_routers import clear_module_enabled_cache
 from erp_core.db import close_pool
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.modules.features import invalidate_feature_cache
+from erp_core.testing import clear_module_enabled_cache
 
 try:
     from erp_tax_hu import module as tax_hu_module

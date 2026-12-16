@@ -11,6 +11,7 @@ from erp_core import db, errors
 from erp_core.deps import CurrentContext
 from erp_core.metadata.compiler import start_meta_invalidation_listener
 from erp_core.modules.registration import RouterRegistration
+from erp_core.sdk.backend import engine_backend
 from erp_core.storage import ensure_bucket, get_s3_client, s3_settings_from_env
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -110,6 +111,9 @@ def create_app(
     module_routers: tuple[RouterRegistration, ...] | list[RouterRegistration] | None = None,
 ) -> FastAPI:
     """Build the FastAPI application: settings, engine, modules, routers, handlers."""
+    # Fail fast on a missing, duplicate or foreign module SDK backend
+    # (issue #347) instead of a 500 on every module route.
+    engine_backend()
     resolved = settings or ApiSettings()
     # ReDoc (self-hosted, see erp_api.docs) replaces both of FastAPI's
     # built-in UIs: no Swagger UI, no Swagger OAuth redirect, no CDN Redoc

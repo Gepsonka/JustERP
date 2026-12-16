@@ -40,6 +40,7 @@ from typing import Any
 from uuid import UUID
 
 from erp_core import errors, naming
+from erp_core.engine import EngineHandle
 from erp_core.outbox import emit_event
 
 from erp_api.resource.common import (
@@ -47,7 +48,6 @@ from erp_api.resource.common import (
 )
 from erp_api.resource.compiled import (
     CompiledRequest,
-    EngineHandle,
     _bundle_for,
     _ensure_any_grant,
     _qualified,

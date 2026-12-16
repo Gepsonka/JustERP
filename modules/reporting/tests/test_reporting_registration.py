@@ -114,7 +114,7 @@ async def test_minimal_boot_registers_no_reporting_trace() -> None:
 
 def test_minimal_app_serves_no_reporting_route() -> None:
     """An app with no module registrations exposes no reporting path."""
-    from erp_api.main import create_app
+    from erp_core.testing import create_app
 
     app = create_app(module_routers=())
     paths = {

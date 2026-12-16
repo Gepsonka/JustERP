@@ -16,21 +16,18 @@ from uuid import UUID
 
 from erp_core import errors
 from erp_core.deps import CurrentContext, TransactionContext
+from erp_core.engine import EngineHandle
 from erp_core.metadata.compiler import get_compiled_entity
 from erp_core.permissions import can
+from erp_core.registries import EngineRegistries, get_engine_registries
 from fastapi import Depends, Query
 from fastapi.responses import JSONResponse, Response
 from fastapi.routing import APIRouter
 from pydantic import BaseModel
 
 from erp_api.ratelimit import require_rate_limit
-from erp_api.registries import EngineRegistries, get_engine_registries
 from erp_api.resource.common import _check_entity_key
-from erp_api.resource.compiled import (
-    EngineHandle,
-    _bundle_for,
-    _ensure_any_grant,
-)
+from erp_api.resource.compiled import _bundle_for, _ensure_any_grant
 from erp_api.resource.read import read_document
 
 router = APIRouter(

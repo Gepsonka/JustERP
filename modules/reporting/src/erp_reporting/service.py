@@ -121,7 +121,7 @@ async def resolve_saved_report(engine: Any, report_id: UUID) -> dict[str, Any]:
     here: the run funnels into the builder/query path with the caller's
     engine, so record rules apply at execution time.
     """
-    from erp_api.resource.read import read_document
+    from erp_core.sdk import read_document
 
     saved = await read_document(engine, REPORT, report_id)
     _check_allowed_roles(engine, saved)

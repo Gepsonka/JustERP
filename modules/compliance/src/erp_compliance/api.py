@@ -26,11 +26,10 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Final, Literal
 from uuid import UUID
 
-from erp_api.problem import problem_response
-from erp_api.registries import EngineRegistries, get_engine_registries
-from erp_api.resource.compiled import EngineHandle
 from erp_core import errors
 from erp_core.deps import CurrentContext, TransactionContext
+from erp_core.sdk import EngineHandle, EngineRegistries, get_engine_registries
+from erp_core.sdk.http import problem_response
 from erp_core.storage import (
     S3Settings,
     get_s3_client,
@@ -447,7 +446,7 @@ async def delete_export(
     if row["storage_key"] and s3 is not None:
         ok, error = await common.delete_key(s3, s3_settings.bucket, str(row["storage_key"]))
         if not ok:
-            from erp_api.problem import problem_response as _problem
+            from erp_core.sdk.http import problem_response as _problem
 
             return _problem(
                 502,

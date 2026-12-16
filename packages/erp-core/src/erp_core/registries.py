@@ -1,6 +1,8 @@
-"""Engine registries for the API: controllers and hooks from installed modules.
+"""Engine registries: controllers, hooks, services and features from installed modules.
 
-``ARCHITECTURE.md`` §9.4, §10: the API builds one controller registry and
+Part of the kernel's module system (moved here from the API app for the
+module SDK, issue #347, so module code and the worker reach it without
+importing ``erp_api``). ``ARCHITECTURE.md`` §9.4, §10: the API builds one controller registry and
 one hook registry at startup from the installed modules (entry-point
 discovery, resolved and frozen by ``register_modules``) and passes them to
 the generic resource routes. Tests inject their own registries through
@@ -16,6 +18,8 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from fastapi import Request
+
 from erp_core.controllers import ControllerRegistry
 from erp_core.hooks import HookRegistry
 from erp_core.modules.discovery import discover_modules
@@ -27,7 +31,6 @@ from erp_core.modules.features import (
 from erp_core.modules.manifest import ModuleManifest, load_manifest
 from erp_core.modules.registration import ModuleEntry, RegistrationResult, register_modules
 from erp_core.services import ServiceRegistry, set_service_registry
-from fastapi import Request
 
 __all__ = ["EngineRegistries", "build_engine_registries", "get_engine_registries"]
 
