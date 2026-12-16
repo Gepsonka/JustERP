@@ -19,9 +19,16 @@ class _CurrencyService:
         self.places = places
 
     async def currency_info(
-        self, connection: object, *, tenant_id: UUID, features: object, code: str
+        self,
+        connection: object,
+        *,
+        tenant_id: UUID,
+        features: object,
+        code: str,
+        services: object = None,
     ) -> tuple[int, str]:
-        del connection, tenant_id, features, code
+        """Mirror ``invoicing.invoices``: the caller passes its registry along."""
+        del connection, tenant_id, features, code, services
         return self.places, "half_up"
 
 
