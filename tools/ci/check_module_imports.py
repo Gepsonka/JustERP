@@ -8,14 +8,27 @@ reads every Python file under ``modules/`` (sources and tests) and
 reports:
 
 - any ``import erp_api`` / ``from erp_api... import ...``, and any
-  ``importlib.import_module("erp_api...")`` / ``__import__("erp_api...")``;
+  string import of it: ``importlib.import_module``, ``__import__``,
+  ``pytest.importorskip``, ``pkgutil.resolve_name`` (positional or
+  ``name=``/``modname=``, also through a local alias such as
+  ``from importlib import import_module as im``);
 - any import from ``erp_core`` of a ``_private`` name or through a
-  ``_private`` module (``erp_core.x._y``); dunder names are public.
+  ``_private`` module (``erp_core.x._y``), and attribute access to a
+  ``_private`` name on anything bound from ``erp_core``
+  (``sdk.backend._x``, ``import erp_core as c; c._x``); dunder names are
+  public;
+- ``erp_core.testing`` outside a ``tests`` directory: module tests use it,
+  module sources never do.
 
 Module tests that need the app take it from ``erp_core.testing``
 (``create_app``); engine internals are tested in the engine's own suite.
 There is no allow-list: nothing in a module has a reason to reach around
 the SDK.
+
+This is a lint, not a sandbox: computed module names, ``sys.modules``,
+``getattr`` with a computed name and ``exec`` are out of its reach. That is
+deliberate: in-process modules are trusted code (``ARCHITECTURE.md``
+§9.15); the guard keeps honest code on the stable API.
 
 Standard library only::
 
@@ -41,8 +54,12 @@ APP_PACKAGE = "erp_api"
 KERNEL_PACKAGE = "erp_core"
 #: Directories never scanned (vendored or generated trees).
 SKIPPED_PARTS = frozenset({"node_modules", ".venv", "dist", "build", "__pycache__"})
-#: Calls that import a module named by a string.
-DYNAMIC_IMPORTS = frozenset({"import_module", "__import__"})
+#: Kernel test helpers: allowed in module tests, never in module sources.
+TESTING_PACKAGE = "erp_core.testing"
+#: Calls that import a module named by a string (also under a local alias).
+DYNAMIC_IMPORTS = frozenset({"import_module", "__import__", "importorskip", "resolve_name"})
+#: Keyword arguments those calls take the module name from.
+NAME_KEYWORDS = frozenset({"name", "modname"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,45 +84,111 @@ def _within(module: str, package: str) -> bool:
     return module == package or module.startswith(f"{package}.")
 
 
-def _module_findings(module: str) -> Iterator[str]:
+def _module_findings(module: str, *, tests: bool) -> Iterator[str]:
     if _within(module, APP_PACKAGE):
         yield "modules never import the API app; use erp_core.sdk"
-    elif _within(module, KERNEL_PACKAGE) and any(_is_private(part) for part in module.split(".")):
-        yield "private kernel module; use a public erp_core name"
+    elif _within(module, KERNEL_PACKAGE):
+        if any(_is_private(part) for part in module.split(".")):
+            yield "private kernel name; use a public erp_core name"
+        elif not tests and _within(module, TESTING_PACKAGE):
+            yield "erp_core.testing is for module tests only, never module sources"
 
 
-def _names_findings(module: str, names: list[ast.alias]) -> Iterator[tuple[str, str]]:
-    yield from ((module, reason) for reason in _module_findings(module))
-    if _within(module, APP_PACKAGE) or not _within(module, KERNEL_PACKAGE):
+def _names_findings(
+    module: str, names: list[ast.alias], *, tests: bool
+) -> Iterator[tuple[str, str]]:
+    found = list(_module_findings(module, tests=tests))
+    yield from ((module, reason) for reason in found)
+    if found or not _within(module, KERNEL_PACKAGE):
         return
     for alias in names:
-        if _is_private(alias.name):
-            yield f"{module}.{alias.name}", "private kernel name; use a public erp_core name"
+        qualified = f"{module}.{alias.name}"
+        yield from ((qualified, reason) for reason in _module_findings(qualified, tests=tests))
 
 
-def _dynamic_target(node: ast.Call) -> str | None:
-    func = node.func
-    name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", None)
-    if name not in DYNAMIC_IMPORTS or not node.args:
-        return None
-    first = node.args[0]
-    if isinstance(first, ast.Constant) and isinstance(first.value, str):
-        return first.value
+def _string_argument(node: ast.Call) -> str | None:
+    """The module name a dynamic import call receives (positional or keyword)."""
+    candidates = [*node.args[:1], *(kw.value for kw in node.keywords if kw.arg in NAME_KEYWORDS)]
+    for candidate in candidates:
+        if isinstance(candidate, ast.Constant) and isinstance(candidate.value, str):
+            # ``pkgutil.resolve_name`` takes ``package.module:attr.path``.
+            return candidate.value.replace(":", ".")
     return None
 
 
-def check_source(source: str, path: str) -> list[Finding]:
-    """Every forbidden import in one module file."""
+class _Bindings(ast.NodeVisitor):
+    """Names bound to kernel objects, and local aliases of dynamic importers."""
+
+    def __init__(self) -> None:
+        self.kernel: set[str] = set()
+        self.importers: set[str] = set(DYNAMIC_IMPORTS)
+
+    def visit_Import(self, node: ast.Import) -> None:
+        for alias in node.names:
+            if _within(alias.name, KERNEL_PACKAGE):
+                self.kernel.add(alias.asname or alias.name.partition(".")[0])
+
+    def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
+        if not node.module or node.level:
+            return
+        for alias in node.names:
+            local = alias.asname or alias.name
+            if _within(node.module, KERNEL_PACKAGE):
+                self.kernel.add(local)
+            elif alias.name in DYNAMIC_IMPORTS:
+                self.importers.add(local)
+
+
+def _root_name(node: ast.expr) -> str | None:
+    while isinstance(node, ast.Attribute):
+        node = node.value
+    return node.id if isinstance(node, ast.Name) else None
+
+
+def _dotted(node: ast.expr) -> str:
+    parts: list[str] = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    parts.append(node.id if isinstance(node, ast.Name) else "?")
+    return ".".join(reversed(parts))
+
+
+def _call_target(node: ast.Call, importers: set[str]) -> str | None:
+    func = node.func
+    if isinstance(func, ast.Attribute):
+        is_importer = func.attr in DYNAMIC_IMPORTS
+    else:
+        is_importer = isinstance(func, ast.Name) and func.id in importers
+    return _string_argument(node) if is_importer else None
+
+
+def check_source(source: str, path: str, *, tests: bool = False) -> list[Finding]:
+    """Every forbidden import in one module file (``tests``: a module test file)."""
+    tree = ast.parse(source, filename=path)
+    bindings = _Bindings()
+    bindings.visit(tree)
     findings: list[Finding] = []
-    for node in ast.walk(ast.parse(source, filename=path)):
+    for node in ast.walk(tree):
         hits: list[tuple[str, str]] = []
         if isinstance(node, ast.Import):
             for alias in node.names:
-                hits.extend((alias.name, reason) for reason in _module_findings(alias.name))
+                hits.extend(
+                    (alias.name, reason) for reason in _module_findings(alias.name, tests=tests)
+                )
         elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
-            hits.extend(_names_findings(node.module, node.names))
-        elif isinstance(node, ast.Call) and (target := _dynamic_target(node)) is not None:
-            hits.extend((target, reason) for reason in _module_findings(target))
+            hits.extend(_names_findings(node.module, node.names, tests=tests))
+        elif (
+            isinstance(node, ast.Call)
+            and (target := _call_target(node, bindings.importers)) is not None
+        ):
+            hits.extend((target, reason) for reason in _module_findings(target, tests=tests))
+        elif (
+            isinstance(node, ast.Attribute)
+            and _is_private(node.attr)
+            and _root_name(node) in bindings.kernel
+        ):
+            hits.append((_dotted(node), "private kernel name; use a public erp_core name"))
         findings.extend(
             Finding(path=path, line=getattr(node, "lineno", 0), target=target, reason=reason)
             for target, reason in hits
@@ -125,7 +208,8 @@ def scan(root: Path) -> list[Finding]:
     findings: list[Finding] = []
     for path in module_sources(root):
         relative = path.relative_to(root).as_posix()
-        findings.extend(check_source(path.read_text(encoding="utf-8"), relative))
+        tests = "tests" in path.relative_to(root).parts
+        findings.extend(check_source(path.read_text(encoding="utf-8"), relative, tests=tests))
     return findings
 
 

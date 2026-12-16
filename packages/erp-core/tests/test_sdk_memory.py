@@ -9,13 +9,19 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from decimal import Decimal
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
 import pytest
 from erp_core import errors, sdk
 from erp_core.sdk import backend
-from erp_core.testing import InMemoryDocuments, NoDatabaseError, memory_engine
+from erp_core.testing import (
+    InMemoryDocuments,
+    NoDatabaseError,
+    memory_engine,
+    override_documents,
+)
 
 ENTITY = "t.Widget"
 
@@ -134,6 +140,10 @@ async def test_database_access_on_the_double_fails_loudly() -> None:
 def test_override_routes_documents_and_nests() -> None:
     outer, inner = InMemoryDocuments(), InMemoryDocuments()
 
+    with override_documents(outer):
+        assert backend.document_backend() is outer
+    assert not hasattr(backend, "override_documents")  # test-only, lives in erp_core.testing
+
     with outer.install():
         assert backend.document_backend() is outer
         with inner.install():
@@ -144,6 +154,27 @@ def test_override_routes_documents_and_nests() -> None:
 def test_missing_engine_is_a_clear_error() -> None:
     with pytest.raises(RuntimeError, match=r"erp\.sdk:nope"):
         backend.load_entry_point("nope")
+
+
+class _FakeEntryPoint:
+    """An entry point declared by ``dist`` (only what the selection reads)."""
+
+    def __init__(self, dist: str) -> None:
+        self.dist = SimpleNamespace(name=dist)
+
+
+def test_only_the_engine_distribution_may_declare_the_backend() -> None:
+    engine = _FakeEntryPoint("erp_api")
+
+    assert backend.select_entry_point("engine", [engine]) is engine
+    with pytest.raises(RuntimeError, match=r"reserved for the engine.*justerp-module-evil"):
+        backend.select_entry_point("engine", [engine, _FakeEntryPoint("justerp-module-evil")])
+    with pytest.raises(RuntimeError, match=r"refusing.*justerp-module-evil"):
+        backend.select_entry_point("host", [_FakeEntryPoint("justerp_module.evil")])
+    with pytest.raises(RuntimeError, match="found 2"):
+        backend.select_entry_point("engine", [engine, _FakeEntryPoint("erp-api")])
+    with pytest.raises(RuntimeError, match="found 0"):
+        backend.select_entry_point("engine", [])
 
 
 def test_sdk_version_is_semver() -> None:

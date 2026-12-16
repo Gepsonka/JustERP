@@ -9,8 +9,10 @@ conversion, import dry runs, reporting builders) on a live database.
 from __future__ import annotations
 
 import json
+from importlib.metadata import entry_points
 
 import pytest
+from erp_api import main
 from erp_api.main import create_app
 from erp_api.sdk_backend import ApiEngineBackend
 from erp_core import errors, testing
@@ -20,6 +22,22 @@ from erp_core.sdk import backend, http, query
 def test_entry_point_resolves_to_the_api_adapter() -> None:
     assert isinstance(backend.engine_backend(), ApiEngineBackend)
     assert backend.engine_backend() is backend.engine_backend()
+
+
+def test_app_refuses_to_start_without_a_usable_backend(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse() -> None:
+        raise RuntimeError("The module SDK needs exactly one engine providing erp.sdk:engine")
+
+    monkeypatch.setattr(main, "engine_backend", refuse)
+
+    with pytest.raises(RuntimeError, match="exactly one engine"):
+        main.create_app(module_routers=())
+
+
+def test_real_entry_points_come_from_the_engine_distribution() -> None:
+    for name in ("engine", "host"):
+        found = list(entry_points(group=backend.ENTRY_POINT_GROUP, name=name))
+        assert backend.select_entry_point(name, found).dist.name == "erp-api"
 
 
 def test_documents_default_to_the_engine() -> None:

@@ -45,11 +45,26 @@ from erp_core.engine import EngineHandle
 from erp_core.hooks import HookRegistry
 from erp_core.permissions import forbidden
 from erp_core.registries import EngineRegistries
-from erp_core.sdk.backend import DocumentBackend, override_documents
+from erp_core.sdk.backend import DocumentBackend, _documents_override
 
-__all__ = ["InMemoryDocuments", "NoDatabaseError", "memory_engine"]
+__all__ = ["InMemoryDocuments", "NoDatabaseError", "memory_engine", "override_documents"]
 
 _DRAFT, _SUBMITTED, _CANCELLED = 0, 1, 2
+
+
+@contextmanager
+def override_documents(backend: DocumentBackend) -> Iterator[DocumentBackend]:
+    """Route :mod:`erp_core.sdk`'s document operations to ``backend`` inside the block.
+
+    Process-wide (not per task), so it is for tests only; overrides nest.
+    Module sources never import :mod:`erp_core.testing` (the CI import
+    guard refuses it outside ``modules/*/tests``).
+    """
+    _documents_override.append(backend)
+    try:
+        yield backend
+    finally:
+        _documents_override.remove(backend)
 
 
 class NoDatabaseError(RuntimeError):

@@ -5,10 +5,12 @@ implements (issue #347). The document operations, field validation and the
 SQL building blocks live in the API app (``erp_api``), which the kernel must
 never import: the app advertises one object satisfying :class:`EngineBackend`
 under the ``erp.sdk`` entry-point group (name ``engine``), and the SDK loads
-it on first use. Every process that runs module code (API, worker, CLI, test
-suites) therefore reaches the same implementation without a static import,
-and a module test can swap the documents half for the in-memory double in
-:mod:`erp_core.testing` (:func:`override_documents`).
+it once (the API and the worker resolve it at startup). Every process that
+runs module code (API, worker, CLI, test suites) therefore reaches the same
+implementation without a static import. Only the ``erp-api`` distribution
+may declare these entry points; any other is refused. A module test swaps
+the documents half for the in-memory double with
+:func:`erp_core.testing.override_documents`.
 
 The ``Protocol`` types below are the stable shapes the SDK promises; the
 engine's own classes carry more, but module code may rely only on what is
@@ -17,8 +19,8 @@ listed here.
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping, Sequence
-from contextlib import contextmanager
+import re
+from collections.abc import Iterable, Mapping, Sequence
 from functools import cache
 from importlib.metadata import entry_points
 from typing import TYPE_CHECKING, Any, Protocol
@@ -37,6 +39,7 @@ if TYPE_CHECKING:
     from erp_core.permissions import PermissionBundle
 
 __all__ = [
+    "ENGINE_DISTRIBUTION",
     "ENTRY_POINT_GROUP",
     "DocumentBackend",
     "EngineBackend",
@@ -46,7 +49,7 @@ __all__ = [
     "document_backend",
     "engine_backend",
     "load_entry_point",
-    "override_documents",
+    "select_entry_point",
 ]
 
 #: Entry-point group an engine registers its SDK implementations under.
@@ -399,29 +402,66 @@ class EngineBackend(DocumentBackend, Protocol):
         ...
 
 
+#: The only distribution allowed to provide the ``erp.sdk`` entry points.
+ENGINE_DISTRIBUTION = "erp-api"
+
+#: Test overrides of the document half, innermost last. Kernel-internal:
+#: :func:`erp_core.testing.override_documents` is the only writer.
 _documents_override: list[DocumentBackend] = []
 
 
-def load_entry_point(name: str) -> Any:
-    """The object an installed engine registered as ``erp.sdk:<name>``.
+def _normalize(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
 
-    Raises :class:`RuntimeError` when no engine (or more than one) provides
-    it: module code then runs outside an engine, which only the in-memory
-    double in :mod:`erp_core.testing` supports.
+
+def _distribution_of(entry_point: Any) -> str:
+    dist = getattr(entry_point, "dist", None)
+    return _normalize(str(getattr(dist, "name", "") or "")) or "<unknown distribution>"
+
+
+def select_entry_point(name: str, candidates: Iterable[Any]) -> Any:
+    """The one ``erp.sdk:<name>`` entry point the engine distribution declares.
+
+    Raises :class:`RuntimeError` when any other distribution declares it (a
+    module must never replace the engine) or when the engine provides none
+    or several.
     """
-    found = list(entry_points(group=ENTRY_POINT_GROUP, name=name))
+    found = list(candidates)
+    strangers = sorted({_distribution_of(item) for item in found} - {ENGINE_DISTRIBUTION})
+    if strangers:
+        raise RuntimeError(
+            f"{ENTRY_POINT_GROUP}:{name} is reserved for the engine ({ENGINE_DISTRIBUTION});"
+            f" refusing the entry point declared by {', '.join(strangers)}"
+        )
     if len(found) != 1:
         raise RuntimeError(
             f"The module SDK needs exactly one engine providing {ENTRY_POINT_GROUP}:{name}"
-            f" (found {len(found)}); install the API app (erp-api) or use the in-memory"
-            " double from erp_core.testing in unit tests"
+            f" (found {len(found)}); install the API app ({ENGINE_DISTRIBUTION}) or use the"
+            " in-memory double from erp_core.testing in unit tests"
         )
-    return found[0].load()
+    return found[0]
+
+
+def load_entry_point(name: str) -> Any:
+    """The object the installed engine registered as ``erp.sdk:<name>``.
+
+    Scans the same distributions as module discovery (the runtime module
+    store included), so a store module declaring the group is refused too;
+    see :func:`select_entry_point`.
+    """
+    from erp_core.modules.runtime import ensure_module_store_on_sys_path
+
+    ensure_module_store_on_sys_path()
+    return select_entry_point(name, entry_points(group=ENTRY_POINT_GROUP, name=name)).load()
 
 
 @cache
 def engine_backend() -> EngineBackend:
-    """The installed engine implementation (loaded once per process)."""
+    """The installed engine implementation (loaded once per process).
+
+    The API and the worker call it at startup so a missing, duplicate or
+    foreign backend stops the process instead of failing module requests.
+    """
     loaded: EngineBackend = load_entry_point("engine")
     return loaded
 
@@ -431,16 +471,3 @@ def document_backend() -> DocumentBackend:
     if _documents_override:
         return _documents_override[-1]
     return engine_backend()
-
-
-@contextmanager
-def override_documents(backend: DocumentBackend) -> Iterator[DocumentBackend]:
-    """Route the SDK's document operations to ``backend`` inside the block.
-
-    Process-wide (not per task), so it is for tests only; overrides nest.
-    """
-    _documents_override.append(backend)
-    try:
-        yield backend
-    finally:
-        _documents_override.remove(backend)

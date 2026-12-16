@@ -1,8 +1,10 @@
 """Test helpers for kernel and module test suites.
 
 - :mod:`erp_core.testing.memory` — the in-memory double of the module SDK
-  (:class:`InMemoryDocuments`, :func:`memory_engine`): module unit tests
-  without Postgres or the API app (issue #347);
+  (:class:`InMemoryDocuments`, :func:`memory_engine`,
+  :func:`override_documents`): module unit tests without Postgres or the
+  API app (issue #347). Module tests may import this package; module
+  sources may not (CI import guard);
 - :func:`create_app` / :func:`clear_module_enabled_cache` — the installed
   engine's app for module integration tests (``db`` marker), reached
   through the ``erp.sdk:host`` entry point so module tests never import
@@ -18,7 +20,12 @@ from uuid import UUID
 
 from erp_core.sdk.backend import load_entry_point
 from erp_core.testing.identity import create_identity_user, delete_identity_user
-from erp_core.testing.memory import InMemoryDocuments, NoDatabaseError, memory_engine
+from erp_core.testing.memory import (
+    InMemoryDocuments,
+    NoDatabaseError,
+    memory_engine,
+    override_documents,
+)
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -34,6 +41,7 @@ __all__ = [
     "create_identity_user",
     "delete_identity_user",
     "memory_engine",
+    "override_documents",
 ]
 
 
