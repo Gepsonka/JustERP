@@ -9,8 +9,11 @@ the voucher total in whole cents.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from decimal import Decimal
+from typing import Any
 
+import pytest
 from erp_invoicing.money import allocate_cents, compute_totals, round_money
 
 
@@ -62,3 +65,84 @@ def test_allocation_sums_to_the_total_without_negative_legs() -> None:
     shares = allocate_cents([Decimal(100), Decimal(1), Decimal(1)], 7)
     assert sum(shares) == 7
     assert shares[0] >= shares[1]
+
+
+class _Features:
+    """A features view that reports every feature as available (or none)."""
+
+    def __init__(self, *, on: bool) -> None:
+        self.on = on
+
+    async def available(self, feature: str) -> bool:
+        del feature
+        return self.on
+
+
+class _NoQueries:
+    """A connection that fails the test if anything queries it."""
+
+    def __getattr__(self, name: str) -> object:
+        raise AssertionError(f"unexpected database call: {name}")
+
+
+@pytest.fixture
+def empty_services() -> Iterator[None]:
+    """A frozen registry with no provider: the provider module is absent from the build."""
+    from erp_core.services import ServiceRegistry, set_service_registry
+
+    registry = ServiceRegistry()
+    registry.freeze()
+    set_service_registry(registry)
+    try:
+        yield
+    finally:
+        set_service_registry(None)
+
+
+@pytest.mark.parametrize("feature_on", [True, False])
+async def test_currency_lookups_degrade_without_the_masterdata_provider(
+    empty_services: None, feature_on: bool
+) -> None:
+    """Issue #348: no ``masterdata.currency`` service means the documented fallback."""
+    from datetime import date
+    from uuid import uuid4
+
+    from erp_invoicing.currency import currency_info, currency_service, quote_rate
+
+    features = _Features(on=feature_on)
+    connection: Any = _NoQueries()
+    assert await currency_service(features) is None
+    assert await currency_info(connection, tenant_id=uuid4(), features=features, code="EUR") is None
+    assert (
+        await quote_rate(
+            connection,
+            tenant_id=uuid4(),
+            features=features,
+            from_code="EUR",
+            to_code="USD",
+            on_date=date(2026, 1, 1),
+        )
+        is None
+    )
+
+
+async def test_item_names_degrade_to_ids_without_the_inventory_provider(
+    empty_services: None,
+) -> None:
+    from uuid import uuid4
+
+    from erp_invoicing.sources import item_names
+
+    connection: Any = _NoQueries()
+    assert await item_names(connection, tenant_id=uuid4(), item_ids=[uuid4()]) == {}
+
+
+async def test_source_services_are_required_once_the_feature_is_on(
+    empty_services: None,
+) -> None:
+    """A conversion behind an available feature but without a provider is a wiring bug."""
+    from erp_core import errors
+    from erp_invoicing.sources import source_for, source_service
+
+    with pytest.raises(errors.IntegrationError, match=r"sales\.invoice_sources"):
+        source_service(source_for("sales-order"))

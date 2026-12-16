@@ -108,3 +108,24 @@ def test_resolve_rounder_uses_currency_service_when_present() -> None:
     rounder = resolve_rounder(_CurrencyServices(provider))
     assert rounder(Decimal("59.985")) == Decimal("59.99")
     assert provider.calls == [(Decimal("59.985"), 2)]
+
+
+async def test_print_formats_skip_without_the_printing_provider() -> None:
+    """Issue #348: printing absent from the build means no formats, no error."""
+    from uuid import uuid4
+
+    from erp_core.services import ServiceRegistry, set_service_registry
+    from erp_purchasing.fixtures import ensure_default_formats
+
+    class _NoQueries:
+        def __getattr__(self, name: str) -> object:
+            raise AssertionError(f"unexpected database call: {name}")
+
+    registry = ServiceRegistry()
+    registry.freeze()
+    set_service_registry(registry)
+    try:
+        connection: Any = _NoQueries()
+        assert await ensure_default_formats(connection, tenant_id=uuid4()) == []
+    finally:
+        set_service_registry(None)
