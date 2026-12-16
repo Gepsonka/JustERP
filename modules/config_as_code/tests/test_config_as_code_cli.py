@@ -18,6 +18,8 @@ import asyncpg
 import pytest
 import yaml
 from erp_cli.cli import app
+from erp_core.data import insert
+from erp_core.tables import TENANT
 from typer.testing import CliRunner
 
 pytestmark = pytest.mark.db
@@ -41,12 +43,9 @@ def tenant_slug(admin_dsn: str) -> Iterator[str]:
 async def _create_tenant(dsn: str, tenant_id: uuid.UUID, slug: str) -> None:
     conn = await asyncpg.connect(dsn)
     try:
-        await conn.execute(
-            "INSERT INTO core.tenant (id, name, slug) VALUES ($1, $2, $3)",
-            tenant_id,
-            f"CFGCLI {slug}",
-            slug,
-        )
+        # Through the write layer, like the platform: the kernel hook seeds
+        # the standard roles the export lists.
+        await insert(conn, TENANT, {"id": tenant_id, "name": f"CFGCLI {slug}", "slug": slug})
     finally:
         await conn.close()
 

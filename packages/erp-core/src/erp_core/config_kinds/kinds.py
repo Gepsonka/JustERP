@@ -58,11 +58,11 @@ from erp_core.data.writes import (
     insert,
     update,
     upsert,
-    upsert_many,
 )
 from erp_core.db import EngineConnection, EngineTransaction
+from erp_core.kernel.access_guards import lock_admin_roles, set_profile_roles
 from erp_core.metadata.compiler import CompiledEntity, get_compiled_entity
-from erp_core.tables import CUSTOMIZATION, MODULE_PROFILE, ROLE, ROLE_PROFILE, ROLE_PROFILE_ROLE
+from erp_core.tables import CUSTOMIZATION, MODULE_PROFILE, ROLE, ROLE_PROFILE
 
 __all__ = [
     "KERNEL_KINDS",
@@ -720,6 +720,9 @@ async def _apply_role_profile(ctx: ApplyContext, data: Mapping[str, Any], action
             f"role profile {name!r} description must be a string or null",
             field_errors=[{"field": "description", "message": "must be a string or null"}],
         )
+    # The administrator lock before any row lock, like the access routes: a
+    # profile change can remove derived administrator grants.
+    await lock_admin_roles(ctx.connection, ctx.tenant_id)
     if action == "delete":
         deleted = await delete_where(
             ctx.connection, ROLE_PROFILE, {"name": name}, tenant_id=ctx.tenant_id
@@ -748,21 +751,8 @@ async def _apply_role_profile(ctx: ApplyContext, data: Mapping[str, Any], action
             {"description": description},
             tenant_id=ctx.tenant_id,
         )
-        await delete_where(
-            ctx.connection, ROLE_PROFILE_ROLE, {"profile_id": profile_id}, tenant_id=ctx.tenant_id
-        )
         outcome = "updated"
-    # uq_role_profile_role (profile_id, role_id) has no tenant column; a pair
-    # already bundled (a concurrent apply) is skipped.
-    await upsert_many(
-        ctx.connection,
-        ROLE_PROFILE_ROLE,
-        [{"profile_id": profile_id, "role_id": role_id} for role_id in dict.fromkeys(role_ids)],
-        conflict=["profile_id", "role_id"],
-        tenant_in_conflict=False,
-        update=None,
-        tenant_id=ctx.tenant_id,
-    )
+    await set_profile_roles(ctx.connection, profile_id, role_ids, tenant_id=ctx.tenant_id)
     return outcome
 
 

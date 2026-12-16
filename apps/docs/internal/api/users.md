@@ -27,7 +27,7 @@ invitations_unsafe_auth_configuration` unless sign-up is disabled
    (`AUTH_REQUIRE_EMAIL_VERIFICATION=true`). Unreadable configuration
    refuses too. Both defaults are safe.
 2. **Per-invitation ownership** (`preexisting_auth_user` + the confirmed
-   check in `core.accept_invitation`): when the invited address already
+   check in `core.check_invitation_acceptance`): when the invited address already
    had an identity user at creation, acceptance additionally requires
    that account's `identity.user.email_verified` (migration `0042`).
    Accounts provisioned by the invite itself postdate it and skip the
@@ -69,11 +69,15 @@ that scope themselves:
   of the user; returns the revoked count. Access tokens stay
   cryptographically valid until expiry (1 h) but fail the per-request
   check immediately after deactivation.
-- `core.accept_invitation(uuid, uuid, text)` — validates status, expiry,
-  and email match, then creates the user row, reactivates the membership,
-  grants roles/profiles (missing roles are skipped; zero effective grants
-  fail the accept), and marks the invitation accepted. Sets `app.user_id`
-  so the audit trigger attributes the change correctly.
+- `core.check_invitation_acceptance(uuid, uuid, text)` — validates status,
+  expiry, email match and (for pre-existing accounts) the confirmed email,
+  and returns the invitation's tenant; it writes nothing. The accept route
+  locks the invitation, runs these checks, sets `app.user_id` (so the audit
+  trigger attributes the change), then writes through the engine's write
+  layer: the user row, the reactivated membership, the direct grants and
+  the profiles (missing roles and profiles are skipped; the role-profile
+  assignment syncs its grants through the kernel hook; zero effective
+  grants fail the accept with 400), and the accepted status.
 - `core.my_pending_invitations(text)` — pending rows for one email,
   whatever tenant the caller belongs to.
 
@@ -84,13 +88,32 @@ the first call.
 
 ## Guardrails
 
-- `core.protect_last_active_administrator` — deactivating the last active
-  holder of an admin role (`Administrator`, `Tenant Admin`) fails.
-- `core.protect_last_administrator` (#92, extended) — removing the last
-  grant of either admin lane fails the same way. Only the engine role is
-  bound; owner writes bypass.
 - Invitation creation is capped at 20 per tenant per rolling hour (429
   beyond) so the endpoint cannot be used as a mail cannon.
+
+Kernel write hooks (`erp_core.kernel.access_guards`, issue #360) guard
+the administrators on every write through the write layer (API, CLI,
+platform, worker), whatever the database role, with one rule: every admin
+role (`Administrator`, `Tenant Admin`) a change touches keeps a grant held
+by an active member. Each refusal answers 400 _The last administrator
+cannot be deactivated, removed or demoted_. The rule covers:
+
+- deactivating a holder;
+- removing a grant, or moving it to another user or role, whether direct
+  or derived from a role profile (unassigning the profile, or dropping the
+  role from its bundle);
+- deleting a role profile or a user, whose foreign keys cascade their
+  grants (per tenant, for a user).
+
+These checks lock the tenant's admin role rows before they count, so two
+concurrent changes that each leave one administrator serialize and the
+second fails. The membership routes take that lock first, before any other
+row lock (as does the role-profile configuration kind), so they queue
+instead of deadlocking on each other; a deadlock or serialization failure
+that still reaches the API answers a retryable 409. The first grant in a
+tenant also creates the user's `core.tenant_member` row through a kernel
+hook. A role that no active member holds (every holder deactivated) is not
+held to the rule: losing another grant does not make it worse.
 
 ## Auth sidecar admin client (`erp_api/auth_admin.py`)
 

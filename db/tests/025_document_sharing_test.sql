@@ -2,7 +2,7 @@
 -- Follows 003_tenancy_test.sql: seeds as the table owner, then runs
 -- isolation assertions as erp_engine.
 begin;
-select plan(10);
+select plan(9);
 
 select has_table('core', 'doc_share', 'core.doc_share exists');
 select has_column('core', 'doc_share', 'entity_key', 'doc_share names its entity');
@@ -46,13 +46,8 @@ select throws_ok(
             'aaaaaaaa-0000-0000-0000-000000000001')$$,
   '23505'::char(5), null::text, 'duplicate shares are rejected');
 
--- A share naming another tenant's member is rejected.
-select throws_ok(
-  $$insert into core.doc_share (tenant_id, entity_key, document_id, shared_with_user_id)
-    values ('11111111-1111-1111-1111-111111111111',
-            't99.Widget', 'aaaaaaaa-0001-0000-0000-000000000003',
-            'bbbbbbbb-0000-0000-0000-000000000002')$$,
-  '23514'::char(5), null::text, 'shares cannot name another tenant''s member');
+-- A share naming another tenant's member is refused by a kernel write hook
+-- (issue #360, packages/erp-core/tests/test_access_guards.py).
 
 -- Grants.
 select table_privs_are('core', 'doc_share', 'erp_engine',
