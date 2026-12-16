@@ -139,3 +139,30 @@ async def test_convert_uom_unknown_unit(tenant: UUID) -> None:
             )
     finally:
         await conn.close()
+
+
+async def test_service_reports_active_uom_symbols_in_one_call(tenant: UUID) -> None:
+    """``active_symbols`` (issue #348): inventory validates item UOM codes through it."""
+    from erp_masterdata.uom import UomService
+
+    conn = await asyncpg.connect(ADMIN_DSN)
+    try:
+        symbols = {
+            str(row["symbol"])
+            for row in await conn.fetch(
+                "select symbol from masterdata.uom where tenant_id = $1 and active", tenant
+            )
+        }
+        known = sorted(symbols)[:2]
+        await conn.execute(
+            "update masterdata.uom set active = false where tenant_id = $1 and symbol = $2",
+            tenant,
+            known[1],
+        )
+        found = await UomService().active_symbols(
+            conn, tenant_id=tenant, symbols=[*known, "no-such-unit", ""]
+        )
+        assert found == frozenset({known[0]})
+        assert await UomService().active_symbols(conn, tenant_id=tenant, symbols=[]) == frozenset()
+    finally:
+        await conn.close()

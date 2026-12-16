@@ -746,3 +746,60 @@ async def test_concurrent_approve_single_winner(purchasing_tenants: dict[str, An
         for response in results:
             if response.status_code == 409:
                 assert response.json()["details"]["current_version"] == final.json()["version"]
+
+
+async def test_invoice_sources_service_reads_orders_receipts_and_links(
+    purchasing_tenants: dict[str, Any],
+) -> None:
+    """``purchasing.invoice_sources`` (issue #348): what Invoicing reads instead of tables."""
+    from erp_purchasing.invoice_sources import InvoiceSourcesService
+
+    users = purchasing_tenants["users"]
+    tenant_id = purchasing_tenants["tenant_id"]
+    manager = app_for(users["manager"], ("Purchase Manager", "Purchase User", "Stock Manager"))
+    masters = await _seed_masters(manager, tag="SRC")
+    order = await _approve(manager, await _seed_order(manager, masters))
+    order_line = UUID(order["lines"][0]["id"])
+    made = await api_request(
+        manager,
+        "POST",
+        MAKE_RECEIPT.format(id=order["id"]),
+        json={"warehouse": masters["warehouse"]["id"]},
+    )
+    assert made.status_code == 201, made.text
+    receipt_id = UUID(made.json()["receipt"]["id"])
+
+    service = InvoiceSourcesService()
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        headers = await service.headers(
+            admin, tenant_id=tenant_id, level="order", ids=[order["id"]]
+        )
+        assert headers[UUID(order["id"])].docstatus == 1
+        receipts = await service.headers(
+            admin, tenant_id=tenant_id, level="document", ids=[receipt_id]
+        )
+        assert receipts[receipt_id].order == UUID(order["id"])
+        assert receipts[receipt_id].currency_code is None
+
+        lines = await service.lines(admin, tenant_id=tenant_id, level="order", ids=[order_line])
+        assert (lines[order_line].qty, lines[order_line].tax_rate) == (Decimal(10), Decimal(10))
+        of_receipt = await service.lines_of(
+            admin, tenant_id=tenant_id, level="document", parent_id=receipt_id
+        )
+        assert [line.order_line for line in of_receipt] == [order_line]
+        assert await service.document_lines_for(
+            admin, tenant_id=tenant_id, order_line_ids=[order_line]
+        ) == {of_receipt[0].id: order_line}
+        async with admin.transaction():
+            await service.lock_lines(admin, tenant_id=tenant_id, level="order", ids=[order_line])
+            await service.lock_lines(
+                admin, tenant_id=tenant_id, level="document", ids=[of_receipt[0].id]
+            )
+        supplier = UUID(masters["supplier"]["id"])
+        assert await service.party_names(admin, tenant_id=tenant_id, ids=[supplier]) == {
+            supplier: "SRC Supply"
+        }
+        assert await service.party_names(admin, tenant_id=UUID(int=4), ids=[supplier]) == {}
+    finally:
+        await admin.close()

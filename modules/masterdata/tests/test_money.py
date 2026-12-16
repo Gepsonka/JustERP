@@ -248,9 +248,12 @@ async def test_service_quotes_by_code_direct_then_inverse(tenant: UUID) -> None:
         assert await service.quote(
             conn, tenant_id=tenant, from_code="eur", to_code="usd", on_date=on
         ) == Decimal(1) / Decimal("0.80")
-        assert await service.quote(
-            conn, tenant_id=tenant, from_code="USD", to_code="EUR", on_date=date(2025, 1, 1)
-        ) is None
+        assert (
+            await service.quote(
+                conn, tenant_id=tenant, from_code="USD", to_code="EUR", on_date=date(2025, 1, 1)
+            )
+            is None
+        )
         assert (
             await service.quote(conn, tenant_id=tenant, from_code="JPY", to_code="JPY", on_date=on)
             == 1

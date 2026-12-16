@@ -446,3 +446,72 @@ async def test_completed_order_etag_moves_with_status(sales_tenants: dict[str, A
         headers={"If-None-Match": stale.headers["etag"]},
     )
     assert fresh.status_code == 304, fresh.text
+
+
+async def test_invoice_sources_service_reads_orders_notes_and_links(
+    sales_tenants: dict[str, Any],
+) -> None:
+    """``sales.invoice_sources`` (issue #348): what Invoicing reads instead of sales tables."""
+    from erp_core.services import ServiceRegistry, set_service_registry
+    from erp_crm.service import CUSTOMERS_SERVICE, CustomersService
+    from erp_sales.invoice_sources import InvoiceSourcesService
+
+    app = app_for(sales_tenants["users"]["admin"], ("Tenant Admin",))
+    tenant_id = sales_tenants["tenant_id"]
+    customer = await _seed_customer(app)
+    item = await _seed_item(app, "SRC-001")
+    warehouse = await _seed_warehouse(app, "Source store")
+    await _receipt(app, item["id"], warehouse["id"], "10")
+    order = await _order_for(app, customer["id"], item["id"], "5", rate="7")
+    order_line = UUID(order["lines"][0]["id"])
+    made = await api_request(
+        app, "POST", MAKE_DELIVERY.format(id=order["id"]), json={"warehouse": warehouse["id"]}
+    )
+    assert made.status_code == 201, made.text
+    note = made.json()
+    note_line = UUID(note["lines"][0]["id"])
+
+    service = InvoiceSourcesService()
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        headers = await service.headers(
+            admin, tenant_id=tenant_id, level="order", ids=[order["id"], UUID(int=1)]
+        )
+        assert list(headers) == [UUID(order["id"])]
+        assert headers[UUID(order["id"])].docstatus == 1
+        notes = await service.headers(
+            admin, tenant_id=tenant_id, level="document", ids=[note["id"]]
+        )
+        assert notes[UUID(note["id"])].order == UUID(order["id"])
+        assert notes[UUID(note["id"])].docstatus == 0
+
+        lines = await service.lines(admin, tenant_id=tenant_id, level="order", ids=[order_line])
+        assert (lines[order_line].qty, lines[order_line].rate) == (Decimal(5), Decimal(7))
+        assert lines[order_line].order_line is None
+        of_note = await service.lines_of(
+            admin, tenant_id=tenant_id, level="document", parent_id=UUID(note["id"])
+        )
+        assert [(line.id, line.order_line) for line in of_note] == [(note_line, order_line)]
+        assert await service.document_lines_for(
+            admin, tenant_id=tenant_id, order_line_ids=[order_line]
+        ) == {note_line: order_line}
+        async with admin.transaction():
+            await service.lock_lines(admin, tenant_id=tenant_id, level="order", ids=[order_line])
+            await service.lock_lines(admin, tenant_id=tenant_id, level="document", ids=[note_line])
+
+        # Customer names come from CRM's service, not CRM's table.
+        registry = ServiceRegistry()
+        registry.provide(CUSTOMERS_SERVICE, CustomersService(), module="crm")
+        registry.freeze()
+        set_service_registry(registry)
+        try:
+            names = await service.party_names(admin, tenant_id=tenant_id, ids=[customer["id"]])
+        finally:
+            set_service_registry(None)
+        assert names == {UUID(customer["id"]): customer["customer_name"]}
+        # Another tenant sees nothing.
+        assert (
+            await service.lines(admin, tenant_id=UUID(int=2), level="order", ids=[order_line]) == {}
+        )
+    finally:
+        await admin.close()

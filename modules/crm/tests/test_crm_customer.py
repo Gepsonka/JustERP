@@ -322,3 +322,28 @@ async def test_engine_insert_defaults_status_and_engine_isolates_tenants(
             await engine.fetchval("SELECT count(*) FROM crm.customer WHERE id = $1", first_id)
     finally:
         await engine.unscoped.close()
+
+
+async def test_customers_service_returns_live_names_for_one_tenant(
+    admin: asyncpg.Connection, tenants: tuple[UUID, UUID]
+) -> None:
+    """``crm.customers`` (issue #348): Sales reads customer names through it."""
+    from erp_crm.service import CustomersService
+
+    first, second = tenants
+    live = await admin.fetchval(
+        "INSERT INTO crm.customer (tenant_id, name, customer_name)"
+        " VALUES ($1, 'CUST-S1', 'Live Co') RETURNING id",
+        first,
+    )
+    deleted = await admin.fetchval(
+        "INSERT INTO crm.customer (tenant_id, name, customer_name, deleted_at)"
+        " VALUES ($1, 'CUST-S2', 'Gone Co', now()) RETURNING id",
+        first,
+    )
+    service = CustomersService()
+    assert await service.names(admin, tenant_id=first, ids=[live, deleted, uuid.uuid4()]) == {
+        live: "Live Co"
+    }
+    assert await service.names(admin, tenant_id=second, ids=[live]) == {}
+    assert await service.names(admin, tenant_id=first, ids=[]) == {}

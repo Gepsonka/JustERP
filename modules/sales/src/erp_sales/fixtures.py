@@ -6,8 +6,9 @@ the ``printing.formats`` service (``ARCHITECTURE.md`` §9.11: sales never
 imports the printing package or writes its tables).
 :func:`ensure_default_sales_formats` is idempotent: it inserts the
 module formats a tenant does not already have (matched by
-``(entity_key, title)``) and never touches tenant rows — edited copies and disables survive upgrades. It runs only where the printing
-module is installed and enabled for the tenant; elsewhere sales simply
+``(entity_key, title)``) and never touches tenant rows — edited copies
+and disables survive upgrades. It runs only where the printing module
+is installed and enabled for the tenant; elsewhere sales simply
 has no print formats (``printing.formats`` is a ``skip`` feature
 dependency). Tests call this helper explicitly after enabling both
 modules, mirroring the printing suite.

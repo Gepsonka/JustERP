@@ -15,7 +15,7 @@ from uuid import UUID
 
 import asyncpg
 import pytest
-from erp_inventory.service import STOCK_SERVICE, StockService
+from erp_inventory.service import ITEMS_SERVICE, STOCK_SERVICE, ItemsService, StockService
 from inventory_helpers import ADMIN_DSN, api_request, app_for
 
 pytestmark = pytest.mark.db
@@ -287,6 +287,65 @@ async def test_stock_service_provided_through_registry(
     try:
         provided = registries.services.optional(STOCK_SERVICE)
         assert isinstance(provided, StockService)
+    finally:
+        from erp_core.db import close_pool
+
+        await close_pool()
+
+
+async def test_items_service_reads_many_items_in_one_call(
+    inventory_tenants: dict[str, Any],
+) -> None:
+    """``inventory.items`` (issue #348): live items by id, unknown ids absent."""
+    app = app_for(inventory_tenants["users"]["admin"], ("Tenant Admin",))
+    tenant_id = inventory_tenants["tenant_id"]
+    ids = await _seed_stocked_item(app)
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        found = await ItemsService().items(
+            admin, tenant_id=tenant_id, ids=[ids["item"], UUID(int=7), None]
+        )
+        assert list(found) == [UUID(ids["item"])]
+        assert found[UUID(ids["item"])].item_name == "Stocked"
+        assert await ItemsService().items(admin, tenant_id=tenant_id, ids=[]) == {}
+        # Another tenant's id is unknown here.
+        assert await ItemsService().items(admin, tenant_id=UUID(int=3), ids=[ids["item"]]) == {}
+    finally:
+        await admin.close()
+
+
+async def test_stock_service_reports_a_stock_entrys_state(
+    inventory_tenants: dict[str, Any],
+) -> None:
+    """Sales cancels the entry its delivery note posted through ``entry_state``."""
+    app = app_for(inventory_tenants["users"]["admin"], ("Tenant Admin",))
+    tenant_id = inventory_tenants["tenant_id"]
+    await _seed_stocked_item(app)
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        entry_id = await admin.fetchval(
+            "SELECT id FROM inventory.stock_entry WHERE tenant_id = $1 AND docstatus = 1 LIMIT 1",
+            tenant_id,
+        )
+        state = await StockService().entry_state(admin, tenant_id=tenant_id, entry_id=entry_id)
+        assert state is not None
+        assert (state.docstatus, state.version) == (1, 2)
+        assert (
+            await StockService().entry_state(admin, tenant_id=tenant_id, entry_id=UUID(int=9))
+            is None
+        )
+    finally:
+        await admin.close()
+
+
+async def test_items_service_provided_through_registry(
+    inventory_tenants: dict[str, Any],
+) -> None:
+    from erp_core.sdk import build_engine_registries
+
+    registries = await build_engine_registries()
+    try:
+        assert isinstance(registries.services.optional(ITEMS_SERVICE), ItemsService)
     finally:
         from erp_core.db import close_pool
 
