@@ -30,6 +30,18 @@ def test_repository_passes_the_guard() -> None:
         "TRUNCATE sales.sales_order",
         "COPY sales.sales_order (tenant_id) FROM STDIN",
         "WITH gone AS (DELETE FROM a.b WHERE tenant_id = $1 RETURNING id) SELECT 1 FROM gone",
+        "WITH src AS (SELECT 1 AS n) INSERT INTO a.b (n) SELECT n FROM src",
+        "UPDATE a.b SET n=n+1 WHERE tenant_id = $1",
+        "UPDATE a.b SET n=coalesce(n,0) WHERE tenant_id = $1",
+        "UPDATE a.b SET n=NULL WHERE tenant_id = $1",
+        "UPDATE a.b SET (x, y) = ($2, $3) WHERE tenant_id = $1",
+        'UPDATE "a"."my table" t SET n = 1',
+        "UPDATE %s SET n = 1 WHERE tenant_id = $1",
+        "UPDATE {table} SET {sets} WHERE tenant_id = $1",
+        "-- bump the counter\nUPDATE a.b SET n = n + 1",
+        "/* bump\n the counter */ UPDATE a.b SET n = n + 1",
+        "  -- one\n  /* two */ (DELETE FROM a.b)",
+        "\n    UPDATE a.b\n       SET n = n + 1\n     WHERE tenant_id = $1\n",
     ],
 )
 def test_write_statements_are_reported(statement: str) -> None:
@@ -50,11 +62,35 @@ def test_dynamic_and_concatenated_writes_are_reported() -> None:
 
 
 @pytest.mark.parametrize(
+    "call",
+    [
+        'conn.execute(f"UPDATE x.y SET {sets} WHERE tenant_id = $1")',
+        'conn.execute(f"UPDATE {schema}.{table} SET n = n + 1")',
+        'conn.execute("UPDATE %s SET n = $2 WHERE tenant_id = $1" % table)',
+        'conn.execute("UPDATE {} SET n = $2 WHERE tenant_id = $1".format(table))',
+        'conn.execute("-- reset\\n" + f"UPDATE a.b SET n = {value}")',
+        "conn.copy_to_table('order', source=data)",
+        "conn.copy_records_to_table('order', records=[])",
+    ],
+)
+def test_templated_writes_and_copy_helpers_are_reported(call: str) -> None:
+    source = f"async def save(conn, sets, schema, table, value, data):\n    await {call}\n"
+    (finding,) = guard.check_source(source, "modules/x/src/x/a.py")
+    assert finding.scope == "save"
+
+
+@pytest.mark.parametrize(
     "text",
     [
         "SELECT id FROM sales.sales_order WHERE tenant_id = $1 FOR UPDATE SKIP LOCKED",
         "truncate",
         "Update the order set",
+        "update the order set ",
+        "Updated the order set = 3",
+        "-- UPDATE a.b SET n = 1\nSELECT 1",
+        "/* DELETE FROM a.b */ SELECT 1",
+        "Please insert into the form",
+        "SELECT updated_at FROM a.b WHERE settings = $1",
     ],
 )
 def test_reads_and_prose_are_not_writes(text: str) -> None:

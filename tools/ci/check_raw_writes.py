@@ -55,19 +55,28 @@ ALLOWLIST = ROOT / "tools" / "ci" / "raw_write_allowlist.toml"
 #: The data layer: the only place that builds write statements.
 DATA_LAYER = "packages/erp-core/src/erp_core/data/"
 
+#: Leading noise before the statement keyword: whitespace, ``(``, ``--`` and ``/* */`` comments.
+LEADING_NOISE = re.compile(r"^(?:\s+|\(|--[^\n]*(?:\n|$)|/\*.*?\*/)*", re.DOTALL)
+
 #: A string that starts like a statement (a CTE may carry the write).
-SQL_START = re.compile(
-    r"^\s*\(?\s*(SELECT|WITH|INSERT|UPDATE|DELETE|MERGE|TRUNCATE|COPY)\b", re.IGNORECASE
+WRITE_SQL_START = re.compile(
+    r"(SELECT|WITH|INSERT|UPDATE|DELETE|MERGE|TRUNCATE|COPY)\b", re.IGNORECASE
 )
 
+#: A table reference: identifiers, quoted names, and placeholders a template
+#: fills in (``__fxN__`` f-string holes, ``%s``, ``{table}``).
+_TARGET = r'(?:"[^"]*"|[\w.%{}])+'
+
 #: The write itself, anywhere in the statement (``WITH moved AS (DELETE ...)``).
+#: ``UPDATE ... SET`` only needs something after ``SET``: the assignments may
+#: be an expression (``n = n + 1``), ``NULL`` or a placeholder.
 WRITE = re.compile(
-    r"\b(?P<verb>INSERT\s+INTO"
-    r"|UPDATE\s+(?:ONLY\s+)?[\w.\"]+(?:\s+(?:AS\s+)?\w+)?\s+SET\s*(?:[\w\"]+\s*=|\()"
+    r"\b(?P<verb>(?:INSERT\s+INTO"
     r"|DELETE\s+FROM"
     r"|MERGE\s+INTO"
-    r"|TRUNCATE\s+(?:TABLE\s+)?(?:ONLY\s+)?[\w.\"]+"
-    r"|COPY\s+[\w.\"]+(?:\s*\([^)]*\))?\s+FROM)(?!\w)",
+    rf"|TRUNCATE\s+(?:TABLE\s+)?(?:ONLY\s+)?{_TARGET}"
+    rf"|COPY\s+{_TARGET}(?:\s*\([^)]*\))?\s+FROM)(?!\w)"
+    rf"|UPDATE\s+(?:ONLY\s+)?{_TARGET}(?:\s+(?:AS\s+)?(?!SET\b)\w+)?\s+SET(?!\w)\s*\S)",
     re.IGNORECASE,
 )
 
@@ -77,9 +86,10 @@ COPY_CALLS = frozenset({"copy_records_to_table", "copy_to_table"})
 
 def write_verb(text: str) -> str | None:
     """The write keyword of ``text`` when it is a write statement, else ``None``."""
-    if not SQL_START.match(text):
+    statement = LEADING_NOISE.sub("", text, count=1)
+    if not WRITE_SQL_START.match(statement):
         return None
-    match = WRITE.search(text)
+    match = WRITE.search(statement)
     return match.group("verb").split()[0].upper() if match else None
 
 
