@@ -40,9 +40,13 @@ class ConfigAsCodeModule(Module):
     def register(self, ctx: RegistrationContext) -> None:
         """Register the module's routes, jobs and services."""
         from erp_config_as_code import api as config_api
+        from erp_config_as_code.engine import export_tenant
 
         ctx.routers.add(config_api.router)
-        ctx.features.provide("config.export")
+        # Callers (compliance's full export) run the export through
+        # ``ctx.features.call("config.export", connection, tenant_id=...)``
+        # instead of importing this package (ARCHITECTURE.md §9.12).
+        ctx.features.provide("config.export", export_tenant)
         ctx.features.provide("config.apply")
 
 
