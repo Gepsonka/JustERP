@@ -39,18 +39,15 @@ from uuid import UUID
 
 from erp_core import errors
 from erp_core.data import (
-    NotIn,
     Table,
     delete,
-    delete_where,
     insert,
-    insert_many,
     update,
     update_where,
     upsert,
 )
 from erp_core.deps import CurrentContext, TransactionContext
-from erp_core.kernel.access_guards import lock_admin_roles
+from erp_core.kernel.access_guards import lock_admin_roles, set_profile_roles
 from erp_core.metadata.compiler import get_compiled_entity, invalidate_cached_entity
 from erp_core.metadata.customizations import check_permission_ceiling
 from erp_core.permissions import RIGHTS, _parse_tenant_permission_rule
@@ -59,7 +56,6 @@ from erp_core.tables import (
     MODULE_PROFILE,
     ROLE,
     ROLE_PROFILE,
-    ROLE_PROFILE_ROLE,
     USER_MODULE_PROFILE,
     USER_ROLE_PROFILE,
 )
@@ -162,16 +158,6 @@ async def _member_exists(tx: TransactionContext, tenant_id: UUID, user_id: UUID)
         user_id,
     )
     return row is not None
-
-
-async def _lock_admins(tx: TransactionContext, tenant_id: UUID) -> None:
-    """Take the tenant's administrator lock before any other row lock.
-
-    Every route that can remove a grant takes it first, so concurrent
-    membership and access changes queue on one lock in one order and never
-    deadlock (``erp_core.kernel.access_guards.lock_admin_roles``).
-    """
-    await lock_admin_roles(tx.connection, tenant_id)
 
 
 async def _active_admin_grants(
@@ -528,35 +514,6 @@ class RoleProfilePatch(BaseModel):
     roles: list[str] | None = None
 
 
-async def _set_profile_roles(
-    tx: TransactionContext, profile_id: UUID, role_ids: list[UUID]
-) -> None:
-    """Make the bundle ``role_ids``: drop the roles that left, add the missing.
-
-    By difference, never delete-all-then-insert: a role that stays in the
-    bundle keeps its members' derived grants throughout, so re-saving the
-    profile that carries the last Administrator grant succeeds. The kernel
-    sync hook reconciles every member.
-    """
-    wanted = set(role_ids)
-    await delete_where(
-        tx.connection,
-        ROLE_PROFILE_ROLE,
-        {"profile_id": profile_id, "role_id": NotIn(sorted(wanted, key=str))},
-    )
-    present = await tx.connection.fetch(
-        "SELECT role_id FROM core.role_profile_role WHERE tenant_id = $1 AND profile_id = $2",
-        tx.tenant_id,
-        profile_id,
-    )
-    missing = wanted - {UUID(str(row["role_id"])) for row in present}
-    await insert_many(
-        tx.connection,
-        ROLE_PROFILE_ROLE,
-        [{"profile_id": profile_id, "role_id": role_id} for role_id in sorted(missing, key=str)],
-    )
-
-
 @router.get(
     "/role-profiles",
     responses={403: {"description": "Caller is not a tenant admin."}},
@@ -624,7 +581,7 @@ async def create_role_profile(
             ) from exc
         raise
     profile_id = UUID(str(row["id"]))
-    await _set_profile_roles(tx, profile_id, role_ids)
+    await set_profile_roles(tx.connection, profile_id, role_ids, tenant_id=tx.tenant_id)
     return JSONResponse(
         status_code=201,
         content=_profile_out(row, await _profile_role_names(tx, _tenant_id(ctx), profile_id), 0),
@@ -709,7 +666,7 @@ async def update_role_profile(
     """Rename a profile or replace its bundle (members re-sync on save)."""
     _require_admin(ctx)
     tenant_id = _tenant_id(ctx)
-    await _lock_admins(tx, tenant_id)
+    await lock_admin_roles(tx.connection, tenant_id)
     row = await _get_role_profile(tx, tenant_id, profile_id)
     changes: dict[str, Any] = {}
     if body.name is not None:
@@ -729,8 +686,11 @@ async def update_role_profile(
                 ) from exc
             raise
     if body.roles is not None:
-        await _set_profile_roles(
-            tx, profile_id, await _resolve_role_ids(tx, tenant_id, list(body.roles))
+        await set_profile_roles(
+            tx.connection,
+            profile_id,
+            await _resolve_role_ids(tx, tenant_id, list(body.roles)),
+            tenant_id=tenant_id,
         )
     refreshed = await _get_role_profile(tx, tenant_id, profile_id)
     members = int(
@@ -763,7 +723,7 @@ async def delete_role_profile(
     """Delete a profile; synced grants go with it, direct grants stay."""
     _require_admin(ctx)
     tenant_id = _tenant_id(ctx)
-    await _lock_admins(tx, tenant_id)
+    await lock_admin_roles(tx.connection, tenant_id)
     await _get_role_profile(tx, tenant_id, profile_id)
     await delete(tx.connection, ROLE_PROFILE, profile_id)
     return Response(status_code=204)
@@ -819,7 +779,7 @@ async def unassign_role_profile(
     """Unassign one member; profile-derived roles go, direct grants stay."""
     _require_admin(ctx)
     tenant_id = _tenant_id(ctx)
-    await _lock_admins(tx, tenant_id)
+    await lock_admin_roles(tx.connection, tenant_id)
     await _get_role_profile(tx, tenant_id, profile_id)
     row = await tx.connection.fetchrow(
         "SELECT 1 FROM core.user_role_profile"
@@ -846,6 +806,7 @@ async def unassign_role_profile(
     if (
         derived_admin is not None
         and await _active_admin_grants(tx, tenant_id, without=(user_id, profile_id)) == 0
+        and await _active_admin_grants(tx, tenant_id) > 0
     ):
         raise errors.ValidationError(
             "Cannot remove the last Administrator grant",

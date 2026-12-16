@@ -20,6 +20,8 @@ import asyncpg
 import pytest
 import pytest_asyncio
 from erp_core import errors
+from erp_core.config_kinds import KERNEL_KINDS
+from erp_core.config_kinds.model import ApplyContext
 from erp_core.data import (
     NOW,
     TenantConnection,
@@ -426,6 +428,52 @@ async def test_deleting_the_last_admin_user_is_refused(
     await _grant(a, second, "Tenant Admin")
     await delete(conn, USER, owner)
     assert await _grants(a, owner) == set()
+
+
+async def test_roles_without_an_active_holder_are_not_held_to_the_rule(
+    conn: asyncpg.Connection, a: Tenant
+) -> None:
+    """Only a role that had an active holder must keep one (the old trigger's leniency).
+
+    O actively holds Tenant Admin; B and C, both deactivated, hold
+    Administrator. Revoking B's Administrator grant makes nothing worse.
+    """
+    owner, b_user, c_user = [await _make_user(conn, a) for _ in range(3)]
+    await _grant(a, owner, "Tenant Admin")
+    # Deactivated while plain members, granted Administrator afterwards.
+    for user_id in (b_user, c_user):
+        await _grant(a, user_id, "Sales User")
+        await update(a.conn, TENANT_MEMBER, user_id, {"is_active": False, "deactivated_at": NOW})
+        await _grant(a, user_id, "Administrator")
+    await delete_where(a.conn, USER_ROLE, {"user_id": b_user, "role_id": a.roles["Administrator"]})
+    # The other direction: a role that had an active holder keeps one.
+    with pytest.raises(LastAdministratorError):
+        await delete_where(a.conn, USER_ROLE, {"user_id": owner})
+
+
+async def test_role_profile_config_kind_resaves_the_last_admin_bundle(
+    conn: asyncpg.Connection, a: Tenant
+) -> None:
+    """Applying an unchanged bundle is a no-op, even for the only admin's profile."""
+    owner = await _make_user(conn, a)
+    profile = {"name": "Owners", "description": None, "roles": ["Administrator"]}
+    kind = next(item for item in KERNEL_KINDS if item.name == "role_profiles")
+    ctx = ApplyContext(connection=a.conn, tenant_id=a.id)
+    await kind.apply_item(ctx, profile, "create")
+    profile_id = await a.conn.fetchval(
+        "SELECT id FROM core.role_profile WHERE tenant_id = $1 AND name = 'Owners'", a.id
+    )
+    await insert(a.conn, USER_ROLE_PROFILE, {"user_id": owner, "profile_id": profile_id})
+    assert await kind.apply_item(ctx, profile, "update") == "updated"
+    assert await kind.apply_item(
+        ctx, {**profile, "roles": ["Administrator", "Sales User"]}, "update"
+    )
+    assert await _grants(a, owner) == {
+        ("Administrator", profile_id),
+        ("Sales User", profile_id),
+    }
+    with pytest.raises(LastAdministratorError):
+        await kind.apply_item(ctx, {**profile, "roles": ["Sales User"]}, "update")
 
 
 # ---------------------------------------------------------------------------

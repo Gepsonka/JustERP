@@ -62,6 +62,7 @@ import asyncpg
 from erp_core import errors
 from erp_core.data import (
     InRows,
+    NotIn,
     RowChange,
     Table,
     TenantConnection,
@@ -95,6 +96,7 @@ __all__ = [
     "LastAdministratorError",
     "lock_admin_roles",
     "register_kernel_guards",
+    "set_profile_roles",
     "sync_profile_grants",
 ]
 
@@ -126,6 +128,10 @@ _ROLE_PROFILES_IN_TENANT_SQL: Final = (
 )
 _MODULE_PROFILES_IN_TENANT_SQL: Final = (
     "SELECT id FROM core.module_profile WHERE tenant_id = $1 AND id = ANY($2::uuid[])"
+)
+#: The roles of one role profile (``$2``) of the tenant (``$1``).
+_BUNDLE_ROLES_SQL: Final = (
+    "SELECT role_id FROM core.role_profile_role WHERE tenant_id = $1 AND profile_id = $2"
 )
 #: Every grant of the tenant's (``$1``) administrator roles (``$2``) and
 #: whether its holder is active (no membership row counts as active).
@@ -344,14 +350,22 @@ async def _require_active_admin_left(
 
     The one rule of every administrator guard: a role touched by the change
     (one of its grants is ``removed``, or one of its holders is
-    ``deactivated``) must keep a grant, outside the change, held by an
-    active member. Raises :class:`LastAdministratorError` otherwise.
+    ``deactivated``) that had an active holder must keep a grant, outside
+    the change, held by an active member. Raises
+    :class:`LastAdministratorError` otherwise.
     """
     roles, holders = await _admin_holders(connection, tenant_id)
     touched = {role_id for _, role_id, _ in removed} | {
         holder.role_id for holder in holders if holder.user_id in deactivated
     }
-    touched &= roles.keys()
+    # Only roles that had an active holder before the change are held to the
+    # rule: a role without one (every holder already deactivated) is not
+    # made worse by losing another grant. Deactivated holders were active
+    # before (the deactivation guard reads after its write).
+    had_active = {
+        holder.role_id for holder in holders if holder.is_active or holder.user_id in deactivated
+    }
+    touched &= roles.keys() & had_active
     if not touched:
         return
     kept = {
@@ -510,6 +524,39 @@ async def sync_assignment_grants(event: WriteEvent) -> None:
         await sync_profile_grants(
             event.connection, profiles=profiles, users=_changed_ids(event.changes, "user_id")
         )
+
+
+async def set_profile_roles(
+    connection: Connection, profile_id: UUID, role_ids: Iterable[UUID], *, tenant_id: UUID
+) -> None:
+    """Make a role profile's bundle exactly ``role_ids``, by difference.
+
+    Takes the administrator lock first (:func:`lock_admin_roles`), then drops
+    only the roles that left the bundle and adds only the missing ones. A
+    role that stays keeps its members' derived grants throughout, so
+    re-saving the bundle that carries the last administrator grant is a
+    no-op, not a refusal. The sync hooks reconcile the members. Shared by
+    the access API and the role-profile configuration kind.
+    """
+    scoped = connection if isinstance(connection, TenantConnection) else None
+    scoped = scoped or TenantConnection(connection, tenant_id)
+    await lock_admin_roles(scoped, tenant_id)
+    wanted = sorted(set(role_ids), key=str)
+    await delete_where(
+        scoped, ROLE_PROFILE_ROLE, {"profile_id": profile_id, "role_id": NotIn(wanted)}
+    )
+    present = await scoped.fetch(_BUNDLE_ROLES_SQL, tenant_id, profile_id)
+    missing = set(wanted) - {UUID(str(row["role_id"])) for row in present}
+    # uq_role_profile_role (profile_id, role_id) has no tenant column: a pair a
+    # concurrent writer bundled meanwhile is skipped.
+    await upsert_many(
+        scoped,
+        ROLE_PROFILE_ROLE,
+        [{"profile_id": profile_id, "role_id": role_id} for role_id in sorted(missing, key=str)],
+        conflict=["profile_id", "role_id"],
+        tenant_in_conflict=False,
+        update=None,
+    )
 
 
 async def sync_profile_grants(
