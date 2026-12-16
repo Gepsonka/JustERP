@@ -9,15 +9,23 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID, uuid4
 
 import asyncpg
 import pytest
 from erp_core import sdk
+from erp_core.data import Expr, Predicate
 from erp_core.testing import InMemoryTables, NoDatabaseError, memory_engine
 
-ITEM = sdk.Table("t356.item", columns=("code", "qty", "status", "tags"))
+ITEM = sdk.Table(
+    "t356m.item",
+    columns=("code", "qty", "status", "tags", "version", "modified_at", "touched_at"),
+    unique=(("tenant_id", "code"),),
+    defaults={"status": "draft", "version": 0},
+)
+DELIVERY = sdk.Table("t356m.delivery", columns=("event_id", "status"), unique=(("event_id",),))
 TENANT_A = UUID("00000000-0000-0000-0000-00000000000a")
 TENANT_B = UUID("00000000-0000-0000-0000-00000000000b")
 
@@ -71,10 +79,10 @@ async def test_predicates_and_expressions(tables: InMemoryTables) -> None:
     assert [
         r["code"]
         for r in await sdk.update_where(
-            conn, ITEM, {"tags": sdk.JsonbMerge({"x": 1})}, {"qty": sdk.Ge(1)}
+            conn, ITEM, {"tags": sdk.JsonbMerge({"x": 1})}, {"qty": sdk.Ne(None)}
         )
     ] == ["A", "B"]
-    assert [r["code"] for r in await sdk.delete_where(conn, ITEM, {"status": sdk.Ne(None)})] == [
+    assert [r["code"] for r in await sdk.delete_where(conn, ITEM, {"status": sdk.Ne("draft")})] == [
         "A"
     ]
     assert [r["code"] for r in await sdk.delete_where(conn, ITEM, {"code": sdk.In(["C"])})] == ["C"]
@@ -138,7 +146,234 @@ async def test_the_double_keeps_the_write_rules(tables: InMemoryTables) -> None:
         await sdk.insert(conn, ITEM, {"code": "C", "tenant_id": uuid4()})
     with pytest.raises(NoDatabaseError):
         await sdk.raw_write(
-            conn, ITEM, "DELETE FROM t356.item WHERE tenant_id = $1", TENANT_A, op="delete"
+            conn, ITEM, "DELETE FROM t356m.item WHERE tenant_id = $1", TENANT_A, op="delete"
         )
     with pytest.raises(NoDatabaseError):
         await conn.fetch("SELECT 1")
+
+
+# ---------------------------------------------------------------------------
+# Postgres semantics of the double (round 2, item 4)
+# ---------------------------------------------------------------------------
+async def test_a_failing_write_leaves_no_partial_rows(tables: InMemoryTables) -> None:
+    conn = memory_engine(tenant_id=TENANT_A, tables=tables).tx.connection
+    await sdk.insert(conn, ITEM, {"code": "A"})
+    with pytest.raises(asyncpg.UniqueViolationError):
+        await sdk.insert_many(conn, ITEM, [{"code": "B"}, {"code": "A"}])
+    assert [row["code"] for row in tables.rows(ITEM)] == ["A"]
+
+
+async def test_a_raising_after_hook_undoes_the_write(tables: InMemoryTables) -> None:
+    async def refuse(event: sdk.WriteEvent) -> None:
+        raise ValueError("refused after")
+
+    conn = memory_engine(tenant_id=TENANT_A, tables=tables).tx.connection
+    row = await sdk.insert(conn, ITEM, {"code": "A", "qty": 1})
+    registration = sdk.write_hooks.register(ITEM, refuse, when="after")
+    try:
+        with pytest.raises(ValueError, match="refused after"):
+            await sdk.update(conn, ITEM, row["id"], {"qty": 2})
+    finally:
+        registration.remove()
+    assert [r["qty"] for r in tables.rows(ITEM)] == [1]
+
+
+async def test_a_transaction_rolls_back_every_write_inside_it(tables: InMemoryTables) -> None:
+    conn = memory_engine(tenant_id=TENANT_A, tables=tables).tx.connection
+    await sdk.insert(conn, ITEM, {"code": "A"})
+
+    async def write_then_fail() -> None:
+        async with conn.transaction():
+            await sdk.insert(conn, ITEM, {"code": "B"})
+            await sdk.delete_where(conn, ITEM, {"code": "A"})
+            raise RuntimeError("boom")
+
+    with pytest.raises(RuntimeError, match="boom"):
+        await write_then_fail()
+    assert [row["code"] for row in tables.rows(ITEM)] == ["A"]
+    transaction = tables.transaction()
+    await transaction.start()
+    await sdk.insert(conn, ITEM, {"code": "C"})
+    await transaction.rollback()
+    assert [row["code"] for row in tables.rows(ITEM)] == ["A"]
+
+
+async def test_defaults_unique_constraints_and_null_arithmetic(tables: InMemoryTables) -> None:
+    conn = memory_engine(tenant_id=TENANT_A, tables=tables).tx.connection
+    row = await sdk.insert(conn, ITEM, {"code": "A"})
+    assert (row["status"], row["version"], row["qty"]) == ("draft", 0, None)
+    bumped = await sdk.update(conn, ITEM, row["id"], {"qty": sdk.Increment(2)})
+    assert bumped is not None
+    assert bumped["qty"] is None
+    with pytest.raises(asyncpg.UniqueViolationError):
+        await sdk.insert(conn, ITEM, {"code": "A"})
+    with pytest.raises(asyncpg.CardinalityViolationError):
+        await sdk.upsert_many(
+            conn, ITEM, [{"code": "B"}, {"code": "B"}], conflict=["code"], update=["qty"]
+        )
+    assert [r["code"] for r in tables.rows(ITEM)] == ["A"]
+    assert await sdk.update_where(conn, ITEM, {"qty": 1}, {"qty": sdk.NotIn([5])}) == []
+
+
+async def test_module_hooks_follow_the_configured_modules() -> None:
+    tables = InMemoryTables(enabled_modules={TENANT_A: {"sales"}})
+    calls: list[tuple[str, UUID | None]] = []
+
+    async def module_hook(event: sdk.WriteEvent) -> None:
+        calls.append(("sales", event.tenant_id))
+
+    async def kernel_hook(event: sdk.WriteEvent) -> None:
+        calls.append(("kernel", event.tenant_id))
+
+    registrations = [
+        sdk.write_hooks.register(ITEM, module_hook, when="after", module="sales"),
+        sdk.write_hooks.register(ITEM, kernel_hook, when="after"),
+    ]
+    try:
+        for tenant in (TENANT_A, TENANT_B):
+            conn = memory_engine(tenant_id=tenant, tables=tables).tx.connection
+            await sdk.insert(conn, ITEM, {"code": "A"})
+    finally:
+        for registration in registrations:
+            registration.remove()
+    assert calls == [("sales", TENANT_A), ("kernel", TENANT_A), ("kernel", TENANT_B)]
+
+
+async def test_decorators_take_the_owning_module() -> None:
+    tables = InMemoryTables(enabled_modules={TENANT_A: set()})
+    calls: list[str] = []
+
+    @sdk.before_write(ITEM, module="sales")
+    async def owned(event: sdk.WriteEvent) -> None:
+        calls.append("owned")
+
+    try:
+        conn = memory_engine(tenant_id=TENANT_A, tables=tables).tx.connection
+        await sdk.insert(conn, ITEM, {"code": "A"})
+    finally:
+        for registration in sdk.write_hooks.registrations(ITEM.name, "before"):
+            if registration.hook is owned:
+                registration.remove()
+    assert calls == []
+
+
+async def test_hooks_get_a_tenant_connection_and_may_assign(tables: InMemoryTables) -> None:
+    seen: list[sdk.WriteEvent] = []
+
+    async def stamp(event: sdk.WriteEvent) -> None:
+        seen.append(event)
+        if event.op == "update":
+            event.assignments["version"] = sdk.Increment(1)
+            event.assignments["modified_at"] = sdk.NOW
+
+    registration = sdk.write_hooks.register(ITEM, stamp, when="before")
+    try:
+        row = await sdk.insert(tables, ITEM, {"code": "A"}, tenant_id=TENANT_A)
+        updated = await sdk.update(tables, ITEM, row["id"], {"qty": 1}, tenant_id=TENANT_A)
+    finally:
+        registration.remove()
+    assert updated is not None
+    assert (updated["version"], updated["qty"]) == (1, 1)
+    assert updated["modified_at"] is not None
+    assert all(isinstance(event.connection, sdk.TenantConnection) for event in seen)
+    assert seen[-1].assigned == {"qty", "version", "modified_at"}
+
+
+async def test_time_expressions_and_coalesce(tables: InMemoryTables) -> None:
+    conn = memory_engine(tenant_id=TENANT_A, tables=tables).tx.connection
+    await sdk.insert_many(
+        conn,
+        ITEM,
+        [
+            {"code": "old", "touched_at": sdk.NowMinus(timedelta(days=2))},
+            {"code": "new", "touched_at": sdk.NowPlus(timedelta(days=2))},
+            {"code": "never"},
+        ],
+    )
+    expired = await sdk.delete_where(conn, ITEM, {"touched_at": sdk.Lt(sdk.NOW)})
+    assert [row["code"] for row in expired] == ["old"]
+    filled = await sdk.update_where(
+        conn, ITEM, {"touched_at": sdk.Coalesce(sdk.NOW)}, {"code": sdk.In(["new", "never"])}
+    )
+    by_code = {row["code"]: row["touched_at"] for row in filled}
+    assert by_code["never"] is not None
+    assert by_code["new"] > by_code["never"]
+
+
+async def test_upserts_without_the_tenant_in_the_key(tables: InMemoryTables) -> None:
+    conn_a = memory_engine(tenant_id=TENANT_A, tables=tables).tx.connection
+    conn_b = memory_engine(tenant_id=TENANT_B, tables=tables).tx.connection
+    await sdk.insert(conn_b, DELIVERY, {"event_id": "e1", "status": "b"})
+    assert (
+        await sdk.upsert(
+            conn_a,
+            DELIVERY,
+            {"event_id": "e1", "status": "a"},
+            conflict=["event_id"],
+            update=["status"],
+            tenant_in_conflict=False,
+        )
+        is None
+    )
+    assert [r["status"] for r in tables.rows(DELIVERY)] == ["b"]
+    assert await sdk.upsert(conn_a, DELIVERY, {"event_id": "e1"}, conflict=None) is None
+    assert await sdk.upsert(conn_a, DELIVERY, {"event_id": "e2"}, conflict=None) is not None
+
+
+async def test_in_rows_on_the_double(tables: InMemoryTables) -> None:
+    conn = memory_engine(tenant_id=TENANT_A, tables=tables).tx.connection
+    await sdk.insert_many(conn, ITEM, [{"code": "A", "status": "open"}, {"code": "B"}])
+    rows = await sdk.update_where(
+        conn,
+        ITEM,
+        {"qty": 1},
+        {("code", "status"): sdk.InRows([("A", "open"), ("B", "open"), ("B", None)])},
+    )
+    assert [row["code"] for row in rows] == ["A"]
+
+
+def _subclasses(cls: type[object]) -> list[type[object]]:
+    found: list[type[object]] = []
+    direct: list[type[object]] = cls.__subclasses__()
+    for sub in direct:
+        found.append(sub)
+        found.extend(_subclasses(sub))
+    return found
+
+
+_SAMPLES: dict[str, object] = {
+    "Now": sdk.NOW,
+    "NowPlus": sdk.NowPlus(timedelta(hours=1)),
+    "NowMinus": sdk.NowMinus(timedelta(hours=1)),
+    "Cast": sdk.Cast("x", "text"),
+    "Increment": sdk.Increment(1),
+    "JsonbMerge": sdk.JsonbMerge({"a": 1}),
+    "Excluded": sdk.Excluded(),
+    "AddExcluded": sdk.AddExcluded(),
+    "Column": sdk.Column("qty"),
+    "Append": sdk.Append("x"),
+    "Coalesce": sdk.Coalesce(sdk.NOW),
+    "Like": sdk.Like("a%"),
+    "Lt": sdk.Lt(sdk.Column("qty")),
+    "Ne": sdk.Ne(None),
+    "In": sdk.In([1]),
+    "NotIn": sdk.NotIn([1]),
+    "InRows": sdk.InRows([(1, 2)]),
+}
+
+
+def test_every_expression_and_predicate_evaluates_in_memory() -> None:
+    now = datetime.now(UTC)
+    row = {"qty": 1, "code": "a", "tags": None}
+    classes = _subclasses(Expr) + _subclasses(Predicate)
+    assert {cls.__name__ for cls in classes} == set(_SAMPLES)
+    for cls in classes:
+        sample = _SAMPLES[cls.__name__]
+        assert type(sample) is cls
+        if isinstance(sample, Expr):
+            column = "tags" if isinstance(sample, sdk.JsonbMerge | sdk.Append) else "qty"
+            sample.evaluate(column, row, {column: 2}, now)
+        else:
+            assert isinstance(sample, Predicate)
+            current = (1, 2) if isinstance(sample, sdk.InRows) else 1
+            sample.matches(current, row, now)

@@ -24,13 +24,16 @@ from erp_core.data import (
     AddExcluded,
     Append,
     Cast,
+    Coalesce,
     Column,
     In,
     Increment,
+    InRows,
     JsonbMerge,
     Like,
     Lt,
     Ne,
+    NowMinus,
     NowPlus,
     RowChange,
     Table,
@@ -49,7 +52,8 @@ from erp_core.data import (
     upsert_many,
     write_hooks,
 )
-from erp_core.data import writes as writes_module
+from erp_core.data.write_hooks import clear_enabled_modules_cache
+from erp_core.data.writes import rowstore
 
 ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 ENGINE_DSN = os.environ.get(
@@ -59,12 +63,17 @@ ENGINE_DSN = os.environ.get(
 
 pytestmark = pytest.mark.db
 
-ITEM = Table("t356.item", columns=("code", "qty", "status", "tags", "touched_at"))
+ITEM = Table(
+    "t356.item",
+    columns=("code", "qty", "status", "tags", "touched_at", "version", "modified_at"),
+)
 LINE = Table("t356.item_line", columns=("parent_id", "idx", "note"))
 ASSET = Table(
     "t356.asset", columns=("kind", "company_id", "path", "total", "done", "log", "expires_at")
 )
-SETTING = Table("t356.setting", columns=("value",), key=("key",), tenant_column=None)
+#: A global table: ``queue`` is a global schema, so no tenant column.
+SETTING = Table("queue.t356_setting", columns=("value",), key=("key",))
+DELIVERY = Table("t356.delivery", columns=("event_id", "status"))
 
 _SCHEMA = (
     "CREATE SCHEMA IF NOT EXISTS t356",
@@ -76,7 +85,15 @@ _SCHEMA = (
       status text NOT NULL DEFAULT 'draft',
       tags jsonb,
       touched_at timestamptz,
+      version integer NOT NULL DEFAULT 0,
+      modified_at timestamptz,
       UNIQUE (tenant_id, code)
+    )""",
+    """CREATE TABLE IF NOT EXISTS t356.delivery (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      tenant_id uuid NOT NULL,
+      event_id text NOT NULL UNIQUE,
+      status text
     )""",
     """CREATE TABLE IF NOT EXISTS t356.item_line (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -85,7 +102,8 @@ _SCHEMA = (
       idx integer NOT NULL DEFAULT 0,
       note text
     )""",
-    "CREATE TABLE IF NOT EXISTS t356.setting (key text PRIMARY KEY, value text)",
+    "CREATE TABLE IF NOT EXISTS queue.t356_setting (key text PRIMARY KEY, value text)",
+    "GRANT ALL ON queue.t356_setting TO erp_engine",
     """CREATE TABLE IF NOT EXISTS t356.asset (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
       tenant_id uuid NOT NULL,
@@ -118,6 +136,15 @@ class _Counting:
         rows: list[Any] = await self._connection.fetch(query, *args)
         return rows
 
+    async def execute(self, query: str, *args: Any) -> str:
+        self.statements.append(query)
+        status: str = await self._connection.execute(query, *args)
+        return status
+
+    async def executemany(self, query: str, args: Any) -> None:
+        self.statements.append(query)
+        await self._connection.executemany(query, args)
+
     def __getattr__(self, name: str) -> Any:
         return getattr(self._connection, name)
 
@@ -131,6 +158,7 @@ async def schema() -> AsyncIterator[None]:
         yield
     finally:
         await admin.execute("DROP SCHEMA IF EXISTS t356 CASCADE")
+        await admin.execute("DROP TABLE IF EXISTS queue.t356_setting")
         await admin.close()
 
 
@@ -178,6 +206,7 @@ class _Recorder:
                 connection=event.connection,
                 tenant_id=event.tenant_id,
                 raw=event.raw,
+                assignments=dict(event.assignments),
             )
         )
         if self._fail_before and event.when == "before":
@@ -228,7 +257,7 @@ async def test_bulk_insert_without_hooks_is_one_statement(
 async def test_bulk_insert_is_chunked_below_the_parameter_limit(
     conn: TenantConnection, raw: _Counting, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(writes_module, "MAX_PARAMS", 30)
+    monkeypatch.setattr(rowstore, "MAX_PARAMS", 30)
     rows = await insert_many(conn, ITEM, [{"code": f"C{i}", "qty": i} for i in range(25)])
     assert len(rows) == 25
     assert len(raw.statements) == 3  # 10 rows of 3 parameters per statement
@@ -588,3 +617,405 @@ async def test_upsert_on_a_partial_unique_index(conn: TenantConnection) -> None:
         hooks.remove()
     with pytest.raises(WriteError, match="index predicate"):
         await upsert(conn, ASSET, {"kind": "x"}, conflict=["kind"], conflict_where={"total": Lt(1)})
+
+
+# ---------------------------------------------------------------------------
+# Raw inserts and upserts fire before hooks too (round 2, item 1)
+# ---------------------------------------------------------------------------
+_COPY_ITEMS = (
+    "INSERT INTO t356.item (tenant_id, code, qty)"
+    " SELECT tenant_id, code || '-copy', qty FROM t356.item WHERE tenant_id = $1 RETURNING *"
+)
+
+
+async def test_raw_insert_fires_before_and_after_hooks_with_the_inserted_rows(
+    conn: TenantConnection, recorder: _Recorder
+) -> None:
+    await insert_many(conn, ITEM, [{"code": "W1"}, {"code": "W2"}])
+    recorder.events.clear()
+    rows = await raw_write(conn, ITEM, _COPY_ITEMS, conn.tenant_id, op="insert")
+    assert sorted(row["code"] for row in rows) == ["W1-copy", "W2-copy"]
+    before, after = recorder.events
+    assert (before.when, before.op, before.raw) == ("before", "insert", True)
+    assert before.changes == [RowChange(None, row) for row in rows]
+    assert after.changes == [RowChange(None, row) for row in rows]
+
+
+async def test_a_raising_before_hook_undoes_a_raw_insert_even_when_caught(
+    conn: TenantConnection,
+) -> None:
+    await insert(conn, ITEM, {"code": "X1"})
+    hooks = _Recorder(ITEM, fail_before=True)
+    try:
+        with pytest.raises(RuntimeError, match="refused"):
+            await raw_write(conn, ITEM, _COPY_ITEMS, conn.tenant_id, op="insert")
+    finally:
+        hooks.remove()
+    codes = await conn.fetch("SELECT code FROM t356.item WHERE tenant_id = $1", conn.tenant_id)
+    assert [row["code"] for row in codes] == ["X1"]
+
+
+async def test_raw_upsert_pairs_pre_read_rows_with_the_returned_rows(
+    conn: TenantConnection, recorder: _Recorder
+) -> None:
+    existing = await insert(conn, ITEM, {"code": "Y1", "qty": 1})
+    recorder.events.clear()
+    rows = await raw_write(
+        conn,
+        ITEM,
+        "INSERT INTO t356.item (tenant_id, code, qty) VALUES ($1, 'Y1', 5), ($1, 'Y2', 7)"
+        " ON CONFLICT (tenant_id, code) DO UPDATE SET qty = EXCLUDED.qty RETURNING *",
+        conn.tenant_id,
+        op="upsert",
+        pre_read={"code": In(["Y1", "Y2"])},
+    )
+    by_code = {row["code"]: row for row in rows}
+    before, after = recorder.events
+    assert before.when == "before"
+    expected = [
+        RowChange(existing if row["code"] == "Y1" else None, row)
+        for row in rows  # the returned rows, in statement order
+    ]
+    assert before.changes == expected
+    assert after.changes == expected
+    assert by_code["Y1"]["qty"] == 5
+
+
+async def test_a_raising_before_hook_undoes_a_raw_upsert(conn: TenantConnection) -> None:
+    hooks = _Recorder(ITEM, fail_before=True)
+    try:
+        with pytest.raises(RuntimeError, match="refused"):
+            await raw_write(
+                conn,
+                ITEM,
+                "INSERT INTO t356.item (tenant_id, code) VALUES ($1, 'Z1')"
+                " ON CONFLICT (tenant_id, code) DO NOTHING RETURNING *",
+                conn.tenant_id,
+                op="upsert",
+                pre_read={"code": "Z1"},
+            )
+    finally:
+        hooks.remove()
+    count = await conn.fetchval(
+        "SELECT count(*) FROM t356.item WHERE tenant_id = $1", conn.tenant_id
+    )
+    assert count == 0
+
+
+# ---------------------------------------------------------------------------
+# Before hooks may add assignments (item 5)
+# ---------------------------------------------------------------------------
+@pytest.fixture
+def stamping() -> Iterator[list[frozenset[str]]]:
+    """A before hook that bumps ``version`` and stamps ``modified_at`` on every update."""
+    seen: list[frozenset[str]] = []
+
+    async def stamp(event: WriteEvent) -> None:
+        if event.op in ("update", "upsert"):
+            seen.append(event.assigned)
+            event.assignments["version"] = Increment(1)
+            event.assignments["modified_at"] = NOW
+
+    registration = write_hooks.register(ITEM, stamp, when="before")
+    try:
+        yield seen
+    finally:
+        registration.remove()
+
+
+async def test_a_before_update_hook_adds_assignments(
+    conn: TenantConnection, stamping: list[frozenset[str]]
+) -> None:
+    row = await insert(conn, ITEM, {"code": "AA"})
+    updated = await update(conn, ITEM, row["id"], {"status": "open"})
+    assert updated is not None
+    assert stamping == [frozenset({"status"})]
+    assert (updated["status"], updated["version"]) == ("open", 1)
+    assert updated["modified_at"] is not None
+
+
+async def test_a_before_upsert_hook_adds_do_update_assignments(
+    conn: TenantConnection, stamping: list[frozenset[str]]
+) -> None:
+    await insert(conn, ITEM, {"code": "AB", "qty": 1})
+    row = await upsert(conn, ITEM, {"code": "AB", "qty": 2}, conflict=["code"], update=["qty"])
+    assert row is not None
+    assert (row["qty"], row["version"]) == (2, 1)
+    assert row["modified_at"] is not None
+
+
+async def test_hook_assignments_are_checked_again(conn: TenantConnection) -> None:
+    async def smuggle(event: WriteEvent) -> None:
+        event.assignments["tenant_id"] = uuid.uuid4()
+
+    row = await insert(conn, ITEM, {"code": "AC"})
+    registration = write_hooks.register(ITEM, smuggle, when="before")
+    try:
+        with pytest.raises(WriteError, match="set by the write layer"):
+            await update(conn, ITEM, row["id"], {"status": "open"})
+    finally:
+        registration.remove()
+
+
+# ---------------------------------------------------------------------------
+# Hooks never get an unscoped connection (item 6)
+# ---------------------------------------------------------------------------
+async def test_hooks_get_a_tenant_connection_for_a_plain_one(raw: _Counting, tenant: UUID) -> None:
+    hooks = _Recorder(ITEM)
+    seen: list[WriteEvent] = []
+
+    async def record(event: WriteEvent) -> None:
+        seen.append(event)
+
+    registration = write_hooks.register(SETTING, record, when="after")
+    try:
+        await insert(raw, ITEM, {"code": "AD"}, tenant_id=tenant)
+        await upsert(raw, SETTING, {"key": "k356", "value": "v"}, conflict=["key"])
+    finally:
+        hooks.remove()
+        registration.remove()
+    for event in hooks.events:
+        assert isinstance(event.connection, TenantConnection)
+        assert event.connection.tenant_id == tenant
+        assert event.connection.unscoped is raw
+    (global_event,) = seen
+    assert global_event.connection is raw
+    assert global_event.tenant_id is None
+
+
+# ---------------------------------------------------------------------------
+# Module hooks run only for tenants with the module enabled (item 7)
+# ---------------------------------------------------------------------------
+async def test_module_hooks_follow_the_tenants_enabled_modules(raw: _Counting) -> None:
+    with_module, without = uuid.uuid4(), uuid.uuid4()
+    for tenant_id in (with_module, without):
+        await raw.execute(
+            "INSERT INTO core.tenant (id, name, slug) VALUES ($1, 'T', $2)",
+            tenant_id,
+            f"t356-{tenant_id.hex[:12]}",
+        )
+    await raw.execute(
+        "INSERT INTO meta.tenant_module (tenant_id, module, state)"
+        " VALUES ($1, 't356mod', 'enabled')",
+        with_module,
+    )
+    clear_enabled_modules_cache()
+    calls: list[tuple[str, UUID | None]] = []
+
+    async def module_hook(event: WriteEvent) -> None:
+        calls.append(("module", event.tenant_id))
+
+    async def kernel_hook(event: WriteEvent) -> None:
+        calls.append(("kernel", event.tenant_id))
+
+    registrations = [
+        write_hooks.register(ITEM, module_hook, when="after", module="t356mod"),
+        write_hooks.register(ITEM, kernel_hook, when="after"),
+    ]
+    try:
+        await insert(TenantConnection(raw, with_module), ITEM, {"code": "AE"})
+        await insert(TenantConnection(raw, without), ITEM, {"code": "AE"})
+        raw.statements.clear()
+        await insert(TenantConnection(raw, with_module), ITEM, {"code": "AF"})
+        assert len(raw.statements) == 1  # enablement is cached per tenant
+    finally:
+        for registration in registrations:
+            registration.remove()
+        clear_enabled_modules_cache()
+    assert calls == [
+        ("module", with_module),
+        ("kernel", with_module),
+        ("kernel", without),
+        ("module", with_module),
+        ("kernel", with_module),
+    ]
+
+
+async def test_kernel_hooks_load_no_enablement(conn: TenantConnection, raw: _Counting) -> None:
+    hooks = _Recorder(ITEM)
+    try:
+        await insert(conn, ITEM, {"code": "AG"})
+    finally:
+        hooks.remove()
+    assert len(raw.statements) == 1
+
+
+# ---------------------------------------------------------------------------
+# Coalesce, NOW in predicates, NowMinus (item 9)
+# ---------------------------------------------------------------------------
+async def test_coalesce_keeps_a_value_and_fills_a_null(conn: TenantConnection) -> None:
+    row = await insert(conn, ITEM, {"code": "AH"})
+    first = await update(conn, ITEM, row["id"], {"touched_at": Coalesce(NOW), "qty": Coalesce(4)})
+    assert first is not None
+    assert first["touched_at"] is not None
+    assert first["qty"] == 0  # qty defaults to 0, so COALESCE keeps it
+    second = await update(conn, ITEM, row["id"], {"touched_at": Coalesce(NOW)})
+    assert second is not None
+    assert second["touched_at"] == first["touched_at"]
+
+
+async def test_now_and_relative_times_in_predicates(conn: TenantConnection) -> None:
+    old, fresh = await insert_many(
+        conn,
+        ASSET,
+        [
+            {"kind": "old", "expires_at": NowMinus(timedelta(days=2))},
+            {"kind": "fresh", "expires_at": NowPlus(timedelta(days=2))},
+        ],
+    )
+    assert old["expires_at"] < fresh["expires_at"]
+    expired = await delete_where(conn, ASSET, {"expires_at": Lt(NOW)})
+    assert [row["kind"] for row in expired] == ["old"]
+    soon = await update_where(
+        conn, ASSET, {"log": "soon"}, {"expires_at": Lt(NowPlus(timedelta(days=3)))}
+    )
+    assert [row["kind"] for row in soon] == ["fresh"]
+    assert await delete_where(conn, ASSET, {"expires_at": Lt(NowMinus(timedelta(days=1)))}) == []
+
+
+# ---------------------------------------------------------------------------
+# Upserts without the tenant in the key, untargeted DO NOTHING, InRows (item 11)
+# ---------------------------------------------------------------------------
+async def test_an_upsert_without_the_tenant_in_the_key_cannot_cross_tenants(
+    raw: _Counting, tenant: UUID
+) -> None:
+    other = uuid.uuid4()
+    theirs = await insert(TenantConnection(raw, other), DELIVERY, {"event_id": "e1", "status": "b"})
+    mine = TenantConnection(raw, tenant)
+    raw.statements.clear()
+    updated = await upsert(
+        mine,
+        DELIVERY,
+        {"event_id": "e1", "status": "a"},
+        conflict=["event_id"],
+        update=["status"],
+        tenant_in_conflict=False,
+    )
+    assert updated is None
+    assert raw.statements[-1].endswith('WHERE "t356"."delivery"."tenant_id" = $4 RETURNING *')
+    skipped = await upsert(
+        mine, DELIVERY, {"event_id": "e1"}, conflict=["event_id"], tenant_in_conflict=False
+    )
+    assert skipped is None
+    stored = await raw.fetch("SELECT * FROM t356.delivery WHERE event_id = 'e1'")
+    assert [dict(row) for row in stored] == [theirs]
+    own = await upsert(
+        mine,
+        DELIVERY,
+        {"event_id": "e2", "status": "a"},
+        conflict=["event_id"],
+        update=["status"],
+        tenant_in_conflict=False,
+    )
+    again = await upsert(
+        mine,
+        DELIVERY,
+        {"event_id": "e2", "status": "c"},
+        conflict=["event_id"],
+        update=["status"],
+        tenant_in_conflict=False,
+    )
+    assert own is not None
+    assert again is not None
+    assert (again["id"], again["status"]) == (own["id"], "c")
+    with pytest.raises(WriteError, match="tenant_in_conflict"):
+        await upsert(
+            mine,
+            DELIVERY,
+            {"event_id": "e3"},
+            conflict=["tenant_id", "event_id"],
+            tenant_in_conflict=False,
+        )
+
+
+async def test_an_untargeted_upsert_skips_any_conflict(
+    conn: TenantConnection, raw: _Counting
+) -> None:
+    await insert(conn, ITEM, {"code": "AI"})
+    raw.statements.clear()
+    rows = await upsert_many(conn, ITEM, [{"code": "AI"}, {"code": "AJ"}], conflict=None)
+    assert [row["code"] for row in rows] == ["AJ"]
+    assert raw.statements[-1].endswith("ON CONFLICT DO NOTHING RETURNING *")
+    with pytest.raises(WriteError, match="untargeted"):
+        await upsert(conn, ITEM, {"code": "AK"}, conflict=None, update=["qty"])
+
+
+async def test_in_rows_matches_composite_keys(conn: TenantConnection) -> None:
+    await insert_many(
+        conn,
+        ITEM,
+        [
+            {"code": "AL", "status": "open"},
+            {"code": "AM", "status": "open"},
+            {"code": "AN", "status": "void"},
+        ],
+    )
+    pairs = InRows([("AL", "open"), ("AN", "open"), ("AM", None)])
+    changed = await update_where(conn, ITEM, {"qty": 3}, {("code", "status"): pairs})
+    assert [row["code"] for row in changed] == ["AL"]
+    assert await delete_where(conn, ITEM, {("code", "status"): InRows([])}) == []
+    removed = await delete_where(conn, ITEM, {("code", "status"): InRows([("AN", "void")])})
+    assert [row["code"] for row in removed] == ["AN"]
+    with pytest.raises(WriteError, match="InRows"):
+        await delete_where(conn, ITEM, {"code": InRows([("AL",)])})
+    with pytest.raises(WriteError, match="takes InRows"):
+        await delete_where(conn, ITEM, {("code", "status"): "x"})
+    with pytest.raises(WriteError, match="2 columns"):
+        await delete_where(conn, ITEM, {("code", "status"): InRows([("AL",)])})
+
+
+async def test_raw_pre_read_takes_in_rows(conn: TenantConnection, recorder: _Recorder) -> None:
+    row = await insert(conn, ITEM, {"code": "AO", "status": "open"})
+    recorder.events.clear()
+    await raw_write(
+        conn,
+        ITEM,
+        "DELETE FROM t356.item WHERE tenant_id = $1 AND code = 'AO' RETURNING *",
+        conn.tenant_id,
+        op="delete",
+        pre_read={("code", "status"): InRows([("AO", "open")])},
+    )
+    assert recorder.of("before")[0].changes == [RowChange(row, None)]
+
+
+# ---------------------------------------------------------------------------
+# Pre-reads, empty matches and other tenants' rows (item 14)
+# ---------------------------------------------------------------------------
+async def test_the_upsert_pre_read_locks_the_conflicting_rows(
+    conn: TenantConnection, raw: _Counting, recorder: _Recorder
+) -> None:
+    await insert(conn, ITEM, {"code": "AP"})
+    raw.statements.clear()
+    await upsert(conn, ITEM, {"code": "AP", "qty": 1}, conflict=["code"], update=["qty"])
+    pre_read, statement = raw.statements
+    assert pre_read.startswith('SELECT * FROM "t356"."item"')
+    assert pre_read.endswith("FOR UPDATE")
+    assert statement.startswith('INSERT INTO "t356"."item"')
+
+
+async def test_writes_matching_no_row_fire_no_hooks(
+    conn: TenantConnection, recorder: _Recorder
+) -> None:
+    assert await update_where(conn, ITEM, {"qty": 1}, {"code": "nope"}) == []
+    assert await delete_where(conn, ITEM, {"code": "nope"}) == []
+    assert recorder.events == []
+
+
+async def test_delete_and_upsert_leave_another_tenants_rows_alone(
+    raw: _Counting, tenant: UUID
+) -> None:
+    other = uuid.uuid4()
+    theirs = await insert(TenantConnection(raw, other), ITEM, {"code": "AQ", "qty": 9})
+    mine = TenantConnection(raw, tenant)
+    assert await delete_where(mine, ITEM, {"code": "AQ"}) == []
+    row = await upsert(mine, ITEM, {"code": "AQ", "qty": 1}, conflict=["code"], update=["qty"])
+    assert row is not None
+    assert row["id"] != theirs["id"]
+    stored = await raw.fetchrow("SELECT * FROM t356.item WHERE id = $1", theirs["id"])
+    assert dict(stored) == theirs
+
+
+async def test_the_counting_wrapper_counts_every_statement(raw: _Counting) -> None:
+    await raw.execute("SELECT 1")
+    await raw.executemany("SELECT $1::int", [(1,), (2,)])
+    assert raw.statements == ["SELECT 1", "SELECT $1::int"]

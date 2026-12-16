@@ -1,0 +1,561 @@
+"""The write operations: validation, tenant injection and the hook protocol.
+
+Each function validates against the :class:`~erp_core.data.Table`, resolves
+the tenant, fires the table's before/after hooks
+(:mod:`erp_core.data.write_hooks`) around the statement and leaves the
+statement itself to the :class:`~erp_core.data.RowStore` behind the
+connection (Postgres, or the in-memory double).
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Mapping, Sequence
+from typing import Any
+from uuid import UUID
+
+from erp_core.data.connection import TenantConnection, TenantScopeError
+from erp_core.data.write_hooks import RowChange, WriteEvent, WriteOp, WriteWhen, write_hooks
+from erp_core.data.writes.expressions import (
+    Excluded,
+    Expr,
+    InRows,
+    Predicate,
+    Where,
+    WhereKey,
+    WriteError,
+    identifier,
+)
+from erp_core.data.writes.rowstore import RowStore, Upsert, check_index_where, store_for
+from erp_core.data.writes.table import Table
+
+__all__ = [
+    "delete",
+    "delete_where",
+    "insert",
+    "insert_many",
+    "raw_write",
+    "update",
+    "update_where",
+    "upsert",
+    "upsert_many",
+]
+
+_RETURNING_ALL = re.compile(r"\bRETURNING\s+\*\s*;?\s*$", re.IGNORECASE)
+
+
+# ---------------------------------------------------------------------------
+# Validation shared by every store
+# ---------------------------------------------------------------------------
+def _resolve_tenant(connection: Any, table: Table, tenant_id: UUID | str | None) -> UUID | None:
+    """The tenant a write on ``table`` is confined to (``None`` for global tables)."""
+    scoped = connection.tenant_id if isinstance(connection, TenantConnection) else None
+    wanted = UUID(str(tenant_id)) if tenant_id is not None else None
+    if wanted is not None and scoped is not None and wanted != scoped:
+        raise TenantScopeError(f"write to {table.name} names another tenant than its connection")
+    if table.tenant_column is None:
+        return None
+    resolved = wanted or scoped
+    if resolved is None:
+        raise WriteError(f"{table.name} is a tenant table: pass a TenantConnection or tenant_id")
+    return resolved
+
+
+def _check_values(table: Table, values: Mapping[str, Any], op: str) -> None:
+    for name, value in values.items():
+        if name == table.tenant_column:
+            raise WriteError(f"{table.name}.{name} is set by the write layer, omit it")
+        table.column(name)
+        if isinstance(value, Predicate):
+            raise WriteError(f"{type(value).__name__} is a predicate, not a value")
+        if isinstance(value, Expr):
+            if op not in value.allowed:
+                raise WriteError(f"{type(value).__name__} cannot be used in an {op}")
+            for column in value.columns():
+                table.column(column)
+
+
+def _check_where(table: Table, where: Where) -> None:
+    for key, value in where.items():
+        if isinstance(key, tuple):
+            if not isinstance(value, InRows):
+                raise WriteError(f"a column tuple {key!r} takes InRows")
+            for column in key:
+                table.column(column)
+            value.check_width(len(key))
+            continue
+        table.column(key)
+        if isinstance(value, InRows):
+            raise WriteError("InRows is keyed by a tuple of columns")
+        if isinstance(value, Expr):
+            raise WriteError(f"{type(value).__name__} is a value, not a predicate")
+        if isinstance(value, Predicate):
+            for column in value.columns():
+                table.column(column)
+
+
+def _key_of(row: Mapping[str, Any], columns: Sequence[str]) -> tuple[str, ...]:
+    return tuple(str(row.get(column)) for column in columns)
+
+
+def _key_where(table: Table, key: Any) -> dict[WhereKey, Any]:
+    if isinstance(key, Mapping):
+        if set(key) != set(table.key):
+            raise WriteError(f"{table.name} is keyed by {', '.join(table.key)}")
+        return {str(name): value for name, value in key.items()}
+    if len(table.key) == 1:
+        return {table.key[0]: key}
+    values = tuple(key)
+    if len(values) != len(table.key):
+        raise WriteError(f"{table.name} is keyed by {', '.join(table.key)}")
+    return {name: value for name, value in zip(table.key, values, strict=True)}  # noqa: C416 widens the key type
+
+
+def _with_key(table: Table, key: Any, where: Where | None) -> dict[WhereKey, Any]:
+    condition = _key_where(table, key)
+    condition.update((where or {}).items())
+    return condition
+
+
+def _pair(
+    old_rows: Sequence[dict[str, Any]], new_rows: Sequence[dict[str, Any]], key: Sequence[str]
+) -> list[RowChange]:
+    old_by_key = {_key_of(row, key): row for row in old_rows}
+    return [RowChange(old_by_key.get(_key_of(row, key)), row) for row in new_rows]
+
+
+# ---------------------------------------------------------------------------
+# Hook firing
+# ---------------------------------------------------------------------------
+class _Hooks:
+    """The hooks of one write call: which apply to the tenant, and firing them."""
+
+    __slots__ = ("_connection", "_enabled", "_op", "_raw", "_table", "_tenant", "active")
+
+    def __init__(
+        self,
+        connection: Any,
+        table: Table,
+        tenant: UUID | None,
+        op: WriteOp,
+        *,
+        enabled: frozenset[str] | None,
+        raw: bool,
+    ) -> None:
+        if tenant is not None and not isinstance(connection, TenantConnection):
+            connection = TenantConnection(connection, tenant)  # hooks never get it unscoped
+        self._connection = connection
+        self._table = table
+        self._tenant = tenant
+        self._op: WriteOp = op
+        self._enabled = enabled
+        self._raw = raw
+        self.active = any(
+            enabled is None or registration.module is None or registration.module in enabled
+            for when in ("before", "after")
+            for registration in write_hooks.registrations(table.name, when)
+        )
+
+    @classmethod
+    async def open(
+        cls,
+        connection: Any,
+        store: RowStore,
+        table: Table,
+        tenant: UUID | None,
+        op: WriteOp,
+        *,
+        raw: bool = False,
+    ) -> _Hooks:
+        """The hooks for a write; loads the tenant's modules only for module hooks."""
+        enabled: frozenset[str] | None = None
+        if tenant is not None and write_hooks.modules(table.name):
+            enabled = await store.enabled_modules(tenant)
+        return cls(connection, table, tenant, op, enabled=enabled, raw=raw)
+
+    async def fire(
+        self,
+        when: WriteWhen,
+        changes: list[RowChange],
+        assignments: dict[str, Any] | None = None,
+    ) -> None:
+        """Run the hooks at ``when`` (nothing when no row is affected)."""
+        if not changes:
+            return
+        event = WriteEvent(
+            table=self._table.name,
+            op=self._op,
+            when=when,
+            changes=changes,
+            connection=self._connection,
+            tenant_id=self._tenant,
+            raw=self._raw,
+            assignments=assignments if assignments is not None else {},
+        )
+        await write_hooks.fire(event, enabled=self._enabled)
+
+
+# ---------------------------------------------------------------------------
+# Inserts
+# ---------------------------------------------------------------------------
+async def insert(
+    connection: Any,
+    table: Table,
+    values: Mapping[str, Any],
+    *,
+    tenant_id: UUID | str | None = None,
+) -> dict[str, Any]:
+    """Insert one row and return it as stored."""
+    rows = await insert_many(connection, table, [values], tenant_id=tenant_id)
+    return rows[0]
+
+
+async def insert_many(
+    connection: Any,
+    table: Table,
+    rows: Iterable[Mapping[str, Any]],
+    *,
+    tenant_id: UUID | str | None = None,
+) -> list[dict[str, Any]]:
+    """Insert rows with one multi-row statement per batch; return them as stored.
+
+    A column missing from some rows takes its default there. Before hooks
+    may change the values of the rows (``change.new``) before they are
+    written.
+    """
+    pending = [dict(row) for row in rows]
+    if not pending:
+        return []
+    tenant = _resolve_tenant(connection, table, tenant_id)
+    store = store_for(connection)
+    hooks = await _Hooks.open(connection, store, table, tenant, "insert")
+    async with store.atomic():
+        if hooks.active:
+            changes = [RowChange(None, row) for row in pending]
+            await hooks.fire("before", changes)
+            pending = [dict(change.new or {}) for change in changes]
+        for row in pending:
+            _check_values(table, row, "insert")
+        stored = await store.insert_rows(table, tenant, pending)
+        if hooks.active:
+            await hooks.fire("after", [RowChange(None, row) for row in stored])
+    return stored
+
+
+# ---------------------------------------------------------------------------
+# Upserts
+# ---------------------------------------------------------------------------
+async def upsert(
+    connection: Any,
+    table: Table,
+    values: Mapping[str, Any],
+    *,
+    conflict: Sequence[str] | None,
+    update: Sequence[str] | Mapping[str, Any] | None = None,
+    conflict_where: Where | None = None,
+    tenant_in_conflict: bool = True,
+    tenant_id: UUID | str | None = None,
+) -> dict[str, Any] | None:
+    """Insert one row or resolve its conflict; see :func:`upsert_many`."""
+    rows = await upsert_many(
+        connection,
+        table,
+        [values],
+        conflict=conflict,
+        update=update,
+        conflict_where=conflict_where,
+        tenant_in_conflict=tenant_in_conflict,
+        tenant_id=tenant_id,
+    )
+    return rows[0] if rows else None
+
+
+def _conflict_target(
+    table: Table, conflict: Sequence[str] | None, *, tenant_in_conflict: bool
+) -> tuple[list[str] | None, list[str]]:
+    """The ``ON CONFLICT`` columns (``None``: untargeted) and the natural key."""
+    if conflict is None:
+        return None, []
+    keys = [identifier("conflict column", column) for column in conflict]
+    if not keys:
+        raise WriteError("an upsert needs its conflict columns (or conflict=None)")
+    natural = [column for column in keys if column != table.tenant_column]
+    for column in natural:
+        table.column(column)
+    if table.tenant_column is not None:
+        if not tenant_in_conflict and table.tenant_column in keys:
+            raise WriteError(
+                f"tenant_in_conflict=False but the conflict names {table.tenant_column}"
+            )
+        if tenant_in_conflict and table.tenant_column not in keys:
+            keys.insert(0, table.tenant_column)
+    return keys, natural
+
+
+async def upsert_many(
+    connection: Any,
+    table: Table,
+    rows: Iterable[Mapping[str, Any]],
+    *,
+    conflict: Sequence[str] | None,
+    update: Sequence[str] | Mapping[str, Any] | None = None,
+    conflict_where: Where | None = None,
+    tenant_in_conflict: bool = True,
+    tenant_id: UUID | str | None = None,
+) -> list[dict[str, Any]]:
+    """``INSERT ... ON CONFLICT``, one statement per batch; return the rows written.
+
+    Args:
+        connection: The caller's connection (normally ``tx.connection``).
+        table: The table.
+        rows: The rows to insert.
+        conflict: The unique key; the tenant column is added for tenant
+            tables. ``None`` is an untargeted ``ON CONFLICT DO NOTHING``:
+            a row that violates any unique constraint is skipped
+            (``update`` must be ``None``).
+        update: The columns to overwrite from the proposed row
+            (``EXCLUDED``), or a mapping of column to value or expression
+            (:class:`Increment`, :class:`AddExcluded`, :data:`NOW`, ...);
+            ``None`` means ``DO NOTHING``, and then only the inserted rows
+            come back.
+        conflict_where: Names a partial unique index by its predicate
+            (``{"company_id": None}``, ``{"kind": "theme"}``, ``{"target":
+            Like("theme/%")}``; literals only, Postgres infers the index).
+        tenant_in_conflict: ``False`` for a unique key without the tenant
+            column (a globally unique key such as a delivery id): the
+            conflict target is ``conflict`` as given, and the ``DO UPDATE``
+            only touches a conflicting row of the writing tenant (``WHERE
+            <table>.tenant_id = $n``). A row conflicting with another
+            tenant's row is neither inserted nor updated, and not returned.
+        tenant_id: The tenant, when ``connection`` is not tenant-scoped.
+
+    Before hooks see the existing row as ``old`` (``None`` when the row is
+    new; always ``None`` for an untargeted upsert, which cannot know the
+    conflicting constraint), the row proposed for insertion as ``new``, and
+    the ``DO UPDATE SET`` as ``event.assignments``.
+    """
+    pending = [dict(row) for row in rows]
+    if not pending:
+        return []
+    tenant = _resolve_tenant(connection, table, tenant_id)
+    keys, natural = _conflict_target(table, conflict, tenant_in_conflict=tenant_in_conflict)
+    assignments: dict[str, Any] = (
+        {}
+        if update is None
+        else dict(update)
+        if isinstance(update, Mapping)
+        else dict.fromkeys(update, Excluded())
+    )
+    index_where = dict(conflict_where or {})
+    if keys is None and (assignments or index_where):
+        raise WriteError("an untargeted upsert (conflict=None) can only DO NOTHING")
+    _check_values(table, assignments, "upsert")
+    check_index_where(table, index_where)
+    store = store_for(connection)
+    hooks = await _Hooks.open(connection, store, table, tenant, "upsert")
+    async with store.atomic():
+        old_rows: list[dict[str, Any]] = []
+        if hooks.active:
+            if keys is not None:
+                old_rows = await store.select_conflicting(
+                    table, tenant, natural, pending, index_where
+                )
+            old_by_key = {_key_of(row, natural): row for row in old_rows}
+            changes = [
+                RowChange(old_by_key.get(_key_of(row, natural)) if keys else None, row)
+                for row in pending
+            ]
+            await hooks.fire("before", changes, assignments)
+            pending = [dict(change.new or {}) for change in changes]
+            if keys is None and assignments:
+                raise WriteError("an untargeted upsert (conflict=None) can only DO NOTHING")
+            _check_values(table, assignments, "upsert")
+        for row in pending:
+            _check_values(table, row, "insert")
+        plan = Upsert(
+            target=keys,
+            assignments=assignments,
+            index_where=index_where,
+            tenant_guard=not tenant_in_conflict,
+        )
+        stored = await store.upsert_rows(table, tenant, pending, plan)
+        if hooks.active:
+            after = (
+                _pair(old_rows, stored, natural)
+                if keys is not None
+                else [RowChange(None, row) for row in stored]
+            )
+            await hooks.fire("after", after, dict(assignments))
+    return stored
+
+
+# ---------------------------------------------------------------------------
+# Updates
+# ---------------------------------------------------------------------------
+async def update(
+    connection: Any,
+    table: Table,
+    key: Any,
+    values: Mapping[str, Any],
+    *,
+    where: Where | None = None,
+    tenant_id: UUID | str | None = None,
+) -> dict[str, Any] | None:
+    """Update the row with ``key`` (and the extra ``where``); ``None`` if none matched."""
+    condition = _with_key(table, key, where)
+    rows = await update_where(connection, table, values, condition, tenant_id=tenant_id)
+    return rows[0] if rows else None
+
+
+async def update_where(
+    connection: Any,
+    table: Table,
+    values: Mapping[str, Any],
+    where: Where,
+    *,
+    tenant_id: UUID | str | None = None,
+) -> list[dict[str, Any]]:
+    """Set ``values`` on every row ``where`` matches (one statement); return them.
+
+    Before hooks may add or change assignments through
+    ``event.assignments`` (checked again afterwards); no hook fires when no
+    row matches.
+    """
+    if not values:
+        raise WriteError(f"an update of {table.name} needs at least one value")
+    _check_values(table, values, "update")
+    _check_where(table, where)
+    tenant = _resolve_tenant(connection, table, tenant_id)
+    store = store_for(connection)
+    hooks = await _Hooks.open(connection, store, table, tenant, "update")
+    assignments = dict(values)
+    async with store.atomic():
+        old_rows: list[dict[str, Any]] = []
+        if hooks.active:
+            old_rows = await store.select_locked(table, tenant, where)
+            preview = [RowChange(row, {**row, **assignments}) for row in old_rows]
+            await hooks.fire("before", preview, assignments)
+            if not assignments:
+                raise WriteError(f"an update of {table.name} needs at least one value")
+            _check_values(table, assignments, "update")
+        stored = await store.update_rows(table, tenant, assignments, where)
+        if hooks.active:
+            await hooks.fire("after", _pair(old_rows, stored, table.key), dict(assignments))
+    return stored
+
+
+# ---------------------------------------------------------------------------
+# Deletes
+# ---------------------------------------------------------------------------
+async def delete(
+    connection: Any,
+    table: Table,
+    key: Any,
+    *,
+    where: Where | None = None,
+    tenant_id: UUID | str | None = None,
+) -> dict[str, Any] | None:
+    """Delete the row with ``key`` (and the extra ``where``); return it, or ``None``."""
+    condition = _with_key(table, key, where)
+    rows = await delete_where(connection, table, condition, tenant_id=tenant_id)
+    return rows[0] if rows else None
+
+
+async def delete_where(
+    connection: Any,
+    table: Table,
+    where: Where,
+    *,
+    tenant_id: UUID | str | None = None,
+) -> list[dict[str, Any]]:
+    """Delete every row ``where`` matches (one statement); return the deleted rows."""
+    _check_where(table, where)
+    tenant = _resolve_tenant(connection, table, tenant_id)
+    store = store_for(connection)
+    hooks = await _Hooks.open(connection, store, table, tenant, "delete")
+    async with store.atomic():
+        if hooks.active:
+            old_rows = await store.select_locked(table, tenant, where)
+            await hooks.fire("before", [RowChange(row, None) for row in old_rows])
+        stored = await store.delete_rows(table, tenant, where)
+        if hooks.active:
+            await hooks.fire("after", [RowChange(row, None) for row in stored])
+    return stored
+
+
+# ---------------------------------------------------------------------------
+# The escape hatch
+# ---------------------------------------------------------------------------
+async def raw_write(
+    connection: Any,
+    table: Table,
+    sql: str,
+    *args: Any,
+    op: WriteOp,
+    pre_read: Where | None = None,
+    tenant_id: UUID | str | None = None,
+) -> list[dict[str, Any]]:
+    """Run a write the API cannot express, still firing ``table``'s hooks.
+
+    For statements such as ``INSERT ... SELECT``, a queue claim with ``FOR
+    UPDATE SKIP LOCKED`` or a retention purge. ``sql`` writes ``table``
+    (``op`` says how) and is bound like any statement, so the tenant guard
+    of a :class:`~erp_core.data.TenantConnection` still checks it. Returns
+    the rows the statement returns (none without ``RETURNING``).
+
+    When the table has hooks, ``sql`` must end in ``RETURNING *`` and:
+
+    - ``op="update"`` / ``"delete"`` must pass ``pre_read``, the predicate
+      selecting the rows it may touch: they are read ``FOR UPDATE`` and
+      the before hooks get them as ``old`` (``new`` is ``None``) before the
+      statement runs; after hooks pair them with the returned rows;
+    - ``op="insert"`` (``INSERT ... SELECT``): the inserted rows are only
+      known once the statement ran, so the statement runs inside a
+      savepoint, then the before hooks get ``RowChange(None, row)`` for
+      each returned row, then the after hooks the same. "Before" here
+      means before the write can commit: a raising hook rolls the
+      savepoint back, so the rows are gone even if the caller catches the
+      error. Changing ``new`` in such a before hook does nothing;
+    - ``op="upsert"`` must pass ``pre_read`` too (the rows it may
+      conflict with, read ``FOR UPDATE``); the statement runs inside a
+      savepoint and the before hooks then get ``RowChange(old, row)`` per
+      returned row, ``old`` being the pre-read row with the same key or
+      ``None`` for an inserted row: the shape of a typed upsert's after
+      event, since the proposed rows of raw SQL are unknown. After hooks
+      get the same pairs.
+
+    Every call site is allow-listed with a reason in
+    ``tools/ci/raw_write_allowlist.toml``.
+    """
+    tenant = _resolve_tenant(connection, table, tenant_id)
+    store = store_for(connection)
+    hooks = await _Hooks.open(connection, store, table, tenant, op, raw=True)
+    if not hooks.active:
+        return await store.run_raw(sql, args)
+    if not _RETURNING_ALL.search(sql):
+        raise WriteError(f"{table.name} has write hooks: the raw statement must RETURNING *")
+    if op == "insert":
+        async with store.savepoint():
+            stored = await store.run_raw(sql, args)
+            await hooks.fire("before", [RowChange(None, dict(row)) for row in stored])
+            await hooks.fire("after", [RowChange(None, row) for row in stored])
+        return stored
+    if pre_read is None:
+        raise WriteError(f"{table.name} has write hooks: a raw {op} needs pre_read")
+    _check_where(table, pre_read)
+    old_rows = await store.select_locked(table, tenant, pre_read)
+    if op == "upsert":
+        async with store.savepoint():
+            stored = await store.run_raw(sql, args)
+            await hooks.fire("before", _pair(old_rows, [dict(row) for row in stored], table.key))
+            await hooks.fire("after", _pair(old_rows, stored, table.key))
+        return stored
+    await hooks.fire("before", [RowChange(row, None) for row in old_rows])
+    stored = await store.run_raw(sql, args)
+    after = (
+        [RowChange(row, None) for row in stored]
+        if op == "delete"
+        else _pair(old_rows, stored, table.key)
+    )
+    await hooks.fire("after", after)
+    return stored

@@ -19,6 +19,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Protocol
 from uuid import UUID
 
+from erp_core.data.write_hooks import clear_enabled_modules_cache
 from erp_core.sdk.backend import load_entry_point
 from erp_core.testing.identity import create_identity_user, delete_identity_user
 from erp_core.testing.memory import (
@@ -26,7 +27,7 @@ from erp_core.testing.memory import (
     memory_engine,
     override_documents,
 )
-from erp_core.testing.tables import InMemoryTables, NoDatabaseError
+from erp_core.testing.tables import InMemoryTables, MemoryTransaction, NoDatabaseError
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -37,6 +38,7 @@ __all__ = [
     "InMemoryDocuments",
     "InMemoryTables",
     "IntegrationHost",
+    "MemoryTransaction",
     "NoDatabaseError",
     "clear_module_enabled_cache",
     "create_app",
@@ -75,5 +77,6 @@ def create_app(*, module_routers: tuple[RouterRegistration, ...] | None = None) 
 
 
 def clear_module_enabled_cache(*, tenant_id: UUID | str | None = None) -> None:
-    """Forget the app's cached module enablement after a test flips a module."""
+    """Forget the cached module enablement (the app's and the write hooks') after a flip."""
+    clear_enabled_modules_cache(tenant_id)
     _host().clear_module_enabled_cache(tenant_id=tenant_id)
