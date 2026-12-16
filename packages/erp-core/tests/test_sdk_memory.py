@@ -57,17 +57,22 @@ async def test_tenants_never_see_each_others_documents(docs: InMemoryDocuments) 
     tenant_a, tenant_b = memory_engine(), memory_engine()
     created = await _widget(tenant_a)
     document_id = UUID(created["id"])
+    submitted = UUID((await _widget(tenant_a))["id"])
+    await sdk.submit_document(tenant_a, ENTITY, submitted, {"version": 1})
 
-    with pytest.raises(errors.NotFound):
+    with pytest.raises(errors.NotFound) as missing:
         await sdk.read_document(tenant_b, ENTITY, document_id)
     with pytest.raises(errors.NotFound):
         await sdk.patch_document(tenant_b, ENTITY, document_id, {"version": 1, "x": 1})
     with pytest.raises(errors.NotFound):
         await sdk.submit_document(tenant_b, ENTITY, document_id, {"version": 1})
+    with pytest.raises(errors.NotFound):
+        await sdk.cancel_document(tenant_b, ENTITY, submitted, {"version": 2})
+    assert (missing.value.code, missing.value.params) == ("not_found", {"entity": ENTITY})
     assert (await sdk.list_documents(tenant_b, ENTITY))["items"] == []
     # Name counters are per tenant too, like naming series.
     assert (await _widget(tenant_b))["name"] == "W-00001"
-    assert len(docs.documents(tenant_a.tenant_id, ENTITY)) == 1
+    assert [row["docstatus"] for row in docs.documents(tenant_a.tenant_id, ENTITY)] == [0, 1]
 
 
 async def test_patch_needs_the_current_version(docs: InMemoryDocuments) -> None:
@@ -76,12 +81,43 @@ async def test_patch_needs_the_current_version(docs: InMemoryDocuments) -> None:
     document_id = UUID(created["id"])
 
     patched = await sdk.patch_document(engine, ENTITY, document_id, {"version": 1, "x": "y"})
-    with pytest.raises(errors.ConflictError):
+    with pytest.raises(errors.ConflictError) as stale:
         await sdk.patch_document(engine, ENTITY, document_id, {"version": 1, "x": "z"})
+    with pytest.raises(errors.ValidationError) as missing:
+        await sdk.patch_document(engine, ENTITY, document_id, {"x": "z"})
+    with pytest.raises(errors.ValidationError) as not_int:
+        await sdk.patch_document(engine, ENTITY, document_id, {"version": "2", "x": "z"})
 
     assert patched["x"] == "y"
     assert patched["version"] == 2
+    assert stale.value.code == "stale_version"
+    assert stale.value.details["current_version"] == 2
+    assert (missing.value.code, not_int.value.code) == ("required", "invalid")
     assert docs.documents(engine.tenant_id, ENTITY)[0]["x"] == "y"
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["id", "tenant_id", "name", "docstatus", "owner_id", "created_at", "modified_by", "version"],
+)
+async def test_standard_columns_are_read_only(docs: InMemoryDocuments, field: str) -> None:
+    engine = memory_engine()
+    created = await _widget(engine)
+
+    with pytest.raises(errors.ValidationError) as on_create:
+        await _widget(engine, **{field: "forged"})
+    if field != "version":
+        with pytest.raises(errors.ValidationError) as on_patch:
+            await sdk.patch_document(
+                engine, ENTITY, UUID(created["id"]), {"version": 1, field: "forged"}
+            )
+        assert on_patch.value.field_errors[0]["field"] == field
+
+    assert (on_create.value.code, on_create.value.params) == ("invalid", {"entity": ENTITY})
+    assert on_create.value.field_errors == [
+        {"field": field, "code": "invalid", "message": f"field {field!r} is read-only"}
+    ]
+    assert docs.documents(engine.tenant_id, ENTITY) == [created]
 
 
 async def test_submit_and_cancel_walk_the_docstatus(docs: InMemoryDocuments) -> None:
@@ -90,14 +126,61 @@ async def test_submit_and_cancel_walk_the_docstatus(docs: InMemoryDocuments) -> 
 
     with pytest.raises(errors.ValidationError):
         await sdk.cancel_document(engine, ENTITY, document_id, {"version": 1})
-    submitted = await sdk.submit_document(engine, ENTITY, document_id, {"version": 1})
-    with pytest.raises(errors.ImmutableDocument):
+    with pytest.raises(errors.ConflictError) as stale:
+        await sdk.submit_document(engine, ENTITY, document_id, {"version": 7})
+    submitted = await sdk.submit_document(
+        engine, ENTITY, document_id, {"version": 1, "widget_name": "ignored"}
+    )
+    with pytest.raises(errors.ValidationError) as frozen:
         await sdk.patch_document(engine, ENTITY, document_id, {"version": 2, "x": 1})
+    with pytest.raises(errors.ValidationError):
+        await sdk.submit_document(engine, ENTITY, document_id, {"version": 2})
     cancelled = await sdk.cancel_document(engine, ENTITY, document_id, {"version": 2})
+    with pytest.raises(errors.ValidationError) as read_only:
+        await sdk.patch_document(engine, ENTITY, document_id, {"version": 3, "x": 1})
 
+    assert stale.value.details["current_version"] == 1
     assert (submitted["docstatus"], cancelled["docstatus"]) == (1, 2)
+    assert submitted["widget_name"] == "Acme"  # lifecycle bodies carry only ``version``
+    assert frozen.value.field_errors[0]["field"] == "x"
+    assert read_only.value.field_errors[0]["field"] == "docstatus"
     assert cancelled["version"] == 3
     assert len(docs.documents(engine.tenant_id, ENTITY)) == 1
+
+
+async def test_allow_on_submit_fields_stay_writable() -> None:
+    docs = InMemoryDocuments(allow_on_submit={ENTITY: {"phone"}})
+    with docs.install():
+        engine = memory_engine()
+        document_id = UUID((await _widget(engine))["id"])
+        await sdk.submit_document(engine, ENTITY, document_id, {"version": 1})
+
+        patched = await sdk.patch_document(
+            engine, ENTITY, document_id, {"version": 2, "phone": "+36-1-555-0100"}
+        )
+
+    assert (patched["phone"], patched["docstatus"], patched["version"]) == ("+36-1-555-0100", 1, 3)
+
+
+async def test_store_is_isolated_from_callers(docs: InMemoryDocuments) -> None:
+    engine = memory_engine()
+    values: dict[str, Any] = {"widget_name": "Acme", "tags": ["a"]}
+    created = await sdk.create_document(engine, ENTITY, values)
+    document_id = UUID(created["id"])
+
+    values["tags"].append("from-input")
+    created["tags"].append("from-create")
+    (await sdk.read_document(engine, ENTITY, document_id))["tags"].append("from-read")
+    (await sdk.list_documents(engine, ENTITY))["items"][0]["tags"].append("from-list")
+    docs.documents(engine.tenant_id, ENTITY)[0]["tags"].append("from-inspection")
+    body: dict[str, Any] = {"version": 1, "meta": {"k": "v"}}
+    patched = await sdk.patch_document(engine, ENTITY, document_id, body)
+    body["meta"]["k"] = "changed"
+    patched["meta"]["k"] = "changed-too"
+
+    stored = await sdk.read_document(engine, ENTITY, document_id)
+    assert stored["tags"] == ["a"]
+    assert stored["meta"] == {"k": "v"}
 
 
 async def test_denied_rights_raise_permission_denied(docs: InMemoryDocuments) -> None:

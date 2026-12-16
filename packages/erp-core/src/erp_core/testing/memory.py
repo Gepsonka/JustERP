@@ -17,10 +17,19 @@ What it models, so tests stay honest about what they prove:
 - documents as the engine returns them: ``id``, ``name`` (prefix plus a
   per-tenant counter), ``version``, ``docstatus``, ``owner_id``, timestamps,
   values serialized to JSON scalars (UUID, Decimal, dates as strings);
-- optimistic locking (``ConflictError`` on a stale ``version``), the
-  draft / submitted / cancelled ``docstatus`` steps and read-only
-  non-drafts (``ImmutableDocument``);
-- denied rights (:meth:`InMemoryDocuments.deny`) for permission branches.
+- the engine's write rules and errors (same exception classes, ``code`` and
+  ``params``): standard columns (``id``, ``tenant_id``, ``name``,
+  ``docstatus``, ``owner_id``, ``created_*``, ``modified_*``, ...) in a
+  create or patch body are a ``ValidationError`` (``invalid``); a missing
+  or non-integer ``version`` is a ``ValidationError``; a stale one a
+  ``ConflictError`` (``stale_version`` on patch, ``details.current_version``);
+  ``NotFound`` carries ``not_found`` with ``{"entity": ...}``;
+- the draft / submitted / cancelled ``docstatus`` steps: a submitted
+  document only takes ``allow_on_submit`` fields, a cancelled one nothing;
+  submit and cancel bodies use only ``version``, like the engine;
+- denied rights (:meth:`InMemoryDocuments.deny`) for permission branches;
+- isolation of the store: documents are deep-copied in and out, so a test
+  mutating a returned dict never changes what is stored.
 
 What it does not model: metadata (field types, required fields, links),
 hooks and controllers, record rules, naming series, audit and outbox. Those
@@ -31,6 +40,7 @@ tests. Anything that touches the database (``tx.connection``,
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, date, datetime, time
@@ -50,6 +60,26 @@ from erp_core.sdk.backend import DocumentBackend, _documents_override
 __all__ = ["InMemoryDocuments", "NoDatabaseError", "memory_engine", "override_documents"]
 
 _DRAFT, _SUBMITTED, _CANCELLED = 0, 1, 2
+
+#: Engine-owned columns a create or patch body may never carry (the
+#: engine's ``STANDARD_COLUMNS``): they are read-only there too.
+STANDARD_COLUMNS: frozenset[str] = frozenset(
+    {
+        "id",
+        "tenant_id",
+        "name",
+        "docstatus",
+        "workflow_state",
+        "owner_id",
+        "created_at",
+        "created_by",
+        "modified_at",
+        "modified_by",
+        "version",
+        "custom",
+        "deleted_at",
+    }
+)
 
 
 @contextmanager
@@ -119,8 +149,16 @@ def _jsonable(value: Any) -> Any:
 class InMemoryDocuments(DocumentBackend):
     """A :class:`~erp_core.sdk.backend.DocumentBackend` keeping documents in memory."""
 
-    def __init__(self, *, name_prefixes: Mapping[str, str] | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        name_prefixes: Mapping[str, str] | None = None,
+        allow_on_submit: Mapping[str, set[str] | frozenset[str]] | None = None,
+    ) -> None:
         self._prefixes = dict(name_prefixes or {})
+        self._allow_on_submit = {
+            key: frozenset(value) for key, value in (allow_on_submit or {}).items()
+        }
         self._rows: dict[tuple[UUID, str], dict[str, dict[str, Any]]] = {}
         self._counters: dict[tuple[UUID, str], int] = {}
         self._denied: set[tuple[str, str]] = set()
@@ -137,8 +175,8 @@ class InMemoryDocuments(DocumentBackend):
         self._denied.add((entity_key, right))
 
     def documents(self, tenant_id: UUID, entity_key: str) -> list[dict[str, Any]]:
-        """Every stored document of one tenant and entity, in creation order."""
-        return [dict(row) for row in self._table(tenant_id, entity_key).values()]
+        """Every stored document of one tenant and entity, in creation order (copies)."""
+        return [copy.deepcopy(row) for row in self._table(tenant_id, entity_key).values()]
 
     # -- DocumentBackend -----------------------------------------------------------
     @override
@@ -151,11 +189,7 @@ class InMemoryDocuments(DocumentBackend):
         fields: str | None = None,
     ) -> dict[str, Any]:
         self._check(entity_key, "read")
-        document = dict(self._stored(engine, entity_key, document_id))
-        if fields is None:
-            return document
-        keep = {name.strip() for name in fields.split(",") if name.strip()} | {"id", "name"}
-        return {key: value for key, value in document.items() if key in keep}
+        return _project(self._stored(engine, entity_key, document_id), fields)
 
     @override
     async def list_documents(
@@ -177,12 +211,7 @@ class InMemoryDocuments(DocumentBackend):
         self._check(entity_key, "read")
         rows = list(self._table(engine.tenant_id, entity_key).values())
         start = int(cursor) if cursor else 0
-        page = rows[start : start + limit]
-        if fields is not None:
-            keep = {name.strip() for name in fields.split(",") if name.strip()} | {"id", "name"}
-            page = [{key: value for key, value in row.items() if key in keep} for row in page]
-        else:
-            page = [dict(row) for row in page]
+        page = [_project(row, fields) for row in rows[start : start + limit]]
         more = start + limit < len(rows)
         return {"items": page, "next_cursor": str(start + limit) if more else None}
 
@@ -191,58 +220,89 @@ class InMemoryDocuments(DocumentBackend):
         self, engine: EngineHandle, entity_key: str, values: dict[str, Any]
     ) -> dict[str, Any]:
         self._check(entity_key, "create")
+        _reject_standard_columns(entity_key, values)
         key = (engine.tenant_id, entity_key)
         self._counters[key] = self._counters.get(key, 0) + 1
         prefix = self._prefixes.get(entity_key, entity_key.rpartition(".")[2].upper())
-        now = datetime.now(UTC)
+        now = datetime.now(UTC).isoformat()
+        actor = str(engine.user_id)
         document = {
-            **_jsonable(values),
+            **_jsonable(copy.deepcopy(values)),
             "id": str(uuid4()),
             "tenant_id": str(engine.tenant_id),
-            "name": values.get("name") or f"{prefix}-{self._counters[key]:05d}",
+            "name": f"{prefix}-{self._counters[key]:05d}",
             "docstatus": _DRAFT,
             "version": 1,
-            "owner_id": str(engine.user_id),
-            "created_by": str(engine.user_id),
-            "modified_by": str(engine.user_id),
-            "created_at": now.isoformat(),
-            "modified_at": now.isoformat(),
+            "owner_id": actor,
+            "created_by": actor,
+            "modified_by": actor,
+            "created_at": now,
+            "modified_at": now,
         }
         self._table(engine.tenant_id, entity_key)[document["id"]] = document
-        return dict(document)
+        return copy.deepcopy(document)
 
     @override
     async def patch_document(
         self, engine: EngineHandle, entity_key: str, document_id: UUID, body: dict[str, Any]
     ) -> dict[str, Any]:
+        expected = _require_version(body, f"PATCH {entity_key}", coded=True)
         self._check(entity_key, "write")
-        stored = self._locked(engine, entity_key, document_id, body)
-        if stored["docstatus"] != _DRAFT:
-            raise errors.ImmutableDocument(f"{entity_key} {stored['name']} is not a draft")
+        stored = self._stored(engine, entity_key, document_id)
         changes = {key: value for key, value in body.items() if key != "version"}
-        return self._stamp(engine, stored, _jsonable(changes))
+        if stored["docstatus"] == _CANCELLED:
+            raise errors.ValidationError(
+                f"{entity_key} {stored['name']} is cancelled and read-only in v0",
+                field_errors=[
+                    {"field": "docstatus", "message": "cancelled documents cannot be changed"}
+                ],
+            )
+        if stored["docstatus"] == _SUBMITTED:
+            frozen = sorted(set(changes) - self._allow_on_submit.get(entity_key, frozenset()))
+            if frozen:
+                raise errors.ValidationError(
+                    f"{entity_key} {stored['name']} is submitted:"
+                    f" {len(frozen)} field(s) cannot change after submit",
+                    field_errors=[
+                        {"field": key, "message": f"field {key!r} is frozen after submit"}
+                        for key in frozen
+                    ],
+                )
+        _check_version(entity_key, stored, expected, code="stale_version")
+        _reject_standard_columns(entity_key, changes)
+        return self._stamp(engine, stored, _jsonable(copy.deepcopy(changes)))
 
     @override
     async def submit_document(
         self, engine: EngineHandle, entity_key: str, document_id: UUID, body: dict[str, Any]
     ) -> dict[str, Any]:
-        return await self._transition(
-            engine, entity_key, document_id, body, right="submit", source=_DRAFT, target=_SUBMITTED
-        )
+        expected = _require_version(body, f"submit {entity_key}")
+        self._check(entity_key, "submit")
+        stored = self._stored(engine, entity_key, document_id)
+        if stored["docstatus"] != _DRAFT:
+            raise errors.ValidationError(
+                f"{entity_key} {stored['name']} is already submitted or cancelled",
+                field_errors=[{"field": "docstatus", "message": "only drafts can be submitted"}],
+            )
+        _check_version(entity_key, stored, expected)
+        return self._stamp(engine, stored, {"docstatus": _SUBMITTED})
 
     @override
     async def cancel_document(
         self, engine: EngineHandle, entity_key: str, document_id: UUID, body: dict[str, Any]
     ) -> dict[str, Any]:
-        return await self._transition(
-            engine,
-            entity_key,
-            document_id,
-            body,
-            right="cancel",
-            source=_SUBMITTED,
-            target=_CANCELLED,
-        )
+        expected = _require_version(body, f"cancel {entity_key}")
+        self._check(entity_key, "cancel")
+        stored = self._stored(engine, entity_key, document_id)
+        if stored["docstatus"] != _SUBMITTED:
+            raise errors.ValidationError(
+                f"{entity_key} {stored['name']} is not submitted",
+                field_errors=[
+                    {"field": "docstatus", "message": "only submitted documents can be cancelled"}
+                ],
+            )
+        _check_version(entity_key, stored, expected)
+        return self._stamp(engine, stored, {"docstatus": _CANCELLED})
 
     @override
     async def ensure_document_right(
@@ -257,7 +317,8 @@ class InMemoryDocuments(DocumentBackend):
     ) -> dict[str, Any]:
         del engine  # no metadata in the double: values pass as given
         self._check(entity_key, "create")
-        return dict(values)
+        _reject_standard_columns(entity_key, values)
+        return copy.deepcopy(dict(values))
 
     # -- internals -----------------------------------------------------------------
     def _table(self, tenant_id: UUID, entity_key: str) -> dict[str, dict[str, Any]]:
@@ -271,16 +332,10 @@ class InMemoryDocuments(DocumentBackend):
         # Keyed by the caller's tenant: another tenant's id is simply absent.
         stored = self._table(engine.tenant_id, entity_key).get(str(document_id))
         if stored is None:
-            raise errors.NotFound(f"{entity_key} {document_id} not found")
-        return stored
-
-    def _locked(
-        self, engine: EngineHandle, entity_key: str, document_id: UUID, body: Mapping[str, Any]
-    ) -> dict[str, Any]:
-        stored = self._stored(engine, entity_key, document_id)
-        if body.get("version") != stored["version"]:
-            raise errors.ConflictError(
-                f"{entity_key} {stored['name']} was modified (version {stored['version']})"
+            raise errors.NotFound(
+                f"Unknown {entity_key} document {document_id}",
+                code="not_found",
+                params={"entity": entity_key},
             )
         return stored
 
@@ -291,24 +346,66 @@ class InMemoryDocuments(DocumentBackend):
         stored["version"] += 1
         stored["modified_by"] = str(engine.user_id)
         stored["modified_at"] = datetime.now(UTC).isoformat()
-        return dict(stored)
+        return copy.deepcopy(stored)
 
-    async def _transition(
-        self,
-        engine: EngineHandle,
-        entity_key: str,
-        document_id: UUID,
-        body: dict[str, Any],
-        *,
-        right: str,
-        source: int,
-        target: int,
-    ) -> dict[str, Any]:
-        self._check(entity_key, right)
-        stored = self._locked(engine, entity_key, document_id, body)
-        if stored["docstatus"] != source:
-            raise errors.ValidationError(
-                f"{entity_key} {stored['name']} cannot {right} from docstatus {stored['docstatus']}"
-            )
-        changes = {key: value for key, value in body.items() if key != "version"}
-        return self._stamp(engine, stored, {**_jsonable(changes), "docstatus": target})
+
+def _project(document: Mapping[str, Any], fields: str | None) -> dict[str, Any]:
+    """A deep copy of ``document``, limited to ``fields`` (plus ``id``/``name``)."""
+    if fields is None:
+        return copy.deepcopy(dict(document))
+    keep = {name.strip() for name in fields.split(",") if name.strip()} | {"id", "name"}
+    return copy.deepcopy({key: value for key, value in document.items() if key in keep})
+
+
+def _reject_standard_columns(entity_key: str, values: Mapping[str, Any]) -> None:
+    """The engine's read-only check: standard columns never come from a body."""
+    # A patch strips its ``version`` lock before this check, like the engine.
+    denied = sorted(key for key in values if key in STANDARD_COLUMNS)
+    if denied:
+        raise errors.ValidationError(
+            f"Invalid {entity_key} document: {len(denied)} field problem(s)",
+            field_errors=[
+                {"field": key, "code": "invalid", "message": f"field {key!r} is read-only"}
+                for key in denied
+            ],
+            code="invalid",
+            params={"entity": entity_key},
+        )
+
+
+def _require_version(body: Mapping[str, Any], action: str, *, coded: bool = False) -> int:
+    """The optimistic-lock ``version`` a patch or lifecycle body must carry."""
+    if "version" not in body:
+        raise errors.ValidationError(
+            f"{action} requires the current 'version'",
+            field_errors=[
+                {"field": "version", "message": "this field is required"}
+                | ({"code": "required"} if coded else {})
+            ],
+            code="required" if coded else None,
+        )
+    expected = body["version"]
+    if isinstance(expected, bool) or not isinstance(expected, int):
+        raise errors.ValidationError(
+            f"{action} needs an integer 'version'",
+            field_errors=[
+                {"field": "version", "message": "must be an integer"}
+                | ({"code": "invalid"} if coded else {})
+            ],
+            code="invalid" if coded else None,
+        )
+    return expected
+
+
+def _check_version(
+    entity_key: str, stored: Mapping[str, Any], expected: int, *, code: str | None = None
+) -> None:
+    """``ConflictError`` with ``details.current_version`` on a stale ``version``."""
+    if stored["version"] != expected:
+        conflict = errors.ConflictError(
+            f"{entity_key} {stored['name']} was modified concurrently"
+            f" (current version: {stored['version']})",
+            code=code,
+        )
+        conflict.details["current_version"] = stored["version"]
+        raise conflict
