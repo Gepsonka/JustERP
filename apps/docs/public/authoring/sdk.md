@@ -299,14 +299,20 @@ tenant_in_conflict=...)`. They return the stored rows as dicts
   (`insert`, `update`, `delete`, `upsert`), `when` (`before`, `after`),
   `changes` (a list of `RowChange(old, new)`: `old` is `None` for an
   insert, `new` is `None` for a delete), `assignments` (the `SET` of an
-  update or upsert; `assigned` lists its columns), `connection` (always
-  tenant-scoped), `tenant_id` and `raw` (a `raw_write`). In a before hook,
+  update or upsert; `assigned` lists its columns), `connection` (tenant-scoped for a
+  tenant table, the caller's connection for a global table), `tenant_id` and `raw` (a `raw_write`). In a before hook,
   `new` of an update is the old row with the assigned values laid over it
   (expressions shown unevaluated). A before hook may change the values of
   inserted rows in `change.new` and add or change `event.assignments` (for
   example a version bump), which are checked again before the statement
-  runs; raising rolls the whole transaction back. A table without hooks
-  costs nothing extra.
+  runs. A write with hooks runs, statement and hooks, in a savepoint: a
+  raising hook undoes the write even if the caller catches the error. A
+  table without hooks costs nothing extra (no savepoint either). Whether
+  your module is enabled is read on the writer's connection, once per
+  transaction, and only when one of your hooks watches the written table.
+  With `tenant_in_conflict=False` a before hook of an upsert may see
+  `RowChange(None, proposed)` for a row that is then neither inserted nor
+  updated, because another tenant holds the key.
 - **Escape hatch.** A statement the API cannot express (`INSERT ... SELECT`,
   a purge with a sub-select) runs through `sdk.raw_write(conn, table, sql,
 *args, op=..., pre_read=...)`, which returns what the statement returns

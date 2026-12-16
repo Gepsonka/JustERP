@@ -42,7 +42,6 @@ from erp_core.data.write_hooks import (
     WriteHookRegistry,
     after_write,
     before_write,
-    clear_enabled_modules_cache,
     write_hooks,
 )
 from erp_core.data.writes import (
@@ -123,7 +122,6 @@ __all__ = [
     "analyze",
     "before_write",
     "check_tenant_scope",
-    "clear_enabled_modules_cache",
     "delete",
     "delete_where",
     "guard_mode",

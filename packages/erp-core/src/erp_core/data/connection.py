@@ -153,13 +153,34 @@ def _shorten(sql: str, limit: int = 400) -> str:
 class TenantConnection:
     """An engine connection confined to one tenant (see the module docstring)."""
 
-    __slots__ = ("_connection", "_tenant_id")
+    __slots__ = ("_connection", "_enabled_modules", "_tenant_id")
 
     def __init__(self, connection: Any, tenant_id: UUID) -> None:
         if isinstance(connection, TenantConnection):
             connection = connection.unscoped
         self._connection = connection
         self._tenant_id = tenant_id
+        self._enabled_modules: frozenset[str] | None = None
+
+    @property
+    def enabled_modules_memo(self) -> frozenset[str] | None:
+        """The tenant's enabled modules as read in this transaction (``None``: not read yet).
+
+        The write layer fills it the first time a module write hook watches
+        a written table (:mod:`erp_core.data.write_hooks`). A
+        ``TenantConnection`` lives for one transaction, so the memo does too;
+        code that changes the tenant's enablement inside the transaction
+        calls :meth:`forget_enabled_modules`.
+        """
+        return self._enabled_modules
+
+    @enabled_modules_memo.setter
+    def enabled_modules_memo(self, modules: frozenset[str] | None) -> None:
+        self._enabled_modules = modules
+
+    def forget_enabled_modules(self) -> None:
+        """Drop the enablement memo: the next module-hooked write reads it again."""
+        self._enabled_modules = None
 
     @property
     def tenant_id(self) -> UUID:

@@ -14,7 +14,6 @@ from typing import Any, Final, override
 from uuid import UUID
 
 from erp_core.data.connection import TenantConnection
-from erp_core.data.write_hooks import cached_enabled_modules
 from erp_core.data.writes.expressions import (
     Binder,
     Expr,
@@ -137,10 +136,11 @@ class RowStore:
         raise NotImplementedError
 
     def atomic(self) -> AbstractAsyncContextManager[Any]:
-        """Wraps one write call: undo its partial changes when it raises.
+        """Wraps one write call no hook applies to: undo its partial changes when it raises.
 
         Postgres needs nothing here (a failed statement aborts the caller's
-        transaction); the double restores its rows.
+        transaction); the double restores its rows. A write with hooks runs
+        in :meth:`savepoint` instead.
         """
         return nullcontext()
 
@@ -386,14 +386,28 @@ class SqlStore(RowStore):
 
     @override
     async def enabled_modules(self, tenant: UUID) -> frozenset[str] | None:
-        async def load() -> frozenset[str]:
-            rows = await self._connection.fetch(
-                "SELECT module FROM meta.tenant_module WHERE tenant_id = $1 AND state = 'enabled'",
-                tenant,
-            )
-            return frozenset(str(row["module"]) for row in rows)
+        """Read on the caller's connection, so the transaction's own changes count.
 
-        return await cached_enabled_modules(tenant, load)
+        On a :class:`TenantConnection` of ``tenant`` the result is memoized
+        for its transaction (:attr:`TenantConnection.enabled_modules_memo`);
+        a plain connection reads it per write call.
+        """
+        connection = self._connection
+        scoped: TenantConnection | None = (
+            connection
+            if isinstance(connection, TenantConnection) and connection.tenant_id == tenant
+            else None
+        )
+        if scoped is not None and scoped.enabled_modules_memo is not None:
+            return scoped.enabled_modules_memo
+        rows = await connection.fetch(
+            "SELECT module FROM meta.tenant_module WHERE tenant_id = $1 AND state = 'enabled'",
+            tenant,
+        )
+        enabled = frozenset(str(row["module"]) for row in rows)
+        if scoped is not None:
+            scoped.enabled_modules_memo = enabled
+        return enabled
 
     @override
     def savepoint(self) -> AbstractAsyncContextManager[Any]:

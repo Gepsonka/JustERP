@@ -38,7 +38,6 @@ from erp_core.data import (
     NOW,
     Append,
     Table,
-    clear_enabled_modules_cache,
     insert,
     raw_write,
     update,
@@ -1616,8 +1615,10 @@ async def _run_uninstall(conn: asyncpg.Connection, job_id: UUID, module: str) ->
     )
     # Platform work across every tenant that enabled the module: one
     # statement on the platform's owner connection (allow-listed raw write);
-    # write hooks still fire once per tenant.
-    disabled = await raw_write(
+    # write hooks still fire once per tenant. ``conn`` is a plain
+    # connection, so each tenant's module hooks read enablement per call:
+    # there is no transaction memo to drop afterwards.
+    await raw_write(
         conn,
         TENANT_MODULE,
         "update meta.tenant_module set state = 'disabled', updated_at = now()"
@@ -1627,8 +1628,6 @@ async def _run_uninstall(conn: asyncpg.Connection, job_id: UUID, module: str) ->
         pre_read={"module": module, "state": "enabled"},
         all_tenants=True,
     )
-    for row in disabled:
-        clear_enabled_modules_cache(row["tenant_id"])
     count = await conn.fetchval(
         "select count(*) from meta.tenant_module where module = $1 and state = 'disabled'", module
     )

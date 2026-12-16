@@ -5,10 +5,14 @@ Every write to a kernel or module table goes through
 for the written table, **inside the caller's transaction**:
 
 - a *before* hook runs after the affected rows were read (``SELECT ... FOR
-  UPDATE``) and before the statement; raising aborts the write, and the
-  caller's whole transaction rolls back;
+  UPDATE``) and before the statement; raising aborts the write;
 - an *after* hook runs after the statement with the stored rows
-  (``RETURNING *``); raising rolls the transaction back too.
+  (``RETURNING *``); raising undoes the write.
+
+A write that any hook applies to runs, statement and hooks, inside a
+savepoint: a raising hook rolls back the write and everything its hooks
+wrote, even when the caller catches the error and goes on with its
+transaction. A write without hooks takes no savepoint.
 
 A hook is called **once per statement batch** with every affected row as a
 :class:`RowChange` (``old``/``new``), never once per row, so a bulk write
@@ -26,7 +30,11 @@ In a before hook:
   ``SET`` of the statement, the same for every row of the batch;
 - for an upsert, ``old`` is the conflicting row (``None`` when the row is
   new), ``new`` the row proposed for insertion (a hook may change it), and
-  :attr:`WriteEvent.assignments` the ``DO UPDATE SET``;
+  :attr:`WriteEvent.assignments` the ``DO UPDATE SET``. With
+  ``tenant_in_conflict=False`` ``old`` is only looked up among the writing
+  tenant's rows, so a before hook may see ``RowChange(None, proposed)`` for
+  a row that is then neither inserted nor updated, because another tenant
+  holds the key (the after hooks do not see that row);
 - for a delete, ``new`` is ``None``.
 
 The layer checks the assignments again after the before hooks, with the
@@ -37,9 +45,16 @@ A table without hooks pays nothing: no pre-read, one statement per batch.
 
 Hooks are process-wide and keyed by the table's ``schema.table`` name. A
 hook registered with its owning ``module`` runs only for tenants that have
-that module enabled (enablement is cached per tenant for
-:data:`ENABLED_MODULES_TTL_SECONDS`, and only loaded when a module hook
-watches the written table); kernel hooks (``module=None``) always run.
+that module enabled; kernel hooks (``module=None``) always run. Enablement
+is read only when a module hook watches the written table, on the caller's
+connection (so a module enabled earlier in the same transaction counts),
+and memoized for the transaction on its
+:class:`~erp_core.data.TenantConnection`
+(:attr:`~erp_core.data.TenantConnection.enabled_modules_memo`; per write
+call on a plain connection). Code that changes enablement inside a
+transaction drops the memo
+(:meth:`~erp_core.data.TenantConnection.forget_enabled_modules`), as
+:mod:`erp_core.modules.lifecycle` does.
 Register them when the owning module's code is imported or set up::
 
     from erp_core.data import WriteEvent, after_write
@@ -52,17 +67,15 @@ Register them when the owning module's code is imported or set up::
 
 from __future__ import annotations
 
-import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Final, Literal
+from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID
 
 if TYPE_CHECKING:
     from erp_core.data.writes import Table
 
 __all__ = [
-    "ENABLED_MODULES_TTL_SECONDS",
     "HookRegistration",
     "RowChange",
     "WriteEvent",
@@ -72,18 +85,11 @@ __all__ = [
     "WriteWhen",
     "after_write",
     "before_write",
-    "cached_enabled_modules",
-    "clear_enabled_modules_cache",
     "write_hooks",
 ]
 
 type WriteOp = Literal["insert", "update", "delete", "upsert"]
 type WriteWhen = Literal["before", "after"]
-
-#: How long one tenant's enabled modules stay cached for module hooks. A
-#: module enabled or disabled by another process shows up after this; an
-#: in-process change can clear it at once (:func:`clear_enabled_modules_cache`).
-ENABLED_MODULES_TTL_SECONDS: Final = 15.0
 
 
 @dataclass(slots=True)
@@ -190,10 +196,6 @@ class WriteHookRegistry:
         """The registrations for ``table`` at ``when`` (empty when none)."""
         return tuple(self._hooks.get((table, when), ()))
 
-    def hooks(self, table: str, when: WriteWhen) -> Sequence[WriteHook]:
-        """The hooks for ``table`` at ``when``, whatever their module."""
-        return tuple(registration.hook for registration in self.registrations(table, when))
-
     def has_hooks(self, table: str) -> bool:
         """Whether any hook watches ``table`` (decides the pre-read)."""
         return (table, "before") in self._hooks or (table, "after") in self._hooks
@@ -244,30 +246,3 @@ def after_write(
         return hook
 
     return decorate
-
-
-# ---------------------------------------------------------------------------
-# Module enablement for module hooks
-# ---------------------------------------------------------------------------
-_enabled_cache: dict[UUID, tuple[float, frozenset[str]]] = {}
-
-
-async def cached_enabled_modules(
-    tenant: UUID, load: Callable[[], Awaitable[frozenset[str]]]
-) -> frozenset[str]:
-    """The tenant's enabled modules, from the cache or ``load``."""
-    now = time.monotonic()
-    hit = _enabled_cache.get(tenant)
-    if hit is not None and hit[0] > now:
-        return hit[1]
-    enabled = await load()
-    _enabled_cache[tenant] = (now + ENABLED_MODULES_TTL_SECONDS, enabled)
-    return enabled
-
-
-def clear_enabled_modules_cache(tenant_id: UUID | str | None = None) -> None:
-    """Forget cached enablement: every tenant, or one (after enabling a module)."""
-    if tenant_id is None:
-        _enabled_cache.clear()
-    else:
-        _enabled_cache.pop(UUID(str(tenant_id)), None)

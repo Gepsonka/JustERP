@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Mapping, Sequence
+from contextlib import AbstractAsyncContextManager
 from typing import Any, Literal
 from uuid import UUID
 
@@ -144,6 +145,7 @@ class _Hooks:
     ) -> None:
         if tenant is not None and not isinstance(connection, TenantConnection):
             connection = TenantConnection(connection, tenant)  # hooks never get it unscoped
+            connection.enabled_modules_memo = enabled  # memoized for this call only
         self._connection = connection
         self._table = table
         self._tenant = tenant
@@ -172,6 +174,15 @@ class _Hooks:
         if tenant is not None and write_hooks.modules(table.name):
             enabled = await store.enabled_modules(tenant)
         return cls(connection, table, tenant, op, enabled=enabled, raw=raw)
+
+    def atomic(self, store: RowStore) -> AbstractAsyncContextManager[Any]:
+        """What the write call runs in: a savepoint when a hook applies.
+
+        A raising hook then undoes the statement even when the caller
+        catches the error and goes on with its transaction. Without hooks
+        there is no savepoint and no extra statement.
+        """
+        return store.savepoint() if self.active else store.atomic()
 
     async def fire(
         self,
@@ -229,7 +240,7 @@ async def insert_many(
     tenant = _resolve_tenant(connection, table, tenant_id)
     store = store_for(connection)
     hooks = await _Hooks.open(connection, store, table, tenant, "insert")
-    async with store.atomic():
+    async with hooks.atomic(store):
         if hooks.active:
             changes = [RowChange(None, row) for row in pending]
             await hooks.fire("before", changes)
@@ -353,7 +364,7 @@ async def upsert_many(
     check_index_where(table, index_where)
     store = store_for(connection)
     hooks = await _Hooks.open(connection, store, table, tenant, "upsert")
-    async with store.atomic():
+    async with hooks.atomic(store):
         old_rows: list[dict[str, Any]] = []
         if hooks.active:
             if keys is not None:
@@ -429,7 +440,7 @@ async def update_where(
     store = store_for(connection)
     hooks = await _Hooks.open(connection, store, table, tenant, "update")
     assignments = dict(values)
-    async with store.atomic():
+    async with hooks.atomic(store):
         old_rows: list[dict[str, Any]] = []
         if hooks.active:
             old_rows = await store.select_locked(table, tenant, where)
@@ -473,7 +484,7 @@ async def delete_where(
     tenant = _resolve_tenant(connection, table, tenant_id)
     store = store_for(connection)
     hooks = await _Hooks.open(connection, store, table, tenant, "delete")
-    async with store.atomic():
+    async with hooks.atomic(store):
         if hooks.active:
             old_rows = await store.select_locked(table, tenant, where)
             await hooks.fire("before", [RowChange(row, None) for row in old_rows])

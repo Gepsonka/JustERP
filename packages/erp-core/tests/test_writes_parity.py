@@ -10,6 +10,7 @@ left in the table, without generated ids.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -281,11 +282,9 @@ async def s_raising_after_hook(conn: Any) -> Any:
     await sdk.insert(conn, T, {"code": "a", "qty": 1})
     registration = sdk.write_hooks.register(T, refuse, when="after")
     try:
-        try:
-            async with conn.transaction():
-                await sdk.update_where(conn, T, {"qty": 2}, {})
-        except RuntimeError:
-            pass
+        # Caught: the write's own savepoint already undid it.
+        with contextlib.suppress(RuntimeError):
+            await sdk.update_where(conn, T, {"qty": 2}, {})
     finally:
         registration.remove()
     return "caught"

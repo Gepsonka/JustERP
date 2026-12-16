@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import os
 import uuid
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from datetime import timedelta
 from decimal import Decimal
 from typing import Any
@@ -52,8 +52,10 @@ from erp_core.data import (
     upsert_many,
     write_hooks,
 )
-from erp_core.data.write_hooks import clear_enabled_modules_cache
+from erp_core.data.write_hooks import WriteWhen
 from erp_core.data.writes import rowstore
+from erp_core.modules.activation import DisablePlan, EnablePlan
+from erp_core.modules.lifecycle import apply_disable_plan, apply_enable_plan
 
 ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 ENGINE_DSN = os.environ.get(
@@ -130,6 +132,7 @@ class _Counting:
     def __init__(self, connection: asyncpg.Connection) -> None:
         self._connection = connection
         self.statements: list[str] = []
+        self.savepoints = 0
 
     async def fetch(self, query: str, *args: Any) -> list[Any]:
         self.statements.append(query)
@@ -144,6 +147,10 @@ class _Counting:
     async def executemany(self, query: str, args: Any) -> None:
         self.statements.append(query)
         await self._connection.executemany(query, args)
+
+    def transaction(self, **kwargs: Any) -> Any:
+        self.savepoints += 1  # inside the test's transaction: a SAVEPOINT
+        return self._connection.transaction(**kwargs)
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._connection, name)
@@ -799,7 +806,6 @@ async def test_module_hooks_follow_the_tenants_enabled_modules(raw: _Counting) -
         " VALUES ($1, 't356mod', 'enabled')",
         with_module,
     )
-    clear_enabled_modules_cache()
     calls: list[tuple[str, UUID | None]] = []
 
     async def module_hook(event: WriteEvent) -> None:
@@ -812,16 +818,16 @@ async def test_module_hooks_follow_the_tenants_enabled_modules(raw: _Counting) -
         write_hooks.register(ITEM, module_hook, when="after", module="t356mod"),
         write_hooks.register(ITEM, kernel_hook, when="after"),
     ]
+    scoped = TenantConnection(raw, with_module)
     try:
-        await insert(TenantConnection(raw, with_module), ITEM, {"code": "AE"})
+        await insert(scoped, ITEM, {"code": "AE"})
         await insert(TenantConnection(raw, without), ITEM, {"code": "AE"})
         raw.statements.clear()
-        await insert(TenantConnection(raw, with_module), ITEM, {"code": "AF"})
-        assert len(raw.statements) == 1  # enablement is cached per tenant
+        await insert(scoped, ITEM, {"code": "AF"})
+        assert len(raw.statements) == 1  # enablement is memoized for the transaction
     finally:
         for registration in registrations:
             registration.remove()
-        clear_enabled_modules_cache()
     assert calls == [
         ("module", with_module),
         ("kernel", with_module),
@@ -1071,7 +1077,6 @@ async def test_raw_write_across_tenants_follows_each_tenants_modules(raw: _Count
         " VALUES ($1, 't356mod', 'enabled')",
         with_module,
     )
-    clear_enabled_modules_cache()
     seen: list[UUID | None] = []
 
     async def module_hook(event: WriteEvent) -> None:
@@ -1089,7 +1094,6 @@ async def test_raw_write_across_tenants_follows_each_tenants_modules(raw: _Count
         )
     finally:
         registration.remove()
-        clear_enabled_modules_cache()
     assert len(deleted) == 2
     assert seen == [with_module]
 
@@ -1120,3 +1124,191 @@ async def test_the_counting_wrapper_counts_every_statement(raw: _Counting) -> No
     await raw.execute("SELECT 1")
     await raw.executemany("SELECT $1::int", [(1,), (2,)])
     assert raw.statements == ["SELECT 1", "SELECT $1::int"]
+
+
+# ---------------------------------------------------------------------------
+# Module enablement: read in the caller's transaction, memoized per transaction
+# ---------------------------------------------------------------------------
+async def _new_tenant(connection: Any) -> UUID:
+    tenant_id = uuid.uuid4()
+    await connection.execute(
+        "INSERT INTO core.tenant (id, name, slug) VALUES ($1, 'T', $2)",
+        tenant_id,
+        f"t356-{tenant_id.hex[:12]}",
+    )
+    return tenant_id
+
+
+def _enable(module: str) -> EnablePlan:
+    return EnablePlan(to_enable=(module,), already_enabled=())
+
+
+def _disable(module: str) -> DisablePlan:
+    return DisablePlan(target=module, to_disable=(module,), unaffected=())
+
+
+class _ModuleHook:
+    """An after hook on ``ITEM`` owned by ``t356mod`` that records its tenants."""
+
+    def __init__(self) -> None:
+        self.fired: list[UUID | None] = []
+        self._registration = write_hooks.register(ITEM, self._hook, when="after", module="t356mod")
+
+    async def _hook(self, event: WriteEvent) -> None:
+        self.fired.append(event.tenant_id)
+
+    def remove(self) -> None:
+        self._registration.remove()
+
+
+def _enablement_reads(raw: _Counting) -> int:
+    return sum("meta.tenant_module" in statement for statement in raw.statements)
+
+
+async def test_enabling_in_the_same_transaction_runs_the_module_hook_at_once(
+    raw: _Counting,
+) -> None:
+    tenant_id = await _new_tenant(raw)
+    await raw.execute(
+        "INSERT INTO meta.tenant_module (tenant_id, module, state)"
+        " VALUES ($1, 't356mod', 'disabled')",
+        tenant_id,
+    )
+    scoped = TenantConnection(raw, tenant_id)
+    hook = _ModuleHook()
+    try:
+        await insert(scoped, ITEM, {"code": "EN1"})  # warms the memo: disabled
+        assert hook.fired == []
+        assert scoped.enabled_modules_memo == frozenset()
+        await apply_enable_plan(scoped, tenant_id=tenant_id, plan=_enable("t356mod"), modules={})
+        assert scoped.enabled_modules_memo is None  # dropped by the enable
+        await insert(scoped, ITEM, {"code": "EN2"})
+        raw.statements.clear()
+        await insert(scoped, ITEM, {"code": "EN3"})
+    finally:
+        hook.remove()
+    assert hook.fired == [tenant_id, tenant_id]
+    assert _enablement_reads(raw) == 0  # memoized for the rest of the transaction
+
+
+async def test_disabling_in_the_same_transaction_stops_the_module_hook(raw: _Counting) -> None:
+    tenant_id = await _new_tenant(raw)
+    scoped = TenantConnection(raw, tenant_id)
+    hook = _ModuleHook()
+    try:
+        await apply_enable_plan(scoped, tenant_id=tenant_id, plan=_enable("t356mod"), modules={})
+        await insert(scoped, ITEM, {"code": "DS1"})
+        await apply_disable_plan(scoped, tenant_id=tenant_id, plan=_disable("t356mod"))
+        await insert(scoped, ITEM, {"code": "DS2"})
+    finally:
+        hook.remove()
+    assert hook.fired == [tenant_id]
+
+
+@pytest_asyncio.fixture
+async def committed_tenant(schema: None) -> AsyncIterator[UUID]:
+    """A committed tenant (the enablement changes below commit too)."""
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        tenant_id = await _new_tenant(admin)
+        yield tenant_id
+    finally:
+        await admin.execute("DELETE FROM t356.item WHERE tenant_id = $1", tenant_id)
+        await admin.execute("DELETE FROM meta.tenant_module WHERE tenant_id = $1", tenant_id)
+        await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant_id)
+        await admin.close()
+
+
+async def _write_in_new_transaction(
+    connection: asyncpg.Connection, tenant_id: UUID, code: str
+) -> None:
+    async with connection.transaction():
+        await insert(TenantConnection(connection, tenant_id), ITEM, {"code": code})
+
+
+async def test_enablement_committed_elsewhere_counts_in_the_next_transaction(
+    committed_tenant: UUID,
+) -> None:
+    tenant_id = committed_tenant
+    writer = await asyncpg.connect(ENGINE_DSN, statement_cache_size=0)
+    other = await asyncpg.connect(ENGINE_DSN, statement_cache_size=0)
+    hook = _ModuleHook()
+    try:
+        await _write_in_new_transaction(writer, tenant_id, "CE1")  # disabled: skipped
+        await apply_enable_plan(other, tenant_id=tenant_id, plan=_enable("t356mod"), modules={})
+        await _write_in_new_transaction(writer, tenant_id, "CE2")
+        assert hook.fired == [tenant_id]  # no process-wide cache keeps the old answer
+        await apply_disable_plan(other, tenant_id=tenant_id, plan=_disable("t356mod"))
+        await _write_in_new_transaction(writer, tenant_id, "CE3")
+        assert hook.fired == [tenant_id]  # disabled: the hook stops at once
+    finally:
+        hook.remove()
+        await writer.close()
+        await other.close()
+
+
+async def test_no_enablement_read_when_no_module_hook_watches_the_table(
+    conn: TenantConnection, raw: _Counting
+) -> None:
+    kernel = _Recorder(ITEM)
+    elsewhere = write_hooks.register(LINE, kernel._hook, when="after", module="t356mod")
+    try:
+        await insert(conn, ITEM, {"code": "NE1"})
+        await update_where(conn, ITEM, {"qty": 1}, {"code": "NE1"})
+        await delete_where(conn, ITEM, {"code": "NE1"})
+    finally:
+        kernel.remove()
+        elsewhere.remove()
+    assert raw.statements
+    assert _enablement_reads(raw) == 0
+    assert conn.enabled_modules_memo is None
+
+
+# ---------------------------------------------------------------------------
+# A raising hook undoes the write even when the caller catches the error
+# ---------------------------------------------------------------------------
+async def _refuse(event: WriteEvent) -> None:
+    raise RuntimeError("refused by the after hook")
+
+
+async def _items(conn: TenantConnection) -> list[tuple[str, int]]:
+    rows = await conn.fetch(
+        "SELECT code, qty FROM t356.item WHERE tenant_id = $1 ORDER BY code", conn.tenant_id
+    )
+    return [(str(row["code"]), int(row["qty"])) for row in rows]
+
+
+@pytest.mark.parametrize("when", ["before", "after"])
+async def test_a_caught_hook_error_leaves_the_pre_write_state(
+    conn: TenantConnection, raw: _Counting, when: WriteWhen
+) -> None:
+    await insert_many(conn, ITEM, [{"code": "CA", "qty": 1}, {"code": "CB", "qty": 2}])
+    before = await _items(conn)
+    registration = write_hooks.register(ITEM, _refuse, when=when)
+    writes: list[Callable[[], Awaitable[Any]]] = [
+        lambda: insert(conn, ITEM, {"code": "CC", "qty": 3}),
+        lambda: update_where(conn, ITEM, {"qty": 9}, {"code": "CA"}),
+        lambda: delete_where(conn, ITEM, {"code": "CB"}),
+        lambda: upsert(conn, ITEM, {"code": "CA", "qty": 7}, conflict=["code"], update=["qty"]),
+        lambda: upsert(conn, ITEM, {"code": "CD", "qty": 4}, conflict=["code"], update=["qty"]),
+    ]
+    raw.savepoints = 0
+    try:
+        for write in writes:
+            with pytest.raises(RuntimeError, match="refused"):
+                await write()
+            assert await _items(conn) == before  # the transaction goes on, unchanged
+    finally:
+        registration.remove()
+    assert raw.savepoints == len(writes)
+
+
+async def test_a_write_without_hooks_takes_no_savepoint(
+    conn: TenantConnection, raw: _Counting
+) -> None:
+    await insert(conn, ITEM, {"code": "NS"})
+    await update_where(conn, ITEM, {"qty": 1}, {"code": "NS"})
+    await upsert(conn, ITEM, {"code": "NS", "qty": 2}, conflict=["code"], update=["qty"])
+    await delete_where(conn, ITEM, {"code": "NS"})
+    assert raw.savepoints == 0
+    assert len(raw.statements) == 4  # one statement per write, nothing else

@@ -209,7 +209,7 @@ async def create_delivery(
         if existing is None:
             raise errors.ConflictError(
                 f"delivery for subscription {subscription_id} and event {event_id}"
-                " belongs to another tenant"
+                " could not be recorded"
             )
         return UUID(str(existing)), False
     return UUID(str(row["delivery_id"])), True
