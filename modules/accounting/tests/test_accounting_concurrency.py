@@ -475,3 +475,65 @@ async def test_posting_and_close_block_each_other(
         await late.close()
         await guard.close()
         await watcher.close()
+
+
+async def test_first_years_of_an_empty_tenant_serialize_and_fail(
+    accounting_tenants: dict[str, Any],
+) -> None:
+    """Two first-year inserts: no year row exists to lock, the tenant row does."""
+    tenant_id = accounting_tenants["other"]["tenant_id"]
+    first = await asyncpg.connect(ADMIN_DSN)
+    second = await asyncpg.connect(ADMIN_DSN)
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        existing = await admin.fetchval(
+            "SELECT count(*) FROM accounting.fiscal_year WHERE tenant_id = $1", tenant_id
+        )
+        assert existing == 0
+
+        def year(name: str, start: date, end: date) -> dict[str, Any]:
+            return {
+                "name": name,
+                "year_name": name,
+                "start_date": start,
+                "end_date": end,
+                "owner_id": tenant_id,
+            }
+
+        first_tx, second_tx = first.transaction(), second.transaction()
+        await first_tx.start()
+        await insert(
+            first,
+            FISCAL_YEAR_TABLE,
+            year("FY-EMPTY-A", date(2050, 1, 1), date(2050, 12, 31)),
+            tenant_id=tenant_id,
+        )
+
+        async def overlapping() -> None:
+            await second_tx.start()
+            await insert(
+                second,
+                FISCAL_YEAR_TABLE,
+                year("FY-EMPTY-B", date(2050, 3, 1), date(2051, 2, 28)),
+                tenant_id=tenant_id,
+            )
+            await second_tx.commit()
+
+        waiter = await second.fetchval("SELECT pg_backend_pid()")
+        task = asyncio.ensure_future(overlapping())
+        await _wait_for_lock(admin, int(waiter))
+        await first_tx.commit()
+        with pytest.raises(errors.ValidationError):
+            await task
+        await second_tx.rollback()
+        names = {
+            row["year_name"]
+            for row in await admin.fetch(
+                "SELECT year_name FROM accounting.fiscal_year WHERE tenant_id = $1", tenant_id
+            )
+        }
+        assert names == {"FY-EMPTY-A"}
+    finally:
+        await first.close()
+        await second.close()
+        await admin.close()

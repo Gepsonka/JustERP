@@ -24,8 +24,9 @@ Refusals keep what users saw from the triggers:
   final guard for every write path.
 
 Concurrency: the fiscal-year overlap check serializes a tenant's checks
-with a transaction-scoped advisory lock (the overlap is between rows that
-may not exist yet, so no row lock can anchor it); the period checks lock
+by locking the tenant's ``core.tenant`` row ``FOR NO KEY UPDATE`` (the
+overlap is between rows that may not exist yet, so the fiscal-year rows
+cannot anchor it; the tenant row always exists); the period checks lock
 their fiscal-year rows ``FOR UPDATE`` in id order (periods of different
 years cannot overlap, because years cannot); postings share-lock the
 covering periods so a concurrent close waits. The voucher balance needs no
@@ -262,9 +263,11 @@ async def fiscal_year_frozen_dates(event: WriteEvent) -> None:
 async def fiscal_year_no_overlap(event: WriteEvent) -> None:
     """Live fiscal years of one tenant never overlap and span at most 18 months.
 
-    Takes a transaction-scoped advisory lock per tenant before the overlap
-    query, so two transactions writing overlapping years can never both
-    commit (the second waits, then sees the first's committed row).
+    Locks the tenant's ``core.tenant`` row ``FOR NO KEY UPDATE`` before the
+    overlap query, so two transactions writing overlapping years can never
+    both commit (the second waits, then sees the first's committed row),
+    also when the tenant has no year yet. ``NO KEY UPDATE`` leaves the
+    ``FOR KEY SHARE`` locks of foreign keys to the tenant unblocked.
     """
     if event.op == "delete" or not _reruns(event, _YEAR_RANGE_COLUMNS):
         return
@@ -277,8 +280,7 @@ async def fiscal_year_no_overlap(event: WriteEvent) -> None:
         if (row["end_date"] - row["start_date"]).days > MAX_YEAR_DAYS:
             raise _rejected(FISCAL_YEAR, f"Fiscal year {row['year_name']} is longer than 18 months")
     await event.connection.execute(
-        "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
-        f"accounting.fiscal_year:{event.tenant_id}",
+        "SELECT 1 FROM core.tenant WHERE id = $1 FOR NO KEY UPDATE", event.tenant_id
     )
     clashing = await _overlapping(event, "accounting.fiscal_year", live)
     for row in live:
