@@ -71,7 +71,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from erp_core import errors
 from erp_core.db import EngineConnection, EngineSettings, EngineTransaction
-from erp_core.kernel.audit import audit_table
+from erp_core.kernel.audit import audit_table, reset_entity_audit
 from erp_core.metadata.customizations import (
     CUSTOMIZATION_KINDS,
     OVERRIDABLE_FIELD_PROPERTIES,
@@ -1819,8 +1819,13 @@ def _enqueue_invalidation(payload: str) -> None:
     without one — plain unit tests — it drains inline.
     """
     global _pending_all, _pending_scheduled
+    scope = _parse_notification(payload)
+    if scope[0] is None:
+        # A platform change (module sync or install): new entity tables and
+        # foreign keys are audited from the next engine transaction on.
+        reset_entity_audit()
     with _cache_lock:
-        _pending_scopes.add(_parse_notification(payload))
+        _pending_scopes.add(scope)
         if len(_pending_scopes) > _PENDING_SCOPE_CAP:
             _pending_scopes.clear()
             _pending_all = True

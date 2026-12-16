@@ -287,7 +287,7 @@ async def ensure_settings_document(
     """Return the tenant's singleton document id, lazily creating it.
 
     Creation seeds the row from the compiled field defaults in the
-    caller's transaction and runs the create hooks, audit trigger and the
+    caller's transaction and runs the create hooks, audit hook and the
     ``created`` outbox event exactly like a resource create. Concurrent
     first reads are idempotent: the insert is ``ON CONFLICT DO NOTHING``
     on the ``(tenant_id)`` unique index from ``core.make_singleton`` and

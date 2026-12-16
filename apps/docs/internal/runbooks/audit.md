@@ -58,12 +58,16 @@ it reads the cascading foreign keys from the catalogue and hooks the delete
 of every parent whose cascade chain reaches an audited table. Before the
 delete it reads the dependent rows (one locked query per table and batch)
 and logs them as `delete` rows, or `update` rows of the nulled columns,
-following the chain through unaudited tables (deleting an identity user
-deletes `core."user"`, which deletes the memberships). Examples: deleting a
+following the chain through unaudited tables (an identity user deleted
+through the engine's write layer deletes `core."user"`, which deletes the
+memberships). Examples: deleting a
 role profile audits its bundle rows, assignments and derived grants;
 deleting a user audits its memberships and grants and nulls `granted_by` on
 grants it made; deleting a print format audits its versions and batches;
-deleting a report nulls `report_run.report`. Deleting a tenant
+deleting a report nulls `report_run.report_id`. Not audited: an account
+deleted by the sign-in service (`apps/auth`, Better Auth `deleteUser`)
+runs in its own process outside the engine, so the memberships and grants
+its cascade removes leave no audit rows. Deleting a tenant
 (`core.tenant`) is not audited: the whole tenant goes.
 
 Not audited, because they bypass the write layer entirely: `COPY` loads

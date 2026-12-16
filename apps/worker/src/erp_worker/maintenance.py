@@ -82,29 +82,32 @@ async def ensure_partitions(connection: Any, months_ahead: int = PARTITIONS_AHEA
         months_ahead,
     )
     wanted = [str(row["name"]) for row in months] + [_DEFAULT]
-    existing = {
-        str(row["relname"])
-        for row in await connection.fetch(
-            "SELECT relname FROM pg_catalog.pg_class"
-            " WHERE relnamespace = 'audit'::regnamespace AND relname = ANY($1::text[])",
-            wanted,
-        )
-    }
     created: list[str] = []
     async with connection.transaction():
+        # Concurrent runs (the scheduler fans out per tenant) serialize here,
+        # then each sees what the previous one created.
+        await _lock_parent(connection)
+        existing = {
+            str(row["relname"])
+            for row in await connection.fetch(
+                "SELECT relname FROM pg_catalog.pg_class"
+                " WHERE relnamespace = 'audit'::regnamespace AND relname = ANY($1::text[])",
+                wanted,
+            )
+        }
         for row in months:
             name = str(row["name"])
             if name in existing or not _MONTHLY.match(name):
                 continue
             lower, upper = _literal(str(row["lower"])), _literal(str(row["upper"]))
             await connection.execute(
-                f"CREATE TABLE audit.{name} PARTITION OF {_PARENT}"
+                f"CREATE TABLE IF NOT EXISTS audit.{name} PARTITION OF {_PARENT}"
                 f" FOR VALUES FROM ({lower}) TO ({upper})"
             )
             created.append(name)
         if _DEFAULT not in existing:
             await connection.execute(
-                f"CREATE TABLE audit.{_DEFAULT} PARTITION OF {_PARENT} DEFAULT"
+                f"CREATE TABLE IF NOT EXISTS audit.{_DEFAULT} PARTITION OF {_PARENT} DEFAULT"
             )
             created.append(_DEFAULT)
     return created
@@ -120,6 +123,19 @@ async def drop_expired_partitions(connection: Any, retention_months: int | None 
     """
     if retention_months is None or retention_months <= 0:
         return []
+    async with connection.transaction():
+        # Serialize with concurrent runs, then read the partitions that are
+        # still attached: one another run detached is gone from the list.
+        await _lock_parent(connection)
+        return await _drop_expired(connection, retention_months)
+
+
+async def _lock_parent(connection: Any) -> None:
+    """Self-conflicting lock on the log: maintenance runs queue, inserts do not."""
+    await connection.execute(f"LOCK TABLE {_PARENT} IN SHARE UPDATE EXCLUSIVE MODE")
+
+
+async def _drop_expired(connection: Any, retention_months: int) -> list[str]:
     rows = await connection.fetch(
         "SELECT c.relname,"
         " substring(pg_get_expr(c.relpartbound, c.oid) from 'TO \\(''([^'']+)''\\)')::timestamptz"
@@ -132,17 +148,16 @@ async def drop_expired_partitions(connection: Any, retention_months: int | None 
         retention_months,
     )
     dropped: list[str] = []
-    async with connection.transaction():
-        for row in rows:
-            name = str(row["relname"])
-            upper = row["upper_bound"]
-            if not _MONTHLY.match(name) or upper is None:
-                continue  # the default partition, or an unreadable bound
-            if upper > row["cutoff"] or upper > row["now"]:
-                continue  # retained, or current/future
-            await connection.execute(f"ALTER TABLE {_PARENT} DETACH PARTITION audit.{name}")
-            await connection.execute(f"DROP TABLE audit.{name}")
-            dropped.append(name)
+    for row in rows:
+        name = str(row["relname"])
+        upper = row["upper_bound"]
+        if not _MONTHLY.match(name) or upper is None:
+            continue  # the default partition, or an unreadable bound
+        if upper > row["cutoff"] or upper > row["now"]:
+            continue  # retained, or current/future
+        await connection.execute(f"ALTER TABLE {_PARENT} DETACH PARTITION audit.{name}")
+        await connection.execute(f"DROP TABLE audit.{name}")
+        dropped.append(name)
     return dropped
 
 

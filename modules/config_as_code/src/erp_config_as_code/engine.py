@@ -409,7 +409,7 @@ async def apply_plan(
 
     Only actions with ``will_apply`` run (plus deletes when ``prune``);
     ``noop`` and unforced ``conflict`` actions never write. Every change
-    flows through the kind's normal validators and the audit triggers on
+    flows through the kind's normal validators and the kernel audit hooks on
     the underlying tables, so applies are audited exactly like admin writes.
     """
     if plan.errors:

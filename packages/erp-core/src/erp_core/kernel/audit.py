@@ -58,9 +58,11 @@ the engine) are not audited.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import math
+import weakref
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -85,7 +87,9 @@ from erp_core.tables import CHANGE_LOG
 __all__ = [
     "AUDIT_TABLE",
     "KERNEL_AUDITED_TABLES",
+    "AuditCatalog",
     "CascadeKey",
+    "apply_audit_catalog",
     "audit_actor",
     "audit_request",
     "audit_scrub",
@@ -96,7 +100,9 @@ __all__ = [
     "current_request_id",
     "ensure_entity_audit",
     "forget_column_types",
+    "load_audit_catalog",
     "register_kernel_audit",
+    "reset_entity_audit",
 ]
 
 logger = logging.getLogger(__name__)
@@ -217,16 +223,22 @@ def audit_table(table: str | Table, *, redact: Iterable[str] = ()) -> None:
     """Audit every write to ``table`` (``schema.table``); idempotent.
 
     ``redact`` names columns left out of the diffs (large or binary
-    values). A table registered again keeps one hook; its redaction grows.
+    values); it is fixed by the first registration. A table registered
+    again keeps one hook, and asking for another redaction then is refused,
+    so no caller can hide columns of a table someone else audits.
     """
     name = table if isinstance(table, str) else table.name
     if name == AUDIT_TABLE:
         raise ValueError("the audit log itself is not audited")
     known = _audited.get(name)
-    _audited[name] = (known or frozenset()) | frozenset(redact)
-    if known is None:
-        write_hooks.register(name, _write_audit, when="after")
-        _watch_cascades_into(name)
+    wanted = frozenset(redact)
+    if known is not None:
+        if wanted and wanted != known:
+            raise ValueError(f"{name} is audited already; its redaction cannot change")
+        return
+    _audited[name] = wanted
+    write_hooks.register(name, _write_audit, when="after")
+    _watch_cascades_into(name)
 
 
 def audited_tables() -> frozenset[str]:
@@ -234,21 +246,85 @@ def audited_tables() -> frozenset[str]:
     return frozenset(_audited)
 
 
-async def ensure_entity_audit(connection: Any) -> None:
-    """Audit every entity table of the metadata catalogue (once per process).
+@dataclass(frozen=True, slots=True)
+class AuditCatalog:
+    """What the database says to audit: entity tables and cascading foreign keys."""
+
+    entity_tables: frozenset[str]
+    #: Cascading foreign keys by parent table, deduplicated, in catalogue order.
+    cascades: Mapping[str, tuple[CascadeKey, ...]]
+
+
+async def load_audit_catalog(connection: Any) -> AuditCatalog:
+    """Read the audit catalogue; pure (changes nothing in this process).
 
     ``meta.entity`` lists every entity and child table, kernel and module,
-    active or not. Called by the engine transactions on their connection;
-    metadata sync and the compiler register what they meet later (a module
-    installed at runtime).
+    active or not; ``pg_constraint`` every ``ON DELETE CASCADE`` / ``SET
+    NULL`` foreign key. :func:`apply_audit_catalog` installs the result.
+    """
+    rows = await connection.fetch("SELECT table_name FROM meta.entity")
+    entity_tables = frozenset(str(row["table_name"]) for row in rows)
+    cascades: dict[str, list[CascadeKey]] = {}
+    for row in await connection.fetch(_CASCADES_SQL):
+        child_columns = tuple(row["child_columns"])
+        key = CascadeKey(
+            parent=str(row["parent"]),
+            child=str(row["child"]),
+            parent_columns=tuple(row["parent_columns"]),
+            child_columns=child_columns,
+            set_null=None if row["action"] == "c" else (tuple(row["set_columns"]) or child_columns),
+        )
+        keys = cascades.setdefault(key.parent, [])
+        if key not in keys:
+            keys.append(key)
+    return AuditCatalog(
+        entity_tables=entity_tables,
+        cascades={parent: tuple(keys) for parent, keys in cascades.items()},
+    )
+
+
+def apply_audit_catalog(catalog: AuditCatalog) -> None:
+    """Install ``catalog``: audit its tables, swap in its cascades (no await: atomic)."""
+    _cascades.clear()
+    _cascades.update(catalog.cascades)
+    for table in sorted(catalog.entity_tables):
+        audit_table(table)
+    for table in list(_audited):
+        _watch_cascades_into(table)
+    _loaded["entities"] = True
+
+
+def reset_entity_audit() -> None:
+    """Read the catalogue again on the next :func:`ensure_entity_audit`.
+
+    Metadata changes (``meta_changed``) and module syncs call it, so the
+    tables and foreign keys of a module installed at runtime are audited.
+    Registered hooks stay; the cascades in effect stay until the reload.
+    """
+    _loaded["entities"] = False
+
+
+#: One lock per event loop: the first calls of a process load once.
+_load_locks: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+async def ensure_entity_audit(connection: Any) -> None:
+    """Audit every entity table and cascade of the catalogue (once, until reset).
+
+    Called by the engine transactions on their connection; metadata sync and
+    the compiler register what they meet in between. Concurrent first calls
+    load once (a lock, then a re-check).
     """
     if _loaded["entities"] or not isinstance(store_for(connection), SqlStore):
         return
-    rows = await connection.fetch("SELECT table_name FROM meta.entity")
-    for row in rows:
-        audit_table(str(row["table_name"]))
-    await _load_cascades(connection)
-    _loaded["entities"] = True
+    loop = asyncio.get_running_loop()
+    lock = _load_locks.setdefault(loop, asyncio.Lock())
+    async with lock:
+        if _loaded["entities"]:
+            return
+        apply_audit_catalog(await load_audit_catalog(connection))
 
 
 # ---------------------------------------------------------------------------
@@ -271,7 +347,7 @@ class CascadeKey:
 
 
 #: Every cascading foreign key of the database, by parent table.
-_cascades: dict[str, list[CascadeKey]] = {}
+_cascades: dict[str, tuple[CascadeKey, ...]] = {}
 _cascade_watched: set[str] = set()
 
 #: Deleting a tenant removes the whole tenant: its rows are not audited.
@@ -298,23 +374,6 @@ SELECT pn.nspname || '.' || p.relname AS parent,
  WHERE c.contype = 'f' AND c.confdeltype IN ('c', 'n')
  ORDER BY 1, 2, c.conname
 """
-
-
-async def _load_cascades(connection: Any) -> None:
-    """Read the cascading foreign keys from the catalogue; watch those into audited tables."""
-    _cascades.clear()
-    for row in await connection.fetch(_CASCADES_SQL):
-        child_columns = tuple(row["child_columns"])
-        key = CascadeKey(
-            parent=str(row["parent"]),
-            child=str(row["child"]),
-            parent_columns=tuple(row["parent_columns"]),
-            child_columns=child_columns,
-            set_null=None if row["action"] == "c" else (tuple(row["set_columns"]) or child_columns),
-        )
-        _cascades.setdefault(key.parent, []).append(key)
-    for table in list(_audited):
-        _watch_cascades_into(table)
 
 
 def _watch_cascades_into(child: str) -> None:

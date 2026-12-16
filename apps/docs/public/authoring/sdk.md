@@ -331,7 +331,9 @@ entity tables. Since SDK 1.2.0:
 - `sdk.audit_table("schema.table", redact=("big_column",))` audits a module
   table that is not an entity (a history or log table created with
   `core.create_entity_table` but no metadata). Call it at import time, next
-  to the table's declaration. `redact` leaves columns out of the diffs.
+  to the table's declaration. `redact` leaves columns out of the diffs; it
+  is fixed by the first registration, and a later call asking for another
+  redaction is refused.
 - `with sdk.audit_scrub(): ...` lets an anonymization rewrite the `diff` of
   old audit rows. Anything else that updates or deletes an audit row is
   refused, also inside the block.

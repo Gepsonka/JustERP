@@ -1,8 +1,8 @@
 """Scratch-database seeding: tenants, bulk COPY load, cleanup (issue #14).
 
 Bulk rows go straight to ``crm.customer`` with ``COPY`` (the API write
-path would take hours for 1M rows). The audit trigger is disabled during
-the load and the outbox is untouched — both are per-request side effects
+path would take hours for 1M rows). ``COPY`` bypasses the write layer, so
+the load leaves no audit rows and the outbox is untouched — both are per-request side effects
 of the write path, which the save benchmark measures separately. After
 the load, the naming counters are advanced past the seeded names so API
 creates never collide with them, and the table is analyzed.

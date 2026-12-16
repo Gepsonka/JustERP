@@ -43,7 +43,7 @@ from erp_core.data.writes import (
     upsert,
 )
 from erp_core.errors import ValidationError
-from erp_core.kernel.audit import audit_table
+from erp_core.kernel.audit import audit_table, reset_entity_audit
 from erp_core.metadata.indexes import drop_field_index, ensure_field_index, field_needs_index
 from erp_core.naming import is_fixed_series, validate_naming_rule
 from erp_core.permissions import RIGHTS
@@ -1203,6 +1203,8 @@ async def _sync_in_transaction(
     # runtime is audited in this process from now on.
     for entity in metadata.entities:
         audit_table(entity.table_name)
+    # Its migrations may have added cascading foreign keys: read them again.
+    reset_entity_audit()
     existing_entities = {
         record["key"]: record
         for record in await conn.fetch(
