@@ -1,8 +1,8 @@
 -- Purchasing received tracking (issue #49): drop the order line
--- `received_qty` column — the child lifecycle trigger
--- (`core.enforce_child_parent_lifecycle`) freezes every child row once
--- its parent submits, so no write path can move per-line quantities on
--- an approved order.
+-- `received_qty` column — the kernel's child lifecycle rule
+-- (`erp_core.kernel.document_guards`) freezes every child row once its
+-- parent submits, so no write path can move per-line quantities on an
+-- approved order.
 --
 -- Received quantities are tracked instead as the live aggregate over
 -- submitted receipts (ordered minus received, per order line), read by

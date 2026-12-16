@@ -30,6 +30,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from erp_core.data.connection import TenantConnection
 from erp_core.data.writes import update
+from erp_core.kernel.document_guards import ensure_document_hooks
 from erp_core.outbox import emit_event
 from erp_core.tables import USER
 
@@ -401,6 +402,7 @@ async def engine_transaction_for(
         await transaction.start()
         try:
             await connection.execute("SELECT set_config('app.user_id', $1, true)", user_id)
+            await ensure_document_hooks(connection)
             await _enforce_membership(
                 connection,
                 user_id=user_id,
@@ -445,6 +447,7 @@ async def engine_transaction_for_job(
             await connection.execute(
                 "SELECT set_config('app.user_id', $1, true)", user_id if user_id is not None else ""
             )
+            await ensure_document_hooks(connection)
             tx = EngineTransaction(connection, tenant_id=UUID(str(tenant_id)))
             yield tx
         except BaseException:

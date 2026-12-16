@@ -43,6 +43,7 @@ from erp_core.data.writes import (
     upsert,
 )
 from erp_core.errors import ValidationError
+from erp_core.kernel.document_guards import load_document_hooks
 from erp_core.metadata.indexes import drop_field_index, ensure_field_index, field_needs_index
 from erp_core.naming import is_fixed_series, validate_naming_rule
 from erp_core.permissions import RIGHTS
@@ -1483,6 +1484,11 @@ async def _sync_in_transaction(
         await conn.execute("select pg_notify($1, $2)", _NOTIFY_CHANNEL, metadata.module)
     else:
         version = await _current_version(conn)
+    if changed:
+        # The catalog moved: this process writes the new entity tables
+        # with their document rules from here on (other processes reload
+        # on the meta_changed notification).
+        await load_document_hooks(conn)
     return SyncResult(
         module=metadata.module,
         changed=changed,

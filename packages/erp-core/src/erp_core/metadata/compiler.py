@@ -71,6 +71,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from erp_core import errors
 from erp_core.db import EngineConnection, EngineSettings, EngineTransaction
+from erp_core.kernel.document_guards import mark_document_hooks_stale
 from erp_core.metadata.customizations import (
     CUSTOMIZATION_KINDS,
     OVERRIDABLE_FIELD_PROPERTIES,
@@ -1082,6 +1083,8 @@ def invalidate_all_cached() -> int:
     with _cache_lock:
         evicted = len(_cache)
         _cache.clear()
+    # Entity tables may have come or changed kind: reload the document rules.
+    mark_document_hooks_stale()
     # Availability depends on modules and configuration (§9.12): the same
     # NOTIFY that evicts compiled metadata refreshes feature verdicts.
     invalidate_feature_cache()
@@ -1769,6 +1772,8 @@ def _parse_notification(payload: str) -> tuple[str | None, str | None]:
 
 def _evict_scope(tenant_id: str | None, entity_key: str | None) -> int:
     """Evict the cache entries matching one scope; returns evicted count."""
+    if tenant_id is None:
+        mark_document_hooks_stale()  # a catalog change, not a tenant customization
     with _cache_lock:
         if tenant_id is None and entity_key is None:
             evicted = len(_cache)
