@@ -63,29 +63,8 @@ create table core.platform_admin (
   granted_at timestamptz not null default now()
 );
 
--- A membership must reference a role of the same tenant. The engine
--- scopes its writes to the current tenant; this trigger also protects
--- owner-level writes (migrations, backfills) that bypass the engine.
-create or replace function core.check_user_role_tenant()
-returns trigger language plpgsql set search_path = '' as $$
-declare
-  v_role_tenant uuid;
-begin
-  select r.tenant_id into v_role_tenant from core.role r where r.id = new.role_id;
-  if v_role_tenant is null then
-    raise exception 'user_role references missing or invisible role %', new.role_id
-      using errcode = 'foreign_key_violation';
-  elsif v_role_tenant is distinct from new.tenant_id then
-    raise exception 'role % belongs to tenant %, cannot be granted in tenant %',
-      new.role_id, v_role_tenant, new.tenant_id
-      using errcode = 'check_violation';
-  end if;
-  return new;
-end $$;
-
-create trigger trg_user_role_before_check_tenant
-  before insert or update on core.user_role
-  for each row execute function core.check_user_role_tenant();
+-- A membership references a role of the same tenant: a kernel write hook
+-- checks it on every write (erp_core.kernel.access_guards, issue #360).
 
 -- A user row belongs to a tenant when it is that tenant's active row or the
 -- user holds a role there; the engine scopes user queries that way. Switching
@@ -109,5 +88,3 @@ grant select on core.platform_admin to erp_engine;
 revoke all on core.tenant, core."user", core.role, core.user_role, core.platform_admin
   from public;
 
-revoke all on function core.check_user_role_tenant() from public;
-grant execute on function core.check_user_role_tenant() to erp_engine;

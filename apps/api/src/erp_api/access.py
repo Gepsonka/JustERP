@@ -52,7 +52,15 @@ from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.metadata.compiler import get_compiled_entity, invalidate_cached_entity
 from erp_core.metadata.customizations import check_permission_ceiling
 from erp_core.permissions import RIGHTS, _parse_tenant_permission_rule
-from erp_core.tables import CUSTOMIZATION, MODULE_PROFILE, ROLE, ROLE_PROFILE, ROLE_PROFILE_ROLE
+from erp_core.tables import (
+    CUSTOMIZATION,
+    MODULE_PROFILE,
+    ROLE,
+    ROLE_PROFILE,
+    ROLE_PROFILE_ROLE,
+    USER_MODULE_PROFILE,
+    USER_ROLE_PROFILE,
+)
 from fastapi import Depends, Query
 from fastapi.responses import JSONResponse, Response
 from fastapi.routing import APIRouter
@@ -64,8 +72,6 @@ router = APIRouter(
     prefix="/api/v1/access", tags=["access"], dependencies=[Depends(require_rate_limit)]
 )
 
-USER_ROLE_PROFILE = Table("core.user_role_profile", columns=(), key=("user_id", "profile_id"))
-USER_MODULE_PROFILE = Table("core.user_module_profile", columns=(), key=("user_id", "profile_id"))
 USER_PERMISSION = Table(
     "core.user_permission",
     columns=(

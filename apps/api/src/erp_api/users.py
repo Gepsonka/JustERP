@@ -33,6 +33,7 @@ from erp_core.data import (
     NotIn,
     NowPlus,
     Table,
+    TenantConnection,
     delete_where,
     insert,
     update,
@@ -45,32 +46,25 @@ from erp_core.deps import (
     bearer_scheme,
     get_verifier,
 )
-from erp_core.tables import CHANGE_LOG, USER, USER_ROLE
+from erp_core.tables import (
+    CHANGE_LOG,
+    TENANT_MEMBER,
+    USER,
+    USER_MODULE_PROFILE,
+    USER_ROLE,
+    USER_ROLE_PROFILE,
+)
 from fastapi import Depends, HTTPException, Query, status
 from fastapi.routing import APIRouter
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, ConfigDict, Field
 
-from erp_api.access import USER_MODULE_PROFILE, USER_ROLE_PROFILE
 from erp_api.auth_admin import AuthUserExistsError, get_admin_client
 from erp_api.i18n import fetch_tenant_language, validate_user_language
 from erp_api.ratelimit import require_rate_limit
 
 logger = logging.getLogger(__name__)
 
-TENANT_MEMBER = Table(
-    "core.tenant_member",
-    columns=(
-        "is_active",
-        "user_type",
-        "default_company_id",
-        "language",
-        "time_zone",
-        "deactivated_at",
-        "deactivated_by",
-    ),
-    key=("user_id",),
-)
 INVITATION = Table(
     "core.invitation",
     columns=(
@@ -83,6 +77,7 @@ INVITATION = Table(
         "auth_user_id",
         "invited_by",
         "expires_at",
+        "accepted_at",
         "revoked_at",
         "preexisting_auth_user",
     ),
@@ -1510,19 +1505,129 @@ async def accept_invitation(body: AcceptIn, claims: VerifiedContext) -> AcceptOu
     await _require_safe_invitations()
     pool = await db.get_pool()
     try:
-        async with pool.acquire() as connection:
+        user_id = UUID(claims.user_id)
+        async with pool.acquire() as connection, connection.transaction():
+            # Lock the invitation first: two acceptances of one invitation
+            # serialize, and the second sees the first one's outcome.
+            await connection.fetchval(
+                "SELECT id FROM core.invitation WHERE id = $1 FOR UPDATE", body.invitation_id
+            )
             tenant_id = await connection.fetchval(
-                "SELECT core.accept_invitation($1::uuid, $2::uuid, $3)",
+                "SELECT core.check_invitation_acceptance($1::uuid, $2::uuid, $3)",
                 body.invitation_id,
-                UUID(claims.user_id),
+                user_id,
                 claims.email,
+            )
+            # The audit actor (the accepter may not be a member of any tenant yet).
+            await connection.execute("SELECT set_config('app.user_id', $1, true)", str(user_id))
+            await _join_invited_tenant(
+                connection,
+                tenant_id=UUID(str(tenant_id)),
+                invitation_id=body.invitation_id,
+                user_id=user_id,
             )
     except (ValueError, asyncpg.DataError) as exc:
         raise errors.ValidationError("Invalid invitation or user id") from exc
+    except errors.ValidationError:
+        raise
     except BaseException as exc:
         _reraise_membership_error(exc)
         raise
     return AcceptOut(tenant_id=UUID(str(tenant_id)))
+
+
+async def _join_invited_tenant(
+    connection: asyncpg.Connection, *, tenant_id: UUID, invitation_id: UUID, user_id: UUID
+) -> None:
+    """Write an accepted invitation: user row, membership, grants, status.
+
+    Runs after :func:`core.check_invitation_acceptance` passed, in the same
+    transaction. Every write goes through the write layer, so the kernel
+    write hooks run on it (issue #360): the role-profile assignment syncs
+    its derived grants, and every grant passes the tenant check. Invited
+    roles or profiles deleted meanwhile are skipped.
+    """
+    scoped = TenantConnection(connection, tenant_id)
+    invitation = await scoped.fetchrow(
+        "SELECT status, role_ids, role_profile_id, module_profile_id, user_type"
+        " FROM core.invitation WHERE tenant_id = $1 AND id = $2",
+        tenant_id,
+        invitation_id,
+    )
+    if invitation is None or invitation["status"] == "accepted":
+        return  # accepted by this caller before: nothing left to write.
+    # One user row per auth account; a re-invited deactivated member is
+    # reactivated by accepting.
+    await upsert(
+        connection,
+        USER,
+        {"id": user_id, "active_tenant_id": tenant_id},
+        conflict=("id",),
+        update=("active_tenant_id",),
+    )
+    membership = {
+        "is_active": True,
+        "user_type": invitation["user_type"],
+        "deactivated_at": None,
+        "deactivated_by": None,
+    }
+    await upsert(
+        scoped,
+        TENANT_MEMBER,
+        {"user_id": user_id, **membership},
+        conflict=("user_id",),
+        update=membership,
+    )
+    roles = await scoped.fetch(
+        "SELECT id FROM core.role WHERE tenant_id = $1 AND id = ANY($2::uuid[]) ORDER BY id",
+        tenant_id,
+        list(invitation["role_ids"] or []),
+    )
+    await upsert_many(
+        scoped,
+        USER_ROLE,
+        [{"user_id": user_id, "role_id": row["id"]} for row in roles],
+        conflict=["user_id", "role_id"],
+        conflict_where={"granted_via_profile_id": None},
+        update=None,
+    )
+    for column, assignments, sql in (
+        (
+            "role_profile_id",
+            USER_ROLE_PROFILE,
+            "SELECT id FROM core.role_profile WHERE tenant_id = $1 AND id = $2",
+        ),
+        (
+            "module_profile_id",
+            USER_MODULE_PROFILE,
+            "SELECT id FROM core.module_profile WHERE tenant_id = $1 AND id = $2",
+        ),
+    ):
+        profile_id = invitation[column]
+        if profile_id is not None and await scoped.fetchval(sql, tenant_id, profile_id):
+            await upsert(
+                scoped,
+                assignments,
+                {"user_id": user_id, "profile_id": profile_id},
+                conflict=("user_id", "profile_id"),
+            )
+    # The join must leave a usable membership: when every invited role was
+    # deleted meanwhile, accepting would strand the user with no access, so
+    # the invitation fails instead (rolling everything back) and an admin
+    # can re-invite.
+    granted = await scoped.fetchval(
+        "SELECT 1 FROM core.user_role WHERE tenant_id = $1 AND user_id = $2 LIMIT 1",
+        tenant_id,
+        user_id,
+    )
+    if granted is None:
+        raise errors.ValidationError("This invitation no longer grants any role in this tenant")
+    await update(
+        scoped,
+        INVITATION,
+        invitation_id,
+        {"status": "accepted", "accepted_at": NOW, "auth_user_id": user_id},
+    )
 
 
 # ---------------------------------------------------------------------------
