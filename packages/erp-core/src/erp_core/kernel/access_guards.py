@@ -219,20 +219,45 @@ def _grant_key(row: Mapping[str, Any]) -> GrantKey:
 
 
 @after_write(USER_ROLE)
-async def check_user_role(event: WriteEvent) -> None:
-    """Grant only this tenant's roles; never remove the last administrator grant."""
+async def check_user_role_tenant(event: WriteEvent) -> None:
+    """Grant only this tenant's roles."""
     await _require_in_tenant(
         event,
         column="role_id",
         label="role",
         sql="SELECT id FROM core.role WHERE tenant_id = $1 AND id = ANY($2::uuid[])",
     )
-    removed = {
-        _grant_key(change.old)
-        for change in event.changes
-        if change.old is not None
-        and (change.new is None or _grant_key(change.new) != _grant_key(change.old))
-    }
+
+
+_GRANT_COLUMNS: Final = ("user_id", "role_id", "granted_via_profile_id")
+
+
+def _removed_grants(event: WriteEvent) -> set[GrantKey]:
+    """The grants a write deletes or moves to another user, role or profile.
+
+    Read before the statement, where every old row is known (an after
+    event cannot pair an update that changes the key with its old row). A
+    raw update shows no new values yet, and an assigned expression no plain
+    value: both count as moving the grant.
+    """
+    removed: set[GrantKey] = set()
+    for change in event.changes:
+        old = change.old
+        if old is None:
+            continue
+        if event.op == "upsert":
+            after: Mapping[str, Any] | None = {**old, **event.assignments}
+        else:
+            after = change.new if event.op == "update" else None
+        if after is None or any(after.get(column) != old.get(column) for column in _GRANT_COLUMNS):
+            removed.add(_grant_key(old))
+    return removed
+
+
+@before_write(USER_ROLE)
+async def protect_last_admin_grant(event: WriteEvent) -> None:
+    """Never remove (or move away) the last grant of an administrator role."""
+    removed = _removed_grants(event)
     if removed:
         await _require_admin_grants_left(event.connection, _tenant(event), removed)
 

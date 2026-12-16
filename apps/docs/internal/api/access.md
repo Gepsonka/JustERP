@@ -18,12 +18,17 @@ Writes take effect on the next request: role and profile rows are read
 per-request by `PermissionStore`, and permission-rule saves invalidate
 the compiled-metadata cache like any other customization.
 
-The write guardrails mirror the database backstops, but surface as 400s
-instead of trigger errors: standard roles (`Administrator`,
-`System Manager`, `All`, `Guest`, plus legacy `Tenant Admin`) cannot be
-renamed or deleted, and the last `Administrator` grant cannot go (checked
-before unassigning a profile member or deleting the role; the 0032
-trigger stays the race backstop).
+The route guardrails answer 400 before writing: standard roles
+(`Administrator`, `System Manager`, `All`, `Guest`, plus legacy
+`Tenant Admin`) cannot be renamed or deleted, and the last `Administrator`
+grant cannot go (checked before unassigning a profile member or deleting
+the role). Kernel write hooks (`erp_core.kernel.access_guards`, issue #360)
+back them on every write path and under concurrency: the `Administrator`
+role cannot be removed or renamed, the last grant of an admin role cannot
+go, roles and profiles are bundled and assigned within their own tenant
+only, every tenant is created with `Administrator` and `System Manager`,
+and a changed bundle or assignment resyncs the profile-derived grants
+(`granted_via_profile_id`), never touching direct grants.
 
 ## Routes
 
@@ -39,7 +44,7 @@ trigger stays the race backstop).
 | `GET`    | `/api/v1/access/role-profiles/{id}`                     | Bundle with roles and assigned members                        |
 | `PATCH`  | `/api/v1/access/role-profiles/{id}`                     | Rename, blurb, or replace the bundle (re-syncs)               |
 | `DELETE` | `/api/v1/access/role-profiles/{id}`                     | Synced grants go, direct grants stay                          |
-| `POST`   | `/api/v1/access/role-profiles/{id}/members`             | Assign one member (`user_id`; sync trigger grants)            |
+| `POST`   | `/api/v1/access/role-profiles/{id}/members`             | Assign one member (`user_id`; the sync hook grants)           |
 | `DELETE` | `/api/v1/access/role-profiles/{id}/members/{user_id}`   | Unassign (profile-derived grants go)                          |
 | `GET`    | `/api/v1/access/module-profiles`                        | Blocked-module bundles with member counts                     |
 | `POST`   | `/api/v1/access/module-profiles`                        | Create (`name`, `description?`, `blocked_modules?`)           |

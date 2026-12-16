@@ -7,10 +7,13 @@ title: "Tenant isolation"
 Postgres has **no row-level security and no policies**. The engine isolates
 tenants: every statement on a tenant table carries
 `tenant_id = <request tenant>` as a bound parameter, and two guards prove it.
-The database keeps integrity: composite `(tenant_id, x)` foreign keys, a
-unique `(tenant_id, id)` index on every entity table and the existing
-tenant-consistency triggers make a cross-tenant reference impossible even
-when application code is wrong.
+The database keeps integrity: composite `(tenant_id, x)` foreign keys and a
+unique `(tenant_id, id)` index on every entity table make a cross-tenant
+reference impossible even when application code is wrong. The kernel
+references without a composite key (a grant's role, a bundle's role and
+profile, a profile assignment, a document share's users) are checked by
+kernel write hooks on every write (`erp_core.kernel.access_guards`,
+issue #360).
 
 ## The data layer (`erp_core.data`)
 

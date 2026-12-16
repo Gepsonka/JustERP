@@ -701,7 +701,9 @@ async def test_update_user_roles(setup: dict[str, Any]) -> None:
         # Demoting the last administrator fails with 400, not an orphaned tenant.
         demote = await client.patch(f"/api/v1/users/{tenant['admin_id']}", json={"role_ids": []})
         assert demote.status_code == 400
-        assert "administrator" in demote.json()["detail"].lower()
+        assert demote.json()["detail"] == (
+            "The last administrator cannot be deactivated, removed or demoted"
+        )
 
 
 async def test_concurrent_direct_grants_of_one_role(setup: dict[str, Any]) -> None:
@@ -751,6 +753,39 @@ async def test_last_admin_guard_blocks_removal(setup: dict[str, Any]) -> None:
     async with _client_for(_ctx_for(tenant["tenant_id"], tenant["admin_id"])) as client:
         assert (await client.delete(f"/api/v1/users/{tenant['admin_id']}")).status_code == 400
         assert (await client.get(f"/api/v1/users/{tenant['admin_id']}")).status_code == 200
+
+
+_LAST_ADMIN = "The last administrator cannot be deactivated, removed or demoted"
+
+
+async def test_last_admin_guard_answers_400_on_every_membership_route(
+    setup: dict[str, Any],
+) -> None:
+    """The kernel guard hook (issue #360) keeps the API answer of the old trigger.
+
+    A System Manager (admin gate, no administrator role) tries to demote,
+    remove and deactivate the tenant's only administrator: each is a 400
+    with the same message, and nothing changes.
+    """
+    tenant = setup["a"]
+    manager = RequestContext(
+        user_id=str(tenant["member_id"]),
+        tenant_id=str(tenant["tenant_id"]),
+        roles=("System Manager",),
+    )
+    admin_path = f"/api/v1/users/{tenant['admin_id']}"
+    async with _client_for(manager) as client:
+        for response in (
+            await client.patch(admin_path, json={"role_ids": [str(tenant["sales_role"])]}),
+            await client.delete(admin_path),
+            await client.post(f"{admin_path}/deactivate"),
+        ):
+            assert response.status_code == 400, response.text
+            assert response.json()["detail"] == _LAST_ADMIN
+        still = await client.get(admin_path)
+    assert still.status_code == 200
+    assert still.json()["is_active"] is True
+    assert "Tenant Admin" in still.json()["roles"]
 
 
 # ---------------------------------------------------------------------------
