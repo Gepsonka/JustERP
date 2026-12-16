@@ -38,7 +38,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterable, Sequence
 from datetime import date
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Final
 from uuid import UUID
 
@@ -262,9 +262,9 @@ async def fiscal_year_no_overlap(event: WriteEvent) -> None:
     live = [row for row in _new_rows(event) if not _deleted(row)]
     if not live:
         return
+    # An end before the start never gets here: the range CHECK refuses the
+    # statement first, with the same 400.
     for row in live:
-        if row["end_date"] < row["start_date"]:
-            raise _rejected(FISCAL_YEAR, f"Fiscal year {row['year_name']} ends before it starts")
         if (row["end_date"] - row["start_date"]).days > MAX_YEAR_DAYS:
             raise _rejected(
                 FISCAL_YEAR, f"Fiscal year {row['year_name']} is longer than 18 months"
@@ -347,11 +347,8 @@ async def period_dates(event: WriteEvent) -> None:
     live = [row for row in _new_rows(event) if not _deleted(row)]
     if not live:
         return
-    for row in live:
-        if row["end_date"] < row["start_date"]:
-            raise _rejected(
-                FISCAL_PERIOD, f"Fiscal period {row['period_name']} ends before it starts"
-            )
+    # An end before the start never gets here: the range CHECK refuses the
+    # statement first, with the same 400.
     years = await event.connection.fetch(
         "SELECT id, start_date, end_date FROM accounting.fiscal_year"
         " WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND deleted_at IS NULL"
@@ -563,15 +560,20 @@ def _check_currency(
         return
     places = (known_places or {}).get(currency.upper(), DEFAULT_PLACES)
     amount, rate = Decimal(amount), Decimal(rate)
-    if round(amount, places) != amount:
+    if _round(amount, places) != amount:
         raise _ledger_refused("GL posting refused: the transaction amount carries more decimals")
     base = abs(Decimal(row["debit"]) - Decimal(row["credit"]))
-    expected = round(amount * rate, 2)
-    if round(abs(base - expected), 2) != 0:
+    expected = _round(amount * rate, 2)
+    if _round(abs(base - expected), 2) != 0:
         raise _ledger_refused(
             f"GL posting refused: the transaction amount {amount} at rate {rate}"
             f" does not convert to the base amount {base}"
         )
+
+
+def _round(value: Decimal, places: int) -> Decimal:
+    """Postgres ``round(numeric, places)``: halves round away from zero."""
+    return value.quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP)
 
 
 async def gl_voucher_balanced(event: WriteEvent) -> None:

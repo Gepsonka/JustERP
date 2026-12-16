@@ -15,9 +15,11 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-import asyncpg
 import pytest
+from erp_core import errors
+from erp_core.sdk import update_where
 from payments_helpers import (
+    ALLOCATION_ROWS,
     allocation,
     api_request,
     app_for,
@@ -200,7 +202,7 @@ async def test_other_party_and_currency_are_refused(payments_tenants: dict[str, 
     assert wrong_currency.status_code == 400, wrong_currency.text
 
 
-async def test_database_trigger_refuses_direct_over_allocation(
+async def test_write_hook_refuses_direct_over_allocation(
     payments_tenants: dict[str, Any],
 ) -> None:
     tenants = payments_tenants
@@ -215,21 +217,20 @@ async def test_database_trigger_refuses_direct_over_allocation(
     )
     admin = await connect_admin()
     try:
-        with pytest.raises(asyncpg.PostgresError) as caught:
-            await admin.execute(
-                "INSERT INTO payments.payment_allocation"
-                " (id, tenant_id, name, parent_id, parent_field, idx, invoice_type,"
-                "  invoice, invoice_name, allocated_amount, owner_id)"
-                " VALUES ($1, $2, $3, $4, 'allocations', 1, 'Sales Invoice', $5, $6, 60, $7)",
-                uuid.uuid4(),
-                tenants["tenant_id"],
-                f"PAL-DIRECT-{uuid.uuid4().hex[:8]}",
+        async with admin.transaction():
+            with pytest.raises(errors.ValidationError, match="outstanding"):
+                await update_where(
+                    admin,
+                    ALLOCATION_ROWS,
+                    {"allocated_amount": Decimal(160)},
+                    {"parent_id": UUID(payment["id"])},
+                    tenant_id=tenants["tenant_id"],
+                )
+            stored = await admin.fetchval(
+                "SELECT allocated_amount FROM payments.payment_allocation WHERE parent_id = $1",
                 UUID(payment["id"]),
-                UUID(invoice["id"]),
-                invoice["name"],
-                tenants["users"]["admin"]["user_id"],
             )
-        assert "outstanding" in str(caught.value).lower()
+        assert Decimal(str(stored)) == Decimal(50)
     finally:
         await admin.close()
 

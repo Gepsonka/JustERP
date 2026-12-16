@@ -12,11 +12,23 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from datetime import date
+from decimal import Decimal
 from typing import Any
 
 import asyncpg
 import pytest
-from test_accounting_helpers import ADMIN_DSN, api_request, app_for, create_doc, submit_entry
+from erp_core import errors
+from erp_core.sdk import insert, insert_many
+from test_accounting_helpers import (
+    ADMIN_DSN,
+    FISCAL_YEAR_TABLE,
+    GL_ENTRY_TABLE,
+    api_request,
+    app_for,
+    create_doc,
+    submit_entry,
+)
 
 pytestmark = pytest.mark.db
 
@@ -28,6 +40,28 @@ PERIOD = "accounting.FiscalPeriod"
 START = "START TRANSACTION"
 COMMIT = "COMMIT"
 ROLLBACK = "ROLLBACK"
+
+
+def _leg(
+    name: str,
+    account: str,
+    posting_date: date,
+    debit: int,
+    credit: int,
+    voucher: uuid.UUID,
+    owner: Any,
+) -> dict[str, Any]:
+    """One ledger row for :data:`GL_ENTRY_TABLE` (a journal-entry voucher)."""
+    return {
+        "name": name,
+        "account": uuid.UUID(account),
+        "posting_date": posting_date,
+        "debit": Decimal(debit),
+        "credit": Decimal(credit),
+        "source_entity": ENTRY,
+        "source_id": voucher,
+        "owner_id": owner,
+    }
 
 
 async def _wait_for_lock(admin: asyncpg.Connection, pid: int, timeout: float = 10.0) -> None:
@@ -53,31 +87,44 @@ async def test_overlapping_years_serialize_and_fail(
     second = await asyncpg.connect(ADMIN_DSN)
     admin = await asyncpg.connect(ADMIN_DSN)
     try:
-        await first.execute(START)
-        await first.execute(
-            "INSERT INTO accounting.fiscal_year"
-            " (tenant_id, name, year_name, start_date, end_date, owner_id)"
-            " VALUES ($1, 'FY-RACE-A', 'FY-RACE-A', '2040-01-01', '2040-12-31', $1)",
-            tenant_id,
+        first_tx, second_tx = first.transaction(), second.transaction()
+        await first_tx.start()
+        await insert(
+            first,
+            FISCAL_YEAR_TABLE,
+            {
+                "name": "FY-RACE-A",
+                "year_name": "FY-RACE-A",
+                "start_date": date(2040, 1, 1),
+                "end_date": date(2040, 12, 31),
+                "owner_id": tenant_id,
+            },
+            tenant_id=tenant_id,
         )
 
         async def overlapping() -> None:
-            await second.execute(START)
-            await second.execute(
-                "INSERT INTO accounting.fiscal_year"
-                " (tenant_id, name, year_name, start_date, end_date, owner_id)"
-                " VALUES ($1, 'FY-RACE-B', 'FY-RACE-B', '2040-06-01', '2041-05-31', $1)",
-                tenant_id,
+            await second_tx.start()
+            await insert(
+                second,
+                FISCAL_YEAR_TABLE,
+                {
+                    "name": "FY-RACE-B",
+                    "year_name": "FY-RACE-B",
+                    "start_date": date(2040, 6, 1),
+                    "end_date": date(2041, 5, 31),
+                    "owner_id": tenant_id,
+                },
+                tenant_id=tenant_id,
             )
-            await second.execute(COMMIT)
+            await second_tx.commit()
 
         waiter = await second.fetchval("SELECT pg_backend_pid()")
         task = asyncio.ensure_future(overlapping())
         await _wait_for_lock(admin, int(waiter))
-        await first.execute(COMMIT)
-        with pytest.raises(asyncpg.RaiseError):
+        await first_tx.commit()
+        with pytest.raises(errors.ValidationError):
             await task
-        await second.execute(ROLLBACK)
+        await second_tx.rollback()
     finally:
         await first.close()
         await second.close()
@@ -317,19 +364,16 @@ async def test_posting_and_close_block_each_other(
     )
     try:
         # An in-flight posting holds the period row: the closer blocks.
-        await poster.execute(START)
-        await poster.execute(
-            "INSERT INTO accounting.gl_entry"
-            " (tenant_id, name, account, posting_date, debit, credit,"
-            "  source_entity, source_id, owner_id)"
-            " VALUES ($1, 'GLE-RACE-1', $2, '2026-02-10', 10, 0,"
-            "  'accounting.JournalEntry', $3, $1),"
-            " ($1, 'GLE-RACE-2', $4, '2026-02-10', 0, 10,"
-            "  'accounting.JournalEntry', $3, $1)",
-            tenant_id,
-            uuid.UUID(cash["id"]),
-            voucher,
-            uuid.UUID(income["id"]),
+        poster_tx = poster.transaction()
+        await poster_tx.start()
+        await insert_many(
+            poster,
+            GL_ENTRY_TABLE,
+            [
+                _leg("GLE-RACE-1", cash["id"], date(2026, 2, 10), 10, 0, voucher, tenant_id),
+                _leg("GLE-RACE-2", income["id"], date(2026, 2, 10), 0, 10, voucher, tenant_id),
+            ],
+            tenant_id=tenant_id,
         )
 
         async def close_february() -> None:
@@ -347,7 +391,7 @@ async def test_posting_and_close_block_each_other(
         waiter = await closer.fetchval("SELECT pg_backend_pid()")
         task = asyncio.ensure_future(close_february())
         await _wait_for_lock(admin, int(waiter))
-        await poster.execute(COMMIT)
+        await poster_tx.commit()
         await task
         shut = await poster.fetchval(
             "SELECT is_closed FROM accounting.fiscal_period WHERE id = $1",
@@ -377,19 +421,17 @@ async def test_posting_and_close_block_each_other(
             uuid.UUID(february["id"]),
         )
 
+        guard_tx = guard.transaction()
+
         async def post_late() -> None:
-            await guard.execute(START)
-            await guard.execute(
-                "INSERT INTO accounting.gl_entry"
-                " (tenant_id, name, account, posting_date, debit, credit,"
-                "  source_entity, source_id, owner_id)"
-                " VALUES ($1, 'GLE-RACE-3', $2, '2026-02-11', 10, 0,"
-                "  'accounting.JournalEntry', $3, $1)",
-                tenant_id,
-                uuid.UUID(cash["id"]),
-                uuid.uuid4(),
+            await guard_tx.start()
+            await insert_many(
+                guard,
+                GL_ENTRY_TABLE,
+                [_leg("GLE-RACE-3", cash["id"], date(2026, 2, 11), 10, 0, uuid.uuid4(), tenant_id)],
+                tenant_id=tenant_id,
             )
-            await guard.execute(COMMIT)
+            await guard_tx.commit()
 
         waiter = await guard.fetchval("SELECT pg_backend_pid()")
         task = asyncio.ensure_future(post_late())
@@ -399,9 +441,9 @@ async def test_posting_and_close_block_each_other(
             uuid.UUID(february["id"]),
         )
         await late.execute(COMMIT)
-        with pytest.raises(asyncpg.RaiseError):
+        with pytest.raises(errors.ValidationError, match="closed period"):
             await task
-        await guard.execute(ROLLBACK)
+        await guard_tx.rollback()
     finally:
         await late.close()
         await guard.close()
