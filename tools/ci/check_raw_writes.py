@@ -63,11 +63,11 @@ SQL_START = re.compile(
 #: The write itself, anywhere in the statement (``WITH moved AS (DELETE ...)``).
 WRITE = re.compile(
     r"\b(?P<verb>INSERT\s+INTO"
-    r"|UPDATE\s+(?:ONLY\s+)?[\w.\"]+(?:\s+(?:AS\s+)?\w+)?\s+SET"
+    r"|UPDATE\s+(?:ONLY\s+)?[\w.\"]+(?:\s+(?:AS\s+)?\w+)?\s+SET\s*(?:[\w\"]+\s*=|\()"
     r"|DELETE\s+FROM"
     r"|MERGE\s+INTO"
-    r"|TRUNCATE"
-    r"|COPY\s+[\w.\"]+(?:\s*\([^)]*\))?\s+FROM)\b",
+    r"|TRUNCATE\s+(?:TABLE\s+)?(?:ONLY\s+)?[\w.\"]+"
+    r"|COPY\s+[\w.\"]+(?:\s*\([^)]*\))?\s+FROM)(?!\w)",
     re.IGNORECASE,
 )
 
@@ -80,7 +80,7 @@ def write_verb(text: str) -> str | None:
     if not SQL_START.match(text):
         return None
     match = WRITE.search(text)
-    return " ".join(match.group("verb").split()[:1]).upper() if match else None
+    return match.group("verb").split()[0].upper() if match else None
 
 
 class _Visitor(ast.NodeVisitor):

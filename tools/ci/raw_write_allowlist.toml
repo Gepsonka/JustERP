@@ -1,0 +1,49 @@
+# Functions that write through the escape hatch erp_core.data.raw_write (issue #356):
+# statements the write API (erp_core.data.writes) cannot express. raw_write still
+# fires the table's write hooks (RETURNING * plus a locked pre-read), so these
+# writes are not invisible to hooks; they are only hand-written SQL.
+# The guard is tools/ci/check_raw_writes.py. An entry that no longer matches a
+# finding fails the guard (remove it), and so does a function whose finding count
+# changes. Keep this list short: prefer extending the write API.
+#
+# [[allow]]
+# path = "<repository-relative file>"
+# scope = "<Class.function as the guard prints it, without the brackets>"
+# reason = "<why the write API cannot express it, as a sentence>."
+# findings = <how many findings the guard reports in that function>
+
+[[allow]]
+path = "packages/erp-core/src/erp_core/metadata/sync.py"
+scope = "_sync_in_transaction"
+reason = "Deactivating meta.field rows keyed by (entity_key, fieldname) pairs in one statement needs a composite-key match over two unnested arrays, which the write predicates cannot express."
+findings = 1
+
+[[allow]]
+path = "packages/erp-core/src/erp_core/testing/identity.py"
+scope = "delete_identity_user"
+reason = "Test helper that deletes a user from the auth sidecar's own identity schema, a table owned by another product rather than the engine."
+findings = 1
+
+[[allow]]
+path = "apps/api/src/erp_api/resource/children.py"
+scope = "_copy_child_rows"
+reason = "Amending a document copies its child rows with one INSERT ... SELECT, which keeps the copy set-based without round-tripping every typed value through Python."
+findings = 1
+
+[[allow]]
+path = "modules/inventory/src/erp_inventory/jobs.py"
+scope = "reorder_check"
+reason = "Re-arming recovered reorder breaches deletes with a NOT EXISTS sub-select over the balance, item and warehouse join in one atomic statement."
+findings = 1
+
+[[allow]]
+path = "modules/printing/src/erp_printing/api.py"
+scope = "_write_format_version"
+reason = "An untargeted ON CONFLICT DO NOTHING has to cover both the (tenant_id, name) key and a partial unique index at once, and an upsert names exactly one conflict target."
+findings = 1
+
+[[allow]]
+path = "modules/webhooks/src/erp_webhooks/service.py"
+scope = "create_delivery"
+reason = "The delivery's unique key (subscription_id, event_id) does not include the tenant column, and the write API always adds the tenant column to an upsert's conflict target."
+findings = 1
