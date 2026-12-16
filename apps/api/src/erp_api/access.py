@@ -17,7 +17,7 @@ Routes (``/api/v1/access``):
 - ``GET/POST roles``, ``PATCH/DELETE roles/{id}`` — tenant roles with
   member counts, the desk-access flag, and standard-role protection.
 - ``GET/POST role-profiles`` (+ ``/{id}``, members) — named role
-  bundles; assigning a user syncs their roles through the 0032 trigger.
+  bundles; assigning a user syncs their roles through a kernel write hook.
 - ``GET/POST module-profiles`` (+ ``/{id}``, members) — blocked-module
   bundles enforced by the engine grant gate and navigation.
 - ``GET/POST user-permissions`` (+ ``/{id}``, ``/bulk``) — link-value
@@ -430,7 +430,7 @@ async def delete_role(role_id: UUID, ctx: CurrentContext, tx: TransactionContext
             f"Standard role {name!r} cannot be deleted",
             field_errors=[{"field": "role", "message": "standard roles are protected"}],
         )
-    # The DB trigger is the backstop; the pre-check turns the race-free
+    # The kernel write hook is the backstop; the pre-check turns the race-free
     # common case into a 400 that names the guardrail (§Audit and safety).
     if name == "Administrator" and await _admin_member_count(tx, tenant_id) > 0:
         raise errors.ValidationError(
@@ -516,7 +516,7 @@ class RoleProfilePatch(BaseModel):
 async def _set_profile_roles(
     tx: TransactionContext, profile_id: UUID, role_ids: list[UUID]
 ) -> None:
-    """Replace the bundle; the 0032 sync trigger reconciles every member."""
+    """Replace the bundle; the kernel sync hook reconciles every member."""
     await delete_where(tx.connection, ROLE_PROFILE_ROLE, {"profile_id": profile_id})
     await insert_many(
         tx.connection,
@@ -746,7 +746,7 @@ async def delete_role_profile(
 async def assign_role_profile(
     profile_id: UUID, body: MemberBody, ctx: CurrentContext, tx: TransactionContext
 ) -> JSONResponse:
-    """Assign one member; the sync trigger grants the bundle's roles."""
+    """Assign one member; the kernel sync hook grants the bundle's roles."""
     _require_admin(ctx)
     tenant_id = _tenant_id(ctx)
     await _get_role_profile(tx, tenant_id, profile_id)
@@ -794,9 +794,9 @@ async def unassign_role_profile(
     )
     if row is None:
         raise errors.NotFound(f"User {user_id} is not assigned to profile {profile_id}")
-    # Last-Administrator guardrail: the sync trigger would revoke the
-    # derived grant below, so the check runs before the delete (the DB
-    # trigger stays the race backstop).
+    # Last-Administrator guardrail: the sync hook would revoke the derived
+    # grant below, so the check runs before the delete (the kernel guard
+    # hook stays the race backstop).
     derived_admin = await tx.connection.fetchrow(
         "SELECT 1 FROM core.user_role ur JOIN core.role r ON r.id = ur.role_id"
         " AND r.tenant_id = ur.tenant_id"

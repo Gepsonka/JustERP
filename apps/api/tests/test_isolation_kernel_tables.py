@@ -30,10 +30,12 @@ import httpx
 import pytest
 import pytest_asyncio
 from erp_api.main import create_app
+from erp_core.data import insert
 from erp_core.db import close_pool, engine_transaction_for_job
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.modules.features import invalidate_feature_cache
+from erp_core.tables import USER_ROLE
 from erp_core.testing import create_identity_user, delete_identity_user
 from erp_worker.runner import _claim_delivery
 from fastapi import FastAPI
@@ -71,12 +73,7 @@ async def _make_member(admin: asyncpg.Connection, tag: str) -> dict[str, UUID]:
         role_id,
         tenant_id,
     )
-    await admin.execute(
-        "INSERT INTO core.user_role (tenant_id, user_id, role_id) VALUES ($1, $2, $3)",
-        tenant_id,
-        user_id,
-        role_id,
-    )
+    await insert(admin, USER_ROLE, {"user_id": user_id, "role_id": role_id}, tenant_id=tenant_id)
     return {"tenant_id": tenant_id, "user_id": user_id, "role_id": role_id}
 
 
@@ -300,11 +297,8 @@ async def test_removed_member_is_not_listed(pair: dict[str, Any]) -> None:
             role_id,
             a["tenant_id"],
         )
-        await admin.execute(
-            "INSERT INTO core.user_role (tenant_id, user_id, role_id) VALUES ($1, $2, $3)",
-            a["tenant_id"],
-            former,
-            role_id,
+        await insert(
+            admin, USER_ROLE, {"user_id": former, "role_id": role_id}, tenant_id=a["tenant_id"]
         )
         async with _client(a) as client:
             listed = await client.get("/api/v1/access/users")

@@ -151,16 +151,13 @@ def normalize_email(raw: str) -> str:
     return email
 
 
-def _last_admin_message(exc: BaseException) -> str | None:
-    """Friendly message for the last-administrator backstop, if it fired."""
-    message = str(exc)
-    if "last " in message and ("Administrator" in message or "Tenant Admin" in message):
-        return "The last administrator cannot be deactivated, removed or demoted"
-    return None
-
-
 def _reraise_membership_error(exc: BaseException) -> None:
-    """Map guardrail and integrity failures to safe 400s (no SQL leaks)."""
+    """Map integrity failures to safe 400s (no SQL leaks).
+
+    The kernel guards (last administrator, tenant consistency) raise engine
+    errors themselves (:mod:`erp_core.kernel.access_guards`), which pass
+    through unchanged.
+    """
     if isinstance(exc, asyncpg.UniqueViolationError):
         raise errors.ConflictError("A pending invitation for this address already exists") from exc
     if isinstance(
@@ -172,8 +169,7 @@ def _reraise_membership_error(exc: BaseException) -> None:
             asyncpg.RaiseError,
         ),
     ):
-        message = _last_admin_message(exc) or "Membership change rejected by the database"
-        raise errors.ValidationError(message) from exc
+        raise errors.ValidationError("Membership change rejected by the database") from exc
     if isinstance(exc, asyncpg.NoDataFoundError):
         raise errors.NotFound("Unknown invitation in this tenant") from exc
     if isinstance(exc, asyncpg.InsufficientPrivilegeError):
@@ -856,7 +852,7 @@ async def _replace_profiles(
     profile_ids: list[UUID],
     kind: str,
 ) -> None:
-    """Replace one user's profile assignments (sync triggers follow)."""
+    """Replace one user's profile assignments (the kernel sync hook follows)."""
     profile_table = "role_profile" if kind == "role" else "module_profile"
     assignments = USER_ROLE_PROFILE if kind == "role" else USER_MODULE_PROFILE
     if profile_ids:
@@ -968,9 +964,9 @@ async def deactivate_user(user_id: UUID, ctx: CurrentContext, tx: TransactionCon
     if user_id == UUID(ctx.user_id):
         raise errors.ValidationError("You cannot deactivate your own membership")
     try:
-        # The guard trigger raises when the last administrator would go.
+        # The kernel guard raises when the last administrator would go.
         # Upsert (not update): a membership row missing its state row
-        # (owner-written grants predate the trigger) lands inactive too.
+        # (owner-written grants without a membership row) lands inactive too.
         await _deactivate_membership(tx, user_id=user_id, actor_id=UUID(ctx.user_id))
         revoked = await tx.connection.fetchval("SELECT core.revoke_user_sessions($1)", user_id)
     except errors.ValidationError:

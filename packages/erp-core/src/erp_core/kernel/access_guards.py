@@ -461,20 +461,20 @@ async def check_doc_share(event: WriteEvent) -> None:
     """Share only with (and as) users whose active tenant is this tenant."""
     tenant_id = _tenant(event)
     for column, role in (("shared_with_user_id", "recipient"), ("created_by", "creator")):
-        wanted = {_uuid(row[column]) for row in _stored(event.changes)} - {None}
-        if not wanted:
-            continue
-        rows = await event.connection.fetch(
-            'SELECT id FROM core."user" WHERE active_tenant_id = $1 AND id = ANY($2::uuid[])',
-            tenant_id,
-            sorted(wanted, key=str),
-        )
-        missing = wanted - {UUID(str(row["id"])) for row in rows}
-        if missing:
-            raise errors.ValidationError(
-                f"doc_share {role} {min(missing, key=str)} is not a member of this tenant",
-                field_errors=[{"field": column, "message": "not a member of this tenant"}],
+        # One lookup per distinct user: a batch of shares names few users.
+        for user_id in sorted(
+            {_uuid(row[column]) for row in _stored(event.changes)} - {None}, key=str
+        ):
+            member = await event.connection.fetchval(
+                'SELECT 1 FROM core."user" WHERE id = $1 AND active_tenant_id = $2',
+                user_id,
+                tenant_id,
             )
+            if member is None:
+                raise errors.ValidationError(
+                    f"doc_share {role} {user_id} is not a member of this tenant",
+                    field_errors=[{"field": column, "message": "not a member of this tenant"}],
+                )
 
 
 # ---------------------------------------------------------------------------
