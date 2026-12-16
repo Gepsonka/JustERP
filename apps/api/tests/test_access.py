@@ -10,6 +10,7 @@ the admin gate, and audit rows for every change.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import uuid
 from collections.abc import AsyncIterator
@@ -452,6 +453,37 @@ async def test_resaving_the_last_admin_profile_keeps_its_grants(
         admin_app, "PATCH", f"/api/v1/access/role-profiles/{profile_id}", json={"roles": []}
     )
     assert dropped.status_code == 400, dropped.text
+
+
+async def test_concurrent_profile_delete_and_unassign_never_deadlock(
+    acc_seed: dict[str, Any],
+) -> None:
+    """Deleting a profile while unassigning its member: both queue on the admin lock."""
+    admin_app = _app_for(acc_seed["member"], ("Tenant Admin",))
+    profile = await _request(
+        admin_app,
+        "POST",
+        "/api/v1/access/role-profiles",
+        json={"name": "Racers", "roles": ["Some Role"]},
+    )
+    assert profile.status_code == 201, profile.text
+    profile_id = profile.json()["id"]
+    plain_id = acc_seed["plain"]["user_id"]
+    assigned = await _request(
+        admin_app,
+        "POST",
+        f"/api/v1/access/role-profiles/{profile_id}/members",
+        json={"user_id": str(plain_id)},
+    )
+    assert assigned.status_code == 201, assigned.text
+    deleted, unassigned = await asyncio.gather(
+        _request(admin_app, "DELETE", f"/api/v1/access/role-profiles/{profile_id}"),
+        _request(
+            admin_app, "DELETE", f"/api/v1/access/role-profiles/{profile_id}/members/{plain_id}"
+        ),
+    )
+    assert deleted.status_code == 204, deleted.text
+    assert unassigned.status_code in (204, 404), unassigned.text
 
 
 async def test_module_profiles_crud(acc_seed: dict[str, Any]) -> None:
