@@ -27,6 +27,7 @@ from payments_helpers import (
     ALLOCATION_ROWS,
     STATEMENT_LINE_ROWS,
     allocation,
+    api_request,
     app_for,
     connect_admin,
     create_payment,
@@ -157,18 +158,30 @@ async def test_allocation_guard_refuses_with_the_trigger_messages(
         await stored.close()
 
 
-async def test_allocation_refusal_is_the_api_400() -> None:
-    from erp_payments.guards import _allocation_refused
-
-    status, body = await _rendered(_allocation_refused("exceeds the payment amount"))
-    assert status == 400
-    assert body["type"] == "validation_error"
-    assert body["detail"] == (
-        "Invalid payments.PaymentAllocation values: Payment allocation exceeds the payment amount"
+async def test_allocation_refusal_is_the_api_400(payments_tenants: dict[str, Any]) -> None:
+    """Creating a payment that over-allocates an invoice reaches the hook: the 400."""
+    app = app_for(payments_tenants["users"]["admin"], ("Tenant Admin",))
+    invoice = await submitted_invoice(app, SALES, amount="100")
+    response = await api_request(
+        app,
+        "POST",
+        "/api/v1/resource/payments.PaymentEntry",
+        json={
+            "payment_type": "Receive",
+            "party": "ACME",
+            "posting_date": "2026-02-15",
+            "payment_account": str(payments_tenants["accounts"]["6700"]),
+            "amount": "150",
+            "currency_code": "USD",
+            "allocations": [allocation(invoice, invoice_type="Sales Invoice", amount="101")],
+        },
     )
-    assert body["errors"] == [
-        {"field": "body", "message": "Payment allocation exceeds the payment amount"}
-    ]
+    sentence = "Payment allocation exceeds the invoice outstanding amount"
+    assert response.status_code == 400, response.text
+    body = response.json()
+    assert body["type"] == "validation_error"
+    assert body["detail"] == f"Invalid payments.PaymentAllocation values: {sentence}"
+    assert body["errors"] == [{"field": "body", "message": sentence}]
 
 
 async def _wait_for_lock(watcher: asyncpg.Connection, pid: int) -> None:

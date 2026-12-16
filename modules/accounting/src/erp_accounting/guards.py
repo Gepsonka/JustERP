@@ -39,7 +39,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterable, Sequence
 from datetime import date
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, localcontext
 from typing import Any, Final
 from uuid import UUID
 
@@ -107,6 +107,18 @@ def _ledger_refused(message: str) -> errors.ValidationError:
 
 def _new_rows(event: WriteEvent) -> list[dict[str, Any]]:
     return [change.new for change in event.changes if change.new is not None]
+
+
+def _posted_rows(event: WriteEvent) -> list[dict[str, Any]]:
+    """Ledger rows the write appended (an insert, or an upsert's inserted rows).
+
+    Ledger rows are append-only (the kernel's ``ledger_immutable`` trigger
+    refuses updates), so an upsert's updated rows never land; every other
+    operation appends nothing.
+    """
+    if event.op not in ("insert", "upsert"):
+        return []
+    return [change.new for change in event.changes if change.old is None and change.new]
 
 
 def _ids(values: Iterable[Any]) -> list[UUID]:
@@ -400,10 +412,8 @@ async def gl_posting_guards(event: WriteEvent) -> None:
     match the account currency, fit their currency places and convert to
     the base leg. A missing, deleted and foreign account fail alike.
     """
-    if event.op != "insert":
-        return
-    rows = _new_rows(event)
-    if not rows:
+    rows = _posted_rows(event)
+    if not rows or event.tenant_id is None:  # ledger tables are tenant tables
         return
     accounts = await _posting_accounts(event, rows)
     originals = await _reversal_originals(event, rows)
@@ -413,7 +423,7 @@ async def gl_posting_guards(event: WriteEvent) -> None:
     closed_periods, years = await _period_and_year_state(event, dates)
     known_places = await currency_places(
         event.connection,
-        tenant_id=_tenant(event),
+        tenant_id=event.tenant_id,
         codes=[
             row["transaction_currency"]
             for row in rows
@@ -456,12 +466,6 @@ def _check_open(
         raise _ledger_refused(
             f"GL posting refused: posting date {posting_date} falls in a closed fiscal year"
         )
-
-
-def _tenant(event: WriteEvent) -> UUID:
-    if event.tenant_id is None:  # pragma: no cover - ledger tables are tenant tables
-        raise errors.IntegrationError(f"{event.table} write hooks need a tenant")
-    return event.tenant_id
 
 
 async def _posting_accounts(
@@ -587,11 +591,15 @@ def _check_currency(
     if _round(amount, places) != amount:
         raise _ledger_refused("GL posting refused: the transaction amount carries more decimals")
     base = abs(Decimal(row["debit"]) - Decimal(row["credit"]))
-    expected = _round(amount * rate, 2)
-    if _round(abs(base - expected), 2) != 0:
+    with localcontext() as exact:
+        # numeric multiplies exactly: give the product every digit it needs.
+        exact.prec = sum(len(value.as_tuple().digits) for value in (amount, rate, base)) + 4
+        expected = _round(amount * rate, 2)
+        off = _round(abs(base - expected), 2) != 0
+    if off:
         raise _ledger_refused(
-            f"GL posting refused: the transaction amount {amount} at rate {rate}"
-            f" does not convert to the base amount {base}"
+            f"GL posting refused: the transaction amount {amount:f} at rate {rate:f}"
+            f" does not convert to the base amount {base:f}"
         )
 
 
@@ -608,9 +616,7 @@ async def gl_voucher_balanced(event: WriteEvent) -> None:
     in one batch, so a partial voucher fails exactly like an unbalanced
     one, and tenants never balance against each other.
     """
-    if event.op != "insert":
-        return
-    rows = _new_rows(event)
+    rows = _posted_rows(event)
     for row in rows:
         if row.get("source_id") is None or not row.get("source_entity"):
             raise _ledger_refused(

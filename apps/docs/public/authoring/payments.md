@@ -66,9 +66,9 @@ Allocation validation runs twice: the module's allocation write hook
 above the invoice outstanding, a missing/foreign invoice, a
 draft/cancelled invoice and a currency mismatch for every write; it
 locks the payment rows `FOR UPDATE` before summing, and reads the
-invoices through the `invoicing.invoices` service. The submit path re-checks under `FOR UPDATE` locks on
-the invoice rows in id order, so two concurrent payments cannot both
-consume the same remainder. `asyncio.gather` tests prove one wins and one
+invoices through the `invoicing.invoices` service. The submit path
+re-checks under `FOR UPDATE` locks on the invoice rows in id order, so
+two concurrent payments cannot both consume the same remainder. `asyncio.gather` tests prove one wins and one
 is refused, and a held invoice lock makes the other submit wait.
 
 ## Bank statements and matching

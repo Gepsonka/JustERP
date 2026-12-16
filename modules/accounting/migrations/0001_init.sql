@@ -37,8 +37,7 @@ revoke all on function accounting.is_finite_amount(numeric)
   from public;
 
 -- CHECK constraints evaluate as the calling role, so the engine needs
--- execute rights (trigger functions need none: firing a trigger never
--- checks them, only creating one does).
+-- execute rights.
 grant execute on function accounting.is_finite_amount(numeric) to erp_engine;
 
 -- Account: the chart of accounts. The business key is the code (unique
@@ -79,10 +78,10 @@ create index if not exists ix_account_parent
 -- Fiscal year: one accounting year. The name is the business key
 -- (unique per tenant). Overlaps are refused by the module's write hook
 -- (an exclusion constraint would need the btree_gist extension, which
--- an optional module must not require): the overlap rule holds at the
--- database level whatever code writes the row, even from concurrent
--- transactions (advisory lock). Ranges are validated (end on/after
--- start, at most ~18 months) before the range CHECK can fail obscurely.
+-- an optional module must not require), serialized on the tenant row,
+-- so the rule holds for every writer, even from concurrent transactions.
+-- The hook also refuses years longer than 18 months; the range CHECK
+-- covers end < start.
 select core.create_entity_table('accounting', 'fiscal_year', false);
 
 alter table accounting.fiscal_year

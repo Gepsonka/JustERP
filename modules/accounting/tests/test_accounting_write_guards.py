@@ -29,7 +29,7 @@ import asyncpg
 import pytest
 import pytest_asyncio
 from erp_core import errors
-from erp_core.sdk import delete, insert, insert_many, update
+from erp_core.sdk import delete, insert, insert_many, update, upsert_many
 from erp_core.testing import create_app
 from starlette.requests import Request
 from test_accounting_helpers import (
@@ -205,6 +205,36 @@ async def _ledger_count(books: Books, voucher: UUID) -> int:
 # ---------------------------------------------------------------------------
 # gl_voucher_balanced
 # ---------------------------------------------------------------------------
+async def test_upserted_ledger_rows_pass_the_same_guards(books: Books) -> None:
+    """An upsert appends ledger rows like an insert: the guards check them."""
+    voucher = uuid.uuid4()
+    for conflict in (None, ["name"]):
+        refused = await _refused(
+            upsert_many(
+                books.conn,
+                GL_ENTRY_TABLE,
+                [books.leg(books.cash, "9", "0", voucher)],
+                conflict=conflict,
+                update=None,
+                tenant_id=books.tenant,
+            )
+        )
+        _assert_ledger_refusal(
+            refused, f"GL posting refused: debits must equal credits for voucher {ENTRY} {voucher}"
+        )
+    refused = await _refused(
+        upsert_many(
+            books.conn,
+            GL_ENTRY_TABLE,
+            [books.leg(books.group, "9", "0", voucher), books.leg(books.income, "0", "9", voucher)],
+            conflict=None,
+            tenant_id=books.tenant,
+        )
+    )
+    _assert_ledger_refusal(refused, f"GL posting refused: account {books.group} is a group")
+    assert await _ledger_count(books, voucher) == 0
+
+
 async def test_unbalanced_and_voucherless_postings_are_refused(books: Books) -> None:
     voucher = uuid.uuid4()
     refused = await _refused(books.post(books.leg(books.cash, "10", "0", voucher)))
