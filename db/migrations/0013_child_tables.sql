@@ -124,12 +124,6 @@ begin
 
   execute format('create index if not exists %I on %I.%I (tenant_id)', 'ix_' || p_table || '_tenant_id', p_schema, p_table);
 
-  execute format('drop trigger if exists audit_change on %I.%I', p_schema, p_table);
-  execute format(
-    'create trigger audit_change after insert or update or delete on %I.%I
-       for each row execute function audit.log_change()',
-    p_schema, p_table);
-
   if p_is_child then
     execute format('drop trigger if exists child_lifecycle_immutable on %I.%I', p_schema, p_table);
     execute format(

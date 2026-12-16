@@ -411,28 +411,5 @@ revoke all on function core.protect_last_administrator() from public;
 grant execute on function core.protect_last_administrator() to erp_engine;
 
 -- The new ALTER on user_role needs no extra grant: erp_engine already holds
--- full DML on the table, and the column inherits it.
-drop trigger if exists audit_change on core.role_profile;
-create trigger audit_change
-  after insert or update or delete on core.role_profile
-  for each row execute function audit.log_change();
-drop trigger if exists audit_change on core.role_profile_role;
-create trigger audit_change
-  after insert or update or delete on core.role_profile_role
-  for each row execute function audit.log_change();
-drop trigger if exists audit_change on core.user_role_profile;
-create trigger audit_change
-  after insert or update or delete on core.user_role_profile
-  for each row execute function audit.log_change();
-drop trigger if exists audit_change on core.module_profile;
-create trigger audit_change
-  after insert or update or delete on core.module_profile
-  for each row execute function audit.log_change();
-drop trigger if exists audit_change on core.user_module_profile;
-create trigger audit_change
-  after insert or update or delete on core.user_module_profile
-  for each row execute function audit.log_change();
-drop trigger if exists audit_change on core.user_permission;
-create trigger audit_change
-  after insert or update or delete on core.user_permission
-  for each row execute function audit.log_change();
+-- full DML on the table, and the column inherits it. The new tables are
+-- audited by the engine's kernel audit hook (erp_core.kernel.audit).

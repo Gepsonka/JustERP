@@ -11,7 +11,8 @@
 -- gap went unnoticed.
 --
 -- Discover entity tables from the catalog instead: every table wired by
--- `core.apply_entity_standards` carries `audit_change`. Add the trigger
+-- `core.apply_entity_standards` carries its `ix_<table>_tenant_id` index.
+-- Add the trigger
 -- wherever it is missing, on tables that actually have the columns the
 -- trigger function writes (`version`, `modified_at`) and are not ledger
 -- entry tables (those keep only `ledger_immutable`). Idempotent: tables
@@ -28,8 +29,9 @@ begin
     join pg_namespace n on n.oid = c.relnamespace
     where c.relkind = 'r' and not c.relispartition
       and exists (
-        select 1 from pg_trigger g
-        where g.tgrelid = c.oid and g.tgname = 'audit_change' and not g.tgisinternal)
+        select 1 from pg_class i
+        where i.relnamespace = c.relnamespace and i.relkind = 'i'
+          and i.relname = 'ix_' || c.relname || '_tenant_id')
       and not exists (
         select 1 from pg_trigger g
         where g.tgrelid = c.oid and g.tgname in ('bump_version', 'ledger_immutable')

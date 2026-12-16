@@ -114,7 +114,7 @@ begin
   return new;
 end $$;
 
--- Attach the lifecycle guard alongside the audit trigger. Child rows have
+-- Attach the lifecycle guard to entity tables. Child rows have
 -- no independent lifecycle in v0 (the API never writes them), so only
 -- parent tables get the trigger.
 create or replace function core.apply_entity_standards(p_schema text, p_table text, p_is_child boolean default false)
@@ -139,12 +139,6 @@ begin
   execute format('revoke all on %I.%I from public', p_schema, p_table);
 
   execute format('create index if not exists %I on %I.%I (tenant_id)', 'ix_' || p_table || '_tenant_id', p_schema, p_table);
-
-  execute format('drop trigger if exists audit_change on %I.%I', p_schema, p_table);
-  execute format(
-    'create trigger audit_change after insert or update or delete on %I.%I
-       for each row execute function audit.log_change()',
-    p_schema, p_table);
 
   if not p_is_child then
     execute format('drop trigger if exists lifecycle_immutable on %I.%I', p_schema, p_table);

@@ -15,7 +15,7 @@
 --   `version`/`modified_at`/`modified_by` ("bookkeeping") freely, so a
 --   bump never trips them; they run on the same NEW row and judge the
 --   content change exactly as before.
--- * `audit.log_change` (0003) is an AFTER trigger: it sees the bumped
+-- * The audit trail (the kernel after-write hook) sees the bumped
 --   row, and it already ignores bookkeeping-only diffs.
 -- * Write, lifecycle and child-diff paths bump the version explicitly:
 --   the trigger respects that and never double-bumps.
@@ -77,12 +77,6 @@ begin
   execute format('create index if not exists %I on %I.%I (tenant_id, modified_at desc, id)',
     'ix_' || p_table || '_tenant_id_modified', p_schema, p_table);
 
-  execute format('drop trigger if exists audit_change on %I.%I', p_schema, p_table);
-  execute format(
-    'create trigger audit_change after insert or update or delete on %I.%I
-       for each row execute function audit.log_change()',
-    p_schema, p_table);
-
   -- Lifecycle guards (0012 parents, 0013 children): kept verbatim so new
   -- tables carry the same backstops as existing ones.
   if p_is_child then
@@ -114,7 +108,7 @@ $$;
 create or replace function core.apply_ledger_standards(p_schema text, p_table text)
 returns void language plpgsql as $$
 begin
-  -- Standard guarantees first: engine grants, audit trigger, tenant access-path index.
+  -- Standard guarantees first: engine grants, tenant access-path index.
   perform core.apply_entity_standards(p_schema, p_table, false);
 
   -- No version invariant on append-only tables (see above).
