@@ -209,8 +209,7 @@ async def test_module_enablement_stays_in_its_tenant(pair: dict[str, Any]) -> No
     module = await admin.fetchval(
         "SELECT name FROM meta.installed_module WHERE name <> 'core' ORDER BY name LIMIT 1"
     )
-    if module is None:
-        pytest.skip("no optional module installed")
+    assert module is not None, "the test needs an installed optional module; none is installed"
     await admin.execute(
         "INSERT INTO meta.tenant_module (tenant_id, module, state) VALUES ($1, $2, 'enabled')",
         b["tenant_id"],

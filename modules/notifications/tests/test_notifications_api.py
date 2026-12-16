@@ -26,7 +26,7 @@ import pytest_asyncio
 from erp_api.main import create_app
 from erp_api.module_routers import clear_module_enabled_cache
 from erp_core import errors
-from erp_core.data import TenantConnection
+from erp_core.data import TenantConnection, TenantScopeError
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.testing import create_identity_user, delete_identity_user
@@ -762,23 +762,26 @@ async def test_notify_respects_email_opt_out(notify_seed: dict[str, Any]) -> Non
 
 
 async def test_recipient_email_is_tenant_scoped(notify_seed: dict[str, Any]) -> None:
-    """The address lookup answers for members, stays silent cross-tenant."""
+    """The address lookup answers for members and is tenant-scoped twice over.
+
+    ``notifications.recipient_email`` is a registered module tenant function
+    (issue #343): on the tenant connection the guard refuses a call that
+    names another tenant. The function scopes itself too: on the raw
+    connection, outside the guard, it stays silent for a foreign tenant.
+    """
     tenant_id = notify_seed["member"]["tenant_id"]
     seller_id = notify_seed["seller_id"]
     outsider_tenant = notify_seed["outsider"]["tenant_id"]
+    sql = "SELECT notifications.recipient_email($1, $2)"
     async with _EngineScope(tenant_id) as conn:
+        assert isinstance(conn, TenantConnection)
         assert (
-            await conn.fetchval(
-                "SELECT notifications.recipient_email($1, $2)", tenant_id, seller_id
-            )
+            await conn.fetchval(sql, tenant_id, seller_id)
             == f"res54api-seller-{seller_id.hex}@test.example"
         )
-        assert (
-            await conn.fetchval(
-                "SELECT notifications.recipient_email($1, $2)", outsider_tenant, seller_id
-            )
-            is None
-        )
+        with pytest.raises(TenantScopeError, match="not bound to the scoped tenant"):
+            await conn.fetchval(sql, outsider_tenant, seller_id)
+        assert await conn.unscoped.fetchval(sql, outsider_tenant, seller_id) is None
 
 
 # ---------------------------------------------------------------------------
