@@ -1,24 +1,30 @@
-"""Daily audit-log partition maintenance (issue #28, ARCHITECTURE.md §19).
+"""Daily audit-log partition maintenance (issues #28 and #357, ARCHITECTURE.md §19).
 
 A global ``@scheduled`` job: the scheduler fans it out once per active
 tenant, but the work itself is tenant-independent and idempotent, so every
-fan-out run converges on the same partitions. ``ensure_partitions(3)``
-guarantees the current month plus three ahead exist; expired whole-month
-partitions are detached and dropped only when ``AUDIT_RETENTION_MONTHS``
-is set to a positive number (``0`` keeps everything forever).
+fan-out run converges on the same partitions. :func:`ensure_partitions`
+guarantees the current month plus three ahead exist (and the DEFAULT
+partition); expired whole-month partitions are detached and dropped by
+:func:`drop_expired_partitions` only when ``AUDIT_RETENTION_MONTHS`` is set
+to a positive number (``0`` keeps everything forever).
 
-Security: the two maintenance functions are SECURITY DEFINER and granted
-only to ``erp_worker``. The runner always hands jobs an engine-role
-connection (``HandlerContext.connection``), which must stay append-only
-on the audit log, so this job opens its own short-lived worker-role
-connection from the same ``RunnerSettings`` configuration the runner
-uses for its queue pools — and never touches ``ctx.connection``.
+Partition maintenance is plain DDL from Python (there are no SQL
+maintenance functions): creating, detaching and dropping partitions are
+schema changes, never row deletes, so the append-only rule of
+``audit.change_log`` (a kernel before-write hook) is untouched. They need
+ownership of the table, which ``erp_worker`` holds (migration 0071). The
+runner hands jobs an engine-role connection (``HandlerContext.connection``),
+which owns nothing, so this job opens its own short-lived worker-role
+connection from the same ``RunnerSettings`` configuration the runner uses
+for its queue pools, and never touches ``ctx.connection``. Month boundaries
+come from the database clock and time zone, as they did in SQL.
 """
 
 from __future__ import annotations
 
 import logging
 import os
+import re
 from typing import Any
 
 import asyncpg
@@ -42,10 +48,102 @@ def retention_months() -> int:
         return 0
 
 
+#: The partitioned audit log and the names of its partitions.
+_PARENT = "audit.change_log"
+_MONTHLY = re.compile(r"^change_log_[0-9]{4}_[0-9]{2}$")
+_DEFAULT = "change_log_default"
+
+
 async def _worker_connection() -> asyncpg.Connection:
-    """One short-lived worker-role connection for the privileged calls."""
+    """One short-lived worker-role connection for the partition DDL."""
     settings = RunnerSettings()
     return await asyncpg.connect(settings.database_url.get_secret_value())
+
+
+def _literal(value: str) -> str:
+    """A SQL string literal (partition bounds cannot be bound parameters)."""
+    return "'" + value.replace("'", "''") + "'"
+
+
+async def ensure_partitions(connection: Any, months_ahead: int = PARTITIONS_AHEAD) -> list[str]:
+    """Create the monthly partitions from this month to ``months_ahead`` on, and DEFAULT.
+
+    Idempotent; returns the partitions it created (in month order, then
+    ``change_log_default``).
+    """
+    if months_ahead < 0:
+        raise ValueError(f"months_ahead must be >= 0, got {months_ahead}")
+    months = await connection.fetch(
+        "SELECT 'change_log_' || to_char(m, 'YYYY_MM') AS name,"
+        " m::text AS lower, (m + interval '1 month')::text AS upper"
+        " FROM generate_series(date_trunc('month', now()),"
+        " date_trunc('month', now()) + make_interval(months => $1),"
+        " interval '1 month') AS m ORDER BY m",
+        months_ahead,
+    )
+    wanted = [str(row["name"]) for row in months] + [_DEFAULT]
+    existing = {
+        str(row["relname"])
+        for row in await connection.fetch(
+            "SELECT relname FROM pg_catalog.pg_class"
+            " WHERE relnamespace = 'audit'::regnamespace AND relname = ANY($1::text[])",
+            wanted,
+        )
+    }
+    created: list[str] = []
+    async with connection.transaction():
+        for row in months:
+            name = str(row["name"])
+            if name in existing or not _MONTHLY.match(name):
+                continue
+            lower, upper = _literal(str(row["lower"])), _literal(str(row["upper"]))
+            await connection.execute(
+                f"CREATE TABLE audit.{name} PARTITION OF {_PARENT}"
+                f" FOR VALUES FROM ({lower}) TO ({upper})"
+            )
+            created.append(name)
+        if _DEFAULT not in existing:
+            await connection.execute(
+                f"CREATE TABLE audit.{_DEFAULT} PARTITION OF {_PARENT} DEFAULT"
+            )
+            created.append(_DEFAULT)
+    return created
+
+
+async def drop_expired_partitions(connection: Any, retention_months: int | None = 0) -> list[str]:
+    """Detach and drop the whole monthly partitions older than the retention window.
+
+    Keeps the newest ``retention_months`` calendar months including the
+    current one; ``0``, a negative number or ``None`` keeps everything. The
+    DEFAULT partition, partitions whose bound cannot be read and current or
+    future partitions are never dropped. Returns the dropped partitions.
+    """
+    if retention_months is None or retention_months <= 0:
+        return []
+    rows = await connection.fetch(
+        "SELECT c.relname,"
+        " substring(pg_get_expr(c.relpartbound, c.oid) from 'TO \\(''([^'']+)''\\)')::timestamptz"
+        "   AS upper_bound,"
+        " date_trunc('month', now()) - make_interval(months => $1 - 1) AS cutoff,"
+        " now() AS now"
+        " FROM pg_catalog.pg_inherits i JOIN pg_catalog.pg_class c ON c.oid = i.inhrelid"
+        " WHERE i.inhparent = 'audit.change_log'::regclass"
+        " ORDER BY c.relname",
+        retention_months,
+    )
+    dropped: list[str] = []
+    async with connection.transaction():
+        for row in rows:
+            name = str(row["relname"])
+            upper = row["upper_bound"]
+            if not _MONTHLY.match(name) or upper is None:
+                continue  # the default partition, or an unreadable bound
+            if upper > row["cutoff"] or upper > row["now"]:
+                continue  # retained, or current/future
+            await connection.execute(f"ALTER TABLE {_PARENT} DETACH PARTITION audit.{name}")
+            await connection.execute(f"DROP TABLE audit.{name}")
+            dropped.append(name)
+    return dropped
 
 
 @scheduled(
@@ -59,21 +157,16 @@ async def audit_maintenance(ctx: HandlerContext) -> dict[str, Any]:
     """Ensure near-term partitions, then drop expired ones when configured."""
     connection = await _worker_connection()
     try:
-        created = await connection.fetchval("SELECT audit.ensure_partitions($1)", PARTITIONS_AHEAD)
+        created = await ensure_partitions(connection, PARTITIONS_AHEAD)
         retention = retention_months()
-        dropped: list[str] = []
-        if retention > 0:
-            dropped = list(
-                await connection.fetchval("SELECT audit.drop_expired_partitions($1)", retention)
-                or []
-            )
+        dropped = await drop_expired_partitions(connection, retention) if retention > 0 else []
     finally:
         await connection.close()
     logger.info(
         "audit maintenance ensured %d partition(s), dropped %d (retention=%d) for tenant %s",
-        len(created or []),
+        len(created),
         len(dropped),
         retention,
         ctx.tenant_id,
     )
-    return {"created": list(created or []), "dropped": dropped, "retention": retention}
+    return {"created": created, "dropped": dropped, "retention": retention}

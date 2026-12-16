@@ -1,0 +1,496 @@
+"""The audit trail as kernel write hooks (issue #357, ``ARCHITECTURE.md`` §19).
+
+Every write to an audited table leaves one ``audit.change_log`` row per
+changed row, in the writer's transaction: a kernel after-write hook
+(``module=None``) on each audited table, so it holds on every path that
+writes through :mod:`erp_core.data.writes` (typed writes, bulk writes,
+child rows, :func:`~erp_core.data.raw_write`). It replaces the
+``audit.log_change`` trigger and keeps its row shape:
+
+- ``action`` is ``insert``, ``update`` or ``delete`` (an upsert logs an
+  ``insert`` or an ``update`` per row, as the row trigger did);
+- ``diff`` is the whole row for an insert or a delete, and for an update
+  ``{column: {"old": ..., "new": ...}}`` over the columns whose value
+  changed, ignoring the bookkeeping columns ``modified_at``, ``modified_by``
+  and ``version``; an update that changed nothing else logs nothing. Values
+  are rendered as ``to_jsonb`` renders them (``json``/``jsonb`` columns
+  nested, numbers exact, timestamps in ISO form, ``bytea`` as hex text);
+- ``tenant_id`` and ``document_id`` come from the row (``document_id`` is
+  ``NULL`` for a row without a single ``id``); rows that carry no tenant
+  (global catalogue rows) are not audited;
+- ``actor`` is the user of the transaction (:func:`audit_actor`, set by
+  :func:`erp_core.db.engine_transaction_for` and its job twin) and
+  ``request_id`` the API request (:func:`audit_request`, set by the API's
+  request-id middleware). Both are Python context, never SQL session state.
+
+One ``INSERT`` writes the audit rows of a whole statement batch, so a bulk
+write stays set-based.
+
+**Which tables.** The kernel tables listed in :data:`KERNEL_AUDITED_TABLES`
+(registered when :mod:`erp_core.tables` is imported), every entity table of
+the metadata catalogue (``meta.entity``: loaded once per process by
+:func:`ensure_entity_audit`, which the engine transactions call, and
+registered as metadata sync and the compiler meet entities, so a module
+installed at runtime is audited at once), and the extra tables a module
+declares with :func:`audit_table` (the printing module's history tables).
+
+**Append-only.** A kernel before-write hook on ``audit.change_log`` refuses
+deletes and every update except an anonymization scrub
+(:func:`audit_scrub`), which may rewrite ``diff`` and nothing else; it
+replaces the ``audit.reject_unsafe_change_log_update`` trigger with the
+same messages. Inserting stamps the request id on rows written without
+one. Partition maintenance is DDL, not a row write (see
+``erp_worker.maintenance``).
+
+Writes that bypass the write layer are not audited: foreign-key cascades
+(the deleted parent is audited; see the audit runbook for the list) and
+SQL run outside the engine.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import math
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
+from datetime import date, datetime, time, timedelta
+from decimal import Decimal
+from typing import Any, Final
+from uuid import UUID
+
+from erp_core import errors
+from erp_core.data import RowChange, Table, WriteEvent, insert_many, write_hooks
+from erp_core.data.writes.rowstore import SqlStore, store_for
+from erp_core.tables import CHANGE_LOG
+
+__all__ = [
+    "AUDIT_TABLE",
+    "KERNEL_AUDITED_TABLES",
+    "audit_actor",
+    "audit_request",
+    "audit_scrub",
+    "audit_table",
+    "audited_tables",
+    "current_actor",
+    "current_request_id",
+    "ensure_entity_audit",
+    "forget_column_types",
+]
+
+logger = logging.getLogger(__name__)
+
+#: The audit trail itself (§19); never audited, append-only.
+AUDIT_TABLE: Final = "audit.change_log"
+
+#: Kernel tables audited outside the entity catalogue, with the keys their
+#: diffs leave out (``core.tenant_asset`` stores up to 256 KiB of bytes).
+#: ``meta.permission`` and ``meta.record_rule`` hold global rows too: only
+#: their tenant rows are audited.
+KERNEL_AUDITED_TABLES: Final[Mapping[str, frozenset[str]]] = {
+    "core.role": frozenset(),
+    "core.user_role": frozenset(),
+    "core.user_permission": frozenset(),
+    "core.role_profile": frozenset(),
+    "core.role_profile_role": frozenset(),
+    "core.user_role_profile": frozenset(),
+    "core.module_profile": frozenset(),
+    "core.user_module_profile": frozenset(),
+    "core.doc_share": frozenset(),
+    "core.tenant_member": frozenset(),
+    "core.invitation": frozenset(),
+    "core.tenant_asset": frozenset({"data"}),
+    "meta.customization": frozenset(),
+    "meta.permission": frozenset(),
+    "meta.record_rule": frozenset(),
+}
+
+#: Columns an update may change without leaving an audit row.
+_BOOKKEEPING: Final = frozenset({"modified_at", "modified_by", "version"})
+
+_JSON_TYPES: Final = ("json", "jsonb")
+
+# ---------------------------------------------------------------------------
+# Who and which request: Python context, never SQL session state
+# ---------------------------------------------------------------------------
+_actor: ContextVar[UUID | None] = ContextVar("erp_audit_actor", default=None)
+_request_id: ContextVar[str | None] = ContextVar("erp_audit_request_id", default=None)
+_scrubbing: ContextVar[bool] = ContextVar("erp_audit_scrubbing", default=False)
+
+
+def current_actor() -> UUID | None:
+    """The user audit rows written now are attributed to (``None``: no user)."""
+    return _actor.get()
+
+
+def current_request_id() -> str | None:
+    """The API request audit rows written now belong to (``None`` outside one)."""
+    return _request_id.get()
+
+
+def _actor_id(actor: UUID | str | None) -> UUID | None:
+    if actor is None or actor == "":
+        return None
+    try:
+        return actor if isinstance(actor, UUID) else UUID(str(actor))
+    except ValueError:
+        return None  # not a user id (a service subject): nothing to attribute
+
+
+@contextmanager
+def audit_actor(actor: UUID | str | None) -> Iterator[None]:
+    """Attribute the audit rows written inside the block to ``actor``.
+
+    The engine transactions set it for their user (``None`` or a value that
+    is not a UUID records no actor, as an unset ``app.user_id`` did).
+    """
+    token = _actor.set(_actor_id(actor))
+    try:
+        yield
+    finally:
+        _reset(_actor, token, default=None)
+
+
+@contextmanager
+def audit_request(request_id: str | None) -> Iterator[None]:
+    """Stamp the audit rows written inside the block with ``request_id``."""
+    token = _request_id.set(request_id or None)
+    try:
+        yield
+    finally:
+        _reset(_request_id, token, default=None)
+
+
+@contextmanager
+def audit_scrub() -> Iterator[None]:
+    """Allow rewriting ``audit.change_log.diff`` inside the block.
+
+    Only the anonymization scrub uses it: it replaces superseded personal
+    values in old diffs. Everything else about an audit row stays
+    immutable, and nothing may delete one.
+    """
+    token = _scrubbing.set(True)
+    try:
+        yield
+    finally:
+        _reset(_scrubbing, token, default=False)
+
+
+def _reset[T](var: ContextVar[T], token: Any, *, default: T) -> None:
+    """Undo a context set; a block left in another context restores the default."""
+    try:
+        var.reset(token)
+    except ValueError:
+        var.set(default)
+
+
+# ---------------------------------------------------------------------------
+# Registration
+# ---------------------------------------------------------------------------
+_audited: dict[str, frozenset[str]] = {}
+#: Whether :func:`ensure_entity_audit` read the catalogue in this process.
+_loaded: dict[str, bool] = {"entities": False}
+
+
+def audit_table(table: str | Table, *, redact: Iterable[str] = ()) -> None:
+    """Audit every write to ``table`` (``schema.table``); idempotent.
+
+    ``redact`` names columns left out of the diffs (large or binary
+    values). A table registered again keeps one hook; its redaction grows.
+    """
+    name = table if isinstance(table, str) else table.name
+    if name == AUDIT_TABLE:
+        raise ValueError("the audit log itself is not audited")
+    known = _audited.get(name)
+    _audited[name] = (known or frozenset()) | frozenset(redact)
+    if known is None:
+        write_hooks.register(name, _write_audit, when="after")
+
+
+def audited_tables() -> frozenset[str]:
+    """The tables this process audits so far."""
+    return frozenset(_audited)
+
+
+async def ensure_entity_audit(connection: Any) -> None:
+    """Audit every entity table of the metadata catalogue (once per process).
+
+    ``meta.entity`` lists every entity and child table, kernel and module,
+    active or not. Called by the engine transactions on their connection;
+    metadata sync and the compiler register what they meet later (a module
+    installed at runtime).
+    """
+    if _loaded["entities"] or not isinstance(store_for(connection), SqlStore):
+        return
+    rows = await connection.fetch("SELECT table_name FROM meta.entity")
+    for row in rows:
+        audit_table(str(row["table_name"]))
+    _loaded["entities"] = True
+
+
+# ---------------------------------------------------------------------------
+# The audit hook
+# ---------------------------------------------------------------------------
+async def _write_audit(event: WriteEvent) -> None:
+    """Write one audit row per changed row of ``event`` (one INSERT per tenant)."""
+    redact = _audited.get(event.table, frozenset())
+    json_columns = await _json_columns(event.connection, event.table, event.changes)
+    by_tenant: dict[UUID, list[dict[str, Any]]] = {}
+    actor = _actor.get()
+    for change in event.changes:
+        audit = _audit_row(event.table, change, json_columns, redact)
+        if audit is None:
+            continue
+        tenant, row = audit
+        row["actor"] = actor
+        by_tenant.setdefault(tenant, []).append(row)
+    for tenant, rows in by_tenant.items():
+        await insert_many(event.connection, CHANGE_LOG, rows, tenant_id=tenant)
+
+
+def _audit_row(
+    table: str,
+    change: RowChange,
+    json_columns: frozenset[str],
+    redact: frozenset[str],
+) -> tuple[UUID, dict[str, Any]] | None:
+    """The audit row for one change and its tenant (``None``: nothing to log)."""
+    row = change.new if change.new is not None else change.old
+    if row is None:
+        return None
+    tenant = _uuid(row.get("tenant_id"))
+    if tenant is None:
+        return None  # a global catalogue row: nothing attributable
+    if change.old is None:
+        action = "insert"
+        diff: dict[str, Any] = _rendered(row, json_columns, redact)
+    elif change.new is None:
+        action = "delete"
+        diff = _rendered(row, json_columns, redact)
+    else:
+        action = "update"
+        diff = _update_diff(change.old, change.new, json_columns, redact)
+        if not diff:
+            return None
+    return tenant, {
+        "entity": table,
+        "document_id": _uuid(row.get("id")),
+        "action": action,
+        "diff": _dumps(diff),
+    }
+
+
+def _update_diff(
+    old: Mapping[str, Any],
+    new: Mapping[str, Any],
+    json_columns: frozenset[str],
+    redact: frozenset[str],
+) -> dict[str, Any]:
+    """``{column: {"old", "new"}}`` over the changed non-bookkeeping columns."""
+    diff: dict[str, Any] = {}
+    for column, value in new.items():
+        if column in _BOOKKEEPING or column in redact:
+            continue
+        before = old.get(column)
+        is_json = column in json_columns
+        if _same(before, value, is_json=is_json):
+            continue
+        diff[column] = {
+            "old": _column_value(before, is_json=is_json),
+            "new": _column_value(value, is_json=is_json),
+        }
+    return diff
+
+
+def _same(before: Any, after: Any, *, is_json: bool) -> bool:
+    """``IS NOT DISTINCT FROM`` on the jsonb renderings of two stored values."""
+    if is_json and isinstance(before, str) and isinstance(after, str):
+        return bool(_parse(before) == _parse(after))
+    return bool(before == after)
+
+
+def _parse(text: str) -> Any:
+    return json.loads(text, parse_float=Decimal)
+
+
+def _rendered(
+    row: Mapping[str, Any], json_columns: frozenset[str], redact: frozenset[str]
+) -> dict[str, Any]:
+    return {
+        column: _column_value(value, is_json=column in json_columns)
+        for column, value in row.items()
+        if column not in redact
+    }
+
+
+def _uuid(value: Any) -> UUID | None:
+    if value is None or isinstance(value, UUID):
+        return value
+    try:
+        return UUID(str(value))
+    except ValueError:
+        return None
+
+
+# ---------------------------------------------------------------------------
+# Rendering values as to_jsonb does
+# ---------------------------------------------------------------------------
+class _RawJson:
+    """Already-serialized JSON (a stored json/jsonb value, an exact number)."""
+
+    __slots__ = ("text",)
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+
+
+def _column_value(value: Any, *, is_json: bool) -> Any:
+    """A stored column value as ``to_jsonb`` renders it (json/jsonb arrive as text)."""
+    if is_json and isinstance(value, str):
+        return _RawJson(value)
+    return _jsonable(value)
+
+
+def _jsonable(value: Any) -> Any:
+    """``value`` as ``to_jsonb`` renders it, ready for :func:`_dumps`."""
+    if value is None or isinstance(value, bool | int | str):
+        return value
+    for kind, render in _RENDERERS:
+        if isinstance(value, kind):
+            return render(value)
+    if isinstance(value, Mapping):
+        return {str(key): _jsonable(item) for key, item in value.items()}
+    if isinstance(value, Sequence):
+        return [_jsonable(item) for item in value]
+    return str(value)
+
+
+def _float(value: float) -> Any:
+    if math.isfinite(value):
+        return value
+    if math.isnan(value):
+        return "NaN"
+    return "Infinity" if value > 0 else "-Infinity"
+
+
+def _decimal(value: Decimal) -> Any:
+    """A numeric as exact JSON number text, keeping its scale (``10.50``)."""
+    return _RawJson(format(value, "f")) if value.is_finite() else str(value)
+
+
+def _bytes(value: bytes | bytearray | memoryview) -> str:
+    return "\\x" + bytes(value).hex()
+
+
+def _iso(value: datetime) -> str:
+    """ISO 8601 as Postgres prints it: trailing zero fractions trimmed."""
+    text = value.isoformat()
+    if value.microsecond:
+        head, dot, rest = text.partition(".")
+        digits = rest[:6].rstrip("0")
+        text = f"{head}{dot}{digits}{rest[6:]}"
+    return text
+
+
+#: Scalar renderers in match order (``datetime`` before its base ``date``).
+_RENDERERS: Final[tuple[tuple[type | tuple[type, ...], Callable[[Any], Any]], ...]] = (
+    (float, _float),
+    (Decimal, _decimal),
+    (datetime, _iso),
+    ((date, time), lambda value: value.isoformat()),
+    ((timedelta, UUID), str),
+    ((bytes, bytearray, memoryview), _bytes),
+)
+
+
+def _dumps(value: Any) -> str:
+    """Serialize a :func:`_jsonable` tree (raw parts are spliced verbatim)."""
+    if isinstance(value, _RawJson):
+        return value.text
+    if isinstance(value, dict):
+        return (
+            "{"
+            + ", ".join(f"{json.dumps(key)}: {_dumps(item)}" for key, item in value.items())
+            + "}"
+        )
+    if isinstance(value, list):
+        return "[" + ", ".join(_dumps(item) for item in value) + "]"
+    return json.dumps(value)
+
+
+# ---------------------------------------------------------------------------
+# Column types (only json/jsonb matter: asyncpg returns them as text)
+# ---------------------------------------------------------------------------
+_column_types: dict[str, tuple[frozenset[str], frozenset[str]]] = {}
+
+
+def forget_column_types(table: str | None = None) -> None:
+    """Drop the cached column types (of ``table``, or of all): after DDL."""
+    if table is None:
+        _column_types.clear()
+    else:
+        _column_types.pop(table, None)
+
+
+async def _json_columns(
+    connection: Any, table: str, changes: Sequence[RowChange]
+) -> frozenset[str]:
+    """The json/jsonb columns of ``table`` (read once; again when a column is new)."""
+    if not isinstance(store_for(connection), SqlStore):
+        return frozenset()  # the in-memory double stores Python values
+    seen = {
+        column for change in changes for row in (change.old, change.new) if row for column in row
+    }
+    cached = _column_types.get(table)
+    if cached is None or not seen <= cached[0]:
+        rows = await connection.fetch(
+            "SELECT a.attname, format_type(a.atttypid, NULL) AS type_name"
+            " FROM pg_catalog.pg_attribute a"
+            " WHERE a.attrelid = $1::regclass AND a.attnum > 0 AND NOT a.attisdropped",
+            ".".join(_quote_ident(part) for part in table.split(".", 1)),
+        )
+        names = frozenset(str(row["attname"]) for row in rows)
+        json_names = frozenset(
+            str(row["attname"]) for row in rows if str(row["type_name"]) in _JSON_TYPES
+        )
+        cached = (names, json_names)
+        _column_types[table] = cached
+    return cached[1]
+
+
+def _quote_ident(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
+
+
+# ---------------------------------------------------------------------------
+# The audit log is append-only
+# ---------------------------------------------------------------------------
+def _append_only(message: str) -> errors.ImmutableDocument:
+    return errors.ImmutableDocument(message)
+
+
+async def _guard_change_log(event: WriteEvent) -> None:
+    """Refuse deletes and unsanctioned updates; stamp the request id on inserts."""
+    if event.op == "delete":
+        raise _append_only("audit.change_log is append-only")
+    rewrites = [change for change in event.changes if change.old is not None]
+    if rewrites:
+        if not _scrubbing.get():
+            raise _append_only("audit.change_log may only be updated by the anonymization service")
+        if event.raw or set(event.assignments) - {"diff"}:
+            raise _append_only("audit.change_log updates may only rewrite the diff")
+    request_id = _request_id.get()
+    if request_id is not None:
+        for change in event.changes:
+            if change.old is None and change.new is not None:
+                change.new.setdefault("request_id", request_id)
+
+
+def _register_kernel() -> None:
+    for name, redact in KERNEL_AUDITED_TABLES.items():
+        audit_table(name, redact=redact)
+    write_hooks.register(AUDIT_TABLE, _guard_change_log, when="before")
+
+
+_register_kernel()

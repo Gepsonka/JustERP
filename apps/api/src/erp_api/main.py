@@ -53,6 +53,7 @@ from erp_api.ratelimit import (
 )
 from erp_api.realtime import hub as realtime_hub
 from erp_api.realtime import router as realtime_router
+from erp_api.request_id import RequestIdMiddleware
 from erp_api.resource import router as resource_router
 from erp_api.session import router as session_router
 from erp_api.settings import ApiSettings
@@ -192,6 +193,10 @@ def create_app(
             allow_methods=["*"],
             allow_headers=["*"],
         )
+
+    # Outermost: every request, rate-limited or not, carries a request id
+    # into its audit rows and its response (``X-Request-ID``).
+    app.add_middleware(RequestIdMiddleware)
 
     # Navigation and languages first: ``/meta/{entity}`` below would
     # otherwise swallow ``/meta/navigation`` and ``/meta/languages``.

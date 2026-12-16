@@ -133,8 +133,15 @@ OUTBOX: Final = Table(
     columns=("event_type", "entity_key", "document_id", "payload", "dispatched_at"),
 )
 #: The audit trail (§19). Partitioned by ``created_at``, which is part of the key.
+#: Append-only: :mod:`erp_core.kernel.audit` writes it and guards it.
 CHANGE_LOG: Final = Table(
     "audit.change_log",
-    columns=("entity", "document_id", "action", "diff", "actor"),
+    columns=("entity", "document_id", "action", "diff", "actor", "request_id"),
     key=("id", "created_at"),
 )
+
+# The audit hooks (issue #357) register on the tables above: importing them
+# here puts them in place for every writer of a kernel table.
+from erp_core.kernel import audit as _audit  # noqa: E402
+
+del _audit

@@ -4,8 +4,9 @@
 the ``erp_engine`` role. Tenant isolation is the engine's job (issue #343):
 the transaction hands out a :class:`~erp_core.data.TenantConnection` scoped to
 the request's tenant, and every statement carries the tenant predicate
-itself. ``app.user_id`` is still set transaction-locally, for the audit
-triggers only; it grants nothing.
+itself. The transaction's user is the actor of its audit rows
+(:func:`erp_core.kernel.audit.audit_actor`, Python context, never SQL
+session state); it grants nothing.
 
 Pooler note (§6.6): when connecting through PgBouncer in transaction mode,
 asyncpg prepared statements must be disabled, hence
@@ -30,6 +31,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from erp_core.data.connection import TenantConnection
 from erp_core.data.writes import update
+from erp_core.kernel.audit import audit_actor, ensure_entity_audit
 from erp_core.outbox import emit_event
 from erp_core.tables import USER
 
@@ -387,8 +389,9 @@ async def engine_transaction_for(
 ) -> AsyncIterator[EngineTransaction]:
     """Open one tenant-scoped transaction for ``(user_id, tenant_id)``.
 
-    Sets ``app.user_id`` transaction-locally (for audit), enforces the
-    §15.1 membership check, then yields an :class:`EngineTransaction` whose
+    Attributes its audit rows to ``user_id``
+    (:func:`~erp_core.kernel.audit.audit_actor`), enforces the §15.1
+    membership check, then yields an :class:`EngineTransaction` whose
     connection is scoped to ``tenant_id`` (§6.4). Commits on clean exit (running
     ``after_commit`` callbacks) and rolls back on any exception, in which
     case callbacks never run and the rollback discards everything written in
@@ -400,15 +403,16 @@ async def engine_transaction_for(
         transaction = connection.transaction()
         await transaction.start()
         try:
-            await connection.execute("SELECT set_config('app.user_id', $1, true)", user_id)
             await _enforce_membership(
                 connection,
                 user_id=user_id,
                 tenant_id=tenant_id,
                 principal_type=principal_type,
             )
+            await ensure_entity_audit(connection)
             tx = EngineTransaction(connection, tenant_id=UUID(tenant_id))
-            yield tx
+            with audit_actor(user_id):
+                yield tx
         except BaseException:
             await transaction.rollback()
             raise
@@ -432,9 +436,8 @@ async def engine_transaction_for_job(
     job's tenant, so every query carries that tenant. Unlike requests, jobs carry
     no live user session, so there is **no membership check**: the message
     was enqueued from an authorized context (request, schedule, or another
-    job) that already proved access. ``user_id`` records the actor for
-    audit columns when the message carries one; ``None`` leaves
-    ``app.user_id`` unset.
+    job) that already proved access. ``user_id`` records the actor of the
+    audit rows when the message carries one; ``None`` records none.
     """
     resolved_pool = pool if pool is not None else await get_pool()
     connection = await resolved_pool.acquire()
@@ -442,11 +445,10 @@ async def engine_transaction_for_job(
         transaction = connection.transaction()
         await transaction.start()
         try:
-            await connection.execute(
-                "SELECT set_config('app.user_id', $1, true)", user_id if user_id is not None else ""
-            )
+            await ensure_entity_audit(connection)
             tx = EngineTransaction(connection, tenant_id=UUID(str(tenant_id)))
-            yield tx
+            with audit_actor(user_id):
+                yield tx
         except BaseException:
             await transaction.rollback()
             raise
