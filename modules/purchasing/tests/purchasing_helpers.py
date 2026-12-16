@@ -125,8 +125,8 @@ async def tenant_user_ids(admin: asyncpg.Connection, tenant_id: UUID) -> list[UU
 async def cleanup_tenant(admin: asyncpg.Connection, tenant_id: UUID, user_ids: list[UUID]) -> None:
     """Delete everything a test seeded for one tenant.
 
-    Ledger rows (``stock_ledger_entry``) stay: the ``ledger_immutable``
-    trigger rejects DELETE for every role, by design (§20). Submitted
+    Ledger rows (``stock_ledger_entry``) stay: the kernel's ledger rule
+    refuses DELETE, by design (§20). Submitted
     and cancelled purchasing documents (and their lines) stay too: the
     lifecycle guards freeze them, so only drafts delete. Everything left
     behind is tenant-scoped and the tenant itself is deleted, so nothing
