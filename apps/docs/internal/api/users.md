@@ -72,8 +72,8 @@ that scope themselves:
 - `core.accept_invitation(uuid, uuid, text)` — validates status, expiry,
   and email match, then creates the user row, reactivates the membership,
   grants roles/profiles (missing roles are skipped; zero effective grants
-  fail the accept), and marks the invitation accepted. Sets `app.user_id`
-  so the audit trigger attributes the change correctly.
+  fail the accept), and marks the invitation accepted. The writes are
+  audited by the kernel audit hook when they go through the write layer.
 - `core.my_pending_invitations(text)` — pending rows for one email,
   whatever tenant the caller belongs to.
 

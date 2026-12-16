@@ -116,7 +116,7 @@ corrections go through cancel and amend).
 
 ## Audit and history
 
-Invoices and their lines carry the platform audit trigger, so every
+Invoices and their lines are audited by the platform, so every
 create, edit and lifecycle action lands in the activity timeline and
 the audit log. The ledger keeps the invoice as its voucher: posted
 entries never disappear, and a cancellation appends reversals that

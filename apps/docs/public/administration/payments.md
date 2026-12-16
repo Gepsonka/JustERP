@@ -79,5 +79,5 @@ payment or a matched statement line; corrections are cancellations and
 un-matches, both audited.
 
 **Audit.** Payment entries, allocations, bank accounts, statements and
-lines carry the platform audit trigger. The ledger keeps the payment as
+lines are audited by the platform. The ledger keeps the payment as
 its voucher; cancelling appends reversals that link the originals.

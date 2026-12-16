@@ -13,28 +13,62 @@ reads that log back with field-level permission filtering. See
 
 ## What is audited
 
-One row per `INSERT`, `UPDATE` or `DELETE`, with a JSON diff of the changed
-fields (`{"field": {"old": …, "new": …}}`; inserts and deletes carry the
-full row). System columns (`tenant_id`, `modified_at`, `modified_by`,
-`version`, `deleted_at`) are excluded from diffs. `actor` comes from
-`app.user_id`, and every row carries a `tenant_id` — the column is `NOT
-NULL`, so a write with no tenant context (for example a catalog sync
-outside a request) leaves no row instead of an unattributable one.
+One row per inserted, updated or deleted row, with a JSON diff: inserts and
+deletes carry the full row, updates `{"field": {"old": …, "new": …}}` over
+the fields whose value changed. An update that changed only `modified_at`,
+`modified_by` or `version` leaves no row. Values are rendered as Postgres'
+`to_jsonb` renders them (`jsonb` nested, numbers exact). Every row carries
+its `tenant_id`, `entity` (`schema.table`), `document_id` (the row's `id`,
+`NULL` for a composite key), `actor` and `request_id`. The timeline hides
+system columns when it reads the log back.
 
-Triggers are installed by `core.create_entity_table` on every entity table,
-plus the permission and membership tables (verified with
-`SELECT DISTINCT event_object_schema || '.' || event_object_table FROM
-information_schema.triggers WHERE trigger_name = 'audit_change'`):
+The audit is a **kernel write hook** (`erp_core.kernel.audit`, issue #357),
+not a trigger: an after-write hook on every audited table writes the audit
+rows of a statement batch with one `INSERT`, in the writer's transaction.
+So it holds for every write through the engine's write layer
+(`erp_core.data.writes`): the resource API, child rows, bulk writes,
+`raw_write`, module code, the worker and the CLI. `actor` is the user of the
+engine transaction and `request_id` the API request (`X-Request-ID`, taken
+from the request when it is a short safe token, otherwise minted, and
+echoed in the response). Both are Python context, never session settings.
 
-- `core.role`, `core.user_role` (membership changes)
-- `meta.permission`, `meta.record_rule`, `meta.customization`
-  (tenant-scoped customization layer)
-- every entity table (`core.company`, `crm.customer`, …)
+Audited tables:
 
-Pure-global identity tables have no `tenant_id` to attribute and are
-skipped: `core.tenant`, `core."user"`, `core.platform_admin`. The trigger
-also skips tenant-less catalog rows (`meta.permission`, `meta.record_rule`
-written by module sync), so module syncs never break.
+- every entity and child table in `meta.entity` (kernel and modules; read
+  once per process by the first engine transaction, and registered as
+  metadata sync and the compiler meet new ones, so a module installed at
+  runtime is audited at once);
+- the kernel's permission and membership tables: `core.role`,
+  `core.user_role`, `core.user_permission`, `core.role_profile`,
+  `core.role_profile_role`, `core.user_role_profile`,
+  `core.module_profile`, `core.user_module_profile`, `core.doc_share`,
+  `core.tenant_member`, `core.invitation`, `meta.customization`,
+  `meta.permission`, `meta.record_rule`, and `core.tenant_asset` (its
+  `data` bytes are left out of the diff);
+- module tables that are not entities, declared with
+  `sdk.audit_table(...)` (printing's format versions, print log and
+  batches).
+
+Rows without a `tenant_id` (global catalogue rows, `core.tenant`,
+`core."user"`) have nothing to attribute and leave no row.
+
+Not audited, because they bypass the write layer: foreign-key cascades
+(deleting a tenant, a user, a role, a role or module profile, a company or
+a print format removes or nulls dependent audited rows without audit rows
+of their own; the parent's delete is audited), `COPY` loads (the
+benchmark seed) and SQL run outside the engine.
+
+## Append-only
+
+A kernel before-write hook on `audit.change_log` refuses every delete
+(`audit.change_log is append-only`) and every update
+(`audit.change_log may only be updated by the anonymization service`),
+except the anonymization scrub, which runs inside `sdk.audit_scrub()` and
+may rewrite `diff` only (`audit.change_log updates may only rewrite the
+diff`). The engine role's grants add the same limits: `SELECT`, `INSERT`
+and `UPDATE (diff)`. `compliance.anonymization_log` is append-only the same
+way (a compliance write hook; deleting a run that has log rows is refused
+too). CI bans raw writes (`tools/ci/check_raw_writes.py`).
 
 ## Monthly partitioning
 
@@ -61,40 +95,61 @@ Current layout (checked 2026-10-30): `change_log_2026_10` through
 ## Retention: `AUDIT_RETENTION_MONTHS`
 
 - Default `0` (unset, blank or garbage included): keep everything forever.
-- Positive `N`: `audit.drop_expired_partitions(N)` detaches and drops whole
-  partitions older than the window. Only whole old months go; the current
-  month and the default partition are never dropped.
+- Positive `N`: the maintenance job detaches and drops whole partitions
+  older than the window (the newest `N` calendar months, the current one
+  included, stay). Only whole old months go; the current month, future
+  months and the default partition are never dropped.
 
-Both functions are `SECURITY DEFINER` with a fixed `search_path` and are
-granted only to `erp_worker` — the engine (request path) keeps `SELECT` +
-`INSERT` on the log and is denied both functions, so history stays
-append-only for it:
+Dropping a partition is DDL, not a row delete, so it does not pass the
+append-only hook. It needs ownership of the table: `erp_worker` owns
+`audit.change_log` and its partitions (migration 0071). The engine (request
+path) owns nothing and keeps `SELECT` + `INSERT` (+ `UPDATE (diff)`):
 
 ```sql
-SELECT has_function_privilege('erp_engine', 'audit.ensure_partitions(int)', 'EXECUTE');
--- f
+SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'audit.change_log'::regclass;
+-- erp_worker
 ```
 
 ## Daily maintenance job
 
-`audit.maintenance` (`@scheduled("0 3 * * *")`, queue `default`) runs once
-a day per the scheduler fan-out; the work is tenant-independent and
-idempotent. It calls `audit.ensure_partitions(3)`, then drops expired
-partitions when retention is positive, over its **own worker-role
-connection** (never the engine connection the runner hands it). It returns
+`audit.maintenance` (`@scheduled("0 3 * * *")`, queue `default`,
+`erp_worker.maintenance`) runs once a day per the scheduler fan-out; the
+work is tenant-independent and idempotent. In Python, over its **own
+worker-role connection** (never the engine connection the runner hands it),
+it creates the current month and the next three (`change_log_YYYY_MM`, from
+the database clock) plus the default partition when missing, then drops
+expired partitions when retention is positive. It returns
 `{"created": […], "dropped": […], "retention": N}` and logs the same.
 
 ## If a partition is missing or the job fails
 
 1. List partitions with the query above. A missing current-month
-   partition means the job has not run since the month turned.
+   partition means the job has not run since the month turned (rows still
+   land in `change_log_default`; nothing is lost).
 2. Check the worker logs for `audit maintenance ensured …` lines, and that
    `AUDIT_RETENTION_MONTHS` is what you expect (`0` keeps forever).
-3. Recover by running the (write) function by hand as the worker role or
-   platform owner: `SELECT audit.ensure_partitions(3);` — it is idempotent
-   and creates only what is missing.
+3. Recover by running the job's function by hand with a worker-role
+   connection; it is idempotent and creates only what is missing:
+
+   ```python
+   import asyncio, os, asyncpg
+   from erp_worker.maintenance import ensure_partitions
+
+   async def main() -> None:
+       connection = await asyncpg.connect(os.environ["WORKER_DATABASE_URL"])
+       try:
+           print(await ensure_partitions(connection, 3))
+       finally:
+           await connection.close()
+
+   asyncio.run(main())
+   ```
+
 4. Never detach, drop or rename partitions by hand: retention drops whole
-   partitions, so a hand-detached month silently escapes the policy.
+   partitions, so a hand-detached month silently escapes the policy. A
+   partition created by hand as another role must be given to
+   `erp_worker` (`ALTER TABLE audit.change_log_YYYY_MM OWNER TO erp_worker`),
+   or retention cannot drop it.
 
 ## Timeline endpoint
 

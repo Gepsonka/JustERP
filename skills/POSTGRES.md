@@ -71,7 +71,7 @@ Follow the `clean-code` principles. Application logic in Python belongs to `fast
 
 # Entity Tables
 
-Always create entity tables through the core helper so standard columns, indexes (including the unique `(tenant_id, id)` index), audit trigger, and grants are consistent:
+Always create entity tables through the core helper so standard columns, indexes (including the unique `(tenant_id, id)` index) and grants are consistent (the engine's kernel audit hook audits every entity table):
 
 ```sql
 select core.create_entity_table(p_schema => 'inventory', p_table => 'stock_entry', p_is_child => false);
@@ -112,7 +112,7 @@ create index ix_stock_entry_tenant_id_posting_date
 - **Keep the tenant-consistency triggers** that already guard references a composite key cannot express (role, profile and share references; child-row parent lookup).
 - **Register it correctly for the guards:** a relation without tenant data belongs in `GLOBAL_TABLES` (`packages/erp-core/src/erp_core/data/tenant_sql.py`); a test keeps that list in sync with the catalogue, so a new global table fails it until listed.
 - **SQL in functions and Python** must still be tenant-anchored: functions called by the engine take the tenant as a parameter and filter by it; Python SQL goes through `tx.connection`, `EntityStore` or `TableStore` (see `fastapi-backend`). The runtime guard (`ERP_TENANT_SQL_GUARD=enforce`, on in every pytest run) and the CI guard (`tools/ci/check_tenant_sql.py`, allow-list `tools/ci/tenant_sql_allowlist.toml`) refuse unproven statements.
-- **`app.user_id`** is still set per transaction as the audit trigger's actor. It grants nothing; never use it for access decisions.
+- **The audit actor** is Python context of the engine transaction (`erp_core.kernel.audit`), not a session setting; there is no `app.user_id`.
 - **Never trust client-editable profile fields** (users can edit them). Tenant and role claims come from `core.token_claims`, which the auth sidecar calls for every token, sourced from server-controlled tables (`core.user`, `core.user_role`).
 - **Grants, triggers and functions are what is in place today.** A later epic (#364) moves them into Python too; do not add new database-side access logic.
 

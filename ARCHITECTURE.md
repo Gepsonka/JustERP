@@ -227,7 +227,7 @@ A modern ERP where **every business object is described by metadata**, rendered 
 Modules call a helper in their migrations so every table is consistent:
 
 ```sql
--- Provided by core. Creates standard columns, indexes (incl. unique (tenant_id, id)), and audit trigger.
+-- Provided by core. Creates standard columns and indexes (incl. unique (tenant_id, id)); the engine audits it.
 select core.create_entity_table(
   p_schema   => 'sales',
   p_table    => 'sales_order',
@@ -261,7 +261,7 @@ await tx.connection.fetch(
 - **Runtime guard.** The connection checks every statement: the analysis must prove it, and every tenant predicate must be bound to the connection's tenant. `ERP_TENANT_SQL_GUARD` decides what a failure does: `log` (the default in production and everywhere outside tests) emits a structured `tenant_sql_guard` warning with the statement fingerprint and the reason, never a parameter value, and lets the statement run; `enforce` (every pytest run, through the `erp_core.pytest_plugin` plugin) raises `TenantScopeError`; `off` is an explicit opt-out.
 - **CI guard.** `tools/ci/check_tenant_sql.py` runs the same analysis on every SQL literal in runtime Python (kernel, apps, modules, CLI) and fails on module code that bypasses the tenant connection (`get_pool()`, `asyncpg.connect()`, `unscoped`). What it cannot prove (dynamic SQL built from scoped pieces, deliberate cross-tenant platform work) is listed per function, with a reason, in `tools/ci/tenant_sql_allowlist.toml`; a stale entry fails.
 - **Integrity stays in the schema.** Every entity table has a unique `(tenant_id, id)` index, references between tenant tables are composite `(tenant_id, x)` foreign keys (`0070_tenant_integrity.sql`, module migrations), and the tenant-consistency triggers remain. Metadata link fields are plain `uuid` columns validated by the engine in the tenant, because their target may live in an optional module.
-- **Actor context.** Each transaction sets `app.user_id` (transaction-local) as the audit trigger's actor. It grants nothing.
+- **Actor context.** Each engine transaction carries its user as the audit actor in Python context (`erp_core.kernel.audit`), never a session setting. It grants nothing.
 - **Roles today.** The engine role has no grants on `identity.*` or `core.platform_job`; `erp_auth` sees only `identity.*` and `core.token_claims`. Grants, triggers and functions are what is in place today; moving them into Python too is planned (#364).
 - **Only the engine reads or writes business tables.** No other role (`public`, `erp_worker`, `erp_auth`) gets **any grant** (not even `select`) on module schemas, and no client ever connects to the database: the API is the only way in. A read grant to another role would let its holder read every column of a tenant's rows directly, skipping field permissions and record rules (Section 15.4).
 - **Realtime does not read business tables** either. Live updates use the API's server-sent events stream on private, tenant-scoped subscriptions, published by the worker from the outbox (Section 17.3).
@@ -292,7 +292,7 @@ create index concurrently if not exists ix_sales_order_t_<tenant>_loyalty_tier
 
 ### 6.6 Connection pooling note
 
-Put **PgBouncer in transaction mode** in front of Postgres when many API and worker replicas share it. asyncpg prepared statements must then be disabled (`statement_cache_size=0`, which the engine and worker pools already set); session mode and direct connections work too. Every request runs in one transaction and binds its tenant as a query parameter; the only session setting, the audit actor `app.user_id`, is transaction-local (`set_config(..., true)`), so transaction pooling never leaks context between clients. The sidecar (`erp_auth`) and the migrate job connect the same way; run `erp db migrate` through a direct connection or session mode, because its advisory lock is session-level.
+Put **PgBouncer in transaction mode** in front of Postgres when many API and worker replicas share it. asyncpg prepared statements must then be disabled (`statement_cache_size=0`, which the engine and worker pools already set); session mode and direct connections work too. Every request runs in one transaction and binds its tenant as a query parameter; the engine sets no session state (the audit actor is Python context), so transaction pooling never leaks context between clients. The sidecar (`erp_auth`) and the migrate job connect the same way; run `erp db migrate` through a direct connection or session mode, because its advisory lock is session-level.
 
 ### 6.7 Single write path and write hooks
 
@@ -1204,7 +1204,7 @@ See Section 14.
 
 ```
  1. Middleware     Verify JWT (auth sidecar JWKS), resolve user, tenant, roles
- 2. Transaction    BEGIN; set_config('app.user_id') (audit actor); tx.connection scoped to the tenant
+ 2. Transaction    BEGIN; audit actor (Python context); tx.connection scoped to the tenant
  3. Metadata       Load compiled definition (cache hit in most cases)
  4. Permission     Check role permission: create on sales.SalesOrder
  5. Field filter   Drop fields the user cannot write (permlevel); reject unknown fields
@@ -1728,10 +1728,10 @@ tenant theme JSON   ->  resolveTheme(base, override)  ->  same checks  ->  CSS s
 
 ## 19. Audit, Versioning, and Compliance
 
-- **Audit trigger** on every entity table writes to `audit.change_log`: tenant, entity, document, action, actor, timestamp, and a JSON diff of changed fields.
+- **Audit hook** (a kernel after-write hook of the engine's write layer, issue #357) on every entity table and the permission and membership tables writes to `audit.change_log` in the writer's transaction: tenant, entity, document, action, actor, request id, timestamp, and a JSON diff of changed fields. The log is append-only (a kernel before-write hook); partition maintenance is a worker job.
 - **Document timeline:** UI shows versions, comments, workflow transitions, emails, and attachments in one activity feed.
 - **Immutability:** submitted documents and ledger entries are protected by triggers (updates rejected except allowed fields).
-- **Retention:** audit partitions by month (`pg_partman` or native partitioning) with configurable retention.
+- **Retention:** audit partitions by month (native partitioning, created and dropped by the worker's daily maintenance job) with configurable retention.
 - **Data export:** tenants can export all their data (supports GDPR access requests and offboarding).
 - **Personal data:** fields can be flagged `personal_data: true`, enabling anonymization jobs.
 

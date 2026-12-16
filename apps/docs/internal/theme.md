@@ -40,7 +40,7 @@ two fails a test.
   fingerprints or ETags — and `find_orphan_reason` returns `None` for
   `kind = 'theme'` before the entity check, so the rows are never
   flagged orphaned.
-- Writes are audited through the standard customization audit trigger.
+- Writes are audited like every customization (the kernel audit hook).
   Theme changes do not move entity metadata ETags.
 - Config-as-code exports theme rows as `target#kind` customizations
   (`packages/erp-core/src/erp_core/config_kinds/kinds.py`); on apply, a
@@ -199,8 +199,8 @@ shell, print letterheads and notification emails all read the tenant
 or company scope directly. The trade-off is bounded deliberately:
 raster images only (PNG, JPEG, WebP, ICO; SVG is refused), 256 KiB
 per logo and 64 KiB per favicon, decoded-pixel caps, and the audit
-trigger records metadata only (media type, size, sha256) — never the
-bytes (migration 0063 redacts the `data` key from `audit.log_change`).
+trail records metadata only (media type, size, sha256) — never the
+bytes (the kernel audit hook redacts the `data` key of `core.tenant_asset`).
 Content responses carry `nosniff`, a sandboxed CSP, an explicit inline
 disposition, a real ETag with 304 handling, `private, no-cache`, and
 `X-Brand-Scope` naming which scope served the bytes (company URLs

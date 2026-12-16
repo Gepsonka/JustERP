@@ -25,7 +25,7 @@ path, and every in-process request would otherwise share one bucket and 429. Eve
 index experiment); list scenarios run 200 iterations, saves 100.
 
 What the numbers include on the write path: naming allocation
-(`CUST-.#####`), entity hooks, the `audit_change` trigger row and the
+(`CUST-.#####`), entity hooks, the audit hook's row and the
 outbox insert — measured as the client sees them (POST/PATCH round trip
 through the ASGI app).
 
@@ -64,8 +64,8 @@ spread over two years. `bench-01` (the measured tenant) also gets the
 | bench-04 | 120,000 | 12%   |
 | bench-05 | 80,000  | 8%    |
 
-Bulk rows go straight to `crm.customer`: the `audit_change` trigger is
-disabled during the load and no outbox rows are written (both are
+Bulk rows go straight to `crm.customer` with `COPY`: past the write
+layer, so they leave no audit rows (the audit is a write hook) and no outbox rows (both are
 per-request side effects of the write path, measured separately by the
 save benchmark). After the load the naming counters are advanced past the
 seeded names so API creates never collide, and the table is

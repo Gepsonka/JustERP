@@ -77,7 +77,7 @@ Follow the `clean-code` principles. Database schema, migrations, and tenant keys
   Ctx = Annotated[RequestContext, Depends(get_request_context)]
   CanReadStock = Annotated[RequestContext, Depends(require_permission("inventory.Bin", "read"))]
   ```
-- `get_request_context` verifies the JWT, resolves tenant/user/roles, opens the transaction on a tenant-scoped `TenantConnection` (`tx.connection`), sets `app.user_id` (audit actor only), and yields the context. **Every endpoint that touches data depends on it** (directly or via `require_permission`).
+- `get_request_context` verifies the JWT, resolves tenant/user/roles, opens the transaction on a tenant-scoped `TenantConnection` (`tx.connection`), sets the audit actor (Python context), and yields the context. **Every endpoint that touches data depends on it** (directly or via `require_permission`).
 - **Dependencies with cleanup use `yield`** and must not swallow exceptions.
 
 ## Requests and responses
