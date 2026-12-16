@@ -28,7 +28,7 @@ from typing import Any, Final
 from uuid import UUID
 
 from erp_core import errors
-from erp_core.sdk import Table, cancel_document, submit_document, update
+from erp_core.sdk import Coalesce, Table, cancel_document, submit_document, update
 from erp_core.services import get_service_registry
 
 from erp_purchasing.totals import (
@@ -199,16 +199,12 @@ async def _apply_order_totals(
     round_amount = resolve_rounder(services)
     for line in lines:
         amount = compute_line_amount(line, round_amount)
-        # Blank rate / tax rate store as 0 (the line was just read).
+        # Blank rate / tax rate store as 0.
         await update(
             connection,
             ORDER_LINE_TABLE,
             UUID(str(line["id"])),
-            {
-                "amount": amount,
-                "rate": line["rate"] if line["rate"] is not None else 0,
-                "tax_rate": line["tax_rate"] if line["tax_rate"] is not None else 0,
-            },
+            {"amount": amount, "rate": Coalesce(0), "tax_rate": Coalesce(0)},
             tenant_id=tenant_id,
         )
     totals = compute_order_totals(lines, round_amount)

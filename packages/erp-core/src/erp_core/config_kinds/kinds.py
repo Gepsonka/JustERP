@@ -56,9 +56,9 @@ from erp_core.data.writes import (
     Table,
     delete_where,
     insert,
-    insert_many,
     update,
     upsert,
+    upsert_many,
 )
 from erp_core.db import EngineConnection, EngineTransaction
 from erp_core.metadata.compiler import CompiledEntity, get_compiled_entity
@@ -752,12 +752,15 @@ async def _apply_role_profile(ctx: ApplyContext, data: Mapping[str, Any], action
             ctx.connection, ROLE_PROFILE_ROLE, {"profile_id": profile_id}, tenant_id=ctx.tenant_id
         )
         outcome = "updated"
-    # The profile has no bundled roles at this point, so only a repeated
-    # role name could collide (uq_role_profile_role): bundle each role once.
-    await insert_many(
+    # uq_role_profile_role (profile_id, role_id) has no tenant column; a pair
+    # already bundled (a concurrent apply) is skipped.
+    await upsert_many(
         ctx.connection,
         ROLE_PROFILE_ROLE,
         [{"profile_id": profile_id, "role_id": role_id} for role_id in dict.fromkeys(role_ids)],
+        conflict=["profile_id", "role_id"],
+        tenant_in_conflict=False,
+        update=None,
         tenant_id=ctx.tenant_id,
     )
     return outcome

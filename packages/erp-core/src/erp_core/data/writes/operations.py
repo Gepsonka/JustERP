@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Mapping, Sequence
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from erp_core.data.connection import TenantConnection, TenantScopeError
@@ -494,6 +494,7 @@ async def raw_write(
     op: WriteOp,
     pre_read: Where | None = None,
     tenant_id: UUID | str | None = None,
+    all_tenants: bool = False,
 ) -> list[dict[str, Any]]:
     """Run a write the API cannot express, still firing ``table``'s hooks.
 
@@ -524,9 +525,22 @@ async def raw_write(
       event, since the proposed rows of raw SQL are unknown. After hooks
       get the same pairs.
 
+    ``all_tenants=True`` is platform work across every tenant in one
+    statement (disabling a module everywhere): only on a plain connection
+    (never a :class:`~erp_core.data.TenantConnection`), only for a tenant
+    table, and without ``tenant_id``. No tenant is resolved; ``pre_read``
+    reads the matching rows of every tenant ``FOR UPDATE``, and the hooks
+    fire once per tenant with that tenant's rows, each event on a
+    :class:`~erp_core.data.TenantConnection` scoped to it (module hooks
+    follow that tenant's enabled modules).
+
     Every call site is allow-listed with a reason in
     ``tools/ci/raw_write_allowlist.toml``.
     """
+    if all_tenants:
+        return await _raw_write_all_tenants(
+            connection, table, sql, args, op=op, pre_read=pre_read, tenant_id=tenant_id
+        )
     tenant = _resolve_tenant(connection, table, tenant_id)
     store = store_for(connection)
     hooks = await _Hooks.open(connection, store, table, tenant, op, raw=True)
@@ -558,4 +572,99 @@ async def raw_write(
         else _pair(old_rows, stored, table.key)
     )
     await hooks.fire("after", after)
+    return stored
+
+
+def _by_tenant(table: Table, rows: Sequence[dict[str, Any]]) -> dict[UUID, list[dict[str, Any]]]:
+    """``rows`` grouped by their tenant column, in first-seen order."""
+    column = str(table.tenant_column)
+    grouped: dict[UUID, list[dict[str, Any]]] = {}
+    for row in rows:
+        grouped.setdefault(UUID(str(row[column])), []).append(row)
+    return grouped
+
+
+#: What a per-tenant event carries: the rows as ``old``, as ``new``, or paired.
+type _Shape = Literal["old", "new", "pairs"]
+
+
+class _PerTenant:
+    """Fires a cross-tenant raw write's hooks once per tenant (see :func:`raw_write`)."""
+
+    __slots__ = ("_connection", "_old", "_op", "_store", "_table")
+
+    def __init__(self, connection: Any, store: RowStore, table: Table, op: WriteOp) -> None:
+        self._connection = connection
+        self._store = store
+        self._table = table
+        self._op: WriteOp = op
+        self._old: dict[UUID, list[dict[str, Any]]] = {}
+
+    async def pre_read(self, where: Where) -> list[dict[str, Any]]:
+        """Lock and remember the rows of every tenant ``where`` matches."""
+        rows = await self._store.select_locked_all_tenants(self._table, where)
+        self._old = _by_tenant(self._table, rows)
+        return rows
+
+    async def fire(self, when: WriteWhen, rows: Sequence[dict[str, Any]], shape: _Shape) -> None:
+        """Fire ``when`` per tenant of ``rows``: ``old`` rows, ``new`` rows or pairs."""
+        for tenant, tenant_rows in _by_tenant(self._table, rows).items():
+            hooks = await _Hooks.open(
+                self._connection, self._store, self._table, tenant, self._op, raw=True
+            )
+            if not hooks.active:
+                continue
+            if shape == "old":
+                changes = [RowChange(row, None) for row in tenant_rows]
+            elif shape == "new":
+                changes = [RowChange(None, dict(row)) for row in tenant_rows]
+            else:
+                changes = _pair(self._old.get(tenant, []), tenant_rows, self._table.key)
+            await hooks.fire(when, changes)
+
+
+async def _raw_write_all_tenants(
+    connection: Any,
+    table: Table,
+    sql: str,
+    args: Sequence[Any],
+    *,
+    op: WriteOp,
+    pre_read: Where | None,
+    tenant_id: UUID | str | None,
+) -> list[dict[str, Any]]:
+    """:func:`raw_write` across every tenant: the hooks fire once per tenant."""
+    if isinstance(connection, TenantConnection):
+        raise TenantScopeError(
+            f"a raw write to every tenant of {table.name} needs a plain connection"
+        )
+    if table.tenant_column is None:
+        raise WriteError(f"{table.name} has no tenant column: all_tenants is for tenant tables")
+    if tenant_id is not None:
+        raise WriteError("a raw write to every tenant takes no tenant_id")
+    store = store_for(connection)
+    if not write_hooks.has_hooks(table.name):
+        return await store.run_raw(sql, args)
+    if not _RETURNING_ALL.search(sql):
+        raise WriteError(f"{table.name} has write hooks: the raw statement must RETURNING *")
+    hooks = _PerTenant(connection, store, table, op)
+    if op == "insert":
+        async with store.savepoint():
+            stored = await store.run_raw(sql, args)
+            await hooks.fire("before", stored, "new")
+            await hooks.fire("after", stored, "new")
+        return stored
+    if pre_read is None:
+        raise WriteError(f"{table.name} has write hooks: a raw {op} needs pre_read")
+    _check_where(table, pre_read)
+    old_rows = await hooks.pre_read(pre_read)
+    if op == "upsert":
+        async with store.savepoint():
+            stored = await store.run_raw(sql, args)
+            await hooks.fire("before", stored, "pairs")
+            await hooks.fire("after", stored, "pairs")
+        return stored
+    await hooks.fire("before", old_rows, "old")
+    stored = await store.run_raw(sql, args)
+    await hooks.fire("after", stored, "old" if op == "delete" else "pairs")
     return stored

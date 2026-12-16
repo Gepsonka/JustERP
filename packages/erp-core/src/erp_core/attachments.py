@@ -31,7 +31,7 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from erp_core import errors
-from erp_core.data.writes import NOW, Lt, delete, delete_where, insert, update
+from erp_core.data.writes import NOW, Coalesce, Lt, NowMinus, delete, delete_where, insert, update
 from erp_core.storage import (
     S3Settings,
     attachment_key,
@@ -582,9 +582,8 @@ async def claim_attachments(
             "parent_id": parent_id,
             "field_name": field_name,
             "status": "attached",
+            "attached_at": Coalesce(NOW),
         }
-        if row["attached_at"] is None:
-            changes["attached_at"] = NOW
         await update(connection, ATTACHMENT, candidate, changes, tenant_id=tenant_id)
         claimed.append(str(candidate))
     return claimed
@@ -629,15 +628,13 @@ async def purge_attachments(
         else:
             stats["skipped"] += 1
 
-    # now() is the transaction timestamp, so the cutoff equals the old
-    # in-statement ``now() - make_interval(...)``.
-    cutoff = await connection.fetchval(
-        "SELECT now() - make_interval(days => $1)", resolved.retention_days
-    )
     removed = await delete_where(
         connection,
         ATTACHMENT,
-        {"status": "deleted", "deleted_at": Lt(cutoff)},
+        {
+            "status": "deleted",
+            "deleted_at": Lt(NowMinus(dt.timedelta(days=resolved.retention_days))),
+        },
         tenant_id=tenant_id,
     )
     for row in removed:

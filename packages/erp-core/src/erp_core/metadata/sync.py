@@ -35,9 +35,9 @@ from erp_core.data.writes import (
     NOW,
     Excluded,
     In,
+    InRows,
     Table,
     insert_many,
-    raw_write,
     update,
     update_where,
     upsert,
@@ -1354,24 +1354,11 @@ async def _sync_in_transaction(
         if key not in desired_fields and bool(record["is_active"])
     ]
     if deactivated_fields:
-        # One statement for a set of (entity_key, fieldname) pairs: the
-        # write API has no composite-key IN predicate. pre_read covers
-        # every pair (and possibly a few more rows of this module).
-        await raw_write(
+        await update_where(
             conn,
             FIELD,
-            "update meta.field set is_active = false, updated_at = now()"
-            " where (entity_key, fieldname) in (select entity_key, fieldname"
-            " from unnest($1::text[], $2::text[]) as u(entity_key, fieldname))"
-            " returning *",
-            [key[0] for key in deactivated_fields],
-            [key[1] for key in deactivated_fields],
-            op="update",
-            pre_read={
-                "module": metadata.module,
-                "entity_key": In({key[0] for key in deactivated_fields}),
-                "fieldname": In({key[1] for key in deactivated_fields}),
-            },
+            {"is_active": False, "updated_at": NOW},
+            {("entity_key", "fieldname"): InRows(deactivated_fields)},
         )
         changed = True
 

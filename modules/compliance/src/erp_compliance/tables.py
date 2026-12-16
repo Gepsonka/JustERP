@@ -10,7 +10,7 @@ trigger); these helpers only ever insert into it.
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -379,7 +379,7 @@ async def expire_stale_previews(connection: Any, *, tenant_id: UUID) -> int:
         connection,
         ANONYMIZATION_RUN,
         {"status": "cancelled", "updated_at": NOW, "finished_at": NOW},
-        {"status": "preview", "expires_at": Lt(datetime.now(UTC))},
+        {"status": "preview", "expires_at": Lt(NOW)},
         tenant_id=tenant_id,
     )
     return len(rows)

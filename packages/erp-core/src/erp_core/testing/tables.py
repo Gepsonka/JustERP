@@ -256,6 +256,11 @@ class InMemoryTables(RowStore):
         return copy.deepcopy(self._selected(table, tenant, where))
 
     @override
+    async def select_locked_all_tenants(self, table: Table, where: Where) -> list[dict[str, Any]]:
+        now = datetime.now(UTC)
+        return copy.deepcopy([row for row in self._rows(table) if row_matches(row, where, now)])
+
+    @override
     async def select_conflicting(
         self,
         table: Table,

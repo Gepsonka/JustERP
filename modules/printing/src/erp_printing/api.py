@@ -47,10 +47,10 @@ from erp_core.sdk import (
     insert_many,
     list_documents,
     permission_bundle,
-    raw_write,
     read_document,
     update,
     update_where,
+    upsert,
 )
 from erp_core.storage import s3_settings_from_env
 from fastapi import APIRouter, Depends, Query, Response
@@ -476,38 +476,30 @@ async def _require_document_print(
 async def _write_format_version(connection: Any, *, tenant_id: UUID, format_row: Any) -> None:
     """Pin one immutable version row for the current format state.
 
-    ``ON CONFLICT DO NOTHING`` without a target skips both the unique name
-    and the partial ``(format_id, version_number)`` index, which the
-    upsert API cannot name: a raw write.
+    An untargeted ``ON CONFLICT DO NOTHING`` skips both the unique name and
+    the partial ``(format_id, version_number)`` index.
     """
     version = int(format_row["template_version"] or 1)
-    await raw_write(
+    await upsert(
         connection,
         PRINT_FORMAT_VERSION,
-        "INSERT INTO printing.print_format_version"
-        " (tenant_id, name, format_id, version_number, entity_key, title,"
-        "  template, header_html, footer_html, header_first_page_html,"
-        "  footer_first_page_html, paper_size, orientation,"
-        "  show_page_numbers, show_watermark)"
-        " VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)"
-        " ON CONFLICT DO NOTHING RETURNING *",
-        tenant_id,
-        f"PRINTFVER-{str(format_row['id'])[:8]}-v{version}",
-        format_row["id"],
-        version,
-        str(format_row["entity_key"]),
-        str(format_row["title"]),
-        str(format_row["template"] or ""),
-        str(format_row["header_html"] or ""),
-        str(format_row["footer_html"] or ""),
-        str(format_row.get("header_first_page_html") or ""),
-        str(format_row.get("footer_first_page_html") or ""),
-        str(format_row.get("paper_size") or "A4"),
-        str(format_row.get("orientation") or "portrait"),
-        bool(format_row.get("show_page_numbers", True)),
-        bool(format_row.get("show_watermark", True)),
-        op="upsert",
-        pre_read={"format_id": format_row["id"], "version_number": version},
+        {
+            "name": f"PRINTFVER-{str(format_row['id'])[:8]}-v{version}",
+            "format_id": format_row["id"],
+            "version_number": version,
+            "entity_key": str(format_row["entity_key"]),
+            "title": str(format_row["title"]),
+            "template": str(format_row["template"] or ""),
+            "header_html": str(format_row["header_html"] or ""),
+            "footer_html": str(format_row["footer_html"] or ""),
+            "header_first_page_html": str(format_row.get("header_first_page_html") or ""),
+            "footer_first_page_html": str(format_row.get("footer_first_page_html") or ""),
+            "paper_size": str(format_row.get("paper_size") or "A4"),
+            "orientation": str(format_row.get("orientation") or "portrait"),
+            "show_page_numbers": bool(format_row.get("show_page_numbers", True)),
+            "show_watermark": bool(format_row.get("show_watermark", True)),
+        },
+        conflict=None,
         tenant_id=tenant_id,
     )
 

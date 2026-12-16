@@ -8,9 +8,10 @@ their batches behave as on Postgres (``test_writes.py``), without a database.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator, Sequence
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from typing import Any
 from uuid import UUID, uuid4
 
 import asyncpg
@@ -318,6 +319,60 @@ async def test_upserts_without_the_tenant_in_the_key(tables: InMemoryTables) -> 
     assert [r["status"] for r in tables.rows(DELIVERY)] == ["b"]
     assert await sdk.upsert(conn_a, DELIVERY, {"event_id": "e1"}, conflict=None) is None
     assert await sdk.upsert(conn_a, DELIVERY, {"event_id": "e2"}, conflict=None) is not None
+
+
+class _ScriptedTables(InMemoryTables):
+    """The double, with a raw statement played by a Python stand-in."""
+
+    def __init__(
+        self, script: Callable[[InMemoryTables], Awaitable[list[dict[str, Any]]]], **kw: Any
+    ) -> None:
+        super().__init__(**kw)
+        self._script = script
+
+    async def run_raw(self, sql: str, args: Sequence[Any]) -> list[dict[str, Any]]:
+        return await self._script(self)
+
+
+async def test_raw_write_across_tenants_on_the_double() -> None:
+    async def close_drafts(store: InMemoryTables) -> list[dict[str, Any]]:
+        closed: list[dict[str, Any]] = []
+        for tenant in (TENANT_A, TENANT_B):
+            closed += await store.update_rows(ITEM, tenant, {"status": "open"}, {"status": "draft"})
+        return closed
+
+    tables = _ScriptedTables(close_drafts, enabled_modules={TENANT_A: {"t356m"}})
+    for tenant in (TENANT_A, TENANT_B):
+        await sdk.insert_many(tables, ITEM, [{"code": "A"}, {"code": "B"}], tenant_id=tenant)
+    seen: list[sdk.WriteEvent] = []
+
+    async def record(event: sdk.WriteEvent) -> None:
+        seen.append(event)
+
+    registrations = [
+        sdk.write_hooks.register(ITEM, record, when="before"),
+        sdk.write_hooks.register(ITEM, record, when="after", module="t356m"),
+    ]
+    try:
+        rows = await sdk.raw_write(
+            tables,
+            ITEM,
+            "UPDATE t356m.item SET status = 'open' WHERE status = 'draft' RETURNING *",
+            op="update",
+            pre_read={"status": "draft"},
+            all_tenants=True,
+        )
+    finally:
+        for registration in registrations:
+            registration.remove()
+    assert len(rows) == 4
+    assert [(event.when, event.tenant_id, len(event.changes)) for event in seen] == [
+        ("before", TENANT_A, 2),
+        ("before", TENANT_B, 2),
+        ("after", TENANT_A, 2),
+    ]
+    assert all(isinstance(event.connection, sdk.TenantConnection) for event in seen)
+    assert {change.new["status"] for change in seen[-1].changes if change.new} == {"open"}
 
 
 async def test_in_rows_on_the_double(tables: InMemoryTables) -> None:

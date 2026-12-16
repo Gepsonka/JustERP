@@ -34,7 +34,16 @@ from uuid import UUID
 
 import asyncpg
 from erp_core import errors
-from erp_core.data import NOW, Append, Table, insert, update, upsert
+from erp_core.data import (
+    NOW,
+    Append,
+    Table,
+    clear_enabled_modules_cache,
+    insert,
+    raw_write,
+    update,
+    upsert,
+)
 from erp_core.deps import RequestContext, bearer_scheme, get_verifier
 from erp_core.metadata.sync import INSTALLED_MODULE
 from erp_core.modules.activation import plan_disable
@@ -55,7 +64,7 @@ from erp_core.platform.tenants import (
     fetch_tenant_id,
     is_valid_slug,
 )
-from erp_core.tables import ROLE, TENANT, USER, USER_ROLE
+from erp_core.tables import ROLE, TENANT, TENANT_MODULE, USER, USER_ROLE
 from fastapi import Depends, Query, Response
 from fastapi.routing import APIRouter
 from fastapi.security import HTTPAuthorizationCredentials
@@ -1606,14 +1615,20 @@ async def _run_uninstall(conn: asyncpg.Connection, job_id: UUID, module: str) ->
         conn, job_id, state="running", progress={"step": "disable_tenants", "module": module}
     )
     # Platform work across every tenant that enabled the module: one
-    # statement on the platform's owner connection. The write layer scopes
-    # each write to one tenant, so it cannot express this (raw_write too
-    # needs a tenant for a tenant table); allow-listed in the raw write guard.
-    await conn.execute(
+    # statement on the platform's owner connection (allow-listed raw write);
+    # write hooks still fire once per tenant.
+    disabled = await raw_write(
+        conn,
+        TENANT_MODULE,
         "update meta.tenant_module set state = 'disabled', updated_at = now()"
-        " where module = $1 and state = 'enabled'",
+        " where module = $1 and state = 'enabled' returning *",
         module,
+        op="update",
+        pre_read={"module": module, "state": "enabled"},
+        all_tenants=True,
     )
+    for row in disabled:
+        clear_enabled_modules_cache(row["tenant_id"])
     count = await conn.fetchval(
         "select count(*) from meta.tenant_module where module = $1 and state = 'disabled'", module
     )

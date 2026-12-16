@@ -9,21 +9,24 @@ return value of :func:`provision_secret`, shown once by the API.
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any, Final
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
+from erp_core import errors
 from erp_core.db import EngineConnection
 from erp_core.sdk import (
     NOW,
+    Cast,
     In,
     Increment,
     Lt,
     NotIn,
+    NowMinus,
     delete_where,
-    raw_write,
     update,
     update_where,
+    upsert,
 )
 
 from erp_webhooks.config import WebhookSettings
@@ -177,27 +180,25 @@ async def create_delivery(
     resolved = (
         delivery_id if delivery_id is not None else delivery_id_for(subscription_id, event_id)
     )
-    # The unique key (subscription_id, event_id) does not include the tenant
-    # column, which the upsert API always adds to the conflict target.
-    rows = await raw_write(
+    # The unique key (subscription_id, event_id) has no tenant column: a key
+    # held by another tenant is skipped (DO NOTHING) and never returned.
+    row = await upsert(
         connection,
         DELIVERY_LOG,
-        "INSERT INTO webhooks.delivery_log"
-        " (tenant_id, subscription_id, event_id, delivery_id, event_type, status, payload)"
-        " VALUES ($1, $2, $3, $4, $5, 'pending', $6::jsonb)"
-        " ON CONFLICT (subscription_id, event_id) DO NOTHING"
-        " RETURNING *",
-        tenant_id,
-        subscription_id,
-        event_id,
-        resolved,
-        event_type,
-        json.dumps(dict(payload) if payload is not None else {}),
-        op="upsert",
-        pre_read={"subscription_id": subscription_id, "event_id": event_id},
+        {
+            "subscription_id": subscription_id,
+            "event_id": event_id,
+            "delivery_id": resolved,
+            "event_type": event_type,
+            "status": "pending",
+            "payload": Cast(json.dumps(dict(payload) if payload is not None else {}), "jsonb"),
+        },
+        conflict=["subscription_id", "event_id"],
+        tenant_in_conflict=False,
+        update=None,
         tenant_id=tenant_id,
     )
-    if not rows:
+    if row is None:
         existing = await connection.fetchval(
             "SELECT delivery_id FROM webhooks.delivery_log"
             " WHERE subscription_id = $1 AND event_id = $2 AND tenant_id = $3",
@@ -205,8 +206,13 @@ async def create_delivery(
             event_id,
             tenant_id,
         )
+        if existing is None:
+            raise errors.ConflictError(
+                f"delivery for subscription {subscription_id} and event {event_id}"
+                " belongs to another tenant"
+            )
         return UUID(str(existing)), False
-    return UUID(str(rows[0]["delivery_id"])), True
+    return UUID(str(row["delivery_id"])), True
 
 
 async def lock_delivery(
@@ -372,11 +378,13 @@ async def prune_deliveries(
     connection: EngineConnection, *, tenant_id: UUID, retention_days: int
 ) -> int:
     """Delete the tenant's terminal delivery rows older than ``retention_days``."""
-    cutoff = datetime.now(UTC) - timedelta(days=retention_days)
     rows = await delete_where(
         connection,
         DELIVERY_LOG,
-        {"status": In(TERMINAL_STATUSES), "updated_at": Lt(cutoff)},
+        {
+            "status": In(TERMINAL_STATUSES),
+            "updated_at": Lt(NowMinus(timedelta(days=retention_days))),
+        },
         tenant_id=tenant_id,
     )
     return len(rows)

@@ -85,6 +85,10 @@ class RowStore:
         """The rows ``where`` matches, locked for the rest of the transaction."""
         raise NotImplementedError
 
+    async def select_locked_all_tenants(self, table: Table, where: Where) -> list[dict[str, Any]]:
+        """The rows of every tenant ``where`` matches, locked (cross-tenant raw writes)."""
+        raise NotImplementedError
+
     async def select_conflicting(
         self,
         table: Table,
@@ -148,10 +152,12 @@ class RowStore:
 # ---------------------------------------------------------------------------
 # SQL building
 # ---------------------------------------------------------------------------
-def where_sql(table: Table, where: Where, tenant: UUID | None, bind: Binder) -> str:
-    """The ``WHERE`` of a statement: the tenant first, then every entry."""
+def where_sql(
+    table: Table, where: Where, tenant: UUID | None, bind: Binder, *, all_tenants: bool = False
+) -> str:
+    """The ``WHERE`` of a statement: the tenant first (unless ``all_tenants``), then every entry."""
     clauses: list[str] = []
-    if table.tenant_column is not None:
+    if table.tenant_column is not None and not all_tenants:
         clauses.append(f'"{table.tenant_column}" = {bind(tenant)}')
     for key, value in where.items():
         column = (
@@ -277,6 +283,13 @@ class SqlStore(RowStore):
     ) -> list[dict[str, Any]]:
         bind = Binder()
         condition = where_sql(table, where, tenant, bind)
+        sql = f"SELECT * FROM {table.qualified} WHERE {condition} FOR UPDATE"  # noqa: S608 identifiers from the Table, values bound
+        return await self._fetch(sql, bind.params)
+
+    @override
+    async def select_locked_all_tenants(self, table: Table, where: Where) -> list[dict[str, Any]]:
+        bind = Binder()
+        condition = where_sql(table, where, None, bind, all_tenants=True)
         sql = f"SELECT * FROM {table.qualified} WHERE {condition} FOR UPDATE"  # noqa: S608 identifiers from the Table, values bound
         return await self._fetch(sql, bind.params)
 

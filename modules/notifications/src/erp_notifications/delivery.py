@@ -31,7 +31,7 @@ from uuid import UUID
 
 from erp_core.events import EventHandlerRegistry
 from erp_core.jobs import JobRegistry, ScheduleRegistry, job, scheduled
-from erp_core.sdk import NOW, In, Increment, Lt, delete_where, update
+from erp_core.sdk import NOW, In, Increment, Lt, NowMinus, delete_where, update
 
 from erp_notifications import service as notify_service
 from erp_notifications.config import get_smtp_settings
@@ -307,11 +307,13 @@ async def send_email(ctx: Any, email_id: str) -> None:
 )
 async def prune_emails(ctx: Any) -> None:
     """Delete terminal email rows past the retention window (daily)."""
-    cutoff = datetime.now(UTC) - timedelta(days=EMAIL_RETENTION_DAYS)
     deleted = await delete_where(
         ctx.connection,
         notify_service.NOTIFICATION_EMAIL,
-        {"status": In(["sent", "dead"]), "updated_at": Lt(cutoff)},
+        {
+            "status": In(["sent", "dead"]),
+            "updated_at": Lt(NowMinus(timedelta(days=EMAIL_RETENTION_DAYS))),
+        },
         tenant_id=ctx.tenant_id,
     )
     logger.info("pruned %d terminal notification emails", len(deleted))

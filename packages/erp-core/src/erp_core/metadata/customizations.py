@@ -31,7 +31,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
 from erp_core import errors
-from erp_core.data.writes import NOW, update
+from erp_core.data.writes import NOW, Coalesce, update
 from erp_core.i18n.registry import canonical_tag, find_language
 from erp_core.metadata.patches import FIELD_TYPES
 from erp_core.metadata.theme import validate_theme_override
@@ -674,8 +674,7 @@ async def refresh_orphan_flags(connection: asyncpg.Connection) -> dict[str, list
         for row in await connection.fetch("select key from meta.view where is_active")
     }
     rows = await connection.fetch(
-        "select id, tenant_id, target, kind, payload, is_orphaned, orphaned_at"
-        " from meta.customization"
+        "select id, tenant_id, target, kind, payload, is_orphaned from meta.customization"
     )
     orphaned: list[dict[str, Any]] = []
     revived: list[dict[str, Any]] = []
@@ -705,14 +704,18 @@ async def refresh_orphan_flags(connection: asyncpg.Connection) -> dict[str, list
             "kind": kind,
         }
         if reason is not None and not flagged:
-            changes: dict[str, Any] = {
-                "is_orphaned": True,
-                "orphan_reason": reason,
-                "updated_at": NOW,
-            }
-            if row["orphaned_at"] is None:
-                changes["orphaned_at"] = NOW
-            await update(connection, CUSTOMIZATION, row["id"], changes, tenant_id=row["tenant_id"])
+            await update(
+                connection,
+                CUSTOMIZATION,
+                row["id"],
+                {
+                    "is_orphaned": True,
+                    "orphan_reason": reason,
+                    "orphaned_at": Coalesce(NOW),
+                    "updated_at": NOW,
+                },
+                tenant_id=row["tenant_id"],
+            )
             orphaned.append({**entry, "reason": reason})
         elif reason is None and flagged:
             await update(

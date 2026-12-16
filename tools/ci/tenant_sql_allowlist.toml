@@ -266,31 +266,37 @@ findings = 1
 # --- The write layer (issue #356) ---------------------------------------------
 
 [[allow]]
-path = "packages/erp-core/src/erp_core/data/writes.py"
+path = "packages/erp-core/src/erp_core/data/writes/rowstore.py"
 scope = "_insert_sql"
 reason = "Dynamic table from a declared Table; for a tenant table the column list starts with the tenant column and every row binds the write's tenant."
 findings = 1
 
 [[allow]]
-path = "packages/erp-core/src/erp_core/data/writes.py"
-scope = "_SqlStore.select_locked"
+path = "packages/erp-core/src/erp_core/data/writes/rowstore.py"
+scope = "SqlStore.select_locked"
 reason = "Dynamic table from a declared Table; for a tenant table the WHERE starts with tenant_id = $1, the write's tenant."
 findings = 1
 
 [[allow]]
-path = "packages/erp-core/src/erp_core/data/writes.py"
-scope = "_SqlStore.select_conflicting"
+path = "packages/erp-core/src/erp_core/data/writes/rowstore.py"
+scope = "SqlStore.select_locked_all_tenants"
+reason = "The pre-read of a cross-tenant raw write (raw_write with all_tenants=True), which only runs on a plain platform connection and fires each tenant's hooks on a connection scoped to that tenant."
+findings = 1
+
+[[allow]]
+path = "packages/erp-core/src/erp_core/data/writes/rowstore.py"
+scope = "SqlStore.select_conflicting"
 reason = "Dynamic table from a declared Table; for a tenant table the WHERE starts with tenant_id = $1, the write's tenant."
 findings = 1
 
 [[allow]]
-path = "packages/erp-core/src/erp_core/data/writes.py"
-scope = "_SqlStore.update_rows"
+path = "packages/erp-core/src/erp_core/data/writes/rowstore.py"
+scope = "SqlStore.update_rows"
 reason = "Dynamic table from a declared Table; for a tenant table the WHERE starts with tenant_id = $n, the write's tenant."
 findings = 1
 
 [[allow]]
-path = "packages/erp-core/src/erp_core/data/writes.py"
-scope = "_SqlStore.delete_rows"
+path = "packages/erp-core/src/erp_core/data/writes/rowstore.py"
+scope = "SqlStore.delete_rows"
 reason = "Dynamic table from a declared Table; for a tenant table the WHERE starts with tenant_id = $1, the write's tenant."
 findings = 1

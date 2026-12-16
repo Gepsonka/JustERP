@@ -13,12 +13,6 @@
 # findings = <how many findings the guard reports in that function>
 
 [[allow]]
-path = "packages/erp-core/src/erp_core/metadata/sync.py"
-scope = "_sync_in_transaction"
-reason = "Deactivating meta.field rows keyed by (entity_key, fieldname) pairs in one statement needs a composite-key match over two unnested arrays, which the write predicates cannot express."
-findings = 1
-
-[[allow]]
 path = "packages/erp-core/src/erp_core/testing/identity.py"
 scope = "delete_identity_user"
 reason = "Test helper that deletes a user from the auth sidecar's own identity schema, a table owned by another product rather than the engine."
@@ -37,13 +31,7 @@ reason = "Re-arming recovered reorder breaches deletes with a NOT EXISTS sub-sel
 findings = 1
 
 [[allow]]
-path = "modules/printing/src/erp_printing/api.py"
-scope = "_write_format_version"
-reason = "An untargeted ON CONFLICT DO NOTHING has to cover both the (tenant_id, name) key and a partial unique index at once, and an upsert names exactly one conflict target."
-findings = 1
-
-[[allow]]
-path = "modules/webhooks/src/erp_webhooks/service.py"
-scope = "create_delivery"
-reason = "The delivery's unique key (subscription_id, event_id) does not include the tenant column, and the write API always adds the tenant column to an upsert's conflict target."
+path = "apps/api/src/erp_api/platform.py"
+scope = "_run_uninstall"
+reason = "Uninstall disables a module for every tenant in one statement; the typed write API scopes each write to one tenant."
 findings = 1

@@ -1015,6 +1015,107 @@ async def test_delete_and_upsert_leave_another_tenants_rows_alone(
     assert dict(stored) == theirs
 
 
+# ---------------------------------------------------------------------------
+# Cross-tenant raw writes (raw_write(all_tenants=True))
+# ---------------------------------------------------------------------------
+async def test_raw_write_across_tenants_fires_hooks_once_per_tenant(raw: _Counting) -> None:
+    first, second, untouched = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    for tenant_id in (first, second):
+        await insert_many(
+            raw, ITEM, [{"code": "AX", "qty": 1}, {"code": "AY", "qty": 2}], tenant_id=tenant_id
+        )
+    await insert(raw, ITEM, {"code": "AX", "status": "void"}, tenant_id=untouched)
+    hooks = _Recorder(ITEM)
+    try:
+        rows = await raw_write(
+            raw,
+            ITEM,
+            "UPDATE t356.item SET status = 'open' WHERE status = 'draft' RETURNING *",
+            op="update",
+            pre_read={"status": "draft"},
+            all_tenants=True,
+        )
+    finally:
+        hooks.remove()
+    assert len(rows) == 4
+    for when in ("before", "after"):
+        events = hooks.of(when)
+        assert sorted(str(event.tenant_id) for event in events) == sorted([str(first), str(second)])
+        for event in events:
+            assert event.raw
+            assert isinstance(event.connection, TenantConnection)
+            assert event.connection.tenant_id == event.tenant_id
+            assert event.connection.unscoped is raw
+            assert {change.old["tenant_id"] for change in event.changes if change.old} == {
+                event.tenant_id
+            }
+            assert sorted(change.old["code"] for change in event.changes if change.old) == [
+                "AX",
+                "AY",
+            ]
+    for event in hooks.of("after"):
+        assert {change.new["status"] for change in event.changes if change.new} == {"open"}
+
+
+async def test_raw_write_across_tenants_follows_each_tenants_modules(raw: _Counting) -> None:
+    with_module, without = uuid.uuid4(), uuid.uuid4()
+    for tenant_id in (with_module, without):
+        await raw.execute(
+            "INSERT INTO core.tenant (id, name, slug) VALUES ($1, 'T', $2)",
+            tenant_id,
+            f"t356-{tenant_id.hex[:12]}",
+        )
+        await insert(raw, ITEM, {"code": "AZ"}, tenant_id=tenant_id)
+    await raw.execute(
+        "INSERT INTO meta.tenant_module (tenant_id, module, state)"
+        " VALUES ($1, 't356mod', 'enabled')",
+        with_module,
+    )
+    clear_enabled_modules_cache()
+    seen: list[UUID | None] = []
+
+    async def module_hook(event: WriteEvent) -> None:
+        seen.append(event.tenant_id)
+
+    registration = write_hooks.register(ITEM, module_hook, when="after", module="t356mod")
+    try:
+        deleted = await raw_write(
+            raw,
+            ITEM,
+            "DELETE FROM t356.item WHERE code = 'AZ' RETURNING *",
+            op="delete",
+            pre_read={"code": "AZ"},
+            all_tenants=True,
+        )
+    finally:
+        registration.remove()
+        clear_enabled_modules_cache()
+    assert len(deleted) == 2
+    assert seen == [with_module]
+
+
+async def test_raw_write_across_tenants_is_refused_where_it_cannot_apply(
+    conn: TenantConnection, raw: _Counting, tenant: UUID
+) -> None:
+    statement = "UPDATE t356.item SET status = 'x' RETURNING *"
+    with pytest.raises(TenantScopeError):
+        await raw_write(conn, ITEM, statement, op="update", pre_read={}, all_tenants=True)
+    with pytest.raises(WriteError, match="no tenant column"):
+        await raw_write(
+            raw, SETTING, "UPDATE queue.t356_setting SET value = 'x'", op="update", all_tenants=True
+        )
+    with pytest.raises(WriteError, match="no tenant_id"):
+        await raw_write(
+            raw, ITEM, statement, op="update", pre_read={}, tenant_id=tenant, all_tenants=True
+        )
+    hooks = _Recorder(ITEM)
+    try:
+        with pytest.raises(WriteError, match="pre_read"):
+            await raw_write(raw, ITEM, statement, op="update", all_tenants=True)
+    finally:
+        hooks.remove()
+
+
 async def test_the_counting_wrapper_counts_every_statement(raw: _Counting) -> None:
     await raw.execute("SELECT 1")
     await raw.executemany("SELECT $1::int", [(1,), (2,)])
