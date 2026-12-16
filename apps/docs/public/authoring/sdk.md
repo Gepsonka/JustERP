@@ -104,7 +104,7 @@ The services first-party modules provide for each other:
 | `accounting.accounts`              | accounting     | live accounts by id, the first leaf for a role, a voucher's party leg                          | invoicing, payments          |
 | `accounting.posting`               | accounting     | balanced voucher posting, balances, statements                                                 | invoicing, payments          |
 | `inventory.items`                  | inventory      | live items by id (name, UOM)                                                                   | purchasing, invoicing        |
-| `inventory.stock`                  | inventory      | stock balances, a stock entry's state                                                          | sales, purchasing            |
+| `inventory.stock`                  | inventory      | stock balances, a stock entry's state                                                          | sales                        |
 | `crm.customers`                    | crm            | customer display names                                                                         | sales                        |
 | `sales.invoice_sources`            | sales          | orders and delivery notes as invoice sources: headers, lines, row locks, links, customer names | invoicing                    |
 | `purchasing.invoice_sources`       | purchasing     | orders and receipts as invoice sources, supplier names                                         | invoicing                    |

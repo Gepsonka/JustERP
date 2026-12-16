@@ -77,20 +77,24 @@ def _decimal(value: object) -> Decimal | None:
     return Decimal(str(value)) if value is not None else None
 
 
-def _uuid(value: object) -> UUID | None:
+def _uuid(value: object, *, field: str) -> UUID | None:
+    """Parse a stored text link; a malformed one is a 400 naming ``field``."""
     if value is None or value == "":
         return None
     try:
         return UUID(str(value))
-    except ValueError:
-        return None
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise errors.ValidationError(
+            f"Invalid source reference {value!r}",
+            field_errors=[{"field": field, "message": "is not a valid id"}],
+        ) from exc
 
 
 def _header(row: Any, *, order_column: str | None) -> SourceHeader:
     return SourceHeader(
         id=UUID(str(row["id"])),
         docstatus=int(row["docstatus"]),
-        order=_uuid(row[order_column]) if order_column is not None else None,
+        order=_uuid(row[order_column], field=order_column) if order_column is not None else None,
         currency_code=str(row["currency_code"]) if row["currency_code"] is not None else None,
     )
 
@@ -103,7 +107,7 @@ def _line(row: Any) -> SourceLine:
         qty=Decimal(str(row["qty"])),
         rate=_decimal(row["rate"]),
         tax_rate=_decimal(row["tax_rate"]),
-        order_line=_uuid(row["order_line"]),
+        order_line=_uuid(row["order_line"], field="sales_order_line"),
     )
 
 
