@@ -315,7 +315,8 @@ tenant_in_conflict=...)`. They return the stored rows as dicts
   updated, because another tenant holds the key.
 - **Document rules.** On every entity table the kernel registers its own
   hooks (`erp_core.kernel.document_guards`), and its before hooks run
-  before yours: submitted and cancelled documents change only their
+  before yours (a kernel re-check after yours judges and bumps again what
+  your before hook assigned): submitted and cancelled documents change only their
   `allow_on_submit` fields, `workflow_state` and bookkeeping, and only
   drafts are deleted; child rows change only under a draft parent of the
   same tenant (the parents are locked `FOR SHARE`); ledger entries are
@@ -346,7 +347,13 @@ tenant_in_conflict=...)`. They return the stored rows as dicts
   (`docstatus` 0) be deleted; `version` bumps `version` and stamps
   `modified_at` on a content change, so declare both columns. They are
   kernel rules and hold for every tenant, as Printing does for its print
-  batch, format version and log tables.
+  batch, format version and log tables. An entity table refuses it: the
+  catalog holds its rules.
+- **Writing outside a request or job.** Engine transactions load the
+  kernel's catalog-driven hooks (the document rules above) themselves. A
+  module path that writes entity tables on a connection of its own (a CLI
+  command, an apply step) awaits `sdk.ensure_catalog_hooks(connection)`
+  first; `on_install` runs after the engine did.
 - **Escape hatch.** A statement the API cannot express (`INSERT ... SELECT`,
   a purge with a sub-select) runs through `sdk.raw_write(conn, table, sql,
 *args, op=..., pre_read=...)`, which returns what the statement returns

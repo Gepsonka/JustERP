@@ -96,7 +96,7 @@ create index ix_stock_entry_tenant_id_posting_date
 - **Uniqueness is tenant-scoped:** `unique (tenant_id, name)`, never `unique (name)`.
 - **References between tenant tables are composite:** `foreign key (tenant_id, x_id) references <t> (tenant_id, id)`, so a row can never point at another tenant's row. A referenced plain table needs a `unique (tenant_id, id)` key (entity tables get it from the helper). Metadata link fields whose target may live in an optional module stay plain `uuid` columns; the engine validates them in the tenant.
 - **Constraints over code:** `not null`, `check`, `unique`, FKs express every rule the database can enforce.
-- **Child tables** reference the parent with `on delete cascade` (drafts only can be deleted; submitted documents are protected by triggers).
+- **Child tables** reference the parent with `on delete cascade` (drafts only can be deleted; submitted documents are protected by kernel write hooks).
 - **Soft delete** (`deleted_at`) for master data; hard delete only for drafts.
 
 ---
@@ -257,7 +257,7 @@ Tests live in `db/tests/` (platform) and `modules/<name>/tests/db/` (module), ru
 - Tables, columns, constraints, and indexes exist as designed
 - **Tenant integrity:** a row of tenant A cannot reference a row of tenant B (composite foreign keys); no table has RLS and no policy exists. Read/write isolation is proven by the Python isolation suites (`apps/api/tests/test_isolation.py`, `modules/*/tests/*isolation*`), not by pgTAP
 - Roles without business grants (`public`, `erp_auth`, `erp_worker`) cannot read or write business tables
-- Immutability triggers block updates to submitted documents and ledgers
+- Kernel write hooks (not triggers) block updates to submitted documents and ledgers (`erp_core.kernel.document_guards`)
 - Ledger balance trigger rejects unbalanced vouchers
 - Security definer functions are not executable by `public`
 

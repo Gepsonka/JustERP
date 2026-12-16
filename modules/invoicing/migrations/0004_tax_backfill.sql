@@ -11,9 +11,11 @@
 -- original and reversal ledger rows still exist. Existing tax rows are
 -- never touched (`NOT EXISTS`), so re-running the migration is safe.
 set lock_timeout = '5s';
--- The child lifecycle trigger normally freezes submitted documents. This
--- one-time historical backfill writes only the missing tax rows; disable
--- user triggers for this migration transaction and restore them after.
+-- The kernel's child lifecycle rule (a kernel write hook) freezes the rows
+-- of submitted documents on every write through the engine; this one-time
+-- historical backfill is migration SQL and writes only the missing tax
+-- rows. It keeps the remaining user triggers (audit) out of this
+-- migration transaction and restores them after.
 set local session_replication_role = 'replica';
 
 insert into invoicing.sales_invoice_tax

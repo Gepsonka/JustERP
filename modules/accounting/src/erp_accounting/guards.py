@@ -112,8 +112,8 @@ def _new_rows(event: WriteEvent) -> list[dict[str, Any]]:
 def _posted_rows(event: WriteEvent) -> list[dict[str, Any]]:
     """Ledger rows the write appended (an insert, or an upsert's inserted rows).
 
-    Ledger rows are append-only (the kernel's ``ledger_immutable`` trigger
-    refuses updates), so an upsert's updated rows never land; every other
+    Ledger rows are append-only (the kernel's ledger rule, a kernel write
+    hook, refuses updates), so an upsert's updated rows never land; every other
     operation appends nothing.
     """
     if event.op not in ("insert", "upsert"):
