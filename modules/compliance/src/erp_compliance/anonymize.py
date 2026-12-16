@@ -48,6 +48,7 @@ from uuid import UUID
 from erp_core import errors
 from erp_core.db import EngineConnection
 from erp_core.sdk import NOW, In, Increment, Table, update, update_where
+from erp_core.tables import ATTACHMENT, CHANGE_LOG
 
 from erp_compliance import common, limits
 from erp_compliance import tables as compliance_tables
@@ -62,11 +63,6 @@ __all__ = [
 
 #: Fixed marker for text-like personal values (never a hash of the original).
 REDACTED_TEXT: Final = "[redacted]"
-
-#: Audit history rows whose diffs the run scrubs.
-CHANGE_LOG: Final = Table("audit.change_log", columns=("diff",))
-#: Attachment rows retired after their blobs are deleted.
-ATTACHMENT: Final = Table("core.attachment", columns=("status", "deleted_at"))
 
 
 class AnonymizationCancelled(RuntimeError):
@@ -945,7 +941,7 @@ async def _update_personal_row(
             merged[name] = _to_json(value)
         values["custom"] = json.dumps(merged)
     values |= {"version": Increment(1), "modified_at": NOW, "modified_by": user_id}
-    table = Table(f"{personals.schema}.{personals.table}", columns=values)
+    table = Table(f"{personals.schema}.{personals.table}", columns=values, register=False)
     await update(connection, table, row_id, values, tenant_id=tenant_id)
 
 
@@ -1026,7 +1022,7 @@ async def _scrub_audit_diffs(
     for start in range(0, len(doc_ids), limits.SCOPE_PAGE_ROWS):
         chunk = doc_ids[start : start + limits.SCOPE_PAGE_ROWS]
         rows = await connection.fetch(
-            "SELECT id, action, document_id, diff FROM audit.change_log"
+            "SELECT id, created_at, action, document_id, diff FROM audit.change_log"
             " WHERE tenant_id = $1 AND document_id = ANY($2::uuid[])",
             tenant_id,
             chunk,
@@ -1050,7 +1046,7 @@ async def _scrub_audit_diffs(
                 await update(
                     connection,
                     CHANGE_LOG,
-                    row["id"],
+                    (row["id"], row["created_at"]),
                     {"diff": json.dumps(new_diff)},
                     tenant_id=tenant_id,
                 )

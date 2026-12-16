@@ -18,7 +18,8 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Final, Literal
 from uuid import UUID
 
-from erp_core.data.writes import Table, insert
+from erp_core.data.writes import insert
+from erp_core.tables import OUTBOX
 
 if TYPE_CHECKING:
     from erp_core.db import EngineConnection
@@ -74,11 +75,6 @@ def is_standard_event_type(event_type_value: str) -> bool:
     if WORKFLOW_INFIX in event_type_value:
         return True
     return event_type_value.rpartition(".")[2] in STANDARD_EVENT_KINDS
-
-
-OUTBOX: Final = Table(
-    "events.outbox", columns=("event_type", "entity_key", "document_id", "payload")
-)
 
 
 async def emit_event(

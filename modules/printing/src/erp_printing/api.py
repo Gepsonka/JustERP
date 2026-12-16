@@ -41,7 +41,6 @@ from erp_core.sdk import (
     EngineRegistries,
     Increment,
     Ne,
-    Table,
     ensure_any_grant,
     get_engine_registries,
     insert,
@@ -76,6 +75,7 @@ from erp_printing.service import (
     PRINT_FORMAT,
     PRINT_FORMAT_VERSION,
     PRINT_JOB,
+    PRINT_LOG,
     build_template_context,
     download_url_for_job,
     emit_render_requested,
@@ -91,18 +91,6 @@ from erp_printing.service import (
 
 __all__ = ["router"]
 
-PRINT_LOG = Table(
-    "printing.print_log",
-    columns=(
-        "name",
-        "entity_key",
-        "document_id",
-        "format_id",
-        "format_version",
-        "output_kind",
-        "requested_by",
-    ),
-)
 
 FORMAT = "printing.PrintFormat"
 JOB = "printing.PrintJob"

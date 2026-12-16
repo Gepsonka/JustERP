@@ -28,7 +28,7 @@ from typing import Any, Final
 from uuid import UUID
 
 from erp_core import errors
-from erp_core.data import NOW, Excluded, Table, upsert
+from erp_core.data import NOW, Excluded, upsert
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.filters import (
     TREE_OPERATORS,
@@ -38,6 +38,7 @@ from erp_core.filters import (
     tree_scope_for_table,
 )
 from erp_core.metadata.compiler import CompiledEntity, get_compiled_entity
+from erp_core.tables import USER_VIEW_SETTINGS
 from fastapi import Depends, status
 from fastapi.routing import APIRouter
 from pydantic import BaseModel, ConfigDict
@@ -55,19 +56,6 @@ router = APIRouter(
     dependencies=[Depends(require_rate_limit)],
 )
 
-USER_VIEW_SETTINGS = Table(
-    "core.user_view_settings",
-    columns=(
-        "name",
-        "user_id",
-        "entity_key",
-        "view_type",
-        "settings",
-        "created_by",
-        "modified_at",
-        "modified_by",
-    ),
-)
 
 #: Hard caps so one preferences document cannot bloat the table.
 _MAX_COLUMNS: Final = 100

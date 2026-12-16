@@ -62,7 +62,7 @@ from erp_core.data.writes import (
 )
 from erp_core.db import EngineConnection, EngineTransaction
 from erp_core.metadata.compiler import CompiledEntity, get_compiled_entity
-from erp_core.metadata.customizations import CUSTOMIZATION
+from erp_core.tables import CUSTOMIZATION, MODULE_PROFILE, ROLE, ROLE_PROFILE, ROLE_PROFILE_ROLE
 
 __all__ = [
     "KERNEL_KINDS",
@@ -73,15 +73,6 @@ __all__ = [
 _MODULE_NAME: Final = re.compile(r"^[a-z][a-z0-9_]*$")
 _ROLE_NAME_MIN: Final = 1
 _ROLE_NAME_MAX: Final = 100
-
-ROLE: Final = Table("core.role", columns=("name", "description"))
-ROLE_PROFILE: Final = Table("core.role_profile", columns=("name", "description"))
-ROLE_PROFILE_ROLE: Final = Table(
-    "core.role_profile_role", columns=("profile_id", "role_id"), key=("profile_id", "role_id")
-)
-MODULE_PROFILE: Final = Table(
-    "core.module_profile", columns=("name", "description", "blocked_modules")
-)
 
 
 def _coerce_json(value: Any) -> Any:
@@ -1239,6 +1230,7 @@ async def _apply_settings(ctx: ApplyContext, data: Mapping[str, Any], action: st
         f"{schema}.{table}",
         columns=(*names, "created_by", "modified_at", "version"),
         tenant_column="tenant_id",
+        register=False,
     )
     try:
         await upsert(

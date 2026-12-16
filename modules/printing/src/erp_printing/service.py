@@ -133,6 +133,18 @@ PRINT_JOB: Final = Table(
         "deleted_at",
     ),
 )
+PRINT_LOG: Final = Table(
+    "printing.print_log",
+    columns=(
+        "name",
+        "entity_key",
+        "document_id",
+        "format_id",
+        "format_version",
+        "output_kind",
+        "requested_by",
+    ),
+)
 
 #: Snapshots are pinned document JSON; cap them so one render request
 #: cannot bloat the job row.

@@ -35,7 +35,6 @@ from erp_core.data import (
     Table,
     delete_where,
     insert,
-    insert_many,
     update,
     upsert,
     upsert_many,
@@ -46,6 +45,7 @@ from erp_core.deps import (
     bearer_scheme,
     get_verifier,
 )
+from erp_core.tables import CHANGE_LOG, USER, USER_ROLE
 from fastapi import Depends, HTTPException, Query, status
 from fastapi.routing import APIRouter
 from fastapi.security import HTTPAuthorizationCredentials
@@ -58,7 +58,6 @@ from erp_api.ratelimit import require_rate_limit
 
 logger = logging.getLogger(__name__)
 
-USER = Table("core.user", columns=("display_name",))
 TENANT_MEMBER = Table(
     "core.tenant_member",
     columns=(
@@ -71,10 +70,6 @@ TENANT_MEMBER = Table(
         "deactivated_by",
     ),
     key=("user_id",),
-)
-#: Direct grants have no provenance; profile grants name their profile.
-USER_ROLE = Table(
-    "core.user_role", columns=(), key=("user_id", "role_id", "granted_via_profile_id")
 )
 INVITATION = Table(
     "core.invitation",
@@ -91,11 +86,6 @@ INVITATION = Table(
         "revoked_at",
         "preexisting_auth_user",
     ),
-)
-CHANGE_LOG = Table(
-    "audit.change_log",
-    columns=("entity", "document_id", "action", "diff", "actor"),
-    key=("id", "created_at"),
 )
 
 router = APIRouter(prefix="/api/v1", tags=["users"], dependencies=[Depends(require_rate_limit)])
@@ -819,19 +809,17 @@ async def update_user(
                 USER_ROLE,
                 {"user_id": user_id, "granted_via_profile_id": None, "role_id": NotIn(wanted)},
             )
-            # Direct grants are unique through a partial index (no ON CONFLICT
-            # target), so only the roles not yet held are inserted.
-            held = await tx.connection.fetch(
-                "SELECT role_id FROM core.user_role"
-                " WHERE tenant_id = $1 AND user_id = $2 AND granted_via_profile_id IS NULL",
-                tenant_id,
-                user_id,
-            )
-            missing = wanted - {UUID(str(item["role_id"])) for item in held}
-            await insert_many(
+            # Direct grants are unique through the partial index
+            # uq_user_role_direct (tenant_id, user_id, role_id) WHERE
+            # granted_via_profile_id IS NULL: one upsert names it by its
+            # predicate, so a concurrent grant of the same role is a no-op.
+            await upsert_many(
                 tx.connection,
                 USER_ROLE,
-                [{"user_id": user_id, "role_id": role_id} for role_id in sorted(missing)],
+                [{"user_id": user_id, "role_id": role_id} for role_id in sorted(wanted)],
+                conflict=["user_id", "role_id"],
+                conflict_where={"granted_via_profile_id": None},
+                update=None,
             )
         if body.role_profile_ids is not None:
             await _replace_profiles(

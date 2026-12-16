@@ -49,7 +49,8 @@ import re
 from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime, time
 from decimal import Decimal, InvalidOperation
-from typing import Any, Final, Self
+from functools import lru_cache
+from typing import TYPE_CHECKING, Any, Final, Self
 from uuid import UUID
 
 import asyncpg
@@ -64,7 +65,10 @@ from erp_core.filters import (
     tree_scope_for_table,
 )
 
-__all__ = ["EntityStore", "TableStore"]
+if TYPE_CHECKING:
+    from erp_core.metadata.compiler import CompiledEntity
+
+__all__ = ["EntityStore", "TableStore", "entity_write_table"]
 
 
 _IDENTIFIER: Final = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
@@ -109,10 +113,13 @@ _ENGINE_COLUMNS: Final = frozenset(
 )
 
 
-#: Standard entity columns the store writes besides the entity's own fields.
+#: Standard document columns written besides the entity's own fields
+#: (child link columns included for child entities).
 _ENTITY_WRITE_COLUMNS: Final = (
     "name",
     "custom",
+    "docstatus",
+    "workflow_state",
     "owner_id",
     "created_by",
     "modified_by",
@@ -123,6 +130,34 @@ _ENTITY_WRITE_COLUMNS: Final = (
     "parent_field",
     "idx",
 )
+
+#: Field types with no column of their own on the entity table.
+_VIRTUAL_TYPES: Final = frozenset({"table", "computed", "attachment", "image"})
+
+
+def entity_write_table(entity: CompiledEntity) -> Table:
+    """The write-layer :class:`Table` of an entity table (§6.2, issue #356).
+
+    The one definition the store and the generic API share: the entity's
+    stored columns (``storage: column``, virtual types excluded) plus the
+    standard document columns. Built once per table and column set.
+    """
+    columns = tuple(
+        field.name
+        for field in entity.fields
+        if field.storage != "custom" and field.type not in _VIRTUAL_TYPES
+    )
+    return _entity_write_table(entity.table, columns)
+
+
+@lru_cache(maxsize=1024)
+def _entity_write_table(name: str, columns: tuple[str, ...]) -> Table:
+    return Table(
+        name,
+        columns=(*columns, *_ENTITY_WRITE_COLUMNS),
+        tenant_column="tenant_id",
+        register=False,
+    )
 
 
 def _check_identifier(kind: str, value: str) -> str:
@@ -421,9 +456,7 @@ class EntityStore:
         self._column_fields = columns
         self._custom_fields = custom
         self._field_types = {field.name: field.type for field in entity.fields}
-        self._write_table = Table(
-            entity.table, columns=(*columns, *_ENTITY_WRITE_COLUMNS), tenant_column="tenant_id"
-        )
+        self._write_table = entity_write_table(entity)
 
     @classmethod
     async def for_entity(

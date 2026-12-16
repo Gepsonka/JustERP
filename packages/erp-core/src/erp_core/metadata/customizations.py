@@ -31,10 +31,11 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
 from erp_core import errors
-from erp_core.data.writes import NOW, Table, update
+from erp_core.data.writes import NOW, update
 from erp_core.i18n.registry import canonical_tag, find_language
 from erp_core.metadata.patches import FIELD_TYPES
 from erp_core.metadata.theme import validate_theme_override
+from erp_core.tables import CUSTOMIZATION
 
 if TYPE_CHECKING:
     import asyncpg
@@ -51,20 +52,6 @@ __all__ = [
     "validate_property_override_value",
 ]
 
-#: ``meta.customization`` as the write layer sees it.
-CUSTOMIZATION: Final = Table(
-    "meta.customization",
-    columns=(
-        "target",
-        "kind",
-        "payload",
-        "created_by",
-        "is_orphaned",
-        "orphan_reason",
-        "orphaned_at",
-        "updated_at",
-    ),
-)
 
 #: Every kind the ``meta.customization`` check constraint accepts (§8).
 CUSTOMIZATION_KINDS: Final = (

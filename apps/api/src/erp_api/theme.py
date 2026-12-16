@@ -29,9 +29,8 @@ from typing import Any, Final
 from uuid import UUID
 
 from erp_core import errors
-from erp_core.data import NOW, Excluded, Like, Table, delete_where, upsert
+from erp_core.data import NOW, Excluded, Like, delete_where, upsert
 from erp_core.deps import CurrentContext, TransactionContext
-from erp_core.metadata.customizations import CUSTOMIZATION
 from erp_core.metadata.theme import (
     company_id_for_target,
     company_theme_target,
@@ -42,6 +41,7 @@ from erp_core.metadata.theme import (
     theme_to_css,
     validate_theme_override,
 )
+from erp_core.tables import CUSTOMIZATION, USER_VIEW_SETTINGS
 from fastapi import Depends, Request, Response, status
 from fastapi.routing import APIRouter
 from pydantic import BaseModel, ConfigDict
@@ -62,20 +62,6 @@ _MODE_ENTITY: Final = "theme"
 _MODE_VIEW: Final = "mode"
 _MODES: Final = frozenset({"light", "dark", "system"})
 _DEFAULT_MODE: Final = "system"
-
-USER_VIEW_SETTINGS: Final = Table(
-    "core.user_view_settings",
-    columns=(
-        "name",
-        "user_id",
-        "entity_key",
-        "view_type",
-        "settings",
-        "created_by",
-        "modified_by",
-        "modified_at",
-    ),
-)
 
 
 class ThemeResponse(BaseModel):

@@ -24,8 +24,8 @@ from uuid import UUID
 import asyncpg
 from erp_core.data import Table, insert_many, upsert_many
 from erp_core.jobs import scheduled
+from erp_core.tables import OUTBOX
 
-from erp_worker.dispatcher import OUTBOX
 from erp_worker.runner import HandlerContext
 
 logger = logging.getLogger(__name__)

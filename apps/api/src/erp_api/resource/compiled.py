@@ -5,8 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from functools import lru_cache
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from erp_core import errors
@@ -28,6 +27,8 @@ from erp_core.permissions import (
     user_permission_filter,
 )
 from erp_core.registries import EngineRegistries
+from erp_core.store import entity_write_table
+from erp_core.tables import CHANGE_LOG, OUTBOX
 
 from erp_api.models import READABLE_STANDARD_FIELDS, WriteSpec, get_write_spec
 from erp_api.resource.common import (
@@ -84,31 +85,9 @@ def _qualified(compiled: CompiledRequest) -> str:
     return f'"{compiled.schema}"."{compiled.table}"'
 
 
-#: Standard document columns the resource layer writes besides the
-#: entity's own fields (child link columns included for child entities).
-_DOCUMENT_WRITE_COLUMNS: Final = (
-    "name",
-    "custom",
-    "docstatus",
-    "workflow_state",
-    "owner_id",
-    "created_by",
-    "modified_by",
-    "modified_at",
-    "version",
-    "deleted_at",
-    *CHILD_LINK_COLUMNS,
-)
-
-
 def entity_table(compiled: CompiledRequest) -> Table:
     """The write-layer :class:`Table` of a compiled entity (§6.2, issue #356)."""
-    return _entity_table(compiled.entity.table, tuple(compiled.spec.column_fields))
-
-
-@lru_cache(maxsize=1024)
-def _entity_table(name: str, columns: tuple[str, ...]) -> Table:
-    return Table(name, columns=(*columns, *_DOCUMENT_WRITE_COLUMNS), tenant_column="tenant_id")
+    return entity_write_table(compiled.entity)
 
 
 def reject_ledger_write(entity_key: str, compiled: CompiledEntity, *, action: str) -> None:
@@ -459,13 +438,6 @@ def _build_controller(
 # ---------------------------------------------------------------------------
 # Outbox + audit writes (same transaction)
 # ---------------------------------------------------------------------------
-OUTBOX: Final = Table(
-    "events.outbox",
-    columns=("event_type", "entity_key", "document_id", "payload", "dispatched_at"),
-)
-CHANGE_LOG: Final = Table(
-    "audit.change_log", columns=("entity", "document_id", "action", "diff", "actor")
-)
 
 
 async def _insert_outbox(

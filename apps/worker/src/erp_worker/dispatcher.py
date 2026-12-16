@@ -20,9 +20,10 @@ from typing import Final
 from uuid import UUID
 
 import asyncpg
-from erp_core.data import NOW, In, Table, update_where
+from erp_core.data import NOW, In, update_where
 from erp_core.db import EngineConnection
 from erp_core.outbox import is_standard_event_type
+from erp_core.tables import OUTBOX
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -57,12 +58,6 @@ DISPATCH_QUEUES: Final[tuple[str, ...]] = (EVENTS_QUEUE, DEFAULT_QUEUE)
 
 #: NOTIFY channel fired per outbox insert (migration 0008).
 OUTBOX_CHANNEL: Final[str] = "outbox_events"
-
-#: The outbox as the worker writes it (SLA events in, dispatch stamps out).
-OUTBOX: Final = Table(
-    "events.outbox",
-    columns=("event_type", "entity_key", "document_id", "payload", "dispatched_at"),
-)
 
 
 class DispatcherSettings(BaseSettings):

@@ -40,6 +40,7 @@ import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
+from functools import cache
 from typing import Any, Final
 from uuid import UUID
 
@@ -190,8 +191,9 @@ async def _actor(connection: EngineConnection) -> UUID | None:
     return UUID(str(value)) if value else None
 
 
+@cache
 def _entries_write_table(spec: LedgerSpec) -> Table:
-    """The entry table as the write layer sees it (columns from the ledger metadata)."""
+    """The entry table as the write layer sees it (built once per spec)."""
     return Table(
         f"{spec.schema}.{spec.table}",
         columns=(
@@ -208,16 +210,19 @@ def _entries_write_table(spec: LedgerSpec) -> Table:
             "owner_id",
         ),
         tenant_column="tenant_id",
+        register=False,
     )
 
 
+@cache
 def _balance_write_table(spec: LedgerSpec) -> Table:
-    """The balance cache as the write layer sees it, keyed by its dimensions."""
+    """The balance cache as the write layer sees it, keyed by its dimensions (once per spec)."""
     return Table(
         f"{spec.balance_schema}.{spec.balance_table}",
         columns=("name", *spec.dimensions, *spec.amounts),
         key=spec.dimensions,
         tenant_column="tenant_id",
+        register=False,
     )
 
 

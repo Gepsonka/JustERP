@@ -34,7 +34,7 @@ from uuid import UUID
 
 import asyncpg
 from erp_core import errors
-from erp_core.data import NOW, Append, Table, insert, update, update_where, upsert
+from erp_core.data import NOW, Append, Table, insert, update, upsert
 from erp_core.deps import RequestContext, bearer_scheme, get_verifier
 from erp_core.metadata.sync import INSTALLED_MODULE
 from erp_core.modules.activation import plan_disable
@@ -55,6 +55,7 @@ from erp_core.platform.tenants import (
     fetch_tenant_id,
     is_valid_slug,
 )
+from erp_core.tables import ROLE, TENANT, USER, USER_ROLE
 from fastapi import Depends, Query, Response
 from fastapi.routing import APIRouter
 from fastapi.security import HTTPAuthorizationCredentials
@@ -88,13 +89,6 @@ PLATFORM_JOB = Table(
         "finished_at",
     ),
 )
-#: ``core.tenant`` is keyed by its own ``id`` and has no tenant column: a
-#: new tenant row is written as a global row on the owner connection.
-TENANT = Table("core.tenant", columns=("name", "slug"), tenant_column=None)
-ROLE = Table("core.role", columns=("name", "description"))
-USER = Table("core.user", columns=("active_tenant_id", "display_name"))
-USER_ROLE = Table("core.user_role", columns=(), key=("user_id", "role_id"))
-TENANT_MODULE = Table("meta.tenant_module", columns=("state", "updated_at"), key=("module",))
 
 
 # ---------------------------------------------------------------------------
@@ -1611,20 +1605,15 @@ async def _run_uninstall(conn: asyncpg.Connection, job_id: UUID, module: str) ->
     await _set_job(
         conn, job_id, state="running", progress={"step": "disable_tenants", "module": module}
     )
-    # Every tenant that enabled the module: one set-based update per
-    # tenant (the write layer scopes each write to one tenant).
-    enabled_in = await conn.fetch(
-        "select distinct tenant_id from meta.tenant_module where module = $1 and state = 'enabled'",
+    # Platform work across every tenant that enabled the module: one
+    # statement on the platform's owner connection. The write layer scopes
+    # each write to one tenant, so it cannot express this (raw_write too
+    # needs a tenant for a tenant table); allow-listed in the raw write guard.
+    await conn.execute(
+        "update meta.tenant_module set state = 'disabled', updated_at = now()"
+        " where module = $1 and state = 'enabled'",
         module,
     )
-    for tenant_row in enabled_in:
-        await update_where(
-            conn,
-            TENANT_MODULE,
-            {"state": "disabled", "updated_at": NOW},
-            {"module": module, "state": "enabled"},
-            tenant_id=tenant_row["tenant_id"],
-        )
     count = await conn.fetchval(
         "select count(*) from meta.tenant_module where module = $1 and state = 'disabled'", module
     )

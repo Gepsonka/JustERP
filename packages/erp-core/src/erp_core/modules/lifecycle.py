@@ -23,11 +23,12 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from erp_core.data.connection import TenantConnection
-from erp_core.data.writes import NOW, Excluded, In, Table, update_where, upsert_many
+from erp_core.data.writes import NOW, Excluded, In, update_where, upsert_many
 from erp_core.db import EngineConnection
 from erp_core.modules.activation import DisablePlan, EnablePlan
 from erp_core.modules.errors import ModuleActivationError
 from erp_core.modules.registration import Module
+from erp_core.tables import TENANT_MODULE
 
 __all__ = [
     "EnableOutcome",
@@ -75,9 +76,6 @@ class UpgradeTenantOutcome:
 def _scope(connection: EngineConnection, tenant_id: UUID) -> EngineConnection:
     """The connection scoped to ``tenant_id`` for the plan's statements and hooks."""
     return TenantConnection(connection, tenant_id)
-
-
-TENANT_MODULE = Table("meta.tenant_module", columns=("state", "updated_at"), key=("module",))
 
 
 async def apply_enable_plan(

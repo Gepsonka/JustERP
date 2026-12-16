@@ -31,7 +31,7 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from erp_core import errors
-from erp_core.data.writes import NOW, Lt, Table, delete, delete_where, insert, update
+from erp_core.data.writes import NOW, Lt, delete, delete_where, insert, update
 from erp_core.storage import (
     S3Settings,
     attachment_key,
@@ -41,6 +41,7 @@ from erp_core.storage import (
     presigned_get_url,
     presigned_put_url,
 )
+from erp_core.tables import ATTACHMENT
 
 logger = logging.getLogger(__name__)
 
@@ -59,24 +60,6 @@ __all__ = [
     "sniff_image_type",
     "storage_object_name",
 ]
-
-ATTACHMENT = Table(
-    "core.attachment",
-    columns=(
-        "parent_entity",
-        "parent_id",
-        "field_name",
-        "storage_key",
-        "filename",
-        "content_type",
-        "size_bytes",
-        "checksum_sha256",
-        "status",
-        "uploaded_by",
-        "attached_at",
-        "deleted_at",
-    ),
-)
 
 #: Default cap for one file (25 MiB); override with ``ATTACHMENTS_MAX_BYTES``.
 DEFAULT_MAX_BYTES = 25_000_000

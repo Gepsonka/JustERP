@@ -36,6 +36,7 @@ from erp_core.modules.activation import plan_disable, plan_enable
 from erp_core.modules.errors import ModuleActivationError
 from erp_core.modules.manifest import ModuleManifest
 from erp_core.modules.registration import Module
+from erp_core.tables import ROLE, TENANT, USER, USER_ROLE
 
 from erp_cli.common import (
     manifests_or_error,
@@ -55,12 +56,6 @@ _SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 _IDENT_RE = re.compile(r"^[a-z_][a-z0-9_]*$")
 
-#: ``core.tenant`` is keyed by its own ``id`` and has no tenant column: a
-#: new tenant row is written as a global row on the owner connection.
-TENANT = Table("core.tenant", columns=("name", "slug"), tenant_column=None)
-ROLE = Table("core.role", columns=("name", "description"))
-USER = Table("core.user", columns=("active_tenant_id", "display_name"))
-USER_ROLE = Table("core.user_role", columns=(), key=("user_id", "role_id"))
 SAMPLE_SEED = Table("meta.tenant_sample_seed", columns=("loaded_modules",), key=("tenant_id",))
 
 
@@ -368,7 +363,7 @@ async def _load_sample_data(
                 demo_columns = {str(column) for values in pending for column in values}
                 await insert_many(
                     engine_conn,
-                    Table(table, columns=demo_columns, tenant_column="tenant_id"),
+                    Table(table, columns=demo_columns, tenant_column="tenant_id", register=False),
                     pending,
                 )
                 total += len(pending)

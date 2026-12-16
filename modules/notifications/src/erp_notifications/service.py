@@ -25,6 +25,7 @@ from uuid import UUID
 from erp_core import errors
 from erp_core.data import register_tenant_function
 from erp_core.sdk import NOW, Excluded, Table, insert, insert_many, upsert
+from erp_core.tables import USER_VIEW_SETTINGS
 
 from erp_notifications import defaults, templates
 from erp_notifications.queue import enqueue_email_job
@@ -102,19 +103,6 @@ NOTIFICATION_EMAIL: Final = Table(
         "last_error",
         "next_attempt_at",
         "updated_at",
-    ),
-)
-USER_VIEW_SETTINGS: Final = Table(
-    "core.user_view_settings",
-    columns=(
-        "name",
-        "user_id",
-        "entity_key",
-        "view_type",
-        "settings",
-        "created_by",
-        "modified_at",
-        "modified_by",
     ),
 )
 

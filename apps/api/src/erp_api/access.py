@@ -52,6 +52,7 @@ from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.metadata.compiler import get_compiled_entity, invalidate_cached_entity
 from erp_core.metadata.customizations import check_permission_ceiling
 from erp_core.permissions import RIGHTS, _parse_tenant_permission_rule
+from erp_core.tables import CUSTOMIZATION, MODULE_PROFILE, ROLE, ROLE_PROFILE, ROLE_PROFILE_ROLE
 from fastapi import Depends, Query
 from fastapi.responses import JSONResponse, Response
 from fastapi.routing import APIRouter
@@ -63,10 +64,6 @@ router = APIRouter(
     prefix="/api/v1/access", tags=["access"], dependencies=[Depends(require_rate_limit)]
 )
 
-ROLE = Table("core.role", columns=("name", "description", "desk_access"))
-ROLE_PROFILE = Table("core.role_profile", columns=("name", "description"))
-ROLE_PROFILE_ROLE = Table("core.role_profile_role", columns=(), key=("profile_id", "role_id"))
-MODULE_PROFILE = Table("core.module_profile", columns=("name", "description", "blocked_modules"))
 USER_ROLE_PROFILE = Table("core.user_role_profile", columns=(), key=("user_id", "profile_id"))
 USER_MODULE_PROFILE = Table("core.user_module_profile", columns=(), key=("user_id", "profile_id"))
 USER_PERMISSION = Table(
@@ -79,21 +76,6 @@ USER_PERMISSION = Table(
         "entities",
         "is_default",
         "created_by",
-    ),
-)
-#: Tenant customization rows (matrix overrides here; the rest in
-#: ``erp_api.customization``, which imports this).
-CUSTOMIZATION = Table(
-    "meta.customization",
-    columns=(
-        "target",
-        "kind",
-        "payload",
-        "created_by",
-        "updated_at",
-        "is_orphaned",
-        "orphan_reason",
-        "orphaned_at",
     ),
 )
 

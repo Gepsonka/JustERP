@@ -32,11 +32,11 @@ from erp_core.metadata.compiler import (
     invalidate_cached_entity,
 )
 from erp_core.permissions import PermissionStore, can, forbidden, require_module_allowed
+from erp_core.tables import CUSTOMIZATION
 from fastapi import Depends, status
 from fastapi.routing import APIRouter
 from pydantic import BaseModel, ConfigDict
 
-from erp_api.access import CUSTOMIZATION
 from erp_api.companies import created_by
 from erp_api.models import STANDARD_COLUMNS
 from erp_api.ratelimit import require_rate_limit
