@@ -201,7 +201,10 @@ async def _configured_infos(
 ) -> dict[UUID, Any]:
     """Every configured account of the settings row, read in one service call."""
     ids = [account_id for account_id in configured.values() if account_id is not None]
-    return await accounts_service().accounts(connection, tenant_id=tenant_id, ids=ids)
+    found: dict[UUID, Any] = await accounts_service().accounts(
+        connection, tenant_id=tenant_id, ids=ids
+    )
+    return found
 
 
 async def _resolve(
