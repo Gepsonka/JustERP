@@ -2,7 +2,7 @@
 -- Follows 002_entity_standards_test.sql: seeds as the table owner, then runs
 -- grant assertions as erp_engine.
 begin;
-select plan(21);
+select plan(20);
 
 select has_table('core', 'tenant', 'core.tenant exists');
 select has_table('core', 'user', 'core.user exists');
@@ -50,12 +50,8 @@ select throws_ok(
      'aaaaaaaa-0000-0000-0000-000000000001',
      'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa')$$,
   '23505'::char(5), null::text, 'duplicate membership is rejected');
-select throws_ok(
-  $$insert into core.user_role (tenant_id, user_id, role_id) values
-    ('11111111-1111-1111-1111-111111111111',
-     'bbbbbbbb-0000-0000-0000-000000000002',
-     'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb')$$,
-  '23514'::char(5), null::text, 'membership role must belong to the membership tenant');
+-- A membership role of the same tenant is a kernel write hook (issue #360,
+-- packages/erp-core/tests/test_access_guards.py).
 select throws_ok(
   $$insert into core."user" (id, active_tenant_id)
     values ('ffffffff-ffff-ffff-ffff-ffffffffffff',

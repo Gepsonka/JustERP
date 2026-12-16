@@ -50,8 +50,5 @@ create unique index if not exists ux_user_view_settings_owner
   on core.user_view_settings (tenant_id, user_id, entity_key, view_type);
 
 -- End of the core module lifecycle ----------------------------------------
-drop trigger if exists trg_tenant_module_core_always_enabled on meta.tenant_module;
-drop function if exists meta.prevent_core_disable();
-
 delete from meta.tenant_module where module = 'core';
 delete from meta.installed_module where name = 'core';

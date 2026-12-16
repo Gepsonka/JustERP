@@ -7,8 +7,10 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 
+import asyncpg
 from erp_core import db, errors
 from erp_core.deps import CurrentContext
+from erp_core.kernel.access_guards import register_kernel_guards
 from erp_core.metadata.compiler import start_meta_invalidation_listener
 from erp_core.modules.registration import RouterRegistration
 from erp_core.sdk.backend import engine_backend
@@ -114,6 +116,8 @@ def create_app(
     # Fail fast on a missing, duplicate or foreign module SDK backend
     # (issue #347) instead of a 500 on every module route.
     engine_backend()
+    # The kernel access and tenancy guards (issue #360), before any write.
+    register_kernel_guards()
     resolved = settings or ApiSettings()
     # ReDoc (self-hosted, see erp_api.docs) replaces both of FastAPI's
     # built-in UIs: no Swagger UI, no Swagger OAuth redirect, no CDN Redoc
@@ -365,6 +369,20 @@ def create_app(
             details=exc.details or None,
             language=language,
         )
+
+    # A deadlock or serialization failure means a concurrent request won the
+    # same rows: the database transaction rolled back and the client may
+    # retry. A 409 instead of an unmapped 500. (Side effects outside the
+    # database, such as sidecar calls, are not rolled back.)
+    @app.exception_handler(asyncpg.DeadlockDetectedError)
+    @app.exception_handler(asyncpg.SerializationError)
+    async def retryable_conflict_handler(request: Request, exc: Exception) -> JSONResponse:
+        logger.info("retryable database conflict: %s", type(exc).__name__)
+        conflict = errors.ConflictError(
+            "A concurrent change conflicted with this request and it was rolled back; retry it."
+        )
+        conflict.details = {"retryable": True}
+        return await conflict_handler(request, conflict)
 
     @app.exception_handler(RequestValidationError)
     async def request_validation_handler(

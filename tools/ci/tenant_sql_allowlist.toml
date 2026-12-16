@@ -16,6 +16,12 @@
 # --- Kernel ------------------------------------------------------------------
 
 [[allow]]
+path = "packages/erp-core/src/erp_core/kernel/access_guards.py"
+scope = "protect_admin_grants_of_user"
+reason = "Deleting a global core.user row cascades its grants in every tenant: the guard reads the deleted users' grants across tenants, then checks each tenant on a connection scoped to it."
+findings = 1
+
+[[allow]]
 path = "packages/erp-core/src/erp_core/store.py"
 scope = "EntityStore.find_by_id"
 reason = "Dynamic entity table; the clause list starts with tenant_id = $1 bound to the store's tenant."
@@ -204,8 +210,8 @@ findings = 1
 [[allow]]
 path = "apps/api/src/erp_api/users.py"
 scope = "accept_invitation"
-reason = "The invitee accepts on a plain pool connection: core.accept_invitation is keyed by the invitation id and the caller's verified user id, and creates the membership in the invitation's own tenant."
-findings = 1
+reason = "The invitee accepts on a plain pool connection: the invitation is locked by its id and checked by core.check_invitation_acceptance with the caller's verified user id and email, and the membership is then written on a connection scoped to the invitation's own tenant."
+findings = 2
 
 # --- Modules -----------------------------------------------------------------
 

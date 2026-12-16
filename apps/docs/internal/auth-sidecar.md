@@ -78,7 +78,7 @@ endpoints include `/auth/sign-in/email`, `/auth/get-session`,
   changes identity data only through security-definer helpers
   (`core.find_auth_user_id_by_email`, `core.list_tenant_users`,
   `core.list_user_sessions`, `core.revoke_user_sessions`,
-  `core.accept_invitation`); see [Users and invitations](api/users.md).
+  `core.check_invitation_acceptance`); see [Users and invitations](api/users.md).
 - Tests and seeds create users without the sidecar: pgTAP uses the
   owner-only `identity.provision_user(id, email, email_verified)`, Python
   tests use `erp_core.testing.create_identity_user(conn, user_id, email,

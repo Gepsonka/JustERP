@@ -15,12 +15,13 @@ from typing import Annotated
 from uuid import UUID
 
 from erp_core import errors
-from erp_core.data import Table, delete, insert
+from erp_core.data import delete, insert
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.engine import EngineHandle
 from erp_core.metadata.compiler import get_compiled_entity
 from erp_core.permissions import can
 from erp_core.registries import EngineRegistries, get_engine_registries
+from erp_core.tables import DOC_SHARE
 from fastapi import Depends, Query
 from fastapi.responses import JSONResponse, Response
 from fastapi.routing import APIRouter
@@ -35,18 +36,6 @@ router = APIRouter(
     prefix="/api/v1/shares", tags=["shares"], dependencies=[Depends(require_rate_limit)]
 )
 
-DOC_SHARE = Table(
-    "core.doc_share",
-    columns=(
-        "entity_key",
-        "document_id",
-        "shared_with_user_id",
-        "can_write",
-        "can_submit",
-        "can_share",
-        "created_by",
-    ),
-)
 
 RegistriesContext = Annotated[EngineRegistries, Depends(get_engine_registries)]
 
