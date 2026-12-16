@@ -88,10 +88,13 @@ the first call.
 
 ## Guardrails
 
-Kernel write hooks (`erp_core.kernel.access_guards`, issue #360) hold
-these on every write through the write layer (API, CLI, platform, worker),
-whatever the database role; each answers 400 *The last administrator
-cannot be deactivated, removed or demoted*:
+- Invitation creation is capped at 20 per tenant per rolling hour (429
+  beyond) so the endpoint cannot be used as a mail cannon.
+
+Kernel write hooks (`erp_core.kernel.access_guards`, issue #360) guard
+the administrators on every write through the write layer (API, CLI, platform, worker),
+whatever the database role; each answers 400 _The last administrator
+cannot be deactivated, removed or demoted_:
 
 - deactivating the last active holder of an admin role (`Administrator`,
   `Tenant Admin`) fails;
@@ -103,8 +106,6 @@ Both lock the tenant's admin role rows before they count, so two
 concurrent changes that each leave one administrator serialize and the
 second fails. The first grant in a tenant also creates the user's
 `core.tenant_member` row through a kernel hook.
-- Invitation creation is capped at 20 per tenant per rolling hour (429
-  beyond) so the endpoint cannot be used as a mail cannon.
 
 ## Auth sidecar admin client (`erp_api/auth_admin.py`)
 
