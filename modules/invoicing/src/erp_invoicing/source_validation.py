@@ -211,6 +211,20 @@ def _derive_order_quantities(
     return totals
 
 
+def _references_sources(
+    spec: SourceSpec, *, header: Mapping[str, Any], lines: Sequence[Mapping[str, Any]]
+) -> bool:
+    """Whether the header or any line names a source order or delivery/receipt."""
+    header_fields = [spec.order_header_field]
+    line_fields = [spec.order_line_field]
+    if spec.document is not None:
+        header_fields.append(spec.document.header_field)
+        line_fields.append(spec.document.line_field)
+    if any(header.get(field) not in (None, "") for field in header_fields):
+        return True
+    return any(line.get(field) not in (None, "") for line in lines for field in line_fields)
+
+
 async def _load_source_state(
     connection: asyncpg.Connection,
     *,
@@ -384,6 +398,10 @@ async def validate_sources(
     receipt-only line is therefore capped by its order line too. Manual
     lines (no source ids) pass untouched.
     """
+    if not _references_sources(spec, header=header, lines=lines):
+        # A manual invoice touches no source module: no service lookup, so
+        # it posts in a build without Sales/Purchasing (§9.12).
+        return
     state = await _load_source_state(
         connection,
         tenant_id=tenant_id,

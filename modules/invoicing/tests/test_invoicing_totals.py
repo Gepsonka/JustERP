@@ -147,3 +147,71 @@ async def test_source_services_are_required_once_the_feature_is_on(
 
     with pytest.raises(errors.IntegrationError, match=r"sales\.invoice_sources"):
         source_service(source_for("sales-order"))
+
+
+@pytest.mark.parametrize("entity", ["invoicing.SalesInvoice", "invoicing.PurchaseInvoice"])
+async def test_manual_invoice_validates_without_the_source_provider(
+    empty_services: None, entity: str
+) -> None:
+    """A build without Sales/Purchasing still submits invoices with no source links."""
+    from uuid import uuid4
+
+    from erp_invoicing.documents import INVOICE_KINDS
+    from erp_invoicing.source_validation import validate_sources, validation_source
+
+    kind = INVOICE_KINDS[entity]
+    header = dict.fromkeys(kind.header_sources)
+    lines = [{"qty": 1, "item_id": None, **dict.fromkeys(kind.line_sources)}]
+    connection: Any = _NoQueries()
+    await validate_sources(
+        connection,
+        tenant_id=uuid4(),
+        spec=validation_source(kind),
+        invoice_id=uuid4(),
+        header=header,
+        lines=lines,
+    )
+
+
+async def test_a_caller_registry_without_the_provider_wins_over_the_process_one() -> None:
+    """``services=`` from the caller decides: its missing provider means the fallback."""
+    from datetime import date
+    from uuid import uuid4
+
+    from erp_core.services import ServiceRegistry, get_service_registry, set_service_registry
+    from erp_invoicing.currency import currency_info, quote_rate
+
+    class _Provider:
+        async def active_currencies(self, *args: object, **kwargs: object) -> object:
+            raise AssertionError("the process registry must not be consulted")
+
+    process = ServiceRegistry()
+    process.provide("masterdata.currency", _Provider(), module="masterdata")
+    process.freeze()
+    caller = ServiceRegistry()
+    caller.freeze()
+    previous = get_service_registry()
+    set_service_registry(process)
+    try:
+        connection: Any = _NoQueries()
+        features = _Features(on=True)
+        assert (
+            await currency_info(
+                connection, tenant_id=uuid4(), features=features, code="EUR", services=caller
+            )
+            is None
+        )
+        assert (
+            await quote_rate(
+                connection,
+                tenant_id=uuid4(),
+                features=features,
+                from_code="EUR",
+                to_code="USD",
+                on_date=date(2026, 1, 1),
+                services=caller,
+            )
+            is None
+        )
+    finally:
+        set_service_registry(previous)
