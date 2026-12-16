@@ -142,7 +142,7 @@ def test_override_routes_documents_and_nests() -> None:
 
 
 def test_missing_engine_is_a_clear_error() -> None:
-    with pytest.raises(RuntimeError, match="erp.sdk:nope"):
+    with pytest.raises(RuntimeError, match=r"erp\.sdk:nope"):
         backend.load_entry_point("nope")
 
 
