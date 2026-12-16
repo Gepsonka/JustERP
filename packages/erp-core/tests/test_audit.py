@@ -17,6 +17,7 @@ random tenant ids (no tenant row is needed) and are removed afterwards.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import uuid
@@ -54,7 +55,9 @@ from erp_core.kernel.audit import (
     audited_tables,
     cascades_into_audited,
     ensure_entity_audit,
+    reset_entity_audit,
 )
+from erp_core.metadata import compiler
 from erp_core.metadata.sync import PERMISSION
 from erp_core.tables import CHANGE_LOG, ROLE, ROLE_PROFILE, TENANT, USER
 from erp_core.testing import create_identity_user, delete_identity_user
@@ -98,6 +101,7 @@ async def admin() -> AsyncIterator[asyncpg.Connection]:
         )
         await connection.execute("DELETE FROM meta.permission WHERE role = $1", _PROBE_ROLE)
         await connection.execute("DROP SCHEMA t357 CASCADE")
+        reset_entity_audit()  # forget the scratch foreign keys
         await connection.close()
 
 
@@ -625,3 +629,68 @@ async def test_a_write_a_kernel_guard_refuses_leaves_no_audit_row(
             )
             == 0
         )
+
+
+async def test_concurrent_first_loads_install_each_cascade_once(
+    admin: asyncpg.Connection, members: dict[str, UUID]
+) -> None:
+    """Two first calls at once load the catalogue once: one audit row per cascaded row."""
+    reset_entity_audit()
+    first = await asyncpg.connect(ENGINE_DSN, statement_cache_size=0)
+    second = await asyncpg.connect(ENGINE_DSN, statement_cache_size=0)
+    try:
+        await asyncio.gather(ensure_entity_audit(first), ensure_entity_audit(second))
+    finally:
+        await first.close()
+        await second.close()
+    for parent in ("core.role_profile", "core.user"):
+        keys = cascades_into_audited(parent)
+        assert keys
+        assert len(keys) == len(set(keys))
+    tenant = members["tenant"]
+    async with admin.transaction():
+        await delete(TenantConnection(admin, tenant), ROLE_PROFILE, members["profile"])
+    actions = await _actions(admin, tenant)
+    assert actions.count(("core.role_profile_role", "delete")) == 1
+    assert actions.count(("core.user_role_profile", "delete")) == 1
+
+
+async def test_a_platform_metadata_change_reloads_the_cascades(
+    admin: asyncpg.Connection, engine: asyncpg.Connection
+) -> None:
+    """A foreign key a runtime module install adds is audited after meta_changed."""
+    await ensure_entity_audit(engine)
+    await admin.execute("CREATE TABLE t357.parent (id uuid PRIMARY KEY, tenant_id uuid NOT NULL)")
+    await admin.execute("GRANT ALL ON t357.parent TO erp_engine")
+    await admin.execute(
+        "ALTER TABLE t357.audited ADD COLUMN parent_ref uuid"
+        " REFERENCES t357.parent (id) ON DELETE CASCADE"
+    )
+    assert cascades_into_audited("t357.parent") == []  # loaded before the key existed
+    # What the meta_changed listener does on a module sync payload.
+    compiler._enqueue_invalidation(json.dumps({"module": "t357"}))  # test hook
+    await ensure_entity_audit(engine)
+    assert [key.child for key in cascades_into_audited("t357.parent")] == [AUDITED.name]
+
+    tenant, parent_id = uuid.uuid4(), uuid.uuid4()
+    await admin.execute("INSERT INTO t357.parent VALUES ($1, $2)", parent_id, tenant)
+    await admin.execute(
+        "INSERT INTO t357.audited (tenant_id, name, parent_ref) VALUES ($1, 'P-1', $2)",
+        tenant,
+        parent_id,
+    )
+    parent = Table("t357.parent", columns=(), register=False)
+    async with engine.transaction():
+        await delete(TenantConnection(engine, tenant), parent, parent_id)
+    assert [entry["action"] for entry in await _log(admin, tenant)] == ["delete"]
+
+
+def test_a_registered_tables_redaction_cannot_change() -> None:
+    audit_table("t357.redacted", redact=("secret",))
+    try:
+        audit_table("t357.redacted", redact=("secret",))  # the same: fine
+        audit_table("t357.redacted")  # no redaction asked: fine
+        with pytest.raises(ValueError, match="redaction cannot change"):
+            audit_table("t357.redacted", redact=("other",))
+    finally:
+        _unaudit("t357.redacted")

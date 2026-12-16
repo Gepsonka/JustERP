@@ -8,6 +8,7 @@ creates, so the shared local database stays clean for other suites.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import uuid
 from collections.abc import AsyncIterator
@@ -260,3 +261,27 @@ async def test_drop_expired_partitions_keeps_the_retention_window(
     finally:
         await admin.execute("DROP TABLE IF EXISTS audit.change_log_1999_03")
         await worker.close()
+
+
+async def test_concurrent_maintenance_runs_converge(admin: asyncpg.Connection) -> None:
+    """Fan-out runs at once: one creates, one drops, neither fails (they serialize)."""
+    far = await admin.fetchval(
+        "SELECT 'change_log_' || to_char(date_trunc('month', now())"
+        " + make_interval(months => 10), 'YYYY_MM')"
+    )
+    workers = [await asyncpg.connect(WORKER_DSN) for _ in range(2)]
+    try:
+        await admin.execute(f"DROP TABLE IF EXISTS audit.{far}")
+        await workers[0].execute(
+            "CREATE TABLE audit.change_log_1999_05 PARTITION OF audit.change_log"
+            " FOR VALUES FROM ('1999-05-01') TO ('1999-06-01')"
+        )
+        created = await asyncio.gather(*(ensure_partitions(w, 10) for w in workers))
+        assert sorted(name for names in created for name in names if name == far) == [far]
+        dropped = await asyncio.gather(*(drop_expired_partitions(w, 2) for w in workers))
+        assert [name for names in dropped for name in names].count("change_log_1999_05") == 1
+    finally:
+        await admin.execute("DROP TABLE IF EXISTS audit.change_log_1999_05")
+        await admin.execute(f"DROP TABLE IF EXISTS audit.{far}")
+        for worker in workers:
+            await worker.close()
