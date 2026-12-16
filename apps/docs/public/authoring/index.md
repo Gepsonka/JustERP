@@ -591,6 +591,24 @@ rows = await tx.connection.fetch(
 )
 ```
 
+A SQL function your module ships that reads one tenant's rows takes the
+tenant id as an argument and must be declared, once, at import time of the
+code that calls it; calls must then pass the tenant as a bound `$n`:
+
+```python
+from erp_core.data import register_tenant_function
+
+# notifications.recipient_email(p_tenant_id uuid, p_user_id uuid)
+register_tenant_function("notifications.recipient_email", tenant_arg=0)
+
+address = await tx.connection.fetchval(
+    "SELECT notifications.recipient_email($1, $2)", tx.connection.tenant_id, user_id
+)
+```
+
+An undeclared schema-qualified function is refused, and so are functions
+that run SQL from a string (`query_to_xml`, `dblink`, `crosstab`, ...).
+
 This is enforced. In every pytest run (`ERP_TENANT_SQL_GUARD=enforce`, set
 by the `erp_core` pytest plugin; production logs instead) the connection raises `TenantScopeError`
 for a statement it cannot prove confined to the tenant, or one whose tenant

@@ -185,6 +185,10 @@ GLOBAL_FUNCTIONS: frozenset[str] = frozenset(
 #: them, so they are refused in any schema.
 STRING_SQL_FUNCTIONS: frozenset[str] = frozenset(
     {
+        "crosstab",
+        "crosstab2",
+        "crosstab3",
+        "crosstab4",
         "cursor_to_xml",
         "cursor_to_xmlschema",
         "database_to_xml",
@@ -205,6 +209,8 @@ STRING_SQL_FUNCTIONS: frozenset[str] = frozenset(
         "table_to_xml",
         "table_to_xml_and_xmlschema",
         "table_to_xmlschema",
+        "ts_rewrite",
+        "ts_stat",
     }
 )
 
@@ -219,9 +225,21 @@ def register_tenant_function(name: str, *, tenant_arg: int) -> None:
     that uses the function; the CI guard reads the same calls statically.
     """
     key = name.strip().replace('"', "").lower()
-    if "." not in key or tenant_arg < 0:
+    schema, _, bare = key.rpartition(".")
+    if not schema or tenant_arg < 0:
         raise ValueError(f"tenant function must be schema-qualified with a tenant arg: {name!r}")
-    if _registered_functions.get(key) != tenant_arg:
+    if (
+        key in TENANT_FUNCTIONS
+        or key in GLOBAL_FUNCTIONS
+        or bare in STRING_SQL_FUNCTIONS
+        or schema in GLOBAL_SCHEMAS
+        or schema.startswith("pg_")
+    ):
+        raise ValueError(f"{key} is a kernel or built-in function; it cannot be re-registered")
+    current = _registered_functions.get(key)
+    if current is not None and current != tenant_arg:
+        raise ValueError(f"{key} is already registered with tenant_arg={current}, not {tenant_arg}")
+    if current is None:
         _registered_functions[key] = tenant_arg
         analyze.cache_clear()
 
@@ -335,6 +353,8 @@ class _Source:
     member: bool = False
     nullable: bool = False
     anchored: bool = False
+    #: anchored by ``tenant_id = $n OR tenant_id IS NULL``: rows may be shared
+    may_be_shared: bool = False
 
 
 @dataclass(eq=False)
@@ -553,6 +573,7 @@ class _Checker:
         """``(t.tenant_id = $1 OR t.tenant_id IS NULL)`` anchors ``t``."""
         anchored: _Source | None = None
         params: set[int] = set()
+        shared = False
         for branch in _disjuncts(disjunction):
             found = self._or_branch(context.block, _unwrap(branch))
             if found is None or (anchored is not None and found[0] is not anchored):
@@ -560,8 +581,11 @@ class _Checker:
             anchored = found[0]
             if found[1] is not None:
                 params.add(found[1])
+            else:
+                shared = True
         if anchored is not None and params and context.may_anchor(anchored):
             anchored.anchored = True
+            anchored.may_be_shared = anchored.may_be_shared or shared
             if not anchored.member:
                 self.params.update(params)
 
@@ -676,6 +700,7 @@ class _Checker:
             and peer.anchored
             and not peer.member
             and not peer.nullable  # an outer-joined tenant column may be NULL
+            and not peer.may_be_shared  # an IS NULL branch admits tenant-less rows
         )
 
     def _values_scoped(self, values: exp.Values, position: int) -> bool:
@@ -715,6 +740,8 @@ class _Checker:
             if not isinstance(assignment, exp.EQ):
                 continue
             target = assignment.this
+            if isinstance(target, exp.Paren):
+                target = exp.Tuple(expressions=[target.this])  # SET (tenant_id) = ...
             if isinstance(target, exp.Tuple):
                 self._check_tuple_set(key, tenant_column, target, assignment.expression)
             elif _ident(target) == tenant_column:
@@ -728,6 +755,10 @@ class _Checker:
         if tenant_column not in names:
             return
         values = _unwrap(value)
+        if isinstance(values, exp.Anonymous) and _call_name(values) == "row":
+            values = exp.Tuple(expressions=list(values.expressions))  # ROW($n, ...)
+        elif not isinstance(values, (exp.Tuple, exp.Select, exp.Subquery)) and len(names) == 1:
+            values = exp.Tuple(expressions=[values])  # SET (tenant_id) = ($n)
         items = values.expressions if isinstance(values, exp.Tuple) else None
         position = names.index(tenant_column)
         if items is None or position >= len(items):
@@ -770,7 +801,8 @@ class _Checker:
         if schema and key not in GLOBAL_FUNCTIONS and not _global_schema(schema):
             self.violations.append(
                 f"{key}() is not a registered tenant or global function, so its tenant "
-                "scope cannot be proven"
+                "scope cannot be proven (a module declares its tenant functions with "
+                "erp_core.data.register_tenant_function)"
             )
 
 
@@ -916,15 +948,40 @@ def _is_positive_subquery(block: _Block) -> bool:
     return where is not None and any(c is predicate for c in _conjuncts(where.this))
 
 
+#: SELECT clauses that are evaluated after the WHERE (where an aggregate or a
+#: call that may be one can turn "no row" into "one row").
+_POST_WHERE_CLAUSES = ("expressions", "order", "distinct", "windows", "having", "group", "qualify")
+
+
 def _aggregates(select: exp.Select) -> bool:
-    """Whether a SELECT groups or aggregates (GROUP BY, HAVING, an aggregate call)."""
+    """Whether a SELECT may aggregate (fail closed).
+
+    GROUP BY or HAVING, or any aggregate *or unknown* function call in the
+    clauses evaluated after the WHERE (select list, ORDER BY, DISTINCT ON,
+    WINDOW, HAVING, GROUP BY). Nested subqueries are their own blocks and
+    are not walked; FROM and WHERE cannot turn "no row" into a row.
+    """
     if select.args.get("group") is not None or select.args.get("having") is not None:
         return True
-    return any(
-        isinstance(node, exp.AggFunc)
-        for projection in select.expressions
-        for node in projection.walk()
-    )
+    for clause in _POST_WHERE_CLAUSES:
+        value = select.args.get(clause)
+        for item in value if isinstance(value, list) else [value]:
+            if isinstance(item, exp.Expression) and _calls_function(item):
+                return True
+    return False
+
+
+def _calls_function(node: exp.Expression) -> bool:
+    """An aggregate or unknown function call under ``node``, not inside a subquery."""
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, (exp.AggFunc, exp.Anonymous)):
+            return True
+        for child in current.iter_expressions():
+            if not isinstance(child, (exp.Select, exp.Subquery, exp.SetOperation)):
+                stack.append(child)
+    return False
 
 
 def _function_calls(statement: exp.Expression) -> Iterator[exp.Anonymous]:
@@ -944,7 +1001,8 @@ def _is_tenant_function_name(name: str) -> bool:
 
 
 def _global_schema(schema: str) -> bool:
-    return schema in GLOBAL_SCHEMAS or schema.startswith("pg_")
+    # pg_temp holds session-created functions, which can read anything.
+    return schema in GLOBAL_SCHEMAS or (schema.startswith("pg_") and schema != "pg_temp")
 
 
 def _function_key(node: exp.Anonymous) -> str:
@@ -956,6 +1014,11 @@ def _function_key(node: exp.Anonymous) -> str:
     if isinstance(parent, exp.Table) and parent.this is node and parent.db:
         return f"{parent.db.lower()}.{name}"
     return name
+
+
+def _call_name(node: exp.Anonymous) -> str:
+    """The unquoted, lower-cased name of a call (without its schema)."""
+    return _ident(node.this) if isinstance(node.this, exp.Expression) else str(node.this).lower()
 
 
 def _ident(node: exp.Expression) -> str:

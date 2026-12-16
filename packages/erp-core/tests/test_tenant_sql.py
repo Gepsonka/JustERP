@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Iterator
 from uuid import UUID, uuid4
 
 import asyncpg
@@ -17,6 +18,7 @@ from erp_core.data import (
     check_tenant_scope,
     guard_mode,
     register_tenant_function,
+    tenant_sql,
 )
 
 CASES: list[tuple[str, bool]] = [
@@ -288,6 +290,58 @@ REFUSED: dict[str, str] = {
         " FROM sales.sales_order a LEFT JOIN crm.customer b ON b.tenant_id = $1"
         " WHERE a.tenant_id = $1"
     ),
+    # Round 4: any call in a post-WHERE clause may aggregate (fail closed).
+    "EXISTS over jsonb_agg": (
+        "SELECT * FROM sales.sales_order a WHERE EXISTS"
+        " (SELECT jsonb_agg(1) WHERE a.tenant_id = $1)"
+    ),
+    "IN ordered by an aggregate": (
+        "SELECT * FROM sales.sales_order a WHERE a.version IN"
+        " (SELECT 1 WHERE a.tenant_id = $1 ORDER BY count(*))"
+    ),
+    "IN over a nested aggregate": (
+        "SELECT * FROM sales.sales_order a WHERE a.id IN"
+        " (SELECT coalesce(jsonb_agg(1)->>0, a.id::text)::uuid WHERE a.tenant_id = $1)"
+    ),
+    "EXISTS over every": (
+        "SELECT * FROM sales.sales_order a WHERE EXISTS (SELECT every(true) WHERE a.tenant_id = $1)"
+    ),
+    "EXISTS over xmlagg": (
+        "SELECT * FROM sales.sales_order a WHERE EXISTS"
+        " (SELECT xmlagg(xmlelement(name x)) WHERE a.tenant_id = $1)"
+    ),
+    "EXISTS over range_agg": (
+        "SELECT * FROM sales.sales_order a WHERE EXISTS"
+        " (SELECT range_agg(int4range(1, 2)) WHERE a.tenant_id = $1)"
+    ),
+    "EXISTS over pg_catalog.count": (
+        "SELECT * FROM sales.sales_order a WHERE EXISTS"
+        " (SELECT pg_catalog.count(1) WHERE a.tenant_id = $1)"
+    ),
+    "EXISTS with DISTINCT ON an aggregate": (
+        "SELECT * FROM sales.sales_order a WHERE EXISTS"
+        " (SELECT DISTINCT ON (count(*)) 1 WHERE a.tenant_id = $1)"
+    ),
+    # Single-column parenthesized SET.
+    "single-column SET from ROW": (
+        "UPDATE sales.sales_order SET (tenant_id) = ROW(gen_random_uuid()) WHERE tenant_id = $1"
+    ),
+    "single-column SET from a subquery": (
+        "UPDATE sales.sales_order SET (tenant_id) = (SELECT gen_random_uuid()) WHERE tenant_id = $1"
+    ),
+    "ON CONFLICT single-column SET from ROW": (
+        "INSERT INTO sales.sales_order (tenant_id, id) VALUES ($1, $2)"
+        " ON CONFLICT (tenant_id, id) DO UPDATE SET (tenant_id) = ROW(gen_random_uuid())"
+    ),
+    # String-SQL and session functions.
+    "ts_stat": "SELECT * FROM ts_stat('SELECT to_tsvector(name) FROM crm.customer')",
+    "ts_rewrite": "SELECT ts_rewrite('a'::tsquery, 'SELECT * FROM crm.customer')",
+    "crosstab": "SELECT * FROM crosstab('SELECT a, b, c FROM crm.customer') AS t(a text)",
+    "session temp function": "SELECT pg_temp.f()",
+    "INSERT fed from an IS NULL-anchored source": (
+        "INSERT INTO core.managed_index (tenant_id, name) SELECT i.tenant_id, 'x'"
+        " FROM core.managed_index i WHERE i.tenant_id = $1 OR i.tenant_id IS NULL"
+    ),
     "DELETE of shared tenant-less rows": (
         "DELETE FROM core.managed_index i WHERE i.tenant_id = $1 OR i.tenant_id IS NULL"
     ),
@@ -322,6 +376,15 @@ ACCEPTED: dict[str, str] = {
         "UPDATE sales.sales_order SET (status, tenant_id) = ('x', $1) WHERE tenant_id = $1"
     ),
     "quoted tenant function with a bound tenant": 'SELECT core."my_default_company"($1, $2)',
+    "single-column SET from $n": (
+        "UPDATE sales.sales_order SET (tenant_id) = $1 WHERE tenant_id = $1"
+    ),
+    "single-column SET from ROW($n)": (
+        "UPDATE sales.sales_order SET (tenant_id) = ROW($1) WHERE tenant_id = $1"
+    ),
+    "single-column SET from ($n)": (
+        "UPDATE sales.sales_order SET (tenant_id) = ($1) WHERE tenant_id = $1"
+    ),
     "FOR UPDATE OF an anchored alias": (
         "SELECT d.id FROM webhooks.delivery_log d WHERE d.tenant_id = $1 FOR UPDATE OF d"
     ),
@@ -533,6 +596,16 @@ async def test_nullable_tenant_tables_match_the_catalogue() -> None:
     assert {str(row["name"]) for row in rows} == set(NULLABLE_TENANT_TABLES)
 
 
+@pytest.fixture
+def private_registry(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """A fresh module-function registry, so registration tests can run twice."""
+    monkeypatch.setattr(tenant_sql, "_registered_functions", {})
+    tenant_sql.analyze.cache_clear()
+    yield
+    tenant_sql.analyze.cache_clear()
+
+
+@pytest.mark.usefixtures("private_registry")
 def test_modules_register_their_tenant_functions() -> None:
     sql = "SELECT quality.inspector_email($1, $2)"
     assert not analyze(sql).ok, "an undeclared module function is refused"
@@ -581,3 +654,27 @@ async def test_explain_analyze_of_a_prepared_statement_is_guarded(
     with pytest.raises(TenantScopeError):
         await statement.explain(UUID(int=2), analyze=True)
     await statement.explain(tenant, analyze=True)
+
+
+@pytest.mark.usefixtures("private_registry")
+def test_conflicting_or_built_in_registrations_are_refused() -> None:
+    register_tenant_function("quality.inspector_email", tenant_arg=0)
+    register_tenant_function("quality.inspector_email", tenant_arg=0)  # same: a no-op
+    with pytest.raises(ValueError, match="already registered with tenant_arg=0"):
+        register_tenant_function("quality.inspector_email", tenant_arg=1)
+    for name in (
+        "core.list_tenant_users",  # kernel tenant function
+        "core.find_auth_user_id_by_email",  # kernel global function
+        "pg_catalog.count",  # built-in schema
+        "queue.send",  # global schema
+        "quality.query_to_xml",  # a string-SQL function name
+    ):
+        with pytest.raises(ValueError, match="cannot be re-registered"):
+            register_tenant_function(name, tenant_arg=0)
+    with pytest.raises(ValueError, match="schema-qualified"):
+        register_tenant_function("inspector_email", tenant_arg=0)
+
+
+def test_unregistered_function_message_names_the_registration_call() -> None:
+    result = analyze("SELECT quality.nobody_knows($1)")
+    assert "register_tenant_function" in result.violations[0]
