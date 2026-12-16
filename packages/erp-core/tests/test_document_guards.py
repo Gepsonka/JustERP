@@ -97,8 +97,10 @@ _TABLES = (
     (
         "doc",
         False,
-        "ADD COLUMN title text, ADD COLUMN amount numeric(18, 2),"
-        " ADD COLUMN note text, ADD COLUMN secret text",
+        (
+            "ADD COLUMN title text, ADD COLUMN amount numeric(18, 2),"
+            " ADD COLUMN note text, ADD COLUMN secret text"
+        ),
     ),
     ("doc_line", True, "ADD COLUMN qty numeric(18, 3), ADD COLUMN contact text"),
     ("entry", False, "ADD COLUMN amount numeric(18, 2)"),
@@ -184,8 +186,9 @@ async def tenants(catalog: None) -> AsyncIterator[tuple[UUID, UUID]]:
     finally:
         for table in ("doc_line", "doc", "entry", "node"):
             await admin.execute(
-                f"DELETE FROM t358.{table} WHERE tenant_id = ANY($1::uuid[])", list(ids)
-            )  # noqa: S608 fixed names
+                f"DELETE FROM t358.{table} WHERE tenant_id = ANY($1::uuid[])",  # noqa: S608 fixed names
+                list(ids),
+            )
         await admin.execute(
             "DELETE FROM audit.change_log WHERE tenant_id = ANY($1::uuid[])", list(ids)
         )
@@ -243,7 +246,7 @@ async def _refusal(call: Any) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Documents: lifecycle
+# Documents: the lifecycle rule
 # ---------------------------------------------------------------------------
 async def test_a_refusal_keeps_the_response_the_trigger_gave(conn: TenantConnection) -> None:
     """A 400 naming the entity, "rejected by the database", code ``invalid``."""
@@ -294,7 +297,7 @@ async def test_submitted_documents_change_only_allowed_fields(conn: TenantConnec
     row = await _doc(conn, docstatus=1, custom=json.dumps({"remark": "a", "other": "x"}))
     immutable = "Cannot change t358.doc document: it is submitted and immutable"
     assert await _refusal(_set(conn, row, title="changed")) == immutable
-    assert await _refusal(_set(conn, row, amount=Decimal("11"))) == immutable
+    assert await _refusal(_set(conn, row, amount=Decimal(11))) == immutable
     assert await _refusal(_set(conn, row, deleted_at=NOW)) == immutable
     assert (
         await _refusal(_set(conn, row, custom=json.dumps({"remark": "a", "other": "y"})))
@@ -660,8 +663,10 @@ async def test_tree_moves_never_close_a_cycle(conn: TenantConnection) -> None:
     await insert_many(
         conn,
         NODE,
-        [{"id": first, "name": _name(), "parent": root["id"]}]
-        + [{"id": uuid.uuid4(), "name": _name(), "parent": first}],
+        [
+            {"id": first, "name": _name(), "parent": root["id"]},
+            {"id": uuid.uuid4(), "name": _name(), "parent": first},
+        ],
     )
 
 

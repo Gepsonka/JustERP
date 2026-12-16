@@ -2,17 +2,16 @@
 
 The scratch ``t99.Node`` (title plus a self-link parent, never a business
 entity) exercises the whole kernel path against the branch database with
-per-test tenants: the sync DDL wiring, the trigger refusals at the SQL
-level, the recursive CTE behind ``descendant_of``/``ancestor_of``
-(executed through the same ``compile_to_sql`` rendering the API uses),
-concurrent re-parenting, and the 10,000-node performance sanity.
-Pure compiler shapes live in ``test_tree_filters.py``; the pgTAP suite
-(``037_tree_framework_test.sql``) covers the trigger and index DDL.
+per-test tenants: the sync wiring (index and kernel tree rule), the
+recursive CTE behind ``descendant_of``/``ancestor_of`` (executed through
+the same ``compile_to_sql`` rendering the API uses), and the 10,000-node
+performance sanity. Pure compiler shapes live in ``test_tree_filters.py``;
+the tree rule itself (parents, cycles, depth, concurrent re-parenting) in
+``test_document_guards.py``; the pgTAP suite covers the index DDL.
 """
 
 from __future__ import annotations
 
-import asyncio
 import os
 import shutil
 import time
@@ -84,9 +83,15 @@ async def test_sync_wires_and_unwires_tree_standards(tmp_path: Path) -> None:
     """The sync is the engine DDL path for tree entities (issue #263).
 
     With the table present, syncing a ``tree`` declaration installs the
-    index and the trigger; removing the block unwires the trigger again.
-    Metadata-only sync callers (table missing) are skipped, never failed.
+    index and registers the kernel tree rule; removing the block drops the
+    index and the rule again. Metadata-only sync callers (table missing)
+    are skipped, never failed.
     """
+    from erp_core.kernel.document_guards import (
+        TreeRule,
+        registered_document_table,
+        unregister_document_table,
+    )
     from erp_core.metadata.sync import sync_module_metadata
 
     module_dir = _make_module(tmp_path, "treemod")
@@ -101,13 +106,9 @@ async def test_sync_wires_and_unwires_tree_standards(tmp_path: Path) -> None:
             " ADD COLUMN IF NOT EXISTS parent uuid"
         )
         await sync_module_metadata("treemod", conn=conn, repo_root=tmp_path)
-        assert (
-            await conn.fetchval(
-                "select count(*) from pg_trigger"
-                " where tgname = 'tree_integrity' and tgrelid = 'treemod.node'::regclass"
-            )
-            == 1
-        )
+        spec = registered_document_table("treemod.node")
+        assert spec is not None
+        assert spec.tree == TreeRule("parent", 5)
         assert (
             await conn.fetchval(
                 "select count(*) from pg_indexes"
@@ -115,25 +116,23 @@ async def test_sync_wires_and_unwires_tree_standards(tmp_path: Path) -> None:
             )
             == 1
         )
-        # Re-syncing the same declaration is a no-op for the trigger.
+        # Re-syncing the same declaration changes nothing.
         await sync_module_metadata("treemod", conn=conn, repo_root=tmp_path)
-        assert (
-            await conn.fetchval(
-                "select count(*) from pg_trigger"
-                " where tgname = 'tree_integrity' and tgrelid = 'treemod.node'::regclass"
-            )
-            == 1
-        )
+        assert registered_document_table("treemod.node") == spec
         entity_yaml.write_text(_NODE_YAML.replace("tree:\n  parent: parent\n  max_depth: 5\n", ""))
         await sync_module_metadata("treemod", conn=conn, repo_root=tmp_path)
+        unwired = registered_document_table("treemod.node")
+        assert unwired is not None
+        assert unwired.tree is None
         assert (
             await conn.fetchval(
-                "select count(*) from pg_trigger"
-                " where tgname = 'tree_integrity' and tgrelid = 'treemod.node'::regclass"
+                "select count(*) from pg_indexes"
+                " where schemaname = 'treemod' and indexname = 'ix_node_parent'"
             )
             == 0
         )
     finally:
+        unregister_document_table("treemod.node")
         try:
             await conn.execute("delete from meta.field where module = 'treemod'")
             await conn.execute("delete from meta.entity where module = 'treemod'")
@@ -318,29 +317,25 @@ async def test_cte_depth_bounded_and_cycle_safe(tree_db: dict[str, Any]) -> None
     conn = tree_db["conn"]
     await conn.execute("SET LOCAL statement_timeout = '5s'")
     # A 40-deep chain read with max_depth 5: the walk stops at the bound.
-    # (Written past the trigger: the trigger itself refuses over-deep
-    # writes, proved by pgTAP; the CTE bound protects reads of legacy or
-    # corrupted data.)
-    await conn.execute("ALTER TABLE t99.node DISABLE TRIGGER tree_integrity")
+    # (Written past the write layer: the kernel tree rule refuses over-deep
+    # writes, proved in test_document_guards.py; the CTE bound protects
+    # reads of legacy or corrupted data.)
     deep_tenant = tree_db["tenant_a"]
     previous: UUID | None = None
     first: UUID | None = None
-    try:
-        for _ in range(40):
-            node_id = uuid.uuid4()
-            await conn.execute(
-                "INSERT INTO t99.node (id, tenant_id, name, title, parent)"
-                " VALUES ($1, $2, $3, 'deep', $4)",
-                node_id,
-                deep_tenant,
-                f"N-DEEP-{node_id.hex[:8]}",
-                previous,
-            )
-            if first is None:
-                first = node_id
-            previous = node_id
-    finally:
-        await conn.execute("ALTER TABLE t99.node ENABLE TRIGGER tree_integrity")
+    for _ in range(40):
+        node_id = uuid.uuid4()
+        await conn.execute(
+            "INSERT INTO t99.node (id, tenant_id, name, title, parent)"
+            " VALUES ($1, $2, $3, 'deep', $4)",
+            node_id,
+            deep_tenant,
+            f"N-DEEP-{node_id.hex[:8]}",
+            previous,
+        )
+        if first is None:
+            first = node_id
+        previous = node_id
     assert first is not None
     scope = _scope(max_depth=5)
     bounded = await _filtered_ids(
@@ -350,23 +345,19 @@ async def test_cte_depth_bounded_and_cycle_safe(tree_db: dict[str, Any]) -> None
         deep_tenant,
     )
     assert len(bounded) == 4  # depths 2..5, not the 39 physical descendants
-    # Corrupt the tree past the trigger (owner-level bypass), then prove
-    # the visited-path guard terminates instead of looping forever.
-    await conn.execute("ALTER TABLE t99.node DISABLE TRIGGER tree_integrity")
-    try:
-        loop_a = uuid.uuid4()
-        loop_b = uuid.uuid4()
-        await conn.execute(
-            "INSERT INTO t99.node (id, tenant_id, name, title, parent) VALUES "
-            "($1, $2, 'N-LOOPA', 'loopa', NULL),"
-            "($3, $2, 'N-LOOPB', 'loopb', $1)",
-            loop_a,
-            deep_tenant,
-            loop_b,
-        )
-        await conn.execute("UPDATE t99.node SET parent = $2 WHERE id = $1", loop_a, loop_b)
-    finally:
-        await conn.execute("ALTER TABLE t99.node ENABLE TRIGGER tree_integrity")
+    # Corrupt the tree past the write layer, then prove the visited-path
+    # guard terminates instead of looping forever.
+    loop_a = uuid.uuid4()
+    loop_b = uuid.uuid4()
+    await conn.execute(
+        "INSERT INTO t99.node (id, tenant_id, name, title, parent) VALUES "
+        "($1, $2, 'N-LOOPA', 'loopa', NULL),"
+        "($3, $2, 'N-LOOPB', 'loopb', $1)",
+        loop_a,
+        deep_tenant,
+        loop_b,
+    )
+    await conn.execute("UPDATE t99.node SET parent = $2 WHERE id = $1", loop_a, loop_b)
     cycle_scope = _scope()
     # loop_a is the anchor (excluded without include_self); loop_b is its
     # child (included); loop_b's child is the anchor again (excluded).
@@ -376,51 +367,6 @@ async def test_cte_depth_bounded_and_cycle_safe(tree_db: dict[str, Any]) -> None
         {"field": "parent", "op": "descendant_of", "value": str(loop_a)},
         deep_tenant,
     ) == {str(loop_b)}
-
-
-@pytest.mark.db
-async def test_concurrent_reparenting_one_fails(tree_db: dict[str, Any]) -> None:
-    """Two transactions that would together create a cycle: one must fail."""
-    first_url = _database_url()
-    conn_a = await asyncpg.connect(first_url)
-    conn_b = await asyncpg.connect(first_url)
-    try:
-        root = tree_db["root"]
-        child_a = tree_db["child_a"]
-        child_b = tree_db["child_b"]
-        tenant = tree_db["tenant_a"]
-        async with conn_a.transaction():
-            await conn_a.execute(
-                "UPDATE t99.node SET parent = $2 WHERE id = $1 AND tenant_id = $3",
-                child_a,
-                child_b,
-                tenant,
-            )
-            move_b = asyncio.create_task(
-                conn_b.execute(
-                    "UPDATE t99.node SET parent = $2 WHERE id = $1 AND tenant_id = $3",
-                    child_b,
-                    child_a,
-                    tenant,
-                )
-            )
-            await asyncio.sleep(0.5)
-            # Committing A releases the advisory lock; B then sees the
-            # cycle A->B->A and must fail instead of closing the loop.
-            # (If B loses the race and runs after the commit, it fails
-            # the same way: either order refuses the cycle.)
-        with pytest.raises(asyncpg.RaiseError, match="would create a cycle"):
-            await move_b
-    finally:
-        await conn_a.close()
-        await conn_b.close()
-    admin = tree_db["conn"]
-    assert (
-        await admin.fetchval("SELECT parent FROM t99.node WHERE id = $1", tree_db["child_a"])
-    ) == tree_db["child_b"]
-    assert (
-        await admin.fetchval("SELECT parent FROM t99.node WHERE id = $1", tree_db["child_b"])
-    ) == root
 
 
 @pytest.mark.db

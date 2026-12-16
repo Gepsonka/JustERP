@@ -57,7 +57,6 @@ import asyncpg
 
 from erp_core import errors
 from erp_core.data.writes import NOW, Increment, JsonbMerge, Table, insert, update
-from erp_core.kernel.document_guards import DocumentTable, register_document_table
 from erp_core.filters import (
     FieldType,
     FilterField,
@@ -65,6 +64,7 @@ from erp_core.filters import (
     compile_to_sql,
     tree_scope_for_table,
 )
+from erp_core.kernel.document_guards import DocumentTable, register_document_table
 
 if TYPE_CHECKING:
     from erp_core.metadata.compiler import CompiledEntity

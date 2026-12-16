@@ -99,6 +99,7 @@ __all__ = [
     "load_document_hooks",
     "mark_document_hooks_stale",
     "register_document_table",
+    "registered_document_table",
     "unregister_document_table",
 ]
 
@@ -253,6 +254,12 @@ def register_document_table(spec: DocumentTable) -> None:
         )
     registrations += [write_hooks.register(spec.table, hook, when="after") for hook in hooks]
     _registered[spec.table] = (spec, registrations)
+
+
+def registered_document_table(table: str) -> DocumentTable | None:
+    """The rules this process enforces on ``table`` (``None``: not an entity table here)."""
+    known = _registered.get(table)
+    return known[0] if known is not None else None
 
 
 def unregister_document_table(table: str) -> None:
