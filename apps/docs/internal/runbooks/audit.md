@@ -52,11 +52,22 @@ Audited tables:
 Rows without a `tenant_id` (global catalogue rows, `core.tenant`,
 `core."user"`) have nothing to attribute and leave no row.
 
-Not audited, because they bypass the write layer: foreign-key cascades
-(deleting a tenant, a user, a role, a role or module profile, a company or
-a print format removes or nulls dependent audited rows without audit rows
-of their own; the parent's delete is audited), `COPY` loads (the
-benchmark seed) and SQL run outside the engine.
+Foreign-key cascades (`ON DELETE CASCADE` / `SET NULL`) run in Postgres,
+past the write layer, so the kernel audits them from the parent's delete:
+it reads the cascading foreign keys from the catalogue and hooks the delete
+of every parent whose cascade chain reaches an audited table. Before the
+delete it reads the dependent rows (one locked query per table and batch)
+and logs them as `delete` rows, or `update` rows of the nulled columns,
+following the chain through unaudited tables (deleting an identity user
+deletes `core."user"`, which deletes the memberships). Examples: deleting a
+role profile audits its bundle rows, assignments and derived grants;
+deleting a user audits its memberships and grants and nulls `granted_by` on
+grants it made; deleting a print format audits its versions and batches;
+deleting a report nulls `report_run.report`. Deleting a tenant
+(`core.tenant`) is not audited: the whole tenant goes.
+
+Not audited, because they bypass the write layer entirely: `COPY` loads
+(the benchmark seed) and SQL run outside the engine.
 
 ## Append-only
 
@@ -103,7 +114,9 @@ Current layout (checked 2026-10-30): `change_log_2026_10` through
 Dropping a partition is DDL, not a row delete, so it does not pass the
 append-only hook. It needs ownership of the table: `erp_worker` owns
 `audit.change_log` and its partitions (migration 0071). The engine (request
-path) owns nothing and keeps `SELECT` + `INSERT` (+ `UPDATE (diff)`):
+path) owns nothing and keeps `SELECT` + `INSERT` (+ `UPDATE (diff)`).
+Ownership gives `erp_worker` full rights on the log; this is accepted until
+the single application role of #362 replaces the per-component roles:
 
 ```sql
 SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'audit.change_log'::regclass;
