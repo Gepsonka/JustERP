@@ -33,8 +33,10 @@ def test_repository_passes_the_guard() -> None:
     [
         ('q = "SELECT id FROM accounting.account WHERE tenant_id = $1"', ["accounting.account"]),
         (
-            'q = ("SELECT 1 FROM invoicing.sales_invoice i"\n'
-            '     " JOIN accounting.gl_entry g ON g.source_id = i.id")',
+            (
+                'q = ("SELECT 1 FROM invoicing.sales_invoice i"\n'
+                '     " JOIN accounting.gl_entry g ON g.source_id = i.id")'
+            ),
             ["accounting.gl_entry"],
         ),
         (
@@ -110,11 +112,8 @@ def test_a_planted_cross_module_query_fails_the_scan(
             ignore=shutil.ignore_patterns("node_modules", "__pycache__", "tests", "frontend"),
         )
     victim = tmp_path / "modules" / "payments" / "src" / "erp_payments" / "documents.py"
-    victim.write_text(
-        victim.read_text(encoding="utf-8")
-        + '\n_LEAK = "SELECT is_group FROM accounting.account WHERE tenant_id = $1"\n',
-        encoding="utf-8",
-    )
+    leak = '\n_LEAK = "SELECT is_group FROM accounting.account WHERE tenant_id = $1"\n'
+    victim.write_text(victim.read_text(encoding="utf-8") + leak, encoding="utf-8")
 
     assert guard.main(["--root", str(tmp_path)]) == 1
     report = capsys.readouterr().out
