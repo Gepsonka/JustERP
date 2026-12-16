@@ -580,14 +580,20 @@ inside the engine. **Every statement on a tenant table must carry
   `tenant_id` comes from a parameter.
 - Never open your own connection (`get_pool()`, `pool.acquire()`,
   `asyncpg.connect()`) or use `TenantConnection.unscoped`.
+- Query only your own schema. Another module's rows come from the service
+  it provides (`inventory.items`, `accounting.accounts`, ...) or the
+  document operations; see
+  [Data from other modules](./sdk.md#data-from-other-modules). CI fails on
+  SQL that names another module's table.
 
 ```python
 rows = await tx.connection.fetch(
     """
-    SELECT c.id, c.title
+    SELECT c.id, c.title, count(f.id) AS findings
       FROM quality.check c
-      JOIN inventory.item i ON i.tenant_id = c.tenant_id AND i.id = c.item_id
+      LEFT JOIN quality.finding f ON f.tenant_id = c.tenant_id AND f.check_id = c.id
      WHERE c.tenant_id = $1 AND c.result = $2
+     GROUP BY c.id, c.title
     """,
     tx.connection.tenant_id,
     "fail",
