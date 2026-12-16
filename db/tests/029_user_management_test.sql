@@ -2,7 +2,7 @@
 -- Seeds as the table owner, then runs guardrail and
 -- isolation assertions as erp_engine, following 024_role_module_profiles_test.sql.
 begin;
-select plan(44);
+select plan(41);
 
 select has_table('core', 'tenant_member', 'core.tenant_member exists');
 select has_table('core', 'invitation', 'core.invitation exists');

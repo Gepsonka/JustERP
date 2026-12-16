@@ -539,6 +539,26 @@ async def test_accept_joins_tenant_with_roles(
 
             assert accepted.status_code == 200, accepted.text
             assert accepted.json() == {"tenant_id": str(tenant["tenant_id"])}
+            # The writes are audited with the invitee as the actor (issue #357).
+            conn = await asyncpg.connect(ADMIN_DSN)
+            try:
+                actors = {
+                    (str(row["entity"]), row["actor"])
+                    for row in await conn.fetch(
+                        "SELECT entity, actor FROM audit.change_log"
+                        " WHERE tenant_id = $1 AND entity = ANY($2::text[])",
+                        tenant["tenant_id"],
+                        ["core.tenant_member", "core.invitation", "core.user_role"],
+                    )
+                    if row["actor"] == UUID(invited_auth_id)
+                }
+            finally:
+                await conn.close()
+            assert {entity for entity, _ in actors} == {
+                "core.tenant_member",
+                "core.invitation",
+                "core.user_role",
+            }
 
             # Replay is harmless; a wrong email is forbidden; unknown ids are 404.
             assert (

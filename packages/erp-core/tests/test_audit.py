@@ -56,7 +56,7 @@ from erp_core.kernel.audit import (
     ensure_entity_audit,
 )
 from erp_core.metadata.sync import PERMISSION
-from erp_core.tables import CHANGE_LOG, ROLE_PROFILE, TENANT, USER
+from erp_core.tables import CHANGE_LOG, ROLE, ROLE_PROFILE, TENANT, USER
 from erp_core.testing import create_identity_user, delete_identity_user
 
 ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
@@ -599,3 +599,29 @@ async def test_deleting_a_tenant_is_not_audited(
     async with admin.transaction():
         await delete(admin, TENANT, tenant)
     assert await _actions(admin, tenant) == []
+
+
+async def test_a_write_a_kernel_guard_refuses_leaves_no_audit_row(
+    admin: asyncpg.Connection, members: dict[str, UUID]
+) -> None:
+    """Renaming the Administrator role is refused (#360): the savepoint drops its audit row."""
+    tenant = members["tenant"]
+    role_id = uuid.uuid4()
+    await admin.execute(
+        "INSERT INTO core.role (id, tenant_id, name) VALUES ($1, $2, 'Administrator')",
+        role_id,
+        tenant,
+    )
+    conn = TenantConnection(admin, tenant)
+    async with admin.transaction():
+        with pytest.raises(errors.ValidationError, match="cannot be removed or renamed"):
+            await update(conn, ROLE, role_id, {"name": "Owner"})
+        # The transaction goes on; the refused write left nothing behind.
+        assert (
+            await admin.fetchval(
+                "SELECT count(*) FROM audit.change_log WHERE tenant_id = $1 AND document_id = $2",
+                tenant,
+                role_id,
+            )
+            == 0
+        )

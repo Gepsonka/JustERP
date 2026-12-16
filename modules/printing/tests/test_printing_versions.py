@@ -268,7 +268,7 @@ async def test_format_survives_module_upgrade(member: dict[str, Any]) -> None:
 
 
 async def test_deleting_a_format_audits_its_cascaded_versions(member: dict[str, Any]) -> None:
-    """Versions go with their format by FK cascade: the kernel audits them (#357)."""
+    """Versions and batches go with their format by FK cascade: all audited (#357)."""
     app = _app_for(member)
     created = await _request(
         app, "POST", FORMATS, json={"entity": CUSTOMER, "title": "Gone", "template": TEMPLATE_V1}
@@ -276,6 +276,17 @@ async def test_deleting_a_format_audits_its_cascaded_versions(member: dict[str, 
     format_id = UUID(created.json()["id"])
     await _request(app, "PATCH", f"{FORMATS}/{format_id}", json={"template": TEMPLATE_V2})
     tenant_id = member["tenant_id"]
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        await admin.execute(
+            "INSERT INTO printing.print_batch (tenant_id, name, format_id, entity_key)"
+            " VALUES ($1, 'PB-357', $2, $3)",
+            tenant_id,
+            format_id,
+            CUSTOMER,
+        )
+    finally:
+        await admin.close()
     async with engine_transaction_for_job(
         tenant_id=tenant_id, user_id=str(member["user_id"])
     ) as tx:
@@ -291,4 +302,5 @@ async def test_deleting_a_format_audits_its_cascaded_versions(member: dict[str, 
     entities = [str(row["entity"]) for row in rows]
     assert entities.count("printing.print_format") == 1
     assert entities.count("printing.print_format_version") == 2
+    assert entities.count("printing.print_batch") == 1
     assert {row["actor"] for row in rows} == {member["user_id"]}
