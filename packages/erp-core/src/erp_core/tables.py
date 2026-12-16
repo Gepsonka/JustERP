@@ -84,6 +84,7 @@ USER_VIEW_SETTINGS: Final = Table(
         "created_by",
         "modified_at",
         "modified_by",
+        "version",
     ),
 )
 #: Tenant customizations (§8): property overrides, custom fields, matrix

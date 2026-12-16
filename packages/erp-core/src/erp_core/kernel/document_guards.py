@@ -74,11 +74,17 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING, Any, Final
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from erp_core import errors
-from erp_core.data.write_hooks import HookRegistration, RowChange, WriteEvent, WriteHook, write_hooks
-from erp_core.data.writes import NOW, Expr, Increment
+from erp_core.data.write_hooks import (
+    HookRegistration,
+    RowChange,
+    WriteEvent,
+    WriteHook,
+    write_hooks,
+)
+from erp_core.data.writes import NOW, Expr, In, Increment, Table, update_where
 from erp_core.data.writes.rowstore import SqlStore, store_for
 
 if TYPE_CHECKING:
@@ -93,6 +99,7 @@ __all__ = [
     "load_document_hooks",
     "mark_document_hooks_stale",
     "register_document_table",
+    "unregister_document_table",
 ]
 
 logger = logging.getLogger(__name__)
@@ -185,7 +192,11 @@ class DocumentTable:
         )
 
     def hooks(self) -> list[WriteHook]:
-        """The kernel before hooks for this table, in the order they run."""
+        """The kernel hooks for this table, in the order they run.
+
+        Each is registered before and after the write: it acts in the phase
+        that knows the rows it judges (see :func:`_guard_phase`).
+        """
         if self.ledger:
             return [_ledger_guard(self)]
         hooks = [_child_guard(self) if self.child else _lifecycle_guard(self)]
@@ -200,12 +211,23 @@ def _tree_rule(value: Any) -> TreeRule | None:
     if not isinstance(tree, Mapping) or not isinstance(tree.get("parent"), str):
         return None
     depth = tree.get("max_depth")
-    return TreeRule(str(tree["parent"]), int(depth) if isinstance(depth, int) else _DEFAULT_MAX_DEPTH)
+    return TreeRule(
+        str(tree["parent"]), int(depth) if isinstance(depth, int) else _DEFAULT_MAX_DEPTH
+    )
 
 
 #: What this process registered, per table: the rules and their registrations.
 _registered: dict[str, tuple[DocumentTable, list[HookRegistration]]] = {}
-_stale = True
+
+
+@dataclass(slots=True)
+class _CatalogState:
+    """Whether the catalog must be read again before the next engine transaction."""
+
+    stale: bool = True
+
+
+_catalog = _CatalogState()
 
 
 def register_document_table(spec: DocumentTable) -> None:
@@ -220,41 +242,47 @@ def register_document_table(spec: DocumentTable) -> None:
     if known is not None:
         for registration in known[1]:
             registration.remove()
+    hooks = spec.hooks()
     earlier = list(write_hooks.registrations(spec.table, "before"))
     for registration in earlier:
         registration.remove()
-    registrations = [
-        write_hooks.register(spec.table, hook, when="before") for hook in spec.hooks()
-    ]
+    registrations = [write_hooks.register(spec.table, hook, when="before") for hook in hooks]
     for registration in earlier:
         write_hooks.register(
             registration.table, registration.hook, when="before", module=registration.module
         )
+    registrations += [write_hooks.register(spec.table, hook, when="after") for hook in hooks]
     _registered[spec.table] = (spec, registrations)
+
+
+def unregister_document_table(table: str) -> None:
+    """Remove the kernel hooks of ``table`` (tests; a no-op when none)."""
+    known = _registered.pop(table, None)
+    if known is not None:
+        for registration in known[1]:
+            registration.remove()
 
 
 async def load_document_hooks(connection: Any) -> None:
     """Register the hooks of every entity table in the catalog (``meta.entity``)."""
-    global _stale
     rows = await connection.fetch(
         "SELECT key, table_name, is_child, definition ? 'ledger' AS ledger,"
         " definition -> 'tree' AS tree FROM meta.entity ORDER BY key"
     )
     for row in rows:
         register_document_table(DocumentTable.from_catalog(row))
-    _stale = False
+    _catalog.stale = False
 
 
 async def ensure_document_hooks(connection: Any) -> None:
     """Load the catalog's entity tables unless this process has them already."""
-    if _stale:
+    if _catalog.stale:
         await load_document_hooks(connection)
 
 
 def mark_document_hooks_stale() -> None:
     """Reload the catalog on the next :func:`ensure_document_hooks` (metadata changed)."""
-    global _stale
-    _stale = True
+    _catalog.stale = True
 
 
 # ---------------------------------------------------------------------------
@@ -265,16 +293,30 @@ def _on_postgres(event: WriteEvent) -> bool:
     return isinstance(store_for(event.connection), SqlStore)
 
 
+def _guard_phase(event: WriteEvent) -> bool:
+    """Whether a guard judges ``event``: before a write, unless only after knows the rows.
+
+    A typed write shows its new rows before the statement. A raw update
+    (:func:`~erp_core.data.raw_write`) shows only the old rows before it,
+    so its guards judge the stored rows after it; a raising after hook
+    undoes the statement all the same. Raw inserts, upserts and deletes
+    show their rows to the before hooks.
+    """
+    raw_update = event.raw and event.op == "update"
+    return event.when == ("after" if raw_update else "before")
+
+
 def _written(event: WriteEvent, change: RowChange, now: datetime) -> dict[str, Any] | None:
     """The row as the statement stores it (``None`` for a deleted row).
 
     An update lays the evaluated assignments over the old row; an upsert's
     conflicting row takes the ``DO UPDATE SET`` (evaluated against the
-    proposed row); an inserted row is the proposed row.
+    proposed row); an inserted row is the proposed row. A raw write and an
+    after event carry the stored row already.
     """
     if change.new is None:
         return None
-    if change.old is None:
+    if change.old is None or event.raw or event.when == "after":
         return change.new
     proposed = change.new if event.op == "upsert" else {}
     written = dict(change.old)
@@ -313,23 +355,22 @@ def _numeric(value: Any) -> bool:
 
 def _comparable(stored: Any, value: Any) -> Any:
     """``value`` in the type Postgres stored ``stored`` in (a bound text, a naive time)."""
+    converted = value
     try:
         if isinstance(stored, UUID) and not isinstance(value, UUID):
-            return UUID(str(value))
-        if isinstance(stored, str) and isinstance(value, UUID):
-            return str(value)
-        if isinstance(stored, datetime) and isinstance(value, str):
-            value = datetime.fromisoformat(value)
-        if isinstance(stored, datetime) and isinstance(value, datetime):
+            converted = UUID(str(value))
+        elif isinstance(stored, str) and isinstance(value, UUID):
+            converted = str(value)
+        elif isinstance(stored, datetime):
+            moment = datetime.fromisoformat(value) if isinstance(value, str) else value
             # asyncpg binds a naive datetime to timestamptz as UTC.
-            if stored.tzinfo is not None and value.tzinfo is None:
-                return value.replace(tzinfo=UTC)
-            return value
-        if isinstance(stored, date) and isinstance(value, str):
-            return date.fromisoformat(value)
+            naive = isinstance(moment, datetime) and moment.tzinfo is None
+            converted = moment.replace(tzinfo=UTC) if naive and stored.tzinfo else moment
+        elif isinstance(stored, date) and isinstance(value, str):
+            converted = date.fromisoformat(value)
     except (ValueError, TypeError):
         return value
-    return value
+    return converted
 
 
 def _same(stored: Any, value: Any, *, json_column: bool) -> bool:
@@ -363,7 +404,9 @@ def _custom(row: Mapping[str, Any]) -> dict[str, Any]:
     return dict(custom) if isinstance(custom, Mapping) else {}
 
 
-def _custom_changed(old: Mapping[str, Any], written: Mapping[str, Any], allowed: Iterable[str]) -> bool:
+def _custom_changed(
+    old: Mapping[str, Any], written: Mapping[str, Any], allowed: Iterable[str]
+) -> bool:
     skip = set(allowed)
     before = {key: value for key, value in _custom(old).items() if key not in skip}
     after = {key: value for key, value in _custom(written).items() if key not in skip}
@@ -414,8 +457,12 @@ async def _flagged_fields(event: WriteEvent, entity: str) -> tuple[_Fields, _Fie
     def fields(flag: str) -> _Fields:
         flagged = [row for row in rows if row[flag]]
         return _Fields(
-            columns=frozenset(str(row["fieldname"]) for row in flagged if row["storage"] == "column"),
-            custom=frozenset(str(row["fieldname"]) for row in flagged if row["storage"] == "custom"),
+            columns=frozenset(
+                str(row["fieldname"]) for row in flagged if row["storage"] == "column"
+            ),
+            custom=frozenset(
+                str(row["fieldname"]) for row in flagged if row["storage"] == "custom"
+            ),
         )
 
     return fields("allow_on_submit"), fields("personal_data")
@@ -426,7 +473,7 @@ async def _anonymizing(event: WriteEvent, entity: str) -> bool:
     setting = await event.connection.fetchval(
         "SELECT nullif(current_setting($1, true), '')", ANONYMIZE_SETTING
     )
-    return setting == entity
+    return bool(setting == entity)
 
 
 async def _personal_fields(event: WriteEvent, entity: str, *, tenant_custom: bool) -> _Fields:
@@ -469,7 +516,7 @@ def _only_changes(
 def _lifecycle_guard(spec: DocumentTable) -> WriteHook:
     async def lifecycle_guard(event: WriteEvent) -> None:
         """Submitted and cancelled documents cannot change; only drafts are deleted."""
-        if not _on_postgres(event):
+        if not _guard_phase(event) or not _on_postgres(event):
             return
         if event.op == "delete":
             for change in event.changes:
@@ -576,7 +623,7 @@ def _check_frozen(
 def _child_guard(spec: DocumentTable) -> WriteHook:
     async def child_guard(event: WriteEvent) -> None:
         """Child rows change only under a draft parent of the same tenant."""
-        if not _on_postgres(event):
+        if not _guard_phase(event) or not _on_postgres(event):
             return
         await _check_children(event, spec)
 
@@ -600,19 +647,25 @@ def _child_writes(event: WriteEvent) -> list[_ChildWrite]:
     for change in event.changes:
         new = _written(event, change, now)
         if new is not None:
-            writes.append(_ChildWrite(new.get("parent_id"), new.get("parent_field"), change.old, new))
+            writes.append(
+                _ChildWrite(new.get("parent_id"), new.get("parent_field"), change.old, new)
+            )
         if change.old is not None and (
             new is None
             or str(change.old.get("parent_id")) != str(new.get("parent_id"))
             or change.old.get("parent_field") != new.get("parent_field")
         ):
             writes.append(
-                _ChildWrite(change.old.get("parent_id"), change.old.get("parent_field"), change.old, new)
+                _ChildWrite(
+                    change.old.get("parent_id"), change.old.get("parent_field"), change.old, new
+                )
             )
     return writes
 
 
-async def _parent_tables(event: WriteEvent, spec: DocumentTable, fields: Sequence[str]) -> dict[str, str]:
+async def _parent_tables(
+    event: WriteEvent, spec: DocumentTable, fields: Sequence[str]
+) -> dict[str, str]:
     """The parent entity table per ``parent_field``: the ``table`` field targeting the child."""
     rows = await event.connection.fetch(
         "SELECT DISTINCT ON (fld->>'name') fld->>'name' AS field, e.table_name"
@@ -640,7 +693,38 @@ async def _check_children(event: WriteEvent, spec: DocumentTable) -> None:
     parents = await _parent_tables(event, spec, fields)
     # Unmapped parent fields stay permissive (a module mid-install), as the trigger.
     writes = [write for write in writes if str(write.parent_field) in parents]
-    statuses: dict[tuple[str, UUID], int] = {}
+    statuses = await _parent_statuses(event, writes, parents)
+    blocked: list[_ChildWrite] = []
+    for write in writes:
+        table = parents[str(write.parent_field)]
+        status = statuses.get((table, _uuid(write.parent_id)))
+        if status is None:
+            raise _refuse(
+                spec, f"Child row in {spec.table} has no parent {table} row {write.parent_id}"
+            )
+        if status != _DRAFT:
+            blocked.append(write)
+    if blocked and event.op != "delete" and await _anonymizing(event, spec.entity):
+        blocked = await _beyond_personal_data(event, spec, blocked)
+    if not blocked:
+        return
+    if blocked[0].new is None:
+        raise _refuse(
+            spec, f"Cannot delete {spec.table} child row: the parent document is not a draft"
+        )
+    raise _refuse(spec, f"Cannot write {spec.table} child row: the parent document is not a draft")
+
+
+async def _parent_statuses(
+    event: WriteEvent, writes: Sequence[_ChildWrite], parents: Mapping[str, str]
+) -> dict[tuple[str, UUID | None], int]:
+    """``docstatus`` of every parent row the writes need, locked ``FOR SHARE``.
+
+    One query per parent table (one in practice), in id order. The lock
+    makes a concurrent submit wait for this write, and this write wait for
+    a submit in flight (and then see the submitted parent).
+    """
+    statuses: dict[tuple[str, UUID | None], int] = {}
     for table in sorted(set(parents.values())):
         ids = sorted(
             {
@@ -658,47 +742,28 @@ async def _check_children(event: WriteEvent, spec: DocumentTable) -> None:
             ids,
         )
         statuses.update({(table, UUID(str(row["id"]))): int(row["docstatus"]) for row in rows})
-    blocked: list[tuple[_ChildWrite, str, int]] = []
-    for write in writes:
-        table = parents[str(write.parent_field)]
-        status = (
-            statuses.get((table, UUID(str(write.parent_id))))
-            if write.parent_id is not None
-            else None
+    return statuses
+
+
+async def _beyond_personal_data(
+    event: WriteEvent, spec: DocumentTable, blocked: Sequence[_ChildWrite]
+) -> list[_ChildWrite]:
+    """The blocked child updates that change more than personal data (anonymization)."""
+    json_columns = await _json_columns_of(event)
+    personal = await _personal_fields(event, spec.entity, tenant_custom=False)
+    return [
+        write
+        for write in blocked
+        if write.old is None
+        or write.new is None
+        or not _only_changes(
+            write.old,
+            write.new,
+            json_columns,
+            columns=BOOKKEEPING | personal.columns,
+            custom=personal.custom,
         )
-        if status is None:
-            raise _refuse(
-                spec,
-                f"Child row in {spec.table} has no parent {table} row {write.parent_id}",
-            )
-        if status != _DRAFT:
-            blocked.append((write, table, status))
-    if not blocked:
-        return
-    if event.op != "delete" and await _anonymizing(event, spec.entity):
-        json_columns = await _json_columns_of(event)
-        personal = await _personal_fields(event, spec.entity, tenant_custom=False)
-        blocked = [
-            entry
-            for entry in blocked
-            if entry[0].old is None
-            or entry[0].new is None
-            or not _only_changes(
-                entry[0].old,
-                entry[0].new,
-                json_columns,
-                columns=BOOKKEEPING | personal.columns,
-                custom=personal.custom,
-            )
-        ]
-        if not blocked:
-            return
-    write = blocked[0][0]
-    if write.new is None:
-        raise _refuse(
-            spec, f"Cannot delete {spec.table} child row: the parent document is not a draft"
-        )
-    raise _refuse(spec, f"Cannot write {spec.table} child row: the parent document is not a draft")
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -707,16 +772,16 @@ async def _check_children(event: WriteEvent, spec: DocumentTable) -> None:
 def _ledger_guard(spec: DocumentTable) -> WriteHook:
     async def ledger_guard(event: WriteEvent) -> None:
         """Ledger entries are inserted, never updated or deleted."""
-        if not _on_postgres(event):
+        if event.when != "before" or not _on_postgres(event):
             return
         if event.op == "delete":
             raise _refuse(
                 spec,
-                f"Cannot delete from {spec.table} ledger entries: ledger tables are append-only",
+                f"Cannot delete from {spec.table} ledger entries: ledger tables are append-only",  # noqa: S608 a message, not SQL
             )
         updates = event.op == "update" or (
             event.op == "upsert"
-            and bool(event.assignments)
+            and (event.raw or bool(event.assignments))
             and any(change.old is not None for change in event.changes)
         )
         if updates:
@@ -733,24 +798,43 @@ def _ledger_guard(spec: DocumentTable) -> WriteHook:
 def _version_bump(spec: DocumentTable) -> WriteHook:
     async def version_bump(event: WriteEvent) -> None:
         """Bump ``version`` (and stamp ``modified_at``) when content moved without a bump."""
-        if event.op not in ("update", "upsert") or "version" in event.assigned:
+        if event.op not in ("update", "upsert") or not _on_postgres(event):
             return
-        if not event.assignments or not _on_postgres(event):
-            return  # an upsert without DO UPDATE updates nothing
+        if event.raw:
+            if event.when == "after":
+                await _bump_raw(event, spec)
+            return
+        if event.when != "before" or "version" in event.assigned:
+            return
         if not set(event.assignments) - BOOKKEEPING:
-            return
-        pairs = _pairs(event)
-        if not pairs:
-            return
+            return  # bookkeeping only, or an upsert without DO UPDATE
         json_columns = await _json_columns_of(event)
-        if not any(_changed(old, new, json_columns) - BOOKKEEPING for old, new in pairs):
-            return
-        event.assignments["version"] = Increment(1)
-        if "modified_at" not in event.assigned:
-            event.assignments["modified_at"] = NOW
-        logger.debug("Bumped the version of %s rows in %s", len(pairs), spec.table)
+        if any(_changed(old, new, json_columns) - BOOKKEEPING for old, new in _pairs(event)):
+            event.assignments["version"] = Increment(1)
+            if "modified_at" not in event.assigned:
+                event.assignments["modified_at"] = NOW
 
     return version_bump
+
+
+async def _bump_raw(event: WriteEvent, spec: DocumentTable) -> None:
+    """A raw update or upsert ran already: bump the rows it changed but did not bump.
+
+    The follow-up write goes through the layer, so the other hooks see a
+    bookkeeping-only change.
+    """
+    json_columns = await _json_columns_of(event)
+    ids = [
+        new["id"]
+        for old, new in _pairs(event)
+        if new.get("version") == old.get("version")
+        and _changed(old, new, json_columns) - BOOKKEEPING
+    ]
+    if ids:
+        table = Table(spec.table, columns=("version", "modified_at"), register=False)
+        await update_where(
+            event.connection, table, {"version": Increment(1), "modified_at": NOW}, {"id": In(ids)}
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -759,7 +843,7 @@ def _version_bump(spec: DocumentTable) -> WriteHook:
 def _tree_guard(spec: DocumentTable, rule: TreeRule) -> WriteHook:
     async def tree_guard(event: WriteEvent) -> None:
         """A new or moved parent keeps the tree a tree."""
-        if event.op == "delete" or not _on_postgres(event):
+        if event.op == "delete" or not _guard_phase(event) or not _on_postgres(event):
             return
         await _check_tree(event, spec, rule)
 
@@ -770,66 +854,67 @@ def _uuid(value: Any) -> UUID | None:
     return None if value is None else UUID(str(value))
 
 
-async def _check_tree(event: WriteEvent, spec: DocumentTable, rule: TreeRule) -> None:
+def _tree_moves(
+    event: WriteEvent, spec: DocumentTable, rule: TreeRule
+) -> tuple[dict[UUID, UUID | None], list[UUID]]:
+    """Every batch row's parent after the write, and the rows whose parent is new."""
     now = datetime.now(UTC)
     parents: dict[UUID, UUID | None] = {}
     moved: list[UUID] = []
     for change in event.changes:
         new = _written(event, change, now)
-        if new is None or new.get("id") is None:
+        if new is None:
             continue
-        row_id = UUID(str(new["id"]))
+        # A row inserted without an id has no children yet: any id stands in.
+        row_id = _uuid(new.get("id")) or uuid4()
         parent = _uuid(new.get(rule.parent))
         parents[row_id] = parent
-        if parent is None:
-            continue
-        if change.old is not None and _uuid(change.old.get(rule.parent)) == parent:
+        if parent is None or (
+            change.old is not None and _uuid(change.old.get(rule.parent)) == parent
+        ):
             continue
         if parent == row_id:
             raise _refuse(spec, f"Cannot set {spec.table} parent to itself")
         moved.append(row_id)
+    return parents, moved
+
+
+async def _check_tree(event: WriteEvent, spec: DocumentTable, rule: TreeRule) -> None:
+    parents, moved = _tree_moves(event, spec, rule)
     if not moved:
         return
     table = _quoted(spec.table)
-    column = f'"{rule.parent}"'
     # Serialize this tenant's tree writes: a concurrent re-parenting that
     # would close a cycle with this one waits and then sees it.
     await event.connection.execute(
         "SELECT 1 FROM core.tenant WHERE id = $1 FOR NO KEY UPDATE", event.tenant_id
     )
-    wanted = sorted({parents[row_id] for row_id in moved if parents[row_id] is not None}, key=str)
-    live = {
-        UUID(str(row["id"]))
-        for row in await event.connection.fetch(
-            f"SELECT id FROM {table} WHERE tenant_id = $1 AND id = ANY($2::uuid[])"  # noqa: S608 table from the catalog, quoted
-            " AND deleted_at IS NULL",
-            event.tenant_id,
-            wanted,
+    wanted = sorted({parents[row_id] for row_id in moved}, key=str)
+    rows = await event.connection.fetch(
+        f"SELECT id FROM {table} WHERE tenant_id = $1 AND id = ANY($2::uuid[])"  # noqa: S608 table from the catalog, quoted
+        " AND deleted_at IS NULL",
+        event.tenant_id,
+        wanted,
+    )
+    live = {UUID(str(row["id"])) for row in rows} | set(parents)
+    if any(parents[row_id] not in live for row_id in moved):
+        raise _refuse(
+            spec, f"Cannot set {spec.table} parent: the parent does not exist in this tenant"
         )
-    } | set(parents)
-    for row_id in moved:
-        if parents[row_id] not in live:
-            raise _refuse(
-                spec, f"Cannot set {spec.table} parent: the parent does not exist in this tenant"
-            )
     batch = list(parents)
-    shape = await event.connection.fetch(
-        _TREE_WALK.format(table=table, parent=column),
+    shapes = await event.connection.fetch(
+        _TREE_WALK.format(table=table, parent=f'"{rule.parent}"'),
         event.tenant_id,
         batch,
         [parents[row_id] for row_id in batch],
         moved,
         rule.max_depth,
     )
-    found = {UUID(str(row["start"])): row for row in shape}
-    for row_id in moved:
-        row = found.get(row_id)
-        if row is None:
-            continue
-        if row["cycle"]:
+    for shape in shapes:
+        if shape["cycle"]:
             raise _refuse(spec, f"Cannot set {spec.table} parent: it would create a cycle")
-        depth = int(row["ancestors"] or 0) + 1
-        if depth + int(row["height"] or 1) - 1 > rule.max_depth:
+        depth = int(shape["ancestors"] or 0) + 1
+        if depth + int(shape["height"] or 1) - 1 > rule.max_depth:
             raise _refuse(
                 spec,
                 f"Cannot set {spec.table} parent: the tree is at most {rule.max_depth} levels deep",

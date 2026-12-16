@@ -1,0 +1,824 @@
+"""Document lifecycle, ledger, version and tree rules as kernel write hooks (issue #358).
+
+Scratch entities in schema ``t358`` with their own catalog rows stand in for
+module documents: ``t358.Doc`` (submittable, with ``allow_on_submit`` and
+``personal_data`` fields), its child ``t358.DocLine``, the ledger
+``t358.Entry`` and the tree ``t358.Node``. The catalog loader registers
+their hooks (:func:`load_document_hooks`), so the tests also prove the
+registration path. Each rule has a test that fails when its hook is
+removed; the races (a child write against a submit, two re-parentings that
+together form a cycle) run on two connections.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import uuid
+from collections.abc import AsyncIterator, Iterator
+from decimal import Decimal
+from typing import Any
+from uuid import UUID
+
+import asyncpg
+import pytest
+import pytest_asyncio
+from erp_core import errors
+from erp_core.data import (
+    NOW,
+    Excluded,
+    In,
+    Increment,
+    Table,
+    TenantConnection,
+    WriteEvent,
+    delete,
+    insert,
+    insert_many,
+    raw_write,
+    update,
+    update_where,
+    upsert,
+    write_hooks,
+)
+from erp_core.kernel import document_guards
+from erp_core.kernel.document_guards import (
+    DocumentRuleError,
+    DocumentTable,
+    TreeRule,
+    load_document_hooks,
+    register_document_table,
+    unregister_document_table,
+)
+
+pytestmark = pytest.mark.db
+
+ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
+ENGINE_DSN = os.environ.get(
+    "ENGINE_DATABASE_URL", "postgresql://erp_engine:postgres@127.0.0.1:55433/justerp"
+)
+
+DOC = Table(
+    "t358.doc",
+    columns=(
+        "name",
+        "title",
+        "amount",
+        "note",
+        "secret",
+        "docstatus",
+        "workflow_state",
+        "custom",
+        "deleted_at",
+        "version",
+        "modified_at",
+        "modified_by",
+    ),
+)
+LINE = Table(
+    "t358.doc_line",
+    columns=(
+        "name",
+        "parent_id",
+        "parent_field",
+        "idx",
+        "qty",
+        "contact",
+        "custom",
+        "version",
+        "modified_at",
+    ),
+)
+ENTRY = Table("t358.entry", columns=("name", "amount"))
+NODE = Table("t358.node", columns=("name", "parent", "deleted_at", "version", "modified_at"))
+
+_TABLES = (
+    (
+        "doc",
+        False,
+        "ADD COLUMN title text, ADD COLUMN amount numeric(18, 2),"
+        " ADD COLUMN note text, ADD COLUMN secret text",
+    ),
+    ("doc_line", True, "ADD COLUMN qty numeric(18, 3), ADD COLUMN contact text"),
+    ("entry", False, "ADD COLUMN amount numeric(18, 2)"),
+    ("node", False, "ADD COLUMN parent uuid"),
+)
+_ENTITIES = (
+    (
+        "t358.Doc",
+        "t358.doc",
+        False,
+        {"fields": [{"name": "lines", "type": "table", "target": "t358.DocLine"}]},
+    ),
+    ("t358.DocLine", "t358.doc_line", True, {}),
+    ("t358.Entry", "t358.entry", False, {"ledger": {"dimensions": [], "amounts": ["amount"]}}),
+    ("t358.Node", "t358.node", False, {"tree": {"parent": "parent", "max_depth": 4}}),
+)
+#: (entity, field, storage, allow_on_submit, personal_data)
+_FIELDS = (
+    ("t358.Doc", "title", "column", False, False),
+    ("t358.Doc", "amount", "column", False, False),
+    ("t358.Doc", "note", "column", True, False),
+    ("t358.Doc", "secret", "column", False, True),
+    ("t358.Doc", "remark", "custom", True, False),
+    ("t358.Doc", "nickname", "custom", False, True),
+    ("t358.DocLine", "contact", "column", False, True),
+)
+
+
+@pytest_asyncio.fixture(scope="module")
+async def catalog() -> AsyncIterator[None]:
+    """The scratch tables and their catalog rows; hooks loaded from the catalog."""
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        await admin.execute("DROP SCHEMA IF EXISTS t358 CASCADE")
+        await admin.execute("CREATE SCHEMA t358")
+        for table, child, columns in _TABLES:
+            await admin.execute("SELECT core.create_entity_table('t358', $1, $2)", table, child)
+            await admin.execute("SELECT core.apply_entity_standards('t358', $1, $2)", table, child)
+            await admin.execute(f"ALTER TABLE t358.{table} {columns}")
+        for key, table, child, definition in _ENTITIES:
+            await admin.execute(
+                "INSERT INTO meta.entity (key, module, table_name, label, is_child, definition)"
+                " VALUES ($1, 't358', $2, $1, $3, $4::jsonb)",
+                key,
+                table,
+                child,
+                json.dumps(definition),
+            )
+        for entity, field, storage, on_submit, personal in _FIELDS:
+            await admin.execute(
+                "INSERT INTO meta.field (entity_key, fieldname, module, fieldtype, label, storage,"
+                " allow_on_submit, personal_data) VALUES ($1, $2, 't358', 'data', $2, $3, $4, $5)",
+                entity,
+                field,
+                storage,
+                on_submit,
+                personal,
+            )
+        await load_document_hooks(admin)
+        yield
+    finally:
+        for _, table, _, _ in _ENTITIES:
+            unregister_document_table(table)
+        await admin.execute("DELETE FROM meta.field WHERE module = 't358'")
+        await admin.execute("DELETE FROM meta.entity WHERE module = 't358'")
+        await admin.execute("DROP SCHEMA IF EXISTS t358 CASCADE")
+        await admin.close()
+
+
+@pytest_asyncio.fixture
+async def tenants(catalog: None) -> AsyncIterator[tuple[UUID, UUID]]:
+    """Two committed tenants (the tree guard locks the tenant row)."""
+    admin = await asyncpg.connect(ADMIN_DSN)
+    ids = (uuid.uuid4(), uuid.uuid4())
+    try:
+        for tenant in ids:
+            await admin.execute(
+                "INSERT INTO core.tenant (id, name, slug) VALUES ($1, 'T', $2)",
+                tenant,
+                f"t358-{tenant.hex[:12]}",
+            )
+        yield ids
+    finally:
+        for table in ("doc_line", "doc", "entry", "node"):
+            await admin.execute(
+                f"DELETE FROM t358.{table} WHERE tenant_id = ANY($1::uuid[])", list(ids)
+            )  # noqa: S608 fixed names
+        await admin.execute(
+            "DELETE FROM audit.change_log WHERE tenant_id = ANY($1::uuid[])", list(ids)
+        )
+        await admin.execute("DELETE FROM core.tenant WHERE id = ANY($1::uuid[])", list(ids))
+        await admin.close()
+
+
+@pytest_asyncio.fixture
+async def raw(tenants: tuple[UUID, UUID]) -> AsyncIterator[asyncpg.Connection]:
+    """One engine transaction, rolled back after the test."""
+    connection = await asyncpg.connect(ENGINE_DSN, statement_cache_size=0)
+    transaction = connection.transaction()
+    await transaction.start()
+    try:
+        yield connection
+    finally:
+        await transaction.rollback()
+        await connection.close()
+
+
+@pytest.fixture
+def conn(raw: asyncpg.Connection, tenants: tuple[UUID, UUID]) -> TenantConnection:
+    return TenantConnection(raw, tenants[0])
+
+
+def _name() -> str:
+    return f"N-{uuid.uuid4().hex[:10]}"
+
+
+async def _doc(conn: TenantConnection, docstatus: int = 0, **values: Any) -> dict[str, Any]:
+    """A document inserted as a draft, then moved to ``docstatus``."""
+    row = await insert(
+        conn,
+        DOC,
+        {"name": _name(), "title": "t", "amount": Decimal("10.00"), "note": "n", **values},
+    )
+    if docstatus:
+        row = await _set(conn, row, docstatus=1)
+    if docstatus == 2:
+        row = await _set(conn, row, docstatus=2)
+    return row
+
+
+async def _set(conn: TenantConnection, row: dict[str, Any], **values: Any) -> dict[str, Any]:
+    updated = await update(conn, DOC, row["id"], values)
+    assert updated is not None
+    return updated
+
+
+async def _refusal(call: Any) -> str:
+    """Run a write the rules refuse; return the rule's own message."""
+    with pytest.raises(DocumentRuleError) as caught:
+        await call
+    return caught.value.reason
+
+
+# ---------------------------------------------------------------------------
+# Documents: lifecycle
+# ---------------------------------------------------------------------------
+async def test_a_refusal_keeps_the_response_the_trigger_gave(conn: TenantConnection) -> None:
+    """A 400 naming the entity, "rejected by the database", code ``invalid``."""
+    row = await _doc(conn, docstatus=1)
+    with pytest.raises(errors.ValidationError) as caught:
+        await delete(conn, DOC, row["id"])
+    error = caught.value
+    assert isinstance(error, DocumentRuleError)
+    assert str(error) == "Invalid t358.Doc values: rejected by the database"
+    assert error.code == "invalid"
+    assert error.field_errors == [
+        {"field": "body", "message": "rejected by the database", "code": "invalid"}
+    ]
+    assert error.reason == "Cannot delete t358.doc document: only drafts can be deleted"
+
+
+async def test_drafts_change_and_delete_freely(conn: TenantConnection) -> None:
+    row = await _doc(conn)
+    row = await _set(conn, row, title="other", amount=Decimal("12.50"), docstatus=0)
+    assert row["title"] == "other"
+    assert await delete(conn, DOC, row["id"]) is not None
+
+
+async def test_only_drafts_are_deleted(conn: TenantConnection) -> None:
+    for status in (1, 2):
+        row = await _doc(conn, docstatus=status)
+        reason = await _refusal(delete(conn, DOC, row["id"]))
+        assert reason == "Cannot delete t358.doc document: only drafts can be deleted"
+
+
+async def test_lifecycle_transitions(conn: TenantConnection) -> None:
+    draft = await _doc(conn)
+    assert await _refusal(_set(conn, draft, docstatus=2)) == (
+        "Invalid t358.doc lifecycle transition: draft to docstatus 2"
+    )
+    submitted = await _doc(conn, docstatus=1)
+    assert await _refusal(_set(conn, submitted, docstatus=0)) == (
+        "Invalid t358.doc lifecycle transition: submitted to docstatus 0"
+    )
+    cancelled = await _doc(conn, docstatus=2)
+    for status in (0, 1):
+        assert await _refusal(_set(conn, cancelled, docstatus=status)) == (
+            f"Invalid t358.doc lifecycle transition: cancelled to docstatus {status}"
+        )
+
+
+async def test_submitted_documents_change_only_allowed_fields(conn: TenantConnection) -> None:
+    row = await _doc(conn, docstatus=1, custom=json.dumps({"remark": "a", "other": "x"}))
+    immutable = "Cannot change t358.doc document: it is submitted and immutable"
+    assert await _refusal(_set(conn, row, title="changed")) == immutable
+    assert await _refusal(_set(conn, row, amount=Decimal("11"))) == immutable
+    assert await _refusal(_set(conn, row, deleted_at=NOW)) == immutable
+    assert (
+        await _refusal(_set(conn, row, custom=json.dumps({"remark": "a", "other": "y"})))
+        == immutable
+    )
+    # allow_on_submit columns and custom keys, workflow_state and bookkeeping may move.
+    row = await _set(
+        conn,
+        row,
+        note="edited",
+        workflow_state="Approved",
+        custom=json.dumps({"other": "x", "remark": "b"}),
+        modified_at=NOW,
+    )
+    assert row["note"] == "edited"
+
+
+async def test_a_full_rewrite_with_the_same_values_is_no_change(conn: TenantConnection) -> None:
+    """The API rewrites every column: equal values in other types are not changes."""
+    row = await _doc(conn, docstatus=1, custom=json.dumps({"remark": "a", "other": "x"}))
+    rewritten = await _set(
+        conn,
+        row,
+        title=row["title"],
+        amount="10.0",  # numeric as text
+        custom='{"other":"x",  "remark":"a"}',  # other key order and spacing
+        deleted_at=None,
+        note="moved",
+    )
+    assert rewritten["note"] == "moved"
+
+
+async def test_cancel_changes_lifecycle_state_only(conn: TenantConnection) -> None:
+    row = await _doc(conn, docstatus=1)
+    assert await _refusal(_set(conn, row, docstatus=2, note="x")) == (
+        "Cannot change t358.doc document on cancel: only lifecycle state may change"
+    )
+    assert await _refusal(_set(conn, row, docstatus=2, custom=json.dumps({"remark": "x"}))) == (
+        "Cannot change t358.doc document on cancel: only lifecycle state may change"
+    )
+    cancelled = await _set(conn, row, docstatus=2, workflow_state="Cancelled")
+    assert cancelled["docstatus"] == 2
+
+
+async def test_cancelled_documents_are_read_only(conn: TenantConnection) -> None:
+    row = await _doc(conn, docstatus=2)
+    read_only = "Cannot change t358.doc document: it is cancelled and read-only"
+    assert await _refusal(_set(conn, row, note="x")) == read_only
+    assert await _refusal(_set(conn, row, custom=json.dumps({"remark": "x"}))) == read_only
+    stamped = await _set(conn, row, deleted_at=NOW, workflow_state="Gone")
+    assert stamped["deleted_at"] is not None
+
+
+async def test_bulk_and_raw_writes_are_guarded(conn: TenantConnection) -> None:
+    draft = await _doc(conn)
+    submitted = await _doc(conn, docstatus=1)
+    reason = await _refusal(
+        update_where(conn, DOC, {"title": "bulk"}, {"id": In([draft["id"], submitted["id"]])})
+    )
+    assert reason == "Cannot change t358.doc document: it is submitted and immutable"
+    title = await conn.fetchval(
+        "SELECT title FROM t358.doc WHERE tenant_id = $1 AND id = $2", conn.tenant_id, draft["id"]
+    )
+    assert title == "t"  # the savepoint undid the whole batch
+    # A raw update shows its new rows only after the statement: judged then.
+    reason = await _refusal(
+        raw_write(
+            conn,
+            DOC,
+            "UPDATE t358.doc SET title = 'raw' WHERE tenant_id = $1 AND id = $2 RETURNING *",
+            conn.tenant_id,
+            submitted["id"],
+            op="update",
+            pre_read={"id": submitted["id"]},
+        )
+    )
+    assert reason == "Cannot change t358.doc document: it is submitted and immutable"
+    title = await conn.fetchval(
+        "SELECT title FROM t358.doc WHERE tenant_id = $1 AND id = $2",
+        conn.tenant_id,
+        submitted["id"],
+    )
+    assert title == "t"
+
+
+async def test_anonymization_may_rewrite_personal_values_only(conn: TenantConnection) -> None:
+    row = await _doc(conn, docstatus=1, secret="s", custom=json.dumps({"nickname": "n"}))
+    await conn.execute("SELECT set_config('app.anonymize_entity', 't358.Doc', true)")
+    scrubbed = await _set(
+        conn, row, secret="***", custom=json.dumps({"nickname": "***"}), version=Increment(1)
+    )
+    assert scrubbed["secret"] == "***"
+    # Anything beyond personal data falls through to the standard error.
+    assert await _refusal(_set(conn, scrubbed, secret="x", title="y")) == (
+        "Cannot change t358.doc document: it is submitted and immutable"
+    )
+    await conn.execute("SELECT set_config('app.anonymize_entity', 't358.Other', true)")
+    assert await _refusal(_set(conn, scrubbed, secret="again")) == (
+        "Cannot change t358.doc document: it is submitted and immutable"
+    )
+    # Never a delete, never a lifecycle move.
+    await conn.execute("SELECT set_config('app.anonymize_entity', 't358.Doc', true)")
+    assert "only drafts" in await _refusal(delete(conn, DOC, row["id"]))
+    assert "submitted to docstatus 0" in await _refusal(_set(conn, scrubbed, docstatus=0))
+
+
+# ---------------------------------------------------------------------------
+# Child rows: the parent must be a draft
+# ---------------------------------------------------------------------------
+def _line(parent: dict[str, Any], **values: Any) -> dict[str, Any]:
+    return {
+        "name": _name(),
+        "parent_id": parent["id"],
+        "parent_field": "lines",
+        "qty": Decimal(1),
+        **values,
+    }
+
+
+async def test_child_rows_change_under_a_draft_parent(conn: TenantConnection) -> None:
+    parent = await _doc(conn)
+    line = await insert(conn, LINE, _line(parent))
+    updated = await update(conn, LINE, line["id"], {"qty": Decimal(2)})
+    assert updated is not None
+    assert await delete(conn, LINE, line["id"]) is not None
+
+
+async def test_child_rows_of_a_submitted_or_cancelled_parent_are_frozen(
+    conn: TenantConnection,
+) -> None:
+    for status in (1, 2):
+        parent = await _doc(conn)
+        line = await insert(conn, LINE, _line(parent))
+        parent = await _set(conn, parent, docstatus=1)
+        if status == 2:
+            parent = await _set(conn, parent, docstatus=2)
+        write = "Cannot write t358.doc_line child row: the parent document is not a draft"
+        assert await _refusal(insert(conn, LINE, _line(parent))) == write
+        assert await _refusal(update(conn, LINE, line["id"], {"qty": Decimal(3)})) == write
+        assert await _refusal(delete(conn, LINE, line["id"])) == (
+            "Cannot delete t358.doc_line child row: the parent document is not a draft"
+        )
+
+
+async def test_a_child_row_cannot_leave_a_submitted_parent(conn: TenantConnection) -> None:
+    submitted = await _doc(conn)
+    line = await insert(conn, LINE, _line(submitted))
+    await _set(conn, submitted, docstatus=1)
+    draft = await _doc(conn)
+    assert await _refusal(update(conn, LINE, line["id"], {"parent_id": draft["id"]})) == (
+        "Cannot write t358.doc_line child row: the parent document is not a draft"
+    )
+
+
+async def test_orphan_and_foreign_child_rows_are_refused(
+    raw: asyncpg.Connection, tenants: tuple[UUID, UUID]
+) -> None:
+    mine, theirs = (TenantConnection(raw, tenant) for tenant in tenants)
+    missing = {"id": uuid.uuid4()}
+    reason = await _refusal(insert(mine, LINE, _line(missing)))
+    assert reason == f"Child row in t358.doc_line has no parent t358.doc row {missing['id']}"
+    foreign = await _doc(theirs)
+    reason = await _refusal(insert(mine, LINE, _line(foreign)))
+    assert reason == f"Child row in t358.doc_line has no parent t358.doc row {foreign['id']}"
+
+
+async def test_unmapped_parent_fields_stay_permissive(conn: TenantConnection) -> None:
+    """A child row under a parent field no entity declares (module mid-install)."""
+    row = await insert(conn, LINE, {**_line({"id": uuid.uuid4()}), "parent_field": "unknown"})
+    assert row["parent_field"] == "unknown"
+
+
+async def test_anonymization_reaches_child_rows_of_submitted_parents(
+    conn: TenantConnection,
+) -> None:
+    parent = await _doc(conn)
+    line = await insert(conn, LINE, _line(parent, contact="c"))
+    await _set(conn, parent, docstatus=1)
+    await conn.execute("SELECT set_config('app.anonymize_entity', 't358.DocLine', true)")
+    scrubbed = await update(conn, LINE, line["id"], {"contact": "***"})
+    assert scrubbed is not None
+    assert await _refusal(update(conn, LINE, line["id"], {"qty": Decimal(5)})) == (
+        "Cannot write t358.doc_line child row: the parent document is not a draft"
+    )
+
+
+class _Counter:
+    """Counts the statements a connection runs."""
+
+    def __init__(self, connection: asyncpg.Connection) -> None:
+        self._connection = connection
+        self.statements: list[str] = []
+
+    async def fetch(self, query: str, *args: Any) -> list[Any]:
+        self.statements.append(query)
+        rows: list[Any] = await self._connection.fetch(query, *args)
+        return rows
+
+    async def fetchval(self, query: str, *args: Any) -> Any:
+        self.statements.append(query)
+        return await self._connection.fetchval(query, *args)
+
+    async def execute(self, query: str, *args: Any) -> str:
+        self.statements.append(query)
+        status: str = await self._connection.execute(query, *args)
+        return status
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._connection, name)
+
+
+async def test_a_bulk_child_insert_costs_the_same_queries_as_one_row(
+    raw: asyncpg.Connection, tenants: tuple[UUID, UUID]
+) -> None:
+    """One catalog read and one parent read per batch, whatever its size."""
+    counts = []
+    for size in (1, 60):
+        counter = _Counter(raw)
+        conn = TenantConnection(counter, tenants[0])
+        parent = await _doc(conn)
+        counter.statements.clear()
+        await insert_many(conn, LINE, [_line(parent) for _ in range(size)])
+        counts.append(len(counter.statements))
+    assert counts[0] == counts[1]
+    assert counts[0] <= 3  # catalog, parents FOR SHARE, the INSERT
+
+
+# ---------------------------------------------------------------------------
+# Ledger entries: append-only
+# ---------------------------------------------------------------------------
+async def test_ledger_entries_are_append_only(conn: TenantConnection) -> None:
+    entry = await insert(conn, ENTRY, {"name": _name(), "amount": Decimal(5)})
+    assert await _refusal(update(conn, ENTRY, entry["id"], {"amount": Decimal(6)})) == (
+        "Cannot update t358.entry ledger entries: ledger tables are append-only"
+    )
+    assert await _refusal(delete(conn, ENTRY, entry["id"])) == (
+        "Cannot delete from t358.entry ledger entries: ledger tables are append-only"
+    )
+    assert await _refusal(
+        upsert(
+            conn,
+            ENTRY,
+            {"id": entry["id"], "name": entry["name"], "amount": Decimal(7)},
+            conflict=["id"],
+            update={"amount": Excluded()},
+        )
+    ) == ("Cannot update t358.entry ledger entries: ledger tables are append-only")
+    # Inserting more, and an upsert that does nothing on conflict, are fine.
+    await insert(conn, ENTRY, {"name": _name(), "amount": Decimal(1)})
+    await upsert(
+        conn,
+        ENTRY,
+        {"id": entry["id"], "name": entry["name"], "amount": Decimal(8)},
+        conflict=["id"],
+    )
+    amount = await conn.fetchval(
+        "SELECT amount FROM t358.entry WHERE tenant_id = $1 AND id = $2",
+        conn.tenant_id,
+        entry["id"],
+    )
+    assert amount == Decimal(5)
+
+
+# ---------------------------------------------------------------------------
+# Versions
+# ---------------------------------------------------------------------------
+async def test_a_content_change_moves_the_version(conn: TenantConnection) -> None:
+    row = await _doc(conn)
+    changed = await _set(conn, row, title="changed")
+    assert changed["version"] == row["version"] + 1
+    assert (
+        changed["modified_at"] > row["modified_at"] or changed["modified_at"] >= row["modified_at"]
+    )
+    # Bookkeeping only, or the same values again: the version stays.
+    same = await _set(conn, changed, modified_by=uuid.uuid4())
+    assert same["version"] == changed["version"]
+    same = await _set(conn, same, title="changed", amount="10.00")
+    assert same["version"] == changed["version"]
+    # The caller owns an explicit bump: never twice.
+    bumped = await _set(conn, same, title="again", version=Increment(1))
+    assert bumped["version"] == same["version"] + 1
+
+
+async def test_a_bulk_update_and_an_upsert_move_the_version(conn: TenantConnection) -> None:
+    first, second = await _doc(conn), await _doc(conn)
+    rows = await update_where(conn, DOC, {"title": "bulk"}, {"id": In([first["id"], second["id"]])})
+    assert {row["version"] for row in rows} == {first["version"] + 1}
+    stored = await upsert(
+        conn,
+        DOC,
+        {"name": first["name"], "title": "upserted"},
+        conflict=["tenant_id", "name"],
+        update={"title": Excluded()},
+    )
+    assert stored is not None
+    assert stored["version"] == first["version"] + 2
+
+
+async def test_optimistic_locking_checks_the_version_the_client_sent(
+    conn: TenantConnection,
+) -> None:
+    row = await _doc(conn)
+    await _set(conn, row, title="first")  # moves the version
+    stale = await update(conn, DOC, row["id"], {"title": "late"}, where={"version": row["version"]})
+    assert stale is None
+
+
+async def test_a_raw_update_moves_the_version_too(conn: TenantConnection) -> None:
+    row = await _doc(conn)
+    await raw_write(
+        conn,
+        DOC,
+        "UPDATE t358.doc SET title = 'raw' WHERE tenant_id = $1 AND id = $2 RETURNING *",
+        conn.tenant_id,
+        row["id"],
+        op="update",
+        pre_read={"id": row["id"]},
+    )
+    version = await conn.fetchval(
+        "SELECT version FROM t358.doc WHERE tenant_id = $1 AND id = $2", conn.tenant_id, row["id"]
+    )
+    assert version == row["version"] + 1
+
+
+# ---------------------------------------------------------------------------
+# Trees
+# ---------------------------------------------------------------------------
+async def _node(conn: TenantConnection, parent: dict[str, Any] | None = None) -> dict[str, Any]:
+    return await insert(
+        conn, NODE, {"name": _name(), "parent": parent["id"] if parent is not None else None}
+    )
+
+
+async def test_tree_parents_are_live_rows_of_the_tenant(
+    raw: asyncpg.Connection, tenants: tuple[UUID, UUID]
+) -> None:
+    mine, theirs = (TenantConnection(raw, tenant) for tenant in tenants)
+    root = await _node(mine)
+    missing = "Cannot set t358.node parent: the parent does not exist in this tenant"
+    assert await _refusal(_node(mine, {"id": uuid.uuid4()})) == missing
+    assert await _refusal(_node(mine, await _node(theirs))) == missing
+    gone = await _node(mine, root)
+    await update(mine, NODE, gone["id"], {"deleted_at": NOW})
+    assert await _refusal(_node(mine, gone)) == missing
+    assert await _refusal(update(mine, NODE, root["id"], {"parent": root["id"]})) == (
+        "Cannot set t358.node parent to itself"
+    )
+
+
+async def test_tree_moves_never_close_a_cycle(conn: TenantConnection) -> None:
+    root = await _node(conn)
+    child = await _node(conn, root)
+    grandchild = await _node(conn, child)
+    cycle = "Cannot set t358.node parent: it would create a cycle"
+    assert await _refusal(update(conn, NODE, root["id"], {"parent": grandchild["id"]})) == cycle
+    # Two rows of one batch pointing at each other.
+    a, b = await _node(conn), await _node(conn)
+    reason = await _refusal(upsert_rows(conn, [(a, b["id"]), (b, a["id"])]))
+    assert reason == cycle
+    # A legal move and a whole chain in one insert are fine.
+    await update(conn, NODE, grandchild["id"], {"parent": root["id"]})
+    first = uuid.uuid4()
+    await insert_many(
+        conn,
+        NODE,
+        [{"id": first, "name": _name(), "parent": root["id"]}]
+        + [{"id": uuid.uuid4(), "name": _name(), "parent": first}],
+    )
+
+
+async def upsert_rows(
+    conn: TenantConnection, moves: list[tuple[dict[str, Any], UUID]]
+) -> list[dict[str, Any]]:
+    """Move several nodes in one statement (an upsert batch)."""
+    from erp_core.data import upsert_many
+
+    return await upsert_many(
+        conn,
+        NODE,
+        [{"id": row["id"], "name": row["name"], "parent": parent} for row, parent in moves],
+        conflict=["id"],
+        update={"parent": Excluded()},
+    )
+
+
+async def test_tree_depth_counts_the_moved_subtree(conn: TenantConnection) -> None:
+    """``max_depth`` 4: a two-level subtree cannot move below a three-level chain."""
+    one = await _node(conn)
+    two = await _node(conn, one)
+    three = await _node(conn, two)
+    four = await _node(conn, three)
+    too_deep = "Cannot set t358.node parent: the tree is at most 4 levels deep"
+    assert await _refusal(_node(conn, four)) == too_deep
+    top = await _node(conn)
+    await _node(conn, top)
+    assert await _refusal(update(conn, NODE, top["id"], {"parent": three["id"]})) == too_deep
+    await update(conn, NODE, top["id"], {"parent": two["id"]})
+
+
+# ---------------------------------------------------------------------------
+# Registration and order
+# ---------------------------------------------------------------------------
+def test_the_catalog_names_the_rules() -> None:
+    assert DocumentTable.from_catalog(
+        {
+            "key": "t358.Node",
+            "table_name": "t358.node",
+            "is_child": False,
+            "ledger": False,
+            "tree": '{"parent": "parent"}',
+        }
+    ) == DocumentTable("t358.node", "t358.Node", tree=TreeRule("parent", 32))
+
+
+@pytest.fixture
+def module_hook() -> Iterator[list[str]]:
+    """A module before hook on ``t358.doc`` registered before the kernel's."""
+    calls: list[str] = []
+
+    async def guard(event: WriteEvent) -> None:
+        calls.append(event.op)
+
+    unregister_document_table("t358.doc")
+    registration = write_hooks.register("t358.doc", guard, when="before", module="t358")
+    register_document_table(DocumentTable("t358.doc", "t358.Doc"))
+    try:
+        yield calls
+    finally:
+        registration.remove()
+
+
+async def test_kernel_rules_run_before_module_hooks(
+    conn: TenantConnection, module_hook: list[str]
+) -> None:
+    """Lifecycle immutability refuses before any module hook sees the write."""
+    hooks = [
+        registration.module for registration in write_hooks.registrations("t358.doc", "before")
+    ]
+    assert hooks == [None, None, "t358"]
+    await conn.execute(
+        "INSERT INTO meta.tenant_module (tenant_id, module, state) VALUES ($1, 't358', 'enabled')",
+        conn.tenant_id,
+    )
+    row = await _doc(conn, docstatus=1)
+    module_hook.clear()
+    await _refusal(_set(conn, row, title="x"))
+    assert module_hook == []
+    await _set(conn, row, note="fine")
+    assert module_hook == ["update"]
+
+
+async def test_a_reload_after_invalidation_reads_the_catalog_again(
+    raw: asyncpg.Connection,
+) -> None:
+    unregister_document_table("t358.entry")
+    assert not write_hooks.has_hooks("t358.entry")
+    document_guards.mark_document_hooks_stale()
+    await document_guards.ensure_document_hooks(raw)
+    assert write_hooks.has_hooks("t358.entry")
+    await document_guards.ensure_document_hooks(raw)  # loaded: no second read
+
+
+# ---------------------------------------------------------------------------
+# Races
+# ---------------------------------------------------------------------------
+async def _committed(tenant: UUID, work: Any) -> Any:
+    connection = await asyncpg.connect(ENGINE_DSN, statement_cache_size=0)
+    try:
+        async with connection.transaction():
+            return await work(TenantConnection(connection, tenant))
+    finally:
+        await connection.close()
+
+
+async def test_a_child_write_waits_for_a_submit_in_flight(tenants: tuple[UUID, UUID]) -> None:
+    """The submit commits first; the child insert then sees a submitted parent."""
+    tenant = tenants[0]
+    parent = await _committed(tenant, _doc)
+    submitter = await asyncpg.connect(ENGINE_DSN, statement_cache_size=0)
+    try:
+        transaction = submitter.transaction()
+        await transaction.start()
+        await _set(TenantConnection(submitter, tenant), parent, docstatus=1)
+
+        async def add_line(conn: TenantConnection) -> dict[str, Any]:
+            return await insert(conn, LINE, _line(parent))
+
+        adding = asyncio.create_task(_committed(tenant, add_line))
+        await asyncio.sleep(0.5)
+        assert not adding.done()  # blocked on the parent row
+        await transaction.commit()
+        with pytest.raises(DocumentRuleError) as caught:
+            await adding
+        assert caught.value.reason == (
+            "Cannot write t358.doc_line child row: the parent document is not a draft"
+        )
+    finally:
+        await submitter.close()
+
+
+async def test_two_moves_that_close_a_cycle_cannot_both_commit(
+    tenants: tuple[UUID, UUID],
+) -> None:
+    tenant = tenants[0]
+
+    async def seed(conn: TenantConnection) -> tuple[dict[str, Any], dict[str, Any]]:
+        root = await _node(conn)
+        return await _node(conn, root), await _node(conn, root)
+
+    a, b = await _committed(tenant, seed)
+    first = await asyncpg.connect(ENGINE_DSN, statement_cache_size=0)
+    try:
+        transaction = first.transaction()
+        await transaction.start()
+        await update(TenantConnection(first, tenant), NODE, a["id"], {"parent": b["id"]})
+
+        async def move_b(conn: TenantConnection) -> Any:
+            return await update(conn, NODE, b["id"], {"parent": a["id"]})
+
+        moving = asyncio.create_task(_committed(tenant, move_b))
+        await asyncio.sleep(0.5)
+        await transaction.commit()
+        with pytest.raises(DocumentRuleError) as caught:
+            await moving
+        assert caught.value.reason == "Cannot set t358.node parent: it would create a cycle"
+    finally:
+        await first.close()

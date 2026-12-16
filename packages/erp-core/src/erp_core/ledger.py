@@ -219,7 +219,7 @@ def _balance_write_table(spec: LedgerSpec) -> Table:
     """The balance cache as the write layer sees it, keyed by its dimensions (once per spec)."""
     return Table(
         f"{spec.balance_schema}.{spec.balance_table}",
-        columns=("name", *spec.dimensions, *spec.amounts),
+        columns=("name", *spec.dimensions, *spec.amounts, "version", "modified_at"),
         key=spec.dimensions,
         tenant_column="tenant_id",
         register=False,

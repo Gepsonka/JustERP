@@ -74,6 +74,8 @@ NOTIFICATION_TEMPLATE: Final = Table(
         "body_html",
         "channels",
         "link_entity",
+        "version",
+        "modified_at",
     ),
 )
 NOTIFICATION: Final = Table(

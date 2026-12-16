@@ -42,11 +42,22 @@ CURRENCY = Table(
         "rounding",
         "active",
         *_STAMP_COLUMNS,
+        "version",
+        "modified_at",
     ),
 )
 UOM = Table(
     "masterdata.uom",
-    columns=("name", "uom_name", "symbol", "category", "active", *_STAMP_COLUMNS),
+    columns=(
+        "name",
+        "uom_name",
+        "symbol",
+        "category",
+        "active",
+        *_STAMP_COLUMNS,
+        "version",
+        "modified_at",
+    ),
 )
 COUNTRY = Table(
     "masterdata.country",
@@ -60,11 +71,13 @@ COUNTRY = Table(
         "currency",
         "active",
         *_STAMP_COLUMNS,
+        "version",
+        "modified_at",
     ),
 )
 UOM_CONVERSION = Table(
     "masterdata.uom_conversion",
-    columns=("name", "from_uom", "to_uom", "factor", *_STAMP_COLUMNS),
+    columns=("name", "from_uom", "to_uom", "factor", *_STAMP_COLUMNS, "version", "modified_at"),
 )
 
 
