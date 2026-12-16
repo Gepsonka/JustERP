@@ -306,6 +306,7 @@ Every `INSERT`, `UPDATE` and `DELETE` on kernel and module tables goes through o
 - **CI guard.** `tools/ci/check_raw_writes.py` reuses the tenant guard's SQL folding and fails on `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `TRUNCATE` and `COPY ... FROM` literals (and the asyncpg COPY helpers) outside `erp_core.data`; migrations are `.sql` files and out of scope.
 - **Modules and tests.** Modules reach the layer through `erp_core.sdk` (SDK 1.1.0). `erp_core.testing.InMemoryTables` is the in-memory double: the same write functions, validation, tenant scoping, hook batches and rollback on failure without Postgres, checked against Postgres by a parity test. It models the key, declared `unique` sets and `defaults`, not types, CHECK or foreign keys.
 - **Triggers today.** The database triggers stay in place until #357 to #360 move them into hooks; until then a hook runs alongside them.
+- **Kernel document rules (#358).** Kernel write hooks (`module=None`) in `erp_core.kernel.document_guards` replace the lifecycle, child, ledger, version and tree triggers on every entity table. The process registers them from the catalog (`meta.entity`) when its first engine transaction opens and again after the metadata cache is invalidated; the metadata sync reloads them after it changed the catalog, and building an entity's write table registers that entity. They go first among a table's before hooks. Submitted and cancelled documents change only `allow_on_submit` fields, `workflow_state` and bookkeeping (the anonymization setting opens exactly the `personal_data` fields), only drafts are deleted, child rows change only under a draft parent of the same tenant (parents read once per batch and locked `FOR SHARE` against a concurrent submit), ledger entries are append-only, tree parents stay live, same-tenant, acyclic and within `max_depth` (one recursive query per batch, serialised per tenant on its `core.tenant` row), and a content change without an explicit `version` gets `version + 1` and `modified_at = now()`. A raw update is judged after its statement, when its rows are known. Refusals keep the API's former answer (400, "rejected by the database").
 
 ---
 
@@ -1730,7 +1731,7 @@ tenant theme JSON   ->  resolveTheme(base, override)  ->  same checks  ->  CSS s
 
 - **Audit trigger** on every entity table writes to `audit.change_log`: tenant, entity, document, action, actor, timestamp, and a JSON diff of changed fields.
 - **Document timeline:** UI shows versions, comments, workflow transitions, emails, and attachments in one activity feed.
-- **Immutability:** submitted documents and ledger entries are protected by triggers (updates rejected except allowed fields).
+- **Immutability:** submitted documents and ledger entries are protected by kernel write hooks on every write through the data layer (updates rejected except allowed fields).
 - **Retention:** audit partitions by month (`pg_partman` or native partitioning) with configurable retention.
 - **Data export:** tenants can export all their data (supports GDPR access requests and offboarding).
 - **Personal data:** fields can be flagged `personal_data: true`, enabling anonymization jobs.

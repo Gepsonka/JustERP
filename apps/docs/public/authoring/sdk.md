@@ -313,6 +313,20 @@ tenant_in_conflict=...)`. They return the stored rows as dicts
   With `tenant_in_conflict=False` a before hook of an upsert may see
   `RowChange(None, proposed)` for a row that is then neither inserted nor
   updated, because another tenant holds the key.
+- **Document rules.** On every entity table the kernel registers its own
+  before hooks (`erp_core.kernel.document_guards`), and they run before
+  yours: submitted and cancelled documents change only their
+  `allow_on_submit` fields, `workflow_state` and bookkeeping, and only
+  drafts are deleted; child rows change only under a draft parent of the
+  same tenant (the parents are locked `FOR SHARE`); ledger entries are
+  append-only; tree parents stay live, same-tenant, acyclic and within
+  `max_depth`; and an update or upsert that changes content without
+  assigning `version` gets `version + 1` and `modified_at = now()`, so
+  ETags and `If-Match` stay truthful. A table you declare for an entity
+  table therefore lists `version` and `modified_at` among its `columns`. A
+  refusal is a `DocumentRuleError` (a `ValidationError`: a 400 naming the
+  entity, "rejected by the database", code `invalid`); its `reason` holds
+  the rule's message.
 - **Escape hatch.** A statement the API cannot express (`INSERT ... SELECT`,
   a purge with a sub-select) runs through `sdk.raw_write(conn, table, sql,
 *args, op=..., pre_read=...)`, which returns what the statement returns
