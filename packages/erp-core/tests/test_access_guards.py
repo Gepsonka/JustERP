@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 import os
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -442,14 +442,17 @@ async def committed() -> AsyncIterator[tuple[Tenant, UUID, UUID]]:
         await owner.close()
 
 
-async def _race(tenant_id: UUID, writes: list[object]) -> list[BaseException | None]:
+type Write = Callable[[TenantConnection], Awaitable[object]]
+
+
+async def _race(tenant_id: UUID, writes: list[Write]) -> list[BaseException | None]:
     """Run one write per connection concurrently; each commits or fails."""
 
-    async def run(write: object) -> BaseException | None:
+    async def run(write: Write) -> BaseException | None:
         connection = await asyncpg.connect(ADMIN_DSN)
         try:
             async with connection.transaction():
-                await write(TenantConnection(connection, tenant_id))  # type: ignore[operator]
+                await write(TenantConnection(connection, tenant_id))
                 await asyncio.sleep(0.2)  # hold the locks: the other write must wait
         except (errors.DomainError, asyncpg.PostgresError) as exc:
             return exc
@@ -467,7 +470,7 @@ async def test_concurrent_grant_removals_leave_one_administrator(
     tenant, first, second = committed
     role_id = tenant.roles["Administrator"]
 
-    def remove(user_id: UUID) -> object:
+    def remove(user_id: UUID) -> Write:
         return lambda conn: delete_where(conn, USER_ROLE, {"user_id": user_id, "role_id": role_id})
 
     outcomes = await _race(tenant.id, [remove(first), remove(second)])
@@ -491,7 +494,7 @@ async def test_concurrent_deactivations_leave_one_active_administrator(
     tenant, first, second = committed
     inactive = {"is_active": False, "deactivated_at": NOW}
 
-    def deactivate(user_id: UUID) -> object:
+    def deactivate(user_id: UUID) -> Write:
         return lambda conn: update(conn, TENANT_MEMBER, user_id, inactive)
 
     outcomes = await _race(tenant.id, [deactivate(first), deactivate(second)])

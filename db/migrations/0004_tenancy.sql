@@ -87,4 +87,3 @@ grant select, insert, update, delete on core.user_role to erp_engine;
 grant select on core.platform_admin to erp_engine;
 revoke all on core.tenant, core."user", core.role, core.user_role, core.platform_admin
   from public;
-

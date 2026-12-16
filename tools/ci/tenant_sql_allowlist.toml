@@ -204,8 +204,8 @@ findings = 1
 [[allow]]
 path = "apps/api/src/erp_api/users.py"
 scope = "accept_invitation"
-reason = "The invitee accepts on a plain pool connection: core.accept_invitation is keyed by the invitation id and the caller's verified user id, and creates the membership in the invitation's own tenant."
-findings = 1
+reason = "The invitee accepts on a plain pool connection: the invitation is locked by its id and checked by core.check_invitation_acceptance with the caller's verified user id and email, and the membership is then written on a connection scoped to the invitation's own tenant."
+findings = 2
 
 # --- Modules -----------------------------------------------------------------
 
