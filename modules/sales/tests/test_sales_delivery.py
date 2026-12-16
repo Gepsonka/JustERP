@@ -452,7 +452,7 @@ async def test_invoice_sources_service_reads_orders_notes_and_links(
     sales_tenants: dict[str, Any],
 ) -> None:
     """``sales.invoice_sources`` (issue #348): what Invoicing reads instead of sales tables."""
-    from erp_core.services import ServiceRegistry, set_service_registry
+    from erp_core.services import ServiceRegistry, get_service_registry, set_service_registry
     from erp_crm.service import CUSTOMERS_SERVICE, CustomersService
     from erp_sales.invoice_sources import InvoiceSourcesService
 
@@ -503,11 +503,12 @@ async def test_invoice_sources_service_reads_orders_notes_and_links(
         registry = ServiceRegistry()
         registry.provide(CUSTOMERS_SERVICE, CustomersService(), module="crm")
         registry.freeze()
+        previous = get_service_registry()
         set_service_registry(registry)
         try:
             names = await service.party_names(admin, tenant_id=tenant_id, ids=[customer["id"]])
         finally:
-            set_service_registry(None)
+            set_service_registry(previous)
         assert names == {UUID(customer["id"]): customer["customer_name"]}
         # Another tenant sees nothing.
         assert (

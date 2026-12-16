@@ -262,15 +262,16 @@ async def test_pricing_override_needs_a_dependency() -> None:
 @pytest.fixture
 def empty_services() -> Iterator[None]:
     """A frozen registry with no provider: masterdata and printing absent from the build."""
-    from erp_core.services import set_service_registry
+    from erp_core.services import get_service_registry, set_service_registry
 
     registry = ServiceRegistry()
     registry.freeze()
+    previous = get_service_registry()
     set_service_registry(registry)
     try:
         yield
     finally:
-        set_service_registry(None)
+        set_service_registry(previous)
 
 
 class _AllFeatures:

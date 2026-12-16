@@ -197,7 +197,7 @@ async def test_uom_check_skips_without_the_masterdata_provider() -> None:
     """Issue #348: ``masterdata.uom`` absent from the build skips the check, no query."""
     from uuid import uuid4
 
-    from erp_core.services import ServiceRegistry, set_service_registry
+    from erp_core.services import ServiceRegistry, get_service_registry, set_service_registry
     from erp_inventory import posting
 
     class _NoQueries:
@@ -206,9 +206,10 @@ async def test_uom_check_skips_without_the_masterdata_provider() -> None:
 
     registry = ServiceRegistry()
     registry.freeze()
+    previous = get_service_registry()
     set_service_registry(registry)
     try:
         connection: Any = _NoQueries()
         await posting._validate_uom_codes(connection, tenant_id=uuid4(), lines=[])
     finally:
-        set_service_registry(None)
+        set_service_registry(previous)

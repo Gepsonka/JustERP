@@ -39,6 +39,7 @@ from erp_core.modules.registration import Module
 from erp_cli.common import (
     manifests_or_error,
     ordered_for,
+    register_module_services,
     repo_root,
     validate_module_name,
 )
@@ -222,6 +223,7 @@ async def _enable_modules(
     from erp_core.modules.errors import ModuleActivationError
     from erp_core.modules.lifecycle import apply_enable_plan
 
+    await register_module_services()
     try:
         outcome = await apply_enable_plan(
             conn,

@@ -114,7 +114,7 @@ async def test_print_formats_skip_without_the_printing_provider() -> None:
     """Issue #348: printing absent from the build means no formats, no error."""
     from uuid import uuid4
 
-    from erp_core.services import ServiceRegistry, set_service_registry
+    from erp_core.services import ServiceRegistry, get_service_registry, set_service_registry
     from erp_purchasing.fixtures import ensure_default_formats
 
     class _NoQueries:
@@ -123,9 +123,10 @@ async def test_print_formats_skip_without_the_printing_provider() -> None:
 
     registry = ServiceRegistry()
     registry.freeze()
+    previous = get_service_registry()
     set_service_registry(registry)
     try:
         connection: Any = _NoQueries()
         assert await ensure_default_formats(connection, tenant_id=uuid4()) == []
     finally:
-        set_service_registry(None)
+        set_service_registry(previous)

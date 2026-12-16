@@ -26,6 +26,7 @@ from erp_core.modules.registration import Module
 from erp_cli.common import (
     manifests_or_error,
     ordered_for,
+    register_module_services,
     repo_root,
     validate_module_name,
 )
@@ -245,6 +246,8 @@ async def _run_upgrade_hooks(
 
     manifests = manifests_or_error(root)
     instances = _module_instances()
+    if instances:
+        await register_module_services()
     conn = await asyncpg.connect(database_url)
     try:
         failures: list[str] = []

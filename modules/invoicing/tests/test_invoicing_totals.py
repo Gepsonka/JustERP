@@ -88,15 +88,16 @@ class _NoQueries:
 @pytest.fixture
 def empty_services() -> Iterator[None]:
     """A frozen registry with no provider: the provider module is absent from the build."""
-    from erp_core.services import ServiceRegistry, set_service_registry
+    from erp_core.services import ServiceRegistry, get_service_registry, set_service_registry
 
     registry = ServiceRegistry()
     registry.freeze()
+    previous = get_service_registry()
     set_service_registry(registry)
     try:
         yield
     finally:
-        set_service_registry(None)
+        set_service_registry(previous)
 
 
 @pytest.mark.parametrize("feature_on", [True, False])

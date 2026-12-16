@@ -411,3 +411,43 @@ def test_sample_data_uses_naming_series(
     assert first_names == [f"CUST-{i:05d}" for i in range(1, 9)]
     assert ninth == "CUST-00009"
     assert len(all_names) == 9
+
+
+def test_enable_runs_hooks_with_module_services(
+    runner: CliRunner,
+    cli_env: dict[str, str],
+    janitor: list[str],
+    installed: list[str],
+    needs_auth: None,
+    admin_dsn: str,
+) -> None:
+    """Issue #348: Sales seeds its print formats through ``printing.formats`` from the CLI too."""
+    for module in ("printing", "sales"):
+        install = runner.invoke(app, ["modules", "install", module], env=cli_env)
+        assert install.exit_code == 0, install.output
+    slug, email = _slug(), f"{_slug()}@example.com"
+    janitor.append(slug)
+    _create(runner, cli_env, slug, email, "--modules", "crm")
+    printing = runner.invoke(app, ["tenant", "enable", slug, "printing"], env=cli_env)
+    assert printing.exit_code == 0, printing.output
+    sales = runner.invoke(app, ["tenant", "enable", slug, "sales"], env=cli_env)
+    assert sales.exit_code == 0, sales.output
+
+    async def _sales_formats() -> set[str]:
+        tenant_id = await _tenant_id(admin_dsn, slug)
+        conn = await asyncpg.connect(admin_dsn)
+        try:
+            rows = await conn.fetch(
+                "select entity_key from printing.print_format"
+                " where tenant_id = $1 and entity_key like 'sales.%'",
+                tenant_id,
+            )
+            return {str(row["entity_key"]) for row in rows}
+        finally:
+            await conn.close()
+
+    assert asyncio.run(_sales_formats()) == {
+        "sales.Quotation",
+        "sales.SalesOrder",
+        "sales.DeliveryNote",
+    }
