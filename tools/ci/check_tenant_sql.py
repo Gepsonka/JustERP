@@ -58,10 +58,10 @@ SOURCE_GLOBS = (
     "tools/erp-cli/src/**/*.py",
 )
 
-_SQL_START = re.compile(r"^\s*\(?\s*(SELECT|WITH|INSERT|UPDATE|DELETE)\b", re.IGNORECASE)
+SQL_START = re.compile(r"^\s*\(?\s*(SELECT|WITH|INSERT|UPDATE|DELETE)\b", re.IGNORECASE)
 #: A relation keyword, or a schema-qualified function call (``SELECT
 #: core.fn($1)`` names no table but may read tenant rows).
-_SQL_BODY = re.compile(r"\b(FROM|INTO|SET|JOIN)\b|\b\w+\.\w+\s*\(", re.IGNORECASE)
+SQL_BODY = re.compile(r"\b(FROM|INTO|SET|JOIN)\b|\b\w+\.\w+\s*\(", re.IGNORECASE)
 _BYPASS_CALLS = frozenset({"get_pool", "get_naming_pool", "acquire", "connect", "create_pool"})
 
 
@@ -79,14 +79,14 @@ class Finding:
         return f"{self.path}:{self.line} [{self.scope}] {self.message}"
 
 
-_MAX_VARIANTS = 16
+MAX_VARIANTS = 16
 
 
-class _TooManyVariantsError(Exception):
+class TooManyVariantsError(Exception):
     """A string expression forks into more texts than the guard analyses."""
 
 
-def _fold(node: ast.expr, holes: list[int] | None = None) -> list[str]:
+def fold_string(node: ast.expr, holes: list[int] | None = None) -> list[str]:
     """Every text a string expression can take; non-literal parts become holes.
 
     f-string placeholders and non-literal operands of a ``+`` concatenation
@@ -109,14 +109,14 @@ def _fold(node: ast.expr, holes: list[int] | None = None) -> list[str]:
             )
         ]
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
-        lefts, rights = _fold(node.left, counter), _fold(node.right, counter)
-        if len(lefts) * len(rights) > _MAX_VARIANTS:
-            raise _TooManyVariantsError
+        lefts, rights = fold_string(node.left, counter), fold_string(node.right, counter)
+        if len(lefts) * len(rights) > MAX_VARIANTS:
+            raise TooManyVariantsError
         return [left + right for left in lefts for right in rights]
     if isinstance(node, ast.IfExp):
-        variants = [*_fold(node.body, counter), *_fold(node.orelse, counter)]
-        if len(variants) > _MAX_VARIANTS:
-            raise _TooManyVariantsError
+        variants = [*fold_string(node.body, counter), *fold_string(node.orelse, counter)]
+        if len(variants) > MAX_VARIANTS:
+            raise TooManyVariantsError
         return variants
     return [f" {_hole(counter)} "]
 
@@ -126,10 +126,10 @@ def _hole(counter: list[int]) -> str:
     return f"__fx{counter[0]}__"
 
 
-def _is_string_expr(node: ast.AST) -> bool:
+def is_string_expr(node: ast.AST) -> bool:
     """A string literal, f-string, or a ``+`` concatenation with one of them."""
     if isinstance(node, ast.IfExp):
-        return _is_string_expr(node.body) or _is_string_expr(node.orelse)
+        return is_string_expr(node.body) or is_string_expr(node.orelse)
     if isinstance(node, ast.Constant):
         return isinstance(node.value, str)
     if isinstance(node, ast.JoinedStr):
@@ -137,7 +137,7 @@ def _is_string_expr(node: ast.AST) -> bool:
     return (
         isinstance(node, ast.BinOp)
         and isinstance(node.op, ast.Add)
-        and (_is_string_expr(node.left) or _is_string_expr(node.right))
+        and (is_string_expr(node.left) or is_string_expr(node.right))
     )
 
 
@@ -204,7 +204,7 @@ class _Visitor(ast.NodeVisitor):
         self._maybe_sql(node)
 
     def _maybe_sql(self, node: ast.expr) -> None:
-        if id(node) in self._inner or id(node) in self._docstrings or not _is_string_expr(node):
+        if id(node) in self._inner or id(node) in self._docstrings or not is_string_expr(node):
             self.generic_visit(node)
             return
         for child in ast.walk(node):
@@ -212,23 +212,23 @@ class _Visitor(ast.NodeVisitor):
                 self._inner.add(id(child))
         violations: list[str] = []
         try:
-            texts = _fold(node)
-        except _TooManyVariantsError:
+            texts = fold_string(node)
+        except TooManyVariantsError:
             literals = [
                 c.value
                 for c in ast.walk(node)
                 if isinstance(c, ast.Constant) and isinstance(c.value, str)
             ]
-            if not any(_SQL_START.match(text) for text in literals):
+            if not any(SQL_START.match(text) for text in literals):
                 return
             self._add(
                 node,
-                f"SQL forks into more than {_MAX_VARIANTS} conditional variants; build it "
+                f"SQL forks into more than {MAX_VARIANTS} conditional variants; build it "
                 "from fewer conditional fragments so every variant is analysed",
             )
             return
         for text in texts:
-            if _SQL_START.match(text) and _SQL_BODY.search(text):
+            if SQL_START.match(text) and SQL_BODY.search(text):
                 violations.extend(v for v in analyze(text).violations if v not in violations)
         for violation in violations:
             self._add(node, violation)
