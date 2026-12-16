@@ -495,7 +495,7 @@ async def delete_custom_field(
 # shared kind registry plus the patch engine for validation (reusing the
 # same functions the compiler calls, never a parallel mechanism), and
 # cache invalidation on every write (the audit trail comes from the
-# ``audit_change`` trigger on the table, like custom fields).
+# kernel audit hook on the table, like custom fields).
 #
 # A tenant holds at most one ``view_patch`` row per view (Save upserts it;
 # Reset deletes it) and at most one ``property_override`` row per

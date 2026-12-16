@@ -77,7 +77,7 @@ async def fx_tenant(accounting_tenants: dict[str, Any]) -> AsyncIterator[dict[st
     """The bookkeeping tenant with masterdata enabled plus JPY/KWD/USD rows.
 
     Exercises the currency-places path (`_currency_places`, the code
-    check and the trigger's `masterdata.currency` lookup): JPY carries
+    check and the posting guard's `masterdata.currency` lookup): JPY carries
     0 places, KWD 3, USD 2.
     """
     admin = await asyncpg.connect(ADMIN_DSN)

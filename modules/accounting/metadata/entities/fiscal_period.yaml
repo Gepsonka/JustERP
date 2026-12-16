@@ -2,12 +2,12 @@
 # Fiscal Period: one month of a fiscal year (issue #59). Periods are
 # generated for a year by the module route (twelve monthly rows) and
 # carry their own open/closed state: posting a GL entry whose
-# `posting_date` falls in a closed period is rejected in the database
-# (period guard trigger on `accounting.gl_entry`). Closing a period
+# `posting_date` falls in a closed period is rejected for every writer
+# (the module's posting guard write hook on `accounting.gl_entry`). Closing a period
 # requires every earlier period of the tenant closed first (the close
 # path enforces the order across years); reopening is permissioned and
 # audit-logged. Periods of one tenant never overlap and always sit
-# inside their fiscal year (date guard trigger).
+# inside their fiscal year (the module's date guard write hook).
 entity: FiscalPeriod
 module: accounting
 table: accounting.fiscal_period

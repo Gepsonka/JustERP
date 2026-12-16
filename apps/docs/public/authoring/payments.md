@@ -60,12 +60,15 @@ allocation remains. The invoice table's CHECK keeps outstanding between
 zero and the grand total, and the ledger party account's net postings
 equal the outstanding amount.
 
-Allocation validation runs twice: the `payments.check_payment_allocation`
-trigger refuses an amount above the payment, above the invoice
-outstanding, a missing/foreign invoice, a draft/cancelled invoice and a
-currency mismatch; the submit path re-checks under `FOR UPDATE` locks on
-the invoice rows in id order, so two concurrent payments cannot both
-consume the same remainder. `asyncio.gather` tests prove one wins and one
+Allocation validation runs twice: the module's allocation write hook
+(`erp_payments.guards.check_payment_allocation`, an after-write hook on
+`payments.payment_allocation`) refuses an amount above the payment,
+above the invoice outstanding, a missing/foreign invoice, a
+draft/cancelled invoice and a currency mismatch for every write; it
+locks the payment rows `FOR UPDATE` before summing, and reads the
+invoices through the `invoicing.invoices` service. The submit path
+re-checks under `FOR UPDATE` locks on the invoice rows in id order, so
+two concurrent payments cannot both consume the same remainder. `asyncio.gather` tests prove one wins and one
 is refused, and a held invoice lock makes the other submit wait.
 
 ## Bank statements and matching
@@ -88,7 +91,7 @@ partial 45, a shared non-empty reference 25, and date proximity up to 15
 (minus two per day). The constants are named in code. Matching locks the
 payment row first and then the line (the same order cancellation uses),
 caps the sum of matched lines at the payment amount, and locks the line
-once matched (a database trigger allows only the un-match update). A
+once matched (the module's write hook allows only the un-match update). A
 matched payment cannot be cancelled until its line is un-matched.
 Reconciliation reports the accounting balance as of the statement
 closing date, converted to the bank currency with its places, and says

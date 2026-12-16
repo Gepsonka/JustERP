@@ -85,40 +85,9 @@ create index if not exists ix_delivery_log_retry
   where status in ('pending', 'failed');
 
 -- Deleting a subscription stops its pending deliveries: cascade drops the
--- secret, and the trigger below parks in-flight rows as dead (they can no
--- longer be signed). Disabling flips pending rows to dead the same way.
-create or replace function webhooks.subscription_cleanup()
-returns trigger language plpgsql as $$
-begin
-  if TG_OP = 'DELETE' then
-    update webhooks.delivery_log
-       set status = 'dead',
-           last_error = 'subscription deleted',
-           next_attempt_at = null,
-           updated_at = now()
-     where tenant_id = OLD.tenant_id
-       and subscription_id = OLD.id
-       and status in ('pending', 'failed');
-    return OLD;
-  end if;
-  if TG_OP = 'UPDATE'
-     and OLD.active and not NEW.active then
-    update webhooks.delivery_log
-       set status = 'dead',
-           last_error = 'subscription disabled',
-           next_attempt_at = null,
-           updated_at = now()
-     where tenant_id = NEW.tenant_id
-       and subscription_id = NEW.id
-       and status in ('pending', 'failed');
-  end if;
-  return NEW;
-end $$;
-
-drop trigger if exists trg_webhook_subscription_cleanup on webhooks.webhook_subscription;
-create trigger trg_webhook_subscription_cleanup
-  after delete or update of active on webhooks.webhook_subscription
-  for each row execute function webhooks.subscription_cleanup();
+-- secret, and the module's after-write hook (`erp_webhooks.cleanup`,
+-- issue #359) parks in-flight rows as dead (they can no longer be
+-- signed). Disabling flips pending rows to dead the same way.
 
 -- The `webhooks` queue is kernel transport (platform migration 0008), but
 -- installing this module must work on its own: create it when missing,

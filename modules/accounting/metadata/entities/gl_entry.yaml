@@ -15,9 +15,9 @@
 # zero; reversals move it back toward zero but never past it.
 #
 # Voucher identity is the ledger posting link (`source_entity` /
-# `source_id`): the deferred `gl_voucher_balanced` constraint trigger
-# checks sum(debit) = sum(credit) per voucher at commit, so an unbalanced
-# voucher — including a partially posted one — can never commit. Money is
+# `source_id`): the module's `gl_voucher_balanced` write hook checks
+# sum(debit) = sum(credit) per voucher on every posting, so an unbalanced
+# voucher — including a partially posted one — never lands. Money is
 # `numeric`, never float and never NaN/Infinity; `debit`/`credit` are the
 # base-currency amounts (originals positive and one-sided, reversals
 # negative and one-sided with `reversal_of` linking the original), and
