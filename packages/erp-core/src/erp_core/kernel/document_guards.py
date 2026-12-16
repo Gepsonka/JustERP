@@ -101,6 +101,7 @@ __all__ = [
     "ensure_document_hooks",
     "load_document_hooks",
     "mark_document_hooks_stale",
+    "register_document_rules",
     "register_document_table",
     "registered_document_table",
     "unregister_document_table",
@@ -161,13 +162,23 @@ class TreeRule:
 
 @dataclass(frozen=True, slots=True)
 class DocumentTable:
-    """One entity table and the rules that apply to it."""
+    """One table and the rules that apply to it.
+
+    An entity table (``cataloged``) gets every rule its kind has. A module
+    table outside the catalog gets only the rules its module asks for
+    (:func:`register_document_rules`): ``lifecycle`` then means only that
+    drafts alone are deleted (no ``allow_on_submit`` fields to read), and
+    ``versioned`` the version bump.
+    """
 
     table: str
     entity: str
     child: bool = False
     ledger: bool = False
     tree: TreeRule | None = None
+    lifecycle: bool = True
+    versioned: bool = True
+    cataloged: bool = True
 
     @classmethod
     def from_compiled(cls, entity: CompiledEntity) -> DocumentTable:
@@ -203,10 +214,15 @@ class DocumentTable:
         """
         if self.ledger:
             return [_ledger_guard(self)]
-        hooks = [_child_guard(self) if self.child else _lifecycle_guard(self)]
+        hooks: list[WriteHook] = []
+        if self.child:
+            hooks.append(_child_guard(self))
+        elif self.lifecycle:
+            hooks.append(_lifecycle_guard(self))
         if self.tree is not None and not self.child:
             hooks.append(_tree_guard(self, self.tree))
-        hooks.append(_version_bump(self))
+        if self.versioned:
+            hooks.append(_version_bump(self))
         return hooks
 
 
@@ -263,6 +279,32 @@ def registered_document_table(table: str) -> DocumentTable | None:
     """The rules this process enforces on ``table`` (``None``: not an entity table here)."""
     known = _registered.get(table)
     return known[0] if known is not None else None
+
+
+def register_document_rules(
+    table: str | Table, *, lifecycle: bool = False, version: bool = False
+) -> None:
+    """Hold kernel document rules on a module table that is no entity (idempotent).
+
+    Entity tables get their rules from the catalog. A module table outside
+    it that carries the standard document columns (``docstatus``,
+    ``version``, ``modified_at``) may ask for them explicitly, once, where
+    the module declares the table:
+
+    - ``lifecycle``: only drafts (``docstatus`` 0) are deleted;
+    - ``version``: an update or upsert that changes content without
+      assigning ``version`` gets ``version + 1`` and ``modified_at = now()``
+      (the table's writers then declare both columns).
+
+    The rules are kernel hooks: they hold for every tenant, whether or not
+    the module is enabled, as the former triggers did.
+    """
+    name = table if isinstance(table, str) else table.name
+    register_document_table(
+        DocumentTable(
+            table=name, entity=name, lifecycle=lifecycle, versioned=version, cataloged=False
+        )
+    )
 
 
 def unregister_document_table(table: str) -> None:
@@ -535,8 +577,8 @@ def _lifecycle_guard(spec: DocumentTable) -> WriteHook:
                         spec, f"Cannot delete {spec.table} document: only drafts can be deleted"
                     )
             return
-        if event.op == "insert":
-            return
+        if event.op == "insert" or not spec.cataloged:
+            return  # outside the catalog the trigger only guarded deletes
         await _check_lifecycle(event, spec, _pairs(event))
 
     return lifecycle_guard

@@ -30,6 +30,9 @@ Surface:
   hooks (:func:`before_write`, :func:`after_write`, :class:`WriteEvent`):
   the single write path for every row a module writes outside the document
   lifecycle (:mod:`erp_core.data.writes`);
+- **document rules on module tables** (since 1.2.0) —
+  :func:`register_document_rules`: the kernel's draft-only delete and
+  version bump on a module table that is no entity;
 - **SQL building blocks** for module aggregates — :mod:`erp_core.sdk.query`;
 - **HTTP helpers** for module routes — :mod:`erp_core.sdk.http`.
 
@@ -84,6 +87,7 @@ from erp_core.data import (
 from erp_core.db import EngineTransaction
 from erp_core.engine import EngineHandle
 from erp_core.hooks import HookContext, HookRegistry
+from erp_core.kernel.document_guards import register_document_rules
 from erp_core.modules.features import FeaturesView
 from erp_core.registries import EngineRegistries, build_engine_registries, get_engine_registries
 from erp_core.sdk.backend import (
@@ -159,6 +163,7 @@ __all__ = [
     "permission_bundle",
     "raw_write",
     "read_document",
+    "register_document_rules",
     "reject_singleton_resource",
     "submit_document",
     "update",
@@ -170,7 +175,7 @@ __all__ = [
 ]
 
 #: Version of this surface (semver): bump minor to add, major to break.
-SDK_VERSION = "1.1.0"
+SDK_VERSION = "1.2.0"
 
 
 # ---------------------------------------------------------------------------
