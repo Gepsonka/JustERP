@@ -174,3 +174,93 @@ async def test_accounts_service_is_provided_under_its_feature_id(
     registries = await build_engine_registries()
     assert isinstance(registries.services.optional(ACCOUNTS_SERVICE), AccountsService)
     assert ACCOUNTS_SERVICE == "accounting.accounts"
+
+
+class _Counting:
+    """Count the queries a service sends through one connection."""
+
+    def __init__(self, connection: asyncpg.Connection) -> None:
+        self.connection = connection
+        self.queries = 0
+
+    def __getattr__(self, name: str) -> Any:
+        attribute = getattr(self.connection, name)
+        if name not in {"fetch", "fetchrow", "fetchval", "execute"}:
+            return attribute
+
+        async def counted(*args: Any, **kwargs: Any) -> Any:
+            self.queries += 1
+            return await attribute(*args, **kwargs)
+
+        return counted
+
+
+async def test_another_tenant_sees_no_leaf_and_no_party_leg(
+    accounting_tenants: dict[str, Any],
+) -> None:
+    """Tenant B, with its own chart, never reaches tenant A's accounts or ledger."""
+    app = app_for(accounting_tenants["users"]["admin"], ("Tenant Admin",))
+    tenant_id = accounting_tenants["tenant_id"]
+    other = accounting_tenants["other"]
+    other_app = app_for(other, ("Tenant Admin",))
+    chart = await _chart(app)
+    await create_doc(
+        other_app,
+        ACCOUNT,
+        {"account_code": "BS-9000", "account_name": "B only", "root_type": "Expense"},
+    )
+    voucher_id = uuid4()
+    service = AccountsService()
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        async with admin.transaction():
+            await PostingService().post_voucher(
+                admin,
+                tenant_id=tenant_id,
+                voucher_type="invoicing.SalesInvoice",
+                voucher_id=voucher_id,
+                posting_date=date(2026, 2, 1),
+                lines=[
+                    {
+                        "account": chart["receivable_any"],
+                        "debit": "5",
+                        "credit": "0",
+                        "party_type": "crm.Customer",
+                        "party": "C-1",
+                    },
+                    {"account": chart["income"], "debit": "0", "credit": "5"},
+                ],
+            )
+        other_id = other["tenant_id"]
+        assert (
+            await service.first_leaf(admin, tenant_id=other_id, account_type="receivable") is None
+        )
+        assert await service.first_leaf(admin, tenant_id=other_id, account_code="AS-4000") is None
+        assert (
+            await service.party_posting(
+                admin,
+                tenant_id=other_id,
+                source_entity="invoicing.SalesInvoice",
+                source_id=voucher_id,
+            )
+            is None
+        )
+    finally:
+        await admin.close()
+
+
+async def test_accounts_reads_many_ids_in_one_query(accounting_tenants: dict[str, Any]) -> None:
+    app = app_for(accounting_tenants["users"]["admin"], ("Tenant Admin",))
+    tenant_id = accounting_tenants["tenant_id"]
+    chart = await _chart(app)
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        counting = _Counting(admin)
+        connection: Any = counting
+        found = await AccountsService().accounts(
+            connection, tenant_id=tenant_id, ids=[UUID(value) for value in chart.values()]
+        )
+        assert len(found) == len(chart)
+        assert counting.queries == 1
+    finally:
+        await admin.close()

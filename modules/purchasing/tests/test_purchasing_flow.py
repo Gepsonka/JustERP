@@ -800,6 +800,42 @@ async def test_invoice_sources_service_reads_orders_receipts_and_links(
         assert await service.party_names(admin, tenant_id=tenant_id, ids=[supplier]) == {
             supplier: "SRC Supply"
         }
-        assert await service.party_names(admin, tenant_id=UUID(int=4), ids=[supplier]) == {}
+        other_id = purchasing_tenants["other"]["tenant_id"]
+        assert await service.party_names(admin, tenant_id=other_id, ids=[supplier]) == {}
+        assert (
+            await service.headers(admin, tenant_id=other_id, level="order", ids=[order["id"]]) == {}
+        )
+        assert (
+            await service.lines_of(
+                admin, tenant_id=other_id, level="document", parent_id=receipt_id
+            )
+            == []
+        )
+        assert (
+            await service.document_lines_for(admin, tenant_id=other_id, order_line_ids=[order_line])
+            == {}
+        )
+        locked: list[int] = []
+
+        class _Recording:
+            def __getattr__(self, name: str) -> Any:
+                attribute = getattr(admin, name)
+                if name != "fetch":
+                    return attribute
+
+                async def recorded(*args: Any, **kwargs: Any) -> Any:
+                    result = await attribute(*args, **kwargs)
+                    locked.append(len(result))
+                    return result
+
+                return recorded
+
+        recording: Any = _Recording()
+        async with admin.transaction():
+            await service.lock_lines(recording, tenant_id=other_id, level="order", ids=[order_line])
+            await service.lock_lines(
+                recording, tenant_id=other_id, level="document", ids=[of_receipt[0].id]
+            )
+        assert locked == [0, 0]
     finally:
         await admin.close()

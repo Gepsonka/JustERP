@@ -82,3 +82,19 @@ def test_install_refuses_tampered_migration(
 
     healed = runner.invoke(app, ["modules", "install", "crm"], env=cli_env)
     assert healed.exit_code == 0, healed.output
+
+
+def test_upgrade_hooks_run_with_module_services(
+    admin_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #348: ``erp modules upgrade`` builds the service registry before ``on_upgrade``."""
+    from erp_cli import modules as modules_cli
+
+    calls: list[str] = []
+
+    async def record() -> None:
+        calls.append("registered")
+
+    monkeypatch.setattr(modules_cli, "register_module_services", record)
+    asyncio.run(modules_cli._run_upgrade_hooks(admin_dsn, [], {}, repo_root()))
+    assert calls == ["registered"]

@@ -350,3 +350,61 @@ async def test_items_service_provided_through_registry(
         from erp_core.db import close_pool
 
         await close_pool()
+
+
+class _Counting:
+    """Count the queries a service sends through one connection."""
+
+    def __init__(self, connection: asyncpg.Connection) -> None:
+        self.connection = connection
+        self.queries = 0
+
+    def __getattr__(self, name: str) -> Any:
+        attribute = getattr(self.connection, name)
+        if name not in {"fetch", "fetchrow", "fetchval", "execute"}:
+            return attribute
+
+        async def counted(*args: Any, **kwargs: Any) -> Any:
+            self.queries += 1
+            return await attribute(*args, **kwargs)
+
+        return counted
+
+
+async def test_inventory_services_stay_in_their_tenant_and_batch(
+    inventory_tenants: dict[str, Any],
+) -> None:
+    """Tenant B gets nothing for tenant A's entry or items; many items cost one query."""
+    app = app_for(inventory_tenants["users"]["admin"], ("Tenant Admin",))
+    tenant_id = inventory_tenants["tenant_id"]
+    other_id = inventory_tenants["other"]["tenant_id"]
+    ids = await _seed_stocked_item(app)
+    more = [
+        (
+            await api_request(
+                app,
+                "POST",
+                f"/api/v1/resource/{ITEM}",
+                json={"item_code": f"BATCH-{n}", "item_name": f"Batch {n}"},
+            )
+        ).json()["id"]
+        for n in range(3)
+    ]
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        entry_id = await admin.fetchval(
+            "SELECT id FROM inventory.stock_entry WHERE tenant_id = $1 LIMIT 1", tenant_id
+        )
+        assert (
+            await StockService().entry_state(admin, tenant_id=other_id, entry_id=entry_id) is None
+        )
+        assert await ItemsService().items(admin, tenant_id=other_id, ids=[ids["item"]]) == {}
+        counting = _Counting(admin)
+        connection: Any = counting
+        found = await ItemsService().items(
+            connection, tenant_id=tenant_id, ids=[ids["item"], *more]
+        )
+        assert len(found) == 4
+        assert counting.queries == 1
+    finally:
+        await admin.close()
