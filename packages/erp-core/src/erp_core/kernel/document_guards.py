@@ -1,11 +1,13 @@
 """Document lifecycle, ledger, version and tree rules as kernel write hooks (issue #358).
 
 These rules used to be Postgres triggers on every entity table. They are
-kernel before-write hooks now (``module=None``), so they hold on every path
-that writes through :mod:`erp_core.data.writes` (the API, services, jobs,
-the CLI and :func:`~erp_core.data.raw_write`), in the writer's transaction.
-A refusal raises :class:`DocumentRuleError`, and the write layer's savepoint
-undoes the write.
+kernel write hooks now (``module=None``), so they hold on every path that
+writes through :mod:`erp_core.data.writes` (the API, services, jobs, the
+CLI and :func:`~erp_core.data.raw_write`), in the writer's transaction. They
+judge a write before its statement; only a raw update, whose new rows are
+known after its statement alone, is judged (and its version bumped) after
+it. A refusal raises :class:`DocumentRuleError`, and the write layer's
+savepoint undoes the write.
 
 Rules, per kind of entity table:
 
@@ -53,8 +55,9 @@ table for. Registration is idempotent.
 
 Order on a table: the kernel's before hooks run first (registering them
 moves hooks registered earlier behind them), then module before hooks, then
-the statement, then the after hooks (module guards are after hooks). Among
-the kernel's: the ledger or lifecycle guard, the tree guard, then the
+the statement, then the after hooks (module guards are after hooks; the
+kernel's after registrations, which act on raw updates only, come last).
+Among the kernel's: the ledger or lifecycle guard, the tree guard, then the
 version bump, which only adds bookkeeping once the guards passed.
 
 Refusals keep the response the resource API gave the trigger errors: a 400
