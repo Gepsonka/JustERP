@@ -52,10 +52,12 @@ from erp_core.kernel.audit import (
     audit_scrub,
     audit_table,
     audited_tables,
+    cascades_into_audited,
     ensure_entity_audit,
 )
 from erp_core.metadata.sync import PERMISSION
-from erp_core.tables import CHANGE_LOG
+from erp_core.tables import CHANGE_LOG, ROLE_PROFILE, TENANT, USER
+from erp_core.testing import create_identity_user, delete_identity_user
 
 ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 ENGINE_DSN = os.environ.get(
@@ -472,3 +474,128 @@ async def test_kernel_and_entity_tables_are_audited(
     assert "audit.change_log" not in audited_tables()
     with pytest.raises(ValueError, match="not audited"):
         audit_table(CHANGE_LOG)
+
+
+# ---------------------------------------------------------------------------
+# Foreign-key cascades into audited tables
+# ---------------------------------------------------------------------------
+@pytest_asyncio.fixture
+async def members(admin: asyncpg.Connection) -> AsyncIterator[dict[str, UUID]]:
+    """A tenant, two users and a role granted directly and through a profile."""
+    ids = {name: uuid.uuid4() for name in ("tenant", "user", "granter", "role", "profile")}
+    tenant = ids["tenant"]
+    await admin.execute(
+        "INSERT INTO core.tenant (id, name, slug) VALUES ($1, 'Audit 357', $2)",
+        tenant,
+        f"audit357-{tenant.hex[:12]}",
+    )
+    for name in ("user", "granter"):
+        await create_identity_user(admin, ids[name], f"audit357-{ids[name].hex}@test.example")
+        await admin.execute(
+            'INSERT INTO core."user" (id, active_tenant_id) VALUES ($1, $2)', ids[name], tenant
+        )
+        await admin.execute(
+            "INSERT INTO core.tenant_member (tenant_id, user_id) VALUES ($1, $2)"
+            " ON CONFLICT DO NOTHING",
+            tenant,
+            ids[name],
+        )
+    await admin.execute(
+        "INSERT INTO core.role (id, tenant_id, name) VALUES ($1, $2, 'Audit Probe')",
+        ids["role"],
+        tenant,
+    )
+    await admin.execute(
+        "INSERT INTO core.role_profile (id, tenant_id, name) VALUES ($1, $2, 'Audit Profile')",
+        ids["profile"],
+        tenant,
+    )
+    await admin.execute(
+        "INSERT INTO core.role_profile_role (tenant_id, profile_id, role_id) VALUES ($1, $2, $3)",
+        tenant,
+        ids["profile"],
+        ids["role"],
+    )
+    await admin.execute(
+        "INSERT INTO core.user_role_profile (tenant_id, user_id, profile_id) VALUES ($1, $2, $3)"
+        " ON CONFLICT DO NOTHING",
+        tenant,
+        ids["user"],
+        ids["profile"],
+    )
+    # The granter's own grant names the user as its granter (SET NULL on delete).
+    await admin.execute(
+        "INSERT INTO core.user_role (tenant_id, user_id, role_id, granted_by)"
+        " VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
+        tenant,
+        ids["granter"],
+        ids["role"],
+        ids["user"],
+    )
+    await admin.execute("DELETE FROM audit.change_log WHERE tenant_id = $1", tenant)
+    try:
+        yield ids
+    finally:
+        for name in ("user", "granter"):
+            await admin.execute('DELETE FROM core."user" WHERE id = $1', ids[name])
+            await delete_identity_user(admin, ids[name])
+        await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant)
+        await admin.execute("DELETE FROM audit.change_log WHERE tenant_id = $1", tenant)
+
+
+async def _actions(admin: asyncpg.Connection, tenant: UUID) -> list[tuple[str, str]]:
+    rows = await admin.fetch(
+        "SELECT entity, action FROM audit.change_log WHERE tenant_id = $1 ORDER BY entity, action",
+        tenant,
+    )
+    return [(str(row["entity"]), str(row["action"])) for row in rows]
+
+
+async def test_deleting_a_role_profile_audits_its_cascaded_rows(
+    admin: asyncpg.Connection, members: dict[str, UUID]
+) -> None:
+    """Profile bundle rows and profile assignments go by FK cascade: all audited."""
+    tenant = members["tenant"]
+    await ensure_entity_audit(admin)
+    assert {"core.role_profile_role", "core.user_role_profile"} <= {
+        key.child for key in cascades_into_audited("core.role_profile")
+    }
+    async with admin.transaction():
+        await delete(TenantConnection(admin, tenant), ROLE_PROFILE, members["profile"])
+    actions = await _actions(admin, tenant)
+    assert ("core.role_profile", "delete") in actions
+    assert ("core.role_profile_role", "delete") in actions
+    assert ("core.user_role_profile", "delete") in actions
+
+
+async def test_deleting_a_user_audits_deleted_and_nulled_rows(
+    admin: asyncpg.Connection, members: dict[str, UUID]
+) -> None:
+    """A global parent: its memberships are deleted, grants it made are nulled."""
+    tenant, user = members["tenant"], members["user"]
+    await ensure_entity_audit(admin)
+    async with admin.transaction():
+        await delete(admin, USER, user)
+    rows = await admin.fetch(
+        "SELECT entity, action, diff FROM audit.change_log WHERE tenant_id = $1", tenant
+    )
+    by_kind = {(str(row["entity"]), str(row["action"])): row for row in rows}
+    assert ("core.tenant_member", "delete") in by_kind
+    assert ("core.user_role_profile", "delete") in by_kind
+    nulled = json.loads(by_kind["core.user_role", "update"]["diff"])
+    assert nulled == {"granted_by": {"old": str(user), "new": None}}
+
+
+async def test_deleting_a_tenant_is_not_audited(
+    admin: asyncpg.Connection, members: dict[str, UUID]
+) -> None:
+    """The whole tenant goes: its cascaded rows leave no audit rows."""
+    tenant = members["tenant"]
+    await ensure_entity_audit(admin)
+    assert cascades_into_audited("core.tenant") == []
+    await admin.execute(
+        'UPDATE core."user" SET active_tenant_id = NULL WHERE active_tenant_id = $1', tenant
+    )
+    async with admin.transaction():
+        await delete(admin, TENANT, tenant)
+    assert await _actions(admin, tenant) == []
