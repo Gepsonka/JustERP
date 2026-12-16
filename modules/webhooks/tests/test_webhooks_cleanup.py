@@ -33,10 +33,6 @@ register_write_hooks()
 STATUSES = ("pending", "failed", "succeeded", "dead")
 
 
-class _Rollback(Exception):
-    """Leaves the test transaction without committing."""
-
-
 @pytest_asyncio.fixture
 async def conn() -> AsyncIterator[asyncpg.Connection]:
     connection = await asyncpg.connect(ADMIN_DSN)
@@ -56,7 +52,8 @@ async def _tenant(conn: asyncpg.Connection, *, enabled: bool) -> UUID:
     )
     if enabled:
         await conn.execute(
-            "INSERT INTO meta.tenant_module (tenant_id, module, state) VALUES ($1, 'webhooks', 'enabled')",
+            "INSERT INTO meta.tenant_module (tenant_id, module, state)"
+            " VALUES ($1, 'webhooks', 'enabled')",
             tenant_id,
         )
     return tenant_id
@@ -102,52 +99,50 @@ async def _deliveries(conn: asyncpg.Connection, subscription_id: UUID) -> dict[s
 
 
 async def test_deleting_or_disabling_parks_open_deliveries(conn: asyncpg.Connection) -> None:
+    transaction = conn.transaction()
+    await transaction.start()
     try:
-        async with conn.transaction():
-            tenant_id = await _tenant(conn, enabled=True)
-            deleted, disabled, renamed = (
-                await _subscription(conn, tenant_id),
-                await _subscription(conn, tenant_id),
-                await _subscription(conn, tenant_id),
-            )
-            await delete(conn, WEBHOOK_SUBSCRIPTION, deleted, tenant_id=tenant_id)
-            await update(
-                conn,
-                WEBHOOK_SUBSCRIPTION,
-                disabled,
-                {"active": False, "modified_at": NOW, "version": Increment(1)},
-                tenant_id=tenant_id,
-            )
-            await update(
-                conn, WEBHOOK_SUBSCRIPTION, renamed, {"title": "Renamed"}, tenant_id=tenant_id
-            )
+        tenant_id = await _tenant(conn, enabled=True)
+        deleted, disabled, renamed = (
+            await _subscription(conn, tenant_id),
+            await _subscription(conn, tenant_id),
+            await _subscription(conn, tenant_id),
+        )
+        await delete(conn, WEBHOOK_SUBSCRIPTION, deleted, tenant_id=tenant_id)
+        await update(
+            conn,
+            WEBHOOK_SUBSCRIPTION,
+            disabled,
+            {"active": False, "modified_at": NOW, "version": Increment(1)},
+            tenant_id=tenant_id,
+        )
+        await update(conn, WEBHOOK_SUBSCRIPTION, renamed, {"title": "Renamed"}, tenant_id=tenant_id)
 
-            assert await _deliveries(conn, deleted) == {
-                "statuses": ["dead", "dead", "dead", "succeeded"],
-                "errors": ["None", "None", "subscription deleted", "subscription deleted"],
-                "scheduled": 2,
-            }
-            assert await _deliveries(conn, disabled) == {
-                "statuses": ["dead", "dead", "dead", "succeeded"],
-                "errors": ["None", "None", "subscription disabled", "subscription disabled"],
-                "scheduled": 2,
-            }
-            # Neither deleted nor disabled: every delivery keeps its state.
-            assert (await _deliveries(conn, renamed))["statuses"] == sorted(STATUSES)
-            raise _Rollback
-    except _Rollback:
-        pass
+        assert await _deliveries(conn, deleted) == {
+            "statuses": ["dead", "dead", "dead", "succeeded"],
+            "errors": ["None", "None", "subscription deleted", "subscription deleted"],
+            "scheduled": 2,
+        }
+        assert await _deliveries(conn, disabled) == {
+            "statuses": ["dead", "dead", "dead", "succeeded"],
+            "errors": ["None", "None", "subscription disabled", "subscription disabled"],
+            "scheduled": 2,
+        }
+        # Neither deleted nor disabled: every delivery keeps its state.
+        assert (await _deliveries(conn, renamed))["statuses"] == sorted(STATUSES)
+    finally:
+        await transaction.rollback()
 
 
 async def test_tenant_without_the_module_runs_no_cleanup(conn: asyncpg.Connection) -> None:
+    transaction = conn.transaction()
+    await transaction.start()
     try:
-        async with conn.transaction():
-            tenant_id = await _tenant(conn, enabled=False)
-            subscription = await _subscription(conn, tenant_id)
-            await update(
-                conn, WEBHOOK_SUBSCRIPTION, subscription, {"active": False}, tenant_id=tenant_id
-            )
-            assert (await _deliveries(conn, subscription))["statuses"] == sorted(STATUSES)
-            raise _Rollback
-    except _Rollback:
-        pass
+        tenant_id = await _tenant(conn, enabled=False)
+        subscription = await _subscription(conn, tenant_id)
+        await update(
+            conn, WEBHOOK_SUBSCRIPTION, subscription, {"active": False}, tenant_id=tenant_id
+        )
+        assert (await _deliveries(conn, subscription))["statuses"] == sorted(STATUSES)
+    finally:
+        await transaction.rollback()

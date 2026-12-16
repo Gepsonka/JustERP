@@ -46,6 +46,7 @@ def _leg(
     name: str,
     account: str,
     posting_date: date,
+    *,
     debit: int,
     credit: int,
     voucher: uuid.UUID,
@@ -370,8 +371,24 @@ async def test_posting_and_close_block_each_other(
             poster,
             GL_ENTRY_TABLE,
             [
-                _leg("GLE-RACE-1", cash["id"], date(2026, 2, 10), 10, 0, voucher, tenant_id),
-                _leg("GLE-RACE-2", income["id"], date(2026, 2, 10), 0, 10, voucher, tenant_id),
+                _leg(
+                    "GLE-RACE-1",
+                    cash["id"],
+                    date(2026, 2, 10),
+                    debit=10,
+                    credit=0,
+                    voucher=voucher,
+                    owner=tenant_id,
+                ),
+                _leg(
+                    "GLE-RACE-2",
+                    income["id"],
+                    date(2026, 2, 10),
+                    debit=0,
+                    credit=10,
+                    voucher=voucher,
+                    owner=tenant_id,
+                ),
             ],
             tenant_id=tenant_id,
         )
@@ -428,7 +445,17 @@ async def test_posting_and_close_block_each_other(
             await insert_many(
                 guard,
                 GL_ENTRY_TABLE,
-                [_leg("GLE-RACE-3", cash["id"], date(2026, 2, 11), 10, 0, uuid.uuid4(), tenant_id)],
+                [
+                    _leg(
+                        "GLE-RACE-3",
+                        cash["id"],
+                        date(2026, 2, 11),
+                        debit=10,
+                        credit=0,
+                        voucher=uuid.uuid4(),
+                        owner=tenant_id,
+                    )
+                ],
                 tenant_id=tenant_id,
             )
             await guard_tx.commit()

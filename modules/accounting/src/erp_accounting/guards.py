@@ -157,67 +157,76 @@ async def account_guards(event: WriteEvent) -> None:
     ``root_type``.
     """
     if event.op == "delete":
-        olds = [change.old for change in event.changes if change.old is not None]
-        ids = _ids(row["id"] for row in olds)
-        posted = await _accounts_with_postings(event, ids)
-        parents = await _accounts_with_children(event, ids)
-        for row in olds:
-            account_id = UUID(str(row["id"]))
-            if account_id in posted:
-                raise _rejected(
-                    ACCOUNT,
-                    f"Account {row['account_code']} cannot be deleted: it has ledger postings",
-                )
-            if account_id in parents:
-                raise _rejected(
-                    ACCOUNT, f"Account {row['account_code']} cannot be deleted: it has child accounts"
-                )
+        await _account_deletes(event)
         return
     pairs = [(change.old, change.new) for change in event.changes if change.new is not None]
-    updated_ids = _ids(new["id"] for old, new in pairs if old is not None)
-    posted = await _accounts_with_postings(event, updated_ids)
-    removing = _ids(
-        new["id"]
-        for old, new in pairs
-        if old is not None and not _deleted(old) and _deleted(new)
-    )
-    parents = await _accounts_with_children(event, removing)
-    moved = [
-        new
-        for old, new in pairs
-        if not (old is not None and not _deleted(old) and _deleted(new))
-        and new.get("parent_account") is not None
-        and (
-            old is None
-            or old.get("parent_account") is None
-            or old["parent_account"] != new["parent_account"]
-        )
-    ]
-    groups = await _live_parents(event, _ids(new["parent_account"] for new in moved))
+    removed = [new for old, new in pairs if _soft_deleted(old, new)]
+    await _account_soft_deletes(event, removed)
+    kept = [(old, new) for old, new in pairs if not _soft_deleted(old, new)]
+    await _account_parents(event, [new for old, new in kept if _parent_moved(old, new)])
+    await _account_shapes(event, [(old, new) for old, new in kept if old is not None])
+
+
+def _soft_deleted(old: dict[str, Any] | None, new: dict[str, Any]) -> bool:
+    return old is not None and not _deleted(old) and _deleted(new)
+
+
+def _parent_moved(old: dict[str, Any] | None, new: dict[str, Any]) -> bool:
+    parent = new.get("parent_account")
+    return parent is not None and (old is None or old.get("parent_account") != parent)
+
+
+async def _account_deletes(event: WriteEvent) -> None:
+    olds = [change.old for change in event.changes if change.old is not None]
+    ids = _ids(row["id"] for row in olds)
+    posted = await _accounts_with_postings(event, ids)
+    parents = await _accounts_with_children(event, ids)
+    for row in olds:
+        account_id, code = UUID(str(row["id"])), row["account_code"]
+        if account_id in posted:
+            raise _rejected(ACCOUNT, f"Account {code} cannot be deleted: it has ledger postings")
+        if account_id in parents:
+            raise _rejected(ACCOUNT, f"Account {code} cannot be deleted: it has child accounts")
+
+
+async def _account_soft_deletes(event: WriteEvent, rows: Sequence[dict[str, Any]]) -> None:
+    ids = _ids(row["id"] for row in rows)
+    kept = await _accounts_with_postings(event, ids) | await _accounts_with_children(event, ids)
+    for row in rows:
+        if UUID(str(row["id"])) in kept:
+            raise _rejected(
+                ACCOUNT,
+                f"Account {row['account_code']} cannot be deleted: it has history or children",
+            )
+
+
+async def _account_parents(event: WriteEvent, rows: Sequence[dict[str, Any]]) -> None:
+    groups = await _live_parents(event, _ids(row["parent_account"] for row in rows))
+    for row in rows:
+        code = row["account_code"]
+        is_group = groups.get(UUID(str(row["parent_account"])))
+        if is_group is None:
+            raise _rejected(ACCOUNT, f"Account {code} needs a parent in the same tenant")
+        if not is_group:
+            raise _rejected(ACCOUNT, f"Account {code} needs a group account as parent")
+
+
+async def _account_shapes(
+    event: WriteEvent, pairs: Sequence[tuple[dict[str, Any], dict[str, Any]]]
+) -> None:
+    posted = await _accounts_with_postings(event, _ids(new["id"] for _, new in pairs))
     for old, new in pairs:
-        account_id = UUID(str(new["id"]))
-        code = new["account_code"]
-        if old is not None and not _deleted(old) and _deleted(new):
-            if account_id in posted or account_id in parents:
-                raise _rejected(
-                    ACCOUNT, f"Account {code} cannot be deleted: it has history or children"
-                )
+        if UUID(str(new["id"])) not in posted:
             continue
-        if any(row is new for row in moved):
-            is_group = groups.get(UUID(str(new["parent_account"])))
-            if is_group is None:
-                raise _rejected(ACCOUNT, f"Account {code} needs a parent in the same tenant")
-            if not is_group:
-                raise _rejected(ACCOUNT, f"Account {code} needs a group account as parent")
-        if old is not None and account_id in posted:
-            if bool(new["is_group"]) != bool(old["is_group"]):
-                raise _rejected(
-                    ACCOUNT, f"Account {code} cannot change group state: it has ledger postings"
-                )
-            if new["root_type"] != old["root_type"]:
-                raise _rejected(
-                    ACCOUNT, f"Account {code} cannot change root type: it has ledger postings"
-                )
+        code = new["account_code"]
+        if bool(new["is_group"]) != bool(old["is_group"]):
+            raise _rejected(
+                ACCOUNT, f"Account {code} cannot change group state: it has ledger postings"
+            )
+        if new["root_type"] != old["root_type"]:
+            raise _rejected(
+                ACCOUNT, f"Account {code} cannot change root type: it has ledger postings"
+            )
 
 
 async def _live_parents(event: WriteEvent, ids: Sequence[UUID]) -> dict[UUID, bool]:
@@ -266,9 +275,7 @@ async def fiscal_year_no_overlap(event: WriteEvent) -> None:
     # statement first, with the same 400.
     for row in live:
         if (row["end_date"] - row["start_date"]).days > MAX_YEAR_DAYS:
-            raise _rejected(
-                FISCAL_YEAR, f"Fiscal year {row['year_name']} is longer than 18 months"
-            )
+            raise _rejected(FISCAL_YEAR, f"Fiscal year {row['year_name']} is longer than 18 months")
     await event.connection.execute(
         "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
         f"accounting.fiscal_year:{event.tenant_id}",
@@ -297,7 +304,8 @@ async def fiscal_year_delete_guard(event: WriteEvent) -> None:
     for row in olds:
         if UUID(str(row["id"])) in with_periods:
             raise _rejected(
-                FISCAL_YEAR, f"Fiscal year {row['year_name']} cannot be deleted: it still has periods"
+                FISCAL_YEAR,
+                f"Fiscal year {row['year_name']} cannot be deleted: it still has periods",
             )
 
 
@@ -330,7 +338,9 @@ async def period_guards(event: WriteEvent) -> None:
         if new is None:
             raise _rejected(FISCAL_PERIOD, f"Fiscal period {name} cannot be deleted: it is closed")
         if new["start_date"] != old["start_date"] or new["end_date"] != old["end_date"]:
-            raise _rejected(FISCAL_PERIOD, f"Fiscal period {name} cannot change dates: it is closed")
+            raise _rejected(
+                FISCAL_PERIOD, f"Fiscal period {name} cannot change dates: it is closed"
+            )
         if not _deleted(old) and _deleted(new):
             raise _rejected(FISCAL_PERIOD, f"Fiscal period {name} cannot be deleted: it is closed")
 
@@ -361,7 +371,9 @@ async def period_dates(event: WriteEvent) -> None:
         name = row["period_name"]
         year = ranges.get(UUID(str(row["fiscal_year"])))
         if year is None:
-            raise _rejected(FISCAL_PERIOD, f"Fiscal period {name} needs a fiscal year in the same tenant")
+            raise _rejected(
+                FISCAL_PERIOD, f"Fiscal period {name} needs a fiscal year in the same tenant"
+            )
         if row["start_date"] < year[0] or row["end_date"] > year[1]:
             raise _rejected(FISCAL_PERIOD, f"Fiscal period {name} falls outside its fiscal year")
     clashing = await _overlapping(event, "accounting.fiscal_period", live)
@@ -412,26 +424,36 @@ async def gl_posting_guards(event: WriteEvent) -> None:
         account = accounts.get(UUID(str(row["account"])))
         if account is None:
             raise _ledger_refused("GL posting refused: the account does not exist in this tenant")
-        reversal = bool(row.get("is_reversal"))
-        if not reversal:
-            if account["is_group"]:
-                raise _ledger_refused(f"GL posting refused: account {row['account']} is a group")
-            if account["disabled"]:
-                raise _ledger_refused("GL posting refused: the account is disabled")
-        else:
+        if row.get("is_reversal"):
             _check_reversal(row, originals)
+        else:
+            _check_leaf(row, account)
         if not _is_closing(row, closing):
-            posting_date = row["posting_date"]
-            if any(start <= posting_date <= end for start, end in closed_periods):
-                raise _ledger_refused(
-                    f"GL posting refused: posting date {posting_date} falls in a closed period"
-                )
-            if _year_closed(years, posting_date):
-                raise _ledger_refused(
-                    f"GL posting refused: posting date {posting_date}"
-                    " falls in a closed fiscal year"
-                )
+            _check_open(row["posting_date"], closed_periods, years)
         _check_currency(row, account["currency"], known_places)
+
+
+def _check_leaf(row: dict[str, Any], account: dict[str, Any]) -> None:
+    """Originals post to enabled leaves (reversals keep history reversible)."""
+    if account["is_group"]:
+        raise _ledger_refused(f"GL posting refused: account {row['account']} is a group")
+    if account["disabled"]:
+        raise _ledger_refused("GL posting refused: the account is disabled")
+
+
+def _check_open(
+    posting_date: date,
+    closed_periods: Sequence[tuple[date, date]],
+    years: Sequence[tuple[date, date, bool]],
+) -> None:
+    if any(start <= posting_date <= end for start, end in closed_periods):
+        raise _ledger_refused(
+            f"GL posting refused: posting date {posting_date} falls in a closed period"
+        )
+    if _year_closed(years, posting_date):
+        raise _ledger_refused(
+            f"GL posting refused: posting date {posting_date} falls in a closed fiscal year"
+        )
 
 
 def _tenant(event: WriteEvent) -> UUID:

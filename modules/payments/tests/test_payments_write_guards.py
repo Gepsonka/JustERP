@@ -98,69 +98,63 @@ async def test_allocation_guard_refuses_with_the_trigger_messages(
     payment_id, euro_id = UUID(payment["id"]), UUID(euro_payment["id"])
     removed_id = UUID(removed["id"])
     stored = await connect_admin()
+    transaction = stored.transaction()
+    await transaction.start()
     try:
-        async with stored.transaction():
-            # A soft-deleted payment: the kernel's child check refuses a
-            # missing parent before any hook runs, a deleted one is ours.
-            await stored.execute(
-                "UPDATE payments.payment_entry SET deleted_at = now()"
-                " WHERE tenant_id = $1 AND id = $2",
-                tenant_id,
-                removed_id,
+        # A soft-deleted payment: the kernel's child check refuses a
+        # missing parent before any hook runs, a deleted one is ours.
+        await stored.execute(
+            "UPDATE payments.payment_entry SET deleted_at = now() WHERE tenant_id = $1 AND id = $2",
+            tenant_id,
+            removed_id,
+        )
+
+        def new(parent: UUID, target: dict[str, Any], amount: str) -> Any:
+            return insert(
+                stored,
+                ALLOCATION_ROWS,
+                _allocation_row(parent, target, amount, owner, idx=7),
+                tenant_id=tenant_id,
             )
 
-            def new(parent: UUID, target: dict[str, Any], amount: str) -> Any:
-                return insert(
-                    stored,
-                    ALLOCATION_ROWS,
-                    _allocation_row(parent, target, amount, owner, idx=7),
-                    tenant_id=tenant_id,
-                )
-
-            def resize(amount: str) -> Any:
-                return update(
-                    stored,
-                    ALLOCATION_ROWS,
-                    payment["allocations"][0]["id"],
-                    {"allocated_amount": Decimal(amount)},
-                    tenant_id=tenant_id,
-                )
-
-            cases = [
-                (new(removed_id, invoice, "10"), "names an unknown payment"),
-                (resize("250"), "exceeds the payment amount"),
-                (new(payment_id, {"id": uuid.uuid4()}, "10"), "names an unknown invoice"),
-                (new(payment_id, draft_invoice, "10"), "names an invoice that is not submitted"),
-                (new(euro_id, invoice, "10"), "names an invoice in another currency"),
-                (resize("160"), "exceeds the invoice outstanding amount"),
-            ]
-            for write, reason in cases:
-                refused = await _refusal(write)
-                sentence = f"Payment allocation {reason}"
-                assert str(refused) == f"Invalid payments.PaymentAllocation values: {sentence}"
-                assert refused.field_errors == [{"field": "body", "message": sentence}]
-                assert refused.code is None
-                assert refused.params == {"entity": "payments.PaymentAllocation"}
-
-            # Each refusal undid its write; a fitting change still lands.
-            rows = await stored.fetch(
-                "SELECT allocated_amount FROM payments.payment_allocation"
-                " WHERE tenant_id = $1 AND parent_id = ANY($2::uuid[])",
-                tenant_id,
-                [payment_id, euro_id],
+        def resize(amount: str) -> Any:
+            return update(
+                stored,
+                ALLOCATION_ROWS,
+                payment["allocations"][0]["id"],
+                {"allocated_amount": Decimal(amount)},
+                tenant_id=tenant_id,
             )
-            assert [Decimal(str(row["allocated_amount"])) for row in rows] == [Decimal(50)]
-            resized = await resize("100")
-            assert Decimal(str(resized["allocated_amount"])) == Decimal(100)
-            raise _Rollback
-    except _Rollback:
-        pass
+
+        cases = [
+            (new(removed_id, invoice, "10"), "names an unknown payment"),
+            (resize("250"), "exceeds the payment amount"),
+            (new(payment_id, {"id": uuid.uuid4()}, "10"), "names an unknown invoice"),
+            (new(payment_id, draft_invoice, "10"), "names an invoice that is not submitted"),
+            (new(euro_id, invoice, "10"), "names an invoice in another currency"),
+            (resize("160"), "exceeds the invoice outstanding amount"),
+        ]
+        for write, reason in cases:
+            refused = await _refusal(write)
+            sentence = f"Payment allocation {reason}"
+            assert str(refused) == f"Invalid payments.PaymentAllocation values: {sentence}"
+            assert refused.field_errors == [{"field": "body", "message": sentence}]
+            assert refused.code is None
+            assert refused.params == {"entity": "payments.PaymentAllocation"}
+
+        # Each refusal undid its write; a fitting change still lands.
+        rows = await stored.fetch(
+            "SELECT allocated_amount FROM payments.payment_allocation"
+            " WHERE tenant_id = $1 AND parent_id = ANY($2::uuid[])",
+            tenant_id,
+            [payment_id, euro_id],
+        )
+        assert [Decimal(str(row["allocated_amount"])) for row in rows] == [Decimal(50)]
+        resized = await resize("100")
+        assert Decimal(str(resized["allocated_amount"])) == Decimal(100)
     finally:
+        await transaction.rollback()
         await stored.close()
-
-
-class _Rollback(Exception):
-    """Leaves a test transaction without committing."""
 
 
 async def test_allocation_refusal_is_the_api_400() -> None:
@@ -253,65 +247,74 @@ async def test_matched_statement_lines_are_locked(payments_tenants: dict[str, An
     tenant_id = payments_tenants["tenant_id"]
     owner = payments_tenants["users"]["admin"]["user_id"]
     stored = await connect_admin()
+    transaction = stored.transaction()
+    await transaction.start()
     try:
-        async with stored.transaction():
-            line_id, payment_id = uuid.uuid4(), uuid.uuid4()
-            # Seeded with plain SQL: the lock guards updates and deletes only.
-            await stored.execute(
-                "INSERT INTO payments.bank_statement_line"
-                " (id, tenant_id, name, bank_account, statement, line_date, description,"
-                "  amount, fingerprint, payment_entry, status, matched_amount, owner_id)"
-                " VALUES ($1, $2, $3, $4, $5, $6, 'Deposit', 100, $7, $8, 'Matched', 100, $9)",
-                line_id,
-                tenant_id,
-                f"BSL-GUARD-{line_id.hex[:8]}",
-                uuid.uuid4(),
-                uuid.uuid4(),
-                date(2026, 2, 10),
-                line_id.hex,
-                payment_id,
-                owner,
-            )
-            cases = [
-                (
-                    update(stored, STATEMENT_LINE_ROWS, line_id, {"description": "edited"},
-                           tenant_id=tenant_id),
-                    "Matched bank statement lines are locked",
+        line_id, payment_id = uuid.uuid4(), uuid.uuid4()
+        # Seeded with plain SQL: the lock guards updates and deletes only.
+        await stored.execute(
+            "INSERT INTO payments.bank_statement_line"
+            " (id, tenant_id, name, bank_account, statement, line_date, description,"
+            "  amount, fingerprint, payment_entry, status, matched_amount, owner_id)"
+            " VALUES ($1, $2, $3, $4, $5, $6, 'Deposit', 100, $7, $8, 'Matched', 100, $9)",
+            line_id,
+            tenant_id,
+            f"BSL-GUARD-{line_id.hex[:8]}",
+            uuid.uuid4(),
+            uuid.uuid4(),
+            date(2026, 2, 10),
+            line_id.hex,
+            payment_id,
+            owner,
+        )
+        cases = [
+            (
+                update(
+                    stored,
+                    STATEMENT_LINE_ROWS,
+                    line_id,
+                    {"description": "edited"},
+                    tenant_id=tenant_id,
                 ),
-                (
-                    delete(stored, STATEMENT_LINE_ROWS, line_id, tenant_id=tenant_id),
-                    "Matched bank statement lines are locked",
+                "Matched bank statement lines are locked",
+            ),
+            (
+                delete(stored, STATEMENT_LINE_ROWS, line_id, tenant_id=tenant_id),
+                "Matched bank statement lines are locked",
+            ),
+            (
+                update(
+                    stored,
+                    STATEMENT_LINE_ROWS,
+                    line_id,
+                    {"payment_entry": None, "reference": "rewritten"},
+                    tenant_id=tenant_id,
                 ),
-                (
-                    update(
-                        stored,
-                        STATEMENT_LINE_ROWS,
-                        line_id,
-                        {"payment_entry": None, "reference": "rewritten"},
-                        tenant_id=tenant_id,
-                    ),
-                    "Only the payment link can change while un-matching",
-                ),
-            ]
-            for write, sentence in cases:
-                refused = await _refusal(write)
-                assert str(refused) == f"Invalid payments.BankStatementLine values: {sentence}"
-                assert refused.field_errors == [{"field": "body", "message": sentence}]
-            unmatched = await update(
-                stored,
-                STATEMENT_LINE_ROWS,
-                line_id,
-                {"payment_entry": None, "status": "Unmatched", "matched_amount": Decimal(0)},
-                tenant_id=tenant_id,
-            )
-            assert unmatched is not None and unmatched["payment_entry"] is None
-            edited = await update(
-                stored, STATEMENT_LINE_ROWS, line_id, {"description": "free again"},
-                tenant_id=tenant_id,
-            )
-            assert edited is not None and edited["description"] == "free again"
-            raise _Rollback
-    except _Rollback:
-        pass
+                "Only the payment link can change while un-matching",
+            ),
+        ]
+        for write, sentence in cases:
+            refused = await _refusal(write)
+            assert str(refused) == f"Invalid payments.BankStatementLine values: {sentence}"
+            assert refused.field_errors == [{"field": "body", "message": sentence}]
+        unmatched = await update(
+            stored,
+            STATEMENT_LINE_ROWS,
+            line_id,
+            {"payment_entry": None, "status": "Unmatched", "matched_amount": Decimal(0)},
+            tenant_id=tenant_id,
+        )
+        assert unmatched is not None
+        assert unmatched["payment_entry"] is None
+        edited = await update(
+            stored,
+            STATEMENT_LINE_ROWS,
+            line_id,
+            {"description": "free again"},
+            tenant_id=tenant_id,
+        )
+        assert edited is not None
+        assert edited["description"] == "free again"
     finally:
+        await transaction.rollback()
         await stored.close()

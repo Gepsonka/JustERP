@@ -10,7 +10,6 @@ is an optimistic-lock race.
 from __future__ import annotations
 
 import asyncio
-import uuid
 from decimal import Decimal
 from typing import Any
 from uuid import UUID

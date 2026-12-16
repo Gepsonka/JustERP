@@ -50,10 +50,6 @@ ENTRY = "accounting.JournalEntry"
 GONE = datetime(2026, 1, 1, tzinfo=UTC)
 
 
-class _Rollback(Exception):
-    """Leaves the test transaction without committing."""
-
-
 @dataclass
 class Books:
     """A rolled-back transaction with a small chart and two fiscal years."""
@@ -260,10 +256,14 @@ async def test_concurrent_postings_never_commit_an_unbalanced_voucher(
     tenant = accounting_tenants["tenant_id"]
     app = app_for(accounting_tenants["users"]["admin"], ("Tenant Admin",))
     cash = await create_doc(
-        app, "accounting.Account", {"account_code": "CC-1", "account_name": "C", "root_type": "Asset"}
+        app,
+        "accounting.Account",
+        {"account_code": "CC-1", "account_name": "C", "root_type": "Asset"},
     )
     income = await create_doc(
-        app, "accounting.Account", {"account_code": "CC-4", "account_name": "I", "root_type": "Income"}
+        app,
+        "accounting.Account",
+        {"account_code": "CC-4", "account_name": "I", "root_type": "Income"},
     )
     first, second = await asyncpg.connect(ADMIN_DSN), await asyncpg.connect(ADMIN_DSN)
     seed = Books(first, tenant, tenant, *[uuid.uuid4()] * 10)
@@ -277,8 +277,14 @@ async def test_concurrent_postings_never_commit_an_unbalanced_voucher(
     try:
         balanced = uuid.uuid4()
         await asyncio.gather(
-            post_in(first, [seed.leg(cash_id, "5", "0", balanced), seed.leg(income_id, "0", "5", balanced)]),
-            post_in(second, [seed.leg(cash_id, "7", "0", balanced), seed.leg(income_id, "0", "7", balanced)]),
+            post_in(
+                first,
+                [seed.leg(cash_id, "5", "0", balanced), seed.leg(income_id, "0", "5", balanced)],
+            ),
+            post_in(
+                second,
+                [seed.leg(cash_id, "7", "0", balanced), seed.leg(income_id, "0", "7", balanced)],
+            ),
         )
         halves = uuid.uuid4()
         outcomes = await asyncio.gather(
@@ -377,8 +383,10 @@ async def test_posting_guards_check_transaction_currency(books: Books) -> None:
                 books.leg(books.euro, "10", "0", voucher, transaction_currency="USD"),
                 books.leg(books.income, "0", "10", voucher),
             ),
-            "GL posting refused: the transaction currency USD"
-            " does not match the account currency EUR",
+            (
+                "GL posting refused: the transaction currency USD"
+                " does not match the account currency EUR"
+            ),
         ),
         (
             foreign_leg(books.euro, "10.005", "1", "10.01"),
@@ -386,8 +394,10 @@ async def test_posting_guards_check_transaction_currency(books: Books) -> None:
         ),
         (
             foreign_leg(books.euro, "10", "1.1", "12"),
-            "GL posting refused: the transaction amount 10 at rate 1.1"
-            " does not convert to the base amount 12",
+            (
+                "GL posting refused: the transaction amount 10 at rate 1.1"
+                " does not convert to the base amount 12"
+            ),
         ),
         # Postgres rounding: halves round away from zero (0.005 -> 0.01).
         (
@@ -483,17 +493,26 @@ async def test_account_guards_reject_reshaping_and_removing_history(books: Books
         delete(books.conn, ACCOUNT_TABLE, books.cash, tenant_id=books.tenant),
         delete(books.conn, ACCOUNT_TABLE, books.group, tenant_id=books.tenant),
         update(
-            books.conn, ACCOUNT_TABLE, books.group, {"deleted_at": GONE},
+            books.conn,
+            ACCOUNT_TABLE,
+            books.group,
+            {"deleted_at": GONE},
             tenant_id=books.tenant,
         ),
         update(
-            books.conn, ACCOUNT_TABLE, books.income, {"deleted_at": GONE},
+            books.conn,
+            ACCOUNT_TABLE,
+            books.income,
+            {"deleted_at": GONE},
             tenant_id=books.tenant,
         ),
         books.account("G-1310", parent_account=leaf_parent),
         update(books.conn, ACCOUNT_TABLE, books.cash, {"is_group": True}, tenant_id=books.tenant),
         update(
-            books.conn, ACCOUNT_TABLE, books.cash, {"root_type": "Expense"},
+            books.conn,
+            ACCOUNT_TABLE,
+            books.cash,
+            {"root_type": "Expense"},
             tenant_id=books.tenant,
         ),
     ]
@@ -514,17 +533,22 @@ async def test_account_guards_reject_reshaping_and_removing_history(books: Books
         {"parent_account": books.group, "root_type": "Liability"},
         tenant_id=books.tenant,
     )
-    assert moved is not None and moved["parent_account"] == books.group
+    assert moved is not None
+    assert moved["parent_account"] == books.group
 
 
 async def test_account_refusal_is_the_api_400(accounting_tenants: dict[str, Any]) -> None:
     """Deleting a posted account through the resource API is the generic 400."""
     app = app_for(accounting_tenants["users"]["admin"], ("Tenant Admin",))
     cash = await create_doc(
-        app, "accounting.Account", {"account_code": "AP-1", "account_name": "C", "root_type": "Asset"}
+        app,
+        "accounting.Account",
+        {"account_code": "AP-1", "account_name": "C", "root_type": "Asset"},
     )
     income = await create_doc(
-        app, "accounting.Account", {"account_code": "AP-4", "account_name": "I", "root_type": "Income"}
+        app,
+        "accounting.Account",
+        {"account_code": "AP-4", "account_name": "I", "root_type": "Income"},
     )
     entry = await create_doc(
         app,
@@ -561,7 +585,10 @@ async def test_fiscal_year_guards(books: Books) -> None:
         books.fiscal_year("FY-OVER", date(2026, 6, 1), date(2027, 5, 31)),
         books.fiscal_year("FY-LONG", date(2030, 1, 1), date(2031, 7, 4)),
         update(
-            books.conn, FISCAL_YEAR_TABLE, books.closed_year, {"end_date": date(2027, 12, 30)},
+            books.conn,
+            FISCAL_YEAR_TABLE,
+            books.closed_year,
+            {"end_date": date(2027, 12, 30)},
             tenant_id=books.tenant,
         ),
         delete(books.conn, FISCAL_YEAR_TABLE, books.year, tenant_id=books.tenant),
@@ -604,11 +631,17 @@ async def test_period_guards_and_dates(books: Books) -> None:
     for write in (
         # period_guards: closed periods keep their dates and stay.
         update(
-            books.conn, FISCAL_PERIOD_TABLE, books.february, {"end_date": date(2026, 2, 27)},
+            books.conn,
+            FISCAL_PERIOD_TABLE,
+            books.february,
+            {"end_date": date(2026, 2, 27)},
             tenant_id=books.tenant,
         ),
         update(
-            books.conn, FISCAL_PERIOD_TABLE, books.february, {"deleted_at": GONE},
+            books.conn,
+            FISCAL_PERIOD_TABLE,
+            books.february,
+            {"deleted_at": GONE},
             tenant_id=books.tenant,
         ),
         delete(books.conn, FISCAL_PERIOD_TABLE, books.february, tenant_id=books.tenant),
@@ -617,7 +650,10 @@ async def test_period_guards_and_dates(books: Books) -> None:
         books.period(books.year, "2027-01", date(2026, 12, 1), date(2027, 1, 31)),
         books.period(books.year, "2026-01b", date(2026, 1, 15), date(2026, 2, 14)),
         update(
-            books.conn, FISCAL_PERIOD_TABLE, books.january, {"end_date": date(2026, 2, 5)},
+            books.conn,
+            FISCAL_PERIOD_TABLE,
+            books.january,
+            {"end_date": date(2026, 2, 5)},
             tenant_id=books.tenant,
         ),
     ):
@@ -625,7 +661,10 @@ async def test_period_guards_and_dates(books: Books) -> None:
     march = await books.period(books.year, "2026-03", date(2026, 3, 1), date(2026, 3, 31))
     assert await delete(books.conn, FISCAL_PERIOD_TABLE, march, tenant_id=books.tenant)
     reopened = await update(
-        books.conn, FISCAL_PERIOD_TABLE, books.february, {"is_closed": False},
+        books.conn,
+        FISCAL_PERIOD_TABLE,
+        books.february,
+        {"is_closed": False},
         tenant_id=books.tenant,
     )
     assert reopened is not None
@@ -696,7 +735,8 @@ async def test_overlapping_periods_serialize_on_their_year(
             await task
         await second_tx.rollback()
         names = await watcher.fetch(
-            "SELECT period_name FROM accounting.fiscal_period WHERE tenant_id = $1 AND fiscal_year = $2",
+            "SELECT period_name FROM accounting.fiscal_period"
+            " WHERE tenant_id = $1 AND fiscal_year = $2",
             tenant,
             year,
         )

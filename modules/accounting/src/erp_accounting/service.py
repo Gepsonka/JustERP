@@ -211,9 +211,9 @@ async def post_gl_voucher(
     The contract invoices and payments (issues #60/#61) use: every line
     names a live, enabled leaf account with exactly one side non-zero,
     and total debits equal total credits — violations fail with a clear
-    error before anything posts. The deferred ``gl_voucher_balanced``
-    trigger re-checks the sums at commit, so even a partially posted
-    voucher can never commit unbalanced. The caller commits; a rollback
+    error before anything posts. The ``gl_voucher_balanced`` write hook
+    re-checks the sums with the rows, so even a partially posted voucher
+    can never land unbalanced. The caller commits; a rollback
     discards rows, cache changes and locks together.
     """
     if not lines:

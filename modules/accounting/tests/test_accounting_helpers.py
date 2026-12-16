@@ -14,10 +14,10 @@ from uuid import UUID
 
 import asyncpg
 import httpx
+from erp_accounting.guards import register_write_hooks
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
-from erp_accounting.guards import register_write_hooks
 from erp_core.sdk import Table
 from erp_core.testing import (
     clear_module_enabled_cache,
