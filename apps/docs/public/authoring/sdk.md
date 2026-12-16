@@ -320,6 +320,22 @@ tenant_in_conflict=...)`. They return the stored rows as dicts
   needs an entry with a reason in `tools/ci/raw_write_allowlist.toml`;
   prefer the API.
 
+## Audit trail
+
+Every write to a metadata entity table (yours included) leaves one
+`audit.change_log` row per changed row, in the writer's transaction: the
+kernel audits through an after-write hook, so `insert_many`, `update_where`,
+`raw_write` and the document lifecycle are all covered. Nothing to do for
+entity tables. Since SDK 1.2.0:
+
+- `sdk.audit_table("schema.table", redact=("big_column",))` audits a module
+  table that is not an entity (a history or log table created with
+  `core.create_entity_table` but no metadata). Call it at import time, next
+  to the table's declaration. `redact` leaves columns out of the diffs.
+- `with sdk.audit_scrub(): ...` lets an anonymization rewrite the `diff` of
+  old audit rows. Anything else that updates or deletes an audit row is
+  refused, also inside the block.
+
 In unit tests, `memory_engine(tables=InMemoryTables())` (from
 `erp_core.testing`) gives `tx.connection` an in-memory store that runs the
 same write functions, checks and hooks without Postgres;

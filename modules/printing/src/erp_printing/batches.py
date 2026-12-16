@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from typing import Any, Final
 from uuid import UUID
 
-from erp_core.sdk import NOW, Column, Increment, Lt, Table, update
+from erp_core.sdk import NOW, Column, Increment, Lt, Table, audit_table, update
 from erp_core.storage import S3Settings, attachment_key, get_s3_client, presigned_get_url
 
 from erp_printing.pdf import PdfUnavailableError
@@ -161,6 +161,8 @@ PRINT_BATCH: Final = Table(
         "deleted_at",
     ),
 )
+# A batch is no metadata entity: audit it explicitly, as every entity table is.
+audit_table(PRINT_BATCH)
 
 
 async def claim_batch(connection: Any, *, batch_id: UUID, tenant_id: UUID) -> BatchState | None:

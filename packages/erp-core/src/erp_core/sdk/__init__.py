@@ -30,6 +30,10 @@ Surface:
   hooks (:func:`before_write`, :func:`after_write`, :class:`WriteEvent`):
   the single write path for every row a module writes outside the document
   lifecycle (:mod:`erp_core.data.writes`);
+- **audit** (since 1.2.0) — :func:`audit_table` audits a module table that
+  is not a metadata entity (entity tables are audited already), and
+  :func:`audit_scrub` lets an anonymization rewrite old audit diffs
+  (:mod:`erp_core.kernel.audit`);
 - **SQL building blocks** for module aggregates — :mod:`erp_core.sdk.query`;
 - **HTTP helpers** for module routes — :mod:`erp_core.sdk.http`.
 
@@ -83,6 +87,7 @@ from erp_core.data import (
 )
 from erp_core.db import EngineTransaction
 from erp_core.engine import EngineHandle
+from erp_core.kernel.audit import audit_scrub, audit_table
 from erp_core.hooks import HookContext, HookRegistry
 from erp_core.modules.features import FeaturesView
 from erp_core.registries import EngineRegistries, build_engine_registries, get_engine_registries
@@ -141,6 +146,8 @@ __all__ = [
     "WriteHook",
     "WriteSpec",
     "after_write",
+    "audit_scrub",
+    "audit_table",
     "before_write",
     "build_engine_registries",
     "cancel_document",
@@ -170,7 +177,7 @@ __all__ = [
 ]
 
 #: Version of this surface (semver): bump minor to add, major to break.
-SDK_VERSION = "1.1.0"
+SDK_VERSION = "1.2.0"
 
 
 # ---------------------------------------------------------------------------

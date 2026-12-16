@@ -92,43 +92,41 @@ async def load_rows(config: BenchConfig, tenant_ids: dict[str, uuid.UUID]) -> in
     admin = await asyncpg.connect(config.admin_dsn)
     total = 0
     try:
-        await admin.execute("ALTER TABLE crm.customer DISABLE TRIGGER audit_change")
-        try:
-            for plan in config.tenants:
-                tenant_id = tenant_ids[plan.slug]
-                remaining = plan.rows
-                start = 0
-                while remaining > 0:
-                    batch = min(remaining, config.copy_batch_rows)
-                    rows = list(
-                        generate_rows(
-                            tenant_id=str(tenant_id),
-                            start=start,
-                            count=batch,
-                            seed=config.seed,
-                        )
+        # COPY bypasses the engine's write layer, so the rows leave no audit
+        # trail (the audit is a write hook since issue #357).
+        for plan in config.tenants:
+            tenant_id = tenant_ids[plan.slug]
+            remaining = plan.rows
+            start = 0
+            while remaining > 0:
+                batch = min(remaining, config.copy_batch_rows)
+                rows = list(
+                    generate_rows(
+                        tenant_id=str(tenant_id),
+                        start=start,
+                        count=batch,
+                        seed=config.seed,
                     )
-                    records = [(tenant_id, *r[1:]) for r in to_copy_records(rows)]
-                    await admin.copy_records_to_table(
-                        "customer",
-                        records=records,
-                        columns=list(COPY_COLUMNS),
-                        schema_name="crm",
-                    )
-                    total += batch
-                    start += batch
-                    remaining -= batch
-                await admin.execute(
-                    "INSERT INTO core.naming_counter (tenant_id, series_key, last_value)"
-                    " VALUES ($1, $2, $3)"
-                    " ON CONFLICT (tenant_id, series_key)"
-                    " DO UPDATE SET last_value = GREATEST(core.naming_counter.last_value, $3)",
-                    tenant_id,
-                    series_key,
-                    plan.rows,
                 )
-        finally:
-            await admin.execute("ALTER TABLE crm.customer ENABLE TRIGGER audit_change")
+                records = [(tenant_id, *r[1:]) for r in to_copy_records(rows)]
+                await admin.copy_records_to_table(
+                    "customer",
+                    records=records,
+                    columns=list(COPY_COLUMNS),
+                    schema_name="crm",
+                )
+                total += batch
+                start += batch
+                remaining -= batch
+            await admin.execute(
+                "INSERT INTO core.naming_counter (tenant_id, series_key, last_value)"
+                " VALUES ($1, $2, $3)"
+                " ON CONFLICT (tenant_id, series_key)"
+                " DO UPDATE SET last_value = GREATEST(core.naming_counter.last_value, $3)",
+                tenant_id,
+                series_key,
+                plan.rows,
+            )
         await admin.execute("VACUUM (ANALYZE) crm.customer")
     finally:
         await admin.close()

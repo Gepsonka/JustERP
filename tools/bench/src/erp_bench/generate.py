@@ -3,7 +3,7 @@
 Same ``(seed, tenant slug, row offset)`` always yields the same rows, so a
 re-seed after ``cleanup`` reproduces the table content (except surrogate
 ``id``/timestamps, which the database assigns). Bulk loading itself lives
-in :mod:`erp_bench.seed` and deliberately skips the audit trigger and the
+in :mod:`erp_bench.seed` and deliberately skips the audit hook and the
 outbox: those are per-request side effects of the write path, and firing
 them for 1M bulk rows would measure the seed, not the API.
 """
