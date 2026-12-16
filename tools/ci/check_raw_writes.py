@@ -1,7 +1,7 @@
 """Fail when Python code writes to the database outside the engine's data layer.
 
 Every INSERT, UPDATE and DELETE goes through :mod:`erp_core.data.writes`
-(issue #356, ``ARCHITECTURE.md`` §6.5): the layer builds the statement from
+(issue #356, ``ARCHITECTURE.md`` §6.7): the layer builds the statement from
 a declared table, injects the tenant and fires the table's before/after
 write hooks, which is what lets rules move out of database triggers. A
 write statement written by hand bypasses the hooks.
