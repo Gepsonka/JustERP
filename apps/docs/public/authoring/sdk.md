@@ -257,7 +257,7 @@ async def receive(tx, lines):
     await sdk.upsert_many(
         tx.connection,
         STOCK_BIN,
-        [{"item_id": l.item, "warehouse_id": l.warehouse, "qty": l.qty} for l in lines],
+        [{"item_id": line.item, "warehouse_id": line.warehouse, "qty": line.qty} for line in lines],
         conflict=["item_id", "warehouse_id"],
         update={"qty": sdk.AddExcluded(), "updated_at": sdk.NOW},
     )
@@ -267,31 +267,52 @@ async def release(tx, item_ids):
     await sdk.update_where(tx.connection, STOCK_BIN, {"reserved": 0}, {"item_id": sdk.In(item_ids)})
 ```
 
-- **Tables.** `Table("schema.table", columns=(...), key=("id",))`: `columns`
-  are the columns you write; `key` addresses one row (`update`, `delete`)
-  and pairs old and new rows for hooks. Leave `tenant_id` out of values and
-  predicates: the layer sets it from `tx.connection`.
+- **Tables.** Declare each table once, in your module:
+  `Table("schema.table", columns=(...), key=("id",))`. `columns` are the
+  columns you write; `key` addresses one row (`update`, `delete`) and pairs
+  old and new rows for hooks. Leave `tenant_id` out of values and
+  predicates: the layer sets it from `tx.connection`. A second, different
+  definition of the same table name is refused. Kernel tables (`core.*`,
+  `audit.change_log`, `events.outbox`, ...) are already defined in
+  `erp_core.tables`; import them.
 - **Operations.** `insert`, `insert_many`, `update(conn, table, key,
 values, where=...)`, `update_where`, `delete`, `delete_where`, `upsert`,
-  `upsert_many(conflict=..., update=..., conflict_where=...)`. Every one
-  returns the stored rows as dicts (`RETURNING *`). Bulk calls issue one
-  statement per batch.
-- **Values.** Plain values are bound. Expressions: `NOW`, `NowPlus(timedelta)`,
+  `upsert_many(conflict=..., update=..., conflict_where=...,
+tenant_in_conflict=...)`. They return the stored rows as dicts
+  (`RETURNING *`); bulk calls issue one statement per batch. `update=None`
+  is `DO NOTHING` (only inserted rows come back), `conflict=None` skips a
+  row on any unique violation, `conflict_where` names a partial unique
+  index, and `tenant_in_conflict=False` targets a unique key without
+  `tenant_id` (a row of another tenant is never updated).
+- **Values.** Plain values are bound. Expressions: `NOW`,
+  `NowPlus(timedelta)`, `NowMinus(timedelta)`, `Coalesce(value)`,
   `Increment(n)`, `JsonbMerge({...})`, `Append(text)`, `Column("other")`,
-  `Excluded()` and `AddExcluded()` (upserts), `Cast(value, "jsonb")`, `DEFAULT`.
-- **Predicates.** A plain value is `=`, `None` is `IS NULL`; `In`, `NotIn`,
-  `Ne`, `Lt`, `Le`, `Gt`, `Ge`, `Like` compare with a value or a
-  `Column(...)`.
-- **Hooks.** `@sdk.before_write("schema.table")` / `@sdk.after_write(...)`
-  register an `async def hook(event: sdk.WriteEvent)`. It runs in the
-  writer's transaction, once per batch, with `event.changes`, a list of
-  `RowChange(old, new)`; raising in a before hook rolls the transaction back.
-  A table without hooks costs nothing extra.
+  `Excluded()` and `AddExcluded()` (upserts), `Cast(value, "jsonb")`.
+- **Predicates.** A plain value is `=`, `None` is `IS NULL`. `In` and
+  `NotIn` take a list of values; `InRows` matches composite keys
+  (`{("a", "b"): InRows([(1, 2)])}`); `Ne`, `Lt` and `Like` take a value,
+  a `Column(...)` or the database clock (`Lt(NowMinus(timedelta(days=30)))`).
+- **Hooks.** `@sdk.before_write("schema.table", module="yourmodule")` /
+  `@sdk.after_write(...)` register an `async def hook(event: sdk.WriteEvent)`.
+  It runs in the writer's transaction, once per batch, and only for tenants
+  that have your module enabled. A `WriteEvent` carries `table`, `op`
+  (`insert`, `update`, `delete`, `upsert`), `when` (`before`, `after`),
+  `changes` (a list of `RowChange(old, new)`: `old` is `None` for an
+  insert, `new` is `None` for a delete), `assignments` (the `SET` of an
+  update or upsert; `assigned` lists its columns), `connection` (always
+  tenant-scoped), `tenant_id` and `raw` (a `raw_write`). In a before hook,
+  `new` of an update is the old row with the assigned values laid over it
+  (expressions shown unevaluated). A before hook may change the values of
+  inserted rows in `change.new` and add or change `event.assignments` (for
+  example a version bump), which are checked again before the statement
+  runs; raising rolls the whole transaction back. A table without hooks
+  costs nothing extra.
 - **Escape hatch.** A statement the API cannot express (`INSERT ... SELECT`,
   a purge with a sub-select) runs through `sdk.raw_write(conn, table, sql,
-*args, op=..., pre_read=...)`, which still fires the table's hooks. Each use
-  needs an entry with a reason in `tools/ci/raw_write_allowlist.toml`; prefer
-  the API.
+*args, op=..., pre_read=...)`, which returns what the statement returns
+  and still fires the table's hooks (it then needs `RETURNING *`). Each use
+  needs an entry with a reason in `tools/ci/raw_write_allowlist.toml`;
+  prefer the API.
 
 In unit tests, `memory_engine(tables=InMemoryTables())` (from
 `erp_core.testing`) gives `tx.connection` an in-memory store that runs the
