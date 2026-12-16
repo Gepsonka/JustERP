@@ -1,7 +1,0 @@
--- Audit brand asset writes (issue #109, §19).
---
--- ``core.tenant_asset`` arrived in 0060; brand uploads are tenant
--- customizations like theme rows, so they are audited like
--- ``meta.customization``. The audit trail is written by the engine's
--- kernel after-write hook (erp_core.kernel.audit, issue #357), which
--- redacts the ``data`` bytes; this migration has no statement left.
