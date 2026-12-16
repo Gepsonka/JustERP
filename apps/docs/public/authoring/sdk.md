@@ -21,15 +21,24 @@ boundary: module frontends import only `@justerp/engine` and `@justerp/ui`.
   with every engine refactor.
 - **Never import a private kernel name.** `from erp_core.x import _name`
   and `erp_core.x._module` are internal, even when Python lets you.
+- **Test helpers stay in tests.** `erp_core.testing` (the in-memory double,
+  `create_app`) is for `modules/<name>/tests` only, never module sources.
+- **Never provide the backend.** The `erp.sdk` entry-point group belongs
+  to the engine (`erp-api`). A module that declares it is refused at
+  install and build time, and the API and the worker refuse to start when
+  any other distribution declares it.
 - **Pin the SDK version.** `erp_core.sdk.SDK_VERSION` follows semantic
   versioning: a minor release only adds names, a breaking change is a new
   major version with a migration note. A module in its own repository can
   rely on everything listed on this page.
 
-CI enforces the first two rules: `tools/ci/check_module_imports.py` scans
+CI enforces the import rules: `tools/ci/check_module_imports.py` scans
 every Python file under `modules/` and fails the build on an `erp_api`
-import (also through `importlib.import_module`) or a private `erp_core`
-name. Run it locally with:
+import (also through `importlib.import_module`, `__import__`,
+`pytest.importorskip` and `pkgutil.resolve_name`), a private `erp_core`
+name (imported, or as an attribute such as `sdk.backend._x`), or
+`erp_core.testing` in module sources. It is a lint for honest code, not a
+sandbox: in-process modules are trusted code. Run it locally with:
 
 ```bash
 uv run python tools/ci/check_module_imports.py
@@ -38,23 +47,29 @@ uv run python tools/ci/check_module_imports.py
 ## The engine handle
 
 Every document operation takes an `EngineHandle`: the request transaction,
-the frozen registries and the acting user. Build it in your route from the
-request context, the transaction and the registries dependency:
+the frozen registries and the acting user. A module route builds it from the
+request context, the transaction and the registries dependency
+(`RegistriesContext`), then calls the SDK. A complete router module:
 
 ```python
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import UUID
 
 from erp_core.deps import RequestContext, TransactionContext
-from erp_core.sdk import EngineHandle, EngineRegistries, get_engine_registries
-from fastapi import Depends
+from erp_core.permissions import require_permission
+from erp_core.sdk import EngineHandle, EngineRegistries, get_engine_registries, read_document
+from fastapi import APIRouter, Depends
+
+QUALITY_CHECK = "quality.QualityCheck"
 
 RegistriesContext = Annotated[EngineRegistries, Depends(get_engine_registries)]
+router = APIRouter()
 
 
 def _engine(
     ctx: RequestContext, tx: TransactionContext, registries: EngineRegistries
 ) -> EngineHandle:
+    """The engine handle for one module request: tenant, user and roles from the session."""
     return EngineHandle(
         tx=tx,
         registries=registries,
@@ -62,6 +77,17 @@ def _engine(
         user_id=UUID(ctx.user_id),
         roles=tuple(ctx.roles),
     )
+
+
+@router.get("/checks/{check_id}", operation_id="quality_check_read")
+async def read_check(
+    check_id: UUID,
+    ctx: Annotated[RequestContext, Depends(require_permission(QUALITY_CHECK, "read"))],
+    tx: TransactionContext,
+    registries: RegistriesContext,
+) -> dict[str, Any]:
+    """One quality check, read through the single read path (404 when hidden)."""
+    return await read_document(_engine(ctx, tx, registries), QUALITY_CHECK, check_id)
 ```
 
 `engine.tx.connection` is the tenant-scoped connection
@@ -163,9 +189,14 @@ async def test_checks_are_tenant_scoped(docs: InMemoryDocuments) -> None:
 ```
 
 The double keeps documents per tenant (another tenant's id is `NotFound`),
-assigns `id`, `name`, `version` and `docstatus`, enforces the optimistic
-lock and the draft / submitted / cancelled steps, and denies rights you
-switch off with `docs.deny(entity, right)`. It does **not** run metadata
+assigns `id`, `name`, `version` and `docstatus`, and raises the engine's
+errors with the engine's `code` and `params`: standard columns (`id`,
+`name`, `docstatus`, `owner_id`, `created_*`, `modified_*`, ...) in a
+create or patch body are refused as read-only, a stale `version` is a
+`ConflictError` (`stale_version` on patch), a submitted document takes only
+the fields you list in `allow_on_submit=`, and rights you switch off with
+`docs.deny(entity, right)` are `PermissionDenied`. Documents are copied in
+and out of its store, so mutating a returned dict changes nothing. It does **not** run metadata
 validation, hooks, record rules, naming series, audit or the outbox, and
 any database access (`tx.connection`, `erp_core.sdk.query`) raises
 `NoDatabaseError`. Cover those with `db` integration tests, which take the

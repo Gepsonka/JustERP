@@ -158,7 +158,12 @@ an `EngineBackend` that the API app implements in `erp_api/sdk_backend.py`
 and advertises as the `erp.sdk:engine` entry point; `erp.sdk:host` gives
 module integration tests the app (`erp_core.testing.create_app`). The
 kernel therefore never imports `erp_api`, and the worker and CLI reach the
-same implementation through the entry point. `EngineHandle`
+same implementation through the entry point. `create_app` and the
+worker's `run` resolve it at startup, so a missing, duplicate or foreign
+backend stops the process; only the `erp-api` distribution may declare the
+`erp.sdk` group (`erp_core.sdk.backend.select_entry_point`), and module
+installs and builds refuse a module `pyproject.toml` that declares it
+(`erp_core.modules.pydeps.read_module_requirements`). `EngineHandle`
 (`erp_core.engine`) and the engine registries (`erp_core.registries`) are
 kernel types.
 
