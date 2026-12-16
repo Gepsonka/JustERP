@@ -79,12 +79,19 @@ class RowStore:
     """
 
     async def select_locked(
-        self, table: Table, tenant: UUID | None, where: Where
+        self, table: Table, tenant: UUID | None, where: Where, *, delete: bool = False
     ) -> list[dict[str, Any]]:
-        """The rows ``where`` matches, locked for the rest of the transaction."""
+        """The rows ``where`` matches, locked for the rest of the transaction.
+
+        An update locks them ``FOR NO KEY UPDATE``, the lock its own
+        ``UPDATE`` takes, so a foreign-key insert referencing them (``KEY
+        SHARE``) is not blocked; a ``delete`` locks them ``FOR UPDATE``.
+        """
         raise NotImplementedError
 
-    async def select_locked_all_tenants(self, table: Table, where: Where) -> list[dict[str, Any]]:
+    async def select_locked_all_tenants(
+        self, table: Table, where: Where, *, delete: bool = False
+    ) -> list[dict[str, Any]]:
         """The rows of every tenant ``where`` matches, locked (cross-tenant raw writes)."""
         raise NotImplementedError
 
@@ -279,18 +286,20 @@ class SqlStore(RowStore):
 
     @override
     async def select_locked(
-        self, table: Table, tenant: UUID | None, where: Where
+        self, table: Table, tenant: UUID | None, where: Where, *, delete: bool = False
     ) -> list[dict[str, Any]]:
         bind = Binder()
         condition = where_sql(table, where, tenant, bind)
-        sql = f"SELECT * FROM {table.qualified} WHERE {condition} FOR UPDATE"  # noqa: S608 identifiers from the Table, values bound
+        sql = f"SELECT * FROM {table.qualified} WHERE {condition} {_lock(delete=delete)}"  # noqa: S608 identifiers from the Table, values bound
         return await self._fetch(sql, bind.params)
 
     @override
-    async def select_locked_all_tenants(self, table: Table, where: Where) -> list[dict[str, Any]]:
+    async def select_locked_all_tenants(
+        self, table: Table, where: Where, *, delete: bool = False
+    ) -> list[dict[str, Any]]:
         bind = Binder()
         condition = where_sql(table, where, None, bind, all_tenants=True)
-        sql = f"SELECT * FROM {table.qualified} WHERE {condition} FOR UPDATE"  # noqa: S608 identifiers from the Table, values bound
+        sql = f"SELECT * FROM {table.qualified} WHERE {condition} {_lock(delete=delete)}"  # noqa: S608 identifiers from the Table, values bound
         return await self._fetch(sql, bind.params)
 
     @override
@@ -314,7 +323,7 @@ class SqlStore(RowStore):
             )
             sql = (
                 f"SELECT * FROM {table.qualified} WHERE {condition}"  # noqa: S608 identifiers from the Table, values bound
-                f" AND ({columns}) IN ({tuples}) FOR UPDATE"
+                f" AND ({columns}) IN ({tuples}) {_lock(delete=False)}"
             )
             found.extend(await self._fetch(sql, bind.params))
         return found
@@ -418,6 +427,11 @@ class SqlStore(RowStore):
 async def _transaction(connection: Any) -> AsyncIterator[Any]:
     async with connection.transaction() as transaction:
         yield transaction
+
+
+def _lock(*, delete: bool) -> str:
+    """The row lock of a pre-read: the one the write itself would take."""
+    return "FOR UPDATE" if delete else "FOR NO KEY UPDATE"
 
 
 def store_for(connection: Any) -> RowStore:
