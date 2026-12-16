@@ -106,7 +106,7 @@ The `crm` summary route (`modules/crm/src/erp_crm/api.py`) counts visible
 customers per status for the caller. The `read` grant is enforced by
 `require_permission("crm.Customer", "read")`; row visibility uses the same
 record-rule compilation as the generic list endpoint (the
-`erp_api.resource.reporting.record_clause` path: compile the caller's
+`erp_core.sdk.query.record_clause` path: compile the caller's
 filter and `AND` it
 into the query before aggregating, never aggregate first and filter
 later), so hidden rows never reach the counts. Tenant scoping comes from
@@ -147,21 +147,29 @@ the `tenant_id` filter bound on the tenant-scoped connection
   per distribution by `tools/ci/check_minimal_distribution.py`, which
   derives the module list from the repo instead of hardcoding names.
 
-## Report-execution seam (`erp_api.resource.reporting`)
+## The module SDK (`erp_core.sdk`)
 
-A module that executes reports through the generic resource engine —
-visible-rows scope, dot-path projection, multi-measure aggregates —
-imports only the public `erp_api.resource.reporting` seam (issue #294),
-never the engine's `_`-private helpers. The seam re-exports exactly what
-report execution needs (grant gate, record-rule predicate, filter
-compiler, sort resolver, readable-field projection, aggregate field
-resolvers) with identical signatures and semantics.
+Module code reaches the engine only through the module SDK (issue #347;
+the author-facing reference is the public _The module SDK_ page). The
+documents, permissions, validation, SQL building blocks
+(`erp_core.sdk.query`, which replaced the former report-execution seam of
+issue #294) and HTTP helpers (`erp_core.sdk.http`) are thin wrappers over
+an `EngineBackend` that the API app implements in `erp_api/sdk_backend.py`
+and advertises as the `erp.sdk:engine` entry point; `erp.sdk:host` gives
+module integration tests the app (`erp_core.testing.create_app`). The
+kernel therefore never imports `erp_api`, and the worker and CLI reach the
+same implementation through the entry point. `EngineHandle`
+(`erp_core.engine`) and the engine registries (`erp_core.registries`) are
+kernel types.
 
-Stability promise: the kernel may refactor its internals at any time,
-but the seam's names keep their signatures and semantics; a breaking
-change rides a major version with a migration note. Verify with
-`grep -rn "from erp_api" modules/<name>/src` — every imported name
-must be public (no leading underscore).
+Stability promise: `erp_core.sdk.SDK_VERSION` is semver. The engine's
+internals behind the adapter may change at any time; the SDK's names keep
+their signatures and semantics, and a breaking change is a major version
+with a migration note. When you add an engine capability modules need,
+add it to the `EngineBackend` protocol, the adapter and the SDK wrapper
+together (mypy checks the adapter's conformance), and document it on the
+public page. `tools/ci/check_module_imports.py` (CI job `tenant-sql`)
+fails on any `erp_api` import or private `erp_core` name under `modules/`.
 
 ## Testing a module route
 

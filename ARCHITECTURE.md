@@ -787,6 +787,8 @@ In Frappe/ERPNext, an app cannot run without a bench that someone assembles by h
 
 A module repository depends on the platform only through these artifacts, by version range (`platform: ">=0.4,<0.5"` in `module.yaml`). It never needs the JustERP monorepo.
 
+**The backend module API.** A module backend reaches the engine only through the module SDK, `erp_core.sdk` (documents, the engine handle, registries, field validation, errors, the SQL building blocks in `erp_core.sdk.query` and the HTTP helpers in `erp_core.sdk.http`), plus the public `erp_core` modules. Its surface is versioned with semver (`SDK_VERSION`) and documented in the public module-authoring pages. Modules never import the API app (`erp_api`) or a `_private` kernel name; CI enforces both for module sources and tests (`tools/ci/check_module_imports.py`). The API app implements the SDK and advertises it through the `erp.sdk` entry points, so the kernel never imports the app, and `erp_core.testing` provides an in-memory double so most module tests run without a database. Module frontends have the same boundary: they import only `@justerp/engine` and `@justerp/ui`.
+
 **Layout of a module repository** (created by `erp module new`; same as 9.1, plus the dev and CI files):
 
 ```

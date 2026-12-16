@@ -65,6 +65,7 @@ const sidebars: SidebarsConfig = {
       link: { type: "doc", id: "authoring/index" },
       items: [
         "authoring/index",
+        "authoring/sdk",
         "authoring/definition",
         "authoring/features",
         "authoring/ledgers",
