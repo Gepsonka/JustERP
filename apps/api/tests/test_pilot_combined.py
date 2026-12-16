@@ -3,8 +3,8 @@
 Buys ``item_b`` through the approved purchase flow (bin 0 -> 10),
 sells 4 through the quote-to-delivery flow (bin 10 -> 6), and asserts
 the final balance plus the append-only ledger: the API refuses writes
-to ledger rows (403, no write/delete grant for any role) and direct
-SQL UPDATE/DELETE as the engine role fails at the database trigger.
+to ledger rows (403, no write/delete grant for any role) and an UPDATE or
+DELETE through the engine's data layer fails at the kernel's ledger rule.
 """
 
 from __future__ import annotations
@@ -16,6 +16,8 @@ from uuid import UUID
 import asyncpg
 import pytest
 import pytest_asyncio
+from erp_core.data import Table, TenantConnection, delete, update
+from erp_core.kernel.document_guards import DocumentRuleError, load_document_hooks
 from pilot_fixture import (
     ADMIN_DSN,
     ENGINE_DSN,
@@ -151,18 +153,18 @@ async def test_pilot_buy_then_sell_keeps_the_bin_and_ledger(pilot: dict[str, Any
 
         engine = await asyncpg.connect(ENGINE_DSN)
         try:
-            # The engine role hits the append-only trigger directly.
+            # Below the API, the data layer hits the kernel's append-only rule.
+            await load_document_hooks(engine)
+            scoped = TenantConnection(engine, tenant_id)
+            entries = Table("inventory.stock_ledger_entry", columns=("qty",), register=False)
             async with engine.transaction():
-                with pytest.raises(asyncpg.PostgresError, match="append-only"):
-                    await engine.execute(
-                        "UPDATE inventory.stock_ledger_entry SET qty = 999 WHERE id = $1",
-                        ledger_id,
-                    )
+                with pytest.raises(DocumentRuleError) as refused:
+                    await update(scoped, entries, ledger_id, {"qty": 999})
+                assert "append-only" in refused.value.reason
             async with engine.transaction():
-                with pytest.raises(asyncpg.PostgresError, match="append-only"):
-                    await engine.execute(
-                        "DELETE FROM inventory.stock_ledger_entry WHERE id = $1", ledger_id
-                    )
+                with pytest.raises(DocumentRuleError) as refused:
+                    await delete(scoped, entries, ledger_id)
+                assert "append-only" in refused.value.reason
         finally:
             await engine.close()
 

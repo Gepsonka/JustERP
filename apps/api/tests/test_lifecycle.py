@@ -20,11 +20,12 @@ import asyncpg
 import httpx
 import pytest
 import pytest_asyncio
-from asyncpg.exceptions import RaiseError
 from erp_api.main import create_app
 from erp_api.resource import lifecycle
+from erp_core.data import Table, TenantConnection, update
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
+from erp_core.kernel.document_guards import DocumentRuleError, load_document_hooks
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.testing import create_identity_user, delete_identity_user
 from fastapi import FastAPI
@@ -41,6 +42,10 @@ pytestmark = pytest.mark.db
 
 WIDGET = "t99.Widget"
 COMPANY = "core.Company"
+#: The scratch widget table as another data-layer writer sees it.
+_WIDGET_TABLE = Table(
+    "t99.widget", columns=("widget_name", "phone", "version", "modified_at"), register=False
+)
 
 
 async def _make_member(admin: asyncpg.Connection, tag: str, roles: list[str]) -> dict[str, Any]:
@@ -396,8 +401,8 @@ async def test_delete_rules(members: dict[str, Any]) -> None:
     assert (await _request(app, "GET", f"/api/v1/resource/{WIDGET}/{doc['id']}")).status_code == 404
 
 
-async def test_trigger_rejects_direct_db_writes(members: dict[str, Any]) -> None:
-    """The immutability backstop fires below the API: direct UPDATEs fail."""
+async def test_data_layer_rejects_writes_to_submitted_documents(members: dict[str, Any]) -> None:
+    """The immutability backstop fires below the API: data-layer UPDATEs fail."""
     admin = await _admin_conn()
     try:
         app = _app_for(members["users"]["admin"], ("Tenant Admin",))
@@ -411,12 +416,17 @@ async def test_trigger_rejects_direct_db_writes(members: dict[str, Any]) -> None
             )
         ).json()
         assert submitted["docstatus"] == 1
-        with pytest.raises(RaiseError) as exc:
-            await admin.execute(
-                "UPDATE t99.widget SET widget_name = 'Bypass' WHERE id = $1",
+        await load_document_hooks(admin)
+        with pytest.raises(DocumentRuleError) as exc:
+            await update(
+                TenantConnection(admin, members["tenant_id"]),
+                _WIDGET_TABLE,
                 UUID(doc["id"]),
+                {"widget_name": "Bypass"},
             )
-        assert exc.value.sqlstate == "P0001"
+        assert (
+            exc.value.reason == "Cannot change t99.widget document: it is submitted and immutable"
+        )
     finally:
         await admin.close()
 
@@ -455,8 +465,12 @@ async def test_stale_submit_after_concurrent_commit(
         result = await original(*args, **kwargs)
         conn = await _admin_conn()
         try:
-            await conn.execute(
-                "UPDATE t99.widget SET phone = '+31-20-7654321' WHERE id = $1", UUID(doc["id"])
+            # Another writer through the data layer: the kernel bumps the version.
+            await update(
+                TenantConnection(conn, members["tenant_id"]),
+                _WIDGET_TABLE,
+                UUID(doc["id"]),
+                {"phone": "+31-20-7654321"},
             )
         finally:
             await conn.close()

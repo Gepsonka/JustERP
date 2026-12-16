@@ -404,6 +404,28 @@ async def test_anonymization_may_rewrite_personal_values_only(conn: TenantConnec
     assert "submitted to docstatus 0" in await _refusal(_set(conn, scrubbed, docstatus=0))
 
 
+async def test_anonymization_covers_cancelled_rows_and_tenant_custom_fields(
+    conn: TenantConnection,
+) -> None:
+    row = await _doc(conn, docstatus=2, secret="s", custom=json.dumps({"t_note": "call"}))
+    await conn.execute(
+        "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
+        " VALUES ($1, 't358.Doc', 'custom_field', $2::jsonb)",
+        conn.tenant_id,
+        json.dumps({"name": "t_note", "type": "data", "personal_data": True}),
+    )
+    await conn.execute("SELECT set_config('app.anonymize_entity', 't358.Doc', true)")
+    scrubbed = await _set(conn, row, secret="***", custom=json.dumps({"t_note": "***"}))
+    assert scrubbed["secret"] == "***"
+    assert await _refusal(_set(conn, scrubbed, custom=json.dumps({"other": "x"}))) == (
+        "Cannot change t358.doc document: it is cancelled and read-only"
+    )
+    # Ledger entries have no exception at all.
+    await conn.execute("SELECT set_config('app.anonymize_entity', 't358.Entry', true)")
+    entry = await insert(conn, ENTRY, {"name": _name(), "amount": Decimal(1)})
+    assert "append-only" in await _refusal(update(conn, ENTRY, entry["id"], {"amount": 0}))
+
+
 # ---------------------------------------------------------------------------
 # Child rows: the parent must be a draft
 # ---------------------------------------------------------------------------
