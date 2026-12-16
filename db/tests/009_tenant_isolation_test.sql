@@ -169,8 +169,9 @@ select is_empty(
       and pg_temp.iso_has_any('erp_worker', c.oid)
       and (n.nspname, c.relname) not in (
         ('events', 'outbox'), ('events', 'dead_letters'),
-        ('events', 'schedule_state'), ('core', 'tenant'))$$,
-  'erp_worker holds privileges only on the outbox, dead letters, schedule state and the tenant list');
+        ('events', 'schedule_state'), ('core', 'tenant'), ('audit', 'change_log'))$$,
+  'erp_worker holds privileges only on the outbox, dead letters, schedule state, the tenant list'
+  ' and the audit log it maintains the partitions of (its owner, migration 0071)');
 select is(
   (select array_agg(a.attname::text order by a.attname) from pg_attribute a
     where a.attrelid = 'core.tenant'::regclass and a.attnum > 0 and not a.attisdropped

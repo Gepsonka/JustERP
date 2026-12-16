@@ -190,7 +190,13 @@ async def test_insert_update_delete_leave_one_row_each(
                 conn,
                 AUDITED,
                 row["id"],
-                {"title": "second", "secret": "other", "modified_at": NOW, "version": Increment(1)},
+                {
+                    "title": "second",
+                    "custom": json.dumps({"tier": "gold"}),
+                    "secret": "other",
+                    "modified_at": NOW,
+                    "version": Increment(1),
+                },
             )
             # Bookkeeping only (and a redacted column): nothing to log.
             await update(
@@ -209,7 +215,10 @@ async def test_insert_update_delete_leave_one_row_each(
     assert log[0]["diff"]["amount"] == 10.5
     assert log[0]["diff"]["payload"] == {"nested": {"n": 1.5}, "list": [1, "x"]}
     assert log[0]["diff"]["blob"] == "\\x00ff"
-    assert log[1]["diff"] == {"title": {"old": "first", "new": "second"}}
+    assert log[1]["diff"] == {
+        "title": {"old": "first", "new": "second"},
+        "custom": {"old": {}, "new": {"tier": "gold"}},
+    }
     assert log[2]["diff"]["title"] == "second"
     assert log[2]["diff"]["version"] == 9
     # Exact numeric text, as to_jsonb keeps the scale.
@@ -419,7 +428,26 @@ async def test_kernel_and_entity_tables_are_audited(
     admin: asyncpg.Connection, engine: asyncpg.Connection
 ) -> None:
     """The kernel list at import, every meta.entity table once loaded."""
-    assert set(KERNEL_AUDITED_TABLES) <= audited_tables()
+    # The tables the 0019/0031/0032/0033/0041/0061/0063 triggers audited.
+    kernel = {
+        "core.role",
+        "core.user_role",
+        "core.user_permission",
+        "core.role_profile",
+        "core.role_profile_role",
+        "core.user_role_profile",
+        "core.module_profile",
+        "core.user_module_profile",
+        "core.doc_share",
+        "core.tenant_member",
+        "core.invitation",
+        "core.tenant_asset",
+        "meta.customization",
+        "meta.permission",
+        "meta.record_rule",
+    }
+    assert set(KERNEL_AUDITED_TABLES) == kernel
+    assert kernel <= audited_tables()
     assert KERNEL_AUDITED_TABLES["core.tenant_asset"] == frozenset({"data"})
     await ensure_entity_audit(TenantConnection(engine, uuid.uuid4()))
     entity_tables = {

@@ -15,7 +15,7 @@
 -- same exception for child rows of submitted parents.
 -- Run with `erp db test`.
 begin;
-select plan(28);
+select plan(26);
 
 -- Catalog: the flag the trigger, the sync and the compiler read.
 select has_column('meta', 'field', 'personal_data',
@@ -70,12 +70,8 @@ select is(
     where entity_key = 't44.Doc' and personal_data and is_active), 3,
   'three t44.Doc fields are flagged personal_data');
 
--- The audit scrub guard exists and stays out of client hands.
-select has_trigger('audit', 'change_log', 'change_log_scrub_guard',
-  'change_log carries the scrub guard');
-select ok(
-  not has_function_privilege('public', 'audit.reject_unsafe_change_log_update()', 'execute'),
-  'public cannot execute the scrub guard');
+-- The audit scrub guard is the kernel's before-write hook on
+-- audit.change_log now (packages/erp-core/tests/test_audit.py).
 
 -- As the engine role, like the API path.
 grant usage on schema extensions to erp_engine; -- pgTAP functions; rolled back with the test

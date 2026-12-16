@@ -3,7 +3,7 @@
 -- shared database. Platform migration 0049 owns the table (the kernel,
 -- ARCHITECTURE.md §9.11); it exists here after migrations run.
 begin;
-select plan(17);
+select plan(16);
 
 -- Table and comment-specific columns ----------------------------------------
 select has_table('core', 'comment', 'core.comment exists');
@@ -25,7 +25,7 @@ select is(
     where table_schema = 'core' and table_name = 'comment' and column_name = 'mentions'),
   $$'[]'::jsonb$$, 'mentions defaults to an empty list');
 
--- Tenant isolation, grants, audit --------------------------------------------
+-- Tenant isolation, grants (the audit is the engine's write hook) --------------
 
 select table_privs_are('core', 'comment', 'erp_engine',
   array['SELECT', 'INSERT', 'UPDATE', 'DELETE'], 'engine keeps full access on comment');
@@ -35,7 +35,6 @@ select ok(not has_table_privilege('public', 'core.comment',
   'select, insert, update, delete, truncate, references, trigger'),
   'public has no privileges on comment');
 
-select has_trigger('core', 'comment', 'audit_change', 'audit trigger kept');
 select has_trigger('core', 'comment', 'lifecycle_immutable', 'lifecycle trigger kept');
 
 -- Metadata: a real entity with a Tenant Admin grant ---------------------------
