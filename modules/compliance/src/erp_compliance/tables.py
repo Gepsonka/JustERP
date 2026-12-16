@@ -3,7 +3,7 @@
 Every helper takes the request's tenant-scoped engine connection and
 filters by ``tenant_id`` exactly as for business tables: an id from another
 tenant reads as missing (404), never as forbidden. The anonymization log
-is append-only (no update/delete grant, and the before-write hooks of
+is append-only (no update/delete grant, and the before-write hook of
 :mod:`erp_compliance.guards`, imported below); these helpers only ever
 insert into it.
 """
@@ -656,7 +656,7 @@ async def list_log(
     return rendered
 
 
-# The append-only guards register on the tables above: importing them here
+# The append-only guard registers on the log table above: importing them here
 # puts them in place for every writer of the compliance tables.
 from erp_compliance import guards as _guards  # noqa: E402
 

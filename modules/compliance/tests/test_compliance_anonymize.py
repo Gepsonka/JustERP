@@ -12,6 +12,7 @@ closed.
 from __future__ import annotations
 
 import json
+import os
 import uuid
 from typing import Any
 from uuid import UUID
@@ -20,8 +21,17 @@ import asyncpg
 import pytest
 from compliance_testkit import ADMIN_DSN, FakeS3, app_for, request, storage_key_for
 from erp_compliance.anonymize import placeholder_for
+from erp_compliance.tables import ANONYMIZATION_LOG
+from erp_core import errors
+from erp_core.sdk import TenantConnection, audit_scrub, delete_where, insert, update, update_where
+from erp_core.tables import CHANGE_LOG
 
 pytestmark = pytest.mark.db
+
+
+ENGINE_DSN = os.environ.get(
+    "ENGINE_DATABASE_URL", "postgresql://erp_engine:postgres@127.0.0.1:55433/justerp"
+)
 
 
 async def _admin() -> asyncpg.Connection:
@@ -603,36 +613,43 @@ async def test_attachments_deleted_only_on_request(seed: dict[str, Any]) -> None
 
 
 async def test_anonymization_log_is_append_only(seed: dict[str, Any]) -> None:
-    """The audit trail cannot be rewritten, even by a superuser session."""
+    """The audit trail cannot be rewritten: refused by the write hooks and the grants."""
     admin = await _admin()
+    engine = await asyncpg.connect(ENGINE_DSN)
     try:
         tenant_a = seed["tenant_a"]
-        person_id = await _insert_person(
-            admin, tenant_a["tenant_id"], "PRS-LG", "log@example.com", "+31-6-750"
-        )
+        tenant_id = tenant_a["tenant_id"]
+        person_id = await _insert_person(admin, tenant_id, "PRS-LG", "log@example.com", "+31-6-750")
         app = app_for(tenant_a, FakeS3())
         _, run = await _preview(
             app, {"kind": "document", "entity": "t71.Person", "document_id": str(person_id)}
         )
         executed = await _execute(app, run["id"], run["confirmation"])
         assert executed.status_code == 200, executed.text
-        with pytest.raises(asyncpg.exceptions.PostgresError):
-            await admin.execute(
-                "UPDATE compliance.anonymization_log SET rows_affected = 0 WHERE run_id = $1",
-                UUID(run["id"]),
-            )
-        with pytest.raises(asyncpg.exceptions.PostgresError):
-            await admin.execute(
-                "DELETE FROM compliance.anonymization_log WHERE run_id = $1", UUID(run["id"])
+        run_id = UUID(run["id"])
+        # The compliance write hook (issue #357) refuses even a session whose
+        # grants would allow it (a superuser) when it writes through the layer.
+        conn = TenantConnection(admin, tenant_id)
+        with pytest.raises(errors.ImmutableDocument, match="append-only"):
+            await update_where(conn, ANONYMIZATION_LOG, {"rows_affected": 0}, {"run_id": run_id})
+        with pytest.raises(errors.ImmutableDocument, match="append-only"):
+            await delete_where(conn, ANONYMIZATION_LOG, {"run_id": run_id})
+        # The engine role holds no update or delete grant on the log either.
+        with pytest.raises(asyncpg.exceptions.InsufficientPrivilegeError):
+            await engine.execute(
+                "UPDATE compliance.anonymization_log SET rows_affected = 0"
+                " WHERE tenant_id = $1 AND run_id = $2",
+                tenant_id,
+                run_id,
             )
         assert (
             await admin.fetchval(
-                "SELECT count(*) FROM compliance.anonymization_log WHERE run_id = $1",
-                UUID(run["id"]),
+                "SELECT count(*) FROM compliance.anonymization_log WHERE run_id = $1", run_id
             )
             == 1
         )
     finally:
+        await engine.close()
         await admin.close()
 
 
@@ -902,61 +919,59 @@ async def test_anonymize_setting_does_not_leak_across_requests(seed: dict[str, A
 
 
 async def test_audit_scrub_guard_rejects_unsafe_updates(seed: dict[str, Any]) -> None:
-    """The diff grant's second gate, exercised where each check bites.
+    """The audit log's append-only hook, exercised where each check bites.
 
-    As ``erp_engine`` (the realistic path) a ``diff`` rewrite without
-    the setting is rejected and with it succeeds; the grant itself stops
-    ``actor``/``action`` writes there, so the guard's own column check
-    is proven as superuser, where grants pass and only the trigger
-    judges. Neutering the guard (or either of its checks) lets a
-    forbidden write through and fails this test.
+    As ``erp_engine`` (the realistic path) a ``diff`` rewrite outside
+    ``audit_scrub`` is refused and inside it succeeds; the grant itself
+    stops ``actor``/``action`` writes there, so the hook's own column check
+    is proven on a superuser session, where grants pass and only the hook
+    judges. Neutering the hook (or either of its checks) lets a forbidden
+    write through and fails this test (issue #357, formerly a trigger).
     """
     admin = await _admin()
+    engine = await asyncpg.connect(ENGINE_DSN)
+    # Everything below rolls back: the fixture stays pristine.
+    admin_tx, engine_tx = admin.transaction(), engine.transaction()
+    await admin_tx.start()
+    await engine_tx.start()
     try:
-        tenant_a = seed["tenant_a"]
-        await _insert_person(
-            admin, tenant_a["tenant_id"], "PRS-GR", "guard@example.com", "+31-6-912"
+        tenant_id = seed["tenant_a"]["tenant_id"]
+        as_engine = TenantConnection(engine, tenant_id)
+        row = await insert(
+            as_engine,
+            CHANGE_LOG,
+            {"entity": "t71.person", "action": "insert", "diff": json.dumps({"a": 1})},
         )
-        async with admin.transaction():
-            # Everything below rolls back: the fixture stays pristine.
-            await admin.execute("SET ROLE erp_engine")
-            row = await admin.fetchrow(
-                "SELECT id, action FROM audit.change_log WHERE tenant_id = $1 LIMIT 1",
-                tenant_a["tenant_id"],
+        key = (row["id"], row["created_at"])
+        with pytest.raises(errors.ImmutableDocument, match="anonymization service"):
+            await update(as_engine, CHANGE_LOG, key, {"diff": "{}"})
+        with audit_scrub():
+            assert await update(as_engine, CHANGE_LOG, key, {"diff": "{}"}) is not None
+        # Grants pass for a superuser, so only the hook judges the column
+        # check: actor/action stay refused inside the scrub.
+        as_admin = TenantConnection(admin, tenant_id)
+        own = await insert(
+            as_admin,
+            CHANGE_LOG,
+            {"entity": "t71.person", "action": "insert", "diff": json.dumps({"b": 2})},
+        )
+        own_key = (own["id"], own["created_at"])
+        with audit_scrub(), pytest.raises(errors.ImmutableDocument, match="only rewrite"):
+            await update(as_admin, CHANGE_LOG, own_key, {"actor": uuid.uuid4()})
+        with audit_scrub(), pytest.raises(errors.ImmutableDocument, match="only rewrite"):
+            await update(as_admin, CHANGE_LOG, own_key, {"action": "delete"})
+        # The engine's grant stops the other columns before any hook.
+        with pytest.raises(asyncpg.exceptions.InsufficientPrivilegeError):
+            await engine.execute(
+                "UPDATE audit.change_log SET actor = $2 WHERE tenant_id = $1 AND id = $3",
+                tenant_id,
+                uuid.uuid4(),
+                row["id"],
             )
-            assert row is not None
-            # The raise must escape the savepoint (rollback) before the
-            # assertion: catching it inside would leave RELEASE to fail
-            # on the aborted transaction.
-            with pytest.raises(asyncpg.RaiseError) as no_setting:
-                async with admin.transaction():
-                    await admin.execute(
-                        "UPDATE audit.change_log SET diff = '{}' WHERE id = $1", row["id"]
-                    )
-            assert no_setting.value.sqlstate == "P0001"
-            await admin.execute("SELECT set_config('app.anonymize_entity', 't71.Person', true)")
-            await admin.execute("UPDATE audit.change_log SET diff = '{}' WHERE id = $1", row["id"])
-            await admin.execute("RESET ROLE")
-            # Grants pass for superuser, so only the trigger judges the
-            # column check: actor/action stay rejected with the setting.
-            other_action = "delete" if row["action"] != "delete" else "insert"
-            with pytest.raises(asyncpg.RaiseError) as actor_write:
-                async with admin.transaction():
-                    await admin.execute(
-                        "UPDATE audit.change_log SET actor = $2 WHERE id = $1",
-                        row["id"],
-                        uuid.uuid4(),
-                    )
-            assert actor_write.value.sqlstate == "P0001"
-            with pytest.raises(asyncpg.RaiseError) as action_write:
-                async with admin.transaction():
-                    await admin.execute(
-                        "UPDATE audit.change_log SET action = $2 WHERE id = $1",
-                        row["id"],
-                        other_action,
-                    )
-            assert action_write.value.sqlstate == "P0001"
     finally:
+        await engine_tx.rollback()
+        await admin_tx.rollback()
+        await engine.close()
         await admin.close()
 
 
