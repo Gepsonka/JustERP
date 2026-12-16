@@ -12,15 +12,8 @@ from erp_core.metadata.compiler import CompiledEntity, CompiledField, get_compil
 from erp_api.models import WriteSpec, get_write_spec
 from erp_api.resource.children import _load_child_rows
 from erp_api.resource.common import _ENTITY_KEY, _LINK_TYPES, _row_to_document, _split_table
-from erp_api.resource.compiled import (
-    CompiledRequest,
-    EngineHandle,
-    _bundle_for,
-    _ensure_any_grant,
-    _qualified,
-    _record_clause,
-    check_user_permission_links,
-)
+from erp_core.engine import EngineHandle
+from erp_api.resource.compiled import CompiledRequest, _bundle_for, _ensure_any_grant, _qualified, _record_clause, check_user_permission_links
 
 
 # ---------------------------------------------------------------------------

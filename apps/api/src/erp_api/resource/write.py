@@ -41,20 +41,8 @@ from erp_api.resource.common import (
     _json_default,
     _split_table,
 )
-from erp_api.resource.compiled import (
-    CompiledRequest,
-    EngineHandle,
-    _build_controller,
-    _bundle_for,
-    _ensure_any_grant,
-    _field_levels,
-    _flush_hook_side_effects,
-    _qualified,
-    _reject_unwritable_fields,
-    reject_ledger_write,
-    share_field_union,
-    user_permission_link_defaults,
-)
+from erp_core.engine import EngineHandle
+from erp_api.resource.compiled import CompiledRequest, _build_controller, _bundle_for, _ensure_any_grant, _field_levels, _flush_hook_side_effects, _qualified, _reject_unwritable_fields, reject_ledger_write, share_field_union, user_permission_link_defaults
 from erp_api.resource.errors import (
     _column_types,
     _unique_index_columns,

@@ -47,15 +47,8 @@ from erp_api.resource.common import (
     CHILD_LINK_COLUMNS,
     _check_entity_key,
 )
-from erp_api.resource.compiled import (
-    EngineHandle,
-    _bundle_for,
-    _ensure_any_grant,
-    _qualified,
-    _read_spec,
-    _readable_names,
-    _record_clause,
-)
+from erp_core.engine import EngineHandle
+from erp_api.resource.compiled import _bundle_for, _ensure_any_grant, _qualified, _read_spec, _readable_names, _record_clause
 
 _TIMELINE_LIMIT_DEFAULT = 50
 _TIMELINE_LIMIT_MAX = 200

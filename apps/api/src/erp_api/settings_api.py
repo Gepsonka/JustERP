@@ -28,9 +28,9 @@ from fastapi.responses import JSONResponse
 from fastapi.routing import APIRouter
 
 from erp_api.ratelimit import require_rate_limit
-from erp_api.registries import EngineRegistries, get_engine_registries
+from erp_core.registries import EngineRegistries, get_engine_registries
 from erp_api.resource.common import _json_body
-from erp_api.resource.compiled import EngineHandle
+from erp_core.engine import EngineHandle
 from erp_api.resource.read import read_document
 from erp_api.resource.write import ensure_settings_document, patch_document
 

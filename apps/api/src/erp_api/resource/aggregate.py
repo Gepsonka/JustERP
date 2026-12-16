@@ -48,15 +48,8 @@ from uuid import UUID
 from erp_core import errors
 
 from erp_api.resource.common import _check_identifier, _offset_placeholders
-from erp_api.resource.compiled import (
-    EngineHandle,
-    _bundle_for,
-    _ensure_any_grant,
-    _qualified,
-    _read_spec,
-    _readable_names,
-    _record_clause,
-)
+from erp_core.engine import EngineHandle
+from erp_api.resource.compiled import _bundle_for, _ensure_any_grant, _qualified, _read_spec, _readable_names, _record_clause
 from erp_api.resource.filters import _compile_list_filter
 
 _AGGREGATE_LIMIT_DEFAULT = 10

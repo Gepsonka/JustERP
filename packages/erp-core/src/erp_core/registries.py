@@ -1,6 +1,8 @@
-"""Engine registries for the API: controllers and hooks from installed modules.
+"""Engine registries: controllers, hooks, services and features from installed modules.
 
-``ARCHITECTURE.md`` §9.4, §10: the API builds one controller registry and
+Part of the kernel's module system (moved here from the API app for the
+module SDK, issue #347, so module code and the worker reach it without
+importing ``erp_api``). ``ARCHITECTURE.md`` §9.4, §10: the API builds one controller registry and
 one hook registry at startup from the installed modules (entry-point
 discovery, resolved and frozen by ``register_modules``) and passes them to
 the generic resource routes. Tests inject their own registries through

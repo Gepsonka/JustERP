@@ -25,7 +25,7 @@ import httpx
 import pytest
 import pytest_asyncio
 from erp_api.main import create_app
-from erp_api.registries import EngineRegistries
+from erp_core.registries import EngineRegistries
 from erp_core.controllers import ControllerRegistry
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context

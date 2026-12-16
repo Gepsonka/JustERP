@@ -39,7 +39,7 @@ from erp_api.resource.comments import (
     patch_comment,
 )
 from erp_api.resource.common import CHILD_LINK_COLUMNS
-from erp_api.resource.compiled import CompiledRequest, EngineHandle
+from erp_api.resource.compiled import CompiledRequest
 from erp_api.resource.errors import (
     check_text_values,
     coerce_column_values,
@@ -62,7 +62,6 @@ from erp_api.resource.write import RequestHookContext, create_document, patch_do
 __all__ = [
     "CHILD_LINK_COLUMNS",
     "CompiledRequest",
-    "EngineHandle",
     "RequestHookContext",
     "_parse_order_by",
     "amend_document",

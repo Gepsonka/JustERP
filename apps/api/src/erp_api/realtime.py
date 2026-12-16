@@ -48,9 +48,10 @@ from fastapi.responses import StreamingResponse
 from fastapi.routing import APIRouter
 
 from erp_api.ratelimit import rate_limit_headers, require_rate_limit
-from erp_api.registries import EngineRegistries, get_engine_registries
+from erp_core.registries import EngineRegistries, get_engine_registries
 from erp_api.resource.common import _check_entity_key
-from erp_api.resource.compiled import EngineHandle, _ensure_any_grant
+from erp_core.engine import EngineHandle
+from erp_api.resource.compiled import _ensure_any_grant
 
 logger = logging.getLogger(__name__)
 

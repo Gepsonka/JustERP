@@ -32,18 +32,8 @@ from erp_api.resource.common import (
     _parse_json_object,
     _split_table,
 )
-from erp_api.resource.compiled import (
-    CompiledRequest,
-    EngineHandle,
-    _bundle_for,
-    _ensure_any_grant,
-    _field_levels,
-    _qualified,
-    _readable_names,
-    _record_clause,
-    level0_field_names,
-    shared_document_ids,
-)
+from erp_core.engine import EngineHandle
+from erp_api.resource.compiled import CompiledRequest, _bundle_for, _ensure_any_grant, _field_levels, _qualified, _readable_names, _record_clause, level0_field_names, shared_document_ids
 
 # ---------------------------------------------------------------------------
 # Dot-path joins (issue #25, §12)

@@ -23,7 +23,7 @@ from fastapi.routing import APIRouter
 from pydantic import BaseModel, Field
 
 from erp_api.ratelimit import require_rate_limit
-from erp_api.registries import EngineRegistries, get_engine_registries
+from erp_core.registries import EngineRegistries, get_engine_registries
 
 router = APIRouter(prefix="/api/v1/meta", tags=["meta"], dependencies=[Depends(require_rate_limit)])
 

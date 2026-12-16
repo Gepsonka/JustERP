@@ -11,6 +11,7 @@ from uuid import UUID
 from erp_core import errors
 from erp_core.controllers import Controller
 from erp_core.deps import CurrentContext, TransactionContext
+from erp_core.engine import EngineHandle
 from erp_core.filters import compile_filter, compile_to_sql
 from erp_core.metadata.compiler import CompiledEntity, get_compiled_entity
 from erp_core.permissions import (
@@ -27,7 +28,7 @@ from erp_core.permissions import (
 )
 
 from erp_api.models import READABLE_STANDARD_FIELDS, WriteSpec, get_write_spec
-from erp_api.registries import EngineRegistries
+from erp_core.registries import EngineRegistries
 from erp_api.resource.common import (
     CHILD_LINK_COLUMNS,
     _check_entity_key,
@@ -44,28 +45,6 @@ if TYPE_CHECKING:
     from erp_core.services import ServiceRegistry
 
     from erp_api.resource.write import RequestHookContext
-
-
-@dataclass
-class EngineHandle:
-    """What nested engine calls need: transaction, registries, actor."""
-
-    tx: TransactionContext
-    registries: EngineRegistries
-    tenant_id: UUID
-    user_id: UUID
-    roles: tuple[str, ...] = ()
-    permissions: PermissionStore = field(default_factory=PermissionStore)
-
-    @property
-    def features(self) -> FeaturesView:
-        """Tenant-scoped feature facade for this request (§9.12)."""
-        return self.tx.features
-
-    @property
-    def services(self) -> ServiceRegistry:
-        """Process-wide services; ``services.optional(name)`` never raises."""
-        return self.registries.services
 
 
 # ---------------------------------------------------------------------------

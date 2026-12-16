@@ -28,20 +28,8 @@ from erp_api.resource.common import (
     _offset_placeholders,
     _row_to_document,
 )
-from erp_api.resource.compiled import (
-    CompiledRequest,
-    EngineHandle,
-    _bundle_for,
-    _ensure_any_grant,
-    _qualified,
-    _read_spec,
-    _readable_names,
-    _record_clause,
-    _strip_unreadable,
-    level0_field_names,
-    share_field_union,
-    shared_document_ids,
-)
+from erp_core.engine import EngineHandle
+from erp_api.resource.compiled import CompiledRequest, _bundle_for, _ensure_any_grant, _qualified, _read_spec, _readable_names, _record_clause, _strip_unreadable, level0_field_names, share_field_union, shared_document_ids
 from erp_api.resource.filters import _compile_list_filter, _resolve_sort
 
 logger = logging.getLogger(__name__)

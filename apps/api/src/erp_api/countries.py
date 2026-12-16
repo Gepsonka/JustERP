@@ -31,7 +31,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
 
 from erp_api.ratelimit import require_rate_limit
-from erp_api.registries import EngineRegistries, get_engine_registries
+from erp_core.registries import EngineRegistries, get_engine_registries
 from erp_api.tenant_scope import feature_view
 
 router = APIRouter(
