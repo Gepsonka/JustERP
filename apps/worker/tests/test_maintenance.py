@@ -285,3 +285,68 @@ async def test_concurrent_maintenance_runs_converge(admin: asyncpg.Connection) -
         await admin.execute(f"DROP TABLE IF EXISTS audit.{far}")
         for worker in workers:
             await worker.close()
+
+
+async def test_retention_keeps_the_window_and_drops_older_months(
+    admin: asyncpg.Connection,
+) -> None:
+    """Retention 3: last month stays, the month four back goes."""
+    worker = await asyncpg.connect(WORKER_DSN)
+    months = await admin.fetch(
+        "SELECT 'change_log_' || to_char(m, 'YYYY_MM') AS name, m::text AS lower,"
+        " (m + interval '1 month')::text AS upper"
+        " FROM unnest(ARRAY[date_trunc('month', now()) - interval '1 month',"
+        " date_trunc('month', now()) - interval '4 months']) AS m"
+    )
+    staged: list[str] = []
+    try:
+        for row in months:
+            exists = await admin.fetchval(
+                "SELECT count(*) FROM pg_class WHERE relname = $1", row["name"]
+            )
+            if not exists:
+                await worker.execute(
+                    f"CREATE TABLE audit.{row['name']} PARTITION OF audit.change_log"
+                    f" FOR VALUES FROM ('{row['lower']}') TO ('{row['upper']}')"
+                )
+                staged.append(str(row["name"]))
+        last_month, four_back = (str(row["name"]) for row in months)
+        dropped = await drop_expired_partitions(worker, 3)
+        assert four_back in dropped
+        assert last_month not in dropped
+        assert (
+            await admin.fetchval("SELECT count(*) FROM pg_class WHERE relname = $1", last_month)
+            == 1
+        )
+    finally:
+        for name in staged:
+            await admin.execute(f"DROP TABLE IF EXISTS audit.{name}")
+        await worker.close()
+
+
+async def test_ensure_partitions_creates_a_missing_default(admin: asyncpg.Connection) -> None:
+    """Without a DEFAULT partition the job creates one (the old one is put back)."""
+    worker = await asyncpg.connect(WORKER_DSN)
+    try:
+        await worker.execute(
+            "ALTER TABLE audit.change_log DETACH PARTITION audit.change_log_default"
+        )
+        await worker.execute(
+            "ALTER TABLE audit.change_log_default RENAME TO change_log_default_357"
+        )
+        try:
+            assert "change_log_default" in await ensure_partitions(worker, 0)
+            assert await ensure_partitions(worker, 0) == []
+        finally:
+            await worker.execute(
+                "ALTER TABLE audit.change_log DETACH PARTITION audit.change_log_default"
+            )
+            await worker.execute("DROP TABLE audit.change_log_default")
+            await worker.execute(
+                "ALTER TABLE audit.change_log_default_357 RENAME TO change_log_default"
+            )
+            await worker.execute(
+                "ALTER TABLE audit.change_log ATTACH PARTITION audit.change_log_default DEFAULT"
+            )
+    finally:
+        await worker.close()

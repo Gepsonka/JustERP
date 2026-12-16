@@ -31,7 +31,8 @@ from erp_core import naming
 from erp_core.data import Table, insert, insert_many
 from erp_core.data.connection import TenantConnection
 from erp_core.db import EngineTransaction, resolve_database_url
-from erp_core.kernel.audit import audit_actor, ensure_entity_audit
+from erp_core.kernel.audit import audit_actor
+from erp_core.kernel.audit_catalog import ensure_entity_audit
 from erp_core.metadata.compiler import get_compiled_entity
 from erp_core.modules.activation import plan_disable, plan_enable
 from erp_core.modules.errors import ModuleActivationError

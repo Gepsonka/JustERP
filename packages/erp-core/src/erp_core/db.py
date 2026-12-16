@@ -31,7 +31,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from erp_core.data.connection import TenantConnection
 from erp_core.data.writes import update
-from erp_core.kernel.audit import audit_actor, ensure_entity_audit
+from erp_core.kernel.audit import audit_actor
+from erp_core.kernel.audit_catalog import ensure_entity_audit
 from erp_core.outbox import emit_event
 from erp_core.tables import USER
 

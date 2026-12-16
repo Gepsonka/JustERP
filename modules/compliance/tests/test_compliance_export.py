@@ -15,6 +15,7 @@ import io
 import json
 import uuid
 import zipfile
+from collections.abc import Iterator
 from typing import Any
 from uuid import UUID
 
@@ -29,6 +30,7 @@ from compliance_testkit import (
     request,
     storage_key_for,
 )
+from erp_core.kernel.audit import audited_tables, unaudit_table
 from erp_core.sdk import Table, TenantConnection, audit_table, insert
 
 pytestmark = pytest.mark.db
@@ -60,6 +62,15 @@ _PERSON = Table(
 )
 
 
+@pytest.fixture(autouse=True)
+def _forget_person_audit() -> Iterator[None]:
+    """Leave the process's audited tables as this module found them."""
+    audited_before = _PERSON.name in audited_tables()
+    yield
+    if not audited_before:
+        unaudit_table(_PERSON)
+
+
 async def _insert_person(
     admin: asyncpg.Connection,
     tenant_id: UUID,
@@ -72,7 +83,8 @@ async def _insert_person(
 ) -> UUID:
     doc_id = doc_id or uuid.uuid4()
     # Through the write layer, so the row is audited like an API write
-    # (t71.Person is an entity: the compiler registers it on first use).
+    # (t71.Person is an entity: the compiler registers it on first use; the
+    # autouse fixture below unregisters it again if this module did it).
     audit_table(_PERSON)
     await insert(
         TenantConnection(admin, tenant_id),

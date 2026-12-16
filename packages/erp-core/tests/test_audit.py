@@ -43,9 +43,7 @@ from erp_core.data import (
     update,
     update_where,
     upsert,
-    write_hooks,
 )
-from erp_core.kernel import audit
 from erp_core.kernel.audit import (
     KERNEL_AUDITED_TABLES,
     audit_actor,
@@ -53,10 +51,14 @@ from erp_core.kernel.audit import (
     audit_scrub,
     audit_table,
     audited_tables,
+    unaudit_table,
+)
+from erp_core.kernel.audit_catalog import (
     cascades_into_audited,
     ensure_entity_audit,
     reset_entity_audit,
 )
+from erp_core.kernel.audit_render import forget_column_types
 from erp_core.metadata import compiler
 from erp_core.metadata.sync import PERMISSION
 from erp_core.tables import CHANGE_LOG, ROLE, ROLE_PROFILE, TENANT, USER
@@ -92,7 +94,7 @@ async def admin() -> AsyncIterator[asyncpg.Connection]:
         " ADD COLUMN payload jsonb, ADD COLUMN blob bytea, ADD COLUMN tags text[],"
         " ADD COLUMN due_on date, ADD COLUMN secret text"
     )
-    audit.forget_column_types()
+    forget_column_types()
     try:
         yield connection
     finally:
@@ -112,14 +114,7 @@ def _audited_scratch() -> Iterator[None]:
     try:
         yield
     finally:
-        _unaudit(AUDITED.name)
-
-
-def _unaudit(table: str) -> None:
-    for registration in write_hooks.registrations(table, "after"):
-        if registration.hook is audit._write_audit:  # test-only unregistration
-            registration.remove()
-    audit._audited.pop(table, None)  # test-only unregistration
+        unaudit_table(AUDITED)
 
 
 @pytest_asyncio.fixture
@@ -693,4 +688,38 @@ def test_a_registered_tables_redaction_cannot_change() -> None:
         with pytest.raises(ValueError, match="redaction cannot change"):
             audit_table("t357.redacted", redact=("other",))
     finally:
-        _unaudit("t357.redacted")
+        unaudit_table("t357.redacted")
+
+
+async def test_a_cascade_through_an_unaudited_table_is_audited(
+    admin: asyncpg.Connection, engine: asyncpg.Connection
+) -> None:
+    """Top -> mid (not audited) -> audited: deleting top audits the audited rows."""
+    await admin.execute("CREATE TABLE t357.top (id uuid PRIMARY KEY, tenant_id uuid NOT NULL)")
+    await admin.execute(
+        "CREATE TABLE t357.mid (id uuid PRIMARY KEY, tenant_id uuid NOT NULL,"
+        " top_ref uuid NOT NULL REFERENCES t357.top (id) ON DELETE CASCADE)"
+    )
+    await admin.execute(
+        "ALTER TABLE t357.audited ADD COLUMN mid_ref uuid"
+        " REFERENCES t357.mid (id) ON DELETE CASCADE"
+    )
+    await admin.execute("GRANT ALL ON t357.top, t357.mid TO erp_engine")
+    reset_entity_audit()
+    await ensure_entity_audit(engine)
+    assert "t357.mid" not in audited_tables()
+    tenant, top_id, mid_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    await admin.execute("INSERT INTO t357.top VALUES ($1, $2)", top_id, tenant)
+    await admin.execute("INSERT INTO t357.mid VALUES ($1, $2, $3)", mid_id, tenant, top_id)
+    await admin.execute(
+        "INSERT INTO t357.audited (tenant_id, name, mid_ref)"
+        " VALUES ($1, 'M-1', $2), ($1, 'M-2', $2)",
+        tenant,
+        mid_id,
+    )
+    top = Table("t357.top", columns=(), register=False)
+    async with engine.transaction():
+        await delete(TenantConnection(engine, tenant), top, top_id)
+    log = await _log(admin, tenant)
+    assert [entry["action"] for entry in log] == ["delete", "delete"]
+    assert sorted(entry["diff"]["name"] for entry in log) == ["M-1", "M-2"]

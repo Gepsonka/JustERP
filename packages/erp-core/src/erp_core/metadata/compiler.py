@@ -71,7 +71,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from erp_core import errors
 from erp_core.db import EngineConnection, EngineSettings, EngineTransaction
-from erp_core.kernel.audit import audit_table, reset_entity_audit
+from erp_core.kernel.audit import audit_table
+from erp_core.kernel.audit_catalog import reset_entity_audit
 from erp_core.metadata.customizations import (
     CUSTOMIZATION_KINDS,
     OVERRIDABLE_FIELD_PROPERTIES,
