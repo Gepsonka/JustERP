@@ -87,8 +87,8 @@ from erp_core.data import (
 )
 from erp_core.db import EngineTransaction
 from erp_core.engine import EngineHandle
-from erp_core.kernel.audit import audit_scrub, audit_table
 from erp_core.hooks import HookContext, HookRegistry
+from erp_core.kernel.audit import audit_scrub, audit_table
 from erp_core.modules.features import FeaturesView
 from erp_core.registries import EngineRegistries, build_engine_registries, get_engine_registries
 from erp_core.sdk.backend import (

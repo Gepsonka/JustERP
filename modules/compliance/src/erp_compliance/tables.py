@@ -655,6 +655,7 @@ async def list_log(
         entry["fields"] = list(fields) if isinstance(fields, (list, tuple)) else []
     return rendered
 
+
 # The append-only guards register on the tables above: importing them here
 # puts them in place for every writer of the compliance tables.
 from erp_compliance import guards as _guards  # noqa: E402

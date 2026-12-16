@@ -135,12 +135,14 @@ expired partitions when retention is positive. It returns
    import asyncio, os, asyncpg
    from erp_worker.maintenance import ensure_partitions
 
+
    async def main() -> None:
        connection = await asyncpg.connect(os.environ["WORKER_DATABASE_URL"])
        try:
            print(await ensure_partitions(connection, 3))
        finally:
            await connection.close()
+
 
    asyncio.run(main())
    ```

@@ -42,6 +42,7 @@ from erp_core.data import (
     update,
     update_where,
     upsert,
+    write_hooks,
 )
 from erp_core.kernel import audit
 from erp_core.kernel.audit import (
@@ -68,8 +69,10 @@ _PROBE_ROLE = "Audit Probe 357"
 
 AUDITED = Table(
     "t357.audited",
-    columns=("name", "title", "amount", "payload", "blob", "tags", "due_on", "secret")
-    + ("modified_at", "modified_by", "version", "custom"),
+    columns=(
+        *("name", "title", "amount", "payload", "blob", "tags", "due_on", "secret"),
+        *("modified_at", "modified_by", "version", "custom"),
+    ),
 )
 
 
@@ -107,10 +110,10 @@ def _audited_scratch() -> Iterator[None]:
 
 
 def _unaudit(table: str) -> None:
-    for registration in audit.write_hooks.registrations(table, "after"):
-        if registration.hook is audit._write_audit:  # noqa: SLF001 test-only unregistration
+    for registration in write_hooks.registrations(table, "after"):
+        if registration.hook is audit._write_audit:  # test-only unregistration
             registration.remove()
-    audit._audited.pop(table, None)  # noqa: SLF001 test-only unregistration
+    audit._audited.pop(table, None)  # test-only unregistration
 
 
 @pytest_asyncio.fixture
@@ -222,10 +225,14 @@ async def test_insert_update_delete_leave_one_row_each(
     assert log[2]["diff"]["title"] == "second"
     assert log[2]["diff"]["version"] == 9
     # Exact numeric text, as to_jsonb keeps the scale.
-    assert await admin.fetchval(
-        "SELECT diff->>'amount' FROM audit.change_log WHERE tenant_id = $1 AND action = 'insert'",
-        tenant,
-    ) == "10.50"
+    assert (
+        await admin.fetchval(
+            "SELECT diff->>'amount' FROM audit.change_log"
+            " WHERE tenant_id = $1 AND action = 'insert'",
+            tenant,
+        )
+        == "10.50"
+    )
 
 
 async def test_bulk_insert_writes_one_audit_statement(
@@ -276,11 +283,14 @@ async def test_upsert_logs_insert_then_update(
         )
     log = await _log(admin, tenant)
     assert [entry["action"] for entry in log] == ["insert", "update"]
+    assert first is not None
     assert {entry["document_id"] for entry in log} == {first["id"]}
     assert log[1]["diff"] == {"title": {"old": "new", "new": "again"}}
 
 
-async def test_raw_writes_are_audited(admin: asyncpg.Connection, engine: asyncpg.Connection) -> None:
+async def test_raw_writes_are_audited(
+    admin: asyncpg.Connection, engine: asyncpg.Connection
+) -> None:
     """raw_write fires the hooks: INSERT ... SELECT, UPDATE and DELETE are logged."""
     tenant = uuid.uuid4()
     async with engine.transaction():
@@ -310,9 +320,9 @@ async def test_raw_writes_are_audited(admin: asyncpg.Connection, engine: asyncpg
             pre_read={"title": "cooked"},
         )
     log = await _log(admin, tenant)
-    assert sorted(entry["action"] for entry in log) == ["delete"] * 2 + ["insert"] * 2 + [
-        "update"
-    ] * 2
+    assert (
+        sorted(entry["action"] for entry in log) == ["delete"] * 2 + ["insert"] * 2 + ["update"] * 2
+    )
     assert {entry["document_id"] for entry in log} == {row["id"] for row in inserted}
     updates = [entry["diff"] for entry in log if entry["action"] == "update"]
     assert updates == [{"title": {"old": "raw", "new": "cooked"}}] * 2
@@ -353,10 +363,14 @@ async def test_a_rolled_back_write_leaves_no_audit_row(
     admin: asyncpg.Connection, engine: asyncpg.Connection
 ) -> None:
     tenant = uuid.uuid4()
-    with pytest.raises(RuntimeError):
-        async with engine.transaction():
-            await insert(TenantConnection(engine, tenant), AUDITED, {"name": "X-1"})
-            raise RuntimeError("roll back")
+    transaction = engine.transaction()
+    await transaction.start()
+    await insert(TenantConnection(engine, tenant), AUDITED, {"name": "X-1"})
+    inside = await engine.fetchval(
+        "SELECT count(*) FROM audit.change_log WHERE tenant_id = $1", tenant
+    )
+    await transaction.rollback()
+    assert inside == 1  # written in the write's transaction
     assert await _log(admin, tenant) == []
 
 

@@ -190,7 +190,8 @@ async def test_partition_ddl_runs_as_the_worker_never_the_engine(
     """The worker owns the partitions; the engine stays append-only and DDL-free."""
     assert (
         await admin.fetchval(
-            "SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'audit.change_log'::regclass"
+            "SELECT pg_get_userbyid(relowner) FROM pg_class"
+            " WHERE oid = 'audit.change_log'::regclass"
         )
         == "erp_worker"
     )
@@ -250,9 +251,12 @@ async def test_drop_expired_partitions_keeps_the_retention_window(
             "SELECT 'change_log_' || to_char(date_trunc('month', now()), 'YYYY_MM')"
         )
         assert current not in dropped
-        assert await admin.fetchval(
-            "SELECT count(*) FROM pg_class WHERE relname IN ('change_log_1999_03', $1)", current
-        ) == 1
+        assert (
+            await admin.fetchval(
+                "SELECT count(*) FROM pg_class WHERE relname IN ('change_log_1999_03', $1)", current
+            )
+            == 1
+        )
     finally:
         await admin.execute("DROP TABLE IF EXISTS audit.change_log_1999_03")
         await worker.close()

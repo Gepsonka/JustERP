@@ -17,15 +17,16 @@ from uuid import UUID
 
 import asyncpg
 import pytest
-from test_timeline import (  # noqa: F401 the fixtures, shared with the timeline suite
+from test_timeline import (
     PARENT,
     _app_for,
-    _close_engine_pool,
+    _close_engine_pool,  # noqa: F401 autouse fixture of the timeline suite
     _request,
-    timeline_seed,
 )
+from test_timeline import timeline_seed as audit_seed  # noqa: F401 the timeline suite's fixture
 
 pytestmark = pytest.mark.db
+
 
 async def _log(admin: asyncpg.Connection, tenant_id: UUID, request_id: str) -> list[Any]:
     rows: list[Any] = await admin.fetch(
@@ -42,10 +43,10 @@ def _rid() -> str:
 
 
 async def test_lifecycle_and_child_rows_are_audited_with_actor_and_request(
-    timeline_seed: dict[str, Any],
+    audit_seed: dict[str, Any],  # noqa: F811 the imported fixture
 ) -> None:
-    admin = timeline_seed["admin"]
-    member = timeline_seed["member"]
+    admin = audit_seed["admin"]
+    member = audit_seed["member"]
     tenant_id, user_id = member["tenant_id"], member["user_id"]
     app = _app_for(member, ("Tenant Admin",))
 
@@ -135,10 +136,10 @@ async def test_lifecycle_and_child_rows_are_audited_with_actor_and_request(
 
 
 async def test_bulk_create_and_update_audit_every_document(
-    timeline_seed: dict[str, Any],
+    audit_seed: dict[str, Any],  # noqa: F811 the imported fixture
 ) -> None:
-    admin = timeline_seed["admin"]
-    member = timeline_seed["member"]
+    admin = audit_seed["admin"]
+    member = audit_seed["member"]
     tenant_id = member["tenant_id"]
     app = _app_for(member, ("Tenant Admin",))
 
@@ -179,10 +180,10 @@ async def test_bulk_create_and_update_audit_every_document(
 
 
 async def test_request_id_is_minted_when_missing_or_unsafe(
-    timeline_seed: dict[str, Any],
+    audit_seed: dict[str, Any],  # noqa: F811 the imported fixture
 ) -> None:
-    admin = timeline_seed["admin"]
-    member = timeline_seed["member"]
+    admin = audit_seed["admin"]
+    member = audit_seed["member"]
     app = _app_for(member, ("Tenant Admin",))
 
     for headers in ({}, {"X-Request-ID": "bad id; drop table"}):
