@@ -209,8 +209,8 @@ async function installBackend(page: Page, current: SourceCase): Promise<void> {
   await stubEmptyActivity(page);
   await stubFeatureVerdicts(page, [
     ...KERNEL_FEATURES_ON,
-    { id: "sales.pricing", available: true, provider: "sales" },
-    { id: "purchasing.orders", available: true, provider: "purchasing" },
+    { id: "sales.invoice_sources", available: true, provider: "sales" },
+    { id: "purchasing.invoice_sources", available: true, provider: "purchasing" },
     { id: "invoicing.invoices", available: true, provider: "invoicing" },
   ]);
 }

@@ -13,6 +13,7 @@ from collections.abc import Mapping
 from importlib.metadata import entry_points
 
 import typer
+from erp_core.db import MissingDatabaseUrlError
 
 from erp_cli.build import build as build_command
 from erp_cli.db import db_app
@@ -112,5 +113,19 @@ def build_cli(groups: Mapping[str, typer.Typer] | None = None) -> typer.Typer:
 app = build_cli()
 
 
+def main() -> None:
+    """Console entry point: run :data:`app`, reporting a missing database URL plainly.
+
+    :func:`erp_core.db.resolve_database_url` raises a plain
+    :class:`~erp_core.db.MissingDatabaseUrlError` (the kernel does not
+    depend on Typer); the CLI turns it into a usage error, exit code 2.
+    """
+    try:
+        app()
+    except MissingDatabaseUrlError as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise SystemExit(2) from exc
+
+
 if __name__ == "__main__":
-    app()
+    main()

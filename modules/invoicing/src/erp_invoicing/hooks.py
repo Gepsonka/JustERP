@@ -25,7 +25,6 @@ from collections.abc import Awaitable, Callable
 from typing import Any, Final
 from uuid import UUID
 
-import asyncpg
 from erp_core import errors
 from erp_core.countries import (
     country_pack_feature,
@@ -36,7 +35,12 @@ from erp_core.countries import (
 from erp_core.hooks import HookEvent
 
 from erp_invoicing import posting
-from erp_invoicing.currency import base_currency, valid_currency_code
+from erp_invoicing.currency import (
+    base_currency,
+    currency_info,
+    currency_service,
+    valid_currency_code,
+)
 from erp_invoicing.documents import InvoiceKind, kind_for, recalculate, to_date
 from erp_invoicing.money import to_decimal
 
@@ -418,7 +422,8 @@ async def validate_settings(doc: Any, ctx: Any) -> None:
         )
     doc["base_currency"] = code
     features = getattr(ctx, "features", None)
-    if features is None or not await features.available("masterdata.currency"):
+    services = getattr(ctx, "services", None)
+    if await currency_service(features, services) is None:
         return
     engine = getattr(ctx, "engine", None)
     connection = getattr(getattr(engine, "tx", None), "connection", None)
@@ -426,19 +431,13 @@ async def validate_settings(doc: Any, ctx: Any) -> None:
         raise errors.IntegrationError(
             "invoicing.InvoiceSettings hooks need the request transaction connection"
         )
-    try:
-        # Savepoint: a missing table mid-request must not abort the request
-        # transaction (the accounting `currency_places` pattern).
-        async with connection.transaction():
-            active = await connection.fetchval(
-                "SELECT 1 FROM masterdata.currency"
-                " WHERE tenant_id = $1 AND upper(code) = upper($2)"
-                " AND active AND deleted_at IS NULL",
-                UUID(str(ctx.tenant_id)),
-                code,
-            )
-    except asyncpg.UndefinedTableError:
-        return
+    active = await currency_info(
+        connection,
+        tenant_id=UUID(str(ctx.tenant_id)),
+        features=features,
+        code=code,
+        services=services,
+    )
     if active is None:
         raise errors.ValidationError(
             f"Invalid invoicing.InvoiceSettings document: {code} is not an active currency",

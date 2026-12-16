@@ -8,6 +8,7 @@ override through a fresh registry, like every other service).
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from datetime import date
 from decimal import Decimal
 from typing import Any
@@ -256,3 +257,52 @@ async def test_pricing_override_needs_a_dependency() -> None:
     registry.override(PRICING_SERVICE, OtherPricing(), module="stranger")
     with pytest.raises(ServiceDependencyError):
         registry.freeze()
+
+
+@pytest.fixture
+def empty_services() -> Iterator[None]:
+    """A frozen registry with no provider: masterdata and printing absent from the build."""
+    from erp_core.services import get_service_registry, set_service_registry
+
+    registry = ServiceRegistry()
+    registry.freeze()
+    previous = get_service_registry()
+    set_service_registry(registry)
+    try:
+        yield
+    finally:
+        set_service_registry(previous)
+
+
+class _AllFeatures:
+    async def available(self, feature: str) -> bool:
+        del feature
+        return True
+
+
+class _NoQueries:
+    def __getattr__(self, name: str) -> object:
+        raise AssertionError(f"unexpected database call: {name}")
+
+
+async def test_rounding_degrades_to_two_places_without_the_currency_provider(
+    empty_services: None,
+) -> None:
+    """Issue #348: ``masterdata.currency`` absent means plain 2-decimal half-up."""
+    from erp_sales.documents import currency_rounding
+
+    connection: Any = _NoQueries()
+    assert await currency_rounding(connection, uuid4(), _AllFeatures(), "JPY") == (2, "half_up")
+    assert await currency_rounding(connection, uuid4(), None, "JPY") == (2, "half_up")
+
+
+async def test_print_formats_skip_without_the_printing_provider(empty_services: None) -> None:
+    from erp_sales.fixtures import ensure_default_sales_formats
+
+    class _PrintingEnabled:
+        async def fetchval(self, *args: object) -> str:
+            del args
+            return "enabled"
+
+    connection: Any = _PrintingEnabled()
+    assert await ensure_default_sales_formats(connection, tenant_id=uuid4()) == []

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import inspect
 import logging
+import os
 import threading
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
@@ -39,12 +40,14 @@ __all__ = [
     "EngineSettings",
     "EngineTransaction",
     "MembershipRevokedError",
+    "MissingDatabaseUrlError",
     "close_pool",
     "engine_transaction_for",
     "get_naming_pool",
     "get_pool",
     "is_member_active",
     "list_user_tenants",
+    "resolve_database_url",
     "update_active_tenant",
 ]
 
@@ -60,6 +63,24 @@ type EngineConnection = asyncpg.Connection | asyncpg.pool.PoolConnectionProxy
 #: realtime hints). They run outside any transaction, so callbacks that need
 #: the database must acquire their own connection.
 AfterCommitCallback = Callable[[], "Awaitable[None] | None"]
+
+
+class MissingDatabaseUrlError(ValueError):
+    """Neither ``--database-url`` nor ``$DATABASE_URL`` names a database."""
+
+
+def resolve_database_url(value: str) -> str:
+    """Use an explicit ``--database-url`` or fall back to ``$DATABASE_URL``.
+
+    Shared by the operator CLI and module CLI plugins (``erp config``), so
+    a plugin needs only the kernel, never the CLI package.
+
+    :raises MissingDatabaseUrlError: When both are empty.
+    """
+    url = value or os.environ.get("DATABASE_URL", "")
+    if not url:
+        raise MissingDatabaseUrlError("set DATABASE_URL or pass --database-url")
+    return url
 
 
 class MembershipRevokedError(ValueError):

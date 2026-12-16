@@ -16,6 +16,7 @@ from erp_purchasing import api as purchasing_api
 from erp_purchasing import hooks as purchasing_hooks
 from erp_purchasing.api import ORDER, RECEIPT, router
 from erp_purchasing.fixtures import ensure_default_formats
+from erp_purchasing.invoice_sources import INVOICE_SOURCES_SERVICE, InvoiceSourcesService
 
 __all__ = ["ORDER", "RECEIPT", "PurchasingModule", "module", "router"]
 
@@ -31,6 +32,10 @@ class PurchasingModule(Module):
         # manifest declares ``purchasing.orders``; merging here keeps
         # the provider visible to ``erp modules check`` and the shell.
         ctx.features.provide("purchasing.orders")
+        # Feature + service behind one id: Invoicing reads orders and
+        # receipts as invoice sources through it (issue #348).
+        ctx.features.provide(INVOICE_SOURCES_SERVICE)
+        ctx.services.provide(INVOICE_SOURCES_SERVICE, InvoiceSourcesService())
         ctx.hooks.register(
             purchasing_hooks.ORDER,
             "after_insert",

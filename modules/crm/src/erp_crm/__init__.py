@@ -13,6 +13,7 @@ from erp_core.modules.registration import Module, RegistrationContext
 
 from erp_crm.api import CustomerSummary, router
 from erp_crm.conversion import CUSTOMER
+from erp_crm.service import CUSTOMERS_SERVICE, CustomersService
 
 __all__ = ["CUSTOMER", "CrmModule", "CustomerSummary", "module", "router"]
 
@@ -28,6 +29,10 @@ class CrmModule(Module):
         # manifest declares ``crm.lead_conversion``; merging here keeps
         # the provider visible to ``erp modules check`` and the shell.
         ctx.features.provide("crm.lead_conversion")
+        # Feature + service behind one id: Sales reads customer names
+        # through it instead of the customer table (issue #348).
+        ctx.features.provide(CUSTOMERS_SERVICE)
+        ctx.services.provide(CUSTOMERS_SERVICE, CustomersService())
         ctx.routers.add(router)
 
 

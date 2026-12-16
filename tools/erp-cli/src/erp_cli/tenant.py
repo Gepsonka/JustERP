@@ -29,7 +29,7 @@ import typer
 import yaml
 from erp_core import naming
 from erp_core.data.connection import TenantConnection
-from erp_core.db import EngineTransaction
+from erp_core.db import EngineTransaction, resolve_database_url
 from erp_core.metadata.compiler import get_compiled_entity
 from erp_core.modules.activation import plan_disable, plan_enable
 from erp_core.modules.errors import ModuleActivationError
@@ -39,8 +39,8 @@ from erp_core.modules.registration import Module
 from erp_cli.common import (
     manifests_or_error,
     ordered_for,
+    register_module_services,
     repo_root,
-    resolve_database_url,
     validate_module_name,
 )
 
@@ -223,6 +223,7 @@ async def _enable_modules(
     from erp_core.modules.errors import ModuleActivationError
     from erp_core.modules.lifecycle import apply_enable_plan
 
+    await register_module_services()
     try:
         outcome = await apply_enable_plan(
             conn,

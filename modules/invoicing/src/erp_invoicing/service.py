@@ -34,6 +34,7 @@ from uuid import UUID
 import asyncpg
 from erp_core import errors
 
+from erp_invoicing.accounts import accounts_service
 from erp_invoicing.currency import base_currency, currency_info, quote_rate
 from erp_invoicing.documents import PURCHASE_INVOICE, SALES_INVOICE
 from erp_invoicing.money import to_decimal
@@ -120,9 +121,12 @@ class InvoiceService:
         tenant_id: UUID,
         features: Any,
         code: str,
+        services: Any = None,
     ) -> tuple[int, str] | None:
         """One currency's ``(decimal_places, rounding)`` when master data resolves it."""
-        return await currency_info(connection, tenant_id=tenant_id, features=features, code=code)
+        return await currency_info(
+            connection, tenant_id=tenant_id, features=features, code=code, services=services
+        )
 
     async def quote_rate(
         self,
@@ -133,6 +137,7 @@ class InvoiceService:
         from_code: str,
         to_code: str,
         on_date: date,
+        services: Any = None,
     ) -> Decimal | None:
         """Latest stored quote converting ``from_code`` to ``to_code``."""
         return await quote_rate(
@@ -142,6 +147,7 @@ class InvoiceService:
             from_code=from_code,
             to_code=to_code,
             on_date=on_date,
+            services=services,
         )
 
     async def party_ledger(
@@ -151,6 +157,7 @@ class InvoiceService:
         tenant_id: UUID,
         entity: str,
         invoice_id: UUID,
+        services: Any = None,
     ) -> dict[str, Any]:
         """The invoice's original party posting: account and base amount.
 
@@ -159,21 +166,15 @@ class InvoiceService:
         created even when the tenant changed its settings afterwards. The
         base amount is the absolute debit/credit of that leg.
         """
-        row = await connection.fetchrow(
-            "SELECT account, debit, credit FROM accounting.gl_entry"
-            " WHERE tenant_id = $1 AND source_entity = $2 AND source_id = $3"
-            " AND is_reversal = false AND party_type IS NOT NULL"
-            " ORDER BY created_at, id LIMIT 1",
-            tenant_id,
-            entity,
-            invoice_id,
+        posted = await accounts_service(services).party_posting(
+            connection, tenant_id=tenant_id, source_entity=entity, source_id=invoice_id
         )
-        if row is None:
+        if posted is None:
             raise errors.IntegrationError(
                 f"{entity} {invoice_id} has no party ledger entry to settle"
             )
-        base_amount = abs(to_decimal(row["debit"]) - to_decimal(row["credit"]))
-        return {"account": UUID(str(row["account"])), "base_amount": base_amount}
+        base_amount = abs(to_decimal(posted.debit) - to_decimal(posted.credit))
+        return {"account": UUID(str(posted.account)), "base_amount": base_amount}
 
     async def lock_invoices(
         self,

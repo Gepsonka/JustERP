@@ -3,12 +3,12 @@
 ``ensure_default_formats`` is idempotent: it inserts the module formats
 a tenant does not already have (matched by ``(entity_key, title)``) and
 never touches tenant rows — edited copies and disables survive
-upgrades. It follows the printing module's mechanism
-(``erp_printing.fixtures``): rows are marked ``is_system`` and named
-``SYS-<entity>-<title>`` the same way, so the print editor treats them
-like any shipped default. A missing printing table (module not
-installed) reads as skip — purchasing degrades through ``uses`` with
-``printing.render``, never as a failure.
+upgrades. The rows are written by the printing module's
+``printing.formats`` service: marked ``is_system`` and named
+``SYS-<entity>-<title>``, so the print editor treats them like any
+shipped default. Without the service, or with its table missing (module
+not installed), seeding reads as skip — purchasing degrades through
+``uses``, never as a failure.
 """
 
 from __future__ import annotations
@@ -17,8 +17,12 @@ from typing import Any, Final
 from uuid import UUID
 
 import asyncpg
+from erp_core.services import get_service_registry
 
 __all__ = ["DEFAULT_FORMATS", "ensure_default_formats"]
+
+#: Printing's format seeding service (and feature).
+FORMATS_SERVICE: Final = "printing.formats"
 
 DEFAULT_ORDER_TEMPLATE: Final[str] = """<h1>{{ tenant.name }}</h1>
 <p>Purchase Order {{ doc.name }} &mdash; {{ doc.status }}</p>
@@ -94,35 +98,13 @@ async def ensure_default_formats(connection: Any, *, tenant_id: UUID) -> list[st
     not installed). Rows are marked ``is_system``: the API refuses to
     delete them (disable or copy).
     """
+    service = get_service_registry().optional(FORMATS_SERVICE)
+    if service is None:
+        return []
     try:
-        existing = await connection.fetch(
-            "SELECT entity_key, title FROM printing.print_format"
-            " WHERE tenant_id = $1 AND deleted_at IS NULL",
-            tenant_id,
+        inserted: list[str] = await service.ensure_defaults(
+            connection, tenant_id=tenant_id, formats=DEFAULT_FORMATS
         )
     except asyncpg.UndefinedTableError:
         return []
-    have = {(row["entity_key"], row["title"]) for row in existing}
-    entity_rows = await connection.fetch(
-        "SELECT key FROM meta.entity WHERE is_active AND table_name IS NOT NULL"
-    )
-    available = {row["key"] for row in entity_rows}
-    inserted: list[str] = []
-    for entity_key, title, template, header, footer in DEFAULT_FORMATS:
-        if entity_key not in available or (entity_key, title) in have:
-            continue
-        await connection.execute(
-            "INSERT INTO printing.print_format"
-            " (tenant_id, name, entity_key, title, template, header_html, footer_html,"
-            "  paper_size, orientation, is_default, disabled, is_system, template_version)"
-            " VALUES ($1, $2, $3, $4, $5, $6, $7, 'A4', 'portrait', true, false, true, 1)",
-            tenant_id,
-            f"SYS-{entity_key}-{title}",
-            entity_key,
-            title,
-            template,
-            header,
-            footer,
-        )
-        inserted.append(title)
     return inserted

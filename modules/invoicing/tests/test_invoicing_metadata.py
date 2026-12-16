@@ -119,7 +119,12 @@ def test_invoicing_manifest() -> None:
     assert "accounting" in {entry.split()[0] for entry in manifest.depends}
     assert "invoicing.invoices" in manifest.provides_features
     used = {use.feature for use in manifest.uses}
-    assert {"tax.engine", "masterdata.currency", "sales.pricing", "purchasing.orders"} <= used
+    assert {
+        "tax.engine",
+        "masterdata.currency",
+        "sales.invoice_sources",
+        "purchasing.invoice_sources",
+    } <= used
     assert {
         "SalesInvoice",
         "SalesInvoiceLine",

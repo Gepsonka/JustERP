@@ -15,7 +15,7 @@ from uuid import UUID
 
 import asyncpg
 import pytest
-from erp_inventory.service import STOCK_SERVICE, StockService
+from erp_inventory.service import ITEMS_SERVICE, STOCK_SERVICE, ItemsService, StockService
 from inventory_helpers import ADMIN_DSN, api_request, app_for
 
 pytestmark = pytest.mark.db
@@ -291,3 +291,120 @@ async def test_stock_service_provided_through_registry(
         from erp_core.db import close_pool
 
         await close_pool()
+
+
+async def test_items_service_reads_many_items_in_one_call(
+    inventory_tenants: dict[str, Any],
+) -> None:
+    """``inventory.items`` (issue #348): live items by id, unknown ids absent."""
+    app = app_for(inventory_tenants["users"]["admin"], ("Tenant Admin",))
+    tenant_id = inventory_tenants["tenant_id"]
+    ids = await _seed_stocked_item(app)
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        found = await ItemsService().items(
+            admin, tenant_id=tenant_id, ids=[ids["item"], UUID(int=7), None]
+        )
+        assert list(found) == [UUID(ids["item"])]
+        assert found[UUID(ids["item"])].item_name == "Stocked"
+        assert await ItemsService().items(admin, tenant_id=tenant_id, ids=[]) == {}
+        # Another tenant's id is unknown here.
+        assert await ItemsService().items(admin, tenant_id=UUID(int=3), ids=[ids["item"]]) == {}
+    finally:
+        await admin.close()
+
+
+async def test_stock_service_reports_a_stock_entrys_state(
+    inventory_tenants: dict[str, Any],
+) -> None:
+    """Sales cancels the entry its delivery note posted through ``entry_state``."""
+    app = app_for(inventory_tenants["users"]["admin"], ("Tenant Admin",))
+    tenant_id = inventory_tenants["tenant_id"]
+    await _seed_stocked_item(app)
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        entry_id = await admin.fetchval(
+            "SELECT id FROM inventory.stock_entry WHERE tenant_id = $1 AND docstatus = 1 LIMIT 1",
+            tenant_id,
+        )
+        state = await StockService().entry_state(admin, tenant_id=tenant_id, entry_id=entry_id)
+        assert state is not None
+        assert (state.docstatus, state.version) == (1, 2)
+        assert (
+            await StockService().entry_state(admin, tenant_id=tenant_id, entry_id=UUID(int=9))
+            is None
+        )
+    finally:
+        await admin.close()
+
+
+async def test_items_service_provided_through_registry(
+    inventory_tenants: dict[str, Any],
+) -> None:
+    from erp_core.sdk import build_engine_registries
+
+    registries = await build_engine_registries()
+    try:
+        assert isinstance(registries.services.optional(ITEMS_SERVICE), ItemsService)
+    finally:
+        from erp_core.db import close_pool
+
+        await close_pool()
+
+
+class _Counting:
+    """Count the queries a service sends through one connection."""
+
+    def __init__(self, connection: asyncpg.Connection) -> None:
+        self.connection = connection
+        self.queries = 0
+
+    def __getattr__(self, name: str) -> Any:
+        attribute = getattr(self.connection, name)
+        if name not in {"fetch", "fetchrow", "fetchval", "execute"}:
+            return attribute
+
+        async def counted(*args: Any, **kwargs: Any) -> Any:
+            self.queries += 1
+            return await attribute(*args, **kwargs)
+
+        return counted
+
+
+async def test_inventory_services_stay_in_their_tenant_and_batch(
+    inventory_tenants: dict[str, Any],
+) -> None:
+    """Tenant B gets nothing for tenant A's entry or items; many items cost one query."""
+    app = app_for(inventory_tenants["users"]["admin"], ("Tenant Admin",))
+    tenant_id = inventory_tenants["tenant_id"]
+    other_id = inventory_tenants["other"]["tenant_id"]
+    ids = await _seed_stocked_item(app)
+    more = [
+        (
+            await api_request(
+                app,
+                "POST",
+                f"/api/v1/resource/{ITEM}",
+                json={"item_code": f"BATCH-{n}", "item_name": f"Batch {n}"},
+            )
+        ).json()["id"]
+        for n in range(3)
+    ]
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        entry_id = await admin.fetchval(
+            "SELECT id FROM inventory.stock_entry WHERE tenant_id = $1 LIMIT 1", tenant_id
+        )
+        assert (
+            await StockService().entry_state(admin, tenant_id=other_id, entry_id=entry_id) is None
+        )
+        assert await ItemsService().items(admin, tenant_id=other_id, ids=[ids["item"]]) == {}
+        counting = _Counting(admin)
+        connection: Any = counting
+        found = await ItemsService().items(
+            connection, tenant_id=tenant_id, ids=[ids["item"], *more]
+        )
+        assert len(found) == 4
+        assert counting.queries == 1
+    finally:
+        await admin.close()

@@ -84,12 +84,24 @@ def test_module_provides_render_feature_and_routes() -> None:
 
     provided = Features()
 
+    class Services:
+        def __init__(self) -> None:
+            self.provided: dict[str, object] = {}
+
+        def provide(self, name: str, impl: object, **kwargs: object) -> None:
+            self.provided[name] = impl
+
+    services = Services()
+
     class Ctx:
         routers = Routers()
         jobs = Jobs()
         features = provided
 
+    Ctx.services = services  # type: ignore[attr-defined]
     module.register(Ctx())  # type: ignore[arg-type]
     assert len(registrations) == 1
     assert len(handlers) == 2
-    assert provided.provided == ["printing.render"]
+    assert provided.provided == ["printing.render", "printing.formats"]
+    # Other modules seed their default formats through this service.
+    assert hasattr(services.provided["printing.formats"], "ensure_defaults")

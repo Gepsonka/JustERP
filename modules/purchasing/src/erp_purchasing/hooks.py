@@ -29,6 +29,7 @@ from uuid import UUID
 
 from erp_core import errors
 from erp_core.sdk import cancel_document, submit_document
+from erp_core.services import get_service_registry
 
 from erp_purchasing.totals import (
     compute_line_amount,
@@ -64,6 +65,8 @@ RECEIPT_LINE: Final = "purchasing.PurchaseReceiptLine"
 
 #: The inventory document receipts post (hard dependency, not a feature).
 STOCK_ENTRY: Final = "inventory.StockEntry"
+#: Inventory's item lookups (hard dependency, internal service).
+ITEMS_SERVICE: Final = "inventory.items"
 
 
 def _request_state(ctx: Any) -> tuple[Any, UUID, UUID | None]:
@@ -304,19 +307,29 @@ async def validate_order_before_submit(doc: Any, ctx: Any) -> None:
             f"Invalid {ORDER} document: supplier is disabled",
             field_errors=[{"field": "supplier", "message": "supplier is disabled"}],
         )
+    items = await _items_service(getattr(ctx, "services", None)).items(
+        connection, tenant_id=tenant_id, ids=[line["item"] for line in lines]
+    )
     for index, line in enumerate(lines):
-        item = await connection.fetchrow(
-            "SELECT 1 FROM inventory.item WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
-            UUID(str(line["item"])),
-            tenant_id,
-        )
-        if item is None:
+        if UUID(str(line["item"])) not in items:
             raise errors.ValidationError(
                 f"Invalid {ORDER} document: lines[{index}].item points at an unknown item",
                 field_errors=[
                     {"field": f"lines[{index}].item", "message": "item is unknown or deleted"}
                 ],
             )
+
+
+def _items_service(services: Any) -> Any:
+    """The ``inventory.items`` service (Inventory is a hard dependency).
+
+    ``services`` is the hook's ``ctx.services``, else the process registry.
+    """
+    registry = services if services is not None else get_service_registry()
+    service = registry.optional(ITEMS_SERVICE)
+    if service is None:
+        raise errors.IntegrationError(f"{ITEMS_SERVICE} is not registered; is Inventory installed?")
+    return service
 
 
 async def guard_order_status_before_update(doc: Any, ctx: Any) -> None:

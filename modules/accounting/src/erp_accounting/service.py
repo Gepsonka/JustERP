@@ -183,6 +183,7 @@ async def post_gl_voucher(
     posting_date: date,
     lines: Sequence[VoucherLine],
     fiscal_year_id: UUID | None = None,
+    services: Any = None,
 ) -> list[UUID]:
     """Post a balanced voucher to the general ledger (same transaction).
 
@@ -207,6 +208,14 @@ async def post_gl_voucher(
             ],
         )
     parsed = [_parse_voucher_line(raw, index=index) for index, raw in enumerate(lines)]
+    # Every leg's currency rules from one ``masterdata.currency`` call;
+    # without the provider amounts keep two transaction places.
+    known = await rules.currency_places(
+        connection,
+        tenant_id=tenant_id,
+        codes=[str(line.transaction_currency) for line in parsed if line.transaction_currency],
+        services=services,
+    )
     total_debit = Decimal(0)
     total_credit = Decimal(0)
     for index, line in enumerate(parsed):
@@ -223,12 +232,7 @@ async def post_gl_voucher(
         )
         if txn_currency == "":
             txn_currency = None
-        places = await rules.txn_places(
-            connection,
-            tenant_id=tenant_id,
-            txn_currency=txn_currency,
-            validate_currency=True,
-        )
+        places = rules.txn_places(txn_currency=txn_currency, validate_currency=True, known=known)
         rules.check_line_amounts(
             debit=line.debit,
             credit=line.credit,
@@ -872,8 +876,13 @@ class PostingService:
         posting_date: date,
         lines: Sequence[VoucherLine],
         fiscal_year_id: UUID | None = None,
+        services: Any = None,
     ) -> list[UUID]:
-        """Post a balanced voucher (the #60/#61 contract)."""
+        """Post a balanced voucher (the #60/#61 contract).
+
+        ``services`` is the caller's registry; currency rules come from its
+        ``masterdata.currency`` (else the process registry's).
+        """
         return await post_gl_voucher(
             connection,
             tenant_id=tenant_id,
@@ -882,6 +891,7 @@ class PostingService:
             posting_date=posting_date,
             lines=lines,
             fiscal_year_id=fiscal_year_id,
+            services=services,
         )
 
     async def get_balance(

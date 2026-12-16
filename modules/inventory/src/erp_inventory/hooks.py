@@ -78,6 +78,7 @@ async def validate_stock_entry_before_submit(doc: Any, ctx: Any) -> None:
         tenant_id=tenant_id,
         entry_id=document_id,
         validate_uom=await _uom_feature_available(ctx),
+        services=getattr(ctx, "services", None),
     )
 
 
@@ -92,6 +93,7 @@ async def post_stock_entry_on_submit(doc: Any, ctx: Any) -> None:
         tenant_id=tenant_id,
         entry_id=document_id,
         validate_uom=await _uom_feature_available(ctx),
+        services=getattr(ctx, "services", None),
     )
 
 

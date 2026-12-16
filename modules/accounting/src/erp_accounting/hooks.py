@@ -82,6 +82,7 @@ async def validate_journal_entry_before_submit(doc: Any, ctx: Any) -> None:
         tenant_id=tenant_id,
         entry_id=document_id,
         validate_currency=await _currency_feature_available(ctx),
+        services=getattr(ctx, "services", None),
     )
 
 
@@ -96,6 +97,7 @@ async def post_journal_entry_on_submit(doc: Any, ctx: Any) -> None:
         tenant_id=tenant_id,
         entry_id=document_id,
         validate_currency=await _currency_feature_available(ctx),
+        services=getattr(ctx, "services", None),
     )
 
 

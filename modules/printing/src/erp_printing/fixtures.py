@@ -8,14 +8,31 @@ upgrades. It only seeds formats for entities that exist for the tenant
 the CRM default appears only where CRM is enabled. Enabling CRM later
 does not retro-seed; the administrator copies the documented template
 (or calls this function) instead.
+
+Other modules ship their own defaults (Sales, Purchasing) and seed them
+through the ``printing.formats`` service (:class:`PrintFormatsService`),
+so the format and version tables stay Printing's own (issue #348).
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any, Final
 from uuid import UUID
 
-__all__ = ["DEFAULT_FORMATS", "ensure_default_formats"]
+__all__ = [
+    "DEFAULT_FORMATS",
+    "FORMATS_SERVICE",
+    "PrintFormatsService",
+    "ensure_default_formats",
+    "seed_formats",
+]
+
+#: Service (and feature) other modules seed their default formats through.
+FORMATS_SERVICE: Final = "printing.formats"
+
+#: ``(entity_key, title, template, header, footer)``: one shipped default format.
+type DefaultFormat = tuple[str, str, str, str, str]
 
 DEFAULT_CUSTOMER_TEMPLATE: Final[str] = """<h1>{{ tenant.name }}</h1>
 <p>Customer record {{ doc.name }} &mdash; printed {{ now()|format_datetime }}</p>
@@ -48,11 +65,19 @@ DEFAULT_FORMATS: Final[tuple[tuple[str, str, str, str, str], ...]] = (
 
 
 async def ensure_default_formats(connection: Any, *, tenant_id: UUID) -> list[str]:
-    """Insert missing module defaults for entities the tenant has.
+    """Insert this module's missing defaults (see :func:`seed_formats`)."""
+    return await seed_formats(connection, tenant_id=tenant_id, formats=DEFAULT_FORMATS)
+
+
+async def seed_formats(
+    connection: Any, *, tenant_id: UUID, formats: Iterable[DefaultFormat]
+) -> list[str]:
+    """Insert the missing ``formats`` for entities that exist (idempotent).
 
     Returns the titles that were inserted (empty when everything already
-    exists or no supported entity is enabled). Rows are marked
-    ``is_system``: the API refuses to delete them (disable or copy).
+    exists or no listed entity is active). Rows are marked ``is_system``:
+    the API refuses to delete them (disable or copy). Each new format
+    gets its version 1 row, like a tenant save.
     """
     existing = await connection.fetch(
         "SELECT entity_key, title FROM printing.print_format"
@@ -65,7 +90,7 @@ async def ensure_default_formats(connection: Any, *, tenant_id: UUID) -> list[st
     )
     available = {row["key"] for row in entity_rows}
     inserted: list[str] = []
-    for entity_key, title, template, header, footer in DEFAULT_FORMATS:
+    for entity_key, title, template, header, footer in formats:
         if entity_key not in available or (entity_key, title) in have:
             continue
         row = await connection.fetchrow(
@@ -105,3 +130,17 @@ async def ensure_default_formats(connection: Any, *, tenant_id: UUID) -> list[st
         )
         inserted.append(title)
     return inserted
+
+
+class PrintFormatsService:
+    """Registry service behind ``printing.formats``: seed another module's defaults.
+
+    An internal write service for ``on_install``/``on_upgrade`` hooks: it
+    inserts system formats for the calling tenant and returns no records.
+    """
+
+    async def ensure_defaults(
+        self, connection: Any, *, tenant_id: UUID, formats: Iterable[DefaultFormat]
+    ) -> list[str]:
+        """Insert the missing ``formats`` (see :func:`seed_formats`); returns inserted titles."""
+        return await seed_formats(connection, tenant_id=tenant_id, formats=formats)

@@ -107,8 +107,9 @@ env:
 
 jobs:
   # Boundary guards: besides the tenant SQL guard (#343), this job also hosts
-  # the module-boundary check (#347, tools/ci/check_module_imports.py). The
-  # job id and name stay as they are so required-check names do not change.
+  # the module-boundary checks (#347 and #348: tools/ci/check_module_imports.py
+  # and tools/ci/check_module_sql.py). The job id and name stay as they are so
+  # required-check names do not change.
   tenant-sql:
     if: inputs.python != '[]' || inputs.modules != '[]'
     name: tenant SQL guard (every query carries its tenant)
@@ -129,11 +130,18 @@ jobs:
       - name: guard self-tests
         run: uv run pytest tools/ci/tests/test_check_tenant_sql.py -q
       # Issue #347: modules build on the module SDK (erp_core.sdk) only; no
-      # erp_api import and no private erp_core name under modules/.
-      - name: module import boundary (no erp_api, no private kernel names)
+      # erp_api import and no private erp_core name under modules/. Issue
+      # #348: no module source imports another module's package.
+      - name: module import boundary (no erp_api, no private kernel names, no other module)
         run: uv run python tools/ci/check_module_imports.py
       - name: module import guard self-tests
         run: uv run pytest tools/ci/tests/test_check_module_imports.py -q
+      # Issue #348: a module reads another module's data through that
+      # module's services, never its tables (and never its package, above).
+      - name: module SQL boundary (no other module's tables)
+        run: uv run python tools/ci/check_module_sql.py
+      - name: module SQL guard self-tests
+        run: uv run pytest tools/ci/tests/test_check_module_sql.py -q
 
   python:
     if: inputs.python != '[]'

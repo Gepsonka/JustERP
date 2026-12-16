@@ -122,6 +122,9 @@ async def test_currency_places_lookup(fx_tenant: dict[str, Any]) -> None:
     import os
 
     from erp_core.db import engine_transaction_for_job
+    from erp_core.sdk import build_engine_registries
+
+    registries = await build_engine_registries()
 
     tenant_id = fx_tenant["tenant_id"]
     engine_dsn = os.environ.get(
@@ -131,8 +134,32 @@ async def test_currency_places_lookup(fx_tenant: dict[str, Any]) -> None:
     pool = await asyncpg.create_pool(engine_dsn, min_size=1, max_size=2, statement_cache_size=0)
     try:
         async with engine_transaction_for_job(tenant_id=tenant_id, pool=pool) as tx:
-            assert (await currency_places(tx.connection, tenant_id=tenant_id, code="JPY")) == 0
-            assert (await currency_places(tx.connection, tenant_id=tenant_id, code="KWD")) == 3
-            assert (await currency_places(tx.connection, tenant_id=tenant_id, code="XXQ")) is None
+            # One masterdata.currency call for every code; unknown codes are absent.
+            places = await currency_places(
+                tx.connection,
+                tenant_id=tenant_id,
+                codes=["JPY", "kwd", "XXQ"],
+                services=registries.services,
+            )
+            assert places == {"JPY": 0, "KWD": 3}
     finally:
         await pool.close()
+
+
+async def test_currency_places_without_the_masterdata_provider_skips() -> None:
+    """No ``masterdata.currency`` in the caller's registry: ``None``, no query (§9.12)."""
+    from uuid import uuid4
+
+    from erp_accounting.rules import txn_places
+    from erp_core.services import ServiceRegistry
+
+    class _NoQueries:
+        def __getattr__(self, name: str) -> object:
+            raise AssertionError(f"unexpected database call: {name}")
+
+    empty = ServiceRegistry()
+    empty.freeze()
+    connection: Any = _NoQueries()
+    known = await currency_places(connection, tenant_id=uuid4(), codes=["JPY"], services=empty)
+    assert known is None
+    assert txn_places(txn_currency="JPY", validate_currency=True, known=known) == 2

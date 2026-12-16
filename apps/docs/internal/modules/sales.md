@@ -12,8 +12,8 @@ changes must keep.
 
 - `module.yaml` — manifest: version, `depends: [crm, inventory]`
   (customers and items are required masters, nothing else is hard),
-  `provides.features: [sales.pricing]`, `uses: masterdata.currency`
-  and `printing.render` (both `skip`), the stable `api_prefix`
+  `provides.features: [sales.pricing, sales.invoice_sources]`, `uses:
+masterdata.currency` and `printing.formats` (both `skip`), the stable `api_prefix`
   (`/api/v1/sales`), navigation under **Sales**. No frontend package:
   the generic list/form/kanban views need none, so the web module
   index is untouched.

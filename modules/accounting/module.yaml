@@ -11,7 +11,8 @@ icon: BookOpen
 provides:
   entities:
     [Account, GLEntry, JournalEntry, JournalEntryLine, FiscalYear, FiscalPeriod, AccountBalance]
-  features: [accounting.posting, accounting.trial_balance, accounting.statements]
+  features:
+    [accounting.posting, accounting.accounts, accounting.trial_balance, accounting.statements]
 uses:
   - feature: masterdata.currency
     fallback: skip

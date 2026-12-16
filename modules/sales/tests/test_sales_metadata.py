@@ -206,7 +206,7 @@ def test_sales_manifest_declares_feature_contract() -> None:
     assert sorted(manifest.required_names) == ["crm", "inventory"]
     assert [(entry.feature, entry.fallback) for entry in manifest.uses] == [
         ("masterdata.currency", "skip"),
-        ("printing.render", "skip"),
+        ("printing.formats", "skip"),
     ]
     assert [entry.label for entry in manifest.navigation] == [
         "Quotations",

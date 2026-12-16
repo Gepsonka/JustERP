@@ -1,4 +1,4 @@
-"""Fail when module code imports the API app or a private kernel name.
+"""Fail when module code imports the API app, a private kernel name or another module.
 
 Modules build on the module SDK (``erp_core.sdk``, issue #347) and the
 public kernel modules, never on the API app's internals: those change
@@ -18,12 +18,19 @@ reports:
   (``sdk.backend._x``, ``import erp_core as c; c._x``); dunder names are
   public;
 - ``erp_core.testing`` outside a ``tests`` directory: module tests use it,
-  module sources never do.
+  module sources never do;
+- in module sources, any import of **another module's package** (issue
+  #348): a module reaches another module's functionality through the
+  service or feature that module provides (``ctx.services``,
+  ``ctx.features``), never through its code. Module packages are the
+  ``modules/<name>/src/<package>`` directories. Module tests may import
+  other modules: they compose modules in the workspace on purpose
+  (parity checks, enabling a country pack).
 
 Module tests that need the app take it from ``erp_core.testing``
 (``create_app``); engine internals are tested in the engine's own suite.
 There is no allow-list: nothing in a module has a reason to reach around
-the SDK.
+the SDK or into another module.
 
 This is a lint, not a sandbox: computed module names, ``sys.modules``,
 ``getattr`` with a computed name and ``exec`` are out of its reach. That is
@@ -60,6 +67,10 @@ TESTING_PACKAGE = "erp_core.testing"
 DYNAMIC_IMPORTS = frozenset({"import_module", "__import__", "importorskip", "resolve_name"})
 #: Keyword arguments those calls take the module name from.
 NAME_KEYWORDS = frozenset({"name", "modname"})
+#: Why another module's package is out of reach.
+CROSS_MODULE_REASON = (
+    "another module's package; use the service or feature it provides (ctx.services, ctx.features)"
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,8 +95,28 @@ def _within(module: str, package: str) -> bool:
     return module == package or module.startswith(f"{package}.")
 
 
-def _module_findings(module: str, *, tests: bool) -> Iterator[str]:
-    if _within(module, APP_PACKAGE):
+@dataclass(frozen=True, slots=True)
+class Boundary:
+    """Which packages are other modules' code for the file being checked."""
+
+    own: str | None = None
+    modules: frozenset[str] = frozenset()
+
+    def foreign(self, module: str) -> bool:
+        """Whether ``module`` lives in another module's package."""
+        top = module.partition(".")[0]
+        return top in self.modules and top != self.own
+
+
+_NO_BOUNDARY = Boundary()
+
+
+def _module_findings(
+    module: str, *, tests: bool, boundary: Boundary = _NO_BOUNDARY
+) -> Iterator[str]:
+    if not tests and boundary.foreign(module):
+        yield CROSS_MODULE_REASON
+    elif _within(module, APP_PACKAGE):
         yield "modules never import the API app; use erp_core.sdk"
     elif _within(module, KERNEL_PACKAGE):
         if any(_is_private(part) for part in module.split(".")):
@@ -95,9 +126,9 @@ def _module_findings(module: str, *, tests: bool) -> Iterator[str]:
 
 
 def _names_findings(
-    module: str, names: list[ast.alias], *, tests: bool
+    module: str, names: list[ast.alias], *, tests: bool, boundary: Boundary
 ) -> Iterator[tuple[str, str]]:
-    found = list(_module_findings(module, tests=tests))
+    found = list(_module_findings(module, tests=tests, boundary=boundary))
     yield from ((module, reason) for reason in found)
     if found or not _within(module, KERNEL_PACKAGE):
         return
@@ -163,8 +194,14 @@ def _call_target(node: ast.Call, importers: set[str]) -> str | None:
     return _string_argument(node) if is_importer else None
 
 
-def check_source(source: str, path: str, *, tests: bool = False) -> list[Finding]:
-    """Every forbidden import in one module file (``tests``: a module test file)."""
+def check_source(
+    source: str, path: str, *, tests: bool = False, boundary: Boundary = _NO_BOUNDARY
+) -> list[Finding]:
+    """Every forbidden import in one module file.
+
+    ``tests`` marks a module test file; ``boundary`` names the file's own
+    package and every module package (for the cross-module rule).
+    """
     tree = ast.parse(source, filename=path)
     bindings = _Bindings()
     bindings.visit(tree)
@@ -174,15 +211,19 @@ def check_source(source: str, path: str, *, tests: bool = False) -> list[Finding
         if isinstance(node, ast.Import):
             for alias in node.names:
                 hits.extend(
-                    (alias.name, reason) for reason in _module_findings(alias.name, tests=tests)
+                    (alias.name, reason)
+                    for reason in _module_findings(alias.name, tests=tests, boundary=boundary)
                 )
         elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
-            hits.extend(_names_findings(node.module, node.names, tests=tests))
+            hits.extend(_names_findings(node.module, node.names, tests=tests, boundary=boundary))
         elif (
             isinstance(node, ast.Call)
             and (target := _call_target(node, bindings.importers)) is not None
         ):
-            hits.extend((target, reason) for reason in _module_findings(target, tests=tests))
+            hits.extend(
+                (target, reason)
+                for reason in _module_findings(target, tests=tests, boundary=boundary)
+            )
         elif (
             isinstance(node, ast.Attribute)
             and _is_private(node.attr)
@@ -203,13 +244,31 @@ def module_sources(root: Path) -> Iterator[Path]:
             yield path
 
 
+def module_packages(root: Path) -> dict[str, str]:
+    """Each module's Python package, keyed by module directory (``modules/<dir>/src/<pkg>``)."""
+    packages: dict[str, str] = {}
+    for init in sorted((root / "modules").glob("*/src/*/__init__.py")):
+        packages[init.parents[2].name] = init.parent.name
+    return packages
+
+
 def scan(root: Path) -> list[Finding]:
     """Every forbidden import in the repository's modules."""
+    packages = module_packages(root)
+    every = frozenset(packages.values())
     findings: list[Finding] = []
     for path in module_sources(root):
+        parts = path.relative_to(root).parts
         relative = path.relative_to(root).as_posix()
-        tests = "tests" in path.relative_to(root).parts
-        findings.extend(check_source(path.read_text(encoding="utf-8"), relative, tests=tests))
+        boundary = Boundary(own=packages.get(parts[1]), modules=every)
+        findings.extend(
+            check_source(
+                path.read_text(encoding="utf-8"),
+                relative,
+                tests="tests" in parts,
+                boundary=boundary,
+            )
+        )
     return findings
 
 
@@ -220,11 +279,17 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     findings = scan(args.root)
     if not findings:
-        print("module imports: clean (no erp_api, no private erp_core names)")
+        print(
+            "module imports: clean (no erp_api, no private erp_core names, "
+            "no other module's package)"
+        )
         return 0
     for finding in findings:
         print(finding.render())
-    print(f"module imports: {len(findings)} forbidden import(s); see erp_core.sdk")
+    print(
+        f"module imports: {len(findings)} forbidden import(s); see erp_core.sdk and "
+        "the module services (ctx.services, ctx.features)"
+    )
     return 1
 
 

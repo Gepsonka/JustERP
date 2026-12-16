@@ -63,6 +63,7 @@ from erp_invoicing.sources import (
     party_name,
     select_open_lines,
     source_for,
+    source_service,
 )
 
 __all__ = ["router"]
@@ -206,15 +207,14 @@ def _line_payload(
 
 
 async def _order_currency(
-    connection: Any, *, tenant_id: UUID, spec: SourceSpec, order_id: UUID
+    connection: Any, *, tenant_id: UUID, spec: SourceSpec, order_id: UUID, services: Any
 ) -> str | None:
     """The source order's currency (receipts do not carry one themselves)."""
-    value = await connection.fetchval(
-        f"SELECT currency_code FROM {spec.order_table}"
-        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
-        order_id,
-        tenant_id,
+    headers = await source_service(spec, services).headers(
+        connection, tenant_id=tenant_id, level="order", ids=[order_id]
     )
+    header = headers.get(order_id)
+    value = header.currency_code if header is not None else None
     return str(value) if value is not None else None
 
 
@@ -238,7 +238,11 @@ async def _make_invoice(
             field_errors=[{"field": "docstatus", "message": "submit the source before invoicing"}],
         )
     remaining = await open_lines(
-        tx.connection, tenant_id=engine.tenant_id, spec=spec, source_id=source_id
+        tx.connection,
+        tenant_id=engine.tenant_id,
+        spec=spec,
+        source_id=source_id,
+        services=engine.services,
     )
     if not remaining:
         conflict = errors.ConflictError(
@@ -256,7 +260,11 @@ async def _make_invoice(
     if document is not None:
         order_id = UUID(str(source[document.order_column]))
         currency = source.get("currency_code") or await _order_currency(
-            tx.connection, tenant_id=engine.tenant_id, spec=spec, order_id=order_id
+            tx.connection,
+            tenant_id=engine.tenant_id,
+            spec=spec,
+            order_id=order_id,
+            services=engine.services,
         )
     else:
         order_id = UUID(str(source["id"]))
@@ -265,13 +273,15 @@ async def _make_invoice(
     name = await party_name(
         tx.connection,
         tenant_id=engine.tenant_id,
-        entity=spec.party_entity,
+        spec=spec,
         party_id=party_id,
+        services=engine.services,
     )
     names = await item_names(
         tx.connection,
         tenant_id=engine.tenant_id,
         item_ids=[row["item"] for row in chosen],
+        services=engine.services,
     )
     values: dict[str, Any] = {
         spec.party_field: name or (str(party_id) if party_id is not None else ""),

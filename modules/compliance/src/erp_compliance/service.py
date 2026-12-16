@@ -27,12 +27,14 @@ import json
 import tempfile
 import zipfile
 from collections.abc import AsyncIterator
+from dataclasses import asdict, is_dataclass
 from datetime import UTC, datetime
 from typing import Any, BinaryIO
 from uuid import UUID
 
 from erp_core import errors
 from erp_core.db import EngineConnection
+from erp_core.modules.features import is_skipped
 
 from erp_compliance import common, limits
 from erp_compliance import tables as compliance_tables
@@ -268,19 +270,20 @@ async def _config_as_code_payload(
 
     Returns ``(included, payload, reason)``: the payload when the
     ``config.export`` feature is available for the tenant, otherwise the
-    degradation reason. The import stays lazy so a build without the
-    config_as_code module never imports it (section 9.12).
+    degradation reason. The export runs through the feature's provider
+    callable (``ctx.features.call``), so this module never imports
+    config_as_code (section 9.12).
     """
     if not await engine.features.available("config.export"):
         return False, None, "config_as_code is not enabled for the tenant (skipped)"
     try:
-        from dataclasses import asdict, is_dataclass
-
-        from erp_config_as_code.engine import export_tenant  # type: ignore[import-untyped]
-
-        payload_config: Any = await export_tenant(engine.tx.connection, tenant_id=tenant_id)
+        payload_config: Any = await engine.features.call(
+            "config.export", engine.tx.connection, tenant_id=tenant_id
+        )
     except Exception as exc:
         return False, None, "config export failed and was skipped: " + str(exc)
+    if is_skipped(payload_config):
+        return False, None, "config_as_code is not enabled for the tenant (skipped)"
     # is_dataclass narrows to ``DataclassInstance | type[DataclassInstance]``;
     # exclude the class itself so asdict sees only an instance.
     if is_dataclass(payload_config) and not isinstance(payload_config, type):

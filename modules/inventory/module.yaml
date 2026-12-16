@@ -8,7 +8,7 @@ category: Stock
 summary: Stock items, warehouses, stock entries and balances on the ledger framework
 icon: Package
 provides:
-  features: [inventory.stock]
+  features: [inventory.stock, inventory.items]
 uses:
   - feature: masterdata.uom
     fallback: skip

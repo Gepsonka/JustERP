@@ -22,6 +22,7 @@ from uuid import UUID
 
 import asyncpg
 from erp_core import errors
+from erp_core.services import get_service_registry
 
 __all__ = [
     "ADVANCE_ACCOUNT",
@@ -40,6 +41,7 @@ __all__ = [
     "RECEIVE",
     "SALES_INVOICE",
     "AllocationRow",
+    "accounts_service",
     "load_allocations",
     "load_payment",
     "load_settings",
@@ -56,6 +58,7 @@ PAYMENT_SETTINGS: Final = "payments.PaymentSettings"
 SALES_INVOICE: Final = "invoicing.SalesInvoice"
 PURCHASE_INVOICE: Final = "invoicing.PurchaseInvoice"
 INVOICE_SERVICE: Final = "invoicing.invoices"
+ACCOUNTS_SERVICE: Final = "accounting.accounts"
 BANK_ACCOUNT: Final = "payments.BankAccount"
 BANK_STATEMENT: Final = "payments.BankStatement"
 BANK_STATEMENT_LINE: Final = "payments.BankStatementLine"
@@ -132,6 +135,7 @@ async def validate_account(
     currency: str | None = None,
     account_types: tuple[str, ...] | None = None,
     root_types: tuple[str, ...] | None = None,
+    services: Any = None,
 ) -> str | None:
     """Validate one live, enabled, leaf account; return its currency.
 
@@ -140,28 +144,26 @@ async def validate_account(
     service re-checks the same rule; this runs first for a field-level
     error naming the payment setting.
     """
-    row = await connection.fetchrow(
-        "SELECT is_group, disabled, currency, account_type, root_type"
-        " FROM accounting.account WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
-        account_id,
-        tenant_id,
+    found = await accounts_service(services).accounts(
+        connection, tenant_id=tenant_id, ids=[account_id]
     )
+    row = found.get(account_id)
     if row is None:
         raise errors.ValidationError(
             f"Invalid payment: {field} is unknown in this tenant",
             field_errors=[{"field": field, "message": "account is unknown or deleted"}],
         )
-    if bool(row["is_group"]):
+    if row.is_group:
         raise errors.ValidationError(
             f"Invalid payment: {field} is a group account",
             field_errors=[{"field": field, "message": "postings live on leaf accounts"}],
         )
-    if bool(row["disabled"]):
+    if row.disabled:
         raise errors.ValidationError(
             f"Invalid payment: {field} is disabled",
             field_errors=[{"field": field, "message": "enable the account first"}],
         )
-    if account_types is not None and str(row["account_type"]) not in account_types:
+    if account_types is not None and str(row.account_type) not in account_types:
         raise errors.ValidationError(
             f"Invalid payment: {field} is not a {'/'.join(account_types)} account",
             field_errors=[
@@ -171,7 +173,7 @@ async def validate_account(
                 }
             ],
         )
-    if root_types is not None and str(row["root_type"]) not in root_types:
+    if root_types is not None and str(row.root_type) not in root_types:
         raise errors.ValidationError(
             f"Invalid payment: {field} has the wrong root type",
             field_errors=[
@@ -181,7 +183,7 @@ async def validate_account(
                 }
             ],
         )
-    account_currency = str(row["currency"]).strip().upper() if row["currency"] else None
+    account_currency: str | None = row.currency
     if currency is not None and account_currency is not None and account_currency != currency:
         raise errors.ValidationError(
             f"Invalid payment: {field} is kept in {account_currency},"
@@ -194,6 +196,24 @@ async def validate_account(
             ],
         )
     return account_currency
+
+
+def accounts_service(services: Any = None) -> Any:
+    """The ``accounting.accounts`` service (Accounting is a hard dependency).
+
+    An internal service: it answers which accounts are postable, never
+    returns records to a user. ``services`` is the caller's registry
+    (``ctx.services``), else the process registry.
+
+    :raises errors.IntegrationError: When no provider is registered.
+    """
+    registry = services if services is not None else get_service_registry()
+    service = registry.optional(ACCOUNTS_SERVICE)
+    if service is None:
+        raise errors.IntegrationError(
+            f"Payments needs the {ACCOUNTS_SERVICE} service; is Accounting installed?"
+        )
+    return service
 
 
 def parse_id(value: object, *, field: str) -> UUID | None:

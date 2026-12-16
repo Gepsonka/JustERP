@@ -19,7 +19,7 @@ from erp_core.storage import s3_settings_from_env
 
 from erp_printing import jobs as _jobs
 from erp_printing.api import router
-from erp_printing.fixtures import ensure_default_formats
+from erp_printing.fixtures import FORMATS_SERVICE, PrintFormatsService, ensure_default_formats
 
 __all__ = ["PrintingModule", "ensure_default_formats", "module"]
 
@@ -56,6 +56,10 @@ class PrintingModule(Module):
         ctx.routers.add(router)
         ctx.jobs.load(_jobs)
         ctx.features.provide("printing.render", check=_rendering_prerequisite)
+        # Feature + service behind one id: Sales and Purchasing seed their
+        # default formats through it instead of writing printing tables.
+        ctx.features.provide(FORMATS_SERVICE)
+        ctx.services.provide(FORMATS_SERVICE, PrintFormatsService())
 
     async def on_install(self, tenant_ctx: TenantContext) -> None:
         """Seed default formats for the tenant's entities (idempotent)."""

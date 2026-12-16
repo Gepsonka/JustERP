@@ -9,7 +9,8 @@ issue #45).
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_DOWN, ROUND_HALF_EVEN, ROUND_HALF_UP, ROUND_UP, Decimal, InvalidOperation
 from typing import TYPE_CHECKING, Any, Final
@@ -22,9 +23,12 @@ if TYPE_CHECKING:
 
 __all__ = [
     "CURRENCY_SERVICE",
+    "CurrencyRule",
     "CurrencyService",
+    "active_currencies",
     "convert_currency",
     "get_rate",
+    "quote_by_code",
     "round_currency",
 ]
 
@@ -178,12 +182,98 @@ async def convert_currency(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class CurrencyRule:
+    """One active currency's rounding rule, keyed by its upper-case ISO code."""
+
+    code: str
+    decimal_places: int
+    rounding: str
+
+
+async def active_currencies(
+    connection: asyncpg.Connection, *, tenant_id: UUID, codes: Iterable[str]
+) -> dict[str, CurrencyRule]:
+    """Rounding rules of the active currencies among ``codes``, in one query.
+
+    Keys are upper-case codes; unknown, inactive or deleted codes are
+    absent, so the caller decides whether that refuses the document. An
+    unknown rounding name reads as ``half_up``.
+    """
+    wanted = sorted({str(code).strip().upper() for code in codes if code})
+    if not wanted:
+        return {}
+    rows = await connection.fetch(
+        "select upper(code) as code, decimal_places, rounding from masterdata.currency"
+        " where tenant_id = $1 and upper(code) = any($2::text[])"
+        " and active and deleted_at is null",
+        tenant_id,
+        wanted,
+    )
+    rules: dict[str, CurrencyRule] = {}
+    for row in rows:
+        rounding = str(row["rounding"] or "half_up")
+        rules[str(row["code"])] = CurrencyRule(
+            code=str(row["code"]),
+            decimal_places=int(row["decimal_places"]),
+            rounding=rounding if rounding in ROUNDINGS else "half_up",
+        )
+    return rules
+
+
+async def quote_by_code(
+    connection: asyncpg.Connection,
+    *,
+    tenant_id: UUID,
+    from_code: str,
+    to_code: str,
+    on_date: date,
+) -> Decimal | None:
+    """Latest quote converting ``from_code`` into ``to_code`` on or before ``on_date``.
+
+    Both currencies must be active. The stored direction wins over the
+    inverse pair (``1 / rate``); a currency against itself is ``1``.
+    Returns ``None`` when neither direction has a positive quote; the
+    rate keeps its stored precision (callers quantize to their scale).
+    """
+    if from_code.upper() == to_code.upper():
+        return Decimal(1)
+    row = await connection.fetchrow(
+        "select r.rate, upper(f.code) = upper($2) as direct"
+        " from masterdata.currency_rate r"
+        " join masterdata.currency f"
+        "   on f.id = r.from_currency and f.tenant_id = r.tenant_id"
+        " join masterdata.currency t"
+        "   on t.id = r.to_currency and t.tenant_id = r.tenant_id"
+        " where r.tenant_id = $1 and r.deleted_at is null"
+        " and f.active and t.active"
+        " and f.deleted_at is null and t.deleted_at is null"
+        " and r.rate_date <= $4"
+        " and ((upper(f.code) = upper($2) and upper(t.code) = upper($3))"
+        "   or (upper(f.code) = upper($3) and upper(t.code) = upper($2)))"
+        " order by (upper(f.code) = upper($2)) desc, r.rate_date desc,"
+        " r.created_at desc limit 1",
+        tenant_id,
+        from_code,
+        to_code,
+        on_date,
+    )
+    if row is None:
+        return None
+    rate = Decimal(row["rate"])
+    if rate <= 0:
+        return None
+    return rate if bool(row["direct"]) else Decimal(1) / rate
+
+
 class CurrencyService:
     """Registry service behind ``masterdata.currency`` (``ARCHITECTURE.md`` §10.7).
 
     Thin async facade over this module's functions so other modules call
-    one named service instead of importing queries. All money stays
-    :class:`~decimal.Decimal`.
+    one named service instead of querying ``masterdata`` tables. It is an
+    internal service: it returns rounding rules and quotes for posting and
+    totals, never records to a user, so no record rules apply. All money
+    stays :class:`~decimal.Decimal`.
     """
 
     async def rate(
@@ -222,6 +312,26 @@ class CurrencyService:
             from_currency=from_currency,
             to_currency=to_currency,
             on_date=on_date,
+        )
+
+    async def active_currencies(
+        self, connection: asyncpg.Connection, *, tenant_id: UUID, codes: Iterable[str]
+    ) -> dict[str, CurrencyRule]:
+        """Rounding rules of the active ``codes`` (see :func:`active_currencies`)."""
+        return await active_currencies(connection, tenant_id=tenant_id, codes=codes)
+
+    async def quote(
+        self,
+        connection: asyncpg.Connection,
+        *,
+        tenant_id: UUID,
+        from_code: str,
+        to_code: str,
+        on_date: date,
+    ) -> Decimal | None:
+        """Latest quote between two currency codes (see :func:`quote_by_code`)."""
+        return await quote_by_code(
+            connection, tenant_id=tenant_id, from_code=from_code, to_code=to_code, on_date=on_date
         )
 
     def round(

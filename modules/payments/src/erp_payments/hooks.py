@@ -319,6 +319,7 @@ async def validate_payment_settings(doc: Any, ctx: Any) -> None:
             field=ADVANCE_ACCOUNT,
             root_types=("Asset", "Liability"),
             account_types=("none", "bank", "cash"),
+            services=engine.services,
         )
     if doc.get(EXCHANGE_GAIN_LOSS_ACCOUNT) is not None:
         await validate_account(
@@ -327,6 +328,7 @@ async def validate_payment_settings(doc: Any, ctx: Any) -> None:
             account_id=UUID(str(doc[EXCHANGE_GAIN_LOSS_ACCOUNT])),
             field=EXCHANGE_GAIN_LOSS_ACCOUNT,
             root_types=("Income", "Expense"),
+            services=engine.services,
         )
 
 
@@ -355,6 +357,7 @@ def bank_account_hooks() -> dict[HookEvent, Hook]:
             account_id=UUID(str(doc["account"])),
             field="account",
             currency=code,
+            services=engine.services,
         )
 
     validate_bank_account.__name__ = "validate_bank_account_bank_account"

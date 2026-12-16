@@ -139,3 +139,89 @@ def test_a_planted_app_import_fails_the_scan(
     report = capsys.readouterr().out
     assert "modules/crm/tests/conftest.py" in report
     assert "erp_api.main" in report
+
+
+_DEMO = guard.Boundary(own="erp_sales", modules=frozenset({"erp_sales", "erp_accounting"}))
+
+
+@pytest.mark.parametrize(
+    ("source", "target"),
+    [
+        ("import erp_accounting", "erp_accounting"),
+        ("from erp_accounting.service import PostingService", "erp_accounting.service"),
+        ("from erp_accounting import rules", "erp_accounting"),
+        ("def f():\n    from erp_accounting.rules import BASE_PLACES", "erp_accounting.rules"),
+        (
+            "import importlib\nimportlib.import_module('erp_accounting.rules')",
+            "erp_accounting.rules",
+        ),
+        ("import pytest\npytest.importorskip('erp_accounting')", "erp_accounting"),
+    ],
+)
+def test_another_modules_package_is_refused_in_sources(source: str, target: str) -> None:
+    """Issue #348: module sources reach another module only through its services."""
+    findings = guard.check_source(source, "m.py", boundary=_DEMO)
+    assert [(f.target, f.reason) for f in findings] == [(target, guard.CROSS_MODULE_REASON)]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from erp_sales.pricing import DefaultPricingService",
+        "import erp_sales",
+        "from erp_core.services import get_service_registry",
+        "import erp_salesforce",
+    ],
+)
+def test_own_package_and_kernel_imports_pass_the_cross_module_rule(source: str) -> None:
+    assert guard.check_source(source, "m.py", boundary=_DEMO) == []
+
+
+def test_module_tests_may_import_other_modules() -> None:
+    """Tests compose modules on purpose (parity checks, country packs)."""
+    source = "from erp_accounting import rules"
+    assert guard.check_source(source, "m.py", tests=True, boundary=_DEMO) == []
+
+
+def test_scan_finds_module_packages_and_flags_a_cross_module_import(tmp_path: Path) -> None:
+    owner = tmp_path / "modules" / "demo" / "src" / "erp_demo"
+    other = tmp_path / "modules" / "other" / "src" / "erp_other"
+    for package in (owner, other):
+        package.mkdir(parents=True)
+        (package / "__init__.py").write_text("", encoding="utf-8")
+    (owner / "service.py").write_text(
+        "from erp_demo import helpers\nfrom erp_other.engine import export\n", encoding="utf-8"
+    )
+    test = tmp_path / "modules" / "demo" / "tests" / "test_demo.py"
+    test.parent.mkdir(parents=True)
+    test.write_text("from erp_other.engine import export\n", encoding="utf-8")
+
+    assert guard.module_packages(tmp_path) == {"demo": "erp_demo", "other": "erp_other"}
+    findings = guard.scan(tmp_path)
+
+    assert [(f.path, f.target) for f in findings] == [
+        ("modules/demo/src/erp_demo/service.py", "erp_other.engine")
+    ]
+
+
+def test_a_planted_cross_module_import_fails_the_scan(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Mutation proof: compliance importing config_as_code's engine again fails CI."""
+    for name in ("compliance", "config_as_code"):
+        shutil.copytree(
+            ROOT / "modules" / name,
+            tmp_path / "modules" / name,
+            ignore=shutil.ignore_patterns("node_modules", "__pycache__", "tests"),
+        )
+    victim = tmp_path / "modules" / "compliance" / "src" / "erp_compliance" / "service.py"
+    victim.write_text(
+        victim.read_text(encoding="utf-8")
+        + "\nfrom erp_config_as_code.engine import export_tenant\n",
+        encoding="utf-8",
+    )
+
+    assert guard.main(["--root", str(tmp_path)]) == 1
+    report = capsys.readouterr().out
+    assert "modules/compliance/src/erp_compliance/service.py" in report
+    assert "erp_config_as_code.engine" in report

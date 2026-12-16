@@ -46,6 +46,8 @@ __all__ = [
 ]
 
 STOCK_ENTRY: str = "inventory.StockEntry"
+#: Inventory's stock service (hard dependency): reports a stock entry's state.
+STOCK_SERVICE: str = "inventory.stock"
 
 
 async def guard_order_status_on_insert(doc: Any, ctx: Any) -> None:
@@ -513,14 +515,14 @@ async def reverse_delivery_before_cancel(doc: Any, ctx: Any) -> None:
         # even for roles without a stock read grant; the cancel below
         # still judges the caller's ``cancel`` grant on the entry.
         entry_id = UUID(str(note["stock_entry"]))
-        entry = await connection.fetchrow(
-            "SELECT docstatus, version FROM inventory.stock_entry"
-            " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
-            entry_id,
-            tenant_id,
-        )
-        if entry is not None and int(entry["docstatus"]) == 1:
-            await cancel_document(engine, STOCK_ENTRY, entry_id, {"version": int(entry["version"])})
+        stock = engine.services.optional(STOCK_SERVICE)
+        if stock is None:
+            raise errors.IntegrationError(
+                f"{STOCK_SERVICE} is not registered; is Inventory installed?"
+            )
+        entry = await stock.entry_state(connection, tenant_id=tenant_id, entry_id=entry_id)
+        if entry is not None and int(entry.docstatus) == 1:
+            await cancel_document(engine, STOCK_ENTRY, entry_id, {"version": int(entry.version)})
     order_id = UUID(str(note["sales_order"]))
     status = await connection.fetchval(
         "SELECT status FROM sales.sales_order WHERE id = $1 AND tenant_id = $2",

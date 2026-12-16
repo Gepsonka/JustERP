@@ -446,3 +446,146 @@ async def test_completed_order_etag_moves_with_status(sales_tenants: dict[str, A
         headers={"If-None-Match": stale.headers["etag"]},
     )
     assert fresh.status_code == 304, fresh.text
+
+
+async def test_invoice_sources_service_reads_orders_notes_and_links(
+    sales_tenants: dict[str, Any],
+) -> None:
+    """``sales.invoice_sources`` (issue #348): what Invoicing reads instead of sales tables."""
+    from erp_core.services import ServiceRegistry, get_service_registry, set_service_registry
+    from erp_crm.service import CUSTOMERS_SERVICE, CustomersService
+    from erp_sales.invoice_sources import InvoiceSourcesService
+
+    tenant_id = sales_tenants["tenant_id"]
+    customer, order, note = await _source_documents(sales_tenants)
+    order_line = UUID(order["lines"][0]["id"])
+    note_line = UUID(note["lines"][0]["id"])
+
+    service = InvoiceSourcesService()
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        headers = await service.headers(
+            admin, tenant_id=tenant_id, level="order", ids=[order["id"], UUID(int=1)]
+        )
+        assert list(headers) == [UUID(order["id"])]
+        assert headers[UUID(order["id"])].docstatus == 1
+        notes = await service.headers(
+            admin, tenant_id=tenant_id, level="document", ids=[note["id"]]
+        )
+        assert notes[UUID(note["id"])].order == UUID(order["id"])
+        assert notes[UUID(note["id"])].docstatus == 0
+
+        lines = await service.lines(admin, tenant_id=tenant_id, level="order", ids=[order_line])
+        assert (lines[order_line].qty, lines[order_line].rate) == (Decimal(5), Decimal(7))
+        assert lines[order_line].order_line is None
+        of_note = await service.lines_of(
+            admin, tenant_id=tenant_id, level="document", parent_id=UUID(note["id"])
+        )
+        assert [(line.id, line.order_line) for line in of_note] == [(note_line, order_line)]
+        assert await service.document_lines_for(
+            admin, tenant_id=tenant_id, order_line_ids=[order_line]
+        ) == {note_line: order_line}
+        async with admin.transaction():
+            await service.lock_lines(admin, tenant_id=tenant_id, level="order", ids=[order_line])
+            await service.lock_lines(admin, tenant_id=tenant_id, level="document", ids=[note_line])
+
+        # Customer names come from CRM's service, not CRM's table.
+        registry = ServiceRegistry()
+        registry.provide(CUSTOMERS_SERVICE, CustomersService(), module="crm")
+        registry.freeze()
+        previous = get_service_registry()
+        set_service_registry(registry)
+        try:
+            names = await service.party_names(admin, tenant_id=tenant_id, ids=[customer["id"]])
+        finally:
+            set_service_registry(previous)
+        assert names == {UUID(customer["id"]): customer["customer_name"]}
+    finally:
+        await admin.close()
+
+
+async def _source_documents(
+    sales_tenants: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    """A customer, a submitted order and its draft delivery note."""
+    app = app_for(sales_tenants["users"]["admin"], ("Tenant Admin",))
+    customer = await _seed_customer(app)
+    item = await _seed_item(app, "SRC-001")
+    warehouse = await _seed_warehouse(app, "Source store")
+    await _receipt(app, item["id"], warehouse["id"], "10")
+    order = await _order_for(app, customer["id"], item["id"], "5", rate="7")
+    made = await api_request(
+        app, "POST", MAKE_DELIVERY.format(id=order["id"]), json={"warehouse": warehouse["id"]}
+    )
+    assert made.status_code == 201, made.text
+    return customer, order, made.json()
+
+
+async def test_invoice_sources_stay_in_their_tenant_and_batch(
+    sales_tenants: dict[str, Any],
+) -> None:
+    """A real second tenant reads and locks nothing of tenant A; links cost one query."""
+    from erp_sales.invoice_sources import InvoiceSourcesService
+
+    tenant_id = sales_tenants["tenant_id"]
+    _customer, order, note = await _source_documents(sales_tenants)
+    order_line = UUID(order["lines"][0]["id"])
+    note_line = UUID(note["lines"][0]["id"])
+    service = InvoiceSourcesService()
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        # The real second tenant sees nothing and locks nothing.
+        other_id = sales_tenants["other"]["tenant_id"]
+        assert await service.lines(admin, tenant_id=other_id, level="order", ids=[order_line]) == {}
+        assert (
+            await service.headers(admin, tenant_id=other_id, level="order", ids=[order["id"]]) == {}
+        )
+        assert (
+            await service.lines_of(
+                admin, tenant_id=other_id, level="document", parent_id=UUID(note["id"])
+            )
+            == []
+        )
+        assert (
+            await service.document_lines_for(admin, tenant_id=other_id, order_line_ids=[order_line])
+            == {}
+        )
+        recording = _Recording(admin)
+        connection: Any = recording
+        async with admin.transaction():
+            await service.lock_lines(
+                connection, tenant_id=other_id, level="order", ids=[order_line]
+            )
+            await service.lock_lines(
+                connection, tenant_id=other_id, level="document", ids=[note_line]
+            )
+        assert recording.rows == [0, 0]
+        # Many order lines: one query for every delivery link.
+        recording = _Recording(admin)
+        connection = recording
+        await service.document_lines_for(
+            connection, tenant_id=tenant_id, order_line_ids=[order_line, UUID(int=3), UUID(int=4)]
+        )
+        assert len(recording.rows) == 1
+    finally:
+        await admin.close()
+
+
+class _Recording:
+    """Record how many rows each query a service sends returns."""
+
+    def __init__(self, connection: asyncpg.Connection) -> None:
+        self.connection = connection
+        self.rows: list[int] = []
+
+    def __getattr__(self, name: str) -> Any:
+        attribute = getattr(self.connection, name)
+        if name != "fetch":
+            return attribute
+
+        async def recorded(*args: Any, **kwargs: Any) -> Any:
+            result = await attribute(*args, **kwargs)
+            self.rows.append(len(result))
+            return result
+
+        return recorded

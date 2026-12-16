@@ -90,9 +90,19 @@ def ordered_for(targets: list[str], manifests: dict[str, ModuleManifest]) -> lis
     return [name for name in order if name in wanted]
 
 
-def resolve_database_url(value: str) -> str:
-    """Use an explicit ``--database-url`` or fall back to ``$DATABASE_URL``."""
-    url = value or os.environ.get("DATABASE_URL", "")
-    if not url:
-        raise typer.BadParameter("set DATABASE_URL or pass --database-url")
-    return url
+async def register_module_services() -> None:
+    """Register every installed module so lifecycle hooks find each other's services.
+
+    ``on_install`` / ``on_upgrade`` hooks reach other modules through the
+    process service registry (issue #348: Sales seeds its print formats
+    through ``printing.formats``). The API and the worker build it at
+    startup; the CLI builds it before running hooks. Registration needs no
+    database. A module that fails to register is reported and its
+    services stay absent, so hooks degrade as they would without it.
+    """
+    from erp_core.registries import build_engine_registries
+
+    try:
+        await build_engine_registries()
+    except Exception as exc:  # noqa: BLE001 - report and degrade, like module discovery
+        typer.echo(f"warning: module services unavailable to lifecycle hooks: {exc}", err=True)

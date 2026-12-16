@@ -11,7 +11,7 @@ changes must keep.
 ## Layout
 
 - `module.yaml` — manifest: version, `provides.features:
-[inventory.stock]`, `uses: [{feature: masterdata.uom, fallback:
+[inventory.stock, inventory.items]`, `uses: [{feature: masterdata.uom, fallback:
 skip}]`, `api_prefix: /api/v1/inventory`, navigation for the five
   entities under **Inventory**. One hard `depends` (`core >=0.1`); no
   frontend package (the generic list/form views need no custom UI).
