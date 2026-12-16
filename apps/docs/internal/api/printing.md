@@ -63,7 +63,11 @@ Module formats ship as data, not migrations: `on_install` /
 entity the tenant actually has (checked against `meta.entity` — the
 kernel catalog any module may read) and never touches tenant rows.
 Enabling CRM later does not retro-seed; the docs point at the template
-to paste.
+to paste. Other modules (Sales, Purchasing) seed their own shipped
+defaults through the `printing.formats` service
+(`PrintFormatsService.ensure_defaults(connection, tenant_id=..., formats=...)`)
+from their own `on_install`/`on_upgrade`; it runs the same insert, version
+row included, so no other module writes the printing tables.
 
 ## Page setup (`erp_printing.pdf`, `erp_printing.service`)
 
@@ -188,7 +192,9 @@ the wrapped HTML, so backends need no extra configuration.
 
 ## Feature and permissions
 
-`provides.features: [printing.render]`, with an availability probe on
+`provides.features: [printing.render, printing.formats]`
+(`printing.formats` is the format seeding service above), with
+`printing.render` carrying an availability probe on
 S3 configuration (no file store, no finished PDFs). The API returns
 503 with the feature id when it is unavailable. Permissions ship in
 `metadata/permissions.yaml`: Tenant Admin manages formats and sees all

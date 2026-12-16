@@ -23,6 +23,11 @@ boundary: module frontends import only `@justerp/engine` and `@justerp/ui`.
   and `erp_core.x._module` are internal, even when Python lets you.
 - **Test helpers stay in tests.** `erp_core.testing` (the in-memory double,
   `create_app`) is for `modules/<name>/tests` only, never module sources.
+- **Never reach into another module.** A module's sources never import
+  another module's package and never query another module's tables
+  (schema `<module>`). They use the service or feature that module
+  provides, or the document operations below with the caller's
+  permissions. See [Data from other modules](#data-from-other-modules).
 - **Never provide the backend.** The `erp.sdk` entry-point group belongs
   to the engine (`erp-api`). A module that declares it is refused at
   install and build time, and the API and the worker refuse to start when
@@ -37,12 +42,71 @@ every Python file under `modules/` and fails the build on an `erp_api`
 import (also through `importlib.import_module`, `__import__`,
 `pytest.importorskip` and `pkgutil.resolve_name`), a private `erp_core`
 name (imported, or as an attribute such as `sdk.backend._x`), or
-`erp_core.testing` in module sources. It is a lint for honest code, not a
-sandbox: in-process modules are trusted code. Run it locally with:
+`erp_core.testing` in module sources, and on an import of another module's
+package in module sources (module tests may compose modules).
+`tools/ci/check_module_sql.py` fails it on SQL in `modules/<a>/src` that
+names a table of another module `<b>`, including a `<b>.<table>` constant
+spliced into an f-string. Both are lints for honest code, not a sandbox:
+in-process modules are trusted code. Run them locally with:
 
 ```bash
 uv run python tools/ci/check_module_imports.py
+uv run python tools/ci/check_module_sql.py
 ```
+
+## Data from other modules
+
+A module's tables are its private layout. Another module that needs the
+data asks the owner, in one of two ways:
+
+- **Through a service the owner provides.** The owner declares the id in
+  `provides.features`, offers it with `ctx.features.provide(id)` and
+  registers an implementation under the same id with
+  `ctx.services.provide(id, impl)`. A caller checks the feature first when
+  the owner is optional (`uses`), then takes the service from the registry:
+
+  ```python
+  from erp_core.services import get_service_registry
+
+  if await ctx.features.available("masterdata.currency"):
+      currencies = get_service_registry().optional("masterdata.currency")
+      rules = await currencies.active_currencies(conn, tenant_id=tid, codes=codes)
+  ```
+
+  For a hard dependency (`depends`) the caller may skip the feature check;
+  a missing provider is then a wiring bug and raises `IntegrationError`.
+  A single function can also be the feature's callable, run with
+  `ctx.features.call(id, ...)` (compliance runs `config.export` this way).
+- **Through the document operations** (`read_document`, `list_documents`)
+  with the caller's engine handle, so the owning entity's record rules and
+  field permissions apply.
+
+Pick by who sees the result. Data that reaches a user (a screen, an API
+response, an export) goes through the document operations. A service is
+for **internal** reads that never reach a user as records: validating a
+posting account, rounding money, locking and summing source lines, a
+display label copied into a document the caller is already allowed to
+write. Each service documents which kind it is. Batch: a service takes
+many ids and answers in one query, so a caller with fifty invoice lines
+makes one call, not fifty.
+
+The services first-party modules provide for each other:
+
+| Service | Owner | Answers | Callers |
+| --- | --- | --- | --- |
+| `masterdata.currency` | masterdata | rounding rules of active currency codes, quotes by code, conversion | invoicing, sales, purchasing |
+| `masterdata.uom` | masterdata | which unit symbols are active, conversion | inventory |
+| `accounting.accounts` | accounting | live accounts by id, the first leaf for a role, a voucher's party leg | invoicing, payments |
+| `accounting.posting` | accounting | balanced voucher posting, balances, statements | invoicing, payments |
+| `inventory.items` | inventory | live items by id (name, UOM) | purchasing, invoicing |
+| `inventory.stock` | inventory | stock balances, a stock entry's state | sales, purchasing |
+| `crm.customers` | crm | customer display names | sales |
+| `sales.invoice_sources` | sales | orders and delivery notes as invoice sources: headers, lines, row locks, links, customer names | invoicing |
+| `purchasing.invoice_sources` | purchasing | orders and receipts as invoice sources, supplier names | invoicing |
+| `printing.formats` | printing | seed a module's default print formats | sales, purchasing |
+| `config.export` (feature callable) | config_as_code | the tenant's configuration export | compliance |
+
+All of them are internal services; none returns records to a user.
 
 ## The engine handle
 
