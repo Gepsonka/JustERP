@@ -527,7 +527,7 @@ async def _closing_journals(event: WriteEvent, rows: Sequence[dict[str, Any]]) -
 def _is_closing(row: dict[str, Any], closing: dict[UUID, date]) -> bool:
     if row.get("source_entity") != JOURNAL_ENTRY or row.get("source_id") is None:
         return False
-    return closing.get(UUID(str(row["source_id"]))) == row["posting_date"]
+    return bool(closing.get(UUID(str(row["source_id"]))) == row["posting_date"])
 
 
 async def _period_and_year_state(

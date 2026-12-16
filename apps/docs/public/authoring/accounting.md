@@ -48,8 +48,9 @@ coerced and validated exactly like dataclass legs. Reads return frozen
 dataclasses (`TrialBalanceRow` with `account`, codes, names and Decimal
 legs; `get_balance`/`get_subtree_balance` return Decimal nets).
 
-Rules, enforced in the service and re-checked by the database at
-commit:
+Rules, enforced in the service and re-checked by the module's write
+hooks on `accounting.gl_entry` for every writer (`erp_accounting.guards`,
+issue #359):
 
 - Every line names a live, enabled **leaf** account with exactly one of
   `debit` / `credit` non-zero (both finite, non-negative, exact
@@ -59,11 +60,11 @@ commit:
   at most 4 decimals; the API serializes them with `format(d, 'f')`,
   never exponent notation.
 - The voucher balances: total debits equal total credits. A partially
-  posted or unbalanced voucher **cannot commit** — the deferred
-  `gl_voucher_balanced` constraint trigger refuses it whatever code
-  posted the rows.
+  posted or unbalanced voucher **never lands** — the
+  `gl_voucher_balanced` write hook refuses it whatever code posted the
+  rows.
 - The posting date must fall in an open period of a configured fiscal
-  year (closed periods and years refuse at the database level, and
+  year (closed periods and years refuse in the posting guard hook, and
   postings outside every year are refused once any year exists).
 - Money is `numeric`, never float; amounts cross the API as strings.
   When the money moved in another currency than base, set
@@ -74,8 +75,9 @@ Per-currency balance rule: the voucher balances in base currency, and
 in addition every foreign-currency leg must convert to its base leg
 within one smallest unit — `round(abs(base − round(amount × rate,
 places)), places) = 0` — and its currency must match the account's
-currency when the account names one. The database holds the same rule,
-resolving places from masterdata when present (else 2).
+currency when the account names one. The posting guard hook holds the
+same rule, resolving places through the `masterdata.currency` service
+when present (else 2).
 
 Gate on the feature and degrade when it is absent (`ARCHITECTURE.md`
 §9.12): declare a `uses` entry for `accounting.posting` with a `skip`
