@@ -43,6 +43,7 @@ from erp_payments.documents import (
     PAY,
     PAYMENT_ENTRY,
     RECEIVE,
+    accounts_service,
     allocation_rows,
     load_allocations,
     load_payment,
@@ -578,14 +579,12 @@ async def _resolve_accounts(
             account_types=ADVANCE_ACCOUNT_TYPES,
         )
     if exchange is None and need_exchange:
-        exchange = await connection.fetchval(
-            "SELECT id FROM accounting.account"
-            " WHERE tenant_id = $1 AND deleted_at IS NULL AND not is_group AND not disabled"
-            " AND account_code = $2 AND is_system LIMIT 1",
-            tenant_id,
-            EXCHANGE_FALLBACK_CODE,
+        exchange = await accounts_service().first_leaf(
+            connection,
+            tenant_id=tenant_id,
+            account_code=EXCHANGE_FALLBACK_CODE,
+            system_only=True,
         )
-        exchange = UUID(str(exchange)) if exchange is not None else None
     if exchange is not None and need_exchange:
         await validate_account(
             connection,

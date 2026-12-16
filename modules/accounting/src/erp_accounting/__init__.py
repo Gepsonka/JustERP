@@ -18,6 +18,7 @@ from erp_core.naming import allocate_name
 from erp_accounting import api as accounting_api
 from erp_accounting import hooks as accounting_hooks
 from erp_accounting import jobs as accounting_jobs
+from erp_accounting.accounts import ACCOUNTS_SERVICE, AccountsService
 from erp_accounting.chart import DEFAULT_CHART
 from erp_accounting.posting import ACCOUNT, JOURNAL_ENTRY
 from erp_accounting.service import POSTING_SERVICE, PostingService
@@ -39,7 +40,9 @@ class AccountingModule(Module):
         ctx.features.provide("accounting.posting")
         ctx.features.provide("accounting.trial_balance")
         ctx.features.provide("accounting.statements")
+        ctx.features.provide(ACCOUNTS_SERVICE)
         ctx.services.provide(POSTING_SERVICE, PostingService())
+        ctx.services.provide(ACCOUNTS_SERVICE, AccountsService())
         ctx.hooks.register(
             JOURNAL_ENTRY, "before_submit", accounting_hooks.validate_journal_entry_before_submit
         )
