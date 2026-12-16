@@ -19,7 +19,7 @@ from erp_inventory import api as inventory_api
 from erp_inventory import hooks as inventory_hooks
 from erp_inventory import jobs as inventory_jobs
 from erp_inventory.posting import STOCK_ENTRY, WAREHOUSE
-from erp_inventory.service import STOCK_SERVICE, StockService
+from erp_inventory.service import ITEMS_SERVICE, STOCK_SERVICE, ItemsService, StockService
 
 __all__ = ["InventoryModule", "module"]
 
@@ -35,8 +35,10 @@ class InventoryModule(Module):
         """Wire services, hooks, routes and jobs (§9.12, §10.7, §13.3)."""
         # Feature + service behind one id: others gate on the feature and
         # call the service (``ARCHITECTURE.md`` §9.12, §10.7).
-        ctx.features.provide("inventory.stock")
+        ctx.features.provide(STOCK_SERVICE)
+        ctx.features.provide(ITEMS_SERVICE)
         ctx.services.provide(STOCK_SERVICE, StockService())
+        ctx.services.provide(ITEMS_SERVICE, ItemsService())
         ctx.hooks.register(
             STOCK_ENTRY, "before_submit", inventory_hooks.validate_stock_entry_before_submit
         )

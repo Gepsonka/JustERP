@@ -13,7 +13,7 @@ category: Purchasing
 summary: Supplier master data, purchase orders with approval, and purchase receipts that post stock
 icon: ShoppingCart
 provides:
-  features: [purchasing.orders]
+  features: [purchasing.orders, purchasing.invoice_sources]
 uses:
   - feature: masterdata.currency
     fallback: skip

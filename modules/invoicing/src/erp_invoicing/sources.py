@@ -400,19 +400,15 @@ async def item_names(
     """Display names for inventory items by id, keyed by id text.
 
     Only called from a Sales/Purchasing conversion, both of which
-    hard-depend Inventory, so the table exists; unknown items fall back
-    to their id in the conversion payload.
+    hard-depend Inventory, so the ``inventory.items`` service is there;
+    unknown items (or a build without it) fall back to their id in the
+    conversion payload. One service call covers every line.
     """
-    wanted = [UUID(str(item)) for item in item_ids if item is not None]
-    if not wanted:
+    service = get_service_registry().optional(ITEMS_SERVICE)
+    if service is None:
         return {}
-    rows = await connection.fetch(
-        "SELECT id, item_name FROM inventory.item"
-        " WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND deleted_at IS NULL",
-        tenant_id,
-        wanted,
-    )
-    return {str(row["id"]): str(row["item_name"]) for row in rows}
+    found = await service.items(connection, tenant_id=tenant_id, ids=item_ids)
+    return {str(item_id): str(info.item_name) for item_id, info in found.items()}
 
 
 async def _order_lines(

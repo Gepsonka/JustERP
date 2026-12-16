@@ -24,6 +24,7 @@ from erp_sales.controllers import (
 )
 from erp_sales.documents import DELIVERY_NOTE, QUOTATION, SALES_ORDER
 from erp_sales.fixtures import ensure_default_sales_formats
+from erp_sales.invoice_sources import INVOICE_SOURCES_SERVICE, InvoiceSourcesService
 from erp_sales.pricing import PRICING_SERVICE, DefaultPricingService
 
 __all__ = [
@@ -48,6 +49,8 @@ class SalesModule(Module):
         # call the service (``ARCHITECTURE.md`` §9.12, §10.7).
         ctx.features.provide("sales.pricing")
         ctx.services.provide(PRICING_SERVICE, DefaultPricingService())
+        ctx.features.provide(INVOICE_SOURCES_SERVICE)
+        ctx.services.provide(INVOICE_SOURCES_SERVICE, InvoiceSourcesService())
         # Owner controllers for the three priced documents (§10.4): the
         # write hooks below call ``compute_totals`` once the lines are
         # stored, because ``validate`` only ever sees parent columns.

@@ -12,7 +12,7 @@ category: Sales
 summary: Quote-to-delivery flow with server-side totals, an overridable pricing service and stock-posting deliveries
 icon: ShoppingCart
 provides:
-  features: [sales.pricing]
+  features: [sales.pricing, sales.invoice_sources]
 uses:
   - feature: masterdata.currency
     fallback: skip

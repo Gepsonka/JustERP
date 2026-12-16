@@ -1,24 +1,62 @@
-"""Stock balance service for other modules (issue #50, ``ARCHITECTURE.md`` §10.7).
+"""Inventory services for other modules (issues #50 and #348, ``ARCHITECTURE.md`` §10.7).
 
 ``inventory.stock`` is the read facade over the Bin cache: Sales and
 Purchasing ask it how much of an item is on hand through
 ``ctx.services.optional("inventory.stock")`` instead of querying the
 balance table themselves. Balances derive from the ledger (Bin always
 equals the ledger sum), so reads take no locks and never block postings.
+It also reports a stock entry's workflow state, so a module that
+created an entry (a delivery note) can cancel it.
+
+``inventory.items`` answers which items exist and what they are called,
+for many items at once, so Sales, Purchasing and Invoicing never read
+``inventory.item``.
+
+Both are **internal** services: they back validation, posting and
+conversion payloads, never return records to a user, and so apply no
+record rules or field permissions.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, Final
 from uuid import UUID
 
 import asyncpg
 
-__all__ = ["STOCK_SERVICE", "StockService", "read_balance"]
+__all__ = [
+    "ITEMS_SERVICE",
+    "STOCK_SERVICE",
+    "EntryState",
+    "ItemInfo",
+    "ItemsService",
+    "StockService",
+    "read_balance",
+]
 
-#: Service name other modules ask the registry for (``ARCHITECTURE.md`` §10.7).
+#: Service names other modules ask the registry for (``ARCHITECTURE.md`` §10.7).
 STOCK_SERVICE: Final = "inventory.stock"
+ITEMS_SERVICE: Final = "inventory.items"
+
+
+@dataclass(frozen=True, slots=True)
+class EntryState:
+    """A live stock entry's workflow state: ``docstatus`` and optimistic ``version``."""
+
+    docstatus: int
+    version: int
+
+
+@dataclass(frozen=True, slots=True)
+class ItemInfo:
+    """One live (not deleted) item: its id, display name and stock UOM code."""
+
+    id: UUID
+    item_name: str
+    uom: str | None
 
 
 async def read_balance(
@@ -104,3 +142,43 @@ class StockService:
         return await read_balance(
             connection, tenant_id=tenant_id, item_id=item, warehouse_id=warehouse
         )
+
+    async def entry_state(
+        self, connection: asyncpg.Connection, *, tenant_id: UUID, entry_id: UUID
+    ) -> EntryState | None:
+        """The live stock entry's ``docstatus`` and ``version`` (``None`` when unknown)."""
+        row = await connection.fetchrow(
+            "SELECT docstatus, version FROM inventory.stock_entry"
+            " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
+            entry_id,
+            tenant_id,
+        )
+        if row is None:
+            return None
+        return EntryState(docstatus=int(row["docstatus"]), version=int(row["version"]))
+
+
+class ItemsService:
+    """Registry service behind ``inventory.items`` (internal, see the module doc)."""
+
+    async def items(
+        self, connection: asyncpg.Connection, *, tenant_id: UUID, ids: Iterable[object]
+    ) -> dict[UUID, ItemInfo]:
+        """The live items among ``ids``, in one query (unknown or deleted ids are absent)."""
+        wanted = sorted({UUID(str(item_id)) for item_id in ids if item_id is not None})
+        if not wanted:
+            return {}
+        rows = await connection.fetch(
+            "SELECT id, item_name, uom FROM inventory.item"
+            " WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND deleted_at IS NULL",
+            tenant_id,
+            wanted,
+        )
+        return {
+            UUID(str(row["id"])): ItemInfo(
+                id=UUID(str(row["id"])),
+                item_name=str(row["item_name"]),
+                uom=str(row["uom"]) if row["uom"] is not None else None,
+            )
+            for row in rows
+        }

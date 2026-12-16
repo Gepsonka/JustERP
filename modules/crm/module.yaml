@@ -11,7 +11,7 @@ category: Sales
 summary: Customer master data and sales pipeline
 icon: Users
 provides:
-  features: [crm.lead_conversion]
+  features: [crm.lead_conversion, crm.customers]
 navigation:
   - label: Customers
     icon: Users
