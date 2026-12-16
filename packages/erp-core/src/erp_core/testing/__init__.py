@@ -1,0 +1,69 @@
+"""Test helpers for kernel and module test suites.
+
+- :mod:`erp_core.testing.memory` — the in-memory double of the module SDK
+  (:class:`InMemoryDocuments`, :func:`memory_engine`): module unit tests
+  without Postgres or the API app (issue #347);
+- :func:`create_app` / :func:`clear_module_enabled_cache` — the installed
+  engine's app for module integration tests (``db`` marker), reached
+  through the ``erp.sdk:host`` entry point so module tests never import
+  ``erp_api``;
+- :func:`create_identity_user` / :func:`delete_identity_user` — identity
+  users in the auth sidecar's schema (issue #327).
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Protocol
+from uuid import UUID
+
+from erp_core.sdk.backend import load_entry_point
+from erp_core.testing.identity import create_identity_user, delete_identity_user
+from erp_core.testing.memory import InMemoryDocuments, NoDatabaseError, memory_engine
+
+if TYPE_CHECKING:
+    from fastapi import FastAPI
+
+    from erp_core.modules.registration import RouterRegistration
+
+__all__ = [
+    "InMemoryDocuments",
+    "NoDatabaseError",
+    "IntegrationHost",
+    "clear_module_enabled_cache",
+    "create_app",
+    "create_identity_user",
+    "delete_identity_user",
+    "memory_engine",
+]
+
+
+class IntegrationHost(Protocol):
+    """What an engine offers module integration tests (``erp.sdk:host``)."""
+
+    def create_app(
+        self, *, module_routers: tuple[RouterRegistration, ...] | None = None
+    ) -> FastAPI:
+        """The full API app (installed module routers unless given)."""
+        ...
+
+    def clear_module_enabled_cache(self, *, tenant_id: UUID | str | None = None) -> None:
+        """Forget cached module enablement (all tenants, or one)."""
+        ...
+
+
+def _host() -> IntegrationHost:
+    host: IntegrationHost = load_entry_point("host")
+    return host
+
+
+def create_app(*, module_routers: tuple[RouterRegistration, ...] | None = None) -> FastAPI:
+    """The engine's API app, for module integration tests against a live database.
+
+    ``module_routers=()`` builds it without any module router (absence tests).
+    """
+    return _host().create_app(module_routers=module_routers)
+
+
+def clear_module_enabled_cache(*, tenant_id: UUID | str | None = None) -> None:
+    """Forget the app's cached module enablement after a test flips a module."""
+    _host().clear_module_enabled_cache(tenant_id=tenant_id)

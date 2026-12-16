@@ -46,6 +46,7 @@ from typing import Any
 from uuid import UUID
 
 from erp_core import errors
+from erp_core.sdk.query import OTHER_KEY
 
 from erp_api.resource.common import _check_identifier, _offset_placeholders
 from erp_core.engine import EngineHandle
@@ -255,8 +256,6 @@ def _text_label(*, field_type: str, key: str | None, link_names: dict[str, str])
     return key
 
 
-_OTHER_KEY = "__other__"
-"""Reserved key for the folded tail group: never a real group value."""
 
 
 async def _link_labels(
@@ -474,5 +473,5 @@ async def aggregate_documents(
             }
         )
     if overflow and other_value is not None:
-        groups.append({"key": _OTHER_KEY, "label": "Other", "value": other_value, "other": True})
+        groups.append({"key": OTHER_KEY, "label": "Other", "value": other_value, "other": True})
     return {"groups": groups, "total": total}
