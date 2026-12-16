@@ -5,8 +5,8 @@ an optional ``uses`` feature (``ARCHITECTURE.md`` §9.12): with Master
 data enabled the invoice rounds with the currency's own places and rule
 and resolves the posting-date quote; without it the module falls back to
 two-place half-up rounding and requires the document's own rate for a
-foreign currency. Nothing here imports ``erp_masterdata`` — the module
-is absent from builds that do not list it, so the queries stay behind
+foreign currency. Nothing here imports ``erp_masterdata`` or reads its
+tables: lookups go through the ``masterdata.currency`` service, behind
 the feature check.
 """
 
@@ -19,9 +19,9 @@ from uuid import UUID
 
 import asyncpg
 from erp_core.countries import country_pack_for_tenant
+from erp_core.services import get_service_registry
 
 from erp_invoicing.money import (
-    DEFAULT_PLACES,
     DEFAULT_ROUNDING,
     ROUNDINGS,
     to_decimal,
@@ -31,9 +31,13 @@ __all__ = [
     "DEFAULT_CURRENCY",
     "base_currency",
     "currency_info",
+    "currency_service",
     "quote_rate",
     "valid_currency_code",
 ]
+
+#: Feature and service that own currencies and rates (``masterdata``).
+CURRENCY_FEATURE: Final = "masterdata.currency"
 
 #: Currency a new document starts in when it names none (metadata default too).
 DEFAULT_CURRENCY: Final = "USD"
@@ -89,6 +93,18 @@ async def base_currency(
     return DEFAULT_BASE_CURRENCY
 
 
+async def currency_service(features: Any) -> Any | None:
+    """The ``masterdata.currency`` service when the feature is on for the tenant.
+
+    Services are process-wide; the feature decides per tenant. ``None``
+    means the documented fallback applies (two places half-up, the
+    document's own rate).
+    """
+    if features is None or not await features.available(CURRENCY_FEATURE):
+        return None
+    return get_service_registry().optional(CURRENCY_FEATURE)
+
+
 async def currency_info(
     connection: asyncpg.Connection,
     *,
@@ -98,35 +114,20 @@ async def currency_info(
 ) -> tuple[int, str] | None:
     """One currency's ``(decimal_places, rounding)``, or ``None`` when unknown.
 
-    With ``masterdata.currency`` available, the currency row decides and
-    an unknown or inactive code returns ``None`` (the caller refuses it:
-    money must never round silently with the wrong rule). Without the
-    feature — or while its table is missing — the caller falls back to
-    two places half-up.
+    With ``masterdata.currency`` available, the currency service decides
+    and an unknown or inactive code returns ``None`` (the caller refuses
+    it: money must never round silently with the wrong rule). Without the
+    feature the caller falls back to two places half-up.
     """
-    if features is not None and await features.available("masterdata.currency"):
-        # Savepoint: a missing table mid-request must not abort the request
-        # transaction (the accounting `currency_places` pattern).
-        try:
-            async with connection.transaction():
-                row = await connection.fetchrow(
-                    "SELECT decimal_places, rounding FROM masterdata.currency"
-                    " WHERE tenant_id = $1 AND upper(code) = upper($2)"
-                    " AND active AND deleted_at IS NULL",
-                    tenant_id,
-                    code,
-                )
-        except asyncpg.UndefinedTableError:
-            return None
-        if row is None:
-            return None
-        try:
-            places = int(row["decimal_places"])
-            rounding = str(row["rounding"] or DEFAULT_ROUNDING)
-        except (TypeError, ValueError):
-            return (DEFAULT_PLACES, DEFAULT_ROUNDING)
-        return (places, rounding if rounding in ROUNDINGS else DEFAULT_ROUNDING)
-    return None
+    service = await currency_service(features)
+    if service is None:
+        return None
+    rules = await service.active_currencies(connection, tenant_id=tenant_id, codes=[code])
+    rule = rules.get(code.strip().upper())
+    if rule is None:
+        return None
+    rounding = str(rule.rounding)
+    return (int(rule.decimal_places), rounding if rounding in ROUNDINGS else DEFAULT_ROUNDING)
 
 
 async def quote_rate(
@@ -141,46 +142,23 @@ async def quote_rate(
     """Latest stored quote converting ``from_code`` to ``to_code``.
 
     Returns ``None`` when Master data is unavailable, the pair has no
-    quote on or before ``on_date``, or either currency is inactive. The
-    stored direction wins; the inverse pair is used otherwise. The quote
-    is not rounded (rounding applies to amounts); the returned rate is
-    quantized to the six decimals the ledger accepts.
+    quote on or before ``on_date``, or either currency is inactive (the
+    currency service's ``quote``: the stored direction wins, the inverse
+    pair otherwise). The quote is not rounded (rounding applies to
+    amounts); the returned rate is quantized to the six decimals the
+    ledger accepts.
     """
     if from_code == to_code:
         return Decimal(1)
-    if features is None or not await features.available("masterdata.currency"):
+    service = await currency_service(features)
+    if service is None:
         return None
-    # Savepoint: see `currency_info`; the feature is on, but a table that
-    # vanishes mid-request must not abort the document transaction.
-    try:
-        async with connection.transaction():
-            row = await connection.fetchrow(
-                "SELECT r.rate, upper(f.code) = upper($2) AS direct"
-                " FROM masterdata.currency_rate r"
-                " JOIN masterdata.currency f"
-                "   ON f.id = r.from_currency AND f.tenant_id = r.tenant_id"
-                " JOIN masterdata.currency t"
-                "   ON t.id = r.to_currency AND t.tenant_id = r.tenant_id"
-                " WHERE r.tenant_id = $1 AND r.deleted_at IS NULL"
-                " AND f.active AND t.active"
-                " AND f.deleted_at IS NULL AND t.deleted_at IS NULL"
-                " AND r.rate_date <= $4"
-                " AND ((upper(f.code) = upper($2) AND upper(t.code) = upper($3))"
-                "   OR (upper(f.code) = upper($3) AND upper(t.code) = upper($2)))"
-                " ORDER BY (upper(f.code) = upper($2)) DESC, r.rate_date DESC,"
-                " r.created_at DESC LIMIT 1",
-                tenant_id,
-                from_code,
-                to_code,
-                on_date,
-            )
-    except asyncpg.UndefinedTableError:
+    quote = await service.quote(
+        connection, tenant_id=tenant_id, from_code=from_code, to_code=to_code, on_date=on_date
+    )
+    if quote is None:
         return None
-    if row is None:
-        return None
-    rate = to_decimal(row["rate"])
+    rate = to_decimal(quote)
     if rate <= 0:
         return None
-    if not bool(row["direct"]):
-        rate = Decimal(1) / rate
     return rate.quantize(Decimal(1).scaleb(-RATE_PLACES), rounding="ROUND_HALF_UP")

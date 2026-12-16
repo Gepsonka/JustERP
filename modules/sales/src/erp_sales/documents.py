@@ -22,6 +22,7 @@ from uuid import UUID
 
 import asyncpg
 from erp_core import errors
+from erp_core.services import get_service_registry
 
 from erp_sales.pricing import PRICING_SERVICE, DefaultPricingService
 from erp_sales.totals import (
@@ -91,6 +92,10 @@ DOCUMENT_KINDS: Final = {
 }
 
 
+#: Feature and service that own currency rounding rules (``masterdata``).
+CURRENCY_SERVICE: Final = "masterdata.currency"
+
+
 async def currency_rounding(
     connection: asyncpg.Connection,
     tenant_id: UUID,
@@ -99,29 +104,22 @@ async def currency_rounding(
 ) -> tuple[int, str]:
     """Rounding rule for ``currency_code`` (feature-gated, §9.12).
 
-    With ``masterdata.currency`` available the currency's own
-    ``decimal_places`` and ``rounding`` apply (a missing table reads as
-    skip, like the inventory UOM check); otherwise plain 2-decimal
-    half-up rounding. Never raises for an unknown code — unknown money
-    still rounds deterministically.
+    With ``masterdata.currency`` available the currency service's rule
+    for the code applies; otherwise, or for an unknown or inactive code,
+    plain 2-decimal half-up rounding. Never raises for an unknown code —
+    unknown money still rounds deterministically.
     """
-    if features is not None and await features.available("masterdata.currency"):
-        try:
-            row = await connection.fetchrow(
-                "SELECT decimal_places, rounding FROM masterdata.currency"
-                " WHERE tenant_id = $1 AND upper(code) = upper($2)"
-                " AND active AND deleted_at IS NULL",
-                tenant_id,
-                (currency_code or "USD"),
-            )
-        except asyncpg.UndefinedTableError:
-            return (DEFAULT_DECIMAL_PLACES, DEFAULT_ROUNDING)
-        if row is not None:
-            try:
-                return (int(row["decimal_places"]), str(row["rounding"]))
-            except (TypeError, ValueError):
-                return (DEFAULT_DECIMAL_PLACES, DEFAULT_ROUNDING)
-    return (DEFAULT_DECIMAL_PLACES, DEFAULT_ROUNDING)
+    if features is None or not await features.available(CURRENCY_SERVICE):
+        return (DEFAULT_DECIMAL_PLACES, DEFAULT_ROUNDING)
+    service = get_service_registry().optional(CURRENCY_SERVICE)
+    if service is None:
+        return (DEFAULT_DECIMAL_PLACES, DEFAULT_ROUNDING)
+    code = (currency_code or "USD").strip().upper()
+    rules = await service.active_currencies(connection, tenant_id=tenant_id, codes=[code])
+    rule = rules.get(code)
+    if rule is None:
+        return (DEFAULT_DECIMAL_PLACES, DEFAULT_ROUNDING)
+    return (int(rule.decimal_places), str(rule.rounding))
 
 
 async def _pricing_service(services: Any) -> Any:

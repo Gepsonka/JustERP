@@ -22,7 +22,6 @@ from erp_core.db import EngineTransaction, resolve_database_url
 from erp_core.metadata.compiler import get_compiled_entity
 from erp_core.metadata.patches import PatchError
 
-
 metadata_app = typer.Typer(
     name="metadata",
     help="Compile installed entities per tenant; report patch/customization failures.",
