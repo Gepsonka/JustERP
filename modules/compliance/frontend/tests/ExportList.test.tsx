@@ -118,7 +118,7 @@ describe("ExportList", () => {
       fireEvent.click(await screen.findByRole("button", { name: "Download" }));
       await waitFor(() => expect(click).toHaveBeenCalled());
       expect(created).toEqual(["blob"]);
-      const anchor = click.mock.instances[0] as unknown as HTMLAnchorElement;
+      const anchor = click.mock.instances[0] as HTMLAnchorElement;
       expect(anchor.download).toBe("subject-x.json");
       expect(anchor.href).toContain("blob:");
     } finally {
