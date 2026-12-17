@@ -10,7 +10,7 @@
 -- migrations — every pgTAP flow installs all modules before running);
 -- no other role (public) touches anything.
 begin;
-select plan(56);
+select plan(42);
 
 -- Queues: one table pair per consumer type, logged tables that survive a
 -- crash, registered in queue.queues. No extension beyond pgcrypto.
@@ -116,57 +116,12 @@ select throws_ok(
 
 reset role;
 
--- Queue functions: send/read/archive/delete plus the internal name check
--- for the worker; the engine sends only (granted by the notifications and
--- webhooks module migrations, installed before pgTAP runs); destructive
--- queue functions stay owner-only.
-select ok(
-  has_function_privilege('erp_worker', 'queue.send(text, jsonb, integer)', 'EXECUTE'),
-  'worker can execute queue.send');
-select ok(
-  has_function_privilege('erp_worker', 'queue.read(text, integer, integer)', 'EXECUTE'),
-  'worker can execute queue.read');
-select ok(
-  has_function_privilege('erp_worker', 'queue.archive(text, bigint)', 'EXECUTE'),
-  'worker can execute queue.archive');
-select ok(
-  has_function_privilege('erp_worker', 'queue.delete(text, bigint)', 'EXECUTE'),
-  'worker can execute queue.delete');
-select ok(
-  has_function_privilege('erp_worker', 'queue.validate_queue_name(text)', 'EXECUTE'),
-  'worker can execute queue.validate_queue_name');
-select ok(
-  not has_function_privilege('erp_worker', 'queue.pop(text)', 'EXECUTE'),
-  'worker cannot execute queue.pop');
-select ok(
-  not has_function_privilege('erp_worker', 'queue.create(text)', 'EXECUTE'),
-  'worker cannot execute queue.create');
+-- Queue operations run in the engine (erp_core.queue, issue #361): table
+-- privileges alone decide who may do what. The schema holds no functions.
+select is(
+  (select count(*)::int from pg_proc where pronamespace = 'queue'::regnamespace),
+  0, 'the queue schema holds no functions');
 
-select ok(
-  has_function_privilege('erp_engine', 'queue.send(text, jsonb, integer)', 'EXECUTE'),
-  'engine can execute queue.send (module grant)');
-select ok(
-  has_function_privilege('erp_engine', 'queue.validate_queue_name(text)', 'EXECUTE'),
-  'engine can execute queue.validate_queue_name (module grant)');
-select ok(
-  not has_function_privilege('erp_engine', 'queue.read(text, integer, integer)', 'EXECUTE'),
-  'engine cannot execute queue.read');
-select ok(
-  not has_function_privilege('erp_engine', 'queue.archive(text, bigint)', 'EXECUTE'),
-  'engine cannot execute queue.archive');
-select ok(
-  not has_function_privilege('erp_engine', 'queue.delete(text, bigint)', 'EXECUTE'),
-  'engine cannot execute queue.delete');
-select ok(
-  not has_function_privilege('erp_engine', 'queue.pop(text)', 'EXECUTE'),
-  'engine cannot execute queue.pop');
-select ok(
-  not has_function_privilege('erp_engine', 'queue.create(text)', 'EXECUTE'),
-  'engine cannot execute queue.create');
-
-select ok(
-  not has_function_privilege('public', 'queue.send(text, jsonb, integer)', 'EXECUTE'),
-  'public cannot execute queue.send');
 select ok(
   not has_schema_privilege('public', 'queue', 'USAGE'),
   'public cannot use the queue schema');
@@ -193,8 +148,8 @@ select table_privs_are('queue', 'q_events', 'erp_worker',
 select table_privs_are('queue', 'queues', 'erp_worker',
   array[]::text[], 'worker has no privileges on the queue registry');
 
--- Identity sequences need USAGE on top of the table grants: the send path
--- runs as the caller (security invoker), so nextval must be permitted.
+-- Identity sequences need USAGE on top of the table grants: the worker's
+-- sends insert as the worker.
 select ok(
   has_sequence_privilege('erp_worker', 'queue.q_events_msg_id_seq', 'USAGE'),
   'worker can advance the events message id sequence');
@@ -205,10 +160,11 @@ select ok(
 grant usage on schema extensions to erp_engine;
 set local role erp_engine;
 select lives_ok(
-  $$select queue.send('default', '{"t": 1}'::jsonb)$$,
+  $$insert into queue.q_default (vt, message) values (clock_timestamp(), '{"t": 1}')
+    returning msg_id$$,
   'engine can send to the default queue');
 select throws_ok(
-  $$select queue.send('events', '{"t": 1}'::jsonb)$$,
+  $$insert into queue.q_events (vt, message) values (clock_timestamp(), '{"t": 1}')$$,
   '42501', null, 'engine cannot send to the events queue');
 select throws_ok(
   $$select message from queue.q_default$$,
@@ -217,8 +173,8 @@ select throws_ok(
   $$select message from queue.q_webhooks$$,
   '42501', null, 'engine cannot read webhook payloads');
 select throws_ok(
-  $$select * from queue.read('default', 60, 10)$$,
-  '42501', null, 'engine cannot read queues');
+  $$update queue.q_default set read_ct = read_ct + 1$$,
+  '42501', null, 'engine cannot claim queued messages');
 reset role;
 
 select * from finish();

@@ -96,8 +96,8 @@ only). Both PDF backends resolve only `data:` image URIs.
    permissions, 404 for hidden or foreign rows), pins the snapshot,
    and reuses or inserts the job row.
 2. The same transaction emits `printing.render_requested` to
-   `events.outbox` — the API runs as `erp_engine`, which cannot
-   `queue.send` (only `erp_worker` may), so the outbox is the handoff
+   `events.outbox` — the API runs as `erp_engine`, which holds no
+   rights on the job queue this job runs from, so the outbox is the handoff
    by design, not by accident.
 3. The dispatcher moves the event to the `default` queue; the runner
    dedupes by `event_id` and invokes `render_pdf(event, ctx)` with a

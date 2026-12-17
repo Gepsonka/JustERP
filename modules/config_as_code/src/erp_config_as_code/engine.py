@@ -28,7 +28,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from erp_core import errors
+from erp_core import errors, sdk
 from erp_core.config_kinds import (
     ApplyContext,
     ConfigKind,
@@ -457,7 +457,7 @@ async def apply_plan(
         if not todo:
             continue
         try:
-            async with connection.transaction():
+            async with sdk.publishing_transaction(connection):
                 connection = _scope(connection, tenant_id)
                 for action in todo:
                     if action.action == "delete":

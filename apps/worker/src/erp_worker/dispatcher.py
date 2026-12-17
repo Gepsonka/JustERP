@@ -3,7 +3,7 @@
 Each loop iteration moves pending rows into the queue transport in **one**
 transaction: rows are locked with ``SELECT ... FOR UPDATE SKIP LOCKED``,
 one message is sent per row, ``dispatched_at`` is set, and the transaction
-commits. At-least-once semantics: a crash between ``queue.send`` and the
+commits. At-least-once semantics: a crash between the queue send and the
 commit rolls both back, so the redelivered message carries the same
 ``event_id`` (the outbox row id) and nothing is ever lost.
 """
@@ -20,8 +20,10 @@ from typing import Final
 from uuid import UUID
 
 import asyncpg
+from erp_core import queue as job_queue
 from erp_core.data import NOW, In, update_where
 from erp_core.db import EngineConnection
+from erp_core.outbox import OUTBOX_CHANNEL as PUBLISHED_OUTBOX_CHANNEL
 from erp_core.outbox import is_standard_event_type
 from erp_core.tables import OUTBOX
 from pydantic import Field, SecretStr
@@ -56,8 +58,9 @@ WEBHOOKS_QUEUE: Final[str] = "webhooks"
 #: Every queue the dispatcher may send to.
 DISPATCH_QUEUES: Final[tuple[str, ...]] = (EVENTS_QUEUE, DEFAULT_QUEUE)
 
-#: NOTIFY channel fired per outbox insert (migration 0008).
-OUTBOX_CHANNEL: Final[str] = "outbox_events"
+#: The wake-up channel: the engine publishes on it after a transaction that
+#: wrote outbox rows commits (:func:`erp_core.outbox.publish_outbox`).
+OUTBOX_CHANNEL: Final[str] = PUBLISHED_OUTBOX_CHANNEL
 
 
 class DispatcherSettings(BaseSettings):
@@ -143,11 +146,7 @@ async def dispatch_batch(
                 "document_id": str(row["document_id"]) if row["document_id"] is not None else None,
                 "payload": json.loads(row["payload"]),
             }
-            queue_msg_id = await connection.fetchval(
-                "SELECT queue.send($1, $2::jsonb)", queue, json.dumps(body)
-            )
-            if queue_msg_id is None:
-                raise RuntimeError(f"queue.send returned no message id for event {row['id']}")
+            queue_msg_id = await job_queue.send(connection, queue, body)
             dispatched.append(
                 DispatchedEvent(
                     queue=queue,

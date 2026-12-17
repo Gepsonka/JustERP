@@ -18,6 +18,7 @@ from erp_core.metadata.sync import (
     load_module_metadata,
     sync_module_metadata,
 )
+from erp_core.testing import record_published
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -171,7 +172,13 @@ async def test_sync_flags_removed_fields(tmp_path: Path) -> None:
     )
     conn = await _connect()
     try:
-        first = await sync_module_metadata("testmod", conn=conn, repo_root=tmp_path)
+        async with record_published(_database_url(), "meta_changed") as published:
+            first = await sync_module_metadata("testmod", conn=conn, repo_root=tmp_path)
+            # One message for the whole sync, after its commit: the catalogue
+            # rows and the module merge into "evict everything" (issue #361).
+            evict_all = {"tenant_id": None, "entity_key": None, "module": None}
+            await published.wait_for(lambda message: message.json() == evict_all)
+            assert len(await published.settle()) == 1
         assert first.changed is True
         entity_yaml.write_text(
             "entity: Thing\nmodule: testmod\ntable: testmod.thing\nlabel: Thing\n"

@@ -36,42 +36,8 @@ create table if not exists core.workflow_sla_breach (
 );
 create index if not exists ix_sla_breach_tenant on core.workflow_sla_breach (tenant_id);
 
--- Fan out meta_changed for the compiler cache (like meta.view, 0021).
-create or replace function meta.notify_meta_changed()
-returns trigger
-language plpgsql
-security definer
-set search_path = meta, pg_temp
-as $$
-declare
-  scope text;
-begin
-  if TG_TABLE_NAME = 'entity' then
-    scope := coalesce(NEW.key, OLD.key);
-  elsif TG_TABLE_NAME = 'field' then
-    scope := coalesce(NEW.entity_key, OLD.entity_key);
-  elsif TG_TABLE_NAME = 'view' then
-    scope := coalesce(NEW.entity_key, OLD.entity_key);
-  elsif TG_TABLE_NAME = 'patch' then
-    scope := coalesce(NEW.target, OLD.target);
-  elsif TG_TABLE_NAME = 'permission' then
-    scope := coalesce(NEW.entity_key, OLD.entity_key);
-  elsif TG_TABLE_NAME = 'workflow' then
-    scope := coalesce(NEW.entity_key, OLD.entity_key);
-  else
-    scope := TG_TABLE_NAME;
-  end if;
-  perform pg_notify('meta_changed', json_build_object('scope', scope, 'table', TG_TABLE_NAME)::text);
-  return coalesce(NEW, OLD);
-end;
-$$;
-
-drop trigger if exists trg_workflow_meta_changed on meta.workflow;
-create trigger trg_workflow_meta_changed
-  after insert or update or delete on meta.workflow
-  for each row execute function meta.notify_meta_changed();
+-- ``meta.workflow`` writes publish ``meta_changed`` from the engine
+-- (``erp_core.kernel.meta_changed``, issue #361): no trigger.
 
 revoke all on table meta.workflow from public;
 revoke all on table core.workflow_sla_breach from public;
-revoke all on function meta.notify_meta_changed() from public;
-grant execute on function meta.notify_meta_changed() to erp_engine;

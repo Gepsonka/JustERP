@@ -34,6 +34,7 @@ from typing import Final
 
 import asyncpg
 
+from erp_core.data.publish import publishing_transaction
 from erp_core.data.writes import Table, insert, update
 from erp_core.kernel.catalog_hooks import mark_catalog_hooks_stale
 from erp_core.modules.errors import ModuleError
@@ -234,7 +235,7 @@ async def apply_module_migrations(
 
         fresh = [name for name in sorted(digests) if name not in applied]
         for name in fresh:
-            async with conn.transaction():
+            async with publishing_transaction(conn):
                 await conn.execute(contents[name].decode("utf-8"))
                 await insert(
                     conn,

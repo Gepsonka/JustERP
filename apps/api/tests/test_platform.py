@@ -32,7 +32,7 @@ from erp_api.main import create_app
 from erp_api.platform import require_platform_admin, set_auth_user_creator
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, configure_verifier, get_request_context
-from erp_core.testing import create_identity_user, delete_identity_user
+from erp_core.testing import create_identity_user, delete_identity_user, record_published
 from fastapi import FastAPI
 
 ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
@@ -408,11 +408,29 @@ async def test_platform_tenant_module_enable_disable(platform_env: dict[str, Any
     app = _platform_app()
     slug = f"plt-{uuid.uuid4().hex[:10]}"
     await _create_tenant(app, platform_env, slug)
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        tenant_id = await admin.fetchval("SELECT id FROM core.tenant WHERE slug = $1", slug)
+    finally:
+        await admin.close()
     # Install the scratch module first: enabling needs it installed.
-    install = await _request(app, "POST", "/api/v1/platform/modules/plat_widget/install", json={})
-    assert install.status_code == 202, install.text
-    final = await _wait_job(app, install.json()["id"])
-    assert final["state"] == "succeeded", final
+    async with record_published(ADMIN_DSN, "meta_changed") as published:
+        install = await _request(
+            app, "POST", "/api/v1/platform/modules/plat_widget/install", json={}
+        )
+        assert install.status_code == 202, install.text
+        final = await _wait_job(app, install.json()["id"])
+        assert final["state"] == "succeeded", final
+        # Installing changed the catalogue: every process evicts (issue #361).
+        # The module's catalogue rows and its installed_module row merge into
+        # the module scope or, with the entity rows, evict-everything.
+        evict_all = {"tenant_id": None, "entity_key": None, "module": None}
+        await published.wait_for(
+            lambda message: (
+                message.json() == evict_all
+                or message.json() == {**evict_all, "module": "plat_widget"}
+            )
+        )
 
     preview = (
         await _request(
@@ -424,11 +442,17 @@ async def test_platform_tenant_module_enable_disable(platform_env: dict[str, Any
     ).json()
     assert preview["applied"] is False
     assert "plat_widget" in preview["to_enable"]
-    applied = (
-        await _request(
-            app, "POST", f"/api/v1/platform/tenants/{slug}/modules/plat_widget/enable", json={}
+    async with record_published(ADMIN_DSN, "meta_changed") as published:
+        applied = (
+            await _request(
+                app, "POST", f"/api/v1/platform/tenants/{slug}/modules/plat_widget/enable", json={}
+            )
+        ).json()
+        await published.wait_for(
+            lambda message: (
+                message.json() == {"tenant_id": str(tenant_id), "entity_key": None, "module": None}
+            )
         )
-    ).json()
     assert applied["applied"] is True
 
     conflict = await _request(

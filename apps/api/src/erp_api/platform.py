@@ -43,6 +43,7 @@ from erp_core.data import (
     update,
     upsert,
 )
+from erp_core.data.publish import publishing_transaction
 from erp_core.deps import RequestContext, bearer_scheme, get_verifier
 from erp_core.metadata.sync import INSTALLED_MODULE
 from erp_core.modules.activation import plan_disable
@@ -581,7 +582,7 @@ async def platform_create_tenant(
     try:
         # Re-check the slug inside the write transaction: two concurrent
         # creates race here, and the unique constraint is the arbiter.
-        async with conn.transaction():
+        async with publishing_transaction(conn):
             existing = await conn.fetchval("select id from core.tenant where slug = $1", slug)
             if existing is not None:
                 raise errors.ConflictError(f"tenant {slug!r} already exists")

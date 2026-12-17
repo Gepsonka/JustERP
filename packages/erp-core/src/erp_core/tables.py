@@ -202,3 +202,9 @@ import erp_core.kernel.access_guards  # noqa: E402, F401
 from erp_core.kernel import audit as _audit  # noqa: E402
 
 del _audit
+
+# The ``meta_changed`` publishers (issue #361) are kernel after-write hooks on
+# the metadata tables; importing them here registers them for every writer.
+from erp_core.kernel import meta_changed as _meta_changed  # noqa: E402
+
+del _meta_changed

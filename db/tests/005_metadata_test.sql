@@ -2,7 +2,7 @@
 -- Tables, grants, the version counter, and tenant isolation for the
 -- tenant-scoped tables. Run with `erp db test`.
 begin;
-select plan(26);
+select plan(24);
 
 select has_table('meta', 'entity', 'meta.entity exists');
 select has_table('meta', 'field', 'meta.field exists');
@@ -48,14 +48,9 @@ select is_empty(
       and grantee = 'PUBLIC'$$,
   'public have no grants on metadata tables');
 
--- Version counter: singleton row, bump returns and persists the new version.
+-- Version counter: a singleton row (the engine bumps it, issue #361).
 select is((select count(*)::int from meta.metadata_version), 1,
   'metadata_version holds one singleton row');
-select ok((select meta.bump_metadata_version())::bigint >= 1,
-  'bump_metadata_version returns a positive version');
-select set_config('test.bump', (select meta.bump_metadata_version())::text, false);
-select is((select version from meta.metadata_version)::text, current_setting('test.bump'),
-  'bump_metadata_version persists the new version');
 
 select * from finish();
 rollback;

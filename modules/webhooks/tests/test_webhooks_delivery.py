@@ -27,6 +27,7 @@ import pytest
 import pytest_asyncio
 from cryptography.fernet import Fernet
 from erp_core import errors
+from erp_core import queue as job_queue
 from erp_core.db import engine_transaction_for_job
 from erp_core.events import WorkerEvent
 from erp_core.sdk import upsert
@@ -239,7 +240,7 @@ async def test_success_marks_delivery_and_signs(
         "document_id": str(document_id),
         "payload": {"title": "Acme"},
     }
-    msg_id = await worker.fetchval("SELECT queue.send('events', $1::jsonb)", json.dumps(body))
+    msg_id = await job_queue.send(worker, "events", body)
     assert msg_id is not None
     await process_message(
         worker,
@@ -289,7 +290,7 @@ async def test_receiver_sample_verifies_worker_delivery(
         "document_id": str(uuid.uuid4()),
         "payload": {},
     }
-    msg_id = await worker.fetchval("SELECT queue.send('events', $1::jsonb)", json.dumps(body))
+    msg_id = await job_queue.send(worker, "events", body)
     assert msg_id is not None
     await process_message(
         worker,
@@ -338,7 +339,7 @@ async def test_retry_then_success(
         "document_id": str(uuid.uuid4()),
         "payload": {},
     }
-    msg_id = await worker.fetchval("SELECT queue.send('events', $1::jsonb)", json.dumps(body))
+    msg_id = await job_queue.send(worker, "events", body)
     assert msg_id is not None
     await process_message(
         worker,
@@ -395,7 +396,7 @@ async def test_dead_after_max_attempts(
         "document_id": str(uuid.uuid4()),
         "payload": {},
     }
-    msg_id = await worker.fetchval("SELECT queue.send('events', $1::jsonb)", json.dumps(body))
+    msg_id = await job_queue.send(worker, "events", body)
     assert msg_id is not None
     await process_message(
         worker,

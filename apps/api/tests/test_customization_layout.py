@@ -22,7 +22,7 @@ from erp_api.main import create_app
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.metadata.customizations import refresh_orphan_flags
-from erp_core.testing import delete_identity_user
+from erp_core.testing import delete_identity_user, record_published
 from fastapi import FastAPI
 from scratch import (
     delete_widget_rows,
@@ -187,12 +187,19 @@ async def test_view_patch_round_trip_moves_etag(seed: dict[str, Any]) -> None:
     assert before.status_code == 200, before.text
     etag_before = before.headers.get("etag")
 
-    created = await _request(
-        app,
-        "POST",
-        f"/api/v1/meta/{ENTITY}/view-patches",
-        json={"view": "form", "operations": _hide_phone_ops()},
-    )
+    async with record_published(ADMIN_DSN, "meta_changed") as published:
+        created = await _request(
+            app,
+            "POST",
+            f"/api/v1/meta/{ENTITY}/view-patches",
+            json={"view": "form", "operations": _hide_phone_ops()},
+        )
+        # The customization write evicts this tenant's entity in every
+        # process, after the request commits (issue #361).
+        tenant_scope = {"tenant_id": str(seed["tenant_a"]["tenant_id"]), "entity_key": ENTITY}
+        await published.wait_for(
+            lambda message: {k: message.json()[k] for k in tenant_scope} == tenant_scope
+        )
     assert created.status_code == 201, created.text
     body = created.json()
     assert body["view"] == "form"

@@ -139,7 +139,8 @@ create index ix_tenant_module_module on meta.tenant_module (module);
 
 -- Monotonic metadata version (§7.5): the compiler cache key includes
 -- (tenant_id, entity_key, metadata_version). Bumped only when a sync
--- actually changes rows, so a repeat install is a silent no-op.
+-- actually changes rows, so a repeat install is a silent no-op; the engine
+-- bumps it (erp_core.metadata.sync.bump_metadata_version, issue #361).
 create table meta.metadata_version (
   id integer constraint pk_metadata_version primary key
     constraint ck_metadata_version_singleton check (id = 1),
@@ -147,17 +148,6 @@ create table meta.metadata_version (
   updated_at timestamptz not null default now()
 );
 insert into meta.metadata_version (id, version) values (1, 0) on conflict do nothing;
-
-create or replace function meta.bump_metadata_version()
-returns bigint language plpgsql set search_path = '' as $$
-declare v_version bigint;
-begin
-  update meta.metadata_version
-     set version = version + 1, updated_at = now()
-   where id = 1
-  returning version into v_version;
-  return v_version;
-end $$;
 
 -- Grants: global catalog tables have no tenant to scope by; tenant tables
 -- are scoped by the engine on tenant_id. Client roles get no grants at all
@@ -171,6 +161,3 @@ revoke all on
   meta.entity, meta.field, meta.view, meta.patch,
   meta.customization, meta.installed_module, meta.tenant_module,
   meta.metadata_version from public;
-
-revoke all on function meta.bump_metadata_version() from public;
-grant execute on function meta.bump_metadata_version() to erp_engine;

@@ -25,7 +25,8 @@ from erp_api.main import create_app
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
-from erp_core.testing import create_identity_user, delete_identity_user
+from erp_core.outbox import OUTBOX_CHANNEL
+from erp_core.testing import create_identity_user, delete_identity_user, record_published
 from fastapi import FastAPI
 from scratch import (
     disable_modules,
@@ -700,7 +701,11 @@ async def test_sla_breach_emits_once(members: dict[str, Any]) -> None:
     engine = await asyncpg.connect(ADMIN_DSN)
     try:
         purchaser = _app_for(members["users"]["purchaser"], ("Purchase User",))
-        doc = await _create_widget(purchaser, phone="010-123")
+        async with record_published(ADMIN_DSN, OUTBOX_CHANNEL) as published:
+            # The API's document event wakes the dispatcher after the commit
+            # (issue #361: no outbox trigger).
+            doc = await _create_widget(purchaser, phone="010-123")
+            await published.wait_for(lambda message: message.channel == OUTBOX_CHANNEL)
         pending = await _transition(purchaser, doc["id"], "Submit for Approval", doc["version"])
         assert pending.status_code == 200, pending.text
         await engine.execute("SET session_replication_role = 'replica'")
@@ -712,7 +717,10 @@ async def test_sla_breach_emits_once(members: dict[str, Any]) -> None:
         finally:
             await engine.execute("RESET session_replication_role")
         tenant_id = members["tenant_id"]
-        first = await check_workflow_sla(engine, tenant_id=tenant_id)
+        async with record_published(ADMIN_DSN, OUTBOX_CHANNEL) as published:
+            first = await check_workflow_sla(engine, tenant_id=tenant_id)
+            # The worker's SLA job wakes the dispatcher for its breach events.
+            await published.wait_for(lambda message: message.channel == OUTBOX_CHANNEL)
         assert first["breached"] == 1, first
         events = await _outbox(admin, tenant_id, doc["id"])
         assert f"{WIDGET}.workflow.sla_breached" in events

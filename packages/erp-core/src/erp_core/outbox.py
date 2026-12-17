@@ -9,6 +9,12 @@ Standard event types are ``{entity}.created``, ``.updated``, ``.submitted``,
 ``.cancelled``, ``.deleted`` and ``.workflow.{state}``; modules emit custom
 events (``ctx.emit``) through the same :func:`emit_event` path with
 ``entity_key`` left empty.
+
+Every outbox insert also publishes on :data:`OUTBOX_CHANNEL`
+(:func:`publish_outbox`, issue #361), the wake-up the dispatcher listens
+for: one empty message per transaction, sent after it commits. Until
+issue #361 the ``events.notify_outbox`` trigger sent it. The dispatcher
+polls as well, so a lost wake-up only delays delivery.
 """
 
 from __future__ import annotations
@@ -18,6 +24,7 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Final, Literal
 from uuid import UUID
 
+from erp_core.data.publish import publish
 from erp_core.data.writes import insert
 from erp_core.tables import OUTBOX
 
@@ -25,13 +32,29 @@ if TYPE_CHECKING:
     from erp_core.db import EngineConnection
 
 __all__ = [
+    "OUTBOX_CHANNEL",
     "STANDARD_EVENT_KINDS",
     "DocumentEventKind",
     "emit_event",
     "event_type",
     "is_standard_event_type",
+    "publish_outbox",
     "workflow_event_type",
 ]
+
+#: The dispatcher's wake-up channel (empty payload).
+OUTBOX_CHANNEL: Final = "outbox_events"
+
+
+async def publish_outbox(connection: Any) -> None:
+    """Wake the dispatcher once the transaction on ``connection`` commits.
+
+    Every writer of ``events.outbox`` rows calls this after its insert (a
+    test pins that). Coalesced: one message per transaction however many
+    rows it wrote.
+    """
+    await publish(connection, OUTBOX_CHANNEL)
+
 
 #: Lifecycle suffixes of standard document events (§13.2).
 DocumentEventKind = Literal["created", "updated", "submitted", "cancelled", "deleted"]
@@ -105,6 +128,7 @@ async def emit_event(
         },
         tenant_id=tenant_id,
     )
+    await publish_outbox(connection)
     row_id = row["id"]
     if not isinstance(row_id, UUID):
         raise TypeError(f"outbox insert returned {type(row_id).__name__}, expected UUID")

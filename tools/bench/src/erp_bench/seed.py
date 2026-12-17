@@ -6,6 +6,12 @@ the load leaves no audit rows and the outbox is untouched — both are per-reque
 of the write path, which the save benchmark measures separately. After
 the load, the naming counters are advanced past the seeded names so API
 creates never collide with them, and the table is analyzed.
+
+The ``meta.customization`` rows are written with raw SQL too, so they
+publish no ``meta_changed`` (issue #361): bench runs must not rely on
+cross-process eviction. They do not need to: the compiled cache key carries
+the tenant's customization fingerprint, re-read on every fetch, so a
+changed customization is never served stale in the measuring process.
 """
 
 from __future__ import annotations

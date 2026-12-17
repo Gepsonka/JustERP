@@ -94,12 +94,18 @@ An in-process LRU (512 entries) keyed by
 The fingerprint covers the tenant's own customization rows because those
 never bump the global version.
 
-A database trigger on every compilation input table
+A kernel after-write hook on every compilation input table
 (`meta.entity`, `field`, `view`, `patch`, `permission`, `record_rule`,
-`customization`, `tenant_module`, `installed_module` — migration `0021`)
-sends `NOTIFY meta_changed` with a JSON payload
-(`tenant_id`/`entity_key` scope) in the writing transaction, delivered on
-commit. One dedicated `asyncpg` connection per process (API lifespan and
+`workflow`, `customization`, `tenant_module`, `installed_module`;
+`erp_core.kernel.meta_changed`, issue #361, no database trigger) publishes
+`meta_changed` with a JSON payload (`tenant_id`/`entity_key`/`module`
+scope) through `erp_core.data.publish`: the message goes out after the
+writing transaction commits, never for a rolled-back one, and one
+transaction sends one message (its scopes merged into the narrowest one
+covering them all, a field they disagree on becomes null). A metadata
+sync that changed rows adds one naming the module, which evicts
+everything. Writes outside the write layer publish nothing, so every
+writer goes through it (`erp_core.data.writes`, §6.7). One dedicated `asyncpg` connection per process (API lifespan and
 worker) listens on the channel, evicts the affected entries, reconnects
 with backoff (0.5s to 30s) after a failure, and clears the whole cache
 after every reconnect — notifications may have been missed. Bursts

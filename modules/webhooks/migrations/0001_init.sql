@@ -15,15 +15,13 @@
 -- truncated response bodies.
 --
 -- The fan-out handler and the deliver job run inside engine transactions
--- (erp_engine role) and enqueue through queue.send, so they need EXECUTE
--- on send (plus the validate_queue_name helper it calls) and INSERT plus
--- a column-scoped SELECT on just `msg_id` of the `webhooks` queue table
--- (enough for `insert ... returning msg_id`; queue.send runs as the caller
--- and builds a dynamic INSERT). Reads and archives stay worker-only.
--- The queue itself is
--- kernel transport (platform migration 0008 creates it); the guarded
--- block below keeps this migration self-sufficient when the module
--- installs on its own.
+-- (erp_engine role) and enqueue through `erp_core.queue.send`, so they
+-- need INSERT plus a column-scoped SELECT on just `msg_id` of the
+-- `webhooks` queue table (enough for `insert ... returning msg_id`).
+-- Reads and archives stay worker-only. The queue itself is kernel
+-- transport (platform migration 0008 creates it); the idempotent DDL
+-- below keeps this migration self-sufficient when the module installs on
+-- its own.
 
 create schema if not exists webhooks;
 
@@ -91,18 +89,25 @@ create index if not exists ix_delivery_log_retry
 
 -- The `webhooks` queue is kernel transport (platform migration 0008), but
 -- installing this module must work on its own: create it when missing,
--- before the engine grants below that reference its table.
-do $$
-begin
-  if not exists (select 1 from queue.queues where name = 'webhooks') then
-    perform queue.create('webhooks');
-  end if;
-end $$;
+-- before the engine grants below that reference its table (the same shape
+-- `erp_core.queue.create_queue` gives a queue; plain DDL, issue #361).
+insert into queue.queues (name) values ('webhooks') on conflict (name) do nothing;
+create table if not exists queue.q_webhooks (
+  msg_id bigint generated always as identity primary key,
+  read_ct integer not null default 0,
+  enqueued_at timestamptz not null default now(),
+  vt timestamptz not null,
+  message jsonb);
+create table if not exists queue.a_webhooks (
+  msg_id bigint primary key,
+  read_ct integer not null default 0,
+  enqueued_at timestamptz not null default now(),
+  archived_at timestamptz not null default now(),
+  vt timestamptz not null,
+  message jsonb);
 
 -- Engine-side enqueue for webhook jobs (fan-out + retry scheduling).
 -- INSERT plus a column-scoped SELECT on just `msg_id` (enough for
 -- `insert ... returning msg_id`; the engine cannot read queued payloads).
 grant usage on schema queue to erp_engine;
-grant execute on function queue.send(text, jsonb, integer) to erp_engine;
-grant execute on function queue.validate_queue_name(text) to erp_engine;
 grant insert, select (msg_id) on table queue.q_webhooks to erp_engine;

@@ -40,6 +40,12 @@ Surface:
   :func:`unaudit_table` takes one off again (tests), and
   :func:`audit_scrub` lets an anonymization rewrite old audit diffs
   (:mod:`erp_core.kernel.audit`);
+- **job queue and after-commit messages** (since 1.4.0) —
+  :func:`queue_send` enqueues a job message in the caller's transaction
+  (:func:`erp_core.queue.send`; :class:`QueueError` for an unknown or
+  malformed queue), and :func:`publishing_transaction` is the
+  ``connection.transaction()`` whose ``meta_changed`` / ``outbox_events``
+  messages go out after it commits (:mod:`erp_core.data.publish`);
 - **SQL building blocks** for module aggregates — :mod:`erp_core.sdk.query`;
 - **HTTP helpers** for module routes — :mod:`erp_core.sdk.http`.
 
@@ -91,6 +97,7 @@ from erp_core.data import (
     upsert_many,
     write_hooks,
 )
+from erp_core.data.publish import publishing_transaction
 from erp_core.db import EngineTransaction
 from erp_core.engine import EngineHandle
 from erp_core.hooks import HookContext, HookRegistry
@@ -98,6 +105,8 @@ from erp_core.kernel.audit import audit_scrub, audit_table, unaudit_table
 from erp_core.kernel.catalog_hooks import ensure_catalog_hooks
 from erp_core.kernel.document_guards import register_document_rules
 from erp_core.modules.features import FeaturesView
+from erp_core.queue import QueueError
+from erp_core.queue import send as queue_send
 from erp_core.registries import EngineRegistries, build_engine_registries, get_engine_registries
 from erp_core.sdk.backend import (
     DocumentBackend,
@@ -143,6 +152,7 @@ __all__ = [
     "NotIn",
     "NowMinus",
     "NowPlus",
+    "QueueError",
     "ReadSpec",
     "RowChange",
     "ServiceRegistry",
@@ -173,6 +183,8 @@ __all__ = [
     "list_documents",
     "patch_document",
     "permission_bundle",
+    "publishing_transaction",
+    "queue_send",
     "raw_write",
     "read_document",
     "register_document_rules",
@@ -188,7 +200,7 @@ __all__ = [
 ]
 
 #: Version of this surface (semver): bump minor to add, major to break.
-SDK_VERSION = "1.3.0"
+SDK_VERSION = "1.4.0"
 
 
 # ---------------------------------------------------------------------------

@@ -16,6 +16,30 @@
 # --- Kernel ------------------------------------------------------------------
 
 [[allow]]
+path = "packages/erp-core/src/erp_core/queue.py"
+scope = "archive"
+reason = "Job queue tables (queue.q_<name>, queue.a_<name>) are global transport, not tenant tables: the table name comes from a checked queue name, and each message carries its own tenant_id for the handler's scoped transaction."
+findings = 2
+
+[[allow]]
+path = "packages/erp-core/src/erp_core/queue.py"
+scope = "send"
+reason = "Job queue tables (queue.q_<name>) are global transport, not tenant tables: the table name comes from a checked queue name, and each message carries its own tenant_id for the handler's scoped transaction."
+findings = 1
+
+[[allow]]
+path = "packages/erp-core/src/erp_core/queue.py"
+scope = "read"
+reason = "Job queue tables (queue.q_<name>) are global transport, not tenant tables: the table name comes from a checked queue name, and each message carries its own tenant_id for the handler's scoped transaction."
+findings = 2
+
+[[allow]]
+path = "packages/erp-core/src/erp_core/queue.py"
+scope = "pop"
+reason = "Job queue tables (queue.q_<name>) are global transport, not tenant tables: the table name comes from a checked queue name, and each message carries its own tenant_id for the handler's scoped transaction."
+findings = 2
+
+[[allow]]
 path = "packages/erp-core/src/erp_core/kernel/audit_catalog.py"
 scope = "_dependents"
 reason = "Audit of a foreign-key cascade: the dependent table comes from the catalogue; under a tenant parent the statement adds tenant_id = $2 bound to the deleting tenant, and under a global parent (a user) the cascade itself spans tenants, each audit row keeping its own row's tenant."

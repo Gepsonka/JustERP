@@ -52,8 +52,10 @@ select handler, attempts, first_seen_at, finished_at
 
 - Outbox growing, no dead letters: the dispatcher is not running or cannot
   reach the database. Restart the worker (`erp dev` locally; restart the
-  worker deployment in production) and check that `pg_notify('outbox_events',
-'')` wake-ups are firing.
+  worker deployment in production) and check that the `outbox_events` wake-ups arrive
+  (`LISTEN outbox_events` in `psql`; the engine publishes one after each
+  committed transaction that wrote outbox rows, `erp_core.outbox.publish_outbox`).
+  The dispatcher also polls, so missing wake-ups only delay delivery.
 - Dead letters growing with the same `last_error`: the handler is broken or
   its downstream is down — fix the cause, not the row. Retrying a poison
   message without a fix just writes another dead letter.

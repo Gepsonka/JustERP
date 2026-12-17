@@ -18,8 +18,9 @@ transition endpoints, no duplicate `(from, name)`, every state reachable
 from the initial draft state, initial docstatus 0, conditions that parse
 in the safe expression language, and docstatus moves limited to
 draft-to-draft, draft-to-submitted and submitted-to-cancelled (the moves
-submit/cancel semantics allow). The `meta_changed` trigger fans out on
-`meta.workflow` like every other compilation input.
+submit/cancel semantics allow). A `meta.workflow` write publishes
+`meta_changed` after commit like every other compilation input
+(`erp_core.kernel.meta_changed`).
 
 ## Compilation
 

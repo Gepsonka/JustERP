@@ -44,6 +44,7 @@ if TYPE_CHECKING:
     from erp_core.services import ServiceRegistry
 
 import asyncpg
+from erp_core import queue as job_queue
 from erp_core.data import NOW, Table, insert, update, upsert
 from erp_core.db import engine_transaction_for_job
 from erp_core.events import EventHandlerRegistry, WorkerEvent
@@ -186,15 +187,7 @@ async def enqueue_job(
     }
     if event_id is not None:
         body["event_id"] = str(event_id)
-    msg_id = await connection.fetchval(
-        "SELECT queue.send($1::text, $2::jsonb, $3::integer)",
-        queue,
-        json.dumps(body),
-        delay_seconds,
-    )
-    if msg_id is None:
-        raise RuntimeError(f"queue.send returned no message id for job {handler}")
-    return int(msg_id)
+    return await job_queue.send(connection, queue, body, delay_seconds=delay_seconds)
 
 
 async def _claim_delivery(
@@ -416,9 +409,7 @@ async def process_message(
             _parse_event(body)
     except (KeyError, ValueError) as exc:
         logger.warning("malformed body on %s; archiving: %s", queue, exc)
-        await worker_connection.execute(
-            "SELECT queue.archive($1::text, $2::bigint)", queue, queue_msg_id
-        )
+        await job_queue.archive(worker_connection, queue, queue_msg_id)
         return
     if is_job:
         await _process_job_message(
@@ -454,9 +445,7 @@ async def _process_event_message(
     entries = handlers.handlers_for(event.event_type)
     if not entries:
         logger.info("no handlers for %s; archiving", event.event_type)
-        await worker_connection.execute(
-            "SELECT queue.archive($1::text, $2::bigint)", queue, queue_msg_id
-        )
+        await job_queue.archive(worker_connection, queue, queue_msg_id)
         return
     retry_bodies: list[tuple[str, float]] = []
     for spec, fn in entries:
@@ -505,15 +494,8 @@ async def _process_event_message(
         delay = max(delay for _, delay in retry_bodies)
         new_body = dict(body)
         new_body["attempts"] = attempts_map
-        await worker_connection.fetchval(
-            "SELECT queue.send($1::text, $2::jsonb, $3::integer)",
-            queue,
-            json.dumps(new_body),
-            int(delay),
-        )
-    await worker_connection.execute(
-        "SELECT queue.archive($1::text, $2::bigint)", queue, queue_msg_id
-    )
+        await job_queue.send(worker_connection, queue, new_body, delay_seconds=int(delay))
+    await job_queue.archive(worker_connection, queue, queue_msg_id)
 
 
 async def _process_job_message(
@@ -530,9 +512,7 @@ async def _process_job_message(
         spec, fn = jobs.get(handler_name)
     except UnknownJobError:
         logger.warning("unknown job %s; archiving", handler_name)
-        await worker_connection.execute(
-            "SELECT queue.archive($1::text, $2::bigint)", queue, queue_msg_id
-        )
+        await job_queue.archive(worker_connection, queue, queue_msg_id)
         return
     attempts_made = int(body.get("attempts", 0))
     raw_event_id = body.get("event_id")
@@ -552,11 +532,8 @@ async def _process_job_message(
     if outcome.disposition == "retry":
         new_body = dict(body)
         new_body["attempts"] = attempts_made + 1
-        await worker_connection.fetchval(
-            "SELECT queue.send($1::text, $2::jsonb, $3::integer)",
-            queue,
-            json.dumps(new_body),
-            int(outcome.delay_seconds),
+        await job_queue.send(
+            worker_connection, queue, new_body, delay_seconds=int(outcome.delay_seconds)
         )
     elif outcome.disposition == "dead":
         await _file_dead_letter(
@@ -570,9 +547,7 @@ async def _process_job_message(
             last_error=outcome.last_error
             or f"job {handler_name} exhausted {policy.max_attempts} attempts",
         )
-    await worker_connection.execute(
-        "SELECT queue.archive($1::text, $2::bigint)", queue, queue_msg_id
-    )
+    await job_queue.archive(worker_connection, queue, queue_msg_id)
 
 
 async def consume_queue(
@@ -592,27 +567,22 @@ async def consume_queue(
     stop = stop_event if stop_event is not None else asyncio.Event()
     while not stop.is_set():
         async with worker_pool.acquire() as connection:
-            rows = await connection.fetch(
-                "SELECT msg_id, message FROM queue.read($1, $2, $3)",
-                queue,
-                visibility_timeout_seconds,
-                batch_size,
+            rows = await job_queue.read(
+                connection, queue, vt=visibility_timeout_seconds, qty=batch_size
             )
             for row in rows:
                 try:
-                    body = json.loads(row["message"])
+                    body = json.loads(row.message or "")
                 except (TypeError, ValueError):
                     logger.warning("unparseable body on %s; archiving", queue)
-                    await connection.execute(
-                        "SELECT queue.archive($1::text, $2::bigint)", queue, int(row["msg_id"])
-                    )
+                    await job_queue.archive(connection, queue, row.msg_id)
                     continue
                 try:
                     await process_message(
                         connection,
                         engine_pool,
                         queue=queue,
-                        queue_msg_id=int(row["msg_id"]),
+                        queue_msg_id=row.msg_id,
                         body=body,
                         handlers=handlers,
                         jobs=jobs,

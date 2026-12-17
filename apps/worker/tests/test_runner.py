@@ -7,7 +7,7 @@ shared local database stays clean for other agents' suites.
 
 Queue visibility: requeued messages can carry a queue delay, so tests read
 the raw ``queue.q_*`` tables (like ``test_dispatcher`` does) instead of
-depending on ``queue.read`` visibility.
+depending on queue read visibility.
 """
 
 from __future__ import annotations
@@ -24,6 +24,7 @@ from uuid import UUID
 import asyncpg
 import pytest
 import pytest_asyncio
+from erp_core import queue as job_queue
 from erp_core.events import EventHandlerRegistry, EventHandlerSpec, WorkerEvent
 from erp_core.jobs import JobRegistry, ScheduleRegistry, job, scheduled
 from erp_worker.runner import (
@@ -109,7 +110,7 @@ class RunnerSeed:
         return tenant_id
 
     async def table_msgs(self, queue: str) -> list[tuple[int, dict[str, Any]]]:
-        """My messages still on ``queue`` (never ``queue.read``: the shared
+        """My messages still on ``queue`` (never a queue read: the shared
         queues hold other suites' messages, and a global read would consume
         their visibility budget or, worse, process their rows).
         """
@@ -143,13 +144,7 @@ class RunnerSeed:
     async def send_event_body(
         self, worker_conn: asyncpg.Connection, body: Mapping[str, Any]
     ) -> int:
-        return int(
-            await worker_conn.fetchval(
-                "SELECT queue.send($1::text, $2::jsonb, 0::integer)",
-                "events",
-                json.dumps(dict(body)),
-            )
-        )
+        return await job_queue.send(worker_conn, "events", dict(body))
 
     async def cleanup(self) -> None:
         try:
@@ -160,11 +155,7 @@ class RunnerSeed:
                     [str(t) for t in self.tenant_ids],
                 )
                 for row in msg_ids:
-                    await self._admin.execute(
-                        "SELECT queue.archive($1, $2::bigint)",
-                        queue,
-                        row["msg_id"],
-                    )
+                    await job_queue.archive(self._admin, queue, row["msg_id"])
         finally:
             try:
                 if self.tenant_ids:
@@ -404,11 +395,7 @@ async def test_malformed_body_is_archived_not_retried(
         "tenant_id": str(tenant_id),
         "no_event_type": True,
     }
-    bad_id = await worker.fetchval(
-        "SELECT queue.send($1::text, $2::jsonb, 0::integer)",
-        "events",
-        json.dumps(bad_body),
-    )
+    bad_id = await job_queue.send(worker, "events", bad_body)
     assert isinstance(bad_id, int)
 
     await _process_msg(

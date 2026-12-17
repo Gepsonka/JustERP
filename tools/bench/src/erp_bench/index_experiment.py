@@ -5,6 +5,12 @@ tenant in three arms — baseline, extended statistics only, and the real
 ``core.ensure_custom_field_index`` mechanism (partial expression index plus
 statistics, ADR 0006) — then drops everything again. The verdict section
 says which arm the engine keeps; nothing here changes application code.
+
+The ``meta.customization`` flip (``in_filter``) is raw SQL, so it publishes
+no ``meta_changed`` (issue #361): this experiment must not rely on
+cross-process eviction. It measures through the in-process app, whose
+compiled-cache key carries the tenant's customization fingerprint, re-read
+on every fetch, so the flip is seen without one.
 """
 
 from __future__ import annotations
