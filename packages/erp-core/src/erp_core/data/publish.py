@@ -21,6 +21,12 @@ writing transaction has committed, never for rolled-back work:
   transactions (requests, jobs, module lifecycle, metadata sync, the CLI and
   platform routes) all open a scope, so they publish after commit.
 
+A savepoint the write layer takes for a hooked write is not a scope: when a
+later hook of the same write raises, a message an earlier hook published
+stays recorded. That errs on the safe side (one extra cache eviction or
+dispatcher wake-up), and it only happens when the caller catches the error
+and commits anyway.
+
 The transport is still ``pg_notify``, so the listeners (the compiled-metadata
 cache, the outbox dispatcher) are unchanged; issue #363 replaces it behind
 this API. The in-memory double (:class:`~erp_core.testing.InMemoryTables`)
@@ -92,8 +98,9 @@ class PublishScope:
 
     :func:`publishing_transaction` is the usual way in. Code that drives the
     transaction by hand (``start`` / ``commit`` / ``rollback``) opens a scope
-    with :meth:`open` before ``start`` and calls :meth:`committed` after the
-    commit or :meth:`rolled_back` after the rollback, exactly once.
+    with :meth:`open` when it starts the transaction and calls
+    :meth:`committed` after the commit or :meth:`rolled_back` after the
+    rollback (or a failed commit), exactly once.
     """
 
     __slots__ = ("_closed", "_messages", "_raw")
