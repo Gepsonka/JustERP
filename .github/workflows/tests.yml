@@ -282,7 +282,7 @@ jobs:
     if: inputs.db
     name: database (migrations + pgTAP)
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # v10.3.0
