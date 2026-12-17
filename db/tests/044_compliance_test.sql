@@ -11,7 +11,7 @@
 -- grants on business tables, so the setting is unreachable through them.
 -- Run with `erp db test`.
 begin;
-select plan(5);
+select plan(3);
 
 -- Catalog: the flag the lifecycle hooks, the sync and the compiler read.
 select has_column('meta', 'field', 'personal_data',

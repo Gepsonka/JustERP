@@ -10,7 +10,7 @@
 -- the invoice storage and guards. Real invoice tables are used and the
 -- file ends with a rollback, so nothing persists.
 begin;
-select plan(37);
+select plan(34);
 
 select has_schema('invoicing', 'invoicing schema exists');
 select has_table('invoicing', 'sales_invoice', 'sales invoice table exists');

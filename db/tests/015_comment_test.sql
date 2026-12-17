@@ -3,7 +3,7 @@
 -- shared database. Platform migration 0049 owns the table (the kernel,
 -- ARCHITECTURE.md §9.11); it exists here after migrations run.
 begin;
-select plan(17);
+select plan(16);
 
 -- Table and comment-specific columns ----------------------------------------
 select has_table('core', 'comment', 'core.comment exists');

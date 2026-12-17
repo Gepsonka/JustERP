@@ -7,7 +7,7 @@
 -- engine role cannot read or write another tenant. Real tables are used
 -- and the file ends with a rollback.
 begin;
-select plan(37);
+select plan(36);
 
 select has_schema('tax_hu', 'tax_hu schema exists');
 select has_table('tax_hu', 'tax_category', 'tax category table exists');
