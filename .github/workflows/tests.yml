@@ -114,7 +114,7 @@ jobs:
   tenant-sql:
     if: inputs.python != '[]' || inputs.modules != '[]'
     name: tenant SQL guard (every query carries its tenant)
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubicloud-standard-2' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -154,7 +154,7 @@ jobs:
   python:
     if: inputs.python != '[]'
     name: python (${{ matrix.scope.name }})
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubicloud-standard-2' }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -194,7 +194,7 @@ jobs:
   node:
     if: inputs.node != '[]'
     name: node (${{ matrix.scope.name }})
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubicloud-standard-2' }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -231,7 +231,7 @@ jobs:
   modules:
     if: inputs.modules != '[]'
     name: module (${{ matrix.module.name }})
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubicloud-standard-2' }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -281,7 +281,7 @@ jobs:
   db:
     if: inputs.db
     name: database (migrations + pgTAP)
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubicloud-standard-2' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -323,7 +323,7 @@ jobs:
   upgrade:
     if: inputs.upgrade
     name: upgrade (metadata upgrade suite)
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubicloud-standard-2' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -374,7 +374,7 @@ jobs:
   openapi:
     if: inputs.openapi
     name: openapi contract (snapshot + breaking-change gate)
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubicloud-standard-2' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -424,7 +424,7 @@ jobs:
   e2e:
     if: inputs.e2e
     name: e2e (Playwright)
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubicloud-standard-4' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -455,7 +455,7 @@ jobs:
   pilot:
     if: inputs.pilot
     name: pilot (quote-to-delivery, purchase-to-receipt, live e2e)
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubicloud-standard-4' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -557,7 +557,7 @@ jobs:
   selfhost:
     if: inputs.selfhost
     name: self-hosting smoke test (docker compose quick start)
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubicloud-standard-4' }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -572,7 +572,7 @@ jobs:
   i18n:
     if: inputs.i18n
     name: i18n catalog and string check
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubicloud-standard-2' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -588,7 +588,7 @@ jobs:
   docs:
     if: inputs.docs
     name: docs (docusaurus build)
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubicloud-standard-2' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -608,7 +608,7 @@ jobs:
   lint:
     if: inputs.lint
     name: lint (Prettier, SQL, YAML, shell, JSON schemas)
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubicloud-standard-2' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -633,7 +633,7 @@ jobs:
   minimal:
     if: inputs.minimal
     name: minimal distribution (kernel-only gate)
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubicloud-standard-2' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -651,7 +651,7 @@ jobs:
   standard:
     if: inputs.standard
     name: standard distribution gate
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubicloud-standard-2' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -669,7 +669,7 @@ jobs:
   licenses:
     if: inputs.licenses
     name: dependency licenses
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubicloud-standard-2' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -696,7 +696,7 @@ jobs:
   security:
     if: inputs.licenses
     name: dependency vulnerabilities
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubicloud-standard-2' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
