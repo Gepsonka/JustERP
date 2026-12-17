@@ -392,7 +392,7 @@ def _served_routes() -> tuple[set[str], set[str]]:
     :func:`erp_api.module_routers.mount_module_routers`, both the default
     ``/api/v1/m/{module}`` mounts and stable ``api_prefix`` aliases); the
     kernel gate below covers kernel routes, and each module's own
-    isolation suite (e.g. ``modules/webhooks/tests/test_isolation.py``)
+    isolation suite (e.g. ``modules/webhooks/tests/test_webhooks_isolation.py``)
     covers its module routes. A route that is neither kernel-covered nor
     module-attributed still fails loudly: no route ships without an owner.
     """
