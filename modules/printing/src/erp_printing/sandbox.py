@@ -860,6 +860,11 @@ def _render_in_process(
         raise
     except PrintTemplateError:
         raise
+    except MemoryError as exc:
+        # str(MemoryError()) is empty: say what happened instead.
+        raise TemplateRenderError(
+            "template render ran out of memory (output or data too large)"
+        ) from exc
     except Exception as exc:
         raise TemplateRenderError(f"template failed to render: {exc}") from exc
     if len(rendered) > max_output:
