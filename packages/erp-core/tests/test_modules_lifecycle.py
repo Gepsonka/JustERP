@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import os
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import UUID
@@ -32,8 +32,21 @@ from erp_core.modules.lifecycle import (
 )
 from erp_core.modules.manifest import ModuleManifest
 from erp_core.modules.registration import Module, TenantContext
+from erp_core.testing import record_published
+from erp_core.testing.notifications import PublishedMessage
 
 ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
+
+
+def _tenant_scope(tenant_id: UUID) -> Callable[[PublishedMessage], bool]:
+    """A ``meta_changed`` that evicts ``tenant_id``'s compiled metadata (issue #361)."""
+
+    def matches(message: PublishedMessage) -> bool:
+        scope = message.json()
+        return scope["tenant_id"] in (str(tenant_id), None) and scope["entity_key"] is None
+
+    return matches
+
 
 pytestmark = pytest.mark.db
 
@@ -193,7 +206,11 @@ async def test_hook_runs_once_on_first_enable(
     modules = _modules_for(calls)
     tenant_id = tenants[0]
     plan = plan_enable({"sales"}, set(), scratch_manifests)
-    outcome = await apply_enable_plan(admin, tenant_id=tenant_id, plan=plan, modules=modules)
+    async with record_published(ADMIN_DSN, "meta_changed") as published:
+        outcome = await apply_enable_plan(admin, tenant_id=tenant_id, plan=plan, modules=modules)
+        # Enablement reshapes the tenant's metadata: one eviction after commit.
+        await published.wait_for(_tenant_scope(tenant_id))
+        assert len(await published.settle()) == 1
     assert set(outcome.enabled) == {"sales"}
     assert {name for _, name, _ in calls} == {"sales"}
     assert await _enabled(admin, tenant_id) == {"sales"}
@@ -208,7 +225,9 @@ async def test_hook_runs_once_on_first_enable(
 
     # Disable keeps data; re-enable does not run on_install again.
     disable = plan_disable("sales", {"sales"}, scratch_manifests)
-    await apply_disable_plan(admin, tenant_id=tenant_id, plan=disable)
+    async with record_published(ADMIN_DSN, "meta_changed") as published:
+        await apply_disable_plan(admin, tenant_id=tenant_id, plan=disable)
+        await published.wait_for(_tenant_scope(tenant_id))
     assert await _enabled(admin, tenant_id) == set()
     re_plan = plan_enable({"sales"}, set(), scratch_manifests)
     assert re_plan.to_enable == ("sales",)
@@ -360,7 +379,9 @@ async def test_cli_enable_goes_through_service(
     tenant_id = tenants[0]
     row = await admin.fetchrow("select slug from core.tenant where id = $1", tenant_id)
     slug = str(row["slug"])
-    plan, newly = await tenant_cli._enable_flow(ADMIN_DSN, slug, ["sales"], preview=False)
+    async with record_published(ADMIN_DSN, "meta_changed") as published:
+        plan, newly = await tenant_cli._enable_flow(ADMIN_DSN, slug, ["sales"], preview=False)
+        await published.wait_for(_tenant_scope(tenant_id))
     assert set(plan) == {"sales"}
     assert set(newly) == {"sales"}
     assert {name for _, name, _ in calls} == {"sales"}
@@ -409,12 +430,14 @@ async def test_apps_api_enable_goes_through_service(
     )
     tx = SimpleNamespace(connection=admin)
     try:
-        result = await api_modules.enable_module(
-            "sales",
-            api_modules.EnableRequest(preview=False),
-            ctx,
-            tx,  # type: ignore[arg-type]
-        )
+        async with record_published(ADMIN_DSN, "meta_changed") as published:
+            result = await api_modules.enable_module(
+                "sales",
+                api_modules.EnableRequest(preview=False),
+                ctx,
+                tx,  # type: ignore[arg-type]
+            )
+            await published.wait_for(_tenant_scope(tenant_id))
     finally:
         for name in ("sales", "inventory", "sales_inventory"):
             await admin.execute("delete from meta.installed_module where name = $1", name)
@@ -440,7 +463,9 @@ async def test_config_apply_goes_through_service(
     kind = get_config_kind("modules")
     try:
         ctx = ApplyContext(connection=admin, tenant_id=tenant_id, modules=modules)
-        outcome = await kind.apply_item(ctx, {"module": "sales"}, "create")
+        async with record_published(ADMIN_DSN, "meta_changed") as published:
+            outcome = await kind.apply_item(ctx, {"module": "sales"}, "create")
+            await published.wait_for(_tenant_scope(tenant_id))
         assert outcome == "created", outcome
         assert {name for _, name, _ in calls} == {"sales"}
         assert await _enabled(admin, tenant_id) >= {"sales"}
