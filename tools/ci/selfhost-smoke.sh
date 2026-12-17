@@ -41,9 +41,11 @@ cleanup() {
 trap cleanup EXIT
 
 "${compose[@]}" up -d --build --wait --wait-timeout 600
-"${compose[@]}" run --rm migrate erp modules install --all
+# --no-deps: the stack is up. Without it compose may recreate `db` for each
+# run (it does under podman), dropping auth's connections mid-test.
+"${compose[@]}" run --rm --no-deps migrate erp modules install --all
 password="$(openssl rand -hex 16)"
-printf '%s' "$password" | "${compose[@]}" run --rm -T migrate erp tenant create smoke \
+printf '%s' "$password" | "${compose[@]}" run --rm --no-deps -T migrate erp tenant create smoke \
   --admin-email admin@smoke.test --with-sample-data --password-stdin --allow-remote
 
 # The web container's Vite dev server compiles on the first request.
