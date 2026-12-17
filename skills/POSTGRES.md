@@ -258,7 +258,7 @@ Tests live in `db/tests/` (platform) and `modules/<name>/tests/db/` (module), ru
 - **Tenant integrity:** a row of tenant A cannot reference a row of tenant B (composite foreign keys); no table has RLS and no policy exists. Read/write isolation is proven by the Python isolation suites (`apps/api/tests/test_isolation.py`, `modules/*/tests/*isolation*`), not by pgTAP
 - Roles without business grants (`public`, `erp_auth`, `erp_worker`) cannot read or write business tables
 - Kernel write hooks (not triggers) block updates to submitted documents and ledgers (`erp_core.kernel.document_guards`)
-- Ledger balance trigger rejects unbalanced vouchers
+- The accounting module's write hooks reject unbalanced vouchers
 - Security definer functions are not executable by `public`
 
 ```sql

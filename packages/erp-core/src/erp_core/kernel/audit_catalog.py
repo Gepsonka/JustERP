@@ -31,7 +31,14 @@ from uuid import UUID
 
 from erp_core.data import RowChange, TenantConnection, WriteEvent, write_hooks
 from erp_core.data.writes.rowstore import SqlStore, store_for
-from erp_core.kernel.audit import audit_table, audited_tables, log_changes, on_new_audited_table
+from erp_core.kernel.audit import (
+    KERNEL_AUDITED_TABLES,
+    audit_table,
+    audited_tables,
+    log_changes,
+    on_new_audited_table,
+    unaudit_table,
+)
 from erp_core.kernel.audit_render import column_names, json_columns, quote_ident
 from erp_core.kernel.catalog_hooks import register_catalog_loader
 
@@ -82,12 +89,26 @@ async def load_audit_catalog(connection: Any) -> AuditCatalog:
 
 
 def apply_audit_catalog(catalog: AuditCatalog) -> None:
-    """Install ``catalog``: audit its tables, swap in its cascades (no await: atomic)."""
+    """Install ``catalog``: audit its tables, swap in its cascades (no await: atomic).
+
+    Entity tables that left the catalogue since the last apply are no longer
+    audited (like their document rules); tables audited another way (the
+    kernel list, a module's :func:`~erp_core.kernel.audit.audit_table`) stay.
+    """
     _cascades.clear()
     _cascades.update(catalog.cascades)
+    for table in sorted(_catalog_tables - catalog.entity_tables):
+        if table not in KERNEL_AUDITED_TABLES:
+            unaudit_table(table)
+    _catalog_tables.clear()
+    _catalog_tables.update(catalog.entity_tables)
     for table in sorted(catalog.entity_tables):
         audit_table(table)
     _watch_cascades()
+
+
+#: The entity tables the last applied catalogue audited.
+_catalog_tables: set[str] = set()
 
 
 async def _load(connection: Any) -> Callable[[], None]:

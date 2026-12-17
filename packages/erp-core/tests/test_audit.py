@@ -723,3 +723,18 @@ async def test_a_cascade_through_an_unaudited_table_is_audited(
     log = await _log(admin, tenant)
     assert [entry["action"] for entry in log] == ["delete", "delete"]
     assert sorted(entry["diff"]["name"] for entry in log) == ["M-1", "M-2"]
+
+
+async def test_a_json_true_to_one_change_is_audited(
+    admin: asyncpg.Connection, engine: asyncpg.Connection
+) -> None:
+    """Jsonb tells ``true`` from ``1``: the audit diff does too (``1`` and ``1.0`` are equal)."""
+    tenant = uuid.uuid4()
+    conn = TenantConnection(engine, tenant)
+    async with engine.transaction():
+        row = await insert(conn, AUDITED, {"name": "J-1", "payload": json.dumps({"flag": True})})
+        await update(conn, AUDITED, row["id"], {"payload": json.dumps({"flag": 1})})
+        await update(conn, AUDITED, row["id"], {"payload": json.dumps({"flag": 1.0})})
+    log = await _log(admin, tenant)
+    assert [entry["action"] for entry in log] == ["insert", "update"]
+    assert log[1]["diff"] == {"payload": {"old": {"flag": True}, "new": {"flag": 1}}}

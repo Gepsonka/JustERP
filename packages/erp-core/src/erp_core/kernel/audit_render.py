@@ -95,12 +95,23 @@ def _update_diff(
 def _same(before: Any, after: Any, *, is_json: bool) -> bool:
     """``IS NOT DISTINCT FROM`` on the jsonb renderings of two stored values."""
     if is_json and isinstance(before, str) and isinstance(after, str):
-        return bool(_parse(before) == _parse(after))
+        return bool(_typed(_parse(before)) == _typed(_parse(after)))
     return bool(before == after)
 
 
 def _parse(text: str) -> Any:
     return json.loads(text, parse_float=Decimal)
+
+
+def _typed(value: Any) -> Any:
+    """A parsed JSON value compared as ``jsonb`` compares: ``true`` is no ``1``."""
+    if isinstance(value, bool) or value is None:
+        return ("literal", value)
+    if isinstance(value, dict):
+        return ("object", {key: _typed(item) for key, item in value.items()})
+    if isinstance(value, list):
+        return ("array", [_typed(item) for item in value])
+    return ("number", value) if isinstance(value, int | Decimal) else ("text", value)
 
 
 def _rendered(

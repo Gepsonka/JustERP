@@ -20,6 +20,8 @@ from erp_cli.cli import app
 from erp_cli.common import repo_root
 from erp_cli.tenant import _load_sample_data
 from erp_core import naming
+from erp_core.kernel.audit import unaudit_table
+from erp_core.kernel.catalog_hooks import mark_catalog_hooks_stale
 from typer.testing import CliRunner, Result
 
 pytestmark = pytest.mark.db
@@ -451,3 +453,41 @@ def test_enable_runs_hooks_with_module_services(
         "sales.SalesOrder",
         "sales.DeliveryNote",
     }
+
+
+def test_create_audits_the_seeded_chart(
+    runner: CliRunner,
+    cli_env: dict[str, str],
+    janitor: list[str],
+    installed: list[str],
+    needs_auth: None,
+    admin_dsn: str,
+) -> None:
+    """``erp tenant create --modules accounting``: every seeded account is audited (#357)."""
+    # As if this process never loaded the catalogue: only the CLI's enable
+    # path (catalog hooks before on_install) can audit the seed.
+    unaudit_table("accounting.account")
+    mark_catalog_hooks_stale()
+    slug, email = _slug(), f"{_slug()}@example.com"
+    janitor.append(slug)
+    _create(runner, cli_env, slug, email, "--modules", "accounting")
+
+    async def counts() -> tuple[int, int]:
+        tenant_id = await _tenant_id(admin_dsn, slug)
+        conn = await asyncpg.connect(admin_dsn)
+        try:
+            accounts = await conn.fetchval(
+                "select count(*) from accounting.account where tenant_id = $1", tenant_id
+            )
+            audited = await conn.fetchval(
+                "select count(*) from audit.change_log where tenant_id = $1"
+                " and entity = 'accounting.account' and action = 'insert'",
+                tenant_id,
+            )
+            return int(accounts), int(audited)
+        finally:
+            await conn.close()
+
+    accounts, audited = asyncio.run(counts())
+    assert accounts > 0
+    assert audited == accounts

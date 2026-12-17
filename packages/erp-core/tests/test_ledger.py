@@ -6,7 +6,7 @@ movement entries keyed by ``region``/``category`` with numeric ``qty`` and
 ``amount``. Nothing here is named stock or account — the kernel ships the
 mechanism only. Pure unit tests cover metadata validation; database tests
 (``@pytest.mark.db``) run the posting service, reversal, rebuild and
-trigger guards against the branch database with per-test tenants.
+the kernel's ledger write hooks against the branch database with per-test tenants.
 """
 
 from __future__ import annotations
