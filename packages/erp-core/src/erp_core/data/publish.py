@@ -36,6 +36,7 @@ has no transport: publishing on it does nothing.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import weakref
 from collections.abc import AsyncIterator, Callable, Sequence
@@ -162,10 +163,15 @@ class PublishScope:
 
         After a real commit it never raises: a failed send is logged (the
         listeners recover: the dispatcher also polls, the metadata cache is
-        versioned and reloads on reconnect). The send is shielded from
-        cancellation, so a request cancelled between its commit and the send
-        still publishes. Nested in a plain transaction (the messages are
-        sent inside it) a failed send raises, like any failed statement.
+        versioned and reloads on reconnect). Nested in a plain transaction
+        (the messages are sent inside it) a failed send raises, like any
+        failed statement.
+
+        Cancellation does not interrupt the send: the task waits until the
+        statement has finished, so the connection is idle again before the
+        caller releases it or rolls back, and then raises
+        :class:`asyncio.CancelledError`. A send that failed meanwhile is
+        logged, since the cancellation is what propagates.
         """
         outer = self._close()
         if outer is not None:
@@ -173,7 +179,21 @@ class PublishScope:
                 for payload in payloads:
                     outer.record(channel, payload)
             return
-        await asyncio.shield(_send(self._raw, self.pending()))
+        send = asyncio.ensure_future(_send(self._raw, self.pending()))
+        try:
+            await asyncio.shield(send)
+        except asyncio.CancelledError:
+            # Never hand back a connection with the statement in flight
+            # (a repeated cancellation waits on as well).
+            while not send.done():
+                with contextlib.suppress(asyncio.CancelledError):
+                    await asyncio.wait({send})
+            failure = None if send.cancelled() else send.exception()
+            if failure is not None:
+                logger.error(  # noqa: TRY400 - the failure is the send task's, not the current one
+                    "publishing failed while the caller was cancelled", exc_info=failure
+                )
+            raise
 
 
 async def _send(raw: Any, messages: Sequence[Publication]) -> None:

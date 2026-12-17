@@ -14,6 +14,7 @@ import ast
 import asyncio
 import contextlib
 import json
+import logging
 import os
 import uuid
 from collections.abc import AsyncIterator, Callable
@@ -24,9 +25,10 @@ import asyncpg
 import pytest
 import pytest_asyncio
 from erp_core.data import RowChange, WriteEvent, delete, insert, update, write_hooks
+from erp_core.data import publish as publish_module
 from erp_core.data.publish import PublishScope, publish, publishing_transaction
 from erp_core.data.write_hooks import WriteOp
-from erp_core.db import close_pool, engine_transaction_for
+from erp_core.db import close_pool, engine_transaction_for, get_pool
 from erp_core.kernel.meta_changed import (
     META_CHANGED_CHANNEL,
     META_CHANGED_TABLES,
@@ -111,11 +113,12 @@ async def test_the_after_commit_send_survives_cancellation(
     task = asyncio.create_task(scope.committed())
     await asyncio.wait_for(started.wait(), 5)
     task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
-    release.set()
     for _ in range(10):
         await asyncio.sleep(0)
+    assert not task.done()  # it waits for the send instead of leaving it in flight
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
     assert sent == [[(CHANNEL, "kept")]]
 
 
@@ -354,7 +357,7 @@ async def test_without_a_scope_the_message_follows_the_transaction(
 
 @pytest.mark.db
 async def test_a_failed_send_raises_inside_a_live_transaction_only(
-    admin: asyncpg.Connection,
+    admin: asyncpg.Connection, caplog: pytest.LogCaptureFixture
 ) -> None:
     """A failing pg_notify must not turn the caller's COMMIT into a silent rollback.
 
@@ -369,9 +372,15 @@ async def test_a_failed_send_raises_inside_a_live_transaction_only(
             await publish(admin, CHANNEL, too_long)
     finally:
         await transaction.rollback()
-    await publish(admin, CHANNEL, too_long)  # autocommit: logged, not raised
-    async with publishing_transaction(admin):
-        await publish(admin, CHANNEL, too_long)  # sent after the commit: logged
+    caplog.clear()
+    with caplog.at_level(logging.ERROR, logger="erp_core.data.publish"):
+        await publish(admin, CHANNEL, too_long)  # autocommit: logged, not raised
+    assert [r.message for r in caplog.records] == ["publishing 1 message(s) failed"]
+    caplog.clear()
+    with caplog.at_level(logging.ERROR, logger="erp_core.data.publish"):
+        async with publishing_transaction(admin):
+            await publish(admin, CHANNEL, too_long)  # sent after the commit: logged
+    assert [r.message for r in caplog.records] == ["publishing 1 message(s) failed"]
     assert await admin.fetchval("SELECT 1") == 1  # the connection is usable
 
 
@@ -576,3 +585,86 @@ async def test_engine_transaction_wakes_the_dispatcher_once_after_commit(
                 await tx.emit("tap.probe.happened")
                 raise _RollbackError
         assert await published.settle() == []
+
+
+# ---------------------------------------------------------------------------
+# Cancellation while the after-commit send is on the wire
+# ---------------------------------------------------------------------------
+
+
+def _slow_send(monkeypatch: pytest.MonkeyPatch) -> asyncio.Event:
+    """Make every send take 0.3 s on its own connection; returns "send started"."""
+    started = asyncio.Event()
+    real_send = publish_module._send
+
+    async def slow_send(raw: asyncpg.Connection, messages: list[tuple[str, str]]) -> None:
+        started.set()
+        await raw.execute("SELECT pg_sleep(0.3)")
+        await real_send(raw, messages)
+
+    monkeypatch.setattr(publish_module, "_send", slow_send)
+    return started
+
+
+async def _cancel_when(started: asyncio.Event, task: asyncio.Task[None]) -> None:
+    await asyncio.wait_for(started.wait(), 5)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):  # not InterfaceError
+        await task
+
+
+@pytest.mark.db
+async def test_cancelled_request_still_publishes_and_returns_a_healthy_connection(
+    monkeypatch: pytest.MonkeyPatch, tenant: UUID, member: UUID
+) -> None:
+    started = _slow_send(monkeypatch)
+
+    async def request() -> None:
+        async with engine_transaction_for(user_id=str(member), tenant_id=str(tenant)) as tx:
+            await tx.emit("tap.probe.cancelled")
+
+    async with record_published(ADMIN_DSN, OUTBOX_CHANNEL) as published:
+        await _cancel_when(started, asyncio.create_task(request()))
+        await published.wait_for(lambda m: m.channel == OUTBOX_CHANNEL)
+    pool = await get_pool()
+    async with pool.acquire() as connection:
+        assert await connection.fetchval("SELECT 1") == 1
+    async with engine_transaction_for(user_id=str(member), tenant_id=str(tenant)) as tx:
+        assert await tx.connection.fetchval("SELECT 1") == 1
+
+
+@pytest.mark.db
+async def test_cancelled_publishing_transaction_on_a_pool_connection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Top level and nested in a plain transaction: no collision with release or ROLLBACK."""
+    pool = await asyncpg.create_pool(ADMIN_DSN, min_size=1, max_size=1)
+    try:
+
+        async def top_level() -> None:
+            async with pool.acquire() as connection, publishing_transaction(connection):
+                await publish(connection, CHANNEL, "top-level")
+
+        async def nested() -> None:
+            async with (
+                pool.acquire() as connection,
+                connection.transaction(),
+                publishing_transaction(connection),
+            ):
+                await publish(connection, CHANNEL, "nested")
+
+        async with record_published(ADMIN_DSN, CHANNEL) as published:
+            started = _slow_send(monkeypatch)
+            await _cancel_when(started, asyncio.create_task(top_level()))
+            await published.wait_for(lambda m: m.payload == "top-level")
+
+            started.clear()
+            await _cancel_when(started, asyncio.create_task(nested()))
+            # The cancelled outer transaction rolled back: its message is gone.
+            assert [m.payload for m in await published.settle()] == ["top-level"]
+
+        async with pool.acquire() as connection:  # the one pooled connection
+            assert not connection.is_in_transaction()
+            assert await connection.fetchval("SELECT 1") == 1
+    finally:
+        await pool.close()
