@@ -284,9 +284,12 @@ def test_format_map_refused() -> None:
 
 
 async def test_triple_nested_loops_killed_with_no_orphans() -> None:
+    # The inner body emits nothing, so the render is pure CPU and only the
+    # timeout can stop it: with output, the 512 MiB child memory cap can
+    # trip first on a fast machine (see the out-of-memory test below).
     nested = (
         "{% for i in range(1000) %}{% for j in range(1000) %}"
-        "{% for k in range(1000) %}.{% endfor %}{% endfor %}{% endfor %}"
+        "{% for k in range(1000) %}{% endfor %}{% endfor %}{% endfor %}"
     )
     start = time.monotonic()
     task = asyncio.create_task(render_html_async(nested, {"doc": {}}, timeout=3))
@@ -303,6 +306,18 @@ async def test_triple_nested_loops_killed_with_no_orphans() -> None:
         for pid in live:
             with pytest.raises(ProcessLookupError):
                 os.kill(pid, 0)
+
+
+async def test_runaway_output_out_of_memory_reported_clearly() -> None:
+    # A billion characters of output exceeds the child's memory cap long
+    # before a generous timeout: the error must say so, not be blank.
+    nested = (
+        "{% for i in range(1000) %}{% for j in range(1000) %}"
+        "{% for k in range(1000) %}.{% endfor %}{% endfor %}{% endfor %}"
+    )
+    with pytest.raises(TemplateRenderError, match="out of memory"):
+        await render_html_async(nested, {"doc": {}}, timeout=60)
+    _assert_no_children_remain()
 
 
 def test_output_just_under_and_over_the_cap() -> None:

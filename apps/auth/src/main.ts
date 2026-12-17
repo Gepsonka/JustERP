@@ -18,6 +18,13 @@ const pool = new pg.Pool({
   options: `-c search_path=${IDENTITY_SCHEMA}`,
   max: 10,
 });
+// An idle client whose connection Postgres drops (a database restart or
+// recreate, pg_terminate_backend) emits "error" on the pool. Unhandled, that
+// kills the sidecar; the pool already discards the broken client and the next
+// query opens a fresh connection, so log it and keep serving.
+pool.on("error", (error) => {
+  console.error(`auth sidecar: idle database connection lost: ${error.message}`);
+});
 const mailer = createMailer(settings.smtp);
 const auth = createAuth(settings, { database: pool, claims: databaseClaims(pool), mailer });
 

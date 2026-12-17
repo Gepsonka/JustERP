@@ -46,7 +46,7 @@ function polyfillBlob(global: Record<string, unknown>): void {
 
 const environment: Environment = {
   name: "justerp-jsdom",
-  transformMode: "web",
+  viteEnvironment: "client",
   async setup(global: Record<string, unknown>, options) {
     const node = { AbortController: global.AbortController, AbortSignal: global.AbortSignal };
     const jsdom = await builtinEnvironments.jsdom.setup(global, options);

@@ -119,7 +119,7 @@ describe("SubjectRequest", () => {
       fireEvent.click(await screen.findByRole("button", { name: "Download JSON" }));
       await waitFor(() => expect(click).toHaveBeenCalled());
       expect(calls).toContain("GET /api/v1/m/compliance/exports/job-9/download");
-      const anchor = click.mock.instances[0] as unknown as HTMLAnchorElement;
+      const anchor = click.mock.instances[0] as HTMLAnchorElement;
       expect(anchor.download).toBe("subject-x.json");
     } finally {
       click.mockRestore();

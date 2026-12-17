@@ -239,6 +239,5 @@ select lives_ok(
   'engine scoped to tenant A inserts its own category');
 
 
-
 select * from finish();
 rollback;
