@@ -384,6 +384,26 @@ In unit tests, `memory_engine(tables=InMemoryTables())` (from
 same write functions, checks and hooks without Postgres;
 `tables.rows(STOCK_BIN, tenant_id=...)` shows what was written.
 
+## Job queue and after-commit messages
+
+Postgres runs no queue functions and no notification triggers: both live in
+the engine.
+
+- `erp_core.queue.send(connection, "default", body, delay_seconds=0)`
+  enqueues a job message in the caller's transaction and returns its id; it
+  exists only if the transaction commits. The engine connection may send
+  only to the queues your module migration grants it (`INSERT` plus
+  `SELECT (msg_id)` on `queue.q_<name>`). Reading, archiving and deleting
+  messages is the worker's job. An unknown or malformed queue name raises
+  `erp_core.queue.QueueError`.
+- Writes to the metadata tables and outbox events tell the other processes
+  themselves (`meta_changed`, `outbox_events`), once the transaction
+  commits. A module path that opens its own transaction around such writes
+  uses `erp_core.data.publish.publishing_transaction(connection)` instead
+  of `connection.transaction()`, so those messages go out after the commit.
+  A plain transaction still works: the messages then follow it and go out
+  when it commits.
+
 ## Testing without a database
 
 `erp_core.testing` ships an in-memory implementation of the document
