@@ -311,9 +311,3 @@ def register_kernel_audit() -> None:
 
 
 register_kernel_audit()
-
-# The catalogue side (entity tables, cascades) subscribes to new audited
-# tables; imported last, as it imports this module.
-from erp_core.kernel import audit_catalog as _audit_catalog  # noqa: E402
-
-del _audit_catalog

@@ -367,7 +367,7 @@ Every write to a metadata entity table (yours included) leaves one
 `audit.change_log` row per changed row, in the writer's transaction: the
 kernel audits through an after-write hook, so `insert_many`, `update_where`,
 `raw_write` and the document lifecycle are all covered. Nothing to do for
-entity tables. Since SDK 1.2.0:
+entity tables. Since SDK 1.3.0:
 
 - `sdk.audit_table("schema.table", redact=("big_column",))` audits a module
   table that is not an entity (a history or log table created with

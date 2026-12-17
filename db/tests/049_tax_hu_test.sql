@@ -230,7 +230,6 @@ update invoicing.sales_invoice set docstatus = 1
 
 grant usage on schema extensions to erp_engine;
 set local role erp_engine;
-select set_config('app.user_id', '11111111-1111-1111-1111-111111111111', true);
 
 select lives_ok(
   $$insert into tax_hu.tax_category

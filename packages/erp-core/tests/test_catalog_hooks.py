@@ -9,6 +9,8 @@ loaders are swapped out, so the fake connections are never queried.
 from __future__ import annotations
 
 import asyncio
+import subprocess
+import sys
 from collections.abc import Callable, Iterator
 from typing import Any
 
@@ -86,3 +88,15 @@ async def test_the_lock_entry_goes_when_nobody_needs_it() -> None:
     await asyncio.gather(*callers)
     assert loop not in catalog_hooks._state.locks
     assert len(seen) == 1
+
+
+def test_the_kernel_loaders_register_the_document_rules_and_the_audit() -> None:
+    """A fresh process gets both kernel loaders from KERNEL_LOADERS alone."""
+    script = (
+        "from erp_core.kernel import catalog_hooks as c; import erp_core.tables;"
+        " c._import_kernel_loaders(); print(sorted(c._state.loaders))"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, check=True
+    )
+    assert result.stdout.strip() == "['audit', 'document_rules']"

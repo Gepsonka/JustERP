@@ -71,15 +71,12 @@ update core.tenant_member
 -- Guardrail behaviour, as erp_engine scoped to tenant A / user A.
 grant usage on schema extensions to erp_engine; -- pgTAP functions; rolled back with the test
 set local role erp_engine;
-select set_config('app.user_id', 'aaaaaaaa-0000-4000-8000-000000000046', true);
 
 select lives_ok(
   $$insert into core.tenant_asset (tenant_id, kind, media_type, data, byte_size, sha256)
     values ('a0000000-0000-4000-8000-000000000046', 'logo', 'image/png', '\x89504e47'::bytea, 4,
             '0019dfc4b7f26e36c3a57836d28516b1849d1a84c54d7d2053ea8f2d0526a7fe')$$,
   'the engine stores a tenant logo');
-select set_config('app.user_id', 'bbbbbbbb-0000-4000-8000-000000000046', true);
-select set_config('app.user_id', 'aaaaaaaa-0000-4000-8000-000000000046', true);
 select is(
   core.my_default_company(
     'a0000000-0000-4000-8000-000000000046', 'aaaaaaaa-0000-4000-8000-000000000046'),

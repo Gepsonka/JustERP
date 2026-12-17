@@ -630,7 +630,11 @@ async def test_a_write_a_kernel_guard_refuses_leaves_no_audit_row(
 async def test_concurrent_first_loads_install_each_cascade_once(
     admin: asyncpg.Connection, members: dict[str, UUID]
 ) -> None:
-    """Two first calls at once load the catalogue once: one audit row per cascaded row."""
+    """Two first loads at once converge: each cascade once, one audit row per cascaded row.
+
+    This proves the result (the catalogue is built locally and swapped in),
+    not the lock; the shared loader's lock is covered in test_catalog_hooks.
+    """
     mark_catalog_hooks_stale()
     first = await asyncpg.connect(ENGINE_DSN, statement_cache_size=0)
     second = await asyncpg.connect(ENGINE_DSN, statement_cache_size=0)

@@ -287,16 +287,18 @@ async def test_concurrent_maintenance_runs_converge(admin: asyncpg.Connection) -
             await worker.close()
 
 
+@pytest.mark.parametrize("retention", [1, 3])
 async def test_retention_keeps_the_window_and_drops_older_months(
-    admin: asyncpg.Connection,
+    admin: asyncpg.Connection, retention: int
 ) -> None:
-    """Retention 3: last month stays, the month four back goes."""
+    """Retention N keeps month -(N-1) (the cutoff is its start) and drops month -N."""
     worker = await asyncpg.connect(WORKER_DSN)
     months = await admin.fetch(
         "SELECT 'change_log_' || to_char(m, 'YYYY_MM') AS name, m::text AS lower,"
         " (m + interval '1 month')::text AS upper"
-        " FROM unnest(ARRAY[date_trunc('month', now()) - interval '1 month',"
-        " date_trunc('month', now()) - interval '4 months']) AS m"
+        " FROM unnest(ARRAY[date_trunc('month', now()) - make_interval(months => $1 - 1),"
+        " date_trunc('month', now()) - make_interval(months => $1)]) AS m",
+        retention,
     )
     staged: list[str] = []
     try:
@@ -310,14 +312,11 @@ async def test_retention_keeps_the_window_and_drops_older_months(
                     f" FOR VALUES FROM ('{row['lower']}') TO ('{row['upper']}')"
                 )
                 staged.append(str(row["name"]))
-        last_month, four_back = (str(row["name"]) for row in months)
-        dropped = await drop_expired_partitions(worker, 3)
-        assert four_back in dropped
-        assert last_month not in dropped
-        assert (
-            await admin.fetchval("SELECT count(*) FROM pg_class WHERE relname = $1", last_month)
-            == 1
-        )
+        kept, expired = (str(row["name"]) for row in months)
+        dropped = await drop_expired_partitions(worker, retention)
+        assert expired in dropped
+        assert kept not in dropped
+        assert await admin.fetchval("SELECT count(*) FROM pg_class WHERE relname = $1", kept) == 1
     finally:
         for name in staged:
             await admin.execute(f"DROP TABLE IF EXISTS audit.{name}")

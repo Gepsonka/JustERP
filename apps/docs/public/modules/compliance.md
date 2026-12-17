@@ -58,7 +58,7 @@ they are personal — never business keys, amounts, or ledger dimensions.
   is needed — but keep tenant data in entity tables (never side tables
   outside the metadata) or the export cannot see it.
 - Anonymization only rewrites `personal_data` columns through the
-  single exception in the kernel's lifecycle write hooks; ledger amounts and non-personal columns
-  stay immutable by construction. If your entity stores personal data
+  single exception in the kernel's lifecycle write hooks; ledger
+  amounts and non-personal columns stay immutable by construction. If your entity stores personal data
   in free-text bodies or snapshots (comments, rendered PDFs, payloads),
   document the gap: the job does not scrub those.

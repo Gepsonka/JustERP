@@ -117,7 +117,7 @@ class SeedState:
                 "DELETE FROM core.service_account WHERE tenant_id = $1", seed.tenant_id
             )
             await self.admin.execute("DELETE FROM core.role WHERE tenant_id = $1", seed.tenant_id)
-            # Last: the audit triggers on role/user_role fire during teardown,
+            # Last: the audit hooks on role/user_role fire during teardown,
             # so their rows are cleaned up here too.
             await self.admin.execute(
                 "DELETE FROM audit.change_log WHERE tenant_id = $1", seed.tenant_id
