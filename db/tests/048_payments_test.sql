@@ -10,7 +10,7 @@
 -- asserts no module trigger carries them. Real tables are used and the
 -- file ends with a rollback, so nothing persists.
 begin;
-select plan(27);
+select plan(25);
 
 select has_schema('payments', 'payments schema exists');
 select has_table('payments', 'payment_entry', 'payment entry table exists');
@@ -62,8 +62,6 @@ select ok(
     where n.nspname = 'payments' and p.prorettype = 'trigger'::regtype
   ),
   'no payments trigger functions');
-select has_trigger('payments', 'payment_entry', 'audit_change',
-  'payment entries are audited');
 select has_column('payments', 'payment_settings', 'exchange_gain_loss_account',
   'payment settings hold the realized FX account');
 select has_column('payments', 'payment_allocation', 'invoice_base_amount',
@@ -169,11 +167,6 @@ select lives_ok(
      where id = 'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e301'$$,
   'un-matching clears the locked line');
 
-select ok(
-  exists (select 1 from audit.change_log
-    where tenant_id = '11111111-1111-1111-1111-111111111111'
-      and entity = 'payments.payment_entry'),
-  'payment writes are audited');
 
 reset role;
 grant usage on schema extensions to erp_auth; -- pgTAP functions; rolled back with the test

@@ -1,4 +1,5 @@
--- pgTAP: personal_data flag and the audit scrub guard (issues #71, #358).
+-- pgTAP: the personal_data flag (issues #71, #358; the audit scrub guard is a
+-- kernel write hook since #357, packages/erp-core/tests/test_audit.py).
 --
 -- `meta.field.personal_data` flags GDPR personal data (§19): the metadata
 -- sync carries it from `personal_data: true` in entity YAML. The
@@ -10,7 +11,7 @@
 -- grants on business tables, so the setting is unreachable through them.
 -- Run with `erp db test`.
 begin;
-select plan(5);
+select plan(3);
 
 -- Catalog: the flag the lifecycle hooks, the sync and the compiler read.
 select has_column('meta', 'field', 'personal_data',
@@ -30,13 +31,6 @@ select is(
   (select count(*)::int from meta.field
     where entity_key = 't44.Doc' and personal_data and is_active), 1,
   'one t44.Doc field is flagged personal_data');
-
--- The audit scrub guard exists and stays out of client hands.
-select has_trigger('audit', 'change_log', 'change_log_scrub_guard',
-  'change_log carries the scrub guard');
-select ok(
-  not has_function_privilege('public', 'audit.reject_unsafe_change_log_update()', 'execute'),
-  'public cannot execute the scrub guard');
 
 -- Roles other than the engine hold no grants on business tables: even WITH
 -- the setting, the write fails on grants.

@@ -15,6 +15,7 @@ import io
 import json
 import uuid
 import zipfile
+from collections.abc import Iterator
 from typing import Any
 from uuid import UUID
 
@@ -29,6 +30,8 @@ from compliance_testkit import (
     request,
     storage_key_for,
 )
+from erp_core.kernel.audit import audited_tables, unaudit_table
+from erp_core.sdk import Table, TenantConnection, audit_table, insert
 
 pytestmark = pytest.mark.db
 
@@ -52,6 +55,22 @@ async def _execute(app: Any, run_id: str, confirmation: str) -> Any:
     )
 
 
+_PERSON = Table(
+    "t71.person",
+    columns=("id", "name", "full_name", "email", "phone", "status"),
+    register=False,
+)
+
+
+@pytest.fixture(autouse=True)
+def _forget_person_audit() -> Iterator[None]:
+    """Leave the process's audited tables as this module found them."""
+    audited_before = _PERSON.name in audited_tables()
+    yield
+    if not audited_before:
+        unaudit_table(_PERSON)
+
+
 async def _insert_person(
     admin: asyncpg.Connection,
     tenant_id: UUID,
@@ -63,16 +82,21 @@ async def _insert_person(
     deleted: bool = False,
 ) -> UUID:
     doc_id = doc_id or uuid.uuid4()
-    await admin.execute(
-        "INSERT INTO t71.person"
-        " (id, tenant_id, name, full_name, email, phone, status)"
-        " VALUES ($1, $2, $3, $4, $5, $6, 'Active')",
-        doc_id,
-        tenant_id,
-        name,
-        name,
-        email,
-        phone,
+    # Through the write layer, so the row is audited like an API write
+    # (t71.Person is an entity: the compiler registers it on first use; the
+    # autouse fixture below unregisters it again if this module did it).
+    audit_table(_PERSON)
+    await insert(
+        TenantConnection(admin, tenant_id),
+        _PERSON,
+        {
+            "id": doc_id,
+            "name": name,
+            "full_name": name,
+            "email": email,
+            "phone": phone,
+            "status": "Active",
+        },
     )
     if deleted:
         await admin.execute("UPDATE t71.person SET deleted_at = now() WHERE id = $1", doc_id)

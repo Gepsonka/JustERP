@@ -1,4 +1,4 @@
-"""Tests for the daily audit partition maintenance job (issue #28).
+"""Tests for the daily audit partition maintenance job (issues #28 and #357).
 
 ``audit_maintenance`` is a global ``@scheduled`` job: the scheduler fans it
 out once per active tenant, but the work is tenant-independent and
@@ -8,6 +8,7 @@ creates, so the shared local database stays clean for other suites.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import uuid
 from collections.abc import AsyncIterator
@@ -25,6 +26,8 @@ from erp_worker.maintenance import (
     SCHEDULE_CRON,
     SCHEDULE_NAME,
     audit_maintenance,
+    drop_expired_partitions,
+    ensure_partitions,
     retention_months,
 )
 from erp_worker.runner import HandlerContext, resolve_engine_dsn
@@ -153,6 +156,9 @@ async def test_maintenance_drops_only_expired_partitions(
         " PARTITION OF audit.change_log"
         " FOR VALUES FROM ('1999-01-01') TO ('1999-02-01')"
     )
+    # Partitions are the worker's (it creates them, migration 0071 hands it
+    # the rest), so a staged one is too.
+    await admin.execute(f"ALTER TABLE {staged} OWNER TO erp_worker")
     try:
         result = await _run_maintenance(engine_pool, tenant_id)
     finally:
@@ -178,25 +184,168 @@ async def test_maintenance_drops_only_expired_partitions(
     )
 
 
-async def test_only_worker_role_may_execute_maintenance_functions(
+async def test_partition_ddl_runs_as_the_worker_never_the_engine(
     admin: asyncpg.Connection,
     engine_pool: asyncpg.Pool,
 ) -> None:
-    """The engine stays append-only: only the worker role runs these."""
-    for signature in ("audit.ensure_partitions(int)", "audit.drop_expired_partitions(int)"):
-        assert await admin.fetchval(
-            "SELECT has_function_privilege('erp_worker', $1, 'EXECUTE')", signature
+    """The worker owns the partitions; the engine stays append-only and DDL-free."""
+    assert (
+        await admin.fetchval(
+            "SELECT pg_get_userbyid(relowner) FROM pg_class"
+            " WHERE oid = 'audit.change_log'::regclass"
         )
-        assert not await admin.fetchval(
-            "SELECT has_function_privilege('erp_engine', $1, 'EXECUTE')", signature
+        == "erp_worker"
+    )
+    # The engine role cannot run the maintenance: creating or dropping a
+    # partition needs ownership. The passing runs above therefore prove the
+    # job used its own worker connection, never ctx.connection.
+    async with engine_pool.acquire() as engine:
+        with pytest.raises(asyncpg.exceptions.InsufficientPrivilegeError):
+            await ensure_partitions(engine, 120)
+        with pytest.raises(asyncpg.exceptions.InsufficientPrivilegeError):
+            await engine.execute(
+                "CREATE TABLE audit.change_log_1998_01 PARTITION OF audit.change_log"
+                " FOR VALUES FROM ('1998-01-01') TO ('1998-02-01')"
+            )
+
+
+async def test_ensure_partitions_creates_the_missing_months(admin: asyncpg.Connection) -> None:
+    """A month beyond the window is created once, then found."""
+    worker = await asyncpg.connect(WORKER_DSN)
+    far = await admin.fetchval(
+        "SELECT 'change_log_' || to_char(date_trunc('month', now())"
+        " + make_interval(months => 9), 'YYYY_MM')"
+    )
+    try:
+        await admin.execute(f"DROP TABLE IF EXISTS audit.{far}")
+        created = await ensure_partitions(worker, 9)
+        assert far in created
+        assert await ensure_partitions(worker, 9) == []
+        bound = await admin.fetchval(
+            "SELECT pg_get_expr(c.relpartbound, c.oid) FROM pg_class c WHERE relname = $1", far
         )
-        assert not await admin.fetchval(
-            "SELECT has_function_privilege('public', $1, 'EXECUTE')", signature
+        assert bound.startswith("FOR VALUES FROM (")
+        with pytest.raises(ValueError, match="months_ahead"):
+            await ensure_partitions(worker, -1)
+    finally:
+        await admin.execute(f"DROP TABLE IF EXISTS audit.{far}")
+        await worker.close()
+
+
+async def test_drop_expired_partitions_keeps_the_retention_window(
+    admin: asyncpg.Connection,
+) -> None:
+    """Retention 0/None keeps all; retention N drops whole older months only."""
+    worker = await asyncpg.connect(WORKER_DSN)
+    try:
+        await worker.execute(
+            "CREATE TABLE audit.change_log_1999_03 PARTITION OF audit.change_log"
+            " FOR VALUES FROM ('1999-03-01') TO ('1999-04-01')"
         )
-    # The denial is real, not just catalog metadata: the engine role gets
-    # permission denied when it tries. The passing runs above therefore
-    # prove the job used its own worker connection, never ctx.connection.
-    with pytest.raises(asyncpg.exceptions.InsufficientPrivilegeError):
-        await engine_pool.fetchval("SELECT audit.ensure_partitions(1)")
-    with pytest.raises(asyncpg.exceptions.InsufficientPrivilegeError):
-        await engine_pool.fetchval("SELECT audit.drop_expired_partitions(0)")
+        assert await drop_expired_partitions(worker, 0) == []
+        assert await drop_expired_partitions(worker, None) == []
+        assert await drop_expired_partitions(worker, -3) == []
+        dropped = await drop_expired_partitions(worker, 2)
+        assert "change_log_1999_03" in dropped
+        assert "change_log_default" not in dropped
+        current = await admin.fetchval(
+            "SELECT 'change_log_' || to_char(date_trunc('month', now()), 'YYYY_MM')"
+        )
+        assert current not in dropped
+        assert (
+            await admin.fetchval(
+                "SELECT count(*) FROM pg_class WHERE relname IN ('change_log_1999_03', $1)", current
+            )
+            == 1
+        )
+    finally:
+        await admin.execute("DROP TABLE IF EXISTS audit.change_log_1999_03")
+        await worker.close()
+
+
+async def test_concurrent_maintenance_runs_converge(admin: asyncpg.Connection) -> None:
+    """Fan-out runs at once: one creates, one drops, neither fails (they serialize)."""
+    far = await admin.fetchval(
+        "SELECT 'change_log_' || to_char(date_trunc('month', now())"
+        " + make_interval(months => 10), 'YYYY_MM')"
+    )
+    workers = [await asyncpg.connect(WORKER_DSN) for _ in range(2)]
+    try:
+        await admin.execute(f"DROP TABLE IF EXISTS audit.{far}")
+        await workers[0].execute(
+            "CREATE TABLE audit.change_log_1999_05 PARTITION OF audit.change_log"
+            " FOR VALUES FROM ('1999-05-01') TO ('1999-06-01')"
+        )
+        created = await asyncio.gather(*(ensure_partitions(w, 10) for w in workers))
+        assert sorted(name for names in created for name in names if name == far) == [far]
+        dropped = await asyncio.gather(*(drop_expired_partitions(w, 2) for w in workers))
+        assert [name for names in dropped for name in names].count("change_log_1999_05") == 1
+    finally:
+        await admin.execute("DROP TABLE IF EXISTS audit.change_log_1999_05")
+        await admin.execute(f"DROP TABLE IF EXISTS audit.{far}")
+        for worker in workers:
+            await worker.close()
+
+
+@pytest.mark.parametrize("retention", [1, 3])
+async def test_retention_keeps_the_window_and_drops_older_months(
+    admin: asyncpg.Connection, retention: int
+) -> None:
+    """Retention N keeps month -(N-1) (the cutoff is its start) and drops month -N."""
+    worker = await asyncpg.connect(WORKER_DSN)
+    months = await admin.fetch(
+        "SELECT 'change_log_' || to_char(m, 'YYYY_MM') AS name, m::text AS lower,"
+        " (m + interval '1 month')::text AS upper"
+        " FROM unnest(ARRAY[date_trunc('month', now()) - make_interval(months => $1 - 1),"
+        " date_trunc('month', now()) - make_interval(months => $1)]) AS m",
+        retention,
+    )
+    staged: list[str] = []
+    try:
+        for row in months:
+            exists = await admin.fetchval(
+                "SELECT count(*) FROM pg_class WHERE relname = $1", row["name"]
+            )
+            if not exists:
+                await worker.execute(
+                    f"CREATE TABLE audit.{row['name']} PARTITION OF audit.change_log"
+                    f" FOR VALUES FROM ('{row['lower']}') TO ('{row['upper']}')"
+                )
+                staged.append(str(row["name"]))
+        kept, expired = (str(row["name"]) for row in months)
+        dropped = await drop_expired_partitions(worker, retention)
+        assert expired in dropped
+        assert kept not in dropped
+        assert await admin.fetchval("SELECT count(*) FROM pg_class WHERE relname = $1", kept) == 1
+    finally:
+        for name in staged:
+            await admin.execute(f"DROP TABLE IF EXISTS audit.{name}")
+        await worker.close()
+
+
+async def test_ensure_partitions_creates_a_missing_default(admin: asyncpg.Connection) -> None:
+    """Without a DEFAULT partition the job creates one (the old one is put back)."""
+    worker = await asyncpg.connect(WORKER_DSN)
+    try:
+        await worker.execute(
+            "ALTER TABLE audit.change_log DETACH PARTITION audit.change_log_default"
+        )
+        await worker.execute(
+            "ALTER TABLE audit.change_log_default RENAME TO change_log_default_357"
+        )
+        try:
+            assert "change_log_default" in await ensure_partitions(worker, 0)
+            assert await ensure_partitions(worker, 0) == []
+        finally:
+            await worker.execute(
+                "ALTER TABLE audit.change_log DETACH PARTITION audit.change_log_default"
+            )
+            await worker.execute("DROP TABLE audit.change_log_default")
+            await worker.execute(
+                "ALTER TABLE audit.change_log_default_357 RENAME TO change_log_default"
+            )
+            await worker.execute(
+                "ALTER TABLE audit.change_log ATTACH PARTITION audit.change_log_default DEFAULT"
+            )
+    finally:
+        await worker.close()

@@ -100,7 +100,6 @@ select throws_ok(
 -- deletes are refused for every role (append-only, like the framework).
 grant usage on schema extensions to erp_engine; -- pgTAP functions; rolled back with the test
 set local role erp_engine;
-select set_config('app.user_id', '00000000-0000-0000-0000-00000000003e', true);
 
 insert into inventory.stock_ledger_entry
   (tenant_id, name, warehouse, item, qty, source_entity, source_id)

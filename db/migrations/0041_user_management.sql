@@ -295,7 +295,3 @@ grant execute on function core.list_user_sessions(uuid) to erp_engine;
 grant execute on function core.revoke_user_sessions(uuid) to erp_engine;
 grant execute on function core.my_pending_invitations(text) to erp_engine;
 
-create trigger audit_change after insert or update or delete on core.tenant_member
-  for each row execute function audit.log_change();
-create trigger audit_change after insert or update or delete on core.invitation
-  for each row execute function audit.log_change();

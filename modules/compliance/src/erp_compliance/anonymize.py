@@ -48,7 +48,7 @@ from uuid import UUID
 
 from erp_core import errors
 from erp_core.db import EngineConnection
-from erp_core.sdk import NOW, In, Increment, Table, update, update_where
+from erp_core.sdk import NOW, In, Increment, Table, audit_scrub, update, update_where
 from erp_core.tables import ATTACHMENT, CHANGE_LOG
 
 from erp_compliance import common, limits
@@ -768,18 +768,19 @@ async def _execute_resolved(
                         )
                         affected.setdefault(entity_key, {})[old["id"]] = used
                         rows_done += 1
-                # Scrub while the setting is still open: the audit guard
-                # requires it, and the trigger would reject a scrub after
-                # the reset below. Every in-scope document is scrubbed --
+                # The audit log's append-only hook lets exactly this scrub
+                # rewrite old diffs (``audit_scrub``), and only their
+                # ``diff``. Every in-scope document is scrubbed --
                 # rewritten or not -- so cleared-earlier values leave no
                 # history behind either.
                 used_by_doc = affected.get(entity_key, {})
-                scrubbed = await _scrub_audit_diffs(
-                    connection,
-                    tenant_id,
-                    {doc_id: used_by_doc.get(doc_id, {}) for doc_id in ids},
-                    personals,
-                )
+                with audit_scrub():
+                    scrubbed = await _scrub_audit_diffs(
+                        connection,
+                        tenant_id,
+                        {doc_id: used_by_doc.get(doc_id, {}) for doc_id in ids},
+                        personals,
+                    )
         finally:
             if not connection.is_closed():
                 await connection.execute(

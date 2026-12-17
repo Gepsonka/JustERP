@@ -71,6 +71,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from erp_core import errors
 from erp_core.db import EngineConnection, EngineSettings, EngineTransaction
+from erp_core.kernel.audit import audit_table
 from erp_core.kernel.catalog_hooks import mark_catalog_hooks_stale
 from erp_core.metadata.customizations import (
     CUSTOMIZATION_KINDS,
@@ -1037,6 +1038,10 @@ def compile_entity_document(
     compiled_workflow = _compile_workflow(
         workflow, customizations, entity_key=entity_key, field_names=field_names
     )
+    # Every entity table is audited; an entity another replica installed
+    # at runtime is audited here from its first compile on.
+    if "." in str(entity["table_name"]):
+        audit_table(str(entity["table_name"]))
     return CompiledEntity(
         key=entity_key,
         module=str(entity["module"]),
@@ -1819,8 +1824,13 @@ def _enqueue_invalidation(payload: str) -> None:
     without one — plain unit tests — it drains inline.
     """
     global _pending_all, _pending_scheduled
+    scope = _parse_notification(payload)
+    if scope[0] is None:
+        # A platform change (module sync or install): reload the catalog
+        # hooks at once, not only when the coalesced drain runs.
+        mark_catalog_hooks_stale()
     with _cache_lock:
-        _pending_scopes.add(_parse_notification(payload))
+        _pending_scopes.add(scope)
         if len(_pending_scopes) > _PENDING_SCOPE_CAP:
             _pending_scopes.clear()
             _pending_all = True

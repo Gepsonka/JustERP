@@ -59,7 +59,7 @@ from erp_core.kernel.document_guards import (
 )
 from erp_core.modules.activation import EnablePlan
 from erp_core.modules.errors import ModuleActivationError
-from erp_core.modules.lifecycle import apply_enable_plan
+from erp_core.modules.lifecycle import apply_enable_plan, run_upgrade_for_tenant
 from erp_core.modules.registration import Module, TenantContext
 
 pytestmark = pytest.mark.db
@@ -557,7 +557,8 @@ async def test_a_bulk_child_insert_costs_the_same_queries_as_one_row(
         await insert_many(conn, LINE, [_line(parent) for _ in range(size)])
         counts.append(len(counter.statements))
     assert counts[0] == counts[1]
-    assert counts[0] <= 3  # catalog, parents FOR SHARE, the INSERT
+    # catalog, parents FOR SHARE, the INSERT, and its one audit INSERT (#357)
+    assert counts[0] <= 4
 
 
 # ---------------------------------------------------------------------------
@@ -614,6 +615,15 @@ async def test_a_content_change_moves_the_version(conn: TenantConnection) -> Non
     # The caller owns an explicit bump: never twice.
     bumped = await _set(conn, same, title="again", version=Increment(1))
     assert bumped["version"] == same["version"] + 1
+
+
+async def test_a_json_true_to_one_change_moves_the_version(conn: TenantConnection) -> None:
+    """Jsonb tells ``true`` from ``1``: a draft's custom flag change is a content change."""
+    row = await _doc(conn, custom=json.dumps({"flag": True}))
+    changed = await _set(conn, row, custom=json.dumps({"flag": 1}))
+    assert changed["version"] == row["version"] + 1
+    same = await _set(conn, changed, custom=json.dumps({"flag": 1.0}))
+    assert same["version"] == changed["version"]
 
 
 async def test_a_bulk_update_and_an_upsert_move_the_version(conn: TenantConnection) -> None:
@@ -804,10 +814,10 @@ async def test_a_reload_after_invalidation_reads_the_catalog_again(
     raw: asyncpg.Connection,
 ) -> None:
     unregister_document_table("t358.entry")
-    assert not write_hooks.has_hooks("t358.entry")
+    assert not _has_document_hooks("t358.entry")
     mark_catalog_hooks_stale()
     await ensure_catalog_hooks(raw)
-    assert write_hooks.has_hooks("t358.entry")
+    assert _has_document_hooks("t358.entry")
     await ensure_catalog_hooks(raw)  # loaded: no second read
 
 
@@ -821,7 +831,7 @@ async def test_a_reload_drops_tables_that_left_the_catalog(raw: asyncpg.Connecti
     await raw.execute("DELETE FROM meta.entity WHERE key = 't358.Gone'")
     await reload_catalog_hooks(raw)
     assert registered_document_table("t358.gone") is None
-    assert not write_hooks.has_hooks("t358.gone")
+    assert not _has_document_hooks("t358.gone")
 
 
 def test_sdk_rules_refuse_an_entity_table() -> None:
@@ -863,12 +873,16 @@ async def test_concurrent_first_loads_read_the_catalog_once(raw: asyncpg.Connect
 
 
 class _SeedingModule(Module):
-    """A module whose ``on_install`` seeds a tree row under a parent that is gone."""
+    """A module whose install and upgrade seed a tree row under a parent that is gone."""
 
     name = "t358seed"
 
     async def on_install(self, tenant_ctx: TenantContext) -> None:
         await insert(tenant_ctx.connection, NODE, {"name": _name(), "parent": uuid.uuid4()})
+
+    async def on_upgrade(self, tenant_ctx: TenantContext, from_version: str) -> None:
+        del from_version
+        await self.on_install(tenant_ctx)
 
 
 async def test_an_on_install_seed_from_a_plain_connection_is_guarded(
@@ -877,7 +891,7 @@ async def test_an_on_install_seed_from_a_plain_connection_is_guarded(
     """The CLI and platform routes enable modules outside engine transactions."""
     unregister_document_table("t358.node")
     mark_catalog_hooks_stale()
-    assert not write_hooks.has_hooks("t358.node")
+    assert not _has_document_hooks("t358.node")
     with pytest.raises(ModuleActivationError) as caught:
         await apply_enable_plan(
             raw,
@@ -891,9 +905,32 @@ async def test_an_on_install_seed_from_a_plain_connection_is_guarded(
     )
 
 
+async def test_an_on_upgrade_from_a_plain_connection_is_guarded(
+    raw: asyncpg.Connection, tenants: tuple[UUID, UUID]
+) -> None:
+    """Module upgrades run outside engine transactions too: hooks first (#357 review)."""
+    unregister_document_table("t358.node")
+    mark_catalog_hooks_stale()
+    assert not _has_document_hooks("t358.node")
+    with pytest.raises(ModuleActivationError) as caught:
+        await run_upgrade_for_tenant(
+            raw, tenant_id=tenants[0], module=_SeedingModule(), from_version="0.0.1"
+        )
+    assert isinstance(caught.value.__cause__, DocumentRuleError)
+
+
 # ---------------------------------------------------------------------------
 # Races
 # ---------------------------------------------------------------------------
+def _has_document_hooks(table: str) -> bool:
+    """Whether the kernel's document rules watch ``table`` (the audit hook may too)."""
+    return any(
+        registration.hook.__module__ == "erp_core.kernel.document_guards"
+        for when in ("before", "after")
+        for registration in write_hooks.registrations(table, when)
+    )
+
+
 async def _waiting_for_a_lock(pid: int) -> None:
     """Return once backend ``pid`` waits for a row lock (no sleeps, 10 s cap)."""
     watcher = await asyncpg.connect(ADMIN_DSN)
@@ -1126,7 +1163,7 @@ async def test_a_tree_batch_costs_a_fixed_number_of_statements(
 
         counts.append(await _statements(raw, tenants[0], write))
     assert counts[0] == counts[1]
-    assert counts[0] <= 4
+    assert counts[0] <= 5  # plus the batch's one audit INSERT (#357)
 
 
 async def test_a_version_bump_batch_costs_a_fixed_number_of_statements(
@@ -1149,4 +1186,4 @@ async def test_a_version_bump_batch_costs_a_fixed_number_of_statements(
 
         counts.append(await _statements(raw, tenants[0], write))
     assert counts[0] == counts[1]
-    assert counts[0] <= 2
+    assert counts[0] <= 3  # plus the batch's one audit INSERT (#357)

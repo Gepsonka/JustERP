@@ -896,7 +896,7 @@ async def meta_seed(admin: asyncpg.Connection) -> AsyncIterator[dict[str, Any]]:
             await admin.execute("DELETE FROM events.outbox WHERE tenant_id = $1", tenant_id)
             await admin.execute("DELETE FROM core.user_role WHERE tenant_id = $1", tenant_id)
             await admin.execute("DELETE FROM core.role WHERE tenant_id = $1", tenant_id)
-            # Last: the audit triggers on role/user_role fire during teardown,
+            # Last: the audit hooks on role/user_role fire during teardown,
             # so their rows are cleaned up here too.
             await admin.execute("DELETE FROM audit.change_log WHERE tenant_id = $1", tenant_id)
             await admin.execute('DELETE FROM core."user" WHERE id = $1', user_id)

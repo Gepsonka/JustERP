@@ -1,6 +1,7 @@
--- pgTAP: entity table standards (§6.2–§6.4), audit trigger (§19), outbox shape (§13.1).
+-- pgTAP: entity table standards (§6.2–§6.4), outbox shape (§13.1). The audit
+-- trail is the engine's kernel write hook (packages/erp-core/tests/test_audit.py).
 begin;
-select plan(14);
+select plan(12);
 
 create schema if not exists tst;
 select core.create_entity_table('tst', 'doc', false);
@@ -26,22 +27,6 @@ select ok(not has_table_privilege('public', 'core.company',
 
 -- uuid v7
 select is(substr(core.uuid_v7()::text, 15, 1), '7', 'uuid_v7 sets version 7');
-
--- Audit as the engine role
-grant usage on schema extensions to erp_engine; -- pgTAP functions; rolled back with the test
-set local role erp_engine;
-select set_config('app.user_id', '00000000-0000-0000-0000-0000000000a1', true);
-insert into tst.doc (tenant_id, name) values ('00000000-0000-0000-0000-00000000000a', 'A-1');
-update tst.doc set custom = '{"tier": "gold"}' where name = 'A-1';
-
-select is(
-  (select array_agg(action order by created_at, action) from audit.change_log where entity = 'tst.doc'),
-  array['insert', 'update'], 'audit trigger logs insert and update');
-select is(
-  (select diff -> 'custom' -> 'new' ->> 'tier' from audit.change_log where entity = 'tst.doc' and action = 'update'),
-  'gold', 'update diff records the new value');
-
-reset role;
 
 -- Outbox
 select columns_are('events', 'outbox',

@@ -24,7 +24,8 @@ tenant. Writes therefore still pass the runtime tenant guard of
 Around every statement it fires the table's write hooks
 (:mod:`erp_core.data.write_hooks`) inside the caller's transaction. A table
 without hooks pays nothing: no pre-read, one statement per batch. With
-hooks, the old rows come from one ``SELECT ... FOR UPDATE`` per batch.
+hooks, the old rows come from one locked ``SELECT`` per batch (``FOR NO KEY
+UPDATE``, the lock of the ``UPDATE`` itself; ``FOR UPDATE`` for a delete).
 
 Values are plain Python values (bound as parameters) or one of the closed
 set of expressions: :data:`NOW`, :class:`NowPlus`, :class:`NowMinus`,

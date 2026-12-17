@@ -574,11 +574,6 @@ begin
   execute format('create index if not exists %I on %I.%I (tenant_id, modified_at desc, id)',
     'ix_' || p_table || '_tenant_id_modified', p_schema, p_table);
 
-  execute format('drop trigger if exists audit_change on %I.%I', p_schema, p_table);
-  execute format(
-    'create trigger audit_change after insert or update or delete on %I.%I
-       for each row execute function audit.log_change()',
-    p_schema, p_table);
 end;
 $$;
 

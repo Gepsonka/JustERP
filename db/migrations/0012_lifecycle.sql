@@ -13,7 +13,8 @@ set lock_timeout = '5s';
 alter table meta.field
   add column if not exists allow_on_submit boolean not null default false;
 
--- Entity standards: soft-delete stamp, child linkage, engine grants, audit.
+-- Entity standards: soft-delete stamp, child linkage, engine grants (the
+-- audit trail is the engine's kernel write hook, erp_core.kernel.audit).
 create or replace function core.apply_entity_standards(p_schema text, p_table text, p_is_child boolean default false)
 returns void language plpgsql as $$
 begin
@@ -37,11 +38,6 @@ begin
 
   execute format('create index if not exists %I on %I.%I (tenant_id)', 'ix_' || p_table || '_tenant_id', p_schema, p_table);
 
-  execute format('drop trigger if exists audit_change on %I.%I', p_schema, p_table);
-  execute format(
-    'create trigger audit_change after insert or update or delete on %I.%I
-       for each row execute function audit.log_change()',
-    p_schema, p_table);
 end $$;
 
 -- Re-apply the standards to tables created before this migration.

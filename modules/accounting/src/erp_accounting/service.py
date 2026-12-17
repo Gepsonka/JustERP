@@ -811,7 +811,7 @@ async def close_fiscal_year(
         draft_id = UUID(str(created["id"]))
         # The flag is read-only in metadata (tenants can never set it),
         # so the close path stamps it directly — and re-reads the
-        # version, because the platform version-bump trigger (#274)
+        # version, because the kernel's version-bump write hook (#358)
         # moves it on every content-changing UPDATE.
         marked = await update(
             connection,

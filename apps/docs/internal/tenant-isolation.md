@@ -161,8 +161,8 @@ findings = 1
   (`db/migrations/0070_tenant_integrity.sql`, module migrations).
 - Metadata link fields are plain `uuid` columns validated by the engine,
   because their target may live in an optional module.
-- `app.user_id` is still set per transaction as the audit trigger's actor;
-  it grants nothing.
+- The audit actor is Python context of the engine transaction
+  (`erp_core.kernel.audit`), never a session setting; it grants nothing.
 - Grants, triggers and functions are what is in place today: the engine has
   no grants on `identity.*` or `core.platform_job`, and `erp_auth` sees only
   `identity.*` and `core.token_claims`. A later epic (#364) moves them into

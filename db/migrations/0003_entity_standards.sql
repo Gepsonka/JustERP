@@ -14,40 +14,8 @@ returns uuid language sql volatile as $$
     'hex')::uuid
 $$;
 
--- Audit trigger: one change_log row per write, same transaction (§19).
-create or replace function audit.log_change()
-returns trigger language plpgsql as $$
-declare
-  v_old jsonb := case when tg_op in ('UPDATE', 'DELETE') then to_jsonb(old) end;
-  v_new jsonb := case when tg_op in ('INSERT', 'UPDATE') then to_jsonb(new) end;
-  v_diff jsonb;
-begin
-  if tg_op = 'UPDATE' then
-    select coalesce(jsonb_object_agg(n.key, jsonb_build_object('old', v_old -> n.key, 'new', n.value)), '{}')
-      into v_diff
-      from jsonb_each(v_new) n
-     where n.key not in ('modified_at', 'modified_by', 'version')
-       and (v_old -> n.key) is distinct from n.value;
-    if v_diff = '{}' then
-      return new;
-    end if;
-  else
-    v_diff := coalesce(v_new, v_old);
-  end if;
-
-  insert into audit.change_log (tenant_id, entity, document_id, action, diff, actor)
-  values (
-    (coalesce(v_new, v_old) ->> 'tenant_id')::uuid,
-    tg_table_schema || '.' || tg_table_name,
-    (coalesce(v_new, v_old) ->> 'id')::uuid,
-    lower(tg_op),
-    v_diff,
-    nullif(current_setting('app.user_id', true), '')::uuid
-  );
-  return coalesce(new, old);
-end $$;
-
--- Idempotent standards for an entity table: columns, grants, indexes, audit trigger.
+-- Idempotent standards for an entity table: columns, grants, indexes. The audit
+-- trail is written by the engine's kernel write hook (erp_core.kernel.audit).
 -- Called by create_entity_table, and directly to upgrade tables created by the 0001 helper.
 create or replace function core.apply_entity_standards(p_schema text, p_table text, p_is_child boolean default false)
 returns void language plpgsql as $$
@@ -71,12 +39,6 @@ begin
   execute format('revoke all on %I.%I from public', p_schema, p_table);
 
   execute format('create index if not exists %I on %I.%I (tenant_id)', 'ix_' || p_table || '_tenant_id', p_schema, p_table);
-
-  execute format('drop trigger if exists audit_change on %I.%I', p_schema, p_table);
-  execute format(
-    'create trigger audit_change after insert or update or delete on %I.%I
-       for each row execute function audit.log_change()',
-    p_schema, p_table);
 end $$;
 
 -- Standard entity-table helper (§6.2, §6.3). Child tables get no naming-series name.

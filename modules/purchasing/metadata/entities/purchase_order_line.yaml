@@ -2,7 +2,7 @@
 # Purchase Order Line: one item on a purchase order (issue #49). A
 # child table (`is_child`): rows are written only through the parent
 # order's `lines` field, never directly, and freeze once the order
-# submits (the child lifecycle trigger). `amount` (the rounded pre-tax
+# submits (the kernel's child lifecycle write hook). `amount` (the rounded pre-tax
 # net, qty x rate) is engine-managed: the module's order hooks
 # recompute it on every order write, overwriting whatever the client
 # sent. Received quantities are not stored here at all — they are the

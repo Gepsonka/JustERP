@@ -3,7 +3,7 @@
 The API app runs in-process with the test stub context (``RequestContext``
 injected like ``apps/api/tests/test_resource.py`` does) and requests go
 through ``httpx.ASGITransport``. That measures the whole engine path —
-routing, permissions, query building, Postgres, hooks, audit trigger,
+routing, permissions, query building, Postgres, hooks, audit hook,
 outbox and naming — minus TCP and JWT verification, which are small and
 constant. The report records this so the numbers stay honest.
 """
@@ -189,7 +189,7 @@ async def _measure_deep_page(client: httpx.AsyncClient, config: BenchConfig) -> 
 async def _measure_creates(
     client: httpx.AsyncClient, config: BenchConfig, tag: str
 ) -> tuple[list[float], list[str]]:
-    """Time document creates (naming, hooks, audit trigger, outbox included)."""
+    """Time document creates (naming, hooks, audit hook, outbox included)."""
     samples: list[float] = []
     created_ids: list[str] = []
     for index in range(config.save_iterations):
@@ -210,7 +210,7 @@ async def _measure_creates(
 async def _measure_updates(
     client: httpx.AsyncClient, config: BenchConfig, tenant_id: uuid.UUID
 ) -> list[float]:
-    """Time document updates (hooks, audit trigger, outbox included)."""
+    """Time document updates (hooks, audit hook, outbox included)."""
     admin = await asyncpg.connect(config.admin_dsn)
     try:
         rows = await admin.fetch(

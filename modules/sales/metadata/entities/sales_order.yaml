@@ -49,7 +49,7 @@ fields:
 
   # `status` stays editable after submit (`allow_on_submit`) so the
   # lifecycle and delivery hooks can move it on the submitted document
-  # (the lifecycle trigger freezes everything else); client edits are
+  # (the kernel's lifecycle write hook freezes everything else); client edits are
   # still refused by the module's update guard.
   - name: status
     type: select

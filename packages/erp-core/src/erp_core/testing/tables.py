@@ -251,12 +251,16 @@ class InMemoryTables(RowStore):
     # -- the RowStore interface ---------------------------------------------------
     @override
     async def select_locked(
-        self, table: Table, tenant: UUID | None, where: Where
+        self, table: Table, tenant: UUID | None, where: Where, *, delete: bool = False
     ) -> list[dict[str, Any]]:
+        del delete  # no locks in memory
         return copy.deepcopy(self._selected(table, tenant, where))
 
     @override
-    async def select_locked_all_tenants(self, table: Table, where: Where) -> list[dict[str, Any]]:
+    async def select_locked_all_tenants(
+        self, table: Table, where: Where, *, delete: bool = False
+    ) -> list[dict[str, Any]]:
+        del delete  # no locks in memory
         now = datetime.now(UTC)
         return copy.deepcopy([row for row in self._rows(table) if row_matches(row, where, now)])
 

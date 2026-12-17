@@ -72,9 +72,9 @@ that scope themselves:
 - `core.check_invitation_acceptance(uuid, uuid, text)` — validates status,
   expiry, email match and (for pre-existing accounts) the confirmed email,
   and returns the invitation's tenant; it writes nothing. The accept route
-  locks the invitation, runs these checks, sets `app.user_id` (so the audit
-  trigger attributes the change), then writes through the engine's write
-  layer: the user row, the reactivated membership, the direct grants and
+  locks the invitation, runs these checks, attributes the audit rows to
+  the invitee (`audit_actor`, the kernel audit hook), then writes through
+  the engine's write layer: the user row, the reactivated membership, the direct grants and
   the profiles (missing roles and profiles are skipped; the role-profile
   assignment syncs its grants through the kernel hook; zero effective
   grants fail the accept with 400), and the accepted status.

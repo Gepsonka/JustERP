@@ -47,6 +47,7 @@ from erp_core.deps import (
     get_verifier,
 )
 from erp_core.kernel.access_guards import lock_admin_roles
+from erp_core.kernel.audit import audit_actor
 from erp_core.tables import (
     CHANGE_LOG,
     TENANT_MEMBER,
@@ -1525,13 +1526,13 @@ async def accept_invitation(body: AcceptIn, claims: VerifiedContext) -> AcceptOu
                 claims.email,
             )
             # The audit actor (the accepter may not be a member of any tenant yet).
-            await connection.execute("SELECT set_config('app.user_id', $1, true)", str(user_id))
-            await _join_invited_tenant(
-                connection,
-                tenant_id=UUID(str(tenant_id)),
-                invitation_id=body.invitation_id,
-                user_id=user_id,
-            )
+            with audit_actor(user_id):
+                await _join_invited_tenant(
+                    connection,
+                    tenant_id=UUID(str(tenant_id)),
+                    invitation_id=body.invitation_id,
+                    user_id=user_id,
+                )
     except (ValueError, asyncpg.DataError) as exc:
         raise errors.ValidationError("Invalid invitation or user id") from exc
     except errors.ValidationError:

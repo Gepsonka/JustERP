@@ -58,6 +58,7 @@ from erp_core.data.writes import (
     upsert_many,
 )
 from erp_core.db import EngineConnection
+from erp_core.kernel.audit import current_actor
 
 __all__ = [
     "LedgerEntry",
@@ -187,9 +188,9 @@ def _ident(name: str) -> str:
 
 
 async def _actor(connection: EngineConnection) -> UUID | None:
-    """Actor id for audit columns: the request user, or NULL for jobs."""
-    value = await connection.fetchval("SELECT nullif(current_setting('app.user_id', true), '')")
-    return UUID(str(value)) if value else None
+    """Actor id for audit columns: the transaction's user, or ``None`` (jobs)."""
+    del connection  # the actor is Python context (erp_core.kernel.audit)
+    return current_actor()
 
 
 @cache

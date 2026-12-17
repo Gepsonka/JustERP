@@ -16,6 +16,12 @@
 # --- Kernel ------------------------------------------------------------------
 
 [[allow]]
+path = "packages/erp-core/src/erp_core/kernel/audit_catalog.py"
+scope = "_dependents"
+reason = "Audit of a foreign-key cascade: the dependent table comes from the catalogue; under a tenant parent the statement adds tenant_id = $2 bound to the deleting tenant, and under a global parent (a user) the cascade itself spans tenants, each audit row keeping its own row's tenant."
+findings = 1
+
+[[allow]]
 path = "packages/erp-core/src/erp_core/kernel/access_guards.py"
 scope = "protect_admin_grants_of_user"
 reason = "Deleting a global core.user row cascades its grants in every tenant: the guard reads the deleted users' grants across tenants, then checks each tenant on a connection scoped to it."

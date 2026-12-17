@@ -11,6 +11,7 @@ import asyncpg
 from erp_core import db, errors
 from erp_core.deps import CurrentContext
 from erp_core.kernel.access_guards import register_kernel_guards
+from erp_core.kernel.audit import register_kernel_audit
 from erp_core.kernel.catalog_hooks import ensure_catalog_hooks
 from erp_core.metadata.compiler import start_meta_invalidation_listener
 from erp_core.modules.registration import RouterRegistration
@@ -56,6 +57,7 @@ from erp_api.ratelimit import (
 )
 from erp_api.realtime import hub as realtime_hub
 from erp_api.realtime import router as realtime_router
+from erp_api.request_id import RequestIdMiddleware
 from erp_api.resource import router as resource_router
 from erp_api.session import router as session_router
 from erp_api.settings import ApiSettings
@@ -121,8 +123,10 @@ def create_app(
     # Fail fast on a missing, duplicate or foreign module SDK backend
     # (issue #347) instead of a 500 on every module route.
     engine_backend()
-    # The kernel access and tenancy guards (issue #360), before any write.
+    # The kernel access and tenancy guards (issue #360) and the audit trail
+    # (issue #357), before any write.
     register_kernel_guards()
+    register_kernel_audit()
     resolved = settings or ApiSettings()
     # ReDoc (self-hosted, see erp_api.docs) replaces both of FastAPI's
     # built-in UIs: no Swagger UI, no Swagger OAuth redirect, no CDN Redoc
@@ -201,6 +205,10 @@ def create_app(
             allow_methods=["*"],
             allow_headers=["*"],
         )
+
+    # Outermost: every request, rate-limited or not, carries a request id
+    # into its audit rows and its response (``X-Request-ID``).
+    app.add_middleware(RequestIdMiddleware)
 
     # Navigation and languages first: ``/meta/{entity}`` below would
     # otherwise swallow ``/meta/navigation`` and ``/meta/languages``.

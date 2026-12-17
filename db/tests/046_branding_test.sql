@@ -1,11 +1,12 @@
 -- pgTAP: tenant and company brand assets (issue #109).
 --
--- Covers migration 0060/0063 (core.tenant_asset with bytea storage,
--- redacted audit): table and columns, engine-only grants, unique scope
--- indexes, the audit trigger (metadata only, never the bytes), and
+-- Covers migration 0060/0063 (core.tenant_asset with bytea storage): table
+-- and columns, engine-only grants, unique scope indexes, and
 -- my_default_company (own live company, null when soft-deleted or foreign).
+-- The redacted audit (metadata only, never the bytes) is the engine's audit
+-- hook (apps/api/tests/test_branding.py::test_branding_write_is_audited).
 begin;
-select plan(25);
+select plan(21);
 
 select has_table('core', 'tenant_asset', 'core.tenant_asset exists');
 select has_pk('core', 'tenant_asset', 'brand assets have a primary key');
@@ -31,8 +32,6 @@ select has_index('core', 'tenant_asset', 'uq_tenant_asset_tenant_kind',
   'tenant-level assets are unique per kind');
 select has_index('core', 'tenant_asset', 'uq_tenant_asset_company_kind',
   'company assets are unique per company and kind');
-select has_trigger('core', 'tenant_asset', 'audit_change',
-  'brand asset writes are audited');
 select has_function('core', 'my_default_company', array['uuid', 'uuid'],
   'the default-company lookup exists');
 select function_privs_are('core', 'my_default_company', array['uuid', 'uuid'], 'erp_engine',
@@ -72,30 +71,12 @@ update core.tenant_member
 -- Guardrail behaviour, as erp_engine scoped to tenant A / user A.
 grant usage on schema extensions to erp_engine; -- pgTAP functions; rolled back with the test
 set local role erp_engine;
-select set_config('app.user_id', 'aaaaaaaa-0000-4000-8000-000000000046', true);
 
 select lives_ok(
   $$insert into core.tenant_asset (tenant_id, kind, media_type, data, byte_size, sha256)
     values ('a0000000-0000-4000-8000-000000000046', 'logo', 'image/png', '\x89504e47'::bytea, 4,
             '0019dfc4b7f26e36c3a57836d28516b1849d1a84c54d7d2053ea8f2d0526a7fe')$$,
   'the engine stores a tenant logo');
-select ok(
-  not (select diff ? 'data' from audit.change_log
-    where tenant_id = 'a0000000-0000-4000-8000-000000000046'
-      and entity = 'core.tenant_asset' order by created_at desc limit 1),
-  'the audit row redacts the image bytes');
-select ok(
-  (select diff ?& array['media_type', 'byte_size', 'sha256'] from audit.change_log
-    where tenant_id = 'a0000000-0000-4000-8000-000000000046'
-      and entity = 'core.tenant_asset' order by created_at desc limit 1),
-  'the audit row keeps media type, size and hash');
-select ok(
-  (select length(diff::text) < 4096 from audit.change_log
-    where tenant_id = 'a0000000-0000-4000-8000-000000000046'
-      and entity = 'core.tenant_asset' order by created_at desc limit 1),
-  'the redacted audit row stays small');
-select set_config('app.user_id', 'bbbbbbbb-0000-4000-8000-000000000046', true);
-select set_config('app.user_id', 'aaaaaaaa-0000-4000-8000-000000000046', true);
 select is(
   core.my_default_company(
     'a0000000-0000-4000-8000-000000000046', 'aaaaaaaa-0000-4000-8000-000000000046'),

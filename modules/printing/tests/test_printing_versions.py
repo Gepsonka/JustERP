@@ -17,16 +17,18 @@ import asyncpg
 import httpx
 import pytest
 import pytest_asyncio
-from erp_core.db import close_pool
+from erp_core.db import close_pool, engine_transaction_for_job
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.modules.features import invalidate_feature_cache
+from erp_core.sdk import delete
 from erp_core.testing import (
     clear_module_enabled_cache,
     create_app,
     create_identity_user,
     delete_identity_user,
 )
+from erp_printing.service import PRINT_FORMAT
 from fastapi import FastAPI
 
 ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
@@ -263,3 +265,42 @@ async def test_format_survives_module_upgrade(member: dict[str, Any]) -> None:
         assert system_after["disabled"] is True
     finally:
         await admin.close()
+
+
+async def test_deleting_a_format_audits_its_cascaded_versions(member: dict[str, Any]) -> None:
+    """Versions and batches go with their format by FK cascade: all audited (#357)."""
+    app = _app_for(member)
+    created = await _request(
+        app, "POST", FORMATS, json={"entity": CUSTOMER, "title": "Gone", "template": TEMPLATE_V1}
+    )
+    format_id = UUID(created.json()["id"])
+    await _request(app, "PATCH", f"{FORMATS}/{format_id}", json={"template": TEMPLATE_V2})
+    tenant_id = member["tenant_id"]
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        await admin.execute(
+            "INSERT INTO printing.print_batch (tenant_id, name, format_id, entity_key)"
+            " VALUES ($1, 'PB-357', $2, $3)",
+            tenant_id,
+            format_id,
+            CUSTOMER,
+        )
+    finally:
+        await admin.close()
+    async with engine_transaction_for_job(
+        tenant_id=tenant_id, user_id=str(member["user_id"])
+    ) as tx:
+        await delete(tx.connection, PRINT_FORMAT, format_id)
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        rows = await admin.fetch(
+            "SELECT entity, actor FROM audit.change_log WHERE tenant_id = $1 AND action = 'delete'",
+            tenant_id,
+        )
+    finally:
+        await admin.close()
+    entities = [str(row["entity"]) for row in rows]
+    assert entities.count("printing.print_format") == 1
+    assert entities.count("printing.print_format_version") == 2
+    assert entities.count("printing.print_batch") == 1
+    assert {row["actor"] for row in rows} == {member["user_id"]}

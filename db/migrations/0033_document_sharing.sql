@@ -33,7 +33,3 @@ create index ix_doc_share_lookup on core.doc_share (tenant_id, entity_key, share
 grant select, insert, update, delete on core.doc_share to erp_engine;
 revoke all on core.doc_share from public;
 
-drop trigger if exists audit_change on core.doc_share;
-create trigger audit_change
-  after insert or update or delete on core.doc_share
-  for each row execute function audit.log_change();

@@ -35,6 +35,11 @@ Surface:
   version bump on a module table that is no entity; and
   :func:`ensure_catalog_hooks`, which a module path that writes entity
   tables outside an engine transaction awaits first;
+- **audit** (since 1.3.0) — :func:`audit_table` audits a module table that
+  is not a metadata entity (entity tables are audited already),
+  :func:`unaudit_table` takes one off again (tests), and
+  :func:`audit_scrub` lets an anonymization rewrite old audit diffs
+  (:mod:`erp_core.kernel.audit`);
 - **SQL building blocks** for module aggregates — :mod:`erp_core.sdk.query`;
 - **HTTP helpers** for module routes — :mod:`erp_core.sdk.http`.
 
@@ -89,6 +94,7 @@ from erp_core.data import (
 from erp_core.db import EngineTransaction
 from erp_core.engine import EngineHandle
 from erp_core.hooks import HookContext, HookRegistry
+from erp_core.kernel.audit import audit_scrub, audit_table, unaudit_table
 from erp_core.kernel.catalog_hooks import ensure_catalog_hooks
 from erp_core.kernel.document_guards import register_document_rules
 from erp_core.modules.features import FeaturesView
@@ -148,6 +154,8 @@ __all__ = [
     "WriteHook",
     "WriteSpec",
     "after_write",
+    "audit_scrub",
+    "audit_table",
     "before_write",
     "build_engine_registries",
     "cancel_document",
@@ -170,6 +178,7 @@ __all__ = [
     "register_document_rules",
     "reject_singleton_resource",
     "submit_document",
+    "unaudit_table",
     "update",
     "update_where",
     "upsert",
@@ -179,7 +188,7 @@ __all__ = [
 ]
 
 #: Version of this surface (semver): bump minor to add, major to break.
-SDK_VERSION = "1.2.0"
+SDK_VERSION = "1.3.0"
 
 
 # ---------------------------------------------------------------------------

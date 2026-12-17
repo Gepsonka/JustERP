@@ -31,6 +31,7 @@ from erp_core import naming
 from erp_core.data import Table, insert, insert_many
 from erp_core.data.connection import TenantConnection
 from erp_core.db import EngineTransaction, resolve_database_url
+from erp_core.kernel.audit import audit_actor
 from erp_core.kernel.catalog_hooks import ensure_catalog_hooks
 from erp_core.metadata.compiler import get_compiled_entity
 from erp_core.modules.activation import plan_disable, plan_enable
@@ -295,83 +296,85 @@ async def _load_sample_data(
     # Sample rows are entity rows: the kernel's catalog hooks first.
     await ensure_catalog_hooks(engine_conn)
     async with engine_conn.transaction():
-        await engine_conn.execute("select set_config('app.user_id', $1, true)", str(user_id))
-        engine_conn = TenantConnection(engine_conn, tenant_id)
-        seeded = await engine_conn.fetchval(
-            "select 1 from meta.tenant_sample_seed where tenant_id = $1", tenant_id
-        )
-        if seeded:
-            return 0, []
-        total = 0
-        files: list[str] = []
-        for module in modules:
-            demo_dir = root / "modules" / module / "demo"
-            if not demo_dir.is_dir():
-                continue
-            for path in sorted(demo_dir.glob("*.yaml")):
-                try:
-                    data = yaml.safe_load(path.read_text())
-                except yaml.YAMLError as exc:
-                    raise typer.BadParameter(f"demo {path.name}: invalid YAML ({exc})") from exc
-                if not isinstance(data, dict):
-                    raise typer.BadParameter(f"demo {path.name}: expected a mapping")
-                entity_key = data.get("entity")
-                rows = data.get("rows", [])
-                if not isinstance(entity_key, str) or not entity_key:
-                    raise typer.BadParameter(f"demo {path.name}: 'entity' must be a string")
-                if not isinstance(rows, list):
-                    raise typer.BadParameter(f"demo {path.name}: 'rows' must be a list")
-                entity = await engine_conn.fetchrow(
-                    "select table_name, is_active from meta.entity where key = $1",
-                    entity_key,
-                )
-                if entity is None or not bool(entity["is_active"]):
-                    raise typer.BadParameter(f"demo {path.name}: unknown entity {entity_key!r}")
-                table = str(entity["table_name"])
-                if "." not in table:
-                    raise typer.BadParameter(
-                        f"demo {path.name}: entity {entity_key!r} has no schema-qualified table"
+        with audit_actor(user_id):
+            engine_conn = TenantConnection(engine_conn, tenant_id)
+            seeded = await engine_conn.fetchval(
+                "select 1 from meta.tenant_sample_seed where tenant_id = $1", tenant_id
+            )
+            if seeded:
+                return 0, []
+            total = 0
+            files: list[str] = []
+            for module in modules:
+                demo_dir = root / "modules" / module / "demo"
+                if not demo_dir.is_dir():
+                    continue
+                for path in sorted(demo_dir.glob("*.yaml")):
+                    try:
+                        data = yaml.safe_load(path.read_text())
+                    except yaml.YAMLError as exc:
+                        raise typer.BadParameter(f"demo {path.name}: invalid YAML ({exc})") from exc
+                    if not isinstance(data, dict):
+                        raise typer.BadParameter(f"demo {path.name}: expected a mapping")
+                    entity_key = data.get("entity")
+                    rows = data.get("rows", [])
+                    if not isinstance(entity_key, str) or not entity_key:
+                        raise typer.BadParameter(f"demo {path.name}: 'entity' must be a string")
+                    if not isinstance(rows, list):
+                        raise typer.BadParameter(f"demo {path.name}: 'rows' must be a list")
+                    entity = await engine_conn.fetchrow(
+                        "select table_name, is_active from meta.entity where key = $1",
+                        entity_key,
                     )
-                schema, table_name = table.split(".", 1)
-                _quote_ident(schema, "schema")
-                _quote_ident(table_name, "table")
-                series = await _naming_series(engine_conn, tenant_id, entity_key, path.name)
-                pending: list[dict[str, object]] = []
-                for index, row in enumerate(rows):
-                    if not isinstance(row, dict):
+                    if entity is None or not bool(entity["is_active"]):
+                        raise typer.BadParameter(f"demo {path.name}: unknown entity {entity_key!r}")
+                    table = str(entity["table_name"])
+                    if "." not in table:
                         raise typer.BadParameter(
-                            f"demo {path.name}: rows[{index}] must be a mapping"
+                            f"demo {path.name}: entity {entity_key!r} has no schema-qualified table"
                         )
-                    if "name" in row:
-                        raise typer.BadParameter(
-                            f"demo {path.name}: rows[{index}] must not carry an explicit"
-                            " 'name' (allocated from the entity naming series)"
+                    schema, table_name = table.split(".", 1)
+                    _quote_ident(schema, "schema")
+                    _quote_ident(table_name, "table")
+                    series = await _naming_series(engine_conn, tenant_id, entity_key, path.name)
+                    pending: list[dict[str, object]] = []
+                    for index, row in enumerate(rows):
+                        if not isinstance(row, dict):
+                            raise typer.BadParameter(
+                                f"demo {path.name}: rows[{index}] must be a mapping"
+                            )
+                        if "name" in row:
+                            raise typer.BadParameter(
+                                f"demo {path.name}: rows[{index}] must not carry an explicit"
+                                " 'name' (allocated from the entity naming series)"
+                            )
+                        if series is not None:
+                            allocated = await naming.allocate_name(
+                                engine_conn, tenant_id=tenant_id, series=series
+                            )
+                        else:
+                            allocated = f"SAMPLE-{uuid4().hex[:12].upper()}"
+                        for column in row:
+                            _quote_ident(str(column), "column")
+                        pending.append(
+                            {
+                                "name": allocated,
+                                **row,
+                                "owner_id": user_id,
+                                "created_by": user_id,
+                            }
                         )
-                    if series is not None:
-                        allocated = await naming.allocate_name(
-                            engine_conn, tenant_id=tenant_id, series=series
-                        )
-                    else:
-                        allocated = f"SAMPLE-{uuid4().hex[:12].upper()}"
-                    for column in row:
-                        _quote_ident(str(column), "column")
-                    pending.append(
-                        {
-                            "name": allocated,
-                            **row,
-                            "owner_id": user_id,
-                            "created_by": user_id,
-                        }
+                    demo_columns = {str(column) for values in pending for column in values}
+                    await insert_many(
+                        engine_conn,
+                        Table(
+                            table, columns=demo_columns, tenant_column="tenant_id", register=False
+                        ),
+                        pending,
                     )
-                demo_columns = {str(column) for values in pending for column in values}
-                await insert_many(
-                    engine_conn,
-                    Table(table, columns=demo_columns, tenant_column="tenant_id", register=False),
-                    pending,
-                )
-                total += len(pending)
-                files.append(f"{module}/{path.name}")
-        await insert(engine_conn, SAMPLE_SEED, {"loaded_modules": modules})
+                    total += len(pending)
+                    files.append(f"{module}/{path.name}")
+            await insert(engine_conn, SAMPLE_SEED, {"loaded_modules": modules})
     return total, files
 
 

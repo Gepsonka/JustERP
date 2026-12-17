@@ -7,7 +7,7 @@ field hidden above permlevel 0, and a ``t28.OrderLine`` child.
 
 Runs against the shared local database with per-test tenants; everything
 seeded is deleted afterwards and the shared ``meta`` catalog rows are
-reset, because the audit trigger now fires on catalog writes too.
+reset, because the audit hook fires on catalog writes too.
 """
 
 from __future__ import annotations
@@ -24,8 +24,10 @@ import httpx
 import pytest
 import pytest_asyncio
 from erp_api.main import create_app
+from erp_core.data import Table, TenantConnection, insert
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
+from erp_core.kernel.audit import audit_actor, audit_table
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.testing import create_identity_user, delete_identity_user
 from fastapi import FastAPI
@@ -383,15 +385,15 @@ async def test_rolled_back_write_leaves_no_rows(timeline_seed: dict[str, Any]) -
     tenant_id = timeline_seed["member"]["tenant_id"]
     user_id = timeline_seed["member"]["user_id"]
 
+    audit_table(_SHOP_ORDER)  # an entity table (the compiler registers it on first use)
     try:
         async with admin.transaction():
-            await admin.execute("SELECT set_config('app.user_id', $1, true)", str(user_id))
-            await admin.execute(
-                "INSERT INTO t28.shop_order (tenant_id, name, title) VALUES ($1, $2, $3)",
-                tenant_id,
-                "T28-ORD-ROLLBACK",
-                "Gone",
-            )
+            with audit_actor(user_id):
+                await insert(
+                    TenantConnection(admin, tenant_id),
+                    _SHOP_ORDER,
+                    {"name": "T28-ORD-ROLLBACK", "title": "Gone"},
+                )
             inside = await admin.fetchval(
                 "SELECT count(*) FROM audit.change_log"
                 " WHERE tenant_id = $1 AND entity = 't28.shop_order'",
@@ -411,6 +413,9 @@ async def test_rolled_back_write_leaves_no_rows(timeline_seed: dict[str, Any]) -
 
 class _Rollback(Exception):
     pass
+
+
+_SHOP_ORDER = Table("t28.shop_order", columns=("name", "title"), register=False)
 
 
 async def test_submit_cancel_amend_kinds(timeline_seed: dict[str, Any]) -> None:

@@ -397,7 +397,8 @@ async def test_hooks_see_old_and_new_rows_for_update(
     recorder.events.clear()
     raw.statements.clear()
     updated = await update(conn, ITEM, row["id"], {"qty": 2, "status": "open"})
-    assert raw.statements[0].endswith("FOR UPDATE")
+    # The lock the UPDATE itself takes: a foreign-key insert is not blocked.
+    assert raw.statements[0].endswith("FOR NO KEY UPDATE")
     assert len(raw.statements) == 2
     (before,) = recorder.of("before")
     (after,) = recorder.of("after")
@@ -1006,7 +1007,7 @@ async def test_the_upsert_pre_read_locks_the_conflicting_rows(
     await upsert(conn, ITEM, {"code": "AP", "qty": 1}, conflict=["code"], update=["qty"])
     pre_read, statement = raw.statements
     assert pre_read.startswith('SELECT * FROM "t356"."item"')
-    assert pre_read.endswith("FOR UPDATE")
+    assert pre_read.endswith("FOR NO KEY UPDATE")
     assert statement.startswith('INSERT INTO "t356"."item"')
 
 
@@ -1534,10 +1535,49 @@ async def test_a_raw_pre_read_runs_inside_the_savepoint(
             )
     finally:
         hooks.remove()
-    locking = [i for i, text in enumerate(raw.order) if "FOR UPDATE" in text]
+    locking = [
+        i for i, text in enumerate(raw.order) if text.endswith(("FOR UPDATE", "FOR NO KEY UPDATE"))
+    ]
     assert len(locking) == 1
     assert raw.order.index(_SAVEPOINT) < locking[0]
     assert [change.old["qty"] for change in hooks.of("after")[0].changes if change.old] == [1]
+
+
+async def test_a_delete_pre_read_locks_for_update(
+    conn: TenantConnection, raw: _Counting, recorder: _Recorder
+) -> None:
+    """A delete takes the strongest row lock, as the DELETE itself does."""
+    row = await insert(conn, ITEM, {"code": "DL"})
+    raw.statements.clear()
+    await delete(conn, ITEM, row["id"])
+    assert raw.statements[0].endswith(" FOR UPDATE")
+
+
+async def test_a_hooked_update_does_not_block_a_foreign_key_insert(
+    committed_tenant: UUID,
+) -> None:
+    """The update pre-read is FOR NO KEY UPDATE: an insert referencing the row proceeds."""
+    writer = await asyncpg.connect(ENGINE_DSN, statement_cache_size=0)
+    other = await asyncpg.connect(ENGINE_DSN, statement_cache_size=0)
+    scoped = TenantConnection(writer, committed_tenant)
+    recorder = _Recorder(ITEM)
+    try:
+        row = await insert(scoped, ITEM, {"code": "FK", "qty": 1})  # autocommit: committed
+        async with writer.transaction():
+            await update(scoped, ITEM, row["id"], {"qty": 2})
+            # The row stays locked until the writer commits; the child insert
+            # only needs KEY SHARE on it.
+            await other.execute("SET lock_timeout = '1s'")
+            await other.execute(
+                "INSERT INTO t356.item_line (tenant_id, parent_id, note) VALUES ($1, $2, 'fk')",
+                committed_tenant,
+                row["id"],
+            )
+    finally:
+        recorder.remove()
+        await other.execute("DELETE FROM t356.item_line WHERE tenant_id = $1", committed_tenant)
+        await writer.close()
+        await other.close()
 
 
 @pytest.mark.parametrize("all_tenants", [False, True])

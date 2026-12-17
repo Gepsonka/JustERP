@@ -197,6 +197,9 @@ async def run_upgrade_for_tenant(
     the tenant's transaction rolls back.
     """
     name = module.name or "<unknown>"
+    # on_upgrade writes entity tables, from any process (CLI, platform
+    # routes): the kernel's catalog hooks must be in place first.
+    await ensure_catalog_hooks(_scope(connection, tenant_id))
     async with connection.transaction():
         connection = _scope(connection, tenant_id)
         ctx = EngineTenantContext(tenant_id=tenant_id, connection=connection)

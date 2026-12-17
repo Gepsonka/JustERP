@@ -7,7 +7,7 @@
 -- engine role cannot read or write another tenant. Real tables are used
 -- and the file ends with a rollback.
 begin;
-select plan(37);
+select plan(36);
 
 select has_schema('tax_hu', 'tax_hu schema exists');
 select has_table('tax_hu', 'tax_category', 'tax category table exists');
@@ -50,8 +50,6 @@ select has_column('invoicing', 'sales_invoice_tax', 'tax_amount',
   'sales invoice tax rows carry the amount');
 select has_function('tax_hu', 'is_finite_amount', '{numeric}',
   'tax pack money finiteness predicate exists');
-select has_trigger('tax_hu', 'tax_category', 'audit_change',
-  'tax categories are audited');
 select hasnt_trigger('invoicing', 'sales_invoice_tax', 'child_lifecycle_immutable',
   'no child lifecycle trigger on invoice tax rows: a kernel write hook (#358)');
 
@@ -232,7 +230,6 @@ update invoicing.sales_invoice set docstatus = 1
 
 grant usage on schema extensions to erp_engine;
 set local role erp_engine;
-select set_config('app.user_id', '11111111-1111-1111-1111-111111111111', true);
 
 select lives_ok(
   $$insert into tax_hu.tax_category

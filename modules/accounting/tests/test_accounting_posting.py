@@ -2,8 +2,8 @@
 
 End-to-end coverage of the submit/cancel pipeline through the real API:
 balanced vouchers post one GL row per line with voucher details, an
-unbalanced voucher is refused with nothing left behind (and the deferred
-balance trigger guards the commit whatever code posts the rows),
+unbalanced voucher is refused with nothing left behind (and the module's
+balance write hook guards every write path that posts the rows),
 postings to group or disabled accounts are refused, cancelling appends
 reversals (idempotent), and cancelling twice fails. Every assertion
 reads the ledger and the balance cache back from the database.

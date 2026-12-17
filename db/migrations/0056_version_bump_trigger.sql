@@ -40,11 +40,6 @@ begin
   execute format('create index if not exists %I on %I.%I (tenant_id, modified_at desc, id)',
     'ix_' || p_table || '_tenant_id_modified', p_schema, p_table);
 
-  execute format('drop trigger if exists audit_change on %I.%I', p_schema, p_table);
-  execute format(
-    'create trigger audit_change after insert or update or delete on %I.%I
-       for each row execute function audit.log_change()',
-    p_schema, p_table);
 end;
 $$;
 
@@ -52,7 +47,7 @@ $$;
 create or replace function core.apply_ledger_standards(p_schema text, p_table text)
 returns void language plpgsql as $$
 begin
-  -- Standard guarantees first: engine grants, audit trigger, tenant access-path index.
+  -- Standard guarantees first: engine grants, tenant access-path index.
   perform core.apply_entity_standards(p_schema, p_table, false);
 
   -- Service-managed posting links, read by `reverse_entries` and the

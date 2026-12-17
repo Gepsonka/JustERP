@@ -2,7 +2,7 @@
 -- Seeds as the table owner, then runs guardrail and
 -- isolation assertions as erp_engine, following 024_role_module_profiles_test.sql.
 begin;
-select plan(43);
+select plan(41);
 
 select has_table('core', 'tenant_member', 'core.tenant_member exists');
 select has_table('core', 'invitation', 'core.invitation exists');
@@ -260,17 +260,8 @@ select lives_ok(
     'bbbbbbbb-0000-0000-0000-000000000002', 'um2@example.com')$$,
   'confirming the address unblocks acceptance');
 
--- Every lifecycle change is audited (§19).
-select ok(
-  exists (select 1 from audit.change_log
-    where tenant_id = '11111111-1111-1111-1111-111111111111'
-      and entity = 'core.tenant_member'),
-  'deactivation and reactivation leave membership audit rows');
-select ok(
-  exists (select 1 from audit.change_log
-    where tenant_id = '11111111-1111-1111-1111-111111111111'
-      and entity = 'core.invitation'),
-  'invitations leave audit rows');
+-- Every lifecycle change is audited (§19) by the engine's audit hook
+-- (packages/erp-core/tests/test_audit.py).
 
 select * from finish();
 rollback;

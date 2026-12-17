@@ -486,7 +486,7 @@ async def delete_where(
     hooks = await _Hooks.open(connection, store, table, tenant, "delete")
     async with hooks.atomic(store):
         if hooks.active:
-            old_rows = await store.select_locked(table, tenant, where)
+            old_rows = await store.select_locked(table, tenant, where, delete=True)
             await hooks.fire("before", [RowChange(row, None) for row in old_rows])
         stored = await store.delete_rows(table, tenant, where)
         if hooks.active:
@@ -518,7 +518,8 @@ async def raw_write(
     When the table has hooks, ``sql`` must end in ``RETURNING *`` and:
 
     - ``op="update"`` / ``"delete"`` must pass ``pre_read``, the predicate
-      selecting the rows it may touch: they are read ``FOR UPDATE`` and
+      selecting the rows it may touch: they are read locked (``FOR NO KEY
+      UPDATE``, ``FOR UPDATE`` for a delete) and
       the before hooks get them as ``old`` (``new`` is ``None``) before the
       statement runs; after hooks pair them with the returned rows. The
       pre-read, the hooks and the statement run inside a savepoint, so the
@@ -533,7 +534,7 @@ async def raw_write(
       savepoint back, so the rows are gone even if the caller catches the
       error. Changing ``new`` in such a before hook does nothing;
     - ``op="upsert"`` must pass ``pre_read`` too (the rows it may
-      conflict with, read ``FOR UPDATE``); the statement runs inside a
+      conflict with, read ``FOR NO KEY UPDATE``); the statement runs inside a
       savepoint and the before hooks then get ``RowChange(old, row)`` per
       returned row, ``old`` being the pre-read row with the same key or
       ``None`` for an inserted row: the shape of a typed upsert's after
@@ -544,7 +545,7 @@ async def raw_write(
     statement (disabling a module everywhere): only on a plain connection
     (never a :class:`~erp_core.data.TenantConnection`), only for a tenant
     table, and without ``tenant_id``. No tenant is resolved; ``pre_read``
-    reads the matching rows of every tenant ``FOR UPDATE``, and the hooks
+    reads the matching rows of every tenant locked, and the hooks
     fire once per tenant with that tenant's rows, each event on a
     :class:`~erp_core.data.TenantConnection` scoped to it (module hooks
     follow that tenant's enabled modules, read once per tenant before the
@@ -586,7 +587,7 @@ async def raw_write(
             await hooks.fire("after", _pair(old_rows, stored, table.key))
         return stored
     async with store.savepoint():
-        old_rows = await store.select_locked(table, tenant, pre_read)
+        old_rows = await store.select_locked(table, tenant, pre_read, delete=op == "delete")
         await hooks.fire("before", [RowChange(row, None) for row in old_rows])
         stored = await store.run_raw(sql, args)
         after = (
@@ -645,7 +646,9 @@ class _PerTenant:
 
         Their hook sets are opened here, before the statement runs.
         """
-        rows = await self._store.select_locked_all_tenants(self._table, where)
+        rows = await self._store.select_locked_all_tenants(
+            self._table, where, delete=self._op == "delete"
+        )
         self._old = _by_tenant(self._table, rows)
         for tenant in self._old:
             await self._hooks_of(tenant)

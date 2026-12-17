@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from typing import Any, Final
 from uuid import UUID
 
-from erp_core.sdk import NOW, Increment, Table, register_document_rules, update
+from erp_core.sdk import NOW, Increment, Table, audit_table, register_document_rules, update
 from erp_core.storage import S3Settings, attachment_key, get_s3_client, presigned_get_url
 
 from erp_printing.pdf import PageOptions, PdfUnavailableError
@@ -153,6 +153,10 @@ PRINT_LOG: Final = Table(
 # delete and version bump the platform triggers gave them (issue #358).
 register_document_rules(PRINT_FORMAT_VERSION, lifecycle=True, version=True)
 register_document_rules(PRINT_LOG, lifecycle=True, version=True)
+# Template versions and the print log are history tables, not metadata
+# entities: audit them explicitly, as every entity table is.
+audit_table(PRINT_FORMAT_VERSION)
+audit_table(PRINT_LOG)
 
 #: Snapshots are pinned document JSON; cap them so one render request
 #: cannot bloat the job row.

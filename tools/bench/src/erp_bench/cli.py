@@ -2,7 +2,7 @@
 
 Everything runs against the scratch ``erp_bench`` database (see
 :mod:`erp_bench.config` defaults), never the shared ``postgres`` database
-and never CI. ``seed`` bulk-loads rows with the audit trigger disabled and
+and never CI. ``seed`` bulk-loads rows past the audit hook (COPY) and
 no outbox rows (documented in the report); ``bench`` measures the API the
 client sees, including hooks, audit and outbox on saves.
 """

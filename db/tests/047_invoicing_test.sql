@@ -10,7 +10,7 @@
 -- the invoice storage and guards. Real invoice tables are used and the
 -- file ends with a rollback, so nothing persists.
 begin;
-select plan(37);
+select plan(34);
 
 select has_schema('invoicing', 'invoicing schema exists');
 select has_table('invoicing', 'sales_invoice', 'sales invoice table exists');
@@ -58,13 +58,11 @@ select ok(
   not has_function_privilege('public', 'invoicing.is_finite_amount(numeric)', 'execute'),
   'public cannot execute the money predicate');
 
--- Lifecycle and audit wiring.
+-- Lifecycle wiring (the audit trail is the engine's write hook, #357).
 select hasnt_trigger('invoicing', 'sales_invoice', 'lifecycle_immutable',
   'no lifecycle trigger on sales invoices: a kernel write hook (#358)');
 select hasnt_trigger('invoicing', 'sales_invoice_line', 'child_lifecycle_immutable',
   'no child lifecycle trigger on sales invoice lines: a kernel write hook (#358)');
-select has_trigger('invoicing', 'purchase_invoice', 'audit_change',
-  'purchase invoices are audited');
 select hasnt_trigger('invoicing', 'purchase_invoice', 'lifecycle_immutable',
   'no lifecycle trigger on purchase invoices: a kernel write hook (#358)');
 select hasnt_trigger('invoicing', 'purchase_invoice_line', 'child_lifecycle_immutable',
@@ -222,16 +220,6 @@ insert into invoicing.sales_invoice
 set local role erp_engine;
 
 
-select ok(
-  exists (select 1 from audit.change_log
-    where tenant_id = '11111111-1111-1111-1111-111111111111'
-      and entity = 'invoicing.sales_invoice'),
-  'sales invoice writes are audited');
-select ok(
-  exists (select 1 from audit.change_log
-    where tenant_id = '11111111-1111-1111-1111-111111111111'
-      and entity = 'invoicing.purchase_invoice'),
-  'purchase invoice writes are audited');
 
 reset role;
 grant usage on schema extensions to erp_auth; -- pgTAP functions; rolled back with the test

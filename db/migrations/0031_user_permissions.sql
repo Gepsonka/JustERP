@@ -47,7 +47,5 @@ create index ix_user_permission_lookup
 grant select, insert, update, delete on core.user_permission to erp_engine;
 revoke all on core.user_permission from public;
 
--- Audit: every grant, change and revocation lands in audit.change_log (§19).
-drop trigger if exists audit_change on core.user_permission;
-create trigger audit_change after insert or update or delete on core.user_permission
-  for each row execute function audit.log_change();
+-- Audit: every grant, change and revocation lands in audit.change_log (§19),
+-- written by the engine's kernel audit hook (erp_core.kernel.audit).

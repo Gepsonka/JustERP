@@ -19,8 +19,9 @@
 -- every `personal_data` value in scope with a type-aware placeholder.
 -- `compliance.anonymization_log` audits every execution (who, when, scope,
 -- entity, counts, field NAMES — never values) and is append-only: the
--- engine may only select and insert, and a trigger rejects updates and
--- deletes, so the anonymization itself cannot touch its own audit trail.
+-- engine may only select and insert, and a before-write hook refuses
+-- updates and deletes, so the anonymization itself cannot touch its own
+-- audit trail.
 --
 -- Forward-only. Manual rollback: drop tables compliance.export_job,
 -- compliance.anonymization_run, compliance.anonymization_log.
@@ -131,19 +132,9 @@ create index ix_anonymization_log_run
   on compliance.anonymization_log (run_id);
 
 -- Append-only: the anonymization writes its audit here and can never alter
--- it. Updates and deletes are rejected at the database level, on top of
--- the engine grants below carrying no update/delete.
-create or replace function compliance.reject_log_write()
-returns trigger language plpgsql as $$
-begin
-  raise exception 'compliance.anonymization_log is append-only'
-    using errcode = 'P0001', hint = 'Anonymization runs append log rows; nothing may change them';
-  return null;
-end $$;
-
-create trigger anonymization_log_append_only
-  before update or delete on compliance.anonymization_log
-  for each row execute function compliance.reject_log_write();
+-- it. Updates and deletes are refused by the compliance module's
+-- before-write hook (erp_compliance.guards), on top of the engine grants
+-- below carrying no update/delete.
 
 -- Tenant-scoped, engine-only: no client role holds any grant, so every
 -- read and write goes through the engine after the Tenant Admin check.
@@ -152,8 +143,7 @@ grant usage on schema compliance to erp_engine;
 grant select, insert, update, delete
   on compliance.export_job, compliance.anonymization_run to erp_engine;
 -- Append-only: no update/delete grant, so even the engine cannot rewrite
--- its own audit trail (the trigger above is the backstop).
+-- its own audit trail (the write hook above is the backstop).
 grant select, insert on compliance.anonymization_log to erp_engine;
 revoke all on compliance.export_job, compliance.anonymization_run,
   compliance.anonymization_log from public;
-revoke all on function compliance.reject_log_write() from public;

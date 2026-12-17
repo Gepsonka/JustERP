@@ -112,7 +112,7 @@ only (drafts allocate); cancellation reopens a completed order when the
 rest is no longer covered.
 
 Cancelling a sales order is refused while non-cancelled delivery notes
-allocate it; cancelling moves its status to `Cancelled` (the lifecycle
-trigger freezes everything else, so `status` is `allow_on_submit`).
+allocate it; cancelling moves its status to `Cancelled` (the kernel's
+lifecycle write hook freezes everything else, so `status` is `allow_on_submit`).
 The order status flips to `To Deliver` on submit and `Completed` when
 submitted deliveries cover every line.

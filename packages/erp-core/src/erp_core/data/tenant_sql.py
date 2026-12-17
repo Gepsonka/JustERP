@@ -165,8 +165,6 @@ TENANT_FUNCTIONS: dict[str, int] = {
 #: :data:`GLOBAL_SCHEMAS` is refused wherever it appears.
 GLOBAL_FUNCTIONS: frozenset[str] = frozenset(
     {
-        "audit.drop_expired_partitions",
-        "audit.ensure_partitions",
         "core.apply_tree_standards",
         "core.drop_custom_field_index",
         "core.drop_field_index",
