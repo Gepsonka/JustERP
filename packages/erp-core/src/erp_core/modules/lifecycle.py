@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from erp_core.data.connection import TenantConnection
+from erp_core.data.publish import publishing_transaction
 from erp_core.data.writes import NOW, Excluded, In, update_where, upsert_many
 from erp_core.db import EngineConnection
 from erp_core.kernel.catalog_hooks import ensure_catalog_hooks
@@ -108,7 +109,7 @@ async def apply_enable_plan(
     # routes): the kernel's catalog hooks must be in place first.
     await ensure_catalog_hooks(scoped)
     try:
-        async with scoped.transaction():
+        async with publishing_transaction(scoped):
             existing: dict[str, str] = {}
             if plan.to_enable:
                 rows = await scoped.fetch(
@@ -161,7 +162,7 @@ async def apply_disable_plan(
     """Disable ``plan.to_disable`` for ``tenant_id`` (data kept, no hooks)."""
     scoped = _scope(connection, tenant_id)
     try:
-        async with scoped.transaction():
+        async with publishing_transaction(scoped):
             if plan.to_disable:
                 await update_where(
                     scoped,
@@ -200,7 +201,7 @@ async def run_upgrade_for_tenant(
     # on_upgrade writes entity tables, from any process (CLI, platform
     # routes): the kernel's catalog hooks must be in place first.
     await ensure_catalog_hooks(_scope(connection, tenant_id))
-    async with connection.transaction():
+    async with publishing_transaction(connection):
         connection = _scope(connection, tenant_id)
         ctx = EngineTenantContext(tenant_id=tenant_id, connection=connection)
         try:

@@ -31,10 +31,12 @@ import asyncpg
 import yaml
 from jsonschema.validators import validator_for
 
+from erp_core.data.publish import publishing_transaction
 from erp_core.data.writes import (
     NOW,
     Excluded,
     In,
+    Increment,
     InRows,
     Table,
     insert_many,
@@ -45,13 +47,13 @@ from erp_core.data.writes import (
 from erp_core.errors import ValidationError
 from erp_core.kernel.audit import audit_table
 from erp_core.kernel.catalog_hooks import reload_catalog_hooks
+from erp_core.kernel.meta_changed import publish_meta_changed
 from erp_core.metadata.indexes import drop_field_index, ensure_field_index, field_needs_index
 from erp_core.naming import is_fixed_series, validate_naming_rule
 from erp_core.permissions import RIGHTS
 
 _VALID_MODULE = re.compile(r"^[a-z][a-z0-9_]*$")
 _VIEW_TYPES = frozenset({"form", "list", "kanban", "calendar", "report"})
-_NOTIFY_CHANNEL = "meta_changed"
 
 #: ``meta.permission`` right flags, in :data:`RIGHTS` order.
 _PERMISSION_FLAGS: Final = tuple(f"can_{right}" for right in RIGHTS)
@@ -137,6 +139,10 @@ INSTALLED_MODULE: Final = Table(
     columns=("version", "state", "updated_at"),
     key=("name",),
     tenant_column=None,
+)
+#: The singleton catalogue version (row ``id = 1``), part of the compiled cache key.
+METADATA_VERSION: Final = Table(
+    "meta.metadata_version", columns=("version", "updated_at"), tenant_column=None
 )
 
 
@@ -903,6 +909,18 @@ async def _current_version(conn: asyncpg.Connection) -> int:
     return int(await conn.fetchval("select version from meta.metadata_version where id = 1") or 0)
 
 
+async def bump_metadata_version(conn: Any) -> int:
+    """Advance the catalogue version by one and return it (issue #361).
+
+    Was the ``meta.bump_metadata_version()`` SQL function. The update locks
+    the singleton row, so concurrent syncs bump one after the other.
+    """
+    row = await update(conn, METADATA_VERSION, 1, {"version": Increment(1), "updated_at": NOW})
+    if row is None:
+        raise MetadataError("meta.metadata_version has no row: run the platform migrations")
+    return int(row["version"])
+
+
 async def _sync_permissions(
     conn: asyncpg.Connection, metadata: ModuleMetadata
 ) -> tuple[int, int, bool]:
@@ -1484,11 +1502,10 @@ async def _sync_in_transaction(
         changed = True
 
     if changed:
-        bumped = await conn.fetchval("select meta.bump_metadata_version()")
-        if bumped is None:
-            raise MetadataError("meta.bump_metadata_version() returned no version")
-        version = int(bumped)
-        await conn.execute("select pg_notify($1, $2)", _NOTIFY_CHANNEL, metadata.module)
+        version = await bump_metadata_version(conn)
+        # The catalogue writes above published their own scoped
+        # ``meta_changed``; this one names the module (evicts everything).
+        await publish_meta_changed(conn, module=metadata.module)
     else:
         version = await _current_version(conn)
     if changed:
@@ -1530,14 +1547,14 @@ async def sync_module_metadata(
     """
     metadata = load_module_metadata(module, repo_root)
     if conn is not None:
-        async with conn.transaction():
+        async with publishing_transaction(conn):
             return await _sync_in_transaction(conn, metadata)
     url = database_url or os.environ.get("DATABASE_URL", "")
     if not url:
         raise MetadataError("set DATABASE_URL or pass database_url / conn")
     owned = await asyncpg.connect(url)
     try:
-        async with owned.transaction():
+        async with publishing_transaction(owned):
             return await _sync_in_transaction(owned, metadata)
     finally:
         await owned.close()

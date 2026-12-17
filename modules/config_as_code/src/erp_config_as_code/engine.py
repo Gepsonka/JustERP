@@ -39,6 +39,7 @@ from erp_core.config_kinds import (
     resolve_secret,
 )
 from erp_core.data.connection import TenantConnection
+from erp_core.data.publish import publishing_transaction
 from erp_core.db import EngineConnection, EngineTransaction
 from erp_core.metadata.compiler import get_compiled_entity
 from erp_core.sdk import ensure_catalog_hooks
@@ -457,7 +458,7 @@ async def apply_plan(
         if not todo:
             continue
         try:
-            async with connection.transaction():
+            async with publishing_transaction(connection):
                 connection = _scope(connection, tenant_id)
                 for action in todo:
                     if action.action == "delete":

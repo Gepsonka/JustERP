@@ -37,6 +37,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Final
 from uuid import UUID
 
+from erp_core import queue as job_queue
 from erp_core.events import EventHandlerRegistry, WorkerEvent, on_event
 from erp_core.jobs import JobRegistry, ScheduleRegistry, job, scheduled
 
@@ -127,8 +128,8 @@ async def send_job(
     """Enqueue a job on ``queue`` from any (engine or worker) connection.
 
     Same body shape as the runner's ``enqueue_job`` so the consumers are
-    interchangeable; the engine connection just needs the ``queue.send``
-    grant (platform migration for issue #55). ``payload`` follows the
+    interchangeable; the engine connection just needs INSERT on the queue table
+    (this module's migration). ``payload`` follows the
     runner convention: the job runs as ``fn(ctx, *payload["args"],
     **payload["kwargs"])``.
     """
@@ -140,15 +141,7 @@ async def send_job(
     }
     if event_id is not None:
         body["event_id"] = str(event_id)
-    msg_id = await connection.fetchval(
-        "SELECT queue.send($1::text, $2::jsonb, $3::integer)",
-        queue,
-        json.dumps(body),
-        delay_seconds,
-    )
-    if msg_id is None:
-        raise RuntimeError(f"queue.send returned no message id for job {handler}")
-    return int(msg_id)
+    return await job_queue.send(connection, queue, body, delay_seconds=delay_seconds)
 
 
 def delivery_backoff(failed_attempt: int) -> float:

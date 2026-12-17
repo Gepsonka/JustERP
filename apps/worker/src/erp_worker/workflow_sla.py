@@ -24,6 +24,7 @@ from uuid import UUID
 import asyncpg
 from erp_core.data import Table, insert_many, upsert_many
 from erp_core.jobs import scheduled
+from erp_core.outbox import publish_outbox
 from erp_core.tables import OUTBOX
 
 from erp_worker.runner import HandlerContext
@@ -172,6 +173,7 @@ async def check_workflow_sla(
                 ],
                 tenant_id=tenant_id,
             )
+            await publish_outbox(connection)
     return {"checked": checked, "breached": breached}
 
 

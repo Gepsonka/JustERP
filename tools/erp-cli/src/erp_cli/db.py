@@ -34,6 +34,7 @@ from urllib.parse import parse_qs, urlsplit, urlunsplit
 import asyncpg
 import typer
 from erp_core.data import Table, insert
+from erp_core.data.publish import publishing_transaction
 from erp_core.db import resolve_database_url
 
 from erp_cli.common import repo_root
@@ -256,7 +257,7 @@ async def apply_platform_migrations(
                 continue
             sql = migration.path.read_text(encoding="utf-8")
             try:
-                async with conn.transaction():
+                async with publishing_transaction(conn):
                     await conn.execute(sql)
                     await insert(
                         conn,

@@ -15,6 +15,7 @@ from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.engine import EngineHandle
 from erp_core.filters import compile_filter, compile_to_sql
 from erp_core.metadata.compiler import CompiledEntity, get_compiled_entity
+from erp_core.outbox import publish_outbox
 from erp_core.permissions import (
     PermissionBundle,
     UserPermissionRow,
@@ -460,6 +461,7 @@ async def _insert_outbox(
         },
         tenant_id=tenant_id,
     )
+    await publish_outbox(tx.connection)
 
 
 async def _flush_hook_side_effects(

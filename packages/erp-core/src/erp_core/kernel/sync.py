@@ -18,6 +18,7 @@ from pathlib import Path
 
 import asyncpg
 
+from erp_core.data.publish import publishing_transaction
 from erp_core.kernel import KERNEL_NAME
 from erp_core.metadata.sync import (
     MetadataError,
@@ -150,14 +151,14 @@ async def sync_kernel_metadata(
     """
     metadata = load_kernel_metadata(metadata_dir, repo_root=repo_root)
     if conn is not None:
-        async with conn.transaction():
+        async with publishing_transaction(conn):
             return await _sync_in_transaction(conn, metadata, update_installed=False)
     url = database_url or os.environ.get("DATABASE_URL", "")
     if not url:
         raise MetadataError("set DATABASE_URL or pass database_url / conn")
     owned = await asyncpg.connect(url)
     try:
-        async with owned.transaction():
+        async with publishing_transaction(owned):
             return await _sync_in_transaction(owned, metadata, update_installed=False)
     finally:
         await owned.close()

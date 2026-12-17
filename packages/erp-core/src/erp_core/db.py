@@ -30,6 +30,7 @@ from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from erp_core.data.connection import TenantConnection
+from erp_core.data.publish import PublishScope
 from erp_core.data.writes import update
 from erp_core.kernel.audit import audit_actor
 from erp_core.kernel.catalog_hooks import ensure_catalog_hooks
@@ -403,6 +404,7 @@ async def engine_transaction_for(
     try:
         transaction = connection.transaction()
         await transaction.start()
+        publishes = PublishScope.open(connection)
         try:
             await ensure_catalog_hooks(connection)
             await _enforce_membership(
@@ -415,10 +417,16 @@ async def engine_transaction_for(
             with audit_actor(user_id):
                 yield tx
         except BaseException:
+            publishes.rolled_back()
             await transaction.rollback()
             raise
         else:
-            await transaction.commit()
+            try:
+                await transaction.commit()
+            except BaseException:
+                publishes.rolled_back()
+                raise
+            await publishes.committed()
             await tx._run_after_commit()
     finally:
         await resolved_pool.release(connection)
@@ -445,16 +453,23 @@ async def engine_transaction_for_job(
     try:
         transaction = connection.transaction()
         await transaction.start()
+        publishes = PublishScope.open(connection)
         try:
             await ensure_catalog_hooks(connection)
             tx = EngineTransaction(connection, tenant_id=UUID(str(tenant_id)))
             with audit_actor(user_id):
                 yield tx
         except BaseException:
+            publishes.rolled_back()
             await transaction.rollback()
             raise
         else:
-            await transaction.commit()
+            try:
+                await transaction.commit()
+            except BaseException:
+                publishes.rolled_back()
+                raise
+            await publishes.committed()
             await tx._run_after_commit()
     finally:
         await resolved_pool.release(connection)

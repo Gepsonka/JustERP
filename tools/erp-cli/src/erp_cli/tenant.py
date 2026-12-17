@@ -30,6 +30,7 @@ import yaml
 from erp_core import naming
 from erp_core.data import Table, insert, insert_many
 from erp_core.data.connection import TenantConnection
+from erp_core.data.publish import publishing_transaction
 from erp_core.db import EngineTransaction, resolve_database_url
 from erp_core.kernel.audit import audit_actor
 from erp_core.kernel.catalog_hooks import ensure_catalog_hooks
@@ -295,7 +296,7 @@ async def _load_sample_data(
     """
     # Sample rows are entity rows: the kernel's catalog hooks first.
     await ensure_catalog_hooks(engine_conn)
-    async with engine_conn.transaction():
+    async with publishing_transaction(engine_conn):
         with audit_actor(user_id):
             engine_conn = TenantConnection(engine_conn, tenant_id)
             seeded = await engine_conn.fetchval(
@@ -494,7 +495,7 @@ async def _create_tenant_rows(
     """Insert tenant, Tenant Admin role, user row, membership and modules atomically."""
     conn = await asyncpg.connect(url)
     try:
-        async with conn.transaction():
+        async with publishing_transaction(conn):
             tenant = await insert(conn, TENANT, {"name": display_name, "slug": slug})
             tenant_id = UUID(str(tenant["id"]))
             role = await insert(

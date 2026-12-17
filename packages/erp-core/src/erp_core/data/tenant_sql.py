@@ -177,7 +177,6 @@ GLOBAL_FUNCTIONS: frozenset[str] = frozenset(
         "core.revoke_user_sessions",
         "core.uuid_v7",
         "identity.provision_user",
-        "meta.bump_metadata_version",
     }
 )
 

@@ -1,6 +1,6 @@
 """Engine-side job enqueue for the notifications module (issues #54, #225).
 
-Small ``queue.send`` wrapper shared by the notify service (initial
+Small :func:`erp_core.queue.send` wrapper shared by the notify service (initial
 ``notifications.send_email`` enqueue) and the delivery job (retry
 re-enqueue). Lives here — not in the ``webhooks`` module — so the
 notifications module never imports another optional module
@@ -10,9 +10,10 @@ worker's ``enqueue_job`` so the consumers stay interchangeable.
 
 from __future__ import annotations
 
-import json
 from typing import Any
 from uuid import UUID
+
+from erp_core import queue as job_queue
 
 __all__ = ["enqueue_email_job"]
 
@@ -36,12 +37,4 @@ async def enqueue_email_job(
     }
     if event_id is not None:
         body["event_id"] = str(event_id)
-    msg_id = await connection.fetchval(
-        "SELECT queue.send($1::text, $2::jsonb, $3::integer)",
-        queue,
-        json.dumps(body),
-        delay_seconds,
-    )
-    if msg_id is None:
-        raise RuntimeError(f"queue.send returned no message id for job {handler}")
-    return int(msg_id)
+    return await job_queue.send(connection, queue, body, delay_seconds=delay_seconds)
