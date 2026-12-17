@@ -298,7 +298,7 @@ jobs:
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55433/justerp
         run: |
           cp .env.example .env
-          docker compose up -d --wait db
+          docker compose up -d --wait db rustfs
           uv run erp db migrate
       - name: install every module (the kernel syncs first)
         env:
@@ -313,6 +313,12 @@ jobs:
         env:
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55433/justerp
           ENGINE_DATABASE_URL: postgresql://erp_engine:postgres@127.0.0.1:55433/justerp
+          # Printing PDFs and reporting exports are stored in S3: the compose
+          # RustFS started above, with the .env.example credentials.
+          S3_ENDPOINT_URL: http://127.0.0.1:9000
+          S3_BUCKET: justerp
+          S3_ACCESS_KEY: justerp
+          S3_SECRET_KEY: justerp-local-dev-only
         # The metadata upgrade suite (test_module_upgrade.py) runs in the
         # dedicated `upgrade` job below on its own fresh database.
         run: >
