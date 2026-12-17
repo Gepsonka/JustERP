@@ -7,7 +7,7 @@
 
 [global]
 # A change here runs every scope.
-all = [".github/workflows/**", "tools/ci/**"]
+all = [".github/workflows/**", ".github/actions/**", "tools/ci/**"]
 
 [kinds.python]
 # ruff-baseline.toml is part of the ruff configuration (pyproject.toml extends it).

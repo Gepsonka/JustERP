@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Self-hosting smoke test (ARCHITECTURE.md §9.15, issue #328): the README quick
 # start on a fresh checkout, then a sign-in through the web origin and an API
-# call with the issued token. Needs Docker with Compose v2, curl and python3.
+# call with the issued token. Needs Docker with Compose v2 (or podman with
+# COMPOSE="podman compose"), curl and python3.
 #
 # Usage: tools/ci/selfhost-smoke.sh [--down]
 #   Reads the ports from the environment or .env (created from .env.example with
@@ -11,6 +12,8 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 down=""
+# The compose command: `docker compose` by default; CI sets `podman compose`.
+read -r -a compose <<< "${COMPOSE:-docker compose}"
 [[ "${1:-}" == --down ]] && down=1
 
 # Fresh secrets, replacing the local-dev values of .env.example in place.
@@ -33,14 +36,14 @@ web="http://127.0.0.1:${WEB_PORT:-$(env_value WEB_PORT | grep . || echo 5173)}"
 jar="$(mktemp)"
 cleanup() {
   rm -f "$jar"
-  [[ -z "$down" ]] || docker compose down --volumes --remove-orphans > /dev/null 2>&1 || true
+  [[ -z "$down" ]] || "${compose[@]}" down --volumes --remove-orphans > /dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
-docker compose up -d --build --wait --wait-timeout 600
-docker compose run --rm migrate erp modules install --all
+"${compose[@]}" up -d --build --wait --wait-timeout 600
+"${compose[@]}" run --rm migrate erp modules install --all
 password="$(openssl rand -hex 16)"
-printf '%s' "$password" | docker compose run --rm -T migrate erp tenant create smoke \
+printf '%s' "$password" | "${compose[@]}" run --rm -T migrate erp tenant create smoke \
   --admin-email admin@smoke.test --with-sample-data --password-stdin --allow-remote
 
 # The web container's Vite dev server compiles on the first request.

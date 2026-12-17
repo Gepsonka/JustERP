@@ -134,8 +134,12 @@ jobs:
     needs: lint
     runs-on: ${{ vars.CI_RUNNER || 'ubicloud-standard-4' }}
     timeout-minutes: 30
+    env:
+      # kind's nodes run as rootless podman containers (setup-podman).
+      KIND_EXPERIMENTAL_PROVIDER: podman
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/setup-podman
       - uses: azure/setup-helm@1d0a541314fb74252b3297d25323356c82ed7f896 # v4
         with:
           version: v3.16.3
@@ -144,19 +148,16 @@ jobs:
           cluster_name: justerp-helm
           wait: 120s
       - name: build stub images
+        # Fully qualified names: podman would otherwise tag them localhost/...,
+        # and the chart's justerp-*-stub:test resolve to docker.io/library/.
         run: |
-          docker build -f "$CHART_DIR/ci/Dockerfile.backend-stub" \
-            -t justerp-backend-stub:test "$CHART_DIR/ci"
-          docker build -f "$CHART_DIR/ci/Dockerfile.web-stub" \
-            -t justerp-web-stub:test "$CHART_DIR/ci"
-          docker build -f "$CHART_DIR/ci/Dockerfile.auth-stub" \
-            -t justerp-auth-stub:test "$CHART_DIR/ci"
-          kind load docker-image justerp-backend-stub:test \
-            --name justerp-helm
-          kind load docker-image justerp-web-stub:test \
-            --name justerp-helm
-          kind load docker-image justerp-auth-stub:test \
-            --name justerp-helm
+          for stub in backend web auth; do
+            image="docker.io/library/justerp-$stub-stub:test"
+            podman build -f "$CHART_DIR/ci/Dockerfile.$stub-stub" \
+              -t "$image" "$CHART_DIR/ci"
+            podman save -o "/tmp/$stub-stub.tar" "$image"
+            kind load image-archive "/tmp/$stub-stub.tar" --name justerp-helm
+          done
       - name: pre-create secrets
         run: |
           kubectl create secret generic justerp-backend \

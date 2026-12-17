@@ -285,6 +285,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/setup-podman
       # v10.3.0
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
         with:
@@ -292,19 +293,19 @@ jobs:
           enable-cache: true
       - run: uv sync --all-packages --all-groups
       # Plain Postgres 17 plus pgTAP: the `db` service of docker-compose.yml
-      # (db/Dockerfile), published on 127.0.0.1:55433.
+      # (db/Dockerfile) under podman, published on 127.0.0.1:55433.
       - name: start Postgres and apply platform migrations
         env:
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55433/justerp
         run: |
           cp .env.example .env
-          docker compose up -d --wait db
+          podman compose up -d --wait db
           uv run erp db migrate
       - name: install every module (the kernel syncs first)
         env:
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55433/justerp
         run: uv run erp modules install --all
-      # pg_prove runs in the db/Dockerfile image compose built above.
+      # pg_prove runs in the db/Dockerfile image podman compose built above.
       - name: pgTAP
         env:
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55433/justerp
@@ -331,6 +332,7 @@ jobs:
           # The previous-release mode archives an older tag: it needs
           # the full history, not a shallow checkout.
           fetch-depth: 0
+      - uses: ./.github/actions/setup-podman
       # v10.3.0
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
         with:
@@ -338,13 +340,13 @@ jobs:
           enable-cache: true
       - run: uv sync --all-packages --all-groups
       # Plain Postgres 17 plus pgTAP: the `db` service of docker-compose.yml
-      # (db/Dockerfile), published on 127.0.0.1:55433.
+      # (db/Dockerfile) under podman, published on 127.0.0.1:55433.
       - name: start Postgres and apply platform migrations
         env:
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55433/justerp
         run: |
           cp .env.example .env
-          docker compose up -d --wait db
+          podman compose up -d --wait db
           uv run erp db migrate
       - name: install every module (the kernel syncs first)
         env:
@@ -459,6 +461,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/setup-podman
       # v10.3.0
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
         with:
@@ -478,7 +481,7 @@ jobs:
       - name: start the database and apply platform migrations
         run: |
           cp .env.example .env
-          docker compose up -d --wait db
+          podman compose up -d --wait db
           uv run erp db migrate
         env:
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55433/justerp
@@ -561,13 +564,16 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/setup-podman
       # Fresh checkout, no host toolchain: everything runs
       # in the compose services (tools/ci/selfhost-smoke.sh).
       - name: quick start, sign in, read sample data
+        env:
+          COMPOSE: podman compose
         run: tools/ci/selfhost-smoke.sh
       - name: compose logs
         if: failure()
-        run: docker compose logs --no-color --tail 200
+        run: podman compose logs --no-color --tail 200
 
   i18n:
     if: inputs.i18n

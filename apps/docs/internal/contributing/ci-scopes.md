@@ -37,6 +37,15 @@ needed, and while it is set every job uses that one runner. Deleting the
 variable moves CI back to Ubicloud. Ubicloud's transparent cache serves
 `actions/cache` and the setup actions' caches without a workflow change.
 
+Containers in CI run on rootless podman, not Docker. Jobs that start
+containers (`db`, `upgrade`, `pilot`, `selfhost` and the Helm `kind` job)
+first run the local `.github/actions/setup-podman` action. It starts
+podman's API socket, makes `podman compose` use the runner image's Compose
+v2 (so `up --wait` behaves as it does on Docker), and stops Docker so a step
+that still calls it fails loudly. The kind job uses kind's podman provider
+(`KIND_EXPERIMENTAL_PROVIDER=podman`). `tools/ci/selfhost-smoke.sh` keeps
+`docker compose` by default; CI runs it with `COMPOSE="podman compose"`.
+
 Tool versions are pinned so a release cannot change CI behaviour:
 
 - uv: `astral-sh/setup-uv` takes `version: 0.13.11`, the version developers
