@@ -34,9 +34,10 @@ worker relied on.
 - Visibility leases use wall-clock time (`clock_timestamp()`), not
   transaction-start time (`now()`), so a lease expires even inside a long
   transaction and redelivery never depends on transaction boundaries.
-- `validate_queue_name` is the only `SECURITY DEFINER` function (it only
-  reads the registry); everything else runs as the caller, preserving the
-  table-grant enforcement. `pop` and `create` stay owner-only.
+- (Superseded by issue #361, see the update below.) `validate_queue_name`
+  was the only `SECURITY DEFINER` function (it only read the registry);
+  everything else ran as the caller, preserving the table-grant
+  enforcement, and `pop` and `create` were owner-only.
 
 ## Alternatives considered
 
@@ -57,15 +58,17 @@ worker relied on.
   `events.dead_letters` (migrations 0008, 0017); "runs exactly once" is
   still never promised.
 - Engine enqueue grants changed shape along with the function names:
-  `erp_engine` holds EXECUTE on `queue.send`/`validate_queue_name` plus
+  `erp_engine` held EXECUTE on `queue.send`/`validate_queue_name`
+  (superseded by issue #361: no functions, table grants only) plus
   INSERT and a column-scoped SELECT on just `msg_id` of `q_default` /
   `q_webhooks` — enough for `insert ... returning msg_id`, never enough
   to read queued payloads. The grants still live in the notifications /
   webhooks module migrations.
-- pgTAP `007_queues_and_worker_test.sql` covers the grant matrix and
-  `053_queue_functions_test.sql` covers send/read/vt/archive and
-  crash-replay; two-session concurrency lives in
-  `apps/worker/tests/test_queue_transport.py`.
+- pgTAP `007_queues_and_worker_test.sql` covers the grant matrix;
+  `053_queue_functions_test.sql` covered send/read/vt/archive and
+  crash-replay until issue #361 removed it (those cases now live in
+  `apps/worker/tests/test_queue_transport.py`, with two-session
+  concurrency).
 - **Update (issue #361, epic #364):** the `queue.*` SQL functions moved
   into Python, `erp_core.queue` (`create_queue`, `send`, `read`,
   `archive`, `delete`, `pop`, `valid_queue_name`), over the same tables

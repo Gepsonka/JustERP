@@ -39,8 +39,9 @@ Caching is an in-process LRU keyed by
 The fingerprint covers the tenant's own customization rows because those
 never bump the global metadata version. Entries are evicted by the
 ``meta_changed`` listener (:func:`start_meta_invalidation_listener`): a
-database trigger on every compilation input table notifies the channel in
-the writing transaction (delivered on commit), the payload ``tenant_id`` /
+kernel after-write hook on every compilation input table
+(:mod:`erp_core.kernel.meta_changed`, issue #361) publishes on the channel
+once the writing transaction commits, the payload ``tenant_id`` /
 ``entity_key`` selects the affected entries, and the listener reconnects
 with backoff — clearing the whole cache after a reconnect, because
 notifications may have been missed — without ever blocking requests.

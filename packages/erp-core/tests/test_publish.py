@@ -11,6 +11,7 @@ checks of the former triggers and fail when a publish is removed.
 from __future__ import annotations
 
 import ast
+import asyncio
 import contextlib
 import json
 import os
@@ -79,6 +80,43 @@ def test_merge_scopes_keeps_what_all_payloads_agree_on() -> None:
         "entity_key": None,
         "module": "sales",
     }
+
+
+def test_merge_never_narrows_a_module_scope_to_one_tenant() -> None:
+    """A module payload without an entity evicts everything: merging keeps that."""
+    everything = {"tenant_id": None, "entity_key": None, "module": None}
+    assert json.loads(merge_scopes([_scope("t1", module="sales"), _scope("t1")])) == everything
+    assert json.loads(merge_scopes([_scope("t1"), _scope(module="sales")])) == everything
+
+
+async def test_the_after_commit_send_survives_cancellation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A request cancelled between its commit and the send still publishes."""
+    started = asyncio.Event()
+    release = asyncio.Event()
+    sent: list[list[tuple[str, str]]] = []
+
+    async def slow_send(_raw: object, messages: list[tuple[str, str]]) -> None:
+        started.set()
+        await release.wait()
+        sent.append(list(messages))
+
+    class _Connection:
+        """Stands in for the raw connection (scopes are kept per connection)."""
+
+    monkeypatch.setattr("erp_core.data.publish._send", slow_send)
+    scope = PublishScope(_Connection())
+    scope.record(CHANNEL, "kept")
+    task = asyncio.create_task(scope.committed())
+    await asyncio.wait_for(started.wait(), 5)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    release.set()
+    for _ in range(10):
+        await asyncio.sleep(0)
+    assert sent == [[(CHANNEL, "kept")]]
 
 
 def test_scope_sends_one_message_per_channel() -> None:
@@ -312,6 +350,29 @@ async def test_without_a_scope_the_message_follows_the_transaction(
             assert await published.settle() == []
         await published.wait_for(lambda m: m.payload == "foreign-committed")
         assert [m.payload for m in await published.settle()] == ["foreign-committed"]
+
+
+@pytest.mark.db
+async def test_a_failed_send_raises_inside_a_live_transaction_only(
+    admin: asyncpg.Connection,
+) -> None:
+    """A failing pg_notify must not turn the caller's COMMIT into a silent rollback.
+
+    Inside a live transaction the error reaches the caller; after a commit
+    (autocommit, or a scope that already committed) it is only logged.
+    """
+    too_long = "x" * 9000  # past pg_notify's 8000-byte payload limit
+    transaction = admin.transaction()
+    await transaction.start()
+    try:
+        with pytest.raises(asyncpg.InvalidParameterValueError):
+            await publish(admin, CHANNEL, too_long)
+    finally:
+        await transaction.rollback()
+    await publish(admin, CHANNEL, too_long)  # autocommit: logged, not raised
+    async with publishing_transaction(admin):
+        await publish(admin, CHANNEL, too_long)  # sent after the commit: logged
+    assert await admin.fetchval("SELECT 1") == 1  # the connection is usable
 
 
 @pytest.mark.db

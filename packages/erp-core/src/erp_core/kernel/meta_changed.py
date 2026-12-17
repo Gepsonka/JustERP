@@ -18,6 +18,12 @@ names (longest-prefix match: ``"<entity>"`` or ``"<entity>.<view>"``),
 entity's patch set) and ``meta.installed_module`` its module (the listener
 evicts everything). A null field matches everything.
 
+Foreign-key cascades never reach the write layer, so they publish nothing:
+deleting a ``core.tenant`` row (its customizations and ``tenant_module``
+rows go with it) or a ``core.user`` row (``customization.created_by``
+becomes null). That is acceptable: no cached document of a deleted tenant
+is ever served again, and ``created_by`` does not feed compilation.
+
 One message per transaction: the payloads of a batch, and of every batch in
 the transaction, are merged into the narrowest one that covers them all
 (:func:`merge_scopes`): a field the scopes disagree on becomes null, so the
@@ -83,16 +89,21 @@ def _scope(payload: str) -> Scope:
 
 
 def _merge(scopes: Iterable[Scope]) -> Scope:
-    merged: list[str | None] | None = None
-    for scope in scopes:
-        if merged is None:
-            merged = list(scope)
-            continue
+    distinct = list(dict.fromkeys(scopes))
+    if not distinct:
+        raise ValueError("nothing to merge")
+    if len(distinct) == 1:
+        return distinct[0]
+    # A module scope without an entity evicts everything (the listener's
+    # rule); merging it must not narrow that to one tenant.
+    if any(module is not None and entity is None for _, entity, module in distinct):
+        return (None, None, None)
+    first, *rest = distinct
+    merged = list(first)
+    for scope in rest:
         merged = [
             mine if mine == theirs else None for mine, theirs in zip(merged, scope, strict=True)
         ]
-    if merged is None:
-        raise ValueError("nothing to merge")
     return (merged[0], merged[1], merged[2])
 
 
@@ -101,7 +112,9 @@ def merge_scopes(payloads: Sequence[str]) -> str:
 
     Fields the payloads agree on stay; the others become null, which the
     listener reads as "every tenant", "every entity" or "no module" (with
-    no entity: evict everything).
+    no entity: evict everything). A module payload without an entity
+    already means "evict everything", so merging one with anything else
+    gives the all-null payload.
     """
     return _payload(_merge(_scope(payload) for payload in payloads))
 

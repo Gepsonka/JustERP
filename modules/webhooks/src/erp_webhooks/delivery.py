@@ -37,7 +37,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Final
 from uuid import UUID
 
-from erp_core import queue as job_queue
+from erp_core import sdk
 from erp_core.events import EventHandlerRegistry, WorkerEvent, on_event
 from erp_core.jobs import JobRegistry, ScheduleRegistry, job, scheduled
 
@@ -141,7 +141,7 @@ async def send_job(
     }
     if event_id is not None:
         body["event_id"] = str(event_id)
-    return await job_queue.send(connection, queue, body, delay_seconds=delay_seconds)
+    return await sdk.queue_send(connection, queue, body, delay_seconds=delay_seconds)
 
 
 def delivery_backoff(failed_attempt: int) -> float:

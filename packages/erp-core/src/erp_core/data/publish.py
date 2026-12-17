@@ -35,6 +35,7 @@ has no transport: publishing on it does nothing.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import weakref
 from collections.abc import AsyncIterator, Callable, Sequence
@@ -159,9 +160,12 @@ class PublishScope:
     async def committed(self) -> None:
         """The transaction (or savepoint) committed: send, or hand over to the outer scope.
 
-        Never raises: the transaction has committed, so a failed send is
-        logged (the listeners recover: the dispatcher also polls, the
-        metadata cache is versioned and reloads on reconnect).
+        After a real commit it never raises: a failed send is logged (the
+        listeners recover: the dispatcher also polls, the metadata cache is
+        versioned and reloads on reconnect). The send is shielded from
+        cancellation, so a request cancelled between its commit and the send
+        still publishes. Nested in a plain transaction (the messages are
+        sent inside it) a failed send raises, like any failed statement.
         """
         outer = self._close()
         if outer is not None:
@@ -169,11 +173,16 @@ class PublishScope:
                 for payload in payloads:
                     outer.record(channel, payload)
             return
-        await _send(self._raw, self.pending())
+        await asyncio.shield(_send(self._raw, self.pending()))
 
 
 async def _send(raw: Any, messages: Sequence[Publication]) -> None:
-    """Send ``messages`` in one statement (inside a transaction: at its commit)."""
+    """Send ``messages`` in one statement (inside a transaction: at its commit).
+
+    A failure after the commit is logged: there is nothing left to undo. A
+    failure inside a live transaction raises, so the caller sees its
+    transaction is aborted instead of a COMMIT that silently rolls back.
+    """
     if not messages or not _has_transport(raw):
         return
     try:
@@ -181,6 +190,8 @@ async def _send(raw: Any, messages: Sequence[Publication]) -> None:
             _SEND_SQL, [channel for channel, _ in messages], [payload for _, payload in messages]
         )
     except Exception:
+        if raw.is_in_transaction():
+            raise
         logger.exception("publishing %d message(s) failed", len(messages))
 
 

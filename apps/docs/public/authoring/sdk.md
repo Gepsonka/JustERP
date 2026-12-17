@@ -387,20 +387,20 @@ same write functions, checks and hooks without Postgres;
 ## Job queue and after-commit messages
 
 Postgres runs no queue functions and no notification triggers: both live in
-the engine.
+the engine. Since SDK 1.4.0:
 
-- `erp_core.queue.send(connection, "default", body, delay_seconds=0)`
+- `await sdk.queue_send(connection, "default", body, delay_seconds=0)`
   enqueues a job message in the caller's transaction and returns its id; it
   exists only if the transaction commits. The engine connection may send
   only to the queues your module migration grants it (`INSERT` plus
   `SELECT (msg_id)` on `queue.q_<name>`). Reading, archiving and deleting
   messages is the worker's job. An unknown or malformed queue name raises
-  `erp_core.queue.QueueError`.
+  `sdk.QueueError`.
 - Writes to the metadata tables and outbox events tell the other processes
   themselves (`meta_changed`, `outbox_events`), once the transaction
   commits. A module path that opens its own transaction around such writes
-  uses `erp_core.data.publish.publishing_transaction(connection)` instead
-  of `connection.transaction()`, so those messages go out after the commit.
+  uses `async with sdk.publishing_transaction(connection):` instead of
+  `connection.transaction()`, so those messages go out after the commit.
   A plain transaction still works: the messages then follow it and go out
   when it commits.
 

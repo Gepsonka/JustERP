@@ -408,6 +408,11 @@ async def test_platform_tenant_module_enable_disable(platform_env: dict[str, Any
     app = _platform_app()
     slug = f"plt-{uuid.uuid4().hex[:10]}"
     await _create_tenant(app, platform_env, slug)
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        tenant_id = await admin.fetchval("SELECT id FROM core.tenant WHERE slug = $1", slug)
+    finally:
+        await admin.close()
     # Install the scratch module first: enabling needs it installed.
     async with record_published(ADMIN_DSN, "meta_changed") as published:
         install = await _request(
@@ -417,7 +422,15 @@ async def test_platform_tenant_module_enable_disable(platform_env: dict[str, Any
         final = await _wait_job(app, install.json()["id"])
         assert final["state"] == "succeeded", final
         # Installing changed the catalogue: every process evicts (issue #361).
-        await published.wait_for(lambda message: message.json()["tenant_id"] is None)
+        # The module's catalogue rows and its installed_module row merge into
+        # the module scope or, with the entity rows, evict-everything.
+        evict_all = {"tenant_id": None, "entity_key": None, "module": None}
+        await published.wait_for(
+            lambda message: (
+                message.json() == evict_all
+                or message.json() == {**evict_all, "module": "plat_widget"}
+            )
+        )
 
     preview = (
         await _request(
@@ -435,7 +448,11 @@ async def test_platform_tenant_module_enable_disable(platform_env: dict[str, Any
                 app, "POST", f"/api/v1/platform/tenants/{slug}/modules/plat_widget/enable", json={}
             )
         ).json()
-        await published.wait_for(lambda message: message.json()["entity_key"] is None)
+        await published.wait_for(
+            lambda message: (
+                message.json() == {"tenant_id": str(tenant_id), "entity_key": None, "module": None}
+            )
+        )
     assert applied["applied"] is True
 
     conflict = await _request(

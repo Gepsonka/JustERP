@@ -12,8 +12,8 @@ events (``ctx.emit``) through the same :func:`emit_event` path with
 
 Every outbox insert also publishes on :data:`OUTBOX_CHANNEL`
 (:func:`publish_outbox`, issue #361), the wake-up the dispatcher listens
-for: one empty message per transaction, sent after it commits (it was the
-``events.notify_outbox`` trigger). The dispatcher polls as well, so a lost
+for: one empty message per transaction, sent after it commits. Until
+issue #361 the ``events.notify_outbox`` trigger sent it. The dispatcher polls as well, so a lost
 wake-up only delays delivery.
 """
 
