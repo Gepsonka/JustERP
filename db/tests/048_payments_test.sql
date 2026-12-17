@@ -2,15 +2,15 @@
 --
 -- Payment Entry, its allocation child, the settings singleton and the
 -- bank statement tables: no RLS, client roles hold no
--- grants, and the kernel's child lifecycle freezes allocations of a
--- submitted payment. The allocation guard (over-allocation, foreign,
+-- grants, and the kernel's child lifecycle rule (a write hook since #358)
+-- freezes allocations of a submitted payment. The allocation guard (over-allocation, foreign,
 -- cancelled and other-currency invoices) and the matched statement line
 -- lock are the module's write hooks since issue #359, tested in Python
 -- (`modules/payments/tests/test_payments_write_guards.py`); this file
 -- asserts no module trigger carries them. Real tables are used and the
 -- file ends with a rollback, so nothing persists.
 begin;
-select plan(26);
+select plan(27);
 
 select has_schema('payments', 'payments schema exists');
 select has_table('payments', 'payment_entry', 'payment entry table exists');
@@ -46,10 +46,10 @@ select ok(
   not has_function_privilege('public', 'payments.is_finite_amount(numeric)', 'execute'),
   'public cannot execute the money predicate');
 
-select has_trigger('payments', 'payment_entry', 'lifecycle_immutable',
-  'payment entries carry the lifecycle trigger');
-select has_trigger('payments', 'payment_allocation', 'child_lifecycle_immutable',
-  'payment allocations carry the child lifecycle trigger');
+select hasnt_trigger('payments', 'payment_entry', 'lifecycle_immutable',
+  'no lifecycle trigger on payment entries: a kernel write hook (#358)');
+select hasnt_trigger('payments', 'payment_allocation', 'child_lifecycle_immutable',
+  'no child lifecycle trigger on allocations: a kernel write hook (#358)');
 select ok(
   not exists (
     select 1 from pg_trigger
@@ -139,10 +139,6 @@ select lives_ok(
 
 update payments.payment_entry set docstatus = 1
  where id = 'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e101';
-select throws_ok(
-  $$update payments.payment_allocation set allocated_amount = 10
-     where parent_id = 'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e101'$$,
-  'P0001'::char(5), null::text, 'allocations of a submitted payment are frozen');
 
 insert into payments.bank_account
   (id, tenant_id, name, bank_name, account, currency_code, owner_id,

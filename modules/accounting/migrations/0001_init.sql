@@ -3,13 +3,13 @@
 -- Strict absence: everything the optional `accounting` module needs lives
 -- here in its own migration under schema `accounting` — never in the
 -- platform migrations. Account is the first real tree entity (guarded by
--- the kernel's tree trigger through the metadata sync, not here).
+-- the kernel's tree rule, a kernel write hook, from the `tree` block).
 -- JournalEntry (+ child JournalEntryLine) is the submittable manual
 -- voucher. The general ledger is the append-only `gl_entry` table wired
 -- through `core.apply_ledger_standards` (tenant_id column,
--- engine grants, audit trigger, posting-link columns, and the
--- ledger_immutable trigger that rejects UPDATE and DELETE for every
--- role), with the generated `gl_entry_balance` cache exposed as the
+-- engine grants, audit trigger and posting-link columns; the kernel's
+-- ledger rule, a kernel write hook, refuses UPDATE and DELETE), with the
+-- generated `gl_entry_balance` cache exposed as the
 -- read-only `accounting.AccountBalance` entity. FiscalYear and
 -- FiscalPeriod carry the open/closed state that the posting guards read.
 --
@@ -43,8 +43,8 @@ grant execute on function accounting.is_finite_amount(numeric) to erp_engine;
 -- Account: the chart of accounts. The business key is the code (unique
 -- per tenant; soft-deleted rows stay out so re-adding a removed code
 -- never conflicts). `parent_account` builds the tree (cycles, foreign
--- parents and depth beyond 10 are refused by the kernel's tree trigger,
--- wired by the metadata sync from the `tree` block — no module SQL
+-- parents and depth beyond 10 are refused by the kernel's tree rule, a
+-- kernel write hook registered from the `tree` block — no module SQL
 -- needed; parents must additionally be groups, enforced below).
 -- `currency` is a plain ISO code — never a link: masterdata is an
 -- optional `uses` feature, not a dependency (§9.12). The submit path
@@ -247,7 +247,7 @@ create index if not exists ix_gl_entry_posting_date
 
 -- Account balance: the generated balance cache of the general ledger,
 -- exposed as the read-only `accounting.AccountBalance` entity. An
--- ordinary entity table (no ledger trigger: the posting service and the
+-- ordinary entity table (no ledger entity: the posting service and the
 -- rebuild job write it) with one row per account summing debit and
 -- credit; the net balance is debit minus credit.
 select core.create_entity_table('accounting', 'gl_entry_balance', false);

@@ -13,15 +13,16 @@ job payloads, webhook delivery logs, and attachments unless explicitly
 requested.
 
 Immutability (section 19): submitted documents and ledger entries are
-protected by triggers; the anonymization path is the ONLY exception -- a
-transaction-local ``app.anonymize_entity`` setting the triggers honour
-solely for ``personal_data`` columns and custom keys (platform migration
-0058), set here only after the Tenant Admin check in the API layer. The
-service writes a unique random marker per row for unique or required
-fields (nullable fields become NULL, which never collides), so unique
-indexes can never abort a run. Every other column of a submitted
-document stays immutable during the run (ledger amounts included),
-proven by the pgTAP suite. Every execution is audited in the append-only
+protected by the kernel's lifecycle write hooks; the anonymization path
+is the ONLY exception -- a transaction-local ``app.anonymize_entity``
+setting those hooks honour solely for ``personal_data`` columns and custom
+keys (``erp_core.kernel.document_guards``), set here only after the
+Tenant Admin check in the API layer. The service writes a unique random
+marker per row for unique or required fields (nullable fields become
+NULL, which never collides), so unique indexes can never abort a run.
+Every other column of a submitted document stays immutable during the
+run (ledger amounts included), proven by the kernel's rule tests. Every
+execution is audited in the append-only
 ``compliance.anonymization_log`` (who, when, scope shape, entity,
 counts, field NAMES -- never values).
 
@@ -934,7 +935,7 @@ async def _update_personal_row(
     custom_sets: list[tuple[str, Any]],
     custom_doc: dict[str, Any],
 ) -> None:
-    """Replace one row's personal values (setting-gated: the trigger allows it)."""
+    """Replace one row's personal values (setting-gated: the lifecycle rule allows it)."""
     values: dict[str, Any] = {name: _to_db(value) for name, value in column_sets}
     if custom_sets:
         merged = dict(custom_doc)

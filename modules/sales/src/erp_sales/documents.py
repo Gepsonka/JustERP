@@ -109,9 +109,10 @@ WRITE_TABLES: Final = {
                 "stock_entry",
                 "deleted_at",
                 "modified_at",
+                "version",
             ),
         ),
-        Table(kind.line_table, columns=("rate", "amount")),
+        Table(kind.line_table, columns=("rate", "amount", "version", "modified_at")),
     )
 }
 

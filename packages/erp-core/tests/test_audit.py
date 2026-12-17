@@ -53,12 +53,13 @@ from erp_core.kernel.audit import (
     audited_tables,
     unaudit_table,
 )
-from erp_core.kernel.audit_catalog import (
-    cascades_into_audited,
-    ensure_entity_audit,
-    reset_entity_audit,
-)
+from erp_core.kernel.audit_catalog import cascades_into_audited
 from erp_core.kernel.audit_render import forget_column_types
+from erp_core.kernel.catalog_hooks import (
+    ensure_catalog_hooks,
+    mark_catalog_hooks_stale,
+    reload_catalog_hooks,
+)
 from erp_core.metadata import compiler
 from erp_core.metadata.sync import PERMISSION
 from erp_core.tables import CHANGE_LOG, ROLE, ROLE_PROFILE, TENANT, USER
@@ -103,7 +104,7 @@ async def admin() -> AsyncIterator[asyncpg.Connection]:
         )
         await connection.execute("DELETE FROM meta.permission WHERE role = $1", _PROBE_ROLE)
         await connection.execute("DROP SCHEMA t357 CASCADE")
-        reset_entity_audit()  # forget the scratch foreign keys
+        mark_catalog_hooks_stale()  # forget the scratch foreign keys
         await connection.close()
 
 
@@ -464,7 +465,7 @@ async def test_kernel_and_entity_tables_are_audited(
     assert set(KERNEL_AUDITED_TABLES) == kernel
     assert kernel <= audited_tables()
     assert KERNEL_AUDITED_TABLES["core.tenant_asset"] == frozenset({"data"})
-    await ensure_entity_audit(TenantConnection(engine, uuid.uuid4()))
+    await ensure_catalog_hooks(TenantConnection(engine, uuid.uuid4()))
     entity_tables = {
         str(row["table_name"]) for row in await admin.fetch("SELECT table_name FROM meta.entity")
     }
@@ -555,7 +556,7 @@ async def test_deleting_a_role_profile_audits_its_cascaded_rows(
 ) -> None:
     """Profile bundle rows and profile assignments go by FK cascade: all audited."""
     tenant = members["tenant"]
-    await ensure_entity_audit(admin)
+    await ensure_catalog_hooks(admin)
     assert {"core.role_profile_role", "core.user_role_profile"} <= {
         key.child for key in cascades_into_audited("core.role_profile")
     }
@@ -572,7 +573,7 @@ async def test_deleting_a_user_audits_deleted_and_nulled_rows(
 ) -> None:
     """A global parent: its memberships are deleted, grants it made are nulled."""
     tenant, user = members["tenant"], members["user"]
-    await ensure_entity_audit(admin)
+    await ensure_catalog_hooks(admin)
     async with admin.transaction():
         await delete(admin, USER, user)
     rows = await admin.fetch(
@@ -590,7 +591,7 @@ async def test_deleting_a_tenant_is_not_audited(
 ) -> None:
     """The whole tenant goes: its cascaded rows leave no audit rows."""
     tenant = members["tenant"]
-    await ensure_entity_audit(admin)
+    await ensure_catalog_hooks(admin)
     assert cascades_into_audited("core.tenant") == []
     await admin.execute(
         'UPDATE core."user" SET active_tenant_id = NULL WHERE active_tenant_id = $1', tenant
@@ -630,11 +631,11 @@ async def test_concurrent_first_loads_install_each_cascade_once(
     admin: asyncpg.Connection, members: dict[str, UUID]
 ) -> None:
     """Two first calls at once load the catalogue once: one audit row per cascaded row."""
-    reset_entity_audit()
+    mark_catalog_hooks_stale()
     first = await asyncpg.connect(ENGINE_DSN, statement_cache_size=0)
     second = await asyncpg.connect(ENGINE_DSN, statement_cache_size=0)
     try:
-        await asyncio.gather(ensure_entity_audit(first), ensure_entity_audit(second))
+        await asyncio.gather(ensure_catalog_hooks(first), ensure_catalog_hooks(second))
     finally:
         await first.close()
         await second.close()
@@ -654,7 +655,7 @@ async def test_a_platform_metadata_change_reloads_the_cascades(
     admin: asyncpg.Connection, engine: asyncpg.Connection
 ) -> None:
     """A foreign key a runtime module install adds is audited after meta_changed."""
-    await ensure_entity_audit(engine)
+    await ensure_catalog_hooks(engine)
     await admin.execute("CREATE TABLE t357.parent (id uuid PRIMARY KEY, tenant_id uuid NOT NULL)")
     await admin.execute("GRANT ALL ON t357.parent TO erp_engine")
     await admin.execute(
@@ -664,7 +665,7 @@ async def test_a_platform_metadata_change_reloads_the_cascades(
     assert cascades_into_audited("t357.parent") == []  # loaded before the key existed
     # What the meta_changed listener does on a module sync payload.
     compiler._enqueue_invalidation(json.dumps({"module": "t357"}))  # test hook
-    await ensure_entity_audit(engine)
+    await ensure_catalog_hooks(engine)
     assert [key.child for key in cascades_into_audited("t357.parent")] == [AUDITED.name]
 
     tenant, parent_id = uuid.uuid4(), uuid.uuid4()
@@ -705,8 +706,7 @@ async def test_a_cascade_through_an_unaudited_table_is_audited(
         " REFERENCES t357.mid (id) ON DELETE CASCADE"
     )
     await admin.execute("GRANT ALL ON t357.top, t357.mid TO erp_engine")
-    reset_entity_audit()
-    await ensure_entity_audit(engine)
+    await reload_catalog_hooks(engine)
     assert "t357.mid" not in audited_tables()
     tenant, top_id, mid_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     await admin.execute("INSERT INTO t357.top VALUES ($1, $2)", top_id, tenant)

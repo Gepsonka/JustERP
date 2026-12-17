@@ -407,8 +407,8 @@ async def test_completed_order_etag_moves_with_status(sales_tenants: dict[str, A
     """A delivery completing the order must move its ETag (issue #274, round 5).
 
     Same contract as the purchasing receipt flow: the delivery submit moves
-    the order status with raw SQL, the platform version trigger bumps the
-    row, and a conditional GET with the old ``If-None-Match`` answers 200
+    the order status through the data layer, the kernel's version rule
+    bumps the row, and a conditional GET with the old ``If-None-Match`` answers 200
     with the new status and ETag instead of a stale 304.
     """
     app = app_for(sales_tenants["users"]["admin"], ("Tenant Admin",))

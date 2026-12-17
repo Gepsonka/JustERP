@@ -21,7 +21,7 @@ module-author side (declaring a ledger, posting, reversing) lives in the
   tenant and recomputes every ledger of that tenant. The run is
   tenant-scoped and idempotent: a second run reports zero drift.
 - **On demand** (after a suspected drift, or after backfilling entries by
-  hand — which the `ledger_immutable` trigger normally forbids), enqueue
+  hand — which the kernel's append-only ledger rule normally forbids), enqueue
   or call the job with `entity` set to one ledger entity key to limit the
   run to that ledger.
 
@@ -56,9 +56,9 @@ but a privileged database session can) before trusting the numbers.
 ## Guarantees
 
 - The job only ever writes **balance tables**, never ledger rows. The
-  `ledger_immutable` trigger (platform migration `0048`) rejects `UPDATE`
-  and `DELETE` on entry tables for every role, including the engine role
-  the job runs as.
+  kernel's ledger rule (`erp_core.kernel.document_guards`, a write hook)
+  rejects `UPDATE` and `DELETE` of entry rows on every path through the
+  data layer, the job's included.
 - Rebuild takes the ledger's entity-level advisory lock, which postings
   also take before their per-dimension locks (always in that order), so a
   posting racing the rebuild cannot leave the cache half-applied: it

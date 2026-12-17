@@ -93,7 +93,8 @@ from the `audit.change_log` diffs the version history reads from.
 
 Submitted documents and ledger entries are otherwise immutable, and the
 anonymization path is the ONLY exception: a transaction-local setting
-the immutable triggers honour solely for `personal_data` columns. Every
+the kernel's immutability write hooks honour solely for `personal_data`
+columns. Every
 other column — ledger amounts included — stays immutable during the
 run, and every execution appends an `anonymization_log` row (who,
 when, scope, entity, counts, field names — never values) that the

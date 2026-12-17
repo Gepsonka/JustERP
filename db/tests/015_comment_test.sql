@@ -3,7 +3,7 @@
 -- shared database. Platform migration 0049 owns the table (the kernel,
 -- ARCHITECTURE.md §9.11); it exists here after migrations run.
 begin;
-select plan(16);
+select plan(17);
 
 -- Table and comment-specific columns ----------------------------------------
 select has_table('core', 'comment', 'core.comment exists');
@@ -35,7 +35,7 @@ select ok(not has_table_privilege('public', 'core.comment',
   'select, insert, update, delete, truncate, references, trigger'),
   'public has no privileges on comment');
 
-select has_trigger('core', 'comment', 'lifecycle_immutable', 'lifecycle trigger kept');
+select hasnt_trigger('core', 'comment', 'lifecycle_immutable', 'no lifecycle trigger: a kernel write hook (#358)');
 
 -- Metadata: a real entity with a Tenant Admin grant ---------------------------
 select ok(

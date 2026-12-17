@@ -141,9 +141,10 @@ INVOICE_WRITE_TABLES: Final = {
                 "outstanding_amount",
                 "status",
                 "modified_at",
+                "version",
             ),
         ),
-        Table(kind.line_table, columns=("amount",)),
+        Table(kind.line_table, columns=("amount", "version", "modified_at")),
     )
 }
 

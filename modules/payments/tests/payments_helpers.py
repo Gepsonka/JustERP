@@ -37,12 +37,22 @@ ALLOCATION_ROWS = Table(
         "invoice_name",
         "allocated_amount",
         "owner_id",
+        "version",
+        "modified_at",
     ),
     register=False,
 )
 STATEMENT_LINE_ROWS = Table(
     "payments.bank_statement_line",
-    columns=("description", "reference", "payment_entry", "status", "matched_amount"),
+    columns=(
+        "description",
+        "reference",
+        "payment_entry",
+        "status",
+        "matched_amount",
+        "version",
+        "modified_at",
+    ),
     register=False,
 )
 

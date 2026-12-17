@@ -41,6 +41,8 @@ ACCOUNT_TABLE = Table(
         "is_group",
         "is_system",
         "owner_id",
+        "version",
+        "modified_at",
     ),
 )
 

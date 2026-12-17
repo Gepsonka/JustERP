@@ -4,9 +4,12 @@ The database decides what :mod:`erp_core.kernel.audit` audits beyond the
 kernel tables: every entity and child table in ``meta.entity``, and the
 rows ``ON DELETE CASCADE`` / ``SET NULL`` foreign keys delete or null past
 the write layer. :func:`load_audit_catalog` reads both (pure);
-:func:`apply_audit_catalog` installs the result in one synchronous step;
-:func:`ensure_entity_audit` does both once per process (a lock, then a
-re-check) until :func:`reset_entity_audit`.
+:func:`apply_audit_catalog` installs the result in one synchronous step.
+Together they are the ``audit`` catalog loader of
+:mod:`erp_core.kernel.catalog_hooks`, so the shared
+:func:`~erp_core.kernel.catalog_hooks.ensure_catalog_hooks` loads them once
+per process (and again after a metadata change), on every path that writes
+entity tables.
 
 **Cascades.** The kernel hooks the delete of every parent table whose
 cascade chain reaches an audited table (``core.tenant`` excepted: deleting
@@ -20,10 +23,8 @@ delete's transaction and savepoint: a refused delete leaves no audit row.
 
 from __future__ import annotations
 
-import asyncio
 import json
-import weakref
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Final
 from uuid import UUID
@@ -32,25 +33,15 @@ from erp_core.data import RowChange, TenantConnection, WriteEvent, write_hooks
 from erp_core.data.writes.rowstore import SqlStore, store_for
 from erp_core.kernel.audit import audit_table, audited_tables, log_changes, on_new_audited_table
 from erp_core.kernel.audit_render import column_names, json_columns, quote_ident
+from erp_core.kernel.catalog_hooks import register_catalog_loader
 
 __all__ = [
     "AuditCatalog",
     "CascadeKey",
     "apply_audit_catalog",
     "cascades_into_audited",
-    "ensure_entity_audit",
     "load_audit_catalog",
-    "reset_entity_audit",
 ]
-
-
-class _State:
-    """Whether the catalogue is installed in this process (reset to reload)."""
-
-    loaded = False
-
-
-_state = _State()
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,40 +88,14 @@ def apply_audit_catalog(catalog: AuditCatalog) -> None:
     for table in sorted(catalog.entity_tables):
         audit_table(table)
     _watch_cascades()
-    _state.loaded = True
 
 
-def reset_entity_audit() -> None:
-    """Read the catalogue again on the next :func:`ensure_entity_audit`.
-
-    Metadata changes (``meta_changed``) and module syncs call it, so the
-    tables and foreign keys of a module installed at runtime are audited.
-    Registered hooks stay; the cascades in effect stay until the reload.
-    """
-    _state.loaded = False
-
-
-#: One lock per event loop: the first calls of a process load once.
-_load_locks: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = (
-    weakref.WeakKeyDictionary()
-)
-
-
-async def ensure_entity_audit(connection: Any) -> None:
-    """Audit every entity table and cascade of the catalogue (once, until reset).
-
-    Called by the engine transactions on their connection; metadata sync and
-    the compiler register what they meet in between. Concurrent first calls
-    load once (a lock, then a re-check).
-    """
-    if _state.loaded or not isinstance(store_for(connection), SqlStore):
-        return
-    loop = asyncio.get_running_loop()
-    lock = _load_locks.setdefault(loop, asyncio.Lock())
-    async with lock:
-        if _state.loaded:
-            return
-        apply_audit_catalog(await load_audit_catalog(connection))
+async def _load(connection: Any) -> Callable[[], None]:
+    """The ``audit`` catalog loader: read now, install in the returned ``apply``."""
+    if not isinstance(store_for(connection), SqlStore):
+        return lambda: None  # the in-memory double has no catalogue
+    catalog = await load_audit_catalog(connection)
+    return lambda: apply_audit_catalog(catalog)
 
 
 # ---------------------------------------------------------------------------
@@ -300,3 +265,4 @@ async def _dependents(
 
 
 on_new_audited_table(_on_new_table)
+register_catalog_loader("audit", _load)

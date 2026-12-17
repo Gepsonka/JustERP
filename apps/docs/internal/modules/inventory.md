@@ -109,9 +109,9 @@ Events only: notifications live in a later module.
   Ledger and balance rows stay behind by design (append-only,
   lifecycle-frozen) — teardown deletes drafts and the tenant.
 - `db/tests/033_inventory_test.sql` — pgTAP: client
-  roles without grants, business-key uniqueness, the entry-type and
-  positive-qty checks, and the ledger immutability trigger on the module
-  table.
+  roles without grants, business-key uniqueness and the entry-type and
+  positive-qty checks. Ledger immutability is the kernel's write hook
+  (`packages/erp-core/tests/test_document_guards.py`).
 
 ## Upgrade notes
 

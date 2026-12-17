@@ -79,10 +79,13 @@ and what the web filter builder reads to offer `descendant_of`.
 
 The sync is also the engine DDL path for trees: after module
 migrations add the parent column, it installs
-`core.apply_tree_standards` (the `(tenant_id, parent)` index plus the
-`tree_integrity` trigger) for declared trees and drops the trigger when
-the block goes away — tables that do not exist yet are skipped, so
-metadata-only sync callers never fail.
+`core.apply_tree_standards` (the `(tenant_id, parent)` index) for
+declared trees and drops the index when the block goes away — tables
+that do not exist yet are skipped, so metadata-only sync callers never
+fail. A sync that changed the catalog reloads the kernel's document rules
+(`erp_core.kernel.document_guards`), so the tree rule applies to the new
+declaration in the same process; other processes reload after the
+`meta_changed` notification.
 
 ## Cache and invalidation
 

@@ -12,6 +12,7 @@ from erp_core import db, errors
 from erp_core.deps import CurrentContext
 from erp_core.kernel.access_guards import register_kernel_guards
 from erp_core.kernel.audit import register_kernel_audit
+from erp_core.kernel.catalog_hooks import ensure_catalog_hooks
 from erp_core.metadata.compiler import start_meta_invalidation_listener
 from erp_core.modules.registration import RouterRegistration
 from erp_core.sdk.backend import engine_backend
@@ -75,7 +76,11 @@ logger = logging.getLogger(__name__)
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Warm up the ``erp_engine`` pool; listen for metadata invalidation."""
     del app  # the pool is process-wide (see ``erp_core.db``).
-    await db.get_pool()
+    pool = await db.get_pool()
+    # The kernel hooks that follow the catalog (document rules, #358),
+    # before the first request; transactions re-check them.
+    async with pool.acquire() as connection:
+        await ensure_catalog_hooks(connection)
     await _ensure_storage_bucket()
     listener = await start_meta_invalidation_listener()
     # Shared LISTEN for realtime hints (§17.3): starting it only spawns

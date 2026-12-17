@@ -72,7 +72,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from erp_core import errors
 from erp_core.db import EngineConnection, EngineSettings, EngineTransaction
 from erp_core.kernel.audit import audit_table
-from erp_core.kernel.audit_catalog import reset_entity_audit
+from erp_core.kernel.catalog_hooks import mark_catalog_hooks_stale
 from erp_core.metadata.customizations import (
     CUSTOMIZATION_KINDS,
     OVERRIDABLE_FIELD_PROPERTIES,
@@ -1088,6 +1088,8 @@ def invalidate_all_cached() -> int:
     with _cache_lock:
         evicted = len(_cache)
         _cache.clear()
+    # Entity tables may have come or changed kind: reload the catalog hooks.
+    mark_catalog_hooks_stale()
     # Availability depends on modules and configuration (§9.12): the same
     # NOTIFY that evicts compiled metadata refreshes feature verdicts.
     invalidate_feature_cache()
@@ -1775,6 +1777,8 @@ def _parse_notification(payload: str) -> tuple[str | None, str | None]:
 
 def _evict_scope(tenant_id: str | None, entity_key: str | None) -> int:
     """Evict the cache entries matching one scope; returns evicted count."""
+    if tenant_id is None:
+        mark_catalog_hooks_stale()  # a catalog change, not a tenant customization
     with _cache_lock:
         if tenant_id is None and entity_key is None:
             evicted = len(_cache)
@@ -1822,9 +1826,9 @@ def _enqueue_invalidation(payload: str) -> None:
     global _pending_all, _pending_scheduled
     scope = _parse_notification(payload)
     if scope[0] is None:
-        # A platform change (module sync or install): new entity tables and
-        # foreign keys are audited from the next engine transaction on.
-        reset_entity_audit()
+        # A platform change (module sync or install): reload the catalog
+        # hooks at once, not only when the coalesced drain runs.
+        mark_catalog_hooks_stale()
     with _cache_lock:
         _pending_scopes.add(scope)
         if len(_pending_scopes) > _PENDING_SCOPE_CAP:

@@ -33,10 +33,12 @@ entry points:
   on import (:mod:`erp_core.tables` imports this module) and at API and
   worker startup;
 - every entity table of the metadata catalogue (``meta.entity``) and the
-  cascading foreign keys: :func:`erp_core.kernel.audit_catalog.ensure_entity_audit`,
-  which the engine transactions and the CLI demo loader call, loading once
-  per process until :func:`~erp_core.kernel.audit_catalog.reset_entity_audit`
-  (a platform ``meta_changed`` notification, a module sync);
+  cascading foreign keys: the ``audit`` catalog loader
+  (:mod:`erp_core.kernel.audit_catalog`), run by the shared
+  :func:`~erp_core.kernel.catalog_hooks.ensure_catalog_hooks` on every path
+  that writes entity tables (API and worker startup, engine transactions,
+  module enablement and upgrade, the CLI, the config apply) and again after
+  a metadata change (``meta_changed``, a module sync or migration);
 - entity tables as metadata sync and the compiler meet them
   (:func:`audit_table`), so a module installed at runtime is audited at once;
 - module tables that are not entities: :func:`audit_table` at the module's

@@ -574,21 +574,6 @@ begin
   execute format('create index if not exists %I on %I.%I (tenant_id, modified_at desc, id)',
     'ix_' || p_table || '_tenant_id_modified', p_schema, p_table);
 
-  -- Lifecycle guards (0012 parents, 0013 children): kept verbatim so new
-  -- tables carry the same backstops as existing ones.
-  if p_is_child then
-    execute format('drop trigger if exists child_lifecycle_immutable on %I.%I', p_schema, p_table);
-    execute format(
-      'create trigger child_lifecycle_immutable before insert or update or delete on %I.%I
-         for each row execute function core.enforce_child_parent_lifecycle()',
-      p_schema, p_table);
-  else
-    execute format('drop trigger if exists lifecycle_immutable on %I.%I', p_schema, p_table);
-    execute format(
-      'create trigger lifecycle_immutable before update or delete on %I.%I
-         for each row execute function core.enforce_lifecycle_immutable()',
-      p_schema, p_table);
-  end if;
 end;
 $$;
 

@@ -52,8 +52,21 @@ def events() -> Iterator[list[sdk.WriteEvent]]:
 
 
 def test_sdk_version_announces_the_write_api() -> None:
-    assert tuple(int(part) for part in sdk.SDK_VERSION.split(".")) >= (1, 1, 0)
-    for name in ("Table", "insert", "update_where", "upsert_many", "raw_write", "after_write"):
+    # 1.1.0 the write API, 1.2.0 document rules, 1.3.0 the audit helpers.
+    assert sdk.SDK_VERSION == "1.3.0"
+    for name in (
+        "Table",
+        "insert",
+        "update_where",
+        "upsert_many",
+        "raw_write",
+        "after_write",
+        "register_document_rules",
+        "ensure_catalog_hooks",
+        "audit_table",
+        "audit_scrub",
+        "unaudit_table",
+    ):
         assert name in sdk.__all__
 
 

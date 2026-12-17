@@ -802,7 +802,7 @@ def _rollup(
         cached = totals.get(node)
         if cached is not None:
             return cached
-        if node in visiting:  # pragma: no cover - the tree trigger forbids cycles
+        if node in visiting:  # pragma: no cover - the kernel's tree rule forbids cycles
             return [Decimal(0)] * width
         visiting.add(node)
         values = list(own.get(node, [Decimal(0)] * width))

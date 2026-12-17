@@ -32,7 +32,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from erp_core.data.connection import TenantConnection
 from erp_core.data.writes import update
 from erp_core.kernel.audit import audit_actor
-from erp_core.kernel.audit_catalog import ensure_entity_audit
+from erp_core.kernel.catalog_hooks import ensure_catalog_hooks
 from erp_core.outbox import emit_event
 from erp_core.tables import USER
 
@@ -404,13 +404,13 @@ async def engine_transaction_for(
         transaction = connection.transaction()
         await transaction.start()
         try:
+            await ensure_catalog_hooks(connection)
             await _enforce_membership(
                 connection,
                 user_id=user_id,
                 tenant_id=tenant_id,
                 principal_type=principal_type,
             )
-            await ensure_entity_audit(connection)
             tx = EngineTransaction(connection, tenant_id=UUID(tenant_id))
             with audit_actor(user_id):
                 yield tx
@@ -446,7 +446,7 @@ async def engine_transaction_for_job(
         transaction = connection.transaction()
         await transaction.start()
         try:
-            await ensure_entity_audit(connection)
+            await ensure_catalog_hooks(connection)
             tx = EngineTransaction(connection, tenant_id=UUID(str(tenant_id)))
             with audit_actor(user_id):
                 yield tx

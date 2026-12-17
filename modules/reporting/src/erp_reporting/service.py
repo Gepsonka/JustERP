@@ -79,6 +79,7 @@ RUN_TABLE = Table(
         "error",
         "finished_at",
         "modified_at",
+        "version",
     ),
 )
 

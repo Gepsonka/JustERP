@@ -54,6 +54,7 @@ from erp_core.jobs import (
     UnknownJobError,
     retry_delay_seconds,
 )
+from erp_core.kernel.catalog_hooks import ensure_catalog_hooks
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -656,6 +657,10 @@ async def run_forever_runner(
     )
     queue_pools: dict[str, asyncpg.Pool] = {}
     try:
+        # The kernel hooks that follow the catalog (document rules, #358),
+        # before the first job; job transactions re-check them.
+        async with engine_pool.acquire() as connection:
+            await ensure_catalog_hooks(connection)
         for queue in resolved.queues:
             queue_pools[queue] = await asyncpg.create_pool(
                 worker_dsn, min_size=1, max_size=resolved.pool_max_size, statement_cache_size=0

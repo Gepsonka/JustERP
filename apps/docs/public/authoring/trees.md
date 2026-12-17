@@ -50,19 +50,21 @@ compile):
 
 The sync wires every tree table with
 `core.apply_tree_standards(schema, table, parent_column, max_depth)` —
-no module SQL needed. The `tree_integrity` trigger rejects, in the same
-transaction, a parent from another tenant (missing and deleted parents
-fail the same way, so existence never leaks), a parent equal to the row
-itself, a cycle (a parent that is a descendant of the row), and a depth
-beyond the limit — counting the moved row's own depth plus the subtree
-below it, so a re-parenting can never push a descendant over the limit.
-Tree writes to one tenant's table are serialised with a
-transaction-scoped advisory lock, so two concurrent re-parentings
-cannot together create a cycle. A `(tenant_id, parent)` index serves the
-recursive CTE.
+no module SQL needed — which adds the `(tenant_id, parent)` index the
+recursive walks use. The kernel's tree rule (a write hook,
+`erp_core.kernel.document_guards`) rejects, in the same transaction, a
+parent from another tenant (missing and deleted parents fail the same
+way, so existence never leaks), a parent equal to the row itself, a cycle
+(a parent that is a descendant of the row), and a depth beyond the limit
+— counting the moved row's own depth plus the subtree below it, so a
+re-parenting can never push a descendant over the limit. One recursive
+query checks a whole batch, and tree writes of one tenant serialise on
+its tenant row, so two concurrent re-parentings cannot together create a
+cycle.
 
-These hold at the database level whatever code writes the row. Removing
-the `tree` block unwires the trigger again on the next sync.
+These hold for every write through the engine's data layer, whatever
+code makes it. Removing the `tree` block drops the index and the rule on
+the next sync.
 
 ## Query the tree
 

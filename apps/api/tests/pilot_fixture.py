@@ -378,7 +378,7 @@ async def cleanup_pilot_tenant(
 
     Submitted sales/purchasing documents and their lines stay (the
     lifecycle guards freeze them, like submitted stock entries), and
-    ledger rows stay (``ledger_immutable`` rejects DELETE by design).
+    ledger rows stay (the kernel's ledger rule refuses DELETE by design).
     Everything left is tenant-scoped and the tenant itself is deleted,
     so nothing leaks across tests.
     """

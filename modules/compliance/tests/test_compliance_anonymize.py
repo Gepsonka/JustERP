@@ -22,11 +22,14 @@ import pytest
 from compliance_testkit import ADMIN_DSN, FakeS3, app_for, request, storage_key_for
 from erp_compliance.anonymize import placeholder_for
 from erp_compliance.tables import ANONYMIZATION_LOG, ANONYMIZATION_RUN
-from erp_core import errors
+from erp_core import errors, sdk
 from erp_core.sdk import TenantConnection, audit_scrub, delete_where, insert, update, update_where
 from erp_core.tables import CHANGE_LOG
 
 pytestmark = pytest.mark.db
+
+#: The scratch person table as a plain data-layer writer sees it.
+_PERSON_TABLE = sdk.Table("t71.person", columns=("email",), register=False)
 
 
 ENGINE_DSN = os.environ.get(
@@ -834,9 +837,9 @@ async def _assert_pool_window_shut(
 
     Drains the pool so the check hits the very connections the API
     requests just used (a session-level leak would poison one of them):
-    the setting reads empty everywhere, and a plain UPDATE of a
-    submitted personal column is rejected -- which only holds when the
-    window is really shut.
+    the setting reads empty everywhere, and a plain update of a submitted
+    personal column through the data layer is rejected by the kernel's
+    lifecycle rule -- which only holds when the window is really shut.
     """
     from erp_core.db import get_pool
 
@@ -849,11 +852,13 @@ async def _assert_pool_window_shut(
                     "SELECT nullif(current_setting('app.anonymize_entity', true), '')"
                 )
                 assert leaked is None, "anonymization setting leaked into a pooled session"
-                with pytest.raises(asyncpg.RaiseError) as exc_info:
-                    await conn.execute(
-                        "UPDATE t71.person SET email = 'leak@example.com' WHERE id = $1", doc_id
+                with pytest.raises(errors.ValidationError, match="rejected by the database"):
+                    await sdk.update(
+                        sdk.TenantConnection(conn, tenant_id),
+                        _PERSON_TABLE,
+                        doc_id,
+                        {"email": "leak@example.com"},
                     )
-                assert exc_info.value.sqlstate == "P0001"
     finally:
         for conn in conns:
             await pool.release(conn)

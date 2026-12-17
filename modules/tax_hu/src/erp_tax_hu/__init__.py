@@ -37,7 +37,17 @@ TAX_SETTINGS = "tax_hu.TaxSettings"
 
 TAX_CATEGORY_TABLE = Table(
     "tax_hu.tax_category",
-    columns=("name", "code", "treatment", "exemption_reason", "active", "is_system", "owner_id"),
+    columns=(
+        "name",
+        "code",
+        "treatment",
+        "exemption_reason",
+        "active",
+        "is_system",
+        "owner_id",
+        "version",
+        "modified_at",
+    ),
 )
 TAX_RATE_TABLE = Table(
     "tax_hu.tax_rate",
@@ -51,6 +61,8 @@ TAX_RATE_TABLE = Table(
         "active",
         "is_system",
         "owner_id",
+        "version",
+        "modified_at",
     ),
 )
 
