@@ -20,6 +20,7 @@ from uuid import UUID
 import asyncpg
 import pytest
 import pytest_asyncio
+from erp_core import queue as job_queue
 from erp_worker.dispatcher import (
     DEFAULT_QUEUE,
     EVENTS_QUEUE,
@@ -145,11 +146,7 @@ class OutboxSeed:
                     [str(t) for t in self.tenant_ids],
                 )
                 for row in msg_ids:
-                    await self._admin.execute(
-                        "SELECT queue.archive($1, $2::bigint)",
-                        queue,
-                        row["msg_id"],
-                    )
+                    await job_queue.archive(self._admin, queue, row["msg_id"])
         finally:
             # Row deletion must run even if queue cleanup fails, so a
             # failed test never leaks pending rows for the next run.
@@ -217,7 +214,7 @@ async def test_dispatch_batch_routes_custom_events_to_default_queue(
 async def test_crash_between_send_and_commit_redelivers_same_event_id(
     admin: asyncpg.Connection, worker: asyncpg.Connection, seed: OutboxSeed
 ) -> None:
-    """Rollback after queue.send keeps the row pending; redelivery reuses the event_id."""
+    """Rollback after the queue send keeps the row pending; redelivery reuses the event_id."""
     tenant_id = seed.new_tenant()
     event_id = await seed.emit(tenant_id, "test.Widget.updated", entity_key="test.Widget")
 
@@ -230,10 +227,7 @@ async def test_crash_between_send_and_commit_redelivers_same_event_id(
             tenant_id,
         )
         assert [row["id"] for row in rows] == [event_id]
-        await worker.execute(
-            "SELECT queue.send('events', $1::jsonb)",
-            json.dumps({"event_id": str(event_id)}),
-        )
+        await job_queue.send(worker, "events", {"event_id": str(event_id)})
     finally:
         await transaction.rollback()  # the crash: send and lock both vanish
 
