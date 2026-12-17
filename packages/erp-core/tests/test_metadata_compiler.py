@@ -20,6 +20,7 @@ import asyncpg
 import pytest
 import pytest_asyncio
 from erp_core import errors
+from erp_core.data import insert
 from erp_core.db import close_pool, engine_transaction_for
 from erp_core.metadata import compiler
 from erp_core.metadata.compiler import (
@@ -34,6 +35,7 @@ from erp_core.metadata.compiler import (
     set_module_order,
     sql_column_map,
 )
+from erp_core.metadata.sync import PATCH
 from erp_core.testing import create_identity_user, delete_identity_user
 
 # No module-level marker: unit tests below are DB-free, db tests mark themselves.
@@ -1253,7 +1255,7 @@ async def test_db_cross_process_patch_invalidates(
 
     The patch lands in no cache key (unlike the version and the tenant
     fingerprint, which are re-read on every fetch), so without the
-    ``meta_changed`` trigger plus listener the second cache would serve
+    ``meta_changed`` publish plus listener the second cache would serve
     the stale document until restart.
     """
     import time
@@ -1277,11 +1279,17 @@ async def test_db_cross_process_patch_invalidates(
 
         assert await _names() == ["title"]
         started = time.monotonic()
-        await admin.execute(
-            "INSERT INTO meta.patch (module, target, kind, payload)"
-            " VALUES ('core', $1, 'entity_patch', $2::jsonb)",
-            entity_key,
-            json.dumps({"add_fields": [{"name": "live_field", "type": "data"}]}),
+        # Through the write layer: its after-write hook publishes
+        # ``meta_changed`` once the write commits (no trigger, #361).
+        await insert(
+            admin,
+            PATCH,
+            {
+                "module": "core",
+                "target": entity_key,
+                "kind": "entity_patch",
+                "payload": json.dumps({"add_fields": [{"name": "live_field", "type": "data"}]}),
+            },
         )
         while await _names() != ["title", "live_field"]:
             if time.monotonic() - started > 5.0:

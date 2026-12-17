@@ -140,6 +140,10 @@ INSTALLED_MODULE: Final = Table(
     key=("name",),
     tenant_column=None,
 )
+#: Module patches (§10.1). Written by tests and tools; the compiler reads them.
+PATCH: Final = Table(
+    "meta.patch", columns=("module", "target", "kind", "payload", "created_at"), tenant_column=None
+)
 #: The singleton catalogue version (row ``id = 1``), part of the compiled cache key.
 METADATA_VERSION: Final = Table(
     "meta.metadata_version", columns=("version", "updated_at"), tenant_column=None
