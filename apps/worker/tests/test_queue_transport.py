@@ -263,9 +263,7 @@ async def test_pop_skips_invisible_messages(worker: asyncpg.Connection, seed: Pr
 
 
 async def test_concurrent_consumers_never_share_a_message(seed: ProbeSeed) -> None:
-    """Four consumers claim in parallel, each on its own connection: every
-    message is delivered exactly once.
-    """
+    """Four consumers on their own connections: every message is delivered once."""
     connections = [await asyncpg.connect(WORKER_DSN) for _ in range(4)]
     try:
         sent = [await seed.send(connections[0], {"n": n}) for n in range(40)]
@@ -292,8 +290,10 @@ async def test_concurrent_consumers_never_share_a_message(seed: ProbeSeed) -> No
 async def test_rolled_back_claim_replays_the_message(
     worker: asyncpg.Connection, seed: ProbeSeed
 ) -> None:
-    """A crash between read and archive: the claim rolls back, the message is
-    visible again and ``read_ct`` counts only the replayed read.
+    """A crash between read and archive replays the message.
+
+    The claim rolls back: the message is visible again and ``read_ct``
+    counts only the replayed read.
     """
     msg_id = await seed.send(worker)
 
@@ -308,9 +308,7 @@ async def test_rolled_back_claim_replays_the_message(
 
 
 async def test_lease_runs_on_the_wall_clock(worker: asyncpg.Connection, seed: ProbeSeed) -> None:
-    """Inside a long transaction the lease still expires: vt is set from
-    ``clock_timestamp()``, not the transaction start.
-    """
+    """Inside a long transaction the lease runs from ``clock_timestamp()``, not its start."""
     msg_id = await seed.send(worker)
     async with worker.transaction():
         await asyncio.sleep(1.1)
@@ -382,9 +380,7 @@ async def test_create_queue_is_idempotent_and_accepts_47_characters(
 async def test_grant_edges(
     worker: asyncpg.Connection, engine: asyncpg.Connection, seed: ProbeSeed
 ) -> None:
-    """The engine sends only to the queues its modules granted, never reads;
-    only the owner creates queues.
-    """
+    """The engine only sends, to its granted queues; only the owner creates queues."""
     msg_id = await job_queue.send(engine, "default", {"t": seed.marker})
     assert await job_queue.delete(worker, "default", msg_id) is True
     with pytest.raises(asyncpg.InsufficientPrivilegeError):
