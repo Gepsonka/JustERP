@@ -35,3 +35,27 @@ path = "apps/api/src/erp_api/platform.py"
 scope = "_run_uninstall"
 reason = "Uninstall disables a module for every tenant in one statement; the typed write API scopes each write to one tenant."
 findings = 1
+
+[[allow]]
+path = "packages/erp-core/src/erp_core/queue.py"
+scope = "send"
+reason = "A queue send sets the visibility on the wall clock (clock_timestamp(), which no write expression renders) and returns only msg_id, the one column the engine's queue grant lets it read back."
+findings = 1
+
+[[allow]]
+path = "packages/erp-core/src/erp_core/queue.py"
+scope = "read"
+reason = "Claiming a batch is one UPDATE over a FOR UPDATE SKIP LOCKED sub-select that pushes the visibility on the wall clock: concurrent consumers never get the same message."
+findings = 1
+
+[[allow]]
+path = "packages/erp-core/src/erp_core/queue.py"
+scope = "archive"
+reason = "Archiving moves the message in one statement (DELETE ... RETURNING feeding the archive INSERT), so the delete and the archive row commit together."
+findings = 1
+
+[[allow]]
+path = "packages/erp-core/src/erp_core/queue.py"
+scope = "pop"
+reason = "Popping deletes the oldest visible message through a FOR UPDATE SKIP LOCKED sub-select in one statement."
+findings = 1

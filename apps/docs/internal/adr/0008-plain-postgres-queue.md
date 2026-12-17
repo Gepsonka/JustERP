@@ -66,6 +66,20 @@ worker relied on.
   `053_queue_functions_test.sql` covers send/read/vt/archive and
   crash-replay; two-session concurrency lives in
   `apps/worker/tests/test_queue_transport.py`.
+- **Update (issue #361, epic #364):** the `queue.*` SQL functions moved
+  into Python, `erp_core.queue` (`create_queue`, `send`, `read`,
+  `archive`, `delete`, `pop`, `valid_queue_name`), over the same tables
+  with the same semantics (`FOR UPDATE SKIP LOCKED` claims in one
+  statement, wall-clock visibility, `read_ct`, archive moves, the
+  47-character name rule, which the registry keeps as a plain `CHECK`).
+  An unknown queue raises `QueueError`. Grants are table privileges only:
+  the engine holds INSERT plus `SELECT (msg_id)` on `q_default` /
+  `q_webhooks`, the worker row access on every queue table. `pop` is no
+  longer owner-only: the worker could always delete messages. The
+  outbox wake-up (`outbox_events`) is published by the engine after
+  commit instead of a trigger. The semantics tests are in
+  `apps/worker/tests/test_queue_transport.py`; pgTAP only asserts the
+  schema holds no functions.
 - Swapping backends later is still contained behind the `queue.*` API:
   its users are the dispatcher and runner, the engine send helpers
   (`erp_notifications/queue.py`, `erp_webhooks/delivery.py`), both

@@ -28,6 +28,7 @@ import httpx
 import pytest
 import pytest_asyncio
 from erp_api.main import create_app
+from erp_core import queue as job_queue
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.events import WorkerEvent
@@ -260,7 +261,7 @@ async def _archive_tenant_messages(admin: asyncpg.Connection, tenant_ids: list[s
             tenant_ids,
         )
         for row in msg_ids:
-            await admin.execute("SELECT queue.archive($1::text, $2::bigint)", queue, row["msg_id"])
+            await job_queue.archive(admin, queue, row["msg_id"])
 
 
 @pytest_asyncio.fixture(autouse=True)

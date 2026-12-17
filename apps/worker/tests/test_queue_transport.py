@@ -131,7 +131,9 @@ async def seed(admin: asyncpg.Connection) -> AsyncIterator[ProbeSeed]:
 
 def _body(row: QueueMessage | asyncpg.Record) -> dict[str, Any]:
     message = row.message if isinstance(row, QueueMessage) else row["message"]
-    return json.loads(message) if isinstance(message, str) else dict(message)
+    assert isinstance(message, str)
+    body: dict[str, Any] = json.loads(message)
+    return body
 
 
 async def _read_mine(

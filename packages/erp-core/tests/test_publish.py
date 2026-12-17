@@ -15,7 +15,7 @@ import contextlib
 import json
 import os
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from uuid import UUID
 
@@ -24,6 +24,7 @@ import pytest
 import pytest_asyncio
 from erp_core.data import RowChange, WriteEvent, delete, insert, update, write_hooks
 from erp_core.data.publish import PublishScope, publish, publishing_transaction
+from erp_core.data.write_hooks import WriteOp
 from erp_core.db import close_pool, engine_transaction_for
 from erp_core.kernel.meta_changed import (
     META_CHANGED_CHANNEL,
@@ -35,6 +36,7 @@ from erp_core.metadata.sync import ENTITY, INSTALLED_MODULE, PATCH, bump_metadat
 from erp_core.outbox import OUTBOX_CHANNEL
 from erp_core.tables import CUSTOMIZATION, TENANT_MODULE
 from erp_core.testing import create_identity_user, delete_identity_user, record_published
+from erp_core.testing.notifications import PublishedMessage
 
 ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 REPO = Path(__file__).resolve().parents[3]
@@ -173,7 +175,7 @@ async def test_hook_payload_matches_the_trigger(
         sent.append((channel, payload))
 
     monkeypatch.setattr("erp_core.kernel.meta_changed.publish", fake_publish)
-    op = "delete" if new is None else "insert"
+    op: WriteOp = "delete" if new is None else "insert"
     event = WriteEvent(table, op, "after", [RowChange(old, new)], _Recorder())
     await publish_on_meta_write(event)
     assert [(channel, json.loads(payload)) for channel, payload in sent] == [
@@ -349,7 +351,7 @@ async def tenant(admin: asyncpg.Connection) -> AsyncIterator[UUID]:
         await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant_id)
 
 
-def _is_scope(expected: dict[str, str | None]) -> object:
+def _is_scope(expected: dict[str, str | None]) -> Callable[[PublishedMessage], bool]:
     return lambda m: m.channel == META_CHANGED_CHANNEL and m.json() == expected
 
 

@@ -71,43 +71,6 @@ QUEUES: Final = Table("queue.queues", columns=("created_at",), key=("name",), te
 _MESSAGE_COLUMNS: Final = ("read_ct", "enqueued_at", "vt", "message")
 
 
-#: The statements the typed write API cannot express; ``{q}`` is the message
-#: table, ``{a}`` the archive table (quoted identifiers of a checked name).
-_SEND: Final = (
-    "INSERT INTO {q} (vt, message)"
-    " VALUES (clock_timestamp() + make_interval(secs => $1::double precision), $2::jsonb)"
-    " RETURNING msg_id"
-)
-_READ: Final = (
-    "WITH claimed AS ("
-    " SELECT c.msg_id FROM {q} AS c"
-    " WHERE c.vt <= clock_timestamp()"
-    " ORDER BY c.msg_id LIMIT $1 FOR UPDATE SKIP LOCKED)"
-    " UPDATE {q} AS q"
-    " SET vt = clock_timestamp() + make_interval(secs => $2::double precision),"
-    " read_ct = q.read_ct + 1"
-    " FROM claimed WHERE q.msg_id = claimed.msg_id"
-    " RETURNING q.msg_id, q.read_ct, q.enqueued_at, q.vt, q.message"
-)
-_ARCHIVE: Final = (
-    "WITH moved AS ("
-    " DELETE FROM {q} WHERE msg_id = $1"
-    " RETURNING msg_id, read_ct, enqueued_at, vt, message)"
-    " INSERT INTO {a} (msg_id, read_ct, enqueued_at, vt, message)"
-    " SELECT msg_id, read_ct, enqueued_at, vt, message FROM moved"
-    " RETURNING msg_id"
-)
-_POP: Final = (
-    "WITH candidate AS ("
-    " SELECT c.msg_id FROM {q} AS c"
-    " WHERE c.vt <= clock_timestamp()"
-    " ORDER BY c.msg_id LIMIT 1 FOR UPDATE SKIP LOCKED)"
-    " DELETE FROM {q} AS q USING candidate"
-    " WHERE q.msg_id = candidate.msg_id"
-    " RETURNING q.msg_id, q.read_ct, q.enqueued_at, q.vt, q.message"
-)
-
-
 class QueueError(ValueError):
     """An invalid or unknown queue name, or an invalid read argument."""
 
@@ -162,12 +125,6 @@ def _tables(name: str) -> tuple[Table, Table]:
         tenant_column=None,
     )
     return messages, archived
-
-
-def _sql(template: str, queue: str) -> str:
-    """``template`` for the (already checked) ``queue``."""
-    messages, archived = _tables(queue)
-    return template.format(q=messages.qualified, a=archived.qualified)
 
 
 @contextmanager
@@ -230,7 +187,9 @@ async def send(
         rows = await raw_write(
             connection,
             messages,
-            _sql(_SEND, queue),
+            f"INSERT INTO {messages.qualified} (vt, message)"  # noqa: S608 quoted name of a checked queue
+            " VALUES (clock_timestamp() + make_interval(secs => $1::double precision), $2::jsonb)"
+            " RETURNING msg_id",
             float(delay_seconds or 0),
             _json_text(message),
             op="insert",
@@ -256,7 +215,15 @@ async def read(connection: Any, queue: str, *, vt: int, qty: int) -> list[QueueM
         rows = await raw_write(
             connection,
             messages,
-            _sql(_READ, queue),
+            "WITH claimed AS ("  # noqa: S608 quoted name of a checked queue
+            f" SELECT c.msg_id FROM {messages.qualified} AS c"
+            " WHERE c.vt <= clock_timestamp()"
+            " ORDER BY c.msg_id LIMIT $1 FOR UPDATE SKIP LOCKED)"
+            f" UPDATE {messages.qualified} AS q"
+            " SET vt = clock_timestamp() + make_interval(secs => $2::double precision),"
+            " read_ct = q.read_ct + 1"
+            " FROM claimed WHERE q.msg_id = claimed.msg_id"
+            " RETURNING q.msg_id, q.read_ct, q.enqueued_at, q.vt, q.message",
             qty,
             float(vt),
             op="update",
@@ -269,12 +236,17 @@ async def archive(connection: Any, queue: str, msg_id: int) -> bool:
 
     One statement: the delete and the archive insert commit together.
     """
-    messages, _ = _tables(_checked(queue))
+    messages, archived = _tables(_checked(queue))
     with _known(queue):
         rows = await raw_write(
             connection,
             messages,
-            _sql(_ARCHIVE, queue),
+            "WITH moved AS ("  # noqa: S608 quoted names of a checked queue
+            f" DELETE FROM {messages.qualified} WHERE msg_id = $1"
+            " RETURNING msg_id, read_ct, enqueued_at, vt, message)"
+            f" INSERT INTO {archived.qualified} (msg_id, read_ct, enqueued_at, vt, message)"
+            " SELECT msg_id, read_ct, enqueued_at, vt, message FROM moved"
+            " RETURNING msg_id",
             msg_id,
             op="delete",
         )
@@ -299,7 +271,13 @@ async def pop(connection: Any, queue: str) -> QueueMessage | None:
         rows = await raw_write(
             connection,
             messages,
-            _sql(_POP, queue),
+            "WITH candidate AS ("  # noqa: S608 quoted name of a checked queue
+            f" SELECT c.msg_id FROM {messages.qualified} AS c"
+            " WHERE c.vt <= clock_timestamp()"
+            " ORDER BY c.msg_id LIMIT 1 FOR UPDATE SKIP LOCKED)"
+            f" DELETE FROM {messages.qualified} AS q USING candidate"
+            " WHERE q.msg_id = candidate.msg_id"
+            " RETURNING q.msg_id, q.read_ct, q.enqueued_at, q.vt, q.message",
             op="delete",
         )
     return QueueMessage.from_row(rows[0]) if rows else None

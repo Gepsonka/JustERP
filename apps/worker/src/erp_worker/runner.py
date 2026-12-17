@@ -572,7 +572,7 @@ async def consume_queue(
             )
             for row in rows:
                 try:
-                    body = json.loads(row.message)
+                    body = json.loads(row.message or "")
                 except (TypeError, ValueError):
                     logger.warning("unparseable body on %s; archiving", queue)
                     await job_queue.archive(connection, queue, row.msg_id)
