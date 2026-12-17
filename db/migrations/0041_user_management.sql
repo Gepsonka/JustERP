@@ -294,4 +294,3 @@ grant execute on function core.list_tenant_users(uuid) to erp_engine;
 grant execute on function core.list_user_sessions(uuid) to erp_engine;
 grant execute on function core.revoke_user_sessions(uuid) to erp_engine;
 grant execute on function core.my_pending_invitations(text) to erp_engine;
-
