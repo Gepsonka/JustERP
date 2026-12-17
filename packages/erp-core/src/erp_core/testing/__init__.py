@@ -26,6 +26,7 @@ from erp_core.testing.memory import (
     memory_engine,
     override_documents,
 )
+from erp_core.testing.notifications import PublishedMessages, record_published
 from erp_core.testing.tables import InMemoryTables, MemoryTransaction, NoDatabaseError
 
 if TYPE_CHECKING:
@@ -39,12 +40,14 @@ __all__ = [
     "IntegrationHost",
     "MemoryTransaction",
     "NoDatabaseError",
+    "PublishedMessages",
     "clear_module_enabled_cache",
     "create_app",
     "create_identity_user",
     "delete_identity_user",
     "memory_engine",
     "override_documents",
+    "record_published",
 ]
 
 
