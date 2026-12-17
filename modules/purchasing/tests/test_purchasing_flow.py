@@ -663,8 +663,8 @@ async def test_empty_order_cannot_approve(purchasing_tenants: dict[str, Any]) ->
 async def test_completed_order_etag_moves_with_status(purchasing_tenants: dict[str, Any]) -> None:
     """A receipt completing the order must move its ETag (issue #274, round 5).
 
-    The receipt submit updates the order status with raw SQL; the platform
-    version trigger bumps the row, so a conditional GET with the old
+    The receipt submit updates the order status through the data layer; the
+    kernel's version rule bumps the row, so a conditional GET with the old
     ``If-None-Match`` answers 200 with the new status and ETag — never a
     stale 304 — and the fresh ETag still 304s.
     """

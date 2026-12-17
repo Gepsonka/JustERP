@@ -110,12 +110,23 @@ async def _order_id_by_name(connection: Any, *, tenant_id: UUID, name: str) -> U
 
 ORDER_TABLE: Final = Table(
     "purchasing.purchase_order",
-    columns=("subtotal", "tax_total", "grand_total", "approval_cents", "status"),
+    columns=(
+        "subtotal",
+        "tax_total",
+        "grand_total",
+        "approval_cents",
+        "status",
+        "version",
+        "modified_at",
+    ),
 )
 ORDER_LINE_TABLE: Final = Table(
-    "purchasing.purchase_order_line", columns=("amount", "rate", "tax_rate")
+    "purchasing.purchase_order_line",
+    columns=("amount", "rate", "tax_rate", "version", "modified_at"),
 )
-RECEIPT_TABLE: Final = Table("purchasing.purchase_receipt", columns=("stock_entry",))
+RECEIPT_TABLE: Final = Table(
+    "purchasing.purchase_receipt", columns=("stock_entry", "version", "modified_at")
+)
 
 
 async def _order_lines(connection: Any, *, tenant_id: UUID, order_id: UUID) -> list[dict[str, Any]]:
@@ -135,7 +146,7 @@ async def lock_order(connection: Any, *, tenant_id: UUID, order_id: UUID) -> Non
     """Take the order's row lock for one receipt submit or cancel.
 
     Received quantities live as the aggregate over submitted receipts
-    (never as stored counters: the child lifecycle trigger freezes
+    (never as stored counters: the kernel's child lifecycle rule freezes
     order lines once the order submits), so concurrent receipts for
     the same order serialize here instead of over-receiving. The lock
     releases at transaction end, covering the whole submit/cancel.

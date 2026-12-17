@@ -6,8 +6,8 @@
 -- StockEntryLine) are ordinary metadata-driven entities. The stock
 -- ledger is the append-only `stock_ledger_entry` table wired through
 -- `core.apply_ledger_standards` (tenant_id column, engine
--- grants, audit trigger, posting-link columns, and the ledger_immutable
--- trigger that rejects UPDATE and DELETE for every role), with the
+-- grants, audit trigger and posting-link columns; the kernel's ledger
+-- rule, a kernel write hook, refuses UPDATE and DELETE), with the
 -- generated `stock_ledger_entry_balance` cache exposed as the read-only
 -- `inventory.Bin` entity. `inventory.reorder_state` is engine-internal
 -- (no metadata entity, like the webhook secrets): the reorder job tracks

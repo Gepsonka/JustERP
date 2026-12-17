@@ -313,6 +313,47 @@ tenant_in_conflict=...)`. They return the stored rows as dicts
   With `tenant_in_conflict=False` a before hook of an upsert may see
   `RowChange(None, proposed)` for a row that is then neither inserted nor
   updated, because another tenant holds the key.
+- **Document rules.** On every entity table the kernel registers its own
+  hooks (`erp_core.kernel.document_guards`), and its before hooks run
+  before yours (a kernel re-check after yours judges and bumps again what
+  your before hook assigned): submitted and cancelled documents change only their
+  `allow_on_submit` fields, `workflow_state` and bookkeeping, and only
+  drafts are deleted; child rows change only under a draft parent of the
+  same tenant (the parents are locked `FOR SHARE`); ledger entries are
+  append-only; tree parents stay live, same-tenant, acyclic and within
+  `max_depth`; and an update or upsert that changes content without
+  assigning `version` gets `version + 1` and `modified_at = now()`, so
+  ETags and `If-Match` stay truthful. A table you declare for an entity
+  table therefore lists `version` and `modified_at` among its `columns`. A
+  refusal is a `DocumentRuleError` (a `ValidationError`: a 400 naming the
+  entity, "rejected by the database", code `invalid`); its `reason` holds
+  the rule's message. Know three consequences:
+  - The version bump is one assignment for the whole statement: when any
+    row of an `update_where` batch changes content, every row of it is
+    bumped, so a client holding the ETag of an unchanged row of that batch
+    gets a 412 on its next `If-Match` write. Update rows one by one where
+    that matters.
+  - Tree writes (a new or moved parent) of one tenant serialise on its
+    `core.tenant` row (`FOR NO KEY UPDATE`), across all tree tables of
+    the tenant, so two concurrent re-parentings cannot close a cycle.
+  - A `raw_write` update shows its new rows only after the statement, so
+    the kernel judges it (and bumps its version with a follow-up update)
+    in the after phase, after your after hooks; a refusal still undoes it.
+- **Document rules on your own tables** (SDK 1.2.0). A module table that
+  is no entity but carries the standard document columns can keep the
+  kernel's rules: call
+  `sdk.register_document_rules(TABLE, lifecycle=True, version=True)` once,
+  next to the table's declaration (idempotent). `lifecycle` lets only drafts
+  (`docstatus` 0) be deleted; `version` bumps `version` and stamps
+  `modified_at` on a content change, so declare both columns. They are
+  kernel rules and hold for every tenant, as Printing does for its print
+  batch, format version and log tables. An entity table refuses it: the
+  catalog holds its rules.
+- **Writing outside a request or job.** Engine transactions load the
+  kernel's catalog-driven hooks (the document rules above) themselves. A
+  module path that writes entity tables on a connection of its own (a CLI
+  command, an apply step) awaits `sdk.ensure_catalog_hooks(connection)`
+  first; `on_install` runs after the engine did.
 - **Escape hatch.** A statement the API cannot express (`INSERT ... SELECT`,
   a purge with a sub-select) runs through `sdk.raw_write(conn, table, sql,
 *args, op=..., pre_read=...)`, which returns what the statement returns

@@ -26,7 +26,9 @@ __all__ = ["InventoryModule", "module"]
 
 logger = logging.getLogger(__name__)
 
-WAREHOUSE_TABLE = Table("inventory.warehouse", columns=("name", "warehouse_name", "owner_id"))
+WAREHOUSE_TABLE = Table(
+    "inventory.warehouse", columns=("name", "warehouse_name", "owner_id", "version", "modified_at")
+)
 
 
 class InventoryModule(Module):

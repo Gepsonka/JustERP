@@ -68,12 +68,17 @@ FISCAL_PERIOD_TABLE: Final = Table(
         "owner_id",
         "created_by",
         "modified_by",
+        "version",
+        "modified_at",
     ),
 )
 FISCAL_YEAR_TABLE: Final = Table(
-    "accounting.fiscal_year", columns=("is_closed", "closed_by", "closed_at")
+    "accounting.fiscal_year",
+    columns=("is_closed", "closed_by", "closed_at", "version", "modified_at"),
 )
-JOURNAL_ENTRY_TABLE: Final = Table("accounting.journal_entry", columns=("is_closing_entry",))
+JOURNAL_ENTRY_TABLE: Final = Table(
+    "accounting.journal_entry", columns=("is_closing_entry", "version", "modified_at")
+)
 
 
 @dataclass(frozen=True, slots=True)

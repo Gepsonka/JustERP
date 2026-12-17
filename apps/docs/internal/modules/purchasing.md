@@ -25,7 +25,7 @@ changes must keep.
   nullable): the write path would otherwise store explicit NULLs or
   trip Pydantic serializer warnings on integer defaults, and the order
   hooks fill every one of them in the same transaction. There is no
-  stored `received_qty`: the child lifecycle trigger freezes order
+  stored `received_qty`: the kernel's child lifecycle rule freezes order
   lines once the order submits (migration `0003` dropped the column),
   so received quantities are the live aggregate over submitted receipts
   (see `remaining_for_order`).
@@ -81,7 +81,7 @@ sees computed money). Each write recomputes every line `amount`
 header `subtotal`/`tax_total`/`grand_total`/`approval_cents` (rounded
 per-line slices), overwriting whatever the client sent. A `before_update`
 hook refuses direct `status` edits: the field is `allow_on_submit` (the
-only way the lifecycle trigger permits the receipt hooks' SQL on
+only way the kernel's lifecycle rule permits the receipt hooks' writes on
 submitted orders) but engine-managed, and only the hooks move it.
 
 ## Approval and receiving

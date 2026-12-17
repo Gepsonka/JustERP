@@ -25,6 +25,7 @@ from uuid import UUID
 from erp_core.data.connection import TenantConnection
 from erp_core.data.writes import NOW, Excluded, In, update_where, upsert_many
 from erp_core.db import EngineConnection
+from erp_core.kernel.catalog_hooks import ensure_catalog_hooks
 from erp_core.modules.activation import DisablePlan, EnablePlan
 from erp_core.modules.errors import ModuleActivationError
 from erp_core.modules.registration import Module
@@ -103,6 +104,9 @@ async def apply_enable_plan(
     """
     first_time: list[str] = []
     scoped = _scope(connection, tenant_id)
+    # on_install seeds write entity tables, from any process (CLI, platform
+    # routes): the kernel's catalog hooks must be in place first.
+    await ensure_catalog_hooks(scoped)
     try:
         async with scoped.transaction():
             existing: dict[str, str] = {}

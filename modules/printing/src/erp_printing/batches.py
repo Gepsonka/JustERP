@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from typing import Any, Final
 from uuid import UUID
 
-from erp_core.sdk import NOW, Column, Increment, Lt, Table, update
+from erp_core.sdk import NOW, Column, Increment, Lt, Table, register_document_rules, update
 from erp_core.storage import S3Settings, attachment_key, get_s3_client, presigned_get_url
 
 from erp_printing.pdf import PdfUnavailableError
@@ -161,6 +161,9 @@ PRINT_BATCH: Final = Table(
         "deleted_at",
     ),
 )
+# Not an entity, but document-shaped: it keeps the kernel's draft-only
+# delete and version bump the platform triggers gave it (issue #358).
+register_document_rules(PRINT_BATCH, lifecycle=True, version=True)
 
 
 async def claim_batch(connection: Any, *, batch_id: UUID, tenant_id: UUID) -> BatchState | None:

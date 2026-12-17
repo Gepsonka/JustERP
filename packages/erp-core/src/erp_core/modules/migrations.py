@@ -35,6 +35,7 @@ from typing import Final
 import asyncpg
 
 from erp_core.data.writes import Table, insert, update
+from erp_core.kernel.catalog_hooks import mark_catalog_hooks_stale
 from erp_core.modules.errors import ModuleError
 
 __all__ = [
@@ -240,6 +241,9 @@ async def apply_module_migrations(
                     MODULE_MIGRATIONS,
                     {"module": module, "filename": name, "checksum": digests[name]},
                 )
+        if fresh:
+            # New tables or columns: the catalog hooks are read again.
+            mark_catalog_hooks_stale()
         return MigrationResult(
             module=module, applied=tuple(fresh), warnings=warnings, total_files=len(files)
         )

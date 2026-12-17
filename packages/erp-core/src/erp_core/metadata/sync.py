@@ -43,6 +43,7 @@ from erp_core.data.writes import (
     upsert,
 )
 from erp_core.errors import ValidationError
+from erp_core.kernel.catalog_hooks import reload_catalog_hooks
 from erp_core.metadata.indexes import drop_field_index, ensure_field_index, field_needs_index
 from erp_core.naming import is_fixed_series, validate_naming_rule
 from erp_core.permissions import RIGHTS
@@ -390,7 +391,8 @@ def _validate_tree(tree: Any, fields: list[Any], data: Mapping[str, Any], source
     The parent must name a stored ``link`` column field whose target is
     the entity itself; a tree is never a child table or a singleton
     (child rows carry their own parent linkage, a singleton row has no
-    siblings to order). The database trigger enforces the rest
+    siblings to order). The kernel's tree rule
+    (:mod:`erp_core.kernel.document_guards`) enforces the rest
     (tenant-local parents, no cycles, depth) at write time.
     """
     entity_name = data.get("entity", "?")
@@ -1154,8 +1156,9 @@ async def _sync_tree_standards(
 
     The engine's DDL path for tree entities: after module migrations add
     the parent column, the sync installs the ``(tenant_id, parent)`` index
-    and the ``tree_integrity`` trigger (or unwires both when an entity
-    stops declaring ``tree``). Helpers are idempotent and validate
+    (or drops it when an entity stops declaring ``tree``); the tree rule
+    itself is a kernel write hook, reloaded from the catalog after the
+    sync. Helpers are idempotent and validate
     identifiers server-side. Tables that do not exist yet (metadata-only
     sync callers) are skipped: the next sync with the table present
     wires them.
@@ -1483,6 +1486,11 @@ async def _sync_in_transaction(
         await conn.execute("select pg_notify($1, $2)", _NOTIFY_CHANNEL, metadata.module)
     else:
         version = await _current_version(conn)
+    if changed:
+        # The catalog moved: this process writes the new entity tables
+        # with their document rules from here on (other processes reload
+        # on the meta_changed notification).
+        await reload_catalog_hooks(conn)
     return SyncResult(
         module=metadata.module,
         changed=changed,

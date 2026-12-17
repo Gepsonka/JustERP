@@ -88,7 +88,7 @@ say so in your report instead of doing it.
 ## Table-wide backfills
 
 A platform migration that loops over every entity table (for example
-`0056_version_bump_trigger.sql`, which installs a trigger on each one)
+`0024_entity_indexes.sql`, which re-applies the entity standards to each)
 takes brief table-level DDL locks table by table. On a hosted database
 with live traffic, apply it in a low-traffic window: concurrent writes
 to a table wait behind its lock for milliseconds, and the migration holds

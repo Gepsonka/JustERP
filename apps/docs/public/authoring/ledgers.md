@@ -55,8 +55,10 @@ field list, so a patch that drops a dimension fails the compile):
 
 The module migration creates **two** tables. The entry table goes through
 the ledger helper (standard columns, unique `(tenant_id, id)`, engine grants, audit
-trigger, posting-link columns, and the `ledger_immutable` trigger that
-rejects `UPDATE` and `DELETE` for every role):
+trigger and posting-link columns). Declaring `ledger` in the entity YAML
+makes the rows append-only: the kernel's ledger rule (a write hook,
+`erp_core.kernel.document_guards`) rejects every `UPDATE` and `DELETE`
+through the data layer:
 
 ```sql
 select core.create_entity_table('inventory', 'stock_entry', false);
@@ -70,8 +72,8 @@ select core.apply_ledger_standards('inventory', 'stock_entry');
 ```
 
 The generated `<table>_balance` cache is an ordinary entity table — the
-posting service and the rebuild job write it, so it must **not** carry the
-ledger trigger — with one row per dimension combination plus the unique
+posting service and the rebuild job write it, so it is **not** a ledger
+entity — with one row per dimension combination plus the unique
 constraint the upsert needs:
 
 ```sql

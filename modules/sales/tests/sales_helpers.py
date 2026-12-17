@@ -131,8 +131,8 @@ async def cleanup_tenant(admin: asyncpg.Connection, tenant_id: UUID, user_ids: l
 
     Submitted sales documents and their lines stay (like submitted stock
     entries, the lifecycle guards freeze them), and so do the ledger rows
-    the deliveries posted (the ``ledger_immutable`` trigger rejects DELETE
-    for every role, by design). Everything left behind is tenant-scoped
+    the deliveries posted (the kernel's ledger rule refuses DELETE, by
+    design). Everything left behind is tenant-scoped
     and the tenant itself is deleted, so nothing leaks across tests.
     """
     for parent, line in (

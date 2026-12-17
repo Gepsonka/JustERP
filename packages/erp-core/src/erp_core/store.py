@@ -64,6 +64,7 @@ from erp_core.filters import (
     compile_to_sql,
     tree_scope_for_table,
 )
+from erp_core.kernel.document_guards import DocumentTable, register_document_table
 
 if TYPE_CHECKING:
     from erp_core.metadata.compiler import CompiledEntity
@@ -140,13 +141,17 @@ def entity_write_table(entity: CompiledEntity) -> Table:
 
     The one definition the store and the generic API share: the entity's
     stored columns (``storage: column``, virtual types excluded) plus the
-    standard document columns. Built once per table and column set.
+    standard document columns. Built once per table and column set. It
+    also registers the entity's document rules (lifecycle, child, ledger,
+    tree, version: :mod:`erp_core.kernel.document_guards`) if this process
+    has not yet.
     """
     columns = tuple(
         field.name
         for field in entity.fields
         if field.storage != "custom" and field.type not in _VIRTUAL_TYPES
     )
+    register_document_table(DocumentTable.from_compiled(entity))
     return _entity_write_table(entity.table, columns)
 
 

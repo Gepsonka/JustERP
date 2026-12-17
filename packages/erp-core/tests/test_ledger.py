@@ -25,8 +25,14 @@ import asyncpg
 import pytest
 import pytest_asyncio
 from erp_core import errors
-from erp_core.data import TenantConnection
+from erp_core.data import Column, Table, TenantConnection, delete_where, update_where
 from erp_core.db import close_pool, engine_transaction_for_job
+from erp_core.kernel.document_guards import (
+    DocumentRuleError,
+    DocumentTable,
+    register_document_table,
+    unregister_document_table,
+)
 from erp_core.ledger import (
     LedgerEntry,
     post_entries,
@@ -530,45 +536,38 @@ async def test_reverse_cross_tenant_is_not_found(
 
 
 async def test_ledger_rows_reject_update_and_delete(
-    admin: asyncpg.Connection, engine_pool: asyncpg.Pool, tenants: tuple[UUID, UUID]
+    engine_pool: asyncpg.Pool, tenants: tuple[UUID, UUID]
 ) -> None:
-    """UPDATE/DELETE are refused for the engine role and the table owner."""
+    """UPDATE/DELETE of ledger rows are refused on every write path (kernel rule, #358)."""
     tenant_a, _ = tenants
     source_id = uuid.uuid4()
-    async with engine_transaction_for_job(tenant_id=tenant_a, pool=engine_pool) as tx:
-        await post_entries(
-            tx.connection,
-            tenant_id=tenant_a,
-            entity_key=FLOW,
-            source_entity="t99.Source",
-            source_id=source_id,
-            entries=[_entry("north", "a", 5, 50)],
-        )
-    async with engine_transaction_for_job(tenant_id=tenant_a, pool=engine_pool) as tx:
-        with pytest.raises(asyncpg.RaiseError, match="append-only"):
-            await tx.connection.execute(
-                "UPDATE t99.flow SET qty = 6 WHERE tenant_id = $1", tenant_a
+    register_document_table(DocumentTable("t99.flow", FLOW, ledger=True))
+    register_document_table(DocumentTable("t99.flow_balance", "t99.FlowBalance"))
+    entries = Table("t99.flow", columns=("qty",), register=False)
+    try:
+        async with engine_transaction_for_job(tenant_id=tenant_a, pool=engine_pool) as tx:
+            await post_entries(
+                tx.connection,
+                tenant_id=tenant_a,
+                entity_key=FLOW,
+                source_entity="t99.Source",
+                source_id=source_id,
+                entries=[_entry("north", "a", 5, 50)],
             )
-    async with engine_transaction_for_job(tenant_id=tenant_a, pool=engine_pool) as tx:
-        with pytest.raises(asyncpg.RaiseError, match="append-only"):
-            await tx.connection.execute("DELETE FROM t99.flow WHERE tenant_id = $1", tenant_a)
-
-    # The table owner (superuser) is refused too: the trigger fires per row.
-    # Each refused statement runs in its own transaction: a trigger raise
-    # aborts the surrounding transaction, so sharing one would poison the
-    # statements after the first failure.
-    async def _owner_denied(statement: str) -> None:
-        async with admin.transaction():
-            with pytest.raises(asyncpg.RaiseError, match="append-only"):
-                await admin.execute(statement, tenant_a)
-
-    await _owner_denied("UPDATE t99.flow SET qty = 6 WHERE tenant_id = $1")
-    await _owner_denied("DELETE FROM t99.flow WHERE tenant_id = $1")
-    # The cache table stays writable: the service path depends on it.
-    async with engine_transaction_for_job(tenant_id=tenant_a, pool=engine_pool) as tx:
-        await tx.connection.execute(
-            "UPDATE t99.flow_balance SET qty = qty WHERE tenant_id = $1", tenant_a
-        )
+        async with engine_transaction_for_job(tenant_id=tenant_a, pool=engine_pool) as tx:
+            with pytest.raises(DocumentRuleError) as refused:
+                await update_where(tx.connection, entries, {"qty": 6}, {})
+            assert "ledger tables are append-only" in refused.value.reason
+            with pytest.raises(DocumentRuleError) as refused:
+                await delete_where(tx.connection, entries, {})
+            assert "ledger tables are append-only" in refused.value.reason
+        # The cache table stays writable: the service path depends on it.
+        balances = Table("t99.flow_balance", columns=("qty",), register=False)
+        async with engine_transaction_for_job(tenant_id=tenant_a, pool=engine_pool) as tx:
+            assert await update_where(tx.connection, balances, {"qty": Column("qty")}, {})
+    finally:
+        unregister_document_table("t99.flow")
+        unregister_document_table("t99.flow_balance")
 
 
 async def test_concurrent_postings_on_one_dimension_stay_consistent(

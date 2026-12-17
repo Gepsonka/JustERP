@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from typing import Any, Final
 from uuid import UUID
 
-from erp_core.sdk import NOW, Increment, Table, update
+from erp_core.sdk import NOW, Increment, Table, register_document_rules, update
 from erp_core.storage import S3Settings, attachment_key, get_s3_client, presigned_get_url
 
 from erp_printing.pdf import PageOptions, PdfUnavailableError
@@ -110,6 +110,8 @@ PRINT_FORMAT_VERSION: Final = Table(
         "orientation",
         "show_page_numbers",
         "show_watermark",
+        "version",
+        "modified_at",
     ),
 )
 PRINT_JOB: Final = Table(
@@ -143,8 +145,14 @@ PRINT_LOG: Final = Table(
         "format_version",
         "output_kind",
         "requested_by",
+        "version",
+        "modified_at",
     ),
 )
+# Not entities, but document-shaped: they keep the kernel's draft-only
+# delete and version bump the platform triggers gave them (issue #358).
+register_document_rules(PRINT_FORMAT_VERSION, lifecycle=True, version=True)
+register_document_rules(PRINT_LOG, lifecycle=True, version=True)
 
 #: Snapshots are pinned document JSON; cap them so one render request
 #: cannot bloat the job row.

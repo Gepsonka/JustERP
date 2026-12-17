@@ -52,6 +52,8 @@ _TAX_COLUMNS: Final = (
     "reverse_charge",
     "exemption_reason",
     "tax_account",
+    "version",
+    "modified_at",
 )
 _TAX_TABLES: Final = {
     name: Table(name, columns=_TAX_COLUMNS) for name in (SALES_INVOICE_TAX, PURCHASE_INVOICE_TAX)

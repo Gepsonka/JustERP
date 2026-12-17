@@ -55,9 +55,9 @@ documents start in the initial state. Per-state edit rights
 (`edit_roles` omitted = no restriction, `[]` = transitions only) and
 `read_only` locks run in `patch_document` before any write.
 
-The `core.enforce_lifecycle_immutable` trigger (migration 0046) allows
-`workflow_state` next to `docstatus` on submitted/cancelled rows, since
-both are engine-owned lifecycle state.
+The kernel's lifecycle rule (`erp_core.kernel.document_guards`, a write
+hook) allows `workflow_state` next to `docstatus` on submitted/cancelled
+rows, since both are engine-owned lifecycle state.
 
 ## Tenant customizations
 

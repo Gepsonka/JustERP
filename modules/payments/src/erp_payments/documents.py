@@ -70,11 +70,18 @@ BANK_STATEMENT_LINE: Final = "payments.BankStatementLine"
 #: Write-layer tables of the rows this module writes outside the lifecycle.
 ENTRY_TABLE: Final = Table(
     "payments.payment_entry",
-    columns=("status", "base_currency", "exchange_rate", "unallocated_amount", "modified_at"),
+    columns=(
+        "status",
+        "base_currency",
+        "exchange_rate",
+        "unallocated_amount",
+        "modified_at",
+        "version",
+    ),
 )
 ALLOCATION_TABLE: Final = Table(
     "payments.payment_allocation",
-    columns=("parent_id", "invoice", "invoice_base_amount", "deleted_at"),
+    columns=("parent_id", "invoice", "invoice_base_amount", "deleted_at", "version", "modified_at"),
 )
 STATEMENT_LINE_TABLE: Final = Table(
     "payments.bank_statement_line",
@@ -96,6 +103,7 @@ STATEMENT_LINE_TABLE: Final = Table(
         "created_by",
         "modified_by",
         "modified_at",
+        "version",
     ),
 )
 

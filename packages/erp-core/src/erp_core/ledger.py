@@ -25,10 +25,11 @@ balance cache, which sums the declared amounts per dimension only.
   they hold can be rebuilt, exactly.
 
 All three run inside the caller's transaction and never commit: the
-trigger guard (migration ``0048``) rejects UPDATE/DELETE on ledger rows
-for every role, and advisory locks are transaction-scoped, so a rollback
-releases everything atomically. Every query is tenant-scoped; a source
-document from another tenant reads as not found, never forbidden.
+kernel's ledger rule (:mod:`erp_core.kernel.document_guards`) rejects
+UPDATE/DELETE of ledger rows on every write path, and advisory locks are
+transaction-scoped, so a rollback releases everything atomically. Every
+query is tenant-scoped; a source document from another tenant reads as
+not found, never forbidden.
 """
 
 from __future__ import annotations
@@ -219,7 +220,7 @@ def _balance_write_table(spec: LedgerSpec) -> Table:
     """The balance cache as the write layer sees it, keyed by its dimensions (once per spec)."""
     return Table(
         f"{spec.balance_schema}.{spec.balance_table}",
-        columns=("name", *spec.dimensions, *spec.amounts),
+        columns=("name", *spec.dimensions, *spec.amounts, "version", "modified_at"),
         key=spec.dimensions,
         tenant_column="tenant_id",
         register=False,
