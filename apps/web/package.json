@@ -62,9 +62,9 @@
     "postcss-import": "^17.0.1",
     "tailwindcss": "^3.4",
     "typescript": "^5.6.3",
-    "vite": "^5.4.8",
+    "vite": "^6.4.6",
     "vite-node": "^2.1.0",
-    "vitest": "^2.1.0",
+    "vitest": "^4.1.12",
     "vitest-axe": "^0.1.0",
     "vitest-environment-justerp-jsdom": "workspace:*"
   }

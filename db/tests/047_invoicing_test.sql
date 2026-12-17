@@ -220,7 +220,6 @@ insert into invoicing.sales_invoice
 set local role erp_engine;
 
 
-
 reset role;
 grant usage on schema extensions to erp_auth; -- pgTAP functions; rolled back with the test
 set local role erp_auth;

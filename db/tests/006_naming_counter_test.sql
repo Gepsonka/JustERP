@@ -16,7 +16,6 @@ select is(
   'naming_counter primary key is (tenant_id, series_key)');
 
 
-
 -- Engine grants: full DML; nobody else gets anything.
 select table_privs_are('core', 'naming_counter', 'erp_engine',
   array['DELETE', 'INSERT', 'SELECT', 'UPDATE'],
