@@ -81,7 +81,15 @@ def test_pilot_live_pins_shared_stack_override() -> None:
     assert pinned, "pilot live job must pin PILOT_ALLOW_SHARED_STACK=1 (seed guard)"
 
 
-RUNNER = "${{ vars.CI_RUNNER || 'ubuntu-24.04' }}"
+RUNNER = "${{ vars.CI_RUNNER || 'ubicloud-standard-2' }}"
+# Heavy jobs (browsers, docker compose stacks, kind) default to the 4 vCPU Ubicloud size.
+LARGE_RUNNER = "${{ vars.CI_RUNNER || 'ubicloud-standard-4' }}"
+LARGE_JOBS = {
+    ("tests.yml", "e2e"),
+    ("tests.yml", "pilot"),
+    ("tests.yml", "selfhost"),
+    ("helm.yml", "kind"),
+}
 UV_VERSION = "0.13.11"
 
 
@@ -109,9 +117,10 @@ def _steps_using(document: dict[str, object], action: str) -> list[dict[str, Any
 def test_every_job_runner_is_switchable() -> None:
     """Every job takes its runner from the CI_RUNNER variable (issue #338).
 
-    The repository variable moves CI to another runner pool (Ubicloud)
-    without a code change; unset, the GitHub-hosted runner stays. Reusable
-    workflow calls (`uses:`) have no `runs-on`.
+    Unset, CI runs on Ubicloud: `ubicloud-standard-2`, or `ubicloud-standard-4`
+    for the heavy jobs. Setting the repository variable (for example to
+    `ubuntu-24.04`) moves every job to that runner without a code change.
+    Reusable workflow calls (`uses:`) have no `runs-on`.
     """
     for name, document in _all_workflows():
         jobs = document["jobs"]
@@ -119,7 +128,9 @@ def test_every_job_runner_is_switchable() -> None:
         for job_name, job in jobs.items():
             if "uses" in job:
                 continue
-            assert job.get("runs-on") == RUNNER, f"{name}: job {job_name} runs-on is not switchable"
+            expected = LARGE_RUNNER if (name, job_name) in LARGE_JOBS else RUNNER
+            message = f"{name}: job {job_name} runs-on is not switchable"
+            assert job.get("runs-on") == expected, message
 
 
 def test_tool_versions_are_pinned() -> None:

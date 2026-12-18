@@ -79,11 +79,11 @@ services:
         condition: service_started
     command: uvicorn erp_api.main:app --host 0.0.0.0 --port 8000
     healthcheck:
+      # CMD-SHELL, not an exec list: podman's Docker-compatible API (4.9)
+      # re-splits exec-form arguments on spaces, which breaks `python -c`.
       test:
-        - CMD
-        - python
-        - -c
-        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')
+        - CMD-SHELL
+        - python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"
       interval: 5s
       timeout: 3s
       retries: 30

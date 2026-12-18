@@ -1,0 +1,48 @@
+# Rootless podman as the container engine for CI (instead of Docker).
+#
+# `podman compose` runs the runner image's Compose v2 against podman's API
+# socket, so compose features such as `up --wait` behave as they did on
+# Docker. Docker is stopped so a step that still talks to it fails loudly.
+name: set up podman
+description: Rootless podman with its API socket, Compose v2 as the compose provider, Docker stopped.
+runs:
+  using: composite
+  steps:
+    - name: rootless podman, API socket, compose provider
+      shell: bash
+      run: |
+        set -euo pipefail
+        uid="$(id -u)"
+        runtime="/run/user/$uid"
+        # Delegate every cgroup controller to user sessions (kind's rootless
+        # nodes need cpu and io), then give this user a systemd instance
+        # (lingering): rootless healthchecks run as its transient timers,
+        # and compose `up --wait` waits on them.
+        sudo mkdir -p /etc/systemd/system/user@.service.d
+        printf '[Service]\nDelegate=yes\n' \
+          | sudo tee /etc/systemd/system/user@.service.d/delegate.conf > /dev/null
+        sudo systemctl daemon-reload
+        sudo loginctl enable-linger "$(id -un)"
+        for _ in $(seq 1 30); do [[ -S "$runtime/bus" ]] && break; sleep 1; done
+        export XDG_RUNTIME_DIR="$runtime"
+        export DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime/bus"
+        systemctl --user start podman.socket
+        provider=/usr/libexec/docker/cli-plugins/docker-compose
+        [[ -x "$provider" ]] || provider="$(command -v docker-compose)"
+        {
+          echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR"
+          echo "DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS"
+          echo "DOCKER_HOST=unix://$runtime/podman/podman.sock"
+          echo "PODMAN_COMPOSE_PROVIDER=$provider"
+          echo "PODMAN_COMPOSE_WARNING_LOGS=false"
+          # Compose builds through podman's build API (buildah), not BuildKit.
+          echo "DOCKER_BUILDKIT=0"
+          echo "COMPOSE_BAKE=false"
+        } >> "$GITHUB_ENV"
+        sudo systemctl stop docker.socket docker.service
+    - name: podman info
+      shell: bash
+      run: |
+        podman version
+        podman info --format 'cgroups {{.Host.CgroupsVersion}}: {{.Host.CgroupControllers}}'
+        podman compose version

@@ -22,18 +22,29 @@ python3 tools/ci/scopes.py --files apps/docs/internal/contributing/index.md
 
 ## Runners and pinned tools
 
-Every job in `.github/workflows/` runs on `${{ vars.CI_RUNNER || 'ubuntu-24.04' }}`.
-With the repository variable `CI_RUNNER` unset, CI uses GitHub-hosted
-`ubuntu-24.04` runners. To move CI to another runner pool, set the variable
-under Settings, Secrets and variables, Actions, Variables; no workflow change
-is needed, and deleting the variable moves CI back.
+CI runs on [Ubicloud](https://www.ubicloud.com/docs/github-actions-integration)
+runners (Ubuntu 24.04, compatible with GitHub's `ubuntu-24.04` image). Every
+job in `.github/workflows/` runs on `${{ vars.CI_RUNNER || 'ubicloud-standard-2' }}`,
+except the heavy jobs (`e2e`, `pilot`, `selfhost` in `tests.yml` and `kind` in
+`helm.yml`), which run on `${{ vars.CI_RUNNER || 'ubicloud-standard-4' }}`.
+The Ubicloud Managed Runners GitHub App must be installed on the repository
+for these labels to pick up jobs.
 
-For Ubicloud, set `CI_RUNNER` to `ubicloud-standard-4-ubuntu-2404`. The
-smaller `ubicloud-standard-2-ubuntu-2404` suits light jobs, but runner sizes
-are one value for all jobs until per-job tuning is added. Ubicloud's
-transparent cache speeds up `actions/cache` and the setup actions' caches
-without a workflow change. The first run on Ubicloud must confirm that the
-Postgres `services:` containers and Docker work.
+To move CI to another runner pool, set the repository variable `CI_RUNNER`
+under Settings, Secrets and variables, Actions, Variables (for example
+`ubuntu-24.04` to go back to GitHub-hosted runners); no workflow change is
+needed, and while it is set every job uses that one runner. Deleting the
+variable moves CI back to Ubicloud. Ubicloud's transparent cache serves
+`actions/cache` and the setup actions' caches without a workflow change.
+
+Containers in CI run on rootless podman, not Docker. Jobs that start
+containers (`db`, `upgrade`, `pilot`, `selfhost` and the Helm `kind` job)
+first run the local `.github/actions/setup-podman` action. It starts
+podman's API socket, makes `podman compose` use the runner image's Compose
+v2 (so `up --wait` behaves as it does on Docker), and stops Docker so a step
+that still calls it fails loudly. The kind job uses kind's podman provider
+(`KIND_EXPERIMENTAL_PROVIDER=podman`). `tools/ci/selfhost-smoke.sh` keeps
+`docker compose` by default; CI runs it with `COMPOSE="podman compose"`.
 
 Tool versions are pinned so a release cannot change CI behaviour:
 
