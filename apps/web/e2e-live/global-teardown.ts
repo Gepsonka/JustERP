@@ -38,7 +38,6 @@ async function globalTeardown(): Promise<void> {
   const env = {
     ...process.env,
     DATABASE_URL: databaseUrl,
-    ENGINE_DATABASE_URL: stackEnv("ENGINE_DATABASE_URL"),
     AUTH_INTERNAL_URL: stackEnv("AUTH_INTERNAL_URL"),
     AUTH_INTERNAL_SECRET: stackEnv("AUTH_INTERNAL_SECRET"),
   };

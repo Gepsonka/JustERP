@@ -44,7 +44,6 @@ create index ix_user_permission_lookup
   on core.user_permission (tenant_id, user_id);
 
 -- Engine-only; the engine scopes rows by tenant_id.
-grant select, insert, update, delete on core.user_permission to erp_engine;
 revoke all on core.user_permission from public;
 
 -- Audit: every grant, change and revocation lands in audit.change_log (§19),

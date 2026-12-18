@@ -15,10 +15,8 @@
 -- truncated response bodies.
 --
 -- The fan-out handler and the deliver job run inside engine transactions
--- (erp_engine role) and enqueue through `erp_core.queue.send`, so they
--- need INSERT plus a column-scoped SELECT on just `msg_id` of the
--- `webhooks` queue table (enough for `insert ... returning msg_id`).
--- Reads and archives stay worker-only. The queue itself is kernel
+-- and enqueue through `erp_core.queue.send`; reads and archives stay the
+-- worker's (erp_core.data.components, issue #362). The queue itself is kernel
 -- transport (platform migration 0008 creates it); the idempotent DDL
 -- below keeps this migration self-sufficient when the module installs on
 -- its own.
@@ -49,8 +47,6 @@ create table if not exists webhooks.webhook_secret (
     references webhooks.webhook_subscription (tenant_id, id) on delete cascade
 );
 
-grant usage on schema webhooks to erp_engine;
-grant select, insert, update, delete on webhooks.webhook_secret to erp_engine;
 revoke all on webhooks.webhook_secret from public;
 
 create table if not exists webhooks.delivery_log (
@@ -73,7 +69,6 @@ create table if not exists webhooks.delivery_log (
   unique (subscription_id, event_id)
 );
 
-grant select, insert, update, delete on webhooks.delivery_log to erp_engine;
 revoke all on webhooks.delivery_log from public;
 
 create index if not exists ix_delivery_log_subscription
@@ -109,5 +104,3 @@ create table if not exists queue.a_webhooks (
 -- Engine-side enqueue for webhook jobs (fan-out + retry scheduling).
 -- INSERT plus a column-scoped SELECT on just `msg_id` (enough for
 -- `insert ... returning msg_id`; the engine cannot read queued payloads).
-grant usage on schema queue to erp_engine;
-grant insert, select (msg_id) on table queue.q_webhooks to erp_engine;

@@ -1,8 +1,8 @@
 -- pgTAP: core.user_permission (User Permissions, issue #92 slice 1).
--- Follows 003_tenancy_test.sql: seeds as the table owner,
--- then runs isolation assertions as erp_engine.
+-- Follows 003_tenancy_test.sql: seeds and runs the
+-- isolation assertions as the table owner.
 begin;
-select plan(12);
+select plan(11);
 
 select has_table('core', 'user_permission', 'core.user_permission exists');
 select has_column('core', 'user_permission', 'tenant_id', 'has tenant_id');
@@ -51,8 +51,6 @@ select throws_ok(
   '23514'::char(5), null::text, 'scoped restriction needs at least one entity');
 
 -- Grants.
-select table_privs_are('core', 'user_permission', 'erp_engine',
-  array['DELETE', 'INSERT', 'SELECT', 'UPDATE'], 'engine has full DML on user permissions');
 select is_empty(
   $$select 1 from information_schema.role_table_grants
     where table_schema = 'core' and table_name = 'user_permission'

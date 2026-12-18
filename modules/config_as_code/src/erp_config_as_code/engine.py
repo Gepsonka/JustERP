@@ -1,6 +1,6 @@
 """Export, plan and apply for tenant configuration (issue #106).
 
-Three entry points, all taking an ``erp_engine``-role connection plus an
+Three entry points, all taking an engine connection plus an
 explicit ``tenant_id`` (every query filters by tenant, and the connection
 is wrapped in a :class:`~erp_core.data.TenantConnection` so the tenant
 guard checks every statement):

@@ -29,5 +29,4 @@ comment on table meta.frontend_bundle is
 -- Read only for the engine role (tenant requests list and serve bundles): this table decides which
 -- JavaScript every tenant loads, so only the platform's owner-level jobs (install, upgrade, uninstall,
 -- `erp modules publish-frontend`) write it.
-grant select on meta.frontend_bundle to erp_engine;
 revoke all on meta.frontend_bundle from public;

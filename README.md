@@ -16,7 +16,7 @@ Parity is measured by what the software can do, not by its code. JustERP is desi
 - **Apps, Odoo-style.** Everything is a module. Admins enable apps per tenant from an Apps catalog, and bridge modules (`auto_install`) connect apps without coupling them.
 - **Extend, never fork.** Modules change other modules only through declared extension points: entity and view patches, lifecycle hooks, controller mixins, services, frontend slots and widgets.
 - **No-code customization that survives upgrades.** Tenant custom fields, form layouts, workflows, permissions and print formats are stored as separate layers on top of module definitions.
-- **Multi-tenant and secure by default.** Shared database with `tenant_id` on every row, enforced by the engine: every query carries the tenant predicate, proven by a runtime guard and a CI check; composite `(tenant_id, …)` keys keep references inside one tenant. Only the engine touches business tables.
+- **Multi-tenant and secure by default.** Shared database with `tenant_id` on every row, enforced by the engine: every query carries the tenant predicate, proven by a runtime guard and a CI check; composite `(tenant_id, …)` keys keep references inside one tenant. Only the engine touches business tables: one database role, with each component's table access declared in code and checked at run time and in CI.
 - **API-first.** Everything in the UI is available through the public, versioned API, plus outbound and inbound webhooks.
 - **Ledgers you can rebuild.** Stock and accounting balances are caches derived from append-only ledgers.
 

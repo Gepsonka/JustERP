@@ -1,10 +1,10 @@
 -- pgTAP: saved reports, dashboards and report runs (issue #53).
--- The tables are tenant-scoped infrastructure: engine-only access, no
--- RLS, no client-role grants, the kind/status allowlists, and the run
+-- The tables are tenant-scoped infrastructure: no RLS, no client-role
+-- grants, the kind/status allowlists, and the run
 -- target rule. Scratch schema is t43 (created below; the name MUST match
 -- the file number). Run with `erp db test`.
 begin;
-select plan(21);
+select plan(18);
 
 create schema if not exists t43;
 
@@ -18,18 +18,12 @@ select col_not_null('reporting', 'report', 'tenant_id', 'report tenant_id is not
 select col_not_null('reporting', 'report', 'title', 'report title is not null');
 
 
-select table_privs_are('reporting', 'report', 'erp_engine',
-  array['SELECT', 'INSERT', 'UPDATE', 'DELETE'], 'engine owns report');
-select table_privs_are('reporting', 'report_run', 'erp_engine',
-  array['SELECT', 'INSERT', 'UPDATE', 'DELETE'], 'engine owns report_run');
 select ok(not has_table_privilege('public', 'reporting.report',
   'select, insert, update, delete, truncate, references, trigger'),
   'public has no privileges on report');
 select ok(not has_table_privilege('public', 'reporting.report_run',
   'select, insert, update, delete, truncate, references, trigger'),
   'public has no privileges on report_run');
-select table_privs_are('reporting', 'dashboard', 'erp_engine',
-  array['SELECT', 'INSERT', 'UPDATE', 'DELETE'], 'engine owns dashboard');
 select ok(not has_table_privilege('public', 'reporting.dashboard',
   'select, insert, update, delete, truncate, references, trigger'),
   'public has no privileges on dashboard');
@@ -52,9 +46,7 @@ select throws_ok(
      values ('00000000-0000-0000-0000-000000000000', 'RPTR-X', 'sideways') $$,
   '23514'::char(5), null::text, 'report_run rejects unknown statuses');
 
--- Engine writes (grants and constraints; tenant scoping is the engine's job).
-grant usage on schema extensions to erp_engine;
-set local role erp_engine;
+-- Engine writes (constraints; tenant scoping is the engine's job).
 insert into reporting.report (tenant_id, name, title, kind, entity_key, definition)
   values ('43434343-4343-4343-4343-434343434343', 'RPT-T43', 'T43 widgets', 'builder', 't43.Widget', '{}');
 insert into reporting.report_run (tenant_id, name, entity_key, kind, format, report_id, definition)
@@ -79,7 +71,6 @@ select throws_ok(
 -- Deleting a referenced report tombstones its runs (neither pointer
 -- set) instead of cascading: history survives, the worker reads the
 -- row as failed.
-reset role;
 delete from reporting.report
   where tenant_id = '43434343-4343-4343-4343-434343434343';
 select is(

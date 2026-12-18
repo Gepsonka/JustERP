@@ -191,9 +191,7 @@ insert into invoicing.sales_invoice
     '22222222-2222-2222-2222-222222222222',
     '22222222-2222-2222-2222-222222222222');
 
--- Engine role, like the API uses.
-grant usage on schema extensions to erp_engine; -- pgTAP functions; rolled back with the test
-set local role erp_engine;
+-- Like the API path.
 select set_config('app.user_id', '11111111-1111-1111-1111-111111111111', true);
 
 select lives_ok(
@@ -207,7 +205,6 @@ select lives_ok(
        '11111111-1111-1111-1111-111111111111')$$,
   'engine scoped to tenant A inserts its own draft');
 
-reset role;
 -- A submitted document freezes its fields and its child rows.
 insert into invoicing.sales_invoice
   (id, tenant_id, name, customer, posting_date, docstatus, owner_id, created_by, modified_by)
@@ -217,10 +214,7 @@ insert into invoicing.sales_invoice
     '11111111-1111-1111-1111-111111111111',
     '11111111-1111-1111-1111-111111111111',
     '11111111-1111-1111-1111-111111111111');
-set local role erp_engine;
 
-
-reset role;
 grant usage on schema extensions to erp_auth; -- pgTAP functions; rolled back with the test
 set local role erp_auth;
 select throws_ok(

@@ -17,7 +17,7 @@ erp modules upgrade --all          # later: only what changed, same order
 erp modules upgrade crm            # one module
 ```
 
-Both commands take `--database-url` (or `DATABASE_URL`, platform owner).
+Both commands take `--database-url` (or `DATABASE_URL`, the application role that owns the database).
 In a compose deployment run the database upgrade with the generated
 `migrate` service — never against a shared database:
 

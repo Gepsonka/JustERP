@@ -30,7 +30,6 @@ $$;
 
 revoke all on function payments.is_finite_amount(numeric)
   from public;
-grant execute on function payments.is_finite_amount(numeric) to erp_engine;
 
 -- Payment Settings: the per-tenant singleton with the account the
 -- unallocated part of a payment posts to (customer advance / supplier

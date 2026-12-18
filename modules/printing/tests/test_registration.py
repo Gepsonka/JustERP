@@ -36,8 +36,8 @@ def test_worker_handler_is_discoverable() -> None:
     ]
     spec = handlers[0][0]
     assert spec.timeout_seconds == 300.0
-    # Jobs are events here (the API cannot send to the job queues as erp_engine): no
-    # bare @job functions should exist in the module.
+    # Jobs are events here (rendering is handed to the worker through the
+    # outbox): no bare @job functions should exist in the module.
     assert discover_jobs(jobs) == []
 
 

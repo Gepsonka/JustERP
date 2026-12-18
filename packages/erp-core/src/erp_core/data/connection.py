@@ -1,7 +1,7 @@
 """The tenant-scoped connection every engine, worker and module query uses.
 
 Postgres no longer filters rows by tenant (issue #343): the engine does.
-:class:`TenantConnection` wraps the ``erp_engine`` connection of one request
+:class:`TenantConnection` wraps the engine connection of one request
 or job transaction and carries the tenant it is scoped to. Code reads
 ``tx.connection`` exactly as before (``fetch``, ``fetchrow``, ``fetchval``,
 ``execute``, ``executemany``, ``fetchmany``, ``cursor``, ``prepare``,
@@ -46,6 +46,7 @@ from types import TracebackType
 from typing import Any, Literal, Self
 from uuid import UUID
 
+from erp_core.data.components import Component, check_component_access, current_component
 from erp_core.data.tenant_sql import analyze, is_tenant_table
 
 __all__ = [
@@ -115,7 +116,14 @@ def check_tenant_scope(sql: str, args: Sequence[Any], tenant_id: UUID) -> None:
 
 
 def _guard(sql: str, rows: Iterable[Sequence[Any]], tenant_id: UUID) -> None:
-    """Apply the current mode to ``sql`` run with each of ``rows``."""
+    """Check ``sql``: the component's table access, then the tenant guard's mode.
+
+    A tenant connection is the engine's unless the code declared another
+    component (:func:`~erp_core.data.components.acting_as`). A refused table
+    always raises :class:`~erp_core.data.components.ComponentAccessError`,
+    whatever the tenant guard's mode.
+    """
+    check_component_access(analyze(sql).tables, current_component() or Component.ENGINE)
     mode = guard_mode()
     if mode == "off":
         return

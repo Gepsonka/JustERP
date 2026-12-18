@@ -151,8 +151,6 @@ setup_review_db() {
 }
 # Exported here, not inside setup_review_db: `check` runs its command in a subshell.
 export DATABASE_URL="$PG_ADMIN/$REVIEW_DB"
-export ENGINE_DATABASE_URL="postgresql://erp_engine:postgres@$PG_HOST/$REVIEW_DB"
-export WORKER_DATABASE_URL="postgresql://erp_worker:postgres@$PG_HOST/$REVIEW_DB"
 # Only the part that builds the database may drop it again (parts of one ticket run side by side).
 if want tests; then trap drop_review_db EXIT; fi
 failed=0

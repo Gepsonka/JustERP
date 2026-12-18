@@ -20,7 +20,6 @@ one without changing the plan format — see ``ARCHITECTURE.md`` §12.
 from __future__ import annotations
 
 import asyncio
-import os
 from pathlib import Path
 from uuid import UUID
 
@@ -42,13 +41,6 @@ config_app = typer.Typer(
     name="config",
     help="Move tenant configuration between deployments as versioned YAML.",
 )
-
-
-def _engine_url(value: str) -> str:
-    url = value or os.environ.get("ENGINE_DATABASE_URL", "")
-    if not url:
-        raise typer.BadParameter("set ENGINE_DATABASE_URL or pass --engine-database-url")
-    return url
 
 
 async def _tenant_id(owner: asyncpg.Connection, slug: str) -> UUID:
@@ -106,17 +98,11 @@ def export_config(
     database_url: str = typer.Option(
         "", "--database-url", envvar="DATABASE_URL", help="Postgres URL (platform owner)"
     ),
-    engine_database_url: str = typer.Option(
-        "",
-        "--engine-database-url",
-        envvar="ENGINE_DATABASE_URL",
-        help="Engine-role URL used to read tenant configuration",
-    ),
 ) -> None:
     """Export one tenant's configuration to a directory of versioned YAML."""
     target = _resolve_dir(dir, tenant)
     owner_url = resolve_database_url(database_url)
-    engine_url = _engine_url(engine_database_url)
+    engine_url = owner_url
     written = asyncio.run(_export_flow(owner_url, engine_url, tenant, target))
     typer.echo(f"exported tenant {tenant!r} to {target} ({len(written)} files)")
 
@@ -149,12 +135,6 @@ def diff_config(
     database_url: str = typer.Option(
         "", "--database-url", envvar="DATABASE_URL", help="Postgres URL (platform owner)"
     ),
-    engine_database_url: str = typer.Option(
-        "",
-        "--engine-database-url",
-        envvar="ENGINE_DATABASE_URL",
-        help="Engine-role URL used to read tenant configuration",
-    ),
 ) -> None:
     """Diff an export directory against a tenant (dry run, never writes)."""
     target = _resolve_dir(dir, tenant)
@@ -165,7 +145,7 @@ def diff_config(
     plan = asyncio.run(
         _plan_flow(
             resolve_database_url(database_url),
-            _engine_url(engine_database_url),
+            resolve_database_url(database_url),
             tenant,
             desired,
             force=force,
@@ -221,12 +201,6 @@ def apply_config(
     database_url: str = typer.Option(
         "", "--database-url", envvar="DATABASE_URL", help="Postgres URL (platform owner)"
     ),
-    engine_database_url: str = typer.Option(
-        "",
-        "--engine-database-url",
-        envvar="ENGINE_DATABASE_URL",
-        help="Engine-role URL used to read and write tenant configuration",
-    ),
 ) -> None:
     """Apply an export directory to a tenant (transactional per kind)."""
     target = _resolve_dir(dir, tenant)
@@ -236,7 +210,7 @@ def apply_config(
         raise typer.BadParameter(str(exc)) from exc
     secrets = _parse_secret_flags([secret] if secret else [])
     owner_url = resolve_database_url(database_url)
-    engine_url = _engine_url(engine_database_url)
+    engine_url = owner_url
     plan = asyncio.run(
         _plan_flow(
             owner_url, engine_url, tenant, desired, force=force, prune=prune, secrets=secrets

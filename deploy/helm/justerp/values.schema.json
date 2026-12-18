@@ -80,38 +80,14 @@
     "database": {
       "type": "object",
       "properties": {
-        "engineUrl": {
-          "$ref": "#/$defs/existingSecretRef"
-        },
-        "workerUrl": {
+        "url": {
           "$ref": "#/$defs/existingSecretRef"
         },
         "authUrl": {
           "$ref": "#/$defs/existingSecretRef"
-        },
-        "migrateUrl": {
-          "$ref": "#/$defs/existingSecretRef"
-        },
-        "ownerUrl": {
-          "type": "object",
-          "properties": {
-            "existingSecret": {
-              "type": "object",
-              "properties": {
-                "name": {
-                  "type": "string"
-                },
-                "key": {
-                  "type": "string",
-                  "minLength": 1
-                }
-              },
-              "required": ["name", "key"]
-            }
-          }
         }
       },
-      "required": ["engineUrl", "workerUrl", "authUrl", "migrateUrl"]
+      "required": ["url", "authUrl"]
     },
     "s3": {
       "type": "object",

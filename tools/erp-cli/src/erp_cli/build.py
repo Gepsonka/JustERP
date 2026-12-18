@@ -1740,19 +1740,15 @@ def render_compose(
     The bundled ``db`` service is plain ``postgres:17`` (no extension beyond
     pgcrypto, which every Postgres ships); ``migrate`` applies the platform
     and module migrations before ``auth``, ``api`` and ``worker`` start.
-    Environment variables match the settings classes exactly: the api reads
-    ``ENGINE_DATABASE_URL`` (``erp_core.db.EngineSettings``) plus the
-    ``JWT_*`` JWKS settings (``erp_core.auth.JwtSettings``); the worker
-    reads ``WORKER_*`` (``erp_worker.dispatcher.DispatcherSettings``) plus
-    the engine DB its job handlers use; ``migrate`` takes the admin
-    ``DATABASE_URL`` (``erp modules upgrade --database-url``), which the
-    api and the worker also get for the platform paths (module catalog,
-    runtime installs, frontend bundles) that run on owner connections. Every name is
-    covered by ``test_generated_compose_uses_known_variables``.
+    Environment variables match the settings classes exactly: every backend
+    service reads the one application database URL ``DATABASE_URL``
+    (``erp_core.db.EngineSettings``, the worker's settings, ``erp modules
+    upgrade --database-url``; issue #362), the api also the ``JWT_*`` JWKS
+    settings (``erp_core.auth.JwtSettings``) and the worker ``WORKER_*``
+    (``erp_worker.dispatcher.DispatcherSettings``). Every name is covered by
+    ``test_generated_compose_uses_known_variables``.
     """
     _ = fetched
-    engine_default = "postgresql://erp_engine:postgres@db:5432/justerp"
-    worker_default = "postgresql://erp_worker:postgres@db:5432/justerp"
     admin_default = "postgresql://postgres:postgres@db:5432/justerp"
     auth_db_default = "postgresql://erp_auth:postgres@db:5432/justerp"
     # The sidecar believes X-Forwarded-For only from the web container's
@@ -1788,8 +1784,8 @@ def render_compose(
 # Starts a working stack on its own Postgres 17 (`db`, data in the `pgdata`
 # volume): `migrate` applies the platform and module migrations, then
 # `auth`, `api` and `worker` start. For an external Postgres 17 (RDS, Cloud
-# SQL, Neon, ...; only pgcrypto is needed) set the four *DATABASE_URL
-# variables and drop the `db` service and the dependencies on it. The `auth` sidecar
+# SQL, Neon, ...; only pgcrypto is needed) set DATABASE_URL and
+# AUTH_DATABASE_URL and drop the `db` service and the dependencies on it. The `auth` sidecar
 # issues the tokens: JWT_ISS must be the same on `auth` and `api`, and
 # JWT_JWKS_URL only needs to be reachable from inside the container.
 # AUTH_SECRET and AUTH_INTERNAL_SECRET have no defaults on purpose: set
@@ -1809,7 +1805,6 @@ services:
 {api_build}    environment:
       ERP_ROLE: api
       DATABASE_URL: ${{DATABASE_URL:-{admin_default}}}
-      ENGINE_DATABASE_URL: ${{ENGINE_DATABASE_URL:-{engine_default}}}
       AUTH_INTERNAL_URL: ${{AUTH_INTERNAL_URL:-http://auth:8002}}
       AUTH_INTERNAL_SECRET: ${{AUTH_INTERNAL_SECRET:?set AUTH_INTERNAL_SECRET}}
       JWT_JWKS_URL: ${{JWT_JWKS_URL:-http://auth:8001/auth/jwks}}
@@ -1832,8 +1827,6 @@ services:
     environment:
       ERP_ROLE: worker
       DATABASE_URL: ${{DATABASE_URL:-{admin_default}}}
-      WORKER_DATABASE_URL: ${{WORKER_DATABASE_URL:-{worker_default}}}
-      ENGINE_DATABASE_URL: ${{ENGINE_DATABASE_URL:-{engine_default}}}
       JUSTERP_MODULE_STORE: {store_default}
     depends_on:
       migrate:

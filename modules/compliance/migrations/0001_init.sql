@@ -139,11 +139,7 @@ create index ix_anonymization_log_run
 -- Tenant-scoped, engine-only: no client role holds any grant, so every
 -- read and write goes through the engine after the Tenant Admin check.
 
-grant usage on schema compliance to erp_engine;
-grant select, insert, update, delete
-  on compliance.export_job, compliance.anonymization_run to erp_engine;
 -- Append-only: no update/delete grant, so even the engine cannot rewrite
 -- its own audit trail (the write hook above is the backstop).
-grant select, insert on compliance.anonymization_log to erp_engine;
 revoke all on compliance.export_job, compliance.anonymization_run,
   compliance.anonymization_log from public;

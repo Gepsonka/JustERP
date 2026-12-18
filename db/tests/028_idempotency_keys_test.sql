@@ -1,8 +1,8 @@
 -- pgTAP: idempotency keys (issue #104, slice 1).
--- Follows 025_document_sharing_test.sql: seeds as the table owner, then runs
--- isolation assertions as erp_engine.
+-- Follows 025_document_sharing_test.sql: seeds and runs the
+-- isolation assertions as the table owner.
 begin;
-select plan(11);
+select plan(10);
 
 select has_table('core', 'idempotency_key', 'core.idempotency_key exists');
 select has_column('core', 'idempotency_key', 'tenant_id', 'keys are tenant-scoped');
@@ -40,8 +40,6 @@ select throws_ok(
   '23505'::char(5), null::text, 'duplicate keys are rejected');
 
 -- Grants.
-select table_privs_are('core', 'idempotency_key', 'erp_engine',
-  array['DELETE', 'INSERT', 'SELECT', 'UPDATE'], 'engine has full DML on idempotency keys');
 select is_empty(
   $$select 1 from information_schema.role_table_grants
     where table_schema = 'core' and table_name = 'idempotency_key'

@@ -403,12 +403,6 @@ def create(
     database_url: str = typer.Option(
         "", "--database-url", envvar="DATABASE_URL", help="Postgres URL (platform owner)"
     ),
-    engine_database_url: str = typer.Option(
-        "",
-        "--engine-database-url",
-        envvar="ENGINE_DATABASE_URL",
-        help="Engine-role URL for sample data (defaults to $ENGINE_DATABASE_URL)",
-    ),
     auth_url: str = typer.Option(
         "",
         "--auth-internal-url",
@@ -454,12 +448,7 @@ def create(
 
     sample_note = ""
     if with_sample_data:
-        engine_url = engine_database_url or os.environ.get("ENGINE_DATABASE_URL", "")
-        if not engine_url:
-            raise typer.BadParameter(
-                "set ENGINE_DATABASE_URL or pass --engine-database-url for --with-sample-data"
-            )
-        rows_loaded, files = asyncio.run(_load_sample(engine_url, tenant_id, user_uuid, plan, root))
+        rows_loaded, files = asyncio.run(_load_sample(url, tenant_id, user_uuid, plan, root))
         if files:
             sample_note = f"; sample data: {rows_loaded} row(s) from {', '.join(files)}"
         else:
@@ -729,12 +718,10 @@ async def _show_flow(url: str, slug: str) -> None:
             typer.echo("  (none)")
         for record in modules:
             typer.echo(f"  {record['module']}: {record['state']}")
+        # Addresses live in the sign-in service's data: the directory
+        # lookup reads them, the CLI never queries identity.* itself.
         users = await conn.fetch(
-            "select u.display_name, au.email from core.user_role m"
-            ' join core."user" u on u.id = m.user_id'
-            ' join identity."user" au on au.id = m.user_id'
-            " where m.tenant_id = $1"
-            " group by u.display_name, au.email order by au.email",
+            "select display_name, email from core.list_tenant_users($1) order by email",
             tenant_id,
         )
         typer.echo("users:")

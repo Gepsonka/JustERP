@@ -2,8 +2,7 @@
 
 The dispatcher moves outbox rows to the queue transport; this module runs the other half:
 per-queue consumer pools read messages and execute handlers inside engine
-transactions (``erp_engine`` role, a connection scoped to the message's
-tenant), so the worker role itself never touches business tables.
+transactions (a connection scoped to the message's tenant).
 
 Message bodies come in two shapes. Outbox events keep the dispatcher's
 flat shape (``event_type`` present); direct job enqueues carry ``handler``::
@@ -46,7 +45,7 @@ if TYPE_CHECKING:
 import asyncpg
 from erp_core import queue as job_queue
 from erp_core.data import NOW, Table, insert, update, upsert
-from erp_core.db import engine_transaction_for_job
+from erp_core.db import DEFAULT_DATABASE_URL, engine_transaction_for_job
 from erp_core.events import EventHandlerRegistry, WorkerEvent
 from erp_core.jobs import (
     JobRegistry,
@@ -85,28 +84,14 @@ class RunnerSettings(BaseSettings):
     model_config = SettingsConfigDict(populate_by_name=True, env_prefix="WORKER_")
 
     database_url: SecretStr = Field(
-        default=SecretStr("postgresql://erp_worker:postgres@127.0.0.1:55433/justerp"),
+        default=SecretStr(DEFAULT_DATABASE_URL), validation_alias="DATABASE_URL"
     )
-    engine_database_url: SecretStr | None = Field(default=None)
     queues: tuple[str, ...] = Field(default=("events", "default", "long"))
     concurrency_per_queue: int = Field(default=4, ge=1, le=32)
     message_batch_size: int = Field(default=10, ge=1, le=100)
     visibility_timeout_seconds: int = Field(default=VISIBILITY_TIMEOUT_SECONDS, ge=5, le=3600)
     poll_interval_seconds: float = Field(default=1.0, ge=0.05, le=300.0)
     pool_max_size: int = Field(default=5, ge=1, le=50)
-
-
-def resolve_engine_dsn(worker_dsn: str) -> str:
-    """Derive the engine DSN from the worker DSN (same host, ``erp_engine``).
-
-    The engine role owns business data (migrations ``0001``-``0004``); the
-    runner opens a separate pool on it for handler transactions while the
-    per-queue consumer pools stay on the worker role.
-    """
-    marker = "://erp_worker:"
-    if marker not in worker_dsn:
-        raise ValueError("worker DSN has no '://erp_worker:' user to swap for erp_engine")
-    return worker_dsn.replace(marker, "://erp_engine:", 1)
 
 
 @dataclass(frozen=True, slots=True)
@@ -616,14 +601,11 @@ async def run_forever_runner(
     stop = stop_event if stop_event is not None else asyncio.Event()
     resolved_handlers = handlers if handlers is not None else get_event_handlers()
     resolved_jobs = jobs if jobs is not None else get_jobs()
-    worker_dsn = resolved.database_url.get_secret_value()
-    engine_dsn = (
-        resolved.engine_database_url.get_secret_value()
-        if resolved.engine_database_url is not None
-        else resolve_engine_dsn(worker_dsn)
-    )
+    dsn = resolved.database_url.get_secret_value()
+    # Handler transactions get their own pool, so a busy queue's consumers
+    # never starve the jobs of a connection (one role, two pools).
     engine_pool = await asyncpg.create_pool(
-        engine_dsn, min_size=1, max_size=resolved.pool_max_size, statement_cache_size=0
+        dsn, min_size=1, max_size=resolved.pool_max_size, statement_cache_size=0
     )
     queue_pools: dict[str, asyncpg.Pool] = {}
     try:
@@ -633,7 +615,7 @@ async def run_forever_runner(
             await ensure_catalog_hooks(connection)
         for queue in resolved.queues:
             queue_pools[queue] = await asyncpg.create_pool(
-                worker_dsn, min_size=1, max_size=resolved.pool_max_size, statement_cache_size=0
+                dsn, min_size=1, max_size=resolved.pool_max_size, statement_cache_size=0
             )
         async with asyncio.TaskGroup() as group:
             for queue, pool in queue_pools.items():

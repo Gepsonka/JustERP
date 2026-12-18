@@ -1,8 +1,8 @@
 -- pgTAP: user management and invitations (issue #215).
--- Seeds as the table owner, then runs guardrail and
--- isolation assertions as erp_engine, following 024_role_module_profiles_test.sql.
+-- Seeds and runs the guardrail and isolation assertions as the table owner,
+-- following 024_role_module_profiles_test.sql.
 begin;
-select plan(41);
+select plan(36);
 
 select has_table('core', 'tenant_member', 'core.tenant_member exists');
 select has_table('core', 'invitation', 'core.invitation exists');
@@ -58,17 +58,13 @@ select is(
   2, 'membership rows exist for every member of A');
 
 -- Grants.
-select table_privs_are('core', 'tenant_member', 'erp_engine',
-  array['INSERT', 'SELECT', 'UPDATE'], 'engine can read and flip membership state');
-select table_privs_are('core', 'invitation', 'erp_engine',
-  array['INSERT', 'SELECT', 'UPDATE'], 'engine can run the invitation lifecycle');
 select is_empty(
   $$select 1 from information_schema.role_table_grants
     where table_schema = 'core' and table_name in ('tenant_member', 'invitation')
       and grantee = 'PUBLIC'$$,
   'public have no grants on membership tables');
 
--- Helpers exist with the engine grant.
+-- Helpers exist.
 select has_function('core', 'find_auth_user_id_by_email', array['text'],
   'find_auth_user_id_by_email exists');
 select has_function('core', 'list_tenant_users', array['uuid'],
@@ -79,8 +75,6 @@ select has_function('core', 'revoke_user_sessions', array['uuid'],
   'revoke_user_sessions exists');
 select has_function('core', 'check_invitation_acceptance', array['uuid', 'uuid', 'text'],
   'check_invitation_acceptance exists');
-select has_function('core', 'my_pending_invitations', array['text'],
-  'my_pending_invitations exists');
 
 -- Sessions for UM1 (owner seed): listed, then revoked, through the helpers.
 insert into identity.session (id, user_id, user_agent, ip_address, token, expires_at, updated_at) values
@@ -145,9 +139,7 @@ select throws_ok(
 
 -- The administrator guardrails are kernel write hooks now (issue #360,
 -- tests in packages/erp-core/tests/test_access_guards.py); owner SQL is not
--- guarded. Act as erp_engine from here on.
-grant usage on schema extensions to erp_engine; -- pgTAP functions; rolled back with the test
-set local role erp_engine;
+-- guarded.
 
 -- A second administrator; deactivation and reactivation leave audit rows.
 insert into core.user_role (tenant_id, user_id, role_id)
@@ -186,12 +178,6 @@ select is(
 select is(
   (select core.find_auth_user_id_by_email('nobody@example.com')),
   null::uuid, 'auth lookup returns null for unknown addresses');
-select is(
-  (select count(*)::int from core.my_pending_invitations('invited@example.com')),
-  1, 'the invitee sees their pending invitation for A');
-select is(
-  (select count(*)::int from core.my_pending_invitations('um1@example.com')),
-  0, 'other addresses see no invitations');
 
 -- Sessions: listed with device facts, then revoked through the helper.
 select is(
@@ -233,14 +219,11 @@ select throws_ok(
 
 -- A pre-existing account accepts only with a confirmed email (issue #215
 -- follow-up): UM2's address already had an identity user when invited.
--- Owner writes need the owner role back briefly (auth.* is owner-only).
-reset role;
 insert into core.invitation (tenant_id, email, role_ids, preexisting_auth_user)
   select '11111111-1111-1111-1111-111111111111', 'um2@example.com',
     array[id], true
   from core.role
   where tenant_id = '11111111-1111-1111-1111-111111111111' and name = 'System Manager';
-set local role erp_engine;
 select throws_ok(
   $$select core.check_invitation_acceptance(
     (select id from core.invitation
@@ -248,10 +231,8 @@ select throws_ok(
         and email = 'um2@example.com' and status = 'pending'),
     'bbbbbbbb-0000-0000-0000-000000000002', 'um2@example.com')$$,
   '42501'::char(5), null::text, 'an unconfirmed pre-existing account cannot accept');
-reset role;
 update identity."user" set email_verified = true
   where id = 'bbbbbbbb-0000-0000-0000-000000000002';
-set local role erp_engine;
 select lives_ok(
   $$select core.check_invitation_acceptance(
     (select id from core.invitation

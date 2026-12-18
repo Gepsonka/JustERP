@@ -1,7 +1,7 @@
 """Index management helpers tests (issue #173, ADR 0006).
 
-Pure naming/decision tests run everywhere; tests that touch core.* index
-functions need a live local database and are marked @pytest.mark.db. Each
+Pure naming/decision tests run everywhere; tests that run the index
+operations need a live local database and are marked @pytest.mark.db. Each
 database test uses a scratch ``tst`` table and removes everything it
 creates, so the shared local database stays clean for other suites.
 """
@@ -16,6 +16,7 @@ import asyncpg
 import pytest
 from erp_core.metadata.indexes import (
     INDEXABLE_METADATA_TYPES,
+    IndexManagementError,
     custom_field_index_name,
     custom_field_stats_name,
     drop_custom_field_index,
@@ -62,9 +63,8 @@ def test_tenant_suffix_is_first_eight_hex() -> None:
     assert tenant_suffix(tenant) == "a1b2c3d4"
 
 
-def test_naming_vectors_match_sql_helpers() -> None:
-    # Shared vectors with db/tests/019_entity_indexes_test.sql: the
-    # Python and SQL helpers must produce byte-identical names.
+def test_naming_vectors() -> None:
+    # Index names already in databases: changing them orphans every index.
     assert field_index_name("sales_order_item", "posting_date") == (
         "ix_sales_order_item_tenant_id_posting_date"
     )
@@ -247,7 +247,7 @@ async def test_custom_field_index_lifecycle() -> None:
         )
         assert await drop_orphan_custom_field_indexes(conn) == [name]
         assert not await _has_index(conn, "tst", name)
-        with pytest.raises(asyncpg.PostgresError, match="not engine-managed"):
+        with pytest.raises(IndexManagementError, match="not engine-managed"):
             await drop_custom_field_index(conn, "tst", "pycf", "tier", tenant_id)
     finally:
         await conn.execute("delete from meta.customization where tenant_id = $1", tenant_id)

@@ -227,7 +227,7 @@ async def get_request_transaction(
     """FastAPI dependency: one tenant-scoped transaction per request (§11).
 
     Verifies the bearer token (via :func:`get_request_context`), then opens
-    a transaction on the ``erp_engine`` pool scoped to the token's tenant
+    a transaction on the engine pool scoped to the token's tenant
     (§6.4, a :class:`~erp_core.data.TenantConnection`) with the §15.1
     membership check enforced. Commits on clean exit (running ``after_commit``
     callbacks); rolls back on any exception. Every endpoint that touches

@@ -38,5 +38,3 @@ comment on column meta.field.personal_data is
 -- #357) additionally refuses every update outside an anonymization scrub
 -- and any change outside `diff`. No other writer updates the audit trail,
 -- and client roles keep no grant at all.
-grant select, insert on audit.change_log to erp_engine;
-grant update (diff) on audit.change_log to erp_engine;

@@ -36,15 +36,15 @@ from erp_core.jobs import RetryPolicy
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.testing import create_identity_user, delete_identity_user
 from erp_worker.dispatcher import dispatch_batch
-from erp_worker.runner import HandlerContext, resolve_engine_dsn, run_event_handler
+from erp_worker.runner import HandlerContext, run_event_handler
 from fastapi import FastAPI
 
 ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 WORKER_DSN = os.environ.get(
-    "WORKER_DATABASE_URL",
-    "postgresql://erp_worker:postgres@127.0.0.1:55433/justerp",
+    "DATABASE_URL",
+    "postgresql://postgres:postgres@127.0.0.1:55433/justerp",
 )
-ENGINE_DSN = resolve_engine_dsn(WORKER_DSN)
+ENGINE_DSN = WORKER_DSN
 
 pytestmark = pytest.mark.db
 

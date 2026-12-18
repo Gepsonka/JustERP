@@ -14,8 +14,8 @@
 --   2. Leaves the audit rows themselves to the engine: the kernel
 --      after-write hook (erp_core.kernel.audit, issue #357) writes one row
 --      per changed row of every audited table, and the worker's daily
---      audit.maintenance job creates and drops partitions (DDL, run by
---      erp_worker, the owner of the table since 0020).
+--      audit.maintenance job creates and drops partitions (DDL, run by the
+--      worker component on the application role, issue #362).
 set lock_timeout = '5s';
 
 -- ---------------------------------------------------------------------------
@@ -83,5 +83,4 @@ create index ix_change_log_timeline
   on audit.change_log (tenant_id, entity, document_id, created_at desc, id desc);
 
 -- Single data path (§6.4, §23): only the engine writes audit rows.
-grant select, insert on audit.change_log to erp_engine;
 revoke all on audit.change_log from public;

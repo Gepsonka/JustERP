@@ -1,9 +1,9 @@
 -- pgTAP: module migration checksums (issue #19, ARCHITECTURE.md §9.5).
--- The ledger keeps its engine-only posture; the new checksum column is
+-- The ledger keeps no PUBLIC grants; the new checksum column is
 -- nullable (adopt-on-next-run for pre-checksum rows) and constrained to
 -- SHA-256 hex when present.
 begin;
-select plan(9);
+select plan(8);
 
 select has_table('meta', 'module_migrations', 'module_migrations exists');
 select has_pk('meta', 'module_migrations', 'ledger keyed by (module, filename)');
@@ -12,8 +12,6 @@ select col_is_null('meta', 'module_migrations', 'checksum',
   'checksum is nullable for pre-checksum rows (adopt, not fail)');
 
 
-select table_privs_are('meta', 'module_migrations', 'erp_engine',
-  array['SELECT', 'INSERT', 'UPDATE', 'DELETE'], 'engine owns module_migrations');
 select ok(not has_table_privilege('public', 'meta.module_migrations',
   'select, insert, update, delete, truncate, references, trigger'),
   'public has no privileges on module_migrations');

@@ -2,12 +2,11 @@
 --
 -- Tenant isolation is the engine's job (every query is scoped by tenant_id
 -- in Python, proven by the Python isolation suite). The database keeps
--- constraints, triggers (see 055_tenant_integrity_test.sql) and role
--- separation through grants, and this suite pins exactly that: no table
--- uses row-level security or policies (so they cannot creep back), client
--- roles hold no privileges, erp_engine cannot touch identity.* or
--- core.platform_job, erp_auth only identity.* plus core.token_claims, and
--- erp_worker keeps its narrow grants. The suite fails loudly when a future
+-- constraints, triggers (see 055_tenant_integrity_test.sql) and the
+-- sidecar's separation through grants, and this suite pins exactly that: no
+-- table uses row-level security or policies (so they cannot creep back),
+-- client roles hold no privileges, and erp_auth reaches only identity.* plus
+-- core.token_claims. The suite fails loudly when a future
 -- ticket adds a table, sequence, SECURITY DEFINER function or module
 -- schema that breaks one of these.
 --
@@ -22,7 +21,7 @@
 -- Debugging: each test's offender set is its inner query — copy the
 -- FROM/WHERE body out of this file and run it to list the offenders.
 begin;
-select plan(23);
+select plan(14);
 
 -- Platform schemas: infrastructure with no tenant business data
 -- (identity accounts, extension helpers, platform migration bookkeeping).
@@ -48,17 +47,6 @@ language sql stable as $$
            'select, insert, update, delete, truncate, references, trigger')
       or has_any_column_privilege(p_role, p_relid, 'select, insert, update, references')
 $$;
-
--- The login roles of the three backends never bypass anything: BYPASSRLS or
--- superuser would silently disable every grant-based guarantee below.
-select is((select rolbypassrls from pg_roles where rolname = 'erp_engine'), false,
-  'erp_engine does not have BYPASSRLS');
-select is((select rolsuper from pg_roles where rolname = 'erp_engine'), false,
-  'erp_engine is not a superuser');
-select is((select rolbypassrls from pg_roles where rolname = 'erp_worker'), false,
-  'erp_worker does not have BYPASSRLS');
-select is((select rolsuper from pg_roles where rolname = 'erp_worker'), false,
-  'erp_worker is not a superuser');
 
 -- Row-level security is gone: no table (partitions included) in any
 -- non-system schema has it enabled or forced, and no policy exists.
@@ -120,24 +108,8 @@ select is_empty(
        and pg_temp.iso_has_any(r.rolname, s.relid)$$,
   'no client role and not erp_auth can reach a table with a tenant_id column');
 
--- Role separation (#343): the engine never touches identity.* nor the
--- platform job ledger, erp_auth only identity.* and core.token_claims, and
--- the worker only its narrow grants.
-select is_empty(
-  $$select n.nspname, c.relname from pg_class c
-     join pg_namespace n on n.oid = c.relnamespace
-    where n.nspname = 'identity' and c.relkind in ('r', 'p', 'v', 'm', 'f', 'S')
-      and (pg_temp.iso_has_any('erp_engine', c.oid)
-           or (c.relkind = 'S' and has_sequence_privilege('erp_engine', c.oid, 'usage, select, update')))$$,
-  'erp_engine has no privileges on identity.*');
-select is_empty(
-  $$select p.oid::regprocedure from pg_proc p
-     join pg_namespace n on n.oid = p.pronamespace
-    where n.nspname = 'identity' and has_function_privilege('erp_engine', p.oid, 'execute')$$,
-  'erp_engine cannot execute any identity function');
-select is(
-  pg_temp.iso_has_any('erp_engine', 'core.platform_job'::regclass), false,
-  'erp_engine has no privileges on core.platform_job');
+-- Role separation (#343): erp_auth (the BetterAuth sidecar) reaches only
+-- identity.* and core.token_claims.
 select is_empty(
   $$select n.nspname, c.relname from pg_class c
      join pg_namespace n on n.oid = c.relnamespace
@@ -160,23 +132,6 @@ select is(
   'erp_auth can execute core.token_claims');
 select table_privs_are('identity', 'user', 'erp_auth',
   array['SELECT', 'INSERT', 'UPDATE', 'DELETE'], 'erp_auth manages identity users');
-select is_empty(
-  $$select n.nspname, c.relname from pg_class c
-     join pg_namespace n on n.oid = c.relnamespace
-    where c.relkind in ('r', 'p', 'v', 'm', 'f') and c.relispartition is false
-      and n.nspname not in ('information_schema', 'queue', 'extensions')
-      and n.nspname not like 'pg\_%'
-      and pg_temp.iso_has_any('erp_worker', c.oid)
-      and (n.nspname, c.relname) not in (
-        ('events', 'outbox'), ('events', 'dead_letters'),
-        ('events', 'schedule_state'), ('core', 'tenant'), ('audit', 'change_log'))$$,
-  'erp_worker holds privileges only on the outbox, dead letters, schedule state, the tenant list'
-  ' and the audit log it maintains the partitions of (its owner, migration 0071)');
-select is(
-  (select array_agg(a.attname::text order by a.attname) from pg_attribute a
-    where a.attrelid = 'core.tenant'::regclass and a.attnum > 0 and not a.attisdropped
-      and has_column_privilege('erp_worker', a.attrelid, a.attnum, 'select')),
-  array['id', 'status'], 'erp_worker reads exactly core.tenant id and status');
 
 -- Every SECURITY DEFINER function in an in-scope schema pins search_path:
 -- an unpinned definer function runs with the caller's search_path and
@@ -224,8 +179,7 @@ select is(
        ('meta', 'permission'), ('meta', 'record_rule'),
        ('core', 'tenant'), ('core', 'user'), ('core', 'platform_admin'),
        -- Platform job ledger from issue #104 (platform-global by design:
-       -- no tenant column; the engine holds no grant on it, operators use
-       -- owner-level platform paths).
+       -- no tenant column).
        ('core', 'platform_job'))),
   0, 'every table without tenant_id is a named global-table allowlist entry');
 

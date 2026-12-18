@@ -2,7 +2,7 @@
 -- Columns, defaults, the allowed-list ceiling, the new customization kind,
 -- and unchanged grants. Run with `erp db test`.
 begin;
-select plan(13);
+select plan(12);
 
 -- Tenant language columns exist with the right shape.
 select has_column('core', 'tenant', 'default_language', 'tenant has default_language');
@@ -55,9 +55,7 @@ select is(
     where target = 'shell.nav.home' and kind = 'string_override'),
   1, 'string_override rows are accepted');
 
--- Grants are unchanged: engine-only.
-select table_privs_are('meta', 'customization', 'erp_engine',
-  array['DELETE', 'INSERT', 'SELECT', 'UPDATE'], 'engine still has full DML on customization');
+-- Grants are unchanged: no PUBLIC access.
 select is_empty(
   $$select 1 from information_schema.role_table_grants
     where table_schema = 'meta' and table_name = 'customization'

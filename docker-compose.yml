@@ -44,7 +44,6 @@ services:
     <<: *backend
     environment:
       DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@db:5432/justerp
-      ENGINE_DATABASE_URL: postgresql://erp_engine:postgres@db:5432/justerp
       AUTH_INTERNAL_URL: http://auth:8002
     command: ["erp", "db", "migrate"]
     restart: "no"
@@ -60,7 +59,6 @@ services:
       # Owner URL: the platform API (module catalog, runtime frontend
       # bundles) works on owner connections, like the CLI.
       DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@db:5432/justerp
-      ENGINE_DATABASE_URL: postgresql://erp_engine:postgres@db:5432/justerp
       AUTH_INTERNAL_URL: http://auth:8002
       JWT_JWKS_URL: http://auth:8001/auth/jwks
       JWT_AUD: ${JWT_AUD:-authenticated}
@@ -92,9 +90,6 @@ services:
     <<: *backend
     environment:
       DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@db:5432/justerp
-      WORKER_DATABASE_URL: postgresql://erp_worker:postgres@db:5432/justerp
-      ENGINE_DATABASE_URL: postgresql://erp_engine:postgres@db:5432/justerp
-      WORKER_ENGINE_DATABASE_URL: postgresql://erp_engine:postgres@db:5432/justerp
       S3_ENDPOINT_URL: http://rustfs:9000
       S3_BUCKET: ${S3_BUCKET:-justerp}
       S3_ACCESS_KEY: ${S3_ACCESS_KEY:-justerp}

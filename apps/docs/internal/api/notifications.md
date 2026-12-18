@@ -49,10 +49,12 @@ secret ever lands in the database (the outbox stores the rendered
 subject and body, never credentials). The recipient address is read
 at send time through the `notifications.recipient_email(tenant, user)`
 `SECURITY DEFINER` function, which returns `identity.user.email` only
-for members of that tenant and is granted to `erp_engine` alone.
-`erp_engine` also holds `INSERT` plus a column-scoped `SELECT (msg_id)`
-on the queue `q_default` table so in-transaction enqueueing works
-without letting the engine read queued payloads.
+for members of that tenant (no backend component reaches `identity.*`
+directly; the function stays until the sidecar's data leaves the
+database, a follow-up of issue #362). The engine enqueues the email in
+its own transaction: its component declaration
+(`erp_core.data.components`) lets it send to `queue.q_*` but never read
+the queue archives, and only the worker consumes the queue.
 
 ## Idempotency and isolation notes
 

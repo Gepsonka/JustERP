@@ -31,43 +31,29 @@ for the full values reference.
 ## Database
 
 PostgreSQL stays external: any Postgres 17 (self-managed, RDS, Cloud SQL,
-Neon, ...) with the `pgcrypto` extension available. The `migrate` hook
-connects with the owner URL and applies the platform migrations, then the
-module migrations.
+Neon, ...) with the `pgcrypto` extension available.
 
-**Create the three login roles with strong passwords before the first
-install**, connected as that owner role. The platform migrations only
-create `erp_engine`, `erp_worker` and `erp_auth` when they are missing (and
-then with the local-development password `postgres`); existing roles keep
-your passwords:
+The api, the workers and the `migrate` hook connect with one application
+role (`database.url`, `DATABASE_URL` in the pods). Use a dedicated role
+that owns the database and is not a superuser. The `migrate` hook applies
+the platform migrations, then the module migrations, with that role.
+Which part of the backend may reach which tables is enforced in the
+backend, not by Postgres grants.
+
+The auth sidecar connects with its own role, `erp_auth` (`database.authUrl`,
+grants on the `identity` schema only). **Create it with a strong password
+before the first install**, connected as a role allowed to create roles. The platform
+migrations only create `erp_auth` when it is missing (and then with the
+local-development password `postgres`); an existing role keeps your
+password:
 
 ```sql
--- As the owner role the migrate URL uses, before `helm install`:
-CREATE ROLE erp_engine LOGIN PASSWORD '<strong secret>';
-CREATE ROLE erp_worker LOGIN PASSWORD '<strong secret>';
-CREATE ROLE erp_auth   LOGIN PASSWORD '<strong secret>';
+-- As a role with CREATEROLE, before `helm install`:
+CREATE ROLE erp_auth LOGIN PASSWORD '<strong secret>';
 ```
 
 Put the role URLs in the Secrets below. Behind PgBouncer use transaction
 mode.
-
-### Owner connection for the api (opt-in)
-
-A few platform paths run on the owner connection, like the CLI: runtime
-module installs, module catalog changes and runtime frontend bundles. By
-default the api pods get **no** owner URL, and those paths answer `503`
-`feature_unavailable` ("no owner database connection configured"); modules
-built into the image work as usual. Setting `database.ownerUrl` enables
-them, at the cost of owner privileges in every api pod (a compromised api
-pod could then use owner privileges on every schema, including
-`identity`). The owner URL is the migrate
-one, so the simplest setting, ExternalSecrets included, is:
-
-```yaml
-database:
-  ownerUrl:
-    existingSecret: { name: justerp-migrate, key: databaseUrl }
-```
 
 ## Secrets
 
@@ -77,16 +63,13 @@ Secrets Operator installed):
 
 ```bash
 kubectl create secret generic justerp-backend \
-  --from-literal=engineUrl='postgresql://erp_engine:…@…/justerp' \
-  --from-literal=workerUrl='postgresql://erp_worker:…@…/justerp' \
+  --from-literal=databaseUrl='postgresql://justerp:…@…/justerp' \
   --from-literal=s3AccessKey='…' \
   --from-literal=s3SecretKey='…'
 kubectl create secret generic justerp-auth \
   --from-literal=databaseUrl='postgresql://erp_auth:…@…/justerp' \
   --from-literal=AUTH_SECRET="$(openssl rand -hex 32)" \
   --from-literal=AUTH_INTERNAL_SECRET="$(openssl rand -hex 32)"
-kubectl create secret generic justerp-migrate \
-  --from-literal=databaseUrl='postgresql://postgres:…@…/justerp'
 ```
 
 For object storage, point `s3` at any S3 endpoint or enable the bundled

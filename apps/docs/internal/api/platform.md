@@ -79,9 +79,11 @@ and the audit trail (`requested_by`, timestamps, operation, result):
   stepwise so polling sees the run move.
 - `log` (text): safe one-line entries, never secrets. `error`: the failure
   reason (truncated), also safe.
-- `erp_engine` holds no privilege on the table (migrations `0038`,
-  `0039`): engine statements against it fail denied, so tenant admins
-  cannot read platform jobs. Only owner-level platform paths touch the table.
+- Only platform code (the platform component in
+  `erp_core.data.components`) touches the table; no tenant route reads
+  it, so tenant admins cannot see platform jobs. Postgres grants no longer
+  separate the two (issue #362): the engine's declaration does not exclude
+  the table yet, so the boundary is the code, checked by review.
 
 ## Safety rules
 

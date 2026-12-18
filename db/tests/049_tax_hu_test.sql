@@ -3,9 +3,8 @@
 -- The kernel TaxSettings singleton, the invoicing tax child tables and the
 -- optional tax_hu rate/category/settings tables: no RLS, client
 -- roles hold no grants, validity/money checks hold at the database level,
--- a nullable line tax_rate keeps the provider/category default, and the
--- engine role cannot read or write another tenant. Real tables are used
--- and the file ends with a rollback.
+-- and a nullable line tax_rate keeps the provider/category default. Real
+-- tables are used and the file ends with a rollback.
 begin;
 select plan(36);
 
@@ -228,16 +227,12 @@ insert into invoicing.sales_invoice_tax
 update invoicing.sales_invoice set docstatus = 1
  where id = 'c0c0c0c0-c0c0-c0c0-c0c0-c0c0c0c0c0c1';
 
-grant usage on schema extensions to erp_engine;
-set local role erp_engine;
-
 select lives_ok(
   $$insert into tax_hu.tax_category
      (id, tenant_id, name, code, treatment)
      values ('55555555-5555-5555-5555-555555555555',
        '11111111-1111-1111-1111-111111111111', 'CAT-49-OWN', 'own', 'vat')$$,
   'engine scoped to tenant A inserts its own category');
-
 
 select * from finish();
 rollback;

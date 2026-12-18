@@ -15,7 +15,9 @@ from contextlib import AbstractAsyncContextManager
 from typing import Any, Literal
 from uuid import UUID
 
+from erp_core.data.components import Component, check_component_access, current_component
 from erp_core.data.connection import TenantConnection, TenantScopeError
+from erp_core.data.tenant_sql import NULLABLE_TENANT_TABLES
 from erp_core.data.write_hooks import RowChange, WriteEvent, WriteOp, WriteWhen, write_hooks
 from erp_core.data.writes.expressions import (
     Excluded,
@@ -48,8 +50,25 @@ _RETURNING_ALL = re.compile(r"\bRETURNING\s+\*\s*;?\s*$", re.IGNORECASE)
 # ---------------------------------------------------------------------------
 # Validation shared by every store
 # ---------------------------------------------------------------------------
+def _check_component(connection: Any, table: Table) -> None:
+    """Refuse a write to a table the current component may not reach (issue #362).
+
+    A write on a tenant connection is the engine's unless the code declared
+    another component; on a plain connection only a declared component is
+    checked.
+    """
+    component = current_component()
+    if component is None and isinstance(connection, TenantConnection):
+        component = Component.ENGINE
+    check_component_access([table.name], component)
+
+
 def _resolve_tenant(connection: Any, table: Table, tenant_id: UUID | str | None) -> UUID | None:
-    """The tenant a write on ``table`` is confined to (``None`` for global tables)."""
+    """The tenant a write on ``table`` is confined to (``None`` for global tables).
+
+    Every write resolves its tenant first, so the component check runs here.
+    """
+    _check_component(connection, table)
     scoped = connection.tenant_id if isinstance(connection, TenantConnection) else None
     wanted = UUID(str(tenant_id)) if tenant_id is not None else None
     if wanted is not None and scoped is not None and wanted != scoped:
@@ -57,6 +76,10 @@ def _resolve_tenant(connection: Any, table: Table, tenant_id: UUID | str | None)
     if table.tenant_column is None:
         return None
     resolved = wanted or scoped
+    if resolved is None and table.name in NULLABLE_TENANT_TABLES:
+        # An engine-wide row every tenant shares (``tenant_id IS NULL``),
+        # written by platform code on a plain connection.
+        return None
     if resolved is None:
         raise WriteError(f"{table.name} is a tenant table: pass a TenantConnection or tenant_id")
     return resolved
@@ -688,6 +711,7 @@ async def _raw_write_all_tenants(
         raise WriteError(f"{table.name} has no tenant column: all_tenants is for tenant tables")
     if tenant_id is not None:
         raise WriteError("a raw write to every tenant takes no tenant_id")
+    _check_component(connection, table)
     store = store_for(connection)
     if not write_hooks.has_hooks(table.name):
         return await store.run_raw(sql, args)

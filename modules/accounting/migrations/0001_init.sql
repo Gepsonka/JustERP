@@ -38,7 +38,6 @@ revoke all on function accounting.is_finite_amount(numeric)
 
 -- CHECK constraints evaluate as the calling role, so the engine needs
 -- execute rights.
-grant execute on function accounting.is_finite_amount(numeric) to erp_engine;
 
 -- Account: the chart of accounts. The business key is the code (unique
 -- per tenant; soft-deleted rows stay out so re-adding a removed code

@@ -2,7 +2,7 @@
 -- Tables, grants, the version counter, and tenant isolation for the
 -- tenant-scoped tables. Run with `erp db test`.
 begin;
-select plan(24);
+select plan(16);
 
 select has_table('meta', 'entity', 'meta.entity exists');
 select has_table('meta', 'field', 'meta.field exists');
@@ -20,24 +20,6 @@ select has_column('meta', 'view', 'is_active', 'view has is_active flag');
 select has_column('meta', 'installed_module', 'state', 'installed_module has state');
 select has_column('meta', 'tenant_module', 'state', 'tenant_module has state');
 select has_column('meta', 'metadata_version', 'version', 'metadata_version has version');
-
--- Engine grants: full DML everywhere.
-select table_privs_are('meta', 'entity', 'erp_engine',
-  array['DELETE', 'INSERT', 'SELECT', 'UPDATE'], 'engine has full DML on entity');
-select table_privs_are('meta', 'field', 'erp_engine',
-  array['DELETE', 'INSERT', 'SELECT', 'UPDATE'], 'engine has full DML on field');
-select table_privs_are('meta', 'view', 'erp_engine',
-  array['DELETE', 'INSERT', 'SELECT', 'UPDATE'], 'engine has full DML on view');
-select table_privs_are('meta', 'patch', 'erp_engine',
-  array['DELETE', 'INSERT', 'SELECT', 'UPDATE'], 'engine has full DML on patch');
-select table_privs_are('meta', 'customization', 'erp_engine',
-  array['DELETE', 'INSERT', 'SELECT', 'UPDATE'], 'engine has full DML on customization');
-select table_privs_are('meta', 'installed_module', 'erp_engine',
-  array['DELETE', 'INSERT', 'SELECT', 'UPDATE'], 'engine has full DML on installed_module');
-select table_privs_are('meta', 'tenant_module', 'erp_engine',
-  array['DELETE', 'INSERT', 'SELECT', 'UPDATE'], 'engine has full DML on tenant_module');
-select table_privs_are('meta', 'metadata_version', 'erp_engine',
-  array['DELETE', 'INSERT', 'SELECT', 'UPDATE'], 'engine has full DML on metadata_version');
 
 -- Client roles have no access to any metadata table.
 select is_empty(

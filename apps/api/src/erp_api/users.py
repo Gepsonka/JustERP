@@ -48,6 +48,7 @@ from erp_core.deps import (
 )
 from erp_core.kernel.access_guards import lock_admin_roles
 from erp_core.kernel.audit import audit_actor
+from erp_core.kernel.invitations import count_pending_invitations, pending_invitations
 from erp_core.tables import (
     CHANGE_LOG,
     TENANT_MEMBER,
@@ -1440,10 +1441,7 @@ async def _revoke_invitation_link(tx: TransactionContext, email: str) -> None:
     # Deliberately cross-tenant: the link lives while any tenant still has a
     # pending invitation for the address, so this count runs outside the
     # tenant guard and returns a number, never another tenant's rows.
-    remaining = await tx.connection.unscoped.fetchval(
-        "SELECT count(*) FROM core.my_pending_invitations($1)", email
-    )
-    if int(remaining or 0) > 0:
+    if await count_pending_invitations(tx.connection.unscoped, email) > 0:
         return
     identity_id = await tx.connection.fetchval("SELECT core.find_auth_user_id_by_email($1)", email)
     if identity_id is None:
@@ -1471,7 +1469,7 @@ async def my_pending_invitations(claims: VerifiedContext) -> list[PendingInvitat
     await _require_safe_invitations()
     pool = await db.get_pool()
     async with pool.acquire() as connection:
-        rows = await connection.fetch("SELECT * FROM core.my_pending_invitations($1)", claims.email)
+        rows = await pending_invitations(connection, claims.email)
     return [
         PendingInvitationOut(
             invitation_id=UUID(str(row["invitation_id"])),

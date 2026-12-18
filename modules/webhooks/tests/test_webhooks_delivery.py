@@ -41,8 +41,8 @@ from erp_worker.runner import HandlerContext, process_message
 
 ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 WORKER_DSN = os.environ.get(
-    "WORKER_DATABASE_URL",
-    "postgresql://erp_worker:postgres@127.0.0.1:55433/justerp",
+    "DATABASE_URL",
+    "postgresql://postgres:postgres@127.0.0.1:55433/justerp",
 )
 
 pytestmark = pytest.mark.db
@@ -101,7 +101,7 @@ async def worker() -> AsyncIterator[asyncpg.Connection]:
 @pytest_asyncio.fixture
 async def engine_pool() -> AsyncIterator[asyncpg.Pool]:
     pool = await asyncpg.create_pool(
-        WORKER_DSN.replace("erp_worker", "erp_engine") if "erp_worker" in WORKER_DSN else ADMIN_DSN,
+        WORKER_DSN,
         min_size=1,
         max_size=5,
         statement_cache_size=0,

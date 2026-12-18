@@ -71,42 +71,26 @@ remoteModules: []
 publicUrl: ""
 
 # -- External PostgreSQL 17 (self-managed, RDS, Cloud SQL, Neon, ...;
-# only the pgcrypto extension is needed). One URL per role: the platform
-# migrations create the `erp_engine`, `erp_worker` and `erp_auth` roles,
-# and the migrate URL is the owner role that runs them. Each entry names
-# an existing Secret + key holding the full Postgres URL (never a URL in
-# values). Defaults point at `secrets.backend`, `secrets.migrate` and
-# `auth.secretRef` (which `externalSecrets` materializes), so ESO users
-# need no extra config; point them anywhere to use your own Secrets.
-# Behind PgBouncer use transaction mode; the engine disables prepared
-# statement caching itself.
+# only the pgcrypto extension is needed). Two URLs: `url` is the
+# application role, which owns the database and runs the migrations; the
+# api, the workers and the migrate Job all connect with it as
+# `DATABASE_URL`. `authUrl` is the BetterAuth sidecar's `erp_auth` role
+# (grants on the identity schema only). Each entry names an existing
+# Secret + key holding the full Postgres URL (never a URL in values).
+# Defaults point at `secrets.backend` and `auth.secretRef` (which
+# `externalSecrets` materializes), so ESO users need no extra config;
+# point them anywhere to use your own Secrets. The migrate Job holds a
+# session-level advisory lock on `url`, so connect directly or through a
+# session-mode pooler (the engine disables prepared statement caching
+# itself).
 database:
-  engineUrl:
+  url:
     existingSecret:
       name: justerp-backend
-      key: engineUrl
-  workerUrl:
-    existingSecret:
-      name: justerp-backend
-      key: workerUrl
+      key: databaseUrl
   authUrl:
     existingSecret:
       name: justerp-auth
-      key: databaseUrl
-  migrateUrl:
-    existingSecret:
-      name: justerp-migrate
-      key: databaseUrl
-  # -- Opt-in owner URL for the api (`DATABASE_URL`). Unset (the default),
-  # the api pods hold no owner credentials, and the platform paths that need
-  # them (runtime module installs, module catalog changes, runtime frontend
-  # bundles) answer 503 `feature_unavailable`. Set it to enable those paths,
-  # at the cost of owner privileges in every api pod. The owner URL is the
-  # migrate one, so the simplest value (ExternalSecrets included) is
-  # `{name: justerp-migrate, key: databaseUrl}`.
-  ownerUrl:
-    existingSecret:
-      name: ""
       key: databaseUrl
 
 # -- Auth sidecar (apps/auth, BetterAuth): sign-in, sessions, password
@@ -208,20 +192,18 @@ moduleStore:
   storageClassName: ""
 
 # -- Credentials wiring. `secrets.backend` is the default home of the
-# api/worker database and S3 credentials referenced above, `auth.secretRef`
-# the sidecar's; `externalSecrets` optionally creates all three Secrets via
-# ESO. To rename a Secret, change the `database.*` / `s3.*` entries (and
-# `auth.secretRef`); keep them pointed at `secrets.*` / `auth.secretRef`
-# while `externalSecrets.enabled: true`.
+# application database URL and the S3 credentials referenced above,
+# `auth.secretRef` the sidecar's; `externalSecrets` optionally creates both
+# Secrets via ESO. To rename a Secret, change the `database.*` / `s3.*`
+# entries (and `auth.secretRef`); keep them pointed at `secrets.*` /
+# `auth.secretRef` while `externalSecrets.enabled: true`.
 secrets:
-  # -- Secret for api/worker credentials. Keys: `engineUrl`, `workerUrl`,
+  # -- Secret for the api/worker/migrate credentials. Keys: `databaseUrl`,
   # `s3AccessKey`, `s3SecretKey` (the defaults above).
   backend: justerp-backend
-  # -- Secret for the migrate Job. Keys: `databaseUrl`.
-  migrate: justerp-migrate
 
 # -- Create ExternalSecret objects (needs External Secrets Operator)
-# that materialize `secrets.backend` / `secrets.migrate`.
+# that materialize `secrets.backend` / `auth.secretRef`.
 externalSecrets:
   enabled: false
   secretStoreRef:
@@ -230,22 +212,15 @@ externalSecrets:
   refreshInterval: 1h
   # -- Remote reference per Secret key (Secret name, then Secret key).
   backend:
-    engineUrl:
+    databaseUrl:
       remoteKey: justerp-backend
-      property: engine-url
-    workerUrl:
-      remoteKey: justerp-backend
-      property: worker-url
+      property: database-url
     s3AccessKey:
       remoteKey: justerp-backend
       property: s3-access-key
     s3SecretKey:
       remoteKey: justerp-backend
       property: s3-secret-key
-  migrate:
-    databaseUrl:
-      remoteKey: justerp-migrate
-      property: database-url
   auth:
     databaseUrl:
       remoteKey: justerp-auth
