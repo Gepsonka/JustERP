@@ -116,7 +116,7 @@ def test_every_webhook_route_has_isolation_coverage() -> None:
     )
     assert not uncovered, (
         f"webhook routes without isolation coverage: {uncovered}; add an isolation "
-        "scenario to ISOLATION_SCENARIOS in modules/webhooks/tests/test_isolation.py "
+        "scenario to ISOLATION_SCENARIOS in modules/webhooks/tests/test_webhooks_isolation.py "
         "(and write it), or a one-line reason to ISOLATION_ALLOWLIST if the route "
         "carries no tenant data"
     )
