@@ -23,7 +23,7 @@ from erp_core.testing import create_identity_user, delete_identity_user
 
 ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 ENGINE_DSN = os.environ.get(
-    "ENGINE_DATABASE_URL", "postgresql://erp_engine:postgres@127.0.0.1:55433/justerp"
+    "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp"
 )
 
 pytestmark = pytest.mark.db
@@ -72,7 +72,7 @@ async def _connect_engine() -> asyncpg.Connection:
     try:
         return await asyncpg.connect(ENGINE_DSN)
     except (OSError, asyncpg.PostgresError) as exc:
-        pytest.skip(f"no live database for erp_engine: {exc}")
+        pytest.skip(f"no live database: {exc}")
 
 
 @pytest_asyncio.fixture

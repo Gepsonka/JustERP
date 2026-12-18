@@ -143,9 +143,7 @@ insert into accounting.fiscal_period
     '11111111-1111-1111-1111-111111111111',
     '11111111-1111-1111-1111-111111111111');
 
--- As the engine role, like the API and posting-service path.
-grant usage on schema extensions to erp_engine; -- pgTAP functions; rolled back with the test
-set local role erp_engine;
+-- The API and posting-service path.
 select set_config('app.user_id', '11111111-1111-1111-1111-111111111111', true);
 
 -- Leg shape: originals are positive and one-sided; reversals negative
@@ -265,8 +263,6 @@ select throws_ok(
        '11111111-1111-1111-1111-111111111111',
        '11111111-1111-1111-1111-111111111111')$$,
   '23514'::char(5), null::text, 'fiscal year ending before it starts refused by the range check');
-
-reset role;
 
 select * from finish();
 rollback;

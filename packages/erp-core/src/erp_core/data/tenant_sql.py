@@ -156,24 +156,16 @@ NULLABLE_TENANT_TABLES: frozenset[str] = frozenset({"core.managed_index"})
 #: Modules add theirs with :func:`register_tenant_function`.
 TENANT_FUNCTIONS: dict[str, int] = {
     "core.list_tenant_users": 0,
-    "core.my_default_company": 0,
 }
 
 #: Schema-qualified SQL functions that read or write no tenant rows:
-#: identity lookups, owner-only DDL helpers (no EXECUTE grant for the
-#: engine), platform metadata. Any other schema-qualified function outside
+#: identity lookups and the tree DDL helpers. Any other schema-qualified function outside
 #: :data:`GLOBAL_SCHEMAS` is refused wherever it appears.
 GLOBAL_FUNCTIONS: frozenset[str] = frozenset(
     {
         "core.apply_tree_standards",
-        "core.drop_custom_field_index",
-        "core.drop_field_index",
-        "core.drop_orphan_custom_field_indexes",
         "core.drop_tree_standards",
-        "core.ensure_custom_field_index",
-        "core.ensure_field_index",
         "core.find_auth_user_id_by_email",
-        "core.propose_custom_field_indexes",
         "core.revoke_user_sessions",
         "core.uuid_v7",
         "identity.provision_user",
@@ -265,6 +257,9 @@ class ScopeAnalysis:
     tenant_params: frozenset[int] = frozenset()
     #: Whether the text names any tenant table (or cannot be analysed).
     touches_tenant_tables: bool = False
+    #: Every schema-qualified table the text names (``schema.table``), for
+    #: the component check (:mod:`erp_core.data.components`).
+    tables: frozenset[str] = frozenset()
 
     @property
     def ok(self) -> bool:
@@ -315,6 +310,9 @@ def analyze(sql: str) -> ScopeAnalysis:
         violations=tuple(checker.violations),
         tenant_params=frozenset(checker.params),
         touches_tenant_tables=checker.touches,
+        tables=frozenset(
+            table_key(table) for table in statements[0].find_all(exp.Table) if table.db
+        ),
     )
 
 

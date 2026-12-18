@@ -21,7 +21,8 @@ The kernel package `packages/erp-core/src/erp_core/data/` is the one way
 kernel and module code reach tenant rows.
 
 - **`TenantConnection`** is what `tx.connection` is in every request and job
-  transaction. It wraps the `erp_engine` connection, carries `tenant_id`
+  transaction. It wraps a connection of the one application role
+  (`DATABASE_URL`), runs as the engine component, carries `tenant_id`
   and keeps the asyncpg API (`fetch`, `fetchrow`, `fetchval`, `execute`,
   `executemany`, `cursor`, `transaction`, …). Raw SQL binds
   `tx.connection.tenant_id`:
@@ -152,6 +153,42 @@ findings = 1
 - Allow-listed code still runs under the runtime guard in tests, so its
   tests must exercise those statements.
 
+## Component access
+
+Tenant isolation decides _which rows_ a statement reaches; component access
+decides _which tables_. Every Python service connects with one role, so the
+boundary between the parts of the backend is declared in
+`packages/erp-core/src/erp_core/data/components.py` (`COMPONENT_ACCESS`),
+the source of truth:
+
+| Component  | Who                                                                                      | Reaches                                                                                                                  |
+| ---------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `engine`   | every request and every worker job or handler transaction (any `TenantConnection`)       | module schemas, `core`, `meta`, `audit`, `events`, sends to `queue.q_*`; not the index registry or the migration ledgers |
+| `worker`   | the worker's own connections: outbox dispatch, queues, scheduler, audit and index upkeep | `events`, `queue`, `audit`, the index registry and the catalogue rows it needs; **no business data**                     |
+| `platform` | platform administration (module installs, tenant provisioning, the platform API)         | every kernel schema but `migrations`, and module schemas                                                                 |
+| `cli`      | the `erp` CLI and the developer MCP server                                               | every kernel schema and module schemas                                                                                   |
+
+No component reaches `identity`, the sign-in sidecar's schema.
+
+- **Run time.** Every statement on a `TenantConnection` and every write
+  through `erp_core.data.writes` is checked against the current component
+  (`current_component()`); a refused table raises `ComponentAccessError`
+  before the statement reaches Postgres. `acting_as(Component.WORKER)`
+  declares the component for a block, and tasks started inside inherit it.
+  The worker process runs as `worker` and opens its job transactions as
+  `engine`; the `erp` CLI runs as `cli`. Code with no component declared
+  is not checked.
+- **CI.** `uv run python tools/ci/check_component_tables.py` maps each
+  source file to a component (`COMPONENT_CODE`, first matching pattern;
+  kernel and module code is engine code unless listed) and fails when an
+  SQL literal or a `Table("schema.table", ...)` declaration names a table
+  the component may not reach. It reuses this guard's SQL folding, so a
+  table name built at run time is left to the runtime check. Test helpers
+  (`erp_core.testing`) belong to no component.
+- **No allow-list.** To change access, change the declaration (reviewed
+  like any access rule) or move the code to the component that owns the
+  table.
+
 ## Schema rules
 
 - Every tenant table has `tenant_id uuid not null`, leading its indexes.
@@ -163,10 +200,10 @@ findings = 1
   because their target may live in an optional module.
 - The audit actor is Python context of the engine transaction
   (`erp_core.kernel.audit`), never a session setting; it grants nothing.
-- Grants, triggers and functions are what is in place today: the engine has
-  no grants on `identity.*` or `core.platform_job`, and `erp_auth` sees only
-  `identity.*` and `core.token_claims`. A later epic (#364) moves them into
-  Python too.
+- Postgres holds one application role and no per-component grants
+  (issue #362); which tables each component reaches is declared in code
+  (see Component access below). The sign-in sidecar's `erp_auth` role sees
+  only `identity.*` and `core.token_claims`.
 
 ## Tests
 

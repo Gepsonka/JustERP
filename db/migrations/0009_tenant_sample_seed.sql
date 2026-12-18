@@ -15,5 +15,4 @@ create table meta.tenant_sample_seed (
   constraint pk_tenant_sample_seed primary key (tenant_id)
 );
 
-grant select, insert, update, delete on meta.tenant_sample_seed to erp_engine;
 revoke all on meta.tenant_sample_seed from public;

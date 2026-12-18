@@ -34,8 +34,6 @@ begin
   end if;
 
   -- Single data path (§6.4, §23): only the engine touches business tables.
-  execute format('grant usage on schema %I to erp_engine', p_schema);
-  execute format('grant select, insert, update, delete on %I.%I to erp_engine', p_schema, p_table);
   execute format('revoke all on %I.%I from public', p_schema, p_table);
 
   execute format('create index if not exists %I on %I.%I (tenant_id)', 'ix_' || p_table || '_tenant_id', p_schema, p_table);
@@ -80,7 +78,6 @@ create index ix_outbox_pending on events.outbox (created_at) where dispatched_at
 create index ix_outbox_tenant_doc on events.outbox (tenant_id, document_id);
 
 -- Let the migration/test role act as the engine (PG16+ needs SET explicitly). No inheritance.
-grant erp_engine to current_user with set true, inherit false;
 
 -- Internal tables are engine-only too.
 revoke all on all tables in schema core, meta, audit, events from public;

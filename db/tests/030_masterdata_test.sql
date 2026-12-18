@@ -85,9 +85,7 @@ select throws_ok(
      values ('00000000-0000-0000-0000-00000000000a', 'X-2', 'XXX', 'Bad', 9)$$,
   '23514'::char(5), null::text, 'decimal_places outside 0..6 are rejected');
 
--- Tenant isolation as the engine role (rolled back with the test)
-grant usage on schema extensions to erp_engine; -- pgTAP functions; rolled back with the test
-set local role erp_engine;
+-- Tenant-scoped uniqueness and checks (rolled back with the test)
 insert into masterdata.currency (tenant_id, name, code, currency_name)
   values ('00000000-0000-0000-0000-00000000000a', 'T-1', 'TST', 'Test');
 select throws_ok(
@@ -106,7 +104,6 @@ select throws_ok(
        '00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-0000000000a2',
        '2026-01-01', 0)$$,
   '23514'::char(5), null::text, 'non-positive rates are rejected');
-reset role;
 
 select * from finish();
 rollback;

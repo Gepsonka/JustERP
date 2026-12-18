@@ -1,7 +1,7 @@
 -- pgTAP: permission catalog (ARCHITECTURE.md §15.2–§15.4, issue #26).
 -- Tables, grants. Run with `erp db test`.
 begin;
-select plan(24);
+select plan(22);
 
 select has_table('meta', 'permission', 'meta.permission exists');
 select has_table('meta', 'record_rule', 'meta.record_rule exists');
@@ -27,11 +27,7 @@ select has_column('meta', 'record_rule', 'apply_to', 'record_rule has apply_to')
 select has_column('meta', 'record_rule', 'filter', 'record_rule has filter');
 
 
--- Engine grants: full DML; client roles get nothing.
-select table_privs_are('meta', 'permission', 'erp_engine',
-  array['DELETE', 'INSERT', 'SELECT', 'UPDATE'], 'engine has full DML on permission');
-select table_privs_are('meta', 'record_rule', 'erp_engine',
-  array['DELETE', 'INSERT', 'SELECT', 'UPDATE'], 'engine has full DML on record_rule');
+-- Grants: client roles get nothing.
 select ok(not has_table_privilege('public', 'meta.permission',
   'select, insert, update, delete, truncate, references, trigger'),
   'public has no grants on permission');

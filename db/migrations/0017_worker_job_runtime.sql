@@ -1,10 +1,10 @@
 -- Worker job runtime: idempotency, dead letters, schedule state (issue #30,
 -- ARCHITECTURE.md §10.5, §13.3). The runner executes handlers inside engine
--- transactions (erp_engine role, queries scoped to the tenant); the worker
--- role itself never touches business tables (see 0008 and its pgTAP).
+-- transactions (queries scoped to the tenant); the worker's own
+-- connections never touch business tables (erp_core.data.components).
 --
 -- Manual rollback: drop tables events.schedule_state, events.dead_letters,
--- events.handler_deliveries; revoke select on core.tenant from erp_worker.
+-- events.handler_deliveries.
 set lock_timeout = '5s';
 
 -- Idempotency: one row per (tenant, handler, event), inserted in the same
@@ -26,7 +26,6 @@ create table events.handler_deliveries (
 );
 create index ix_handler_deliveries_tenant_id_finished_at
   on events.handler_deliveries (tenant_id, finished_at);
-grant select, insert, update, delete on events.handler_deliveries to erp_engine;
 revoke all on events.handler_deliveries from public;
 
 -- Dead letters: messages whose retries are exhausted, with the last error.
@@ -53,8 +52,6 @@ create table events.dead_letters (
 );
 create index ix_dead_letters_tenant_id_failed_at
   on events.dead_letters (tenant_id, failed_at desc);
-grant select, insert, update, delete on events.dead_letters to erp_engine;
-grant select, insert, update, delete on events.dead_letters to erp_worker;
 revoke all on events.dead_letters from public;
 
 -- Schedule state: last enqueue per (schedule, tenant) for the @scheduled
@@ -72,11 +69,7 @@ create table events.schedule_state (
 );
 create index ix_schedule_state_tenant_id
   on events.schedule_state (tenant_id);
-grant select, insert, update, delete on events.schedule_state to erp_engine;
-grant select, insert, update, delete on events.schedule_state to erp_worker;
 revoke all on events.schedule_state from public;
 
 -- Scheduler fan-out (per-tenant enqueue) needs the tenant list. The worker
 -- role reads id + status only: no names, no slugs, no writes.
-grant usage on schema core to erp_worker;
-grant select (id, status) on core.tenant to erp_worker;

@@ -6,11 +6,10 @@
 -- log, and the audit trail (who requested it, when, what happened).
 --
 -- The table is platform-global on purpose: it has no tenant column, and
--- the engine role has no grants on it, so engine sessions (and therefore
--- tenant admins) cannot read it. Only the owner role used by
--- the platform API/CLI paths (guarded by the platform_admin claim, §15.1)
--- reads and writes it. That is also why there are no grants to
--- erp_engine/erp_worker: any engine read must fail closed.
+-- the engine component may not reach it (erp_core.data.components, issue
+-- #362), so engine sessions (and therefore tenant admins) cannot read it.
+-- Only the platform API/CLI paths (guarded by the platform_admin claim,
+-- §15.1) read and write it: any engine read must fail closed.
 --
 -- States: queued -> running -> succeeded | failed. Progress is a small
 -- JSON object the runner updates stepwise (step name, migration x of y,

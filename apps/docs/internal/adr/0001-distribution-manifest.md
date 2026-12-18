@@ -65,6 +65,9 @@ why, and what stays for later tickets.
   `http://127.0.0.1:5173/auth`, set the same on `auth` and `api`); only `JWT_JWKS_URL` uses
   the container-reachable `host.docker.internal` host. A test fails the
   build if a generated variable is unknown to `.env.example`/settings.
+  _Superseded in part by issue #362 (2026-12-18): there is one application
+  role, so the api, the worker and `migrate` all read `DATABASE_URL`;
+  `ENGINE_DATABASE_URL` and `WORKER_DATABASE_URL` no longer exist._
 - Default output directory is `<manifest-dir>/build`; generated Dockerfiles
   assume the repository root as build context, and the generated compose
   carries matching `build:` sections (context + dockerfile relative to the

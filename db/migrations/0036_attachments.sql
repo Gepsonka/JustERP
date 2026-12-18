@@ -53,8 +53,6 @@ comment on column core.attachment.checksum_sha256 is
 
 -- Single data path (§6.4): only the engine touches the table, including
 -- the cleanup job, which runs on an engine-role connection.
-grant usage on schema core to erp_engine;
-grant select, insert, update, delete on core.attachment to erp_engine;
 revoke all on core.attachment from public;
 
 create index if not exists ix_attachment_tenant_id

@@ -1,7 +1,7 @@
 -- Reporting follow-up (issue #53): index names must stay out of the
 -- engine-managed field index shape `ix_<table>_tenant_id_<column>`
--- (`core.field_index_name`, migration 0024; enforced by
--- `core.ensure_field_index`, which the metadata sync calls for every
+-- (`erp_core.metadata.indexes.field_index_name`; enforced by
+-- `erp_core.metadata.indexes.ensure_field_index`, which the metadata sync calls for every
 -- in-list-view/in-filter/search field).
 --
 -- 0001 created three indexes in the reserved shape

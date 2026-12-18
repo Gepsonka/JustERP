@@ -30,14 +30,14 @@ from erp_worker.maintenance import (
     ensure_partitions,
     retention_months,
 )
-from erp_worker.runner import HandlerContext, resolve_engine_dsn
+from erp_worker.runner import HandlerContext
 
 ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 WORKER_DSN = os.environ.get(
-    "WORKER_DATABASE_URL",
-    "postgresql://erp_worker:postgres@127.0.0.1:55433/justerp",
+    "DATABASE_URL",
+    "postgresql://postgres:postgres@127.0.0.1:55433/justerp",
 )
-ENGINE_DSN = resolve_engine_dsn(WORKER_DSN)
+ENGINE_DSN = WORKER_DSN
 
 pytestmark = pytest.mark.db
 
@@ -156,9 +156,6 @@ async def test_maintenance_drops_only_expired_partitions(
         " PARTITION OF audit.change_log"
         " FOR VALUES FROM ('1999-01-01') TO ('1999-02-01')"
     )
-    # Partitions are the worker's (it creates them, migration 0071 hands it
-    # the rest), so a staged one is too.
-    await admin.execute(f"ALTER TABLE {staged} OWNER TO erp_worker")
     try:
         result = await _run_maintenance(engine_pool, tenant_id)
     finally:
@@ -182,31 +179,6 @@ async def test_maintenance_drops_only_expired_partitions(
         await admin.fetchval("SELECT count(*) FROM pg_class WHERE relname = 'change_log_default'")
         == 1
     )
-
-
-async def test_partition_ddl_runs_as_the_worker_never_the_engine(
-    admin: asyncpg.Connection,
-    engine_pool: asyncpg.Pool,
-) -> None:
-    """The worker owns the partitions; the engine stays append-only and DDL-free."""
-    assert (
-        await admin.fetchval(
-            "SELECT pg_get_userbyid(relowner) FROM pg_class"
-            " WHERE oid = 'audit.change_log'::regclass"
-        )
-        == "erp_worker"
-    )
-    # The engine role cannot run the maintenance: creating or dropping a
-    # partition needs ownership. The passing runs above therefore prove the
-    # job used its own worker connection, never ctx.connection.
-    async with engine_pool.acquire() as engine:
-        with pytest.raises(asyncpg.exceptions.InsufficientPrivilegeError):
-            await ensure_partitions(engine, 120)
-        with pytest.raises(asyncpg.exceptions.InsufficientPrivilegeError):
-            await engine.execute(
-                "CREATE TABLE audit.change_log_1998_01 PARTITION OF audit.change_log"
-                " FOR VALUES FROM ('1998-01-01') TO ('1998-02-01')"
-            )
 
 
 async def test_ensure_partitions_creates_the_missing_months(admin: asyncpg.Connection) -> None:

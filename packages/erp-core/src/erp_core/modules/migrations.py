@@ -137,9 +137,6 @@ async def ensure_migrations_table(conn: asyncpg.Connection) -> None:
         " add constraint ck_module_migrations_checksum"
         " check (checksum is null or checksum ~ '^[0-9a-f]{64}$')"
     )
-    await conn.execute(
-        "grant select, insert, update, delete on meta.module_migrations to erp_engine"
-    )
     await conn.execute("revoke all on meta.module_migrations from public")
 
 

@@ -83,6 +83,12 @@ worker relied on.
   commit instead of a trigger. The semantics tests are in
   `apps/worker/tests/test_queue_transport.py`; pgTAP only asserts the
   schema holds no functions.
+- **Update (issue #362, 2026-12-18):** the `erp_engine` and `erp_worker`
+  roles and their queue grants are gone; every Python service uses one
+  application role. The narrow access described above is now declared in
+  `erp_core.data.components`: the engine may send to `queue.q_*` but never
+  reach the archives or the registry, and the worker component owns
+  consumption. The per-queue table pair stays.
 - Swapping backends later is still contained behind the `queue.*` API:
   its users are the dispatcher and runner, the engine send helpers
   (`erp_notifications/queue.py`, `erp_webhooks/delivery.py`), both

@@ -44,16 +44,11 @@ spec:
             # JSON: pydantic-settings rejects bare/comma-separated tuples.
             - name: WORKER_QUEUES
               value: {{ include "justerp.workerQueues" $pool }}
-            - name: WORKER_DATABASE_URL
+            - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:
-                  name: {{ $.Values.database.workerUrl.existingSecret.name }}
-                  key: {{ $.Values.database.workerUrl.existingSecret.key }}
-            - name: ENGINE_DATABASE_URL
-              valueFrom:
-                secretKeyRef:
-                  name: {{ $.Values.database.engineUrl.existingSecret.name }}
-                  key: {{ $.Values.database.engineUrl.existingSecret.key }}
+                  name: {{ $.Values.database.url.existingSecret.name }}
+                  key: {{ $.Values.database.url.existingSecret.key }}
             - name: S3_ACCESS_KEY
               valueFrom:
                 secretKeyRef:

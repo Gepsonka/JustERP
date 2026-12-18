@@ -1,0 +1,387 @@
+"""The index-management rules, formerly SQL security-definer functions (issue #362).
+
+``core.ensure_field_index`` and its siblings were SECURITY DEFINER functions
+in migration 0024 with their rules asserted by pgTAP
+(``db/tests/019_entity_indexes_test.sql``). They are Python now
+(:mod:`erp_core.metadata.indexes`); every rule those functions enforced has
+a test here that fails when the rule is removed:
+
+- field indexes: unknown tables and columns, non-sortable types, reserved
+  columns and hostile identifiers are refused; a same-named index the
+  registry does not list is never adopted; the registry row is written and
+  removed with the index; a drop refuses unmanaged names;
+- custom-field indexes: the field must be flagged ``in_filter`` (module
+  field or the tenant's customization), the tenant must exist, the table
+  must be an active entity table, the per-tenant quota holds, over-long
+  names are refused; the statistics object goes with its last index; a
+  drop refuses unmanaged names and other tenants' indexes;
+- the worker's orphan sweep keeps live indexes and drops orphaned ones;
+  proposals are written once per pending candidate.
+
+Each test uses a scratch ``tst`` schema and removes what it created.
+"""
+
+from __future__ import annotations
+
+import os
+import uuid
+from collections.abc import AsyncIterator
+from uuid import UUID
+
+import asyncpg
+import pytest
+from erp_core.metadata.indexes import (
+    IndexManagementError,
+    drop_custom_field_index,
+    drop_field_index,
+    drop_orphan_custom_field_indexes,
+    ensure_custom_field_index,
+    ensure_field_index,
+    propose_custom_field_indexes,
+)
+
+pytestmark = pytest.mark.db
+
+TABLE = "mgidx"
+ENTITY = "tst.Mgidx"
+
+
+def _database_url() -> str:
+    return os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
+
+
+@pytest.fixture
+async def conn() -> AsyncIterator[asyncpg.Connection]:
+    try:
+        connection = await asyncpg.connect(_database_url())
+    except (OSError, asyncpg.PostgresError) as exc:
+        pytest.skip(f"no live database: {exc}")
+    await connection.execute("create schema if not exists tst")
+    await connection.execute(f"select core.create_entity_table('tst', '{TABLE}', false)")
+    await connection.execute(f"alter table tst.{TABLE} add column if not exists colour text")
+    await connection.execute(f"alter table tst.{TABLE} add column if not exists payload jsonb")
+    try:
+        yield connection
+    finally:
+        await connection.execute(
+            "delete from core.managed_index where schema_name = 'tst' and table_name = $1", TABLE
+        )
+        await connection.execute(
+            "delete from core.custom_field_index_proposal"
+            " where schema_name = 'tst' and table_name = $1",
+            TABLE,
+        )
+        await connection.execute("delete from meta.customization where target = $1", ENTITY)
+        await connection.execute("delete from meta.field where entity_key = $1", ENTITY)
+        await connection.execute("delete from meta.entity where key = $1", ENTITY)
+        await connection.execute(f"drop table if exists tst.{TABLE} cascade")
+        await connection.close()
+
+
+@pytest.fixture
+async def tenant(conn: asyncpg.Connection) -> AsyncIterator[UUID]:
+    tenant_id = uuid.uuid4()
+    await conn.execute(
+        "insert into core.tenant (id, name, slug) values ($1, 'Index rules', $2)",
+        tenant_id,
+        f"mgidx-{tenant_id.hex[:8]}",
+    )
+    try:
+        yield tenant_id
+    finally:
+        await conn.execute(
+            "delete from core.custom_field_index_quota where tenant_id = $1", tenant_id
+        )
+        await conn.execute("delete from meta.customization where tenant_id = $1", tenant_id)
+        await conn.execute("delete from core.tenant where id = $1", tenant_id)
+
+
+async def _register_entity(conn: asyncpg.Connection) -> None:
+    await conn.execute(
+        "insert into meta.entity (key, module, table_name, label)"
+        " values ($1, 'tst', $2, 'Mgidx') on conflict (key) do nothing",
+        ENTITY,
+        f"tst.{TABLE}",
+    )
+
+
+async def _flag(
+    conn: asyncpg.Connection, tenant_id: UUID, field: str, fieldtype: str = "data"
+) -> None:
+    await conn.execute(
+        "insert into meta.customization (tenant_id, target, kind, payload)"
+        " values ($1, $2, 'custom_field', jsonb_build_object("
+        "'name', $3::text, 'type', $4::text, 'in_filter', true))",
+        tenant_id,
+        ENTITY,
+        field,
+        fieldtype,
+    )
+
+
+async def _has_index(conn: asyncpg.Connection, name: str) -> bool:
+    return bool(
+        await conn.fetchval(
+            "select exists (select 1 from pg_class c join pg_namespace n on n.oid = c.relnamespace"
+            " where n.nspname = 'tst' and c.relname = $1 and c.relkind = 'i')",
+            name,
+        )
+    )
+
+
+async def _has_statistics(conn: asyncpg.Connection, name: str) -> bool:
+    return bool(
+        await conn.fetchval(
+            "select exists (select 1 from pg_statistic_ext where stxname = $1)", name
+        )
+    )
+
+
+async def _managed(conn: asyncpg.Connection) -> list[tuple[str, str, UUID | None]]:
+    rows = await conn.fetch(
+        "select short_name, kind, tenant_id from core.managed_index"
+        " where schema_name = 'tst' and table_name = $1 order by short_name",
+        TABLE,
+    )
+    return [(row["short_name"], row["kind"], row["tenant_id"]) for row in rows]
+
+
+# ---------------------------------------------------------------------------
+# Field indexes
+# ---------------------------------------------------------------------------
+async def test_field_index_is_created_and_registered_once(conn: asyncpg.Connection) -> None:
+    name = await ensure_field_index(conn, "tst", TABLE, "colour")
+    assert name == f"ix_{TABLE}_tenant_id_colour"
+    assert await _has_index(conn, name)
+    assert await ensure_field_index(conn, "tst", TABLE, "colour") == name
+    # One engine-wide registry row (no tenant) for the field index.
+    assert await _managed(conn) == [(name, "field", None)]
+    definition = await conn.fetchval("select pg_get_indexdef(to_regclass($1))", f"tst.{name}")
+    assert "(tenant_id, colour, id)" in definition
+
+
+@pytest.mark.parametrize(
+    ("column", "message"),
+    [
+        ("nope", "does not exist"),
+        ("payload", "non-sortable type jsonb"),
+        ("tenant_id", "dedicated access-path index"),
+        ("colour;drop", "invalid column identifier"),
+    ],
+)
+async def test_field_index_refuses_bad_columns(
+    conn: asyncpg.Connection, column: str, message: str
+) -> None:
+    with pytest.raises((IndexManagementError, ValueError), match=message):
+        await ensure_field_index(conn, "tst", TABLE, column)
+    assert await _managed(conn) == []
+
+
+async def test_field_index_refuses_unknown_tables(conn: asyncpg.Connection) -> None:
+    with pytest.raises(IndexManagementError, match=r"table tst\.nope does not exist"):
+        await ensure_field_index(conn, "tst", "nope", "colour")
+
+
+async def test_field_index_never_adopts_an_unmanaged_index(conn: asyncpg.Connection) -> None:
+    name = f"ix_{TABLE}_tenant_id_colour"
+    await conn.execute(f"create index {name} on tst.{TABLE} (colour)")
+    with pytest.raises(IndexManagementError, match="already exists and is not engine-managed"):
+        await ensure_field_index(conn, "tst", TABLE, "colour")
+    with pytest.raises(IndexManagementError, match="not engine-managed; refusing to drop"):
+        await drop_field_index(conn, "tst", TABLE, "colour")
+    assert await _has_index(conn, name)
+
+
+async def test_field_index_drop_removes_index_and_registry_row(conn: asyncpg.Connection) -> None:
+    name = await ensure_field_index(conn, "tst", TABLE, "colour")
+    assert await drop_field_index(conn, "tst", TABLE, "colour") == name
+    assert not await _has_index(conn, name)
+    assert await _managed(conn) == []
+    with pytest.raises(IndexManagementError, match="not engine-managed"):
+        await drop_field_index(conn, "tst", TABLE, "colour")
+
+
+# ---------------------------------------------------------------------------
+# Custom-field indexes
+# ---------------------------------------------------------------------------
+async def test_custom_index_needs_an_active_entity_table(
+    conn: asyncpg.Connection, tenant: UUID
+) -> None:
+    with pytest.raises(IndexManagementError, match="is not an active entity table"):
+        await ensure_custom_field_index(conn, "tst", TABLE, "tier", "data", tenant)
+
+
+async def test_custom_index_needs_an_existing_tenant(conn: asyncpg.Connection) -> None:
+    await _register_entity(conn)
+    with pytest.raises(IndexManagementError, match="does not exist"):
+        await ensure_custom_field_index(conn, "tst", TABLE, "tier", "data", uuid.uuid4())
+
+
+async def test_custom_index_needs_the_field_flagged_for_the_tenant(
+    conn: asyncpg.Connection, tenant: UUID
+) -> None:
+    await _register_entity(conn)
+    with pytest.raises(IndexManagementError, match="is not flagged in_filter"):
+        await ensure_custom_field_index(conn, "tst", TABLE, "tier", "data", tenant)
+    await _flag(conn, tenant, "tier", "data")
+    # Flagged as data, asked as int: still not flagged.
+    with pytest.raises(IndexManagementError, match="is not flagged in_filter"):
+        await ensure_custom_field_index(conn, "tst", TABLE, "tier", "int", tenant)
+
+
+async def test_custom_index_accepts_a_module_field_flagged_in_filter(
+    conn: asyncpg.Connection, tenant: UUID
+) -> None:
+    await _register_entity(conn)
+    await conn.execute(
+        "insert into meta.field"
+        " (entity_key, module, fieldname, fieldtype, label, storage, in_filter)"
+        " values ($1, 'tst', 'grade', 'int', 'Grade', 'custom', true)",
+        ENTITY,
+    )
+    name = await ensure_custom_field_index(conn, "tst", TABLE, "grade", "int", tenant)
+    definition = await conn.fetchval("select pg_get_indexdef(to_regclass($1))", f"tst.{name}")
+    assert "((custom ->> 'grade'::text))::bigint" in definition
+
+
+async def test_custom_index_is_partial_registered_and_has_statistics(
+    conn: asyncpg.Connection, tenant: UUID
+) -> None:
+    await _register_entity(conn)
+    await _flag(conn, tenant, "tier")
+    name = await ensure_custom_field_index(conn, "tst", TABLE, "tier", "data", tenant)
+    assert name == f"{TABLE}_cf_tier_{tenant.hex[:8]}"
+    assert await ensure_custom_field_index(conn, "tst", TABLE, "tier", "data", tenant) == name
+    definition = await conn.fetchval("select pg_get_indexdef(to_regclass($1))", f"tst.{name}")
+    assert f"tenant_id = '{tenant}'::uuid" in definition
+    assert await _has_statistics(conn, f"{TABLE}_tier_cfstats")
+    assert await _managed(conn) == [(name, "custom", tenant)]
+
+
+async def test_custom_index_quota_holds(conn: asyncpg.Connection, tenant: UUID) -> None:
+    await _register_entity(conn)
+    await _flag(conn, tenant, "tier")
+    await _flag(conn, tenant, "region")
+    await conn.execute(
+        "insert into core.custom_field_index_quota (tenant_id, max_indexes) values ($1, 1)", tenant
+    )
+    await ensure_custom_field_index(conn, "tst", TABLE, "tier", "data", tenant)
+    with pytest.raises(IndexManagementError, match=r"quota exceeded .* \(1 indexes\)"):
+        await ensure_custom_field_index(conn, "tst", TABLE, "region", "data", tenant)
+    assert not await _has_index(conn, f"{TABLE}_cf_region_{tenant.hex[:8]}")
+
+
+async def test_custom_index_refuses_over_long_names(conn: asyncpg.Connection, tenant: UUID) -> None:
+    await _register_entity(conn)
+    field = "a_very_long_custom_field_name_for_testing_extra_long"
+    await _flag(conn, tenant, field)
+    with pytest.raises(ValueError, match="exceeds 63 bytes"):
+        await ensure_custom_field_index(conn, "tst", TABLE, field, "data", tenant)
+
+
+async def test_custom_index_drop_refuses_unmanaged_and_foreign_indexes(
+    conn: asyncpg.Connection, tenant: UUID
+) -> None:
+    await _register_entity(conn)
+    await _flag(conn, tenant, "tier")
+    with pytest.raises(IndexManagementError, match="not engine-managed"):
+        await drop_custom_field_index(conn, "tst", TABLE, "tier", tenant)
+    name = await ensure_custom_field_index(conn, "tst", TABLE, "tier", "data", tenant)
+    # Same field, another tenant: that tenant has no such managed index.
+    with pytest.raises(IndexManagementError, match="not engine-managed"):
+        await drop_custom_field_index(conn, "tst", TABLE, "tier", uuid.uuid4())
+    assert await _has_index(conn, name)
+
+
+async def test_statistics_go_with_the_last_custom_index(
+    conn: asyncpg.Connection, tenant: UUID
+) -> None:
+    other = uuid.uuid4()
+    await conn.execute(
+        "insert into core.tenant (id, name, slug) values ($1, 'Other', $2)",
+        other,
+        f"mgidx-{other.hex[:8]}",
+    )
+    try:
+        await _register_entity(conn)
+        await _flag(conn, tenant, "tier")
+        await _flag(conn, other, "tier")
+        first = await ensure_custom_field_index(conn, "tst", TABLE, "tier", "data", tenant)
+        await ensure_custom_field_index(conn, "tst", TABLE, "tier", "data", other)
+        assert await drop_custom_field_index(conn, "tst", TABLE, "tier", tenant) == first
+        assert not await _has_index(conn, first)
+        assert await _has_statistics(conn, f"{TABLE}_tier_cfstats")
+        await drop_custom_field_index(conn, "tst", TABLE, "tier", other)
+        assert not await _has_statistics(conn, f"{TABLE}_tier_cfstats")
+        assert await _managed(conn) == []
+    finally:
+        await conn.execute("delete from meta.customization where tenant_id = $1", other)
+        await conn.execute("delete from core.tenant where id = $1", other)
+
+
+# ---------------------------------------------------------------------------
+# Worker maintenance: orphan sweep and proposals
+# ---------------------------------------------------------------------------
+async def test_orphan_sweep_keeps_live_and_drops_orphaned_indexes(
+    conn: asyncpg.Connection, tenant: UUID
+) -> None:
+    await _register_entity(conn)
+    await conn.execute(
+        "insert into meta.field"
+        " (entity_key, module, fieldname, fieldtype, label, storage, in_list_view)"
+        " values ($1, 'tst', 'colour', 'data', 'Colour', 'column', true)",
+        ENTITY,
+    )
+    await _flag(conn, tenant, "tier")
+    field_index = await ensure_field_index(conn, "tst", TABLE, "colour")
+    custom_index = await ensure_custom_field_index(conn, "tst", TABLE, "tier", "data", tenant)
+    assert await drop_orphan_custom_field_indexes(conn) == []
+    # The column field is deactivated: its field index is an orphan.
+    await conn.execute("update meta.field set is_active = false where entity_key = $1", ENTITY)
+    assert await drop_orphan_custom_field_indexes(conn) == [field_index]
+    # The customization is gone: the custom index is an orphan.
+    await conn.execute("delete from meta.customization where tenant_id = $1", tenant)
+    assert await drop_orphan_custom_field_indexes(conn) == [custom_index]
+    assert await _managed(conn) == []
+
+
+async def test_orphan_sweep_drops_indexes_of_deleted_tenants(
+    conn: asyncpg.Connection, tenant: UUID
+) -> None:
+    await _register_entity(conn)
+    await _flag(conn, tenant, "tier")
+    name = await ensure_custom_field_index(conn, "tst", TABLE, "tier", "data", tenant)
+    await conn.execute("delete from meta.customization where tenant_id = $1", tenant)
+    await conn.execute("delete from core.tenant where id = $1", tenant)
+    assert await drop_orphan_custom_field_indexes(conn) == [name]
+
+
+async def test_proposals_are_written_once_per_pending_candidate(
+    conn: asyncpg.Connection, tenant: UUID
+) -> None:
+    await _register_entity(conn)
+    await _flag(conn, tenant, "tier")
+    # A threshold of 0 makes the empty scratch table "big" once analysed
+    # (a never-analysed table estimates -1 rows).
+    await conn.execute(f"analyze tst.{TABLE}")
+    assert await propose_custom_field_indexes(conn, row_threshold=0) >= 1
+    assert await propose_custom_field_indexes(conn, row_threshold=0) == 0
+    rows = await conn.fetch(
+        "select field_name, status, fieldtype from core.custom_field_index_proposal"
+        " where tenant_id = $1 and table_name = $2",
+        tenant,
+        TABLE,
+    )
+    assert [(row["field_name"], row["status"], row["fieldtype"]) for row in rows] == [
+        ("tier", "pending", "data")
+    ]
+    # An indexed field is no longer a candidate.
+    await conn.execute("delete from core.custom_field_index_proposal where tenant_id = $1", tenant)
+    await ensure_custom_field_index(conn, "tst", TABLE, "tier", "data", tenant)
+    await propose_custom_field_indexes(conn, row_threshold=0)
+    assert not await conn.fetchval(
+        "select exists (select 1 from core.custom_field_index_proposal"
+        " where tenant_id = $1 and table_name = $2)",
+        tenant,
+        TABLE,
+    )

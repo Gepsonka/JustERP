@@ -648,15 +648,15 @@ def _known_env_vars() -> set[str]:
 def test_generated_compose_uses_known_variables(tmp_path: Path) -> None:
     """Every generated service variable must be read by the backend.
 
-    Catches drift like `DATABASE_URL`/`JWT_SECRET`, which no
-    settings class reads (the api needs `ENGINE_DATABASE_URL` + `JWT_*`).
+    Catches drift like `JWT_SECRET`, which no settings class reads (the
+    api needs `DATABASE_URL` + `JWT_*`).
     """
     run_demo_build(tmp_path)
     compose = yaml.safe_load(
         (tmp_path / "build" / "docker-compose.yml").read_text(encoding="utf-8")
     )
     known = _known_env_vars()
-    assert "ENGINE_DATABASE_URL" in known and "JWT_JWKS_URL" in known
+    assert "DATABASE_URL" in known and "JWT_JWKS_URL" in known
     for service in ("api", "worker", "migrate", "auth"):
         variables = set(compose["services"][service]["environment"])
         assert variables <= known, f"{service} uses unknown variables: {sorted(variables - known)}"
@@ -675,8 +675,8 @@ def test_compose_runs_on_its_own_plain_postgres() -> None:
             "condition": "service_completed_successfully"
         }
     for name, variable in (
-        ("api", "ENGINE_DATABASE_URL"),
-        ("worker", "WORKER_DATABASE_URL"),
+        ("api", "DATABASE_URL"),
+        ("worker", "DATABASE_URL"),
         ("migrate", "DATABASE_URL"),
         ("auth", "AUTH_DATABASE_URL"),
         # The platform API paths (catalog, runtime installs, frontend

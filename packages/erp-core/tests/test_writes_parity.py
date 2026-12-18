@@ -25,8 +25,8 @@ from erp_core.testing import InMemoryTables, memory_engine
 
 ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 ENGINE_DSN = os.environ.get(
-    "ENGINE_DATABASE_URL",
-    "postgresql://erp_engine:postgres@127.0.0.1:55433/justerp",
+    "DATABASE_URL",
+    "postgresql://postgres:postgres@127.0.0.1:55433/justerp",
 )
 
 pytestmark = pytest.mark.db
@@ -49,8 +49,6 @@ _SCHEMA = (
       note text,
       UNIQUE (tenant_id, code)
     )""",
-    "GRANT USAGE ON SCHEMA t356p TO erp_engine",
-    "GRANT ALL ON ALL TABLES IN SCHEMA t356p TO erp_engine",
 )
 
 type Scenario = Callable[[Any], Awaitable[Any]]

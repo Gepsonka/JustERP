@@ -20,7 +20,7 @@ from erp_core.db import close_pool
 
 pytestmark = pytest.mark.db
 
-ENGINE_DSN = ADMIN_DSN.replace("postgres:postgres@", "erp_engine:postgres@")
+ENGINE_DSN = ADMIN_DSN.replace("postgres:postgres@", "postgres:postgres@")
 
 
 async def _create(app: Any, entity: str, values: dict[str, Any]) -> dict[str, Any]:

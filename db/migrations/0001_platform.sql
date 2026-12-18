@@ -7,11 +7,6 @@ create schema if not exists audit;
 create schema if not exists events;
 
 -- Engine role: a plain login, never a superuser
-do $$ begin
-  if not exists (select 1 from pg_roles where rolname = 'erp_engine') then
-    create role erp_engine with login password 'postgres';
-  end if;
-end $$;
 
 -- uuid v7 helper (uses pgcrypto gen_random_uuid fallback; native uuidv7() when available)
 -- pgcrypto is the only extension JustERP needs (any Postgres 17 host has it).

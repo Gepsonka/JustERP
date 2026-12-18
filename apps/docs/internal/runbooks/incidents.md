@@ -37,7 +37,7 @@ API deployment in production) and check its logs for startup errors
 The worker dispatches `events.outbox` rows, runs `@on_event` handlers and
 `@job` payloads through the queue transport (`default`, `long`, `events`,
 `webhooks`), and writes failures to `events.dead_letters`. Triage with SQL
-(engine role, tenant context set):
+(on `DATABASE_URL`; filter by `tenant_id` when you look at one tenant):
 
 ```sql
 -- Pending dispatch: dispatched_at null means "not yet picked up".

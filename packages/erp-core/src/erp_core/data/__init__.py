@@ -12,12 +12,21 @@ security (issue #343, ``ARCHITECTURE.md`` §6.4):
   INSERT, UPDATE and DELETE is built there from a declared :class:`Table`
   and fires the table's before/after write hooks
   (:mod:`erp_core.data.write_hooks`);
+- :mod:`erp_core.data.components` declares which component (engine,
+  worker, platform, CLI) may reach which tables, and the connection and the
+  write path enforce it (issue #362);
 - :func:`analyze` is the static proof both the runtime guard and the CI
   guard (``tools/ci/check_tenant_sql.py``) use.
 """
 
 from typing import TYPE_CHECKING
 
+from erp_core.data.components import (
+    Component,
+    ComponentAccessError,
+    acting_as,
+    current_component,
+)
 from erp_core.data.connection import (
     GUARD_ENV,
     TenantConnection,
@@ -92,6 +101,8 @@ __all__ = [
     "Cast",
     "Coalesce",
     "Column",
+    "Component",
+    "ComponentAccessError",
     "EntityStore",
     "Excluded",
     "Expr",
@@ -118,10 +129,12 @@ __all__ = [
     "WriteEvent",
     "WriteHook",
     "WriteHookRegistry",
+    "acting_as",
     "after_write",
     "analyze",
     "before_write",
     "check_tenant_scope",
+    "current_component",
     "delete",
     "delete_where",
     "guard_mode",

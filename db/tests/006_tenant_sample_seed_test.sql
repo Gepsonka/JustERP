@@ -1,7 +1,7 @@
 -- pgTAP: tenant sample-data seed tracking (issue #20).
 -- Table and grants. Run with `erp db test`.
 begin;
-select plan(6);
+select plan(5);
 
 select has_table('meta', 'tenant_sample_seed', 'meta.tenant_sample_seed exists');
 select has_column('meta', 'tenant_sample_seed', 'tenant_id', 'seed has tenant_id');
@@ -10,11 +10,6 @@ select has_column(
   'meta', 'tenant_sample_seed', 'loaded_modules', 'seed has loaded_modules'
 );
 
-
-select table_privs_are(
-  'meta', 'tenant_sample_seed', 'erp_engine',
-  array['DELETE', 'INSERT', 'SELECT', 'UPDATE'], 'engine has full DML on seed'
-);
 
 select is_empty(
   $$select 1 from information_schema.role_table_grants

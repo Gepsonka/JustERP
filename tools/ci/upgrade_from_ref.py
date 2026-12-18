@@ -182,18 +182,13 @@ def scratch_url_for(admin_url: str, name: str) -> str:
 
 
 def scratch_engine_url_for(admin_url: str, db_name: str) -> str:
-    """Engine URL for a scratch DB: same server, ``erp_engine`` role.
+    """Engine URL for a scratch DB: the scratch DB's own URL.
 
-    The engine pool must connect as ``erp_engine`` (password ``postgres``
-    per ``0001_platform.sql``, matching CI's ``ENGINE_DATABASE_URL``),
-    never as the admin superuser: the upgrade must exercise the same role
-    and grants the running engine has (the compiler scopes each read to
-    one tenant itself).
+    The engine connects with the one application role (issue #362), so the
+    engine pool uses the same URL as the migrations. Old trees from before
+    #362 read ``ENGINE_DATABASE_URL``; they get this URL too.
     """
-    base = scratch_url_for(admin_url, db_name)
-    scheme, rest = base.split("://", 1)
-    host = rest.split("@", 1)[1] if "@" in rest else rest
-    return f"{scheme}://erp_engine:postgres@{host}"
+    return scratch_url_for(admin_url, db_name)
 
 
 def _normalize_expected_entry(entity: str, value: Any, path: Path) -> dict[str, Any]:
@@ -492,8 +487,9 @@ def run_old_install(
 ) -> None:
     """Install the old tree's modules with its own installer into ``scratch_url``."""
     progress(f"installing old modules from {old_root}")
-    # Point every engine variable at scratch: no old code path may fall
-    # back to a default pool on the shared dev database.
+    # Point every database variable at scratch: no old code path may fall
+    # back to a default pool on the shared dev database. Trees from before
+    # issue #362 read ENGINE_DATABASE_URL for their engine pool.
     env = {**os.environ, "DATABASE_URL": scratch_url, "ENGINE_DATABASE_URL": engine_url}
     proc = runner(
         old_install_command(old_root),

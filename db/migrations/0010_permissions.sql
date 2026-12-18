@@ -63,5 +63,4 @@ create index ix_record_rule_entity_key on meta.record_rule (entity_key);
 create index ix_record_rule_module on meta.record_rule (module);
 
 -- Engine-only like the rest of the catalog.
-grant select, insert, update, delete on meta.permission, meta.record_rule to erp_engine;
 revoke all on meta.permission, meta.record_rule from public;

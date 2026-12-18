@@ -1,7 +1,7 @@
 -- pgTAP: naming counter table (issue #10).
--- Tenant key, engine-only grants, no RLS. Run with `erp db test`.
+-- Tenant key, no PUBLIC grants, no RLS. Run with `erp db test`.
 begin;
-select plan(9);
+select plan(8);
 
 select has_table('core', 'naming_counter', 'core.naming_counter exists');
 select columns_are('core', 'naming_counter',
@@ -16,10 +16,7 @@ select is(
   'naming_counter primary key is (tenant_id, series_key)');
 
 
--- Engine grants: full DML; nobody else gets anything.
-select table_privs_are('core', 'naming_counter', 'erp_engine',
-  array['DELETE', 'INSERT', 'SELECT', 'UPDATE'],
-  'engine has full DML on naming_counter');
+-- Grants: PUBLIC gets nothing.
 select is_empty(
   $$select grantee from information_schema.role_table_grants
      where table_schema = 'core' and table_name = 'naming_counter'

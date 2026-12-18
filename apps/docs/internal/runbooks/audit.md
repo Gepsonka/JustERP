@@ -80,8 +80,8 @@ A kernel before-write hook on `audit.change_log` refuses every delete
 (`audit.change_log may only be updated by the anonymization service`),
 except the anonymization scrub, which runs inside `sdk.audit_scrub()` and
 may rewrite `diff` only (`audit.change_log updates may only rewrite the
-diff`). The engine role's grants add the same limits: `SELECT`, `INSERT`
-and `UPDATE (diff)`. `compliance.anonymization_log` is append-only the same
+diff`). There are no per-role grants behind it (one application role,
+issue #362): the hook and the write layer are the rule. `compliance.anonymization_log` is append-only the same
 way (a compliance write hook; deleting a run that has log rows is refused
 too). CI bans raw writes (`tools/ci/check_raw_writes.py`).
 
@@ -116,15 +116,15 @@ Current layout (checked 2026-10-30): `change_log_2026_10` through
   months and the default partition are never dropped.
 
 Dropping a partition is DDL, not a row delete, so it does not pass the
-append-only hook. It needs ownership of the table: `erp_worker` owns
-`audit.change_log` and its partitions (migration 0071). The engine (request
-path) owns nothing and keeps `SELECT` + `INSERT` (+ `UPDATE (diff)`).
-Ownership gives `erp_worker` full rights on the log; this is accepted until
-the single application role of #362 replaces the per-component roles:
+append-only hook. It needs ownership of the table, which the one
+application role holds: it runs the migrations, so it owns
+`audit.change_log` and its partitions. That the request path never runs
+this DDL is a code boundary: partition upkeep is the worker component's
+work (`erp_core.data.components`, issue #362).
 
 ```sql
 SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'audit.change_log'::regclass;
--- erp_worker
+-- the application role (the DATABASE_URL user)
 ```
 
 ## Daily maintenance job
@@ -132,8 +132,8 @@ SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'audit.change_log'::r
 `audit.maintenance` (`@scheduled("0 3 * * *")`, queue `default`,
 `erp_worker.maintenance`) runs once a day per the scheduler fan-out; the
 work is tenant-independent and idempotent. In Python, over its **own
-worker-role connection** (never the engine connection the runner hands it),
-it creates the current month and the next three (`change_log_YYYY_MM`, from
+connection**, acting as the worker component (never the engine transaction
+the runner hands it), it creates the current month and the next three (`change_log_YYYY_MM`, from
 the database clock) plus the default partition when missing, then drops
 expired partitions when retention is positive. It returns
 `{"created": […], "dropped": […], "retention": N}` and logs the same.
@@ -145,18 +145,20 @@ expired partitions when retention is positive. It returns
    land in `change_log_default`; nothing is lost).
 2. Check the worker logs for `audit maintenance ensured …` lines, and that
    `AUDIT_RETENTION_MONTHS` is what you expect (`0` keeps forever).
-3. Recover by running the job's function by hand with a worker-role
-   connection; it is idempotent and creates only what is missing:
+3. Recover by running the job's function by hand on `DATABASE_URL`; it is
+   idempotent and creates only what is missing:
 
    ```python
    import asyncio, os, asyncpg
+   from erp_core.data import Component, acting_as
    from erp_worker.maintenance import ensure_partitions
 
 
    async def main() -> None:
-       connection = await asyncpg.connect(os.environ["WORKER_DATABASE_URL"])
+       connection = await asyncpg.connect(os.environ["DATABASE_URL"])
        try:
-           print(await ensure_partitions(connection, 3))
+           with acting_as(Component.WORKER):
+               print(await ensure_partitions(connection, 3))
        finally:
            await connection.close()
 
@@ -166,9 +168,9 @@ expired partitions when retention is positive. It returns
 
 4. Never detach, drop or rename partitions by hand: retention drops whole
    partitions, so a hand-detached month silently escapes the policy. A
-   partition created by hand as another role must be given to
-   `erp_worker` (`ALTER TABLE audit.change_log_YYYY_MM OWNER TO erp_worker`),
-   or retention cannot drop it.
+   partition created by hand as another role must be given to the
+   application role (`ALTER TABLE audit.change_log_YYYY_MM OWNER TO justerp`,
+   with your role's name), or retention cannot drop it.
 
 ## Timeline endpoint
 

@@ -13,14 +13,15 @@
 -- Roles:
 -- * erp_auth (login, used only by the sidecar): grants on identity.* and
 --   execute on core.token_claims, nothing else.
--- * erp_engine has no grants on identity.*; kernel code reaches it only
---   through the security-definer helpers of 0041 (directory, sessions).
+-- * No backend component reaches identity.* (erp_core.data.components,
+--   issue #362); kernel code reaches it only through the security-definer
+--   helpers of 0041 (directory, sessions).
 set lock_timeout = '5s';
 
 -- ---------------------------------------------------------------------------
 -- 1. The sidecar's login role.
 -- ---------------------------------------------------------------------------
--- 'postgres' is a LOCAL-DEV default, like erp_engine and erp_worker.
+-- 'postgres' is a LOCAL-DEV default.
 -- Deployments set a strong password from their secrets manager:
 --   ALTER ROLE erp_auth WITH PASSWORD '<secret from vault>';
 do $$
@@ -108,7 +109,7 @@ create table identity.rate_limit (
 );
 
 -- Only the sidecar may touch these rows: erp_auth is the only role granted
--- access, and erp_engine has no grants on identity.*.
+-- access, and no backend component may reach identity.*.
 do $$
 declare
   v_table text;

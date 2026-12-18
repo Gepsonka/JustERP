@@ -1,8 +1,8 @@
 -- pgTAP: Role Profiles and Module Profiles (issue #92, slice 1).
--- Follows 003_tenancy_test.sql: seeds as the table owner,
--- then runs isolation assertions as erp_engine.
+-- Follows 003_tenancy_test.sql: seeds and runs the
+-- isolation assertions as the table owner.
 begin;
-select plan(15);
+select plan(10);
 
 select has_table('core', 'role_profile', 'core.role_profile exists');
 select has_table('core', 'role_profile_role', 'core.role_profile_role exists');
@@ -49,16 +49,6 @@ insert into core.module_profile (id, tenant_id, name, blocked_modules) values
   ('bbbbbbbb-0000-0000-0002-000000000001', '22222222-2222-2222-2222-222222222222', 'No HR', array['hr']);
 
 -- Grants.
-select table_privs_are('core', 'role_profile', 'erp_engine',
-  array['DELETE', 'INSERT', 'SELECT', 'UPDATE'], 'engine has full DML on role profiles');
-select table_privs_are('core', 'role_profile_role', 'erp_engine',
-  array['DELETE', 'INSERT', 'SELECT', 'UPDATE'], 'engine has full DML on profile bundles');
-select table_privs_are('core', 'user_role_profile', 'erp_engine',
-  array['DELETE', 'INSERT', 'SELECT', 'UPDATE'], 'engine has full DML on profile assignments');
-select table_privs_are('core', 'module_profile', 'erp_engine',
-  array['DELETE', 'INSERT', 'SELECT', 'UPDATE'], 'engine has full DML on module profiles');
-select table_privs_are('core', 'user_module_profile', 'erp_engine',
-  array['DELETE', 'INSERT', 'SELECT', 'UPDATE'], 'engine has full DML on module assignments');
 select is_empty(
   $$select 1 from information_schema.role_table_grants
     where table_schema = 'core' and table_name in

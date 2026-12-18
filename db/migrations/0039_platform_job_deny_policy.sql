@@ -2,9 +2,9 @@
 --
 -- ``core.platform_job`` (migration 0038) is platform-global with no tenant
 -- column: tenant-scoped engine sessions must never read it (tenant admins
--- cannot read platform jobs). erp_engine holds no privilege on the table
--- (migration 0038 grants it none), so any engine statement against it
--- fails; the deny policy this file used to add went with row-level
+-- cannot read platform jobs). The engine component's declaration refuses
+-- the table (erp_core.data.components, issue #362), so any engine
+-- statement against it fails; the deny policy this file used to add went with row-level
 -- security (issue #343). Only owner-level platform paths (the platform
 -- API and the ``erp`` CLI, both guarded by the platform_admin claim) touch
 -- the table.

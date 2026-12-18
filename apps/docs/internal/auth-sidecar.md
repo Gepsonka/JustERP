@@ -74,7 +74,9 @@ endpoints include `/auth/sign-in/email`, `/auth/get-session`,
 - The sidecar connects as `erp_auth`: grants on `identity.*` and execute
   on `core.token_claims` only. The local-dev password is `postgres`;
   deployments set their own.
-- `erp_engine` has no grants on `identity.*`. Kernel code reads and
+- No backend component (engine, worker, platform, cli) may reach
+  `identity.*`: `erp_core.data.components` refuses it at run time and
+  `tools/ci/check_component_tables.py` in CI. Kernel code reads and
   changes identity data only through security-definer helpers
   (`core.find_auth_user_id_by_email`, `core.list_tenant_users`,
   `core.list_user_sessions`, `core.revoke_user_sessions`,
@@ -103,7 +105,7 @@ production. To add a plugin (two-factor and passkeys are planned, #133):
 
 3. Put the new tables and columns in a **new** platform migration under
    `db/migrations/` (never edit released migrations), with grants to
-   `erp_auth` and none to `erp_engine`.
+   `erp_auth` only.
 4. Point the drift test at the new migration as well and run
    `pnpm --filter @justerp/auth test`.
 

@@ -96,10 +96,8 @@ select throws_ok(
              '33333333-3333-3333-3333-333333333333', 0)$$,
   '23514'::char(5), null::text, 'non-positive line qty rejected by the check');
 
--- Ledger immutability on the module table: inserts post, updates and
--- deletes are refused for every role (append-only, like the framework).
-grant usage on schema extensions to erp_engine; -- pgTAP functions; rolled back with the test
-set local role erp_engine;
+-- Ledger rows post through inserts (append-only is a kernel write hook,
+-- #358).
 
 insert into inventory.stock_ledger_entry
   (tenant_id, name, warehouse, item, qty, source_entity, source_id)
@@ -109,8 +107,7 @@ insert into inventory.stock_ledger_entry
 select is(
   (select count(*) from inventory.stock_ledger_entry
     where tenant_id = '00000000-0000-0000-0000-00000000003d')::int, 1,
-  'engine role can insert ledger rows');
-reset role;
+  'engine can insert ledger rows');
 
 select * from finish();
 rollback;

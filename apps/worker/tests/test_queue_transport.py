@@ -24,15 +24,15 @@ import asyncpg
 import pytest
 import pytest_asyncio
 from erp_core import queue as job_queue
+from erp_core.data import Component, ComponentAccessError, acting_as
 from erp_core.queue import QueueError, QueueMessage
-from erp_worker.runner import resolve_engine_dsn
 
 ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 WORKER_DSN = os.environ.get(
-    "WORKER_DATABASE_URL",
-    "postgresql://erp_worker:postgres@127.0.0.1:55433/justerp",
+    "DATABASE_URL",
+    "postgresql://postgres:postgres@127.0.0.1:55433/justerp",
 )
-ENGINE_DSN = resolve_engine_dsn(WORKER_DSN)
+ENGINE_DSN = WORKER_DSN
 
 pytestmark = pytest.mark.db
 
@@ -379,15 +379,17 @@ async def test_create_queue_is_idempotent_and_accepts_47_characters(
         await _drop_queue(admin, name)
 
 
-async def test_grant_edges(
+async def test_component_edges(
     worker: asyncpg.Connection, engine: asyncpg.Connection, seed: ProbeSeed
 ) -> None:
-    """The engine only sends, to its granted queues; only the owner creates queues."""
-    msg_id = await job_queue.send(engine, "default", {"t": seed.marker})
-    assert await job_queue.delete(worker, "default", msg_id) is True
-    with pytest.raises(asyncpg.InsufficientPrivilegeError):
-        await job_queue.send(engine, "events", {"t": seed.marker})
-    with pytest.raises(asyncpg.InsufficientPrivilegeError):
-        await job_queue.read(engine, "default", vt=60, qty=10)
-    with pytest.raises(asyncpg.InsufficientPrivilegeError):
-        await job_queue.create_queue(worker, "tq_nope")
+    """The engine only sends, to its declared queues; only the owner creates queues (#362)."""
+    with acting_as(Component.ENGINE):
+        msg_id = await job_queue.send(engine, "default", {"t": seed.marker})
+        with pytest.raises(ComponentAccessError):
+            await job_queue.send(engine, "events", {"t": seed.marker})
+        with pytest.raises(ComponentAccessError):
+            await job_queue.read(engine, "default", vt=60, qty=10)
+    with acting_as(Component.WORKER):
+        assert await job_queue.delete(worker, "default", msg_id) is True
+        with pytest.raises(ComponentAccessError):
+            await job_queue.create_queue(worker, "tq_nope")

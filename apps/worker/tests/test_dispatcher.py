@@ -33,8 +33,8 @@ from erp_worker.dispatcher import (
 
 ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 WORKER_DSN = os.environ.get(
-    "WORKER_DATABASE_URL",
-    "postgresql://erp_worker:postgres@127.0.0.1:55433/justerp",
+    "DATABASE_URL",
+    "postgresql://postgres:postgres@127.0.0.1:55433/justerp",
 )
 
 pytestmark = pytest.mark.db

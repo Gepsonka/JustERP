@@ -134,11 +134,13 @@ upgrade (unexpected orphan, collision, or dropped customization).
   script (`tools/erp-cli`), `modules/`, `schemas/`, and
   `db/migrations/`. Older refs fail fast with the sync/install
   error naming the ref.
-- Engine connections use `erp_engine` through the tenant-scoped
-  connection, never the admin superuser, so the compile runs the same
-  tenant-scoped queries (and the same tenant SQL guard) as production
-  and never mixes tenants' customizations into one document.
-  The old before-snapshot connects the same way with the old code.
+- Engine connections go through the tenant-scoped connection, so the
+  compile runs the same tenant-scoped queries (and the same tenant SQL
+  guard) as production and never mixes tenants' customizations into one
+  document. Every connection uses the scratch database's one URL (issue
+  #362). The old before-snapshot connects the same way with the old code;
+  trees from before #362 read `ENGINE_DATABASE_URL`, so the flow sets it
+  to the same URL for them.
 - The flow binds the fixture to the first active form+list entity it finds
   and skips `naming_override` when that entity has no naming rule.
 - A new release that removes a view element the fixture patches fails loud

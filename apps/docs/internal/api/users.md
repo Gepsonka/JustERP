@@ -55,9 +55,10 @@ invitations_unsafe_auth_configuration` unless sign-up is disabled
 
 ## Privileged helpers (all `SECURITY DEFINER`, fixed `search_path`)
 
-The engine role has no grants on `identity.*` (the auth sidecar's
-tables), so directory reads and session management go through helpers
-that scope themselves:
+No backend component may reach `identity.*` (the auth sidecar's tables;
+`erp_core.data.components`), so directory reads and session management go
+through helpers that scope themselves. They stay in SQL until the
+sidecar's data leaves the database (a follow-up of issue #362):
 
 - `core.list_tenant_users(tenant_id)` — directory rows for the caller's tenant
   (passed by the engine), with email and last sign-in from `identity.user` and
@@ -78,8 +79,12 @@ that scope themselves:
   the profiles (missing roles and profiles are skipped; the role-profile
   assignment syncs its grants through the kernel hook; zero effective
   grants fail the accept with 400), and the accepted status.
-- `core.my_pending_invitations(text)` — pending rows for one email,
-  whatever tenant the caller belongs to.
+
+An invitee's own pending invitations are read in Python, not by a SQL
+helper: `erp_core.kernel.invitations.pending_invitations` (and
+`count_pending_invitations`) return the pending, unexpired rows for one
+email, whatever tenant the caller belongs to (formerly
+`core.my_pending_invitations`, issue #362).
 
 The helpers that touch `identity.*` are written in plpgsql on purpose:
 SQL-language bodies are validated at creation, and the identity tables
@@ -93,7 +98,7 @@ the first call.
 
 Kernel write hooks (`erp_core.kernel.access_guards`, issue #360) guard
 the administrators on every write through the write layer (API, CLI,
-platform, worker), whatever the database role, with one rule: every admin
+platform, worker), whatever the component, with one rule: every admin
 role (`Administrator`, `Tenant Admin`) a change touches keeps a grant held
 by an active member. Each refusal answers 400 _The last administrator
 cannot be deactivated, removed or demoted_. The rule covers:

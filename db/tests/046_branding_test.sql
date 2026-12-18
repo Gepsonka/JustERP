@@ -1,12 +1,11 @@
 -- pgTAP: tenant and company brand assets (issue #109).
 --
 -- Covers migration 0060/0063 (core.tenant_asset with bytea storage): table
--- and columns, engine-only grants, unique scope indexes, and
--- my_default_company (own live company, null when soft-deleted or foreign).
+-- and columns, no PUBLIC grants, and unique scope indexes.
 -- The redacted audit (metadata only, never the bytes) is the engine's audit
 -- hook (apps/api/tests/test_branding.py::test_branding_write_is_audited).
 begin;
-select plan(21);
+select plan(14);
 
 select has_table('core', 'tenant_asset', 'core.tenant_asset exists');
 select has_pk('core', 'tenant_asset', 'brand assets have a primary key');
@@ -21,8 +20,6 @@ select has_column('core', 'tenant_asset', 'media_type', 'assets record the sniff
 select has_column('core', 'tenant_asset', 'data', 'assets store the bytes');
 select has_column('core', 'tenant_asset', 'byte_size', 'assets store the size');
 select has_column('core', 'tenant_asset', 'sha256', 'assets store the content hash');
-select table_privs_are('core', 'tenant_asset', 'erp_engine',
-  array['SELECT', 'INSERT', 'UPDATE', 'DELETE'], 'engine manages brand assets');
 select is_empty(
   $$select 1 from information_schema.role_table_grants
     where table_schema = 'core' and table_name = 'tenant_asset'
@@ -32,15 +29,6 @@ select has_index('core', 'tenant_asset', 'uq_tenant_asset_tenant_kind',
   'tenant-level assets are unique per kind');
 select has_index('core', 'tenant_asset', 'uq_tenant_asset_company_kind',
   'company assets are unique per company and kind');
-select has_function('core', 'my_default_company', array['uuid', 'uuid'],
-  'the default-company lookup exists');
-select function_privs_are('core', 'my_default_company', array['uuid', 'uuid'], 'erp_engine',
-  array['EXECUTE'], 'the engine resolves default companies');
-select is_empty(
-  $$select 1 from information_schema.role_routine_grants
-    where routine_schema = 'core' and routine_name = 'my_default_company'
-      and grantee = 'PUBLIC'$$,
-  'public cannot resolve default companies');
 
 -- Scratch tenants, users and a company (rolled back with the test).
 select identity.provision_user(v.id::uuid, v.email) from (values
@@ -68,29 +56,13 @@ update core.tenant_member
   where tenant_id = 'a0000000-0000-4000-8000-000000000046'
     and user_id = 'aaaaaaaa-0000-4000-8000-000000000046';
 
--- Guardrail behaviour, as erp_engine scoped to tenant A / user A.
-grant usage on schema extensions to erp_engine; -- pgTAP functions; rolled back with the test
-set local role erp_engine;
+-- Guardrail behaviour, scoped to tenant A / user A.
 
 select lives_ok(
   $$insert into core.tenant_asset (tenant_id, kind, media_type, data, byte_size, sha256)
     values ('a0000000-0000-4000-8000-000000000046', 'logo', 'image/png', '\x89504e47'::bytea, 4,
             '0019dfc4b7f26e36c3a57836d28516b1849d1a84c54d7d2053ea8f2d0526a7fe')$$,
   'the engine stores a tenant logo');
-select is(
-  core.my_default_company(
-    'a0000000-0000-4000-8000-000000000046', 'aaaaaaaa-0000-4000-8000-000000000046'),
-  'd0000000-0000-4000-8000-000000000046'::uuid, 'the lookup returns the own live company');
-update core.company set deleted_at = now()
-  where id = 'd0000000-0000-4000-8000-000000000046';
-select is(
-  core.my_default_company(
-    'a0000000-0000-4000-8000-000000000046', 'aaaaaaaa-0000-4000-8000-000000000046'),
-  null::uuid, 'a soft-deleted company reads back as no company');
-select is(
-  core.my_default_company(
-    'b0000000-0000-4000-8000-000000000046', 'aaaaaaaa-0000-4000-8000-000000000046'),
-  null::uuid, 'another tenant resolves to no company');
 
 select * from finish();
 rollback;

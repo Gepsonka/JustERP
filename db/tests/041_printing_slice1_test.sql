@@ -6,7 +6,7 @@
 -- log/batch modes and statuses, cascade-on-format-delete, and composite
 -- tenant keys between tenants. Scratch objects live in `t41` only.
 begin;
-select plan(39);
+select plan(37);
 
 -- Scratch schema for this file (rolled back with the test).
 create schema if not exists t41;
@@ -82,15 +82,6 @@ select throws_ok(
   $$insert into printing.print_batch (tenant_id, name, entity_key, mode)
      values ('41414141-0000-0000-0000-000000000001', 'T41-B1', 'crm.Customer', 'carrier-pigeon')$$,
   '23514'::char(5), null::text, 'unknown batch modes are rejected');
-
--- Grants (tenant isolation itself is the engine's job, issue #343): the
--- engine role reads and writes the printing tables, client roles do not.
-select ok(
-  has_table_privilege('erp_engine', 'printing.print_log', 'select, insert'),
-  'the engine role may read and write print logs');
-select ok(
-  has_table_privilege('erp_engine', 'printing.print_batch', 'select, insert, update'),
-  'the engine role may read and write print batches');
 
 select * from finish();
 rollback;

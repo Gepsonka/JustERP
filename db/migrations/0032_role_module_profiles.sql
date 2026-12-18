@@ -104,20 +104,14 @@ create unique index uq_user_role_via_profile on core.user_role (tenant_id, user_
 -- ---------------------------------------------------------------------------
 
 -- ---------------------------------------------------------------------------
--- 7. Grants (engine-only) + audit.
+-- 7. No PUBLIC access + audit.
 -- ---------------------------------------------------------------------------
 
-grant usage on schema core to erp_engine;
-grant select, insert, update, delete on
-  core.role_profile, core.role_profile_role, core.user_role_profile,
-  core.module_profile, core.user_module_profile
-  to erp_engine;
 revoke all on
   core.role_profile, core.role_profile_role, core.user_role_profile,
   core.module_profile, core.user_module_profile
   from public;
 
 
--- The new ALTER on user_role needs no extra grant: erp_engine already holds
--- full DML on the table, and the column inherits it. The new tables are
--- audited by the engine's kernel audit hook (erp_core.kernel.audit).
+-- The new tables are audited by the engine's kernel audit hook
+-- (erp_core.kernel.audit).

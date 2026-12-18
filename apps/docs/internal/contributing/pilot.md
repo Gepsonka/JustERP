@@ -22,7 +22,7 @@ HTTP API.
   Director above it) → receipt → stock (`purchasing`, `inventory`,
   workflow engine).
 - Combined buy-then-sell and the append-only ledger (no
-  UPDATE/DELETE through the engine role).
+  UPDATE/DELETE through the engine; kernel write hooks refuse them).
 - Tenant isolation on every flow action (another tenant reads as 404).
 
 ## Creating the fixture tenant
@@ -40,7 +40,6 @@ them if your CI echoes the environment:
 ```bash
 docker compose up -d --wait db   # plain Postgres 17 on 127.0.0.1:55433
 export DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:55433/justerp"
-export ENGINE_DATABASE_URL="postgresql://erp_engine:postgres@127.0.0.1:55433/justerp"
 export AUTH_DATABASE_URL="postgresql://erp_auth:postgres@127.0.0.1:55433/justerp"
 uv run erp db migrate
 export AUTH_PORT=8001 AUTH_URL="http://127.0.0.1:8001" VITE_AUTH_URL="http://127.0.0.1:8001"

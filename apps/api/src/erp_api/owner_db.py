@@ -1,11 +1,11 @@
-"""The platform's owner database connection (``DATABASE_URL``), optional.
+"""The platform's database connection outside a request (``DATABASE_URL``).
 
-A few platform paths work on owner connections, like the CLI: runtime
-frontend bundles, module catalog writes and runtime module installs. A
-deployment may withhold the owner URL from the api (the Helm chart only
-passes it when ``database.ownerUrl`` is set, because it widens the pod's
-privileges); those paths then answer 503 ``feature_unavailable`` problem+json
-instead of failing on a connection, and everything else keeps working.
+A few platform paths open their own connection, like the CLI: runtime
+frontend bundles, module catalog writes and runtime module installs. Every
+service uses the one application role (issue #362), so the api always has
+the URL in a normal deployment; if it is missing those paths answer 503
+``feature_unavailable`` problem+json instead of failing on a connection,
+and everything else keeps working.
 """
 
 from __future__ import annotations

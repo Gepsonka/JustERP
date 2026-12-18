@@ -65,16 +65,13 @@ select throws_ok(
      values ('00000000-0000-0000-0000-00000000000a', 'X-2', 'crm.Customer', 'Bad', 'x', 'diagonal')$$,
   '23514'::char(5), null::text, 'unknown orientations are rejected');
 
--- Tenant isolation as the engine role (rolled back with the test)
-grant usage on schema extensions to erp_engine; -- pgTAP functions; rolled back with the test
-set local role erp_engine;
+-- Tenant-scoped uniqueness (rolled back with the test)
 insert into printing.print_format (tenant_id, name, entity_key, title, template)
   values ('00000000-0000-0000-0000-00000000000a', 'T-1', 'crm.Customer', 'Std', '<p>x</p>');
 select throws_ok(
   $$insert into printing.print_format (tenant_id, name, entity_key, title, template)
      values ('00000000-0000-0000-0000-00000000000a', 'T-2', 'crm.Customer', 'Std', '<p>y</p>')$$,
   '23505'::char(5), null::text, 'duplicate format titles are rejected');
-reset role;
 
 select * from finish();
 rollback;

@@ -215,7 +215,9 @@ structurally slow anymore — the remaining variance is shared-host I/O.
 
 `erp-bench index-experiment` measures the `tier = gold` filter on
 `bench-01` in three arms — baseline, extended statistics only, and the
-real `core.ensure_custom_field_index` mechanism (ADR 0006: partial
+real `ensure_custom_field_index` mechanism (then the SQL function
+`core.ensure_custom_field_index`, now `erp_core.metadata.indexes` since
+issue #362; ADR 0006: partial
 (`tenant_id`, expression) index named `customer_cf_tier_<tenant8>` plus a
 shared extended-statistics object, `ANALYZE` after creation) — then drops
 everything again. The run upgrades the seed's `tier` customization with
@@ -273,8 +275,6 @@ psql "postgresql://postgres:postgres@127.0.0.1:55433/postgres" \
 # tables included; the bench app uses a stubbed request context (never the
 # auth sidecar) and seeds its users with `identity.provision_user`.
 export DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:55433/erp_bench
-export ENGINE_DATABASE_URL=postgresql://erp_engine:postgres@127.0.0.1:55433/erp_bench
-export WORKER_DATABASE_URL=postgresql://erp_worker:postgres@127.0.0.1:55433/erp_bench
 uv run erp db migrate
 uv run erp modules install --all
 uv run erp-bench seed                      # ~1M rows, a minute or two

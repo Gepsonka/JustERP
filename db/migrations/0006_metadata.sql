@@ -153,10 +153,6 @@ insert into meta.metadata_version (id, version) values (1, 0) on conflict do not
 -- are scoped by the engine on tenant_id. Client roles get no grants at all
 -- (single write path, §6.4).
 
-grant select, insert, update, delete on
-  meta.entity, meta.field, meta.view, meta.patch,
-  meta.customization, meta.installed_module, meta.tenant_module,
-  meta.metadata_version to erp_engine;
 revoke all on
   meta.entity, meta.field, meta.view, meta.patch,
   meta.customization, meta.installed_module, meta.tenant_module,

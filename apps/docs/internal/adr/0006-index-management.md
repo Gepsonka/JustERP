@@ -2,6 +2,17 @@
 
 Date: 2026-10-31 · Status: accepted · Issue: #173
 
+> **Superseded in part by issue #362 (2026-12-18).** The index functions
+> are Python now, in `erp_core.metadata.indexes` (`ensure_field_index`,
+> `drop_field_index`, `ensure_custom_field_index`, `drop_custom_field_index`,
+> `propose_custom_field_indexes`, `drop_orphan_custom_field_indexes` and
+> the naming helpers), with the same registry check, quota, `in_filter`
+> rule and identifier validation. The per-role `EXECUTE` grants in
+> decision 3 are gone with the `erp_engine` and `erp_worker` roles: who may
+> touch the index registry is declared in `erp_core.data.components` (the
+> worker and platform components; never the engine). The rest of this
+> record stands.
+
 ## Context
 
 The 1M-row benchmark (#14, `performance/benchmarks.md`) found the list

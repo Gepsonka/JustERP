@@ -31,17 +31,16 @@ from erp_worker.runner import (
     HandlerContext,
     enqueue_job,
     process_message,
-    resolve_engine_dsn,
     scheduled_tick_id,
 )
 from erp_worker.scheduler import run_tick
 
 ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 WORKER_DSN = os.environ.get(
-    "WORKER_DATABASE_URL",
-    "postgresql://erp_worker:postgres@127.0.0.1:55433/justerp",
+    "DATABASE_URL",
+    "postgresql://postgres:postgres@127.0.0.1:55433/justerp",
 )
-ENGINE_DSN = resolve_engine_dsn(WORKER_DSN)
+ENGINE_DSN = WORKER_DSN
 
 pytestmark = pytest.mark.db
 
