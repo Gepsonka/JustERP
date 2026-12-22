@@ -235,62 +235,13 @@ end $$;
 -- Accepting an invitation is checked by core.check_invitation_acceptance
 -- (0042) and written by the API through the engine's write layer (#360).
 
--- Pending invitations for one email address (the accept page lists them for
--- the signed-in user, whatever tenant they currently belong to).
-create or replace function core.my_pending_invitations(p_email text)
-returns table (
-  invitation_id uuid,
-  tenant_id uuid,
-  tenant_name text,
-  tenant_slug text,
-  roles text[],
-  role_profile_name text,
-  user_type text,
-  expires_at timestamptz,
-  created_at timestamptz
-)
-language plpgsql security definer set search_path = '' as $$
-begin
-  return query
-  select
-    i.id,
-    i.tenant_id,
-    t.name,
-    t.slug,
-    coalesce((
-      select array_agg(r.name order by r.name)
-      from unnest(i.role_ids) as rid
-      join core.role r on r.id = rid and r.tenant_id = i.tenant_id
-    ), '{}'),
-    rp.name,
-    i.user_type,
-    i.expires_at,
-    i.created_at
-  from core.invitation i
-  join core.tenant t on t.id = i.tenant_id
-  left join core.role_profile rp on rp.id = i.role_profile_id
-  where lower(i.email) = lower(p_email)
-    and i.status = 'pending'
-    and i.expires_at > now()
-  order by i.created_at desc;
-end $$;
-
 -- ---------------------------------------------------------------------------
 -- 5. Grants (engine-only) + audit.
 -- ---------------------------------------------------------------------------
 
-grant usage on schema core to erp_engine;
-grant select, insert, update on core.tenant_member to erp_engine;
-grant select, insert, update on core.invitation to erp_engine;
 revoke all on core.tenant_member, core.invitation from public;
 
 revoke all on function core.find_auth_user_id_by_email(text) from public;
 revoke all on function core.list_tenant_users(uuid) from public;
 revoke all on function core.list_user_sessions(uuid) from public;
 revoke all on function core.revoke_user_sessions(uuid) from public;
-revoke all on function core.my_pending_invitations(text) from public;
-grant execute on function core.find_auth_user_id_by_email(text) to erp_engine;
-grant execute on function core.list_tenant_users(uuid) to erp_engine;
-grant execute on function core.list_user_sessions(uuid) to erp_engine;
-grant execute on function core.revoke_user_sessions(uuid) to erp_engine;
-grant execute on function core.my_pending_invitations(text) to erp_engine;

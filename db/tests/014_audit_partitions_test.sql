@@ -4,7 +4,7 @@
 -- the storage. Runs in a rolled-back transaction: rows created here never
 -- reach the shared database.
 begin;
-select plan(21);
+select plan(14);
 
 -- Partitioned parent -------------------------------------------------------
 select is(
@@ -44,44 +44,9 @@ select has_index('audit', 'change_log', 'ix_change_log_timeline',
 
 -- Grants ---------------------------------------------------------------
 
--- UPDATE serves the anonymization scrub of superseded personal values
--- (issue #71, platform migration 0058): the diff column only, gated by the
--- kernel's before-write hook on the log (only a scrub, only the diff). The grant
--- is column-level on purpose, so the table-level pin lists only
--- SELECT and INSERT while the column pin carries the UPDATE.
-select table_privs_are('audit', 'change_log', 'erp_engine',
-  array['SELECT', 'INSERT'], 'engine keeps select+insert on change_log');
-select column_privs_are('audit', 'change_log', 'diff', 'erp_engine',
-  array['SELECT', 'INSERT', 'UPDATE'], 'engine keeps update on the diff column only');
--- Pin the full set of updatable columns: UPDATE must be exactly
--- {diff}, so a future `grant update (actor, action)` fails here.
-select is(
-  (select coalesce(array_agg(privs.column_name::text order by privs.column_name::text), '{}')
-     from (select distinct column_name
-             from information_schema.column_privileges
-            where grantee = 'erp_engine' and table_schema = 'audit'
-              and table_name = 'change_log' and privilege_type = 'UPDATE') privs),
-  array['diff'], 'engine UPDATE on change_log is exactly the diff column');
 select ok(not has_table_privilege('public', 'audit.change_log',
   'select, insert, update, delete, truncate, references, trigger'),
   'public has no privileges on change_log');
-
--- Ownership: the worker's maintenance job runs the partition DDL ------------
--- (apps/worker/tests/test_maintenance.py; there are no SQL functions).
-select is(
-  (select pg_get_userbyid(relowner)::text from pg_class where oid = 'audit.change_log'::regclass),
-  'erp_worker', 'the worker owns change_log (partition DDL)');
-select is(
-  (select count(*)::int from pg_inherits i join pg_class c on c.oid = i.inhrelid
-    where i.inhparent = 'audit.change_log'::regclass
-      and pg_get_userbyid(c.relowner) <> 'erp_worker'),
-  0, 'the worker owns every partition (retention drops them)');
-select ok(
-  has_schema_privilege('erp_worker', 'audit', 'USAGE')
-    and has_schema_privilege('erp_worker', 'audit', 'CREATE'),
-  'worker may create partitions in the audit schema');
-select ok(not pg_has_role('erp_engine', 'erp_worker', 'MEMBER'),
-  'the engine never acts as the table owner');
 
 -- Plain storage: no audit functions or triggers (issue #357) ------------------
 select is(

@@ -5,18 +5,17 @@ Public URL: {{ include "justerp.publicUrl" . }} (tokens are issued for its /auth
 
 Next steps:
   1. Secrets (never in values). The database URLs point at any PostgreSQL 17
-     (only pgcrypto needed); the migrate URL is the owner role:
+     (only pgcrypto needed): databaseUrl is the application role that owns
+     the database (api, workers and migrations), the auth URL the erp_auth
+     role:
        kubectl create secret generic {{ .Values.secrets.backend }} \
-         --from-literal=engineUrl='postgresql://erp_engine:…' \
-         --from-literal=workerUrl='postgresql://erp_worker:…' \
+         --from-literal=databaseUrl='postgresql://justerp:…' \
          --from-literal=s3AccessKey='…' \
          --from-literal=s3SecretKey='…'
        kubectl create secret generic {{ .Values.auth.secretRef }} \
          --from-literal=databaseUrl='postgresql://erp_auth:…' \
          --from-literal=AUTH_SECRET='<long random value>' \
          --from-literal=AUTH_INTERNAL_SECRET='<long random value>'
-       kubectl create secret generic {{ .Values.secrets.migrate }} \
-         --from-literal=databaseUrl='postgresql://postgres:…'
      Or set externalSecrets.enabled: true (needs External Secrets Operator).
 
   2. Migrations (platform, then modules) run automatically as a

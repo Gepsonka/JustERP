@@ -60,8 +60,8 @@ from erp_core.tables import TENANT_MODULE
 
 ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 ENGINE_DSN = os.environ.get(
-    "ENGINE_DATABASE_URL",
-    "postgresql://erp_engine:postgres@127.0.0.1:55433/justerp",
+    "DATABASE_URL",
+    "postgresql://postgres:postgres@127.0.0.1:55433/justerp",
 )
 
 pytestmark = pytest.mark.db
@@ -106,7 +106,6 @@ _SCHEMA = (
       note text
     )""",
     "CREATE TABLE IF NOT EXISTS queue.t356_setting (key text PRIMARY KEY, value text)",
-    "GRANT ALL ON queue.t356_setting TO erp_engine",
     """CREATE TABLE IF NOT EXISTS t356.asset (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
       tenant_id uuid NOT NULL,
@@ -122,8 +121,6 @@ _SCHEMA = (
         "CREATE UNIQUE INDEX IF NOT EXISTS uq_asset_kind ON t356.asset (tenant_id, kind)"
         " WHERE company_id IS NULL"
     ),
-    "GRANT USAGE ON SCHEMA t356 TO erp_engine",
-    "GRANT ALL ON ALL TABLES IN SCHEMA t356 TO erp_engine",
 )
 
 

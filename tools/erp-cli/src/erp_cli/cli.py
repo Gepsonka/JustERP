@@ -13,6 +13,7 @@ from collections.abc import Mapping
 from importlib.metadata import entry_points
 
 import typer
+from erp_core.data import Component, acting_as
 from erp_core.db import MissingDatabaseUrlError
 from erp_core.kernel.access_guards import register_kernel_guards
 
@@ -124,7 +125,8 @@ def main() -> None:
     depend on Typer); the CLI turns it into a usage error, exit code 2.
     """
     try:
-        app()
+        with acting_as(Component.CLI):
+            app()
     except MissingDatabaseUrlError as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise SystemExit(2) from exc

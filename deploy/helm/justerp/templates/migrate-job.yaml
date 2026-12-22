@@ -46,8 +46,8 @@ spec:
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Values.database.migrateUrl.existingSecret.name }}
-                  key: {{ .Values.database.migrateUrl.existingSecret.key }}
+                  name: {{ .Values.database.url.existingSecret.name }}
+                  key: {{ .Values.database.url.existingSecret.key }}
           args:
             - --all
             {{- range .Values.migrate.args }}

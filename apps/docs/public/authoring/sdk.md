@@ -49,12 +49,19 @@ name (imported, or as an attribute such as `sdk.backend._x`), or
 package in module sources (module tests may compose modules).
 `tools/ci/check_module_sql.py` fails it on SQL in `modules/<a>/src` that
 names a table of another module `<b>`, including a `<b>.<table>` constant
-spliced into an f-string. Both are lints for honest code, not a sandbox:
-in-process modules are trusted code. Run them locally with:
+spliced into an f-string. `tools/ci/check_component_tables.py` fails it
+on a table module code may not reach: module code runs in engine
+transactions (a module's `cli.py` is CLI code), so it may use module schemas and the kernel tables the
+engine's declaration lists, but never the index registry, the migration
+ledgers, the queue archives or the sign-in service's `identity` schema
+(the declaration is `erp_core.data.components`; the same rule is checked
+at run time). These are lints for honest code, not a sandbox: in-process
+modules are trusted code. Run them locally with:
 
 ```bash
 uv run python tools/ci/check_module_imports.py
 uv run python tools/ci/check_module_sql.py
+uv run python tools/ci/check_component_tables.py
 ```
 
 ## Data from other modules

@@ -2,8 +2,8 @@
 #
 # The maintainer's database rule (1 Dec 2026): ONE Postgres instance on this machine, and every use gets its own
 # database in it (justerp_issue_<n>, justerp_review_<n>, justerp_dev). A stale database is dropped and recreated;
-# the instance itself is never reset. The platform roles (erp_engine, erp_worker, erp_auth) are cluster-wide: the
-# migrations create them idempotently and nothing here ever drops them.
+# the instance itself is never reset. The sign-in service's role (erp_auth) is cluster-wide: the migrations create it
+# idempotently and nothing here ever drops it. Every backend service connects with DATABASE_URL (issue #362).
 #
 # - Postgres: container `justerp-pg` (db/Dockerfile: postgres:17 plus pgTAP), 127.0.0.1:55432, volume justerp-pg-data.
 # - RustFS (S3): container `justerp-rustfs`, 127.0.0.1:55400 (console 55401), volume justerp-rustfs-data; one bucket

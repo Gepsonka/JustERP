@@ -167,8 +167,6 @@ select lives_ok(
      where id = 'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e301'$$,
   'un-matching clears the locked line');
 
-
-reset role;
 grant usage on schema extensions to erp_auth; -- pgTAP functions; rolled back with the test
 set local role erp_auth;
 select throws_ok(

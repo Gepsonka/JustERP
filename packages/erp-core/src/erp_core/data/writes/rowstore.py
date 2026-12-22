@@ -165,7 +165,11 @@ def where_sql(
     """The ``WHERE`` of a statement: the tenant first (unless ``all_tenants``), then every entry."""
     clauses: list[str] = []
     if table.tenant_column is not None and not all_tenants:
-        clauses.append(f'"{table.tenant_column}" = {bind(tenant)}')
+        if tenant is None:
+            # Engine-wide rows of a nullable-tenant table (see _resolve_tenant).
+            clauses.append(f'"{table.tenant_column}" IS NULL')
+        else:
+            clauses.append(f'"{table.tenant_column}" = {bind(tenant)}')
     for key, value in where.items():
         column = (
             "(" + ", ".join(table.column(name) for name in key) + ")"

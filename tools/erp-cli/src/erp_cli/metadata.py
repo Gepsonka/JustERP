@@ -12,7 +12,6 @@ layer is visible without re-running the compiler by hand.
 from __future__ import annotations
 
 import asyncio
-import os
 from uuid import UUID
 
 import asyncpg
@@ -36,12 +35,6 @@ def compile_metadata(
     database_url: str = typer.Option(
         "", "--database-url", envvar="DATABASE_URL", help="Postgres URL (platform owner)"
     ),
-    engine_database_url: str = typer.Option(
-        "",
-        "--engine-database-url",
-        envvar="ENGINE_DATABASE_URL",
-        help="Engine-role URL used to read tenant customizations",
-    ),
 ) -> None:
     """Compile every installed entity for every tenant; exit non-zero on failure.
 
@@ -50,10 +43,7 @@ def compile_metadata(
     can fix or delete them (see ``erp metadata orphans``).
     """
     url = resolve_database_url(database_url)
-    engine_url = engine_database_url or os.environ.get("ENGINE_DATABASE_URL", "")
-    if not engine_url:
-        raise typer.BadParameter("set ENGINE_DATABASE_URL or pass --engine-database-url")
-    failures, warnings = asyncio.run(_compile_all(url, engine_url))
+    failures, warnings = asyncio.run(_compile_all(url, url))
     for tenant_slug, entity_key, message in failures:
         typer.echo(f"FAIL {tenant_slug}: {entity_key}: {message}")
     for tenant_slug, target, kind, reason in warnings:

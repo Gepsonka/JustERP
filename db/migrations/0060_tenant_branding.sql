@@ -29,7 +29,6 @@ create unique index uq_tenant_asset_tenant_kind
 create unique index uq_tenant_asset_company_kind
   on core.tenant_asset (tenant_id, company_id, kind) where company_id is not null;
 
-grant select, insert, update, delete on core.tenant_asset to erp_engine;
 revoke all on core.tenant_asset from public;
 
 -- Manual rollback: drop table core.tenant_asset;

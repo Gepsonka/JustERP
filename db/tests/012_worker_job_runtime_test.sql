@@ -1,9 +1,9 @@
 -- pgTAP: worker job runtime tables (issue #30, ARCHITECTURE.md §10.5, §13.3).
--- handler_deliveries is engine-only (only the engine transaction path may
--- record a delivery); dead_letters and schedule_state are worker-writable
--- infrastructure. The worker role still touches no business table (see 007).
+-- handler_deliveries records engine deliveries; dead_letters and
+-- schedule_state are worker infrastructure. No client role reaches any of
+-- them.
 begin;
-select plan(21);
+select plan(11);
 
 select has_table('events', 'handler_deliveries', 'handler_deliveries exists');
 select has_table('events', 'dead_letters', 'dead_letters exists');
@@ -12,21 +12,6 @@ select has_table('events', 'schedule_state', 'schedule_state exists');
 select has_pk('events', 'handler_deliveries', 'deliveries keyed by (tenant, handler, event)');
 select has_pk('events', 'dead_letters', 'dead_letters has a surrogate key');
 select has_pk('events', 'schedule_state', 'schedule_state keyed by (schedule, tenant)');
-
-
-select table_privs_are('events', 'handler_deliveries', 'erp_engine',
-  array['SELECT', 'INSERT', 'UPDATE', 'DELETE'], 'engine owns handler_deliveries');
-select table_privs_are('events', 'dead_letters', 'erp_engine',
-  array['SELECT', 'INSERT', 'UPDATE', 'DELETE'], 'engine owns dead_letters');
-select table_privs_are('events', 'schedule_state', 'erp_engine',
-  array['SELECT', 'INSERT', 'UPDATE', 'DELETE'], 'engine owns schedule_state');
-
-select table_privs_are('events', 'handler_deliveries', 'erp_worker',
-  array[]::text[], 'worker has no privileges on handler_deliveries');
-select table_privs_are('events', 'dead_letters', 'erp_worker',
-  array['SELECT', 'INSERT', 'UPDATE', 'DELETE'], 'worker manages dead_letters');
-select table_privs_are('events', 'schedule_state', 'erp_worker',
-  array['SELECT', 'INSERT', 'UPDATE', 'DELETE'], 'worker manages schedule_state');
 
 select ok(not has_table_privilege('public', 'events.handler_deliveries',
   'select, insert, update, delete, truncate, references, trigger'),
@@ -38,25 +23,7 @@ select ok(not has_table_privilege('public', 'events.schedule_state',
   'select, insert, update, delete, truncate, references, trigger'),
   'public has no privileges on schedule_state');
 
--- Scheduler fan-out reads tenant ids only.
-select ok(
-  has_column_privilege('erp_worker', 'core.tenant', 'id', 'SELECT'),
-  'worker can read tenant ids');
-select ok(
-  not has_column_privilege('erp_worker', 'core.tenant', 'name', 'SELECT'),
-  'worker cannot read tenant names');
-
--- pgTAP helpers run as the current role; rolled back with the test.
-grant usage on schema extensions to erp_worker;
-grant usage on schema extensions to erp_engine;
-set local role erp_worker;
-select throws_ok(
-  $$insert into core.tenant (name, slug) values ('Evil', 'evil')$$,
-  '42501', null, 'worker cannot insert tenants');
-reset role;
-
--- Worker manages dead letters but cannot read deliveries.
-set local role erp_worker;
+-- The worker files dead letters and reads them back.
 select lives_ok(
   $$insert into events.dead_letters (tenant_id, queue, handler, message, last_error) values
      ('aaaaaaaa-0000-0000-0000-000000000001', 'events', 'test.handler',
@@ -66,9 +33,6 @@ select is(
   (select count(*)::int from events.dead_letters
     where tenant_id = 'aaaaaaaa-0000-0000-0000-000000000001'),
   1, 'worker reads back the dead letter');
-select throws_ok(
-  $$select 1 from events.handler_deliveries$$,
-  '42501', null, 'worker cannot read handler_deliveries');
 
 select * from finish();
 rollback;

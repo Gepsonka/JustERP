@@ -67,8 +67,8 @@ from erp_core.testing import create_identity_user, delete_identity_user
 
 ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 ENGINE_DSN = os.environ.get(
-    "ENGINE_DATABASE_URL",
-    "postgresql://erp_engine:postgres@127.0.0.1:55433/justerp",
+    "DATABASE_URL",
+    "postgresql://postgres:postgres@127.0.0.1:55433/justerp",
 )
 
 pytestmark = pytest.mark.db
@@ -661,7 +661,6 @@ async def test_a_platform_metadata_change_reloads_the_cascades(
     """A foreign key a runtime module install adds is audited after meta_changed."""
     await ensure_catalog_hooks(engine)
     await admin.execute("CREATE TABLE t357.parent (id uuid PRIMARY KEY, tenant_id uuid NOT NULL)")
-    await admin.execute("GRANT ALL ON t357.parent TO erp_engine")
     await admin.execute(
         "ALTER TABLE t357.audited ADD COLUMN parent_ref uuid"
         " REFERENCES t357.parent (id) ON DELETE CASCADE"
@@ -709,7 +708,6 @@ async def test_a_cascade_through_an_unaudited_table_is_audited(
         "ALTER TABLE t357.audited ADD COLUMN mid_ref uuid"
         " REFERENCES t357.mid (id) ON DELETE CASCADE"
     )
-    await admin.execute("GRANT ALL ON t357.top, t357.mid TO erp_engine")
     await reload_catalog_hooks(engine)
     assert "t357.mid" not in audited_tables()
     tenant, top_id, mid_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()

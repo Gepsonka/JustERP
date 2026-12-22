@@ -30,8 +30,8 @@ if str(_API_TESTS) not in sys.path:
 
 ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 ENGINE_DSN = os.environ.get(
-    "ENGINE_DATABASE_URL",
-    "postgresql://erp_engine:postgres@127.0.0.1:55433/justerp",
+    "DATABASE_URL",
+    "postgresql://postgres:postgres@127.0.0.1:55433/justerp",
 )
 AUTH_URL = os.environ.get("AUTH_INTERNAL_URL", "http://127.0.0.1:8002").rstrip("/")
 INTERNAL_SECRET = os.environ.get("AUTH_INTERNAL_SECRET", "")
@@ -71,7 +71,6 @@ def cli_env() -> dict[str, str]:
     """Full operator environment for CliRunner.invoke(..., env=cli_env)."""
     return {
         "DATABASE_URL": ADMIN_DSN,
-        "ENGINE_DATABASE_URL": ENGINE_DSN,
         "AUTH_INTERNAL_URL": AUTH_URL,
         "AUTH_INTERNAL_SECRET": INTERNAL_SECRET,
         "NO_COLOR": "1",

@@ -17,8 +17,8 @@ uv run erp tenant create demo --admin-email admin@example.com --with-sample-data
 - `tenant` is the slug (lowercase, no spaces); `--admin-email` is **required**.
 - `--with-sample-data` seeds the demo dataset. Seeding is recorded in
   `meta.tenant_sample_seed` and runs once per tenant; rerunning the command
-  does not duplicate data. It needs `ENGINE_DATABASE_URL` (the ERP engine
-  role) in addition to `DATABASE_URL`.
+  does not duplicate data. It runs on `DATABASE_URL`, like every other
+  command.
 - Tenant slugs are idempotent keys: creating an existing slug reports the
   existing tenant instead of duplicating it.
 
@@ -88,21 +88,48 @@ candidates and drops orphans; it never creates.
 SELECT tenant_id, schema_name, table_name, field_name, est_rows, reason
   FROM core.custom_field_index_proposal WHERE status = 'pending';
 
--- Create (fails when the field is not flagged in_filter, the tenant is
--- unknown, the quota is hit, or the name would exceed 63 bytes).
-SELECT core.ensure_custom_field_index('crm', 'customer', 'tier', 'data',
-  'a1b2c3d4-e5f6-7890-abcd-ef1234567890');
-
--- Inspect one tenant's indexes and drop one explicitly.
+-- Inspect one tenant's indexes.
 SELECT short_name, field_name, fieldtype, created_at FROM core.managed_index
   WHERE kind = 'custom' AND tenant_id = 'a1b2c3d4-e5f6-7890-abcd-ef1234567890';
-SELECT core.drop_custom_field_index('crm', 'customer', 'tier',
-  'a1b2c3d4-e5f6-7890-abcd-ef1234567890');
 
 -- Raise one tenant's cap (default 20).
 INSERT INTO core.custom_field_index_quota (tenant_id, max_indexes)
   VALUES ('a1b2c3d4-e5f6-7890-abcd-ef1234567890', 40)
   ON CONFLICT (tenant_id) DO UPDATE SET max_indexes = 40, updated_at = now();
+```
+
+Creating and dropping go through `erp_core.metadata.indexes` (formerly
+SQL functions; issue #362), on a plain `DATABASE_URL` connection, acting
+as the platform component. Creating fails when the field is not flagged
+`in_filter`, the tenant is unknown, the quota is hit, or the name would
+exceed 63 bytes:
+
+```python
+import asyncio, os
+from uuid import UUID
+
+import asyncpg
+from erp_core.data import Component, acting_as
+from erp_core.metadata.indexes import drop_custom_field_index, ensure_custom_field_index
+
+TENANT = UUID("a1b2c3d4-e5f6-7890-abcd-ef1234567890")
+
+
+async def main() -> None:
+    connection = await asyncpg.connect(os.environ["DATABASE_URL"])
+    try:
+        with acting_as(Component.PLATFORM):
+            print(
+                await ensure_custom_field_index(
+                    connection, "crm", "customer", "tier", "data", TENANT
+                )
+            )
+            # print(await drop_custom_field_index(connection, "crm", "customer", "tier", TENANT))
+    finally:
+        await connection.close()
+
+
+asyncio.run(main())
 ```
 
 Dropping is safe by construction: the helpers refuse unmanaged names, and

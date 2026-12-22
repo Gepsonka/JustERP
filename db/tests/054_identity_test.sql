@@ -1,9 +1,9 @@
 -- pgTAP: identity schema of the BetterAuth sidecar (issue #327, §15.1).
 -- The sidecar role (erp_auth) owns the identity tables and nothing else;
--- the engine role cannot read them; deleting an identity user cascades
+-- PUBLIC cannot read them; deleting an identity user cascades
 -- into the kernel; the privileged helpers read the sidecar's tables.
 begin;
-select plan(29);
+select plan(21);
 
 -- Shape: the six BetterAuth tables, uuid ids, snake_case columns.
 select tables_are('identity',
@@ -29,32 +29,12 @@ select is(has_table_privilege('erp_auth', 'core.tenant', 'SELECT'), false,
 select is(has_schema_privilege('erp_auth', 'meta', 'USAGE'), false,
   'erp_auth has no metadata schema access');
 
--- The engine (and the client roles) cannot read identity at all.
-select is(has_schema_privilege('erp_engine', 'identity', 'USAGE'), false,
-  'erp_engine has no identity schema usage');
-select table_privs_are('identity', 'user', 'erp_engine', array[]::text[],
-  'erp_engine has no grants on identity users');
-select table_privs_are('identity', 'session', 'erp_engine', array[]::text[],
-  'erp_engine has no grants on sessions');
-select table_privs_are('identity', 'account', 'erp_engine', array[]::text[],
-  'erp_engine has no grants on credentials');
-select table_privs_are('identity', 'jwks', 'erp_engine', array[]::text[],
-  'erp_engine has no grants on signing keys');
-select table_privs_are('identity', 'user', 'erp_worker', array[]::text[],
-  'erp_worker has no grants on identity users');
+-- Client roles (PUBLIC) cannot read identity at all.
 select ok(not has_table_privilege('public', 'identity.user',
   'select, insert, update, delete, truncate, references, trigger'),
   'public has no grants on identity users');
 
-grant usage on schema extensions to erp_engine; -- pgTAP functions; rolled back with the test
-set local role erp_engine;
-select throws_ok('select count(*) from identity."user"', '42501'::char(5), null::text,
-  'the engine role is refused identity reads');
-reset role;
-
 -- The owner-only provisioning helper.
-select is(has_function_privilege('erp_engine', 'identity.provision_user(uuid, text, boolean)', 'execute'),
-  false, 'erp_engine cannot provision identity users');
 select is(has_function_privilege('erp_auth', 'identity.provision_user(uuid, text, boolean)', 'execute'),
   false, 'erp_auth provisions through BetterAuth, not the helper');
 select is(identity.provision_user('cccccccc-0000-0000-0000-00000000000c', 'Ada@Example.com'),

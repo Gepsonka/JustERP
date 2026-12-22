@@ -19,6 +19,7 @@ import pytest
 import pytest_asyncio
 from erp_core.db import engine_transaction_for_job
 from erp_core.jobs import get_jobs, get_schedules
+from erp_core.metadata.indexes import ensure_custom_field_index
 from erp_worker.indexes import (
     SCHEDULE_CRON,
     SCHEDULE_NAME,
@@ -26,14 +27,14 @@ from erp_worker.indexes import (
     custom_field_index_maintenance,
     proposal_row_threshold,
 )
-from erp_worker.runner import HandlerContext, resolve_engine_dsn
+from erp_worker.runner import HandlerContext
 
 ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 WORKER_DSN = os.environ.get(
-    "WORKER_DATABASE_URL",
-    "postgresql://erp_worker:postgres@127.0.0.1:55433/justerp",
+    "DATABASE_URL",
+    "postgresql://postgres:postgres@127.0.0.1:55433/justerp",
 )
-ENGINE_DSN = resolve_engine_dsn(WORKER_DSN)
+ENGINE_DSN = WORKER_DSN
 
 pytestmark = pytest.mark.db
 
@@ -143,10 +144,7 @@ async def test_maintenance_proposes_and_sweeps(
 
         # An admin creates the index; removing the customization makes the
         # next run sweep it as orphaned.
-        name = await admin.fetchval(
-            "select core.ensure_custom_field_index('tst', 'widx', 'tier', 'data', $1)",
-            tenant_id,
-        )
+        name = await ensure_custom_field_index(admin, "tst", "widx", "tier", "data", tenant_id)
         await admin.execute(
             "delete from meta.customization where tenant_id = $1 and payload ->> 'name' = 'tier'",
             tenant_id,
@@ -164,39 +162,3 @@ async def test_maintenance_proposes_and_sweeps(
         await admin.execute("drop table if exists tst.widx")
         await admin.execute("delete from meta.entity where key = 'tst.Widx'")
         await admin.execute("delete from core.tenant where id = $1", tenant_id)
-
-
-async def test_only_worker_role_may_execute_index_functions(
-    admin: asyncpg.Connection,
-    engine_pool: asyncpg.Pool,
-) -> None:
-    """Creation stays admin-only; the worker proposes and sweeps only."""
-    for signature in (
-        "core.propose_custom_field_indexes(bigint)",
-        "core.drop_orphan_custom_field_indexes()",
-        "core.drop_field_index(text, text, text)",
-        "core.drop_custom_field_index(text, text, text, uuid)",
-    ):
-        assert await admin.fetchval(
-            "SELECT has_function_privilege('erp_worker', $1, 'EXECUTE')", signature
-        )
-        assert not await admin.fetchval(
-            "SELECT has_function_privilege('erp_engine', $1, 'EXECUTE')", signature
-        )
-    for signature in (
-        "core.ensure_field_index(text, text, text)",
-        "core.ensure_custom_field_index(text, text, text, text, uuid)",
-        "core.propose_custom_field_indexes(bigint)",
-    ):
-        assert not await admin.fetchval(
-            "SELECT has_function_privilege('erp_engine', $1, 'EXECUTE')", signature
-        )
-        if "ensure_" in signature:
-            assert not await admin.fetchval(
-                "SELECT has_function_privilege('erp_worker', $1, 'EXECUTE')", signature
-            )
-    # The denial is real, not just catalog metadata.
-    with pytest.raises(asyncpg.exceptions.InsufficientPrivilegeError):
-        await engine_pool.fetchval("SELECT core.propose_custom_field_indexes(0)")
-    with pytest.raises(asyncpg.exceptions.InsufficientPrivilegeError):
-        await engine_pool.fetchval("SELECT core.drop_orphan_custom_field_indexes()")

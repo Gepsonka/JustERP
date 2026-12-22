@@ -5,9 +5,9 @@
 -- beyond pgcrypto (epic #329). One table pair per queue
 -- (``queue.q_<name>`` messages, ``queue.a_<name>`` archive) behind the
 -- Python queue API (``erp_core.queue``, issue #361), instead of one table
--- keyed by queue name: per-queue tables keep the grants exactly as narrow
--- as before (table privileges alone restrict ``erp_engine`` to the queues
--- it sends to), keep raw-table queries in tests and tooling nearly
+-- keyed by queue name: per-queue tables keep component access narrow
+-- (the engine may only send to ``queue.q_*``, erp_core.data.components),
+-- keep raw-table queries in tests and tooling nearly
 -- identical, and avoid a hot shared table.
 -- Column names (``msg_id``, ``read_ct``, ``enqueued_at``, ``vt``,
 -- ``message``) mirror the queue extension this transport replaces, so the
@@ -20,28 +20,9 @@
 -- compatibility with the extension-named objects on purpose.
 set lock_timeout = '5s';
 
--- Worker role: a platform login (never a superuser), used only by the outbox dispatcher. The dispatcher reads
--- events.outbox across tenants but must NOT be able to read any business
--- table, so it gets no grants outside the queue schema and events.outbox.
-do $$ begin
-  if not exists (select 1 from pg_roles where rolname = 'erp_worker') then
-    create role erp_worker with login password 'postgres';
-  end if;
-end $$;
-
--- Outbox access: SELECT the pending rows across tenants, UPDATE only
--- dispatched_at. The UPDATE grant is column-scoped, so a compromised
--- worker cannot rewrite event types or payloads.
-grant usage on schema events to erp_worker;
-grant select on events.outbox to erp_worker;
-grant update (dispatched_at) on events.outbox to erp_worker;
-
--- erp_worker holds no other table grants: the grants above open exactly the
--- dispatch path, nothing else.
-
--- Let the migration/test role act as the worker (same pattern as
--- erp_engine in 0003). No inheritance.
-grant erp_worker to current_user with set true, inherit false;
+-- The worker's own connections (outbox dispatch, queues) reach no business
+-- table: one database role, with the worker component's table access
+-- declared and enforced in the backend (erp_core.data.components, #362).
 
 -- Queue transport: one table pair per consumer type (§13.3).
 -- Non-partitioned (logged) tables: messages survive a crash.
@@ -98,7 +79,6 @@ alter default privileges for role current_user in schema queue
 alter default privileges for role current_user in schema queue
   revoke all on sequences from public;
 
-grant usage on schema queue to erp_worker;
 
 -- The worker reads, archives and deletes messages, and sends (the outbox
 -- dispatcher, retries): row access on the queue tables, plus USAGE on the
@@ -108,16 +88,9 @@ grant usage on schema queue to erp_worker;
 -- optional modules that enqueue from engine transactions (notifications on
 -- ``q_default``, webhooks on ``q_webhooks``): the kernel grants the engine
 -- nothing here.
-grant select, insert, update, delete on all tables in schema queue to erp_worker;
 -- The registry is owner-managed: creating a queue is DDL, so only the owner
 -- creates queues. Without this revoke the schema-wide grant above would let
 -- the worker delete a queue row.
-revoke all on table queue.queues from erp_worker;
-grant usage, select on all sequences in schema queue to erp_worker;
-alter default privileges for role current_user in schema queue
-  grant select, insert, update, delete on tables to erp_worker;
-alter default privileges for role current_user in schema queue
-  grant usage, select on sequences to erp_worker;
 
 -- The dispatcher's wake-up (``outbox_events``) is published by the engine
 -- after each committing transaction that wrote outbox rows

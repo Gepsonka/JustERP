@@ -22,7 +22,7 @@ from uuid import UUID
 import asyncpg
 from erp_core import queue as job_queue
 from erp_core.data import NOW, In, update_where
-from erp_core.db import EngineConnection
+from erp_core.db import DEFAULT_DATABASE_URL, EngineConnection
 from erp_core.outbox import OUTBOX_CHANNEL as PUBLISHED_OUTBOX_CHANNEL
 from erp_core.outbox import is_standard_event_type
 from erp_core.tables import OUTBOX
@@ -69,7 +69,7 @@ class DispatcherSettings(BaseSettings):
     model_config = SettingsConfigDict(populate_by_name=True, env_prefix="WORKER_")
 
     database_url: SecretStr = Field(
-        default=SecretStr("postgresql://erp_worker:postgres@127.0.0.1:55433/justerp"),
+        default=SecretStr(DEFAULT_DATABASE_URL), validation_alias="DATABASE_URL"
     )
     batch_size: int = Field(default=100, ge=1, le=10_000)
     poll_interval_seconds: float = Field(default=1.0, ge=0.05, le=300.0)

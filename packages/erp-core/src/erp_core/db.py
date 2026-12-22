@@ -1,11 +1,11 @@
 """Engine database pool and per-request transaction context.
 
-``ARCHITECTURE.md`` §6.4, §6.6, §11: every request runs in one transaction on
-the ``erp_engine`` role. Tenant isolation is the engine's job (issue #343):
-the transaction hands out a :class:`~erp_core.data.TenantConnection` scoped to
-the request's tenant, and every statement carries the tenant predicate
-itself. The transaction's user is the actor of its audit rows
-(:func:`erp_core.kernel.audit.audit_actor`, Python context, never SQL
+``ARCHITECTURE.md`` §6.4, §6.6, §11: every request runs in one transaction
+on the application's database role (``DATABASE_URL``). Tenant isolation is
+the engine's job (issue #343): the transaction hands out a
+:class:`~erp_core.data.TenantConnection` scoped to the request's tenant, and
+every statement carries the tenant predicate itself. The transaction's user
+is the actor of its audit rows (:func:`erp_core.kernel.audit.audit_actor`, Python context, never SQL
 session state); it grants nothing.
 
 Pooler note (§6.6): when connecting through PgBouncer in transaction mode,
@@ -22,13 +22,14 @@ import os
 import threading
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Final, Literal
 from uuid import UUID
 
 import asyncpg
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from erp_core.data.components import Component, acting_as
 from erp_core.data.connection import TenantConnection
 from erp_core.data.publish import PublishScope
 from erp_core.data.writes import update
@@ -42,6 +43,7 @@ if TYPE_CHECKING:  # runtime uses lazy imports to avoid import cycles
     from erp_core.services import ServiceRegistry
 
 __all__ = [
+    "DEFAULT_DATABASE_URL",
     "AfterCommitCallback",
     "EngineSettings",
     "EngineTransaction",
@@ -69,6 +71,12 @@ type EngineConnection = asyncpg.Connection | asyncpg.pool.PoolConnectionProxy
 #: realtime hints). They run outside any transaction, so callbacks that need
 #: the database must acquire their own connection.
 AfterCommitCallback = Callable[[], "Awaitable[None] | None"]
+
+
+#: The local development database (docker-compose.yml). Every service — the
+#: API, the worker and the CLI — connects with the one application role in
+#: ``DATABASE_URL`` (issue #362); Postgres holds no per-component roles.
+DEFAULT_DATABASE_URL: Final = "postgresql://postgres:postgres@127.0.0.1:55433/justerp"
 
 
 class MissingDatabaseUrlError(ValueError):
@@ -111,8 +119,8 @@ class EngineSettings(BaseSettings):
     model_config = SettingsConfigDict(populate_by_name=True)
 
     database_url: SecretStr = Field(
-        default=SecretStr("postgresql://erp_engine:postgres@127.0.0.1:55433/justerp"),
-        validation_alias="ENGINE_DATABASE_URL",
+        default=SecretStr(DEFAULT_DATABASE_URL),
+        validation_alias="DATABASE_URL",
     )
 
 
@@ -146,7 +154,7 @@ async def _create_engine_pool(
 
 
 async def get_pool(settings: EngineSettings | None = None) -> asyncpg.Pool:
-    """Return the process-wide ``erp_engine`` pool, creating it on first use."""
+    """Return the process-wide engine pool, creating it on first use."""
     global _pool
     if _pool is None:
         resolved = settings or EngineSettings()
@@ -191,7 +199,7 @@ async def close_pool() -> None:
 
 
 class EngineTransaction:
-    """One request transaction on a tenant-scoped ``erp_engine`` connection.
+    """One request transaction on a tenant-scoped engine connection.
 
     Register post-commit work with :meth:`on_commit`; callbacks run once, in
     registration order, only after the transaction commits. They never run
@@ -457,7 +465,8 @@ async def engine_transaction_for_job(
         try:
             await ensure_catalog_hooks(connection)
             tx = EngineTransaction(connection, tenant_id=UUID(str(tenant_id)))
-            with audit_actor(user_id):
+            # A job transaction is engine work, even inside the worker process.
+            with audit_actor(user_id), acting_as(Component.ENGINE):
                 yield tx
         except BaseException:
             publishes.rolled_back()
@@ -503,11 +512,15 @@ async def list_user_tenants(user_id: UUID) -> list[dict[str, Any]]:
     pool = await get_pool()
     async with pool.acquire() as connection, connection.transaction():
         rows = await connection.fetch(
-            "SELECT t.id, t.name, t.slug,"
-            " core.my_default_company(t.id, $1) AS default_company_id"
+            "SELECT t.id, t.name, t.slug, c.id AS default_company_id"
             " FROM core.tenant t"
             " LEFT JOIN core.tenant_member tm"
             " ON tm.tenant_id = t.id AND tm.user_id = $1"
+            # The caller's own default company, only while it is a live
+            # company of the same tenant: a dead or foreign reference reads
+            # back as "no company" (issue #109).
+            " LEFT JOIN core.company c"
+            " ON c.tenant_id = t.id AND c.id = tm.default_company_id AND c.deleted_at IS NULL"
             " WHERE EXISTS (SELECT 1 FROM core.user_role m"
             " WHERE m.tenant_id = t.id AND m.user_id = $1)"
             " AND COALESCE(tm.is_active, TRUE)"

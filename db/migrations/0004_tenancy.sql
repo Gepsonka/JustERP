@@ -1,8 +1,8 @@
 -- Core tenancy tables (ARCHITECTURE.md §5, §6.1, §15.1). Forward-only (never edit 0001–0003).
 --
 -- Platform tables, not documents: they get no tenant_id-on-every-row helper
--- (core.create_entity_table); client roles get no grants, and only erp_engine
--- is granted access.
+-- (core.create_entity_table); clients get no grants. Which backend
+-- component reaches them is declared in erp_core.data.components (#362).
 set lock_timeout = '5s';
 
 -- Tenants. A row's own id is the tenant, so the engine scopes this table by
@@ -79,11 +79,5 @@ create table core.platform_admin (
 -- Grants: only what the engine needs. Tenant admins manage tenants, users,
 -- roles and memberships through the engine; tenant deletion and platform
 -- admin provisioning stay owner-only.
-grant usage on schema core to erp_engine;
-grant select, insert, update on core.tenant to erp_engine;
-grant select, insert, update on core."user" to erp_engine;
-grant select, insert, update, delete on core.role to erp_engine;
-grant select, insert, update, delete on core.user_role to erp_engine;
-grant select on core.platform_admin to erp_engine;
 revoke all on core.tenant, core."user", core.role, core.user_role, core.platform_admin
   from public;

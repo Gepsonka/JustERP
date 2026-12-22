@@ -4,12 +4,13 @@ A daily ``@scheduled`` job: proposes custom-field index candidates for big
 tables (rows in ``core.custom_field_index_proposal`` for an admin to approve)
 and drops engine-managed indexes whose tenant or field is gone. The job never
 creates an index: creation stays an explicit admin action through
-``core.ensure_custom_field_index``.
+:func:`erp_core.metadata.indexes.ensure_custom_field_index`.
 
 The work is global, not per tenant — every scheduler fan-out converges on
 the same proposals and orphans (like ``audit_maintenance``) — and runs on
-its own short-lived worker-role connection through SECURITY DEFINER helpers
-granted only to ``erp_worker``.
+its own short-lived connection as the worker component
+(``erp_core.data.components``), which may reach the index registry; the
+engine may not.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ import os
 from typing import Any
 
 import asyncpg
+from erp_core.data import Component, acting_as
 from erp_core.jobs import scheduled
 from erp_core.metadata.indexes import (
     PROPOSAL_ROW_THRESHOLD,
@@ -59,12 +61,14 @@ async def _worker_connection() -> asyncpg.Connection:
 async def custom_field_index_maintenance(ctx: HandlerContext) -> dict[str, Any]:
     """Propose custom-field index candidates, then drop orphaned indexes."""
     threshold = proposal_row_threshold()
-    connection = await _worker_connection()
-    try:
-        proposed = await propose_custom_field_indexes(connection, threshold)
-        dropped = await drop_orphan_custom_field_indexes(connection)
-    finally:
-        await connection.close()
+    # The job runs in an engine transaction; index upkeep is the worker's own.
+    with acting_as(Component.WORKER):
+        connection = await _worker_connection()
+        try:
+            proposed = await propose_custom_field_indexes(connection, threshold)
+            dropped = await drop_orphan_custom_field_indexes(connection)
+        finally:
+            await connection.close()
     logger.info(
         "custom-field index maintenance proposed %d candidate(s), dropped %d orphan(s)"
         " (threshold=%d) for tenant %s",

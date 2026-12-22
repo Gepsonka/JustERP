@@ -202,7 +202,7 @@ REFUSED: dict[str, str] = {
     "select into": "SELECT * INTO TEMP x FROM sales.sales_order WHERE tenant_id = $1",
     "unknown table function": "SELECT * FROM sales.sales_order_fn()",
     "tenant function fed from a column": (
-        "SELECT core.my_default_company(t.id, $1) FROM core.tenant t WHERE t.id = $1"
+        "SELECT core.list_tenant_users(t.id, $1) FROM core.tenant t WHERE t.id = $1"
     ),
     # Unpinned shapes (tests review).
     "UPDATE ... FROM": (
@@ -279,7 +279,7 @@ REFUSED: dict[str, str] = {
         "SELECT * FROM crm.customer WHERE tenant_id = $1 AND core.some_leak(id)"
     ),
     "quoted tenant function fed from a column": (
-        'SELECT core."my_default_company"(t.id, $1) FROM core.tenant t WHERE t.id = $1'
+        'SELECT core."list_tenant_users"(t.id, $1) FROM core.tenant t WHERE t.id = $1'
     ),
     "unqualified tenant function": "SELECT * FROM list_tenant_users($1)",
     "query_to_xml": "SELECT query_to_xml('SELECT * FROM crm.customer', true, true, '')",
@@ -375,7 +375,7 @@ ACCEPTED: dict[str, str] = {
     "tuple SET with the tenant from $n": (
         "UPDATE sales.sales_order SET (status, tenant_id) = ('x', $1) WHERE tenant_id = $1"
     ),
-    "quoted tenant function with a bound tenant": 'SELECT core."my_default_company"($1, $2)',
+    "quoted tenant function with a bound tenant": 'SELECT core."list_tenant_users"($1, $2)',
     "single-column SET from $n": (
         "UPDATE sales.sales_order SET (tenant_id) = $1 WHERE tenant_id = $1"
     ),

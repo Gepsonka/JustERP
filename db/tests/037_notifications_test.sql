@@ -2,13 +2,12 @@
 --
 -- notifications.notification (one row per recipient) and notifications.notification_email
 -- (the worker's outbox) are plain engine tables: tenant-scoped
--- (no RLS), writable only by erp_engine, invisible to every
--- other role. notifications.notification_template is a metadata entity with
+-- (no RLS), invisible to every client role. notifications.notification_template is a metadata entity with
 -- the shared entity standards. notifications.recipient_email resolves a
 -- member's address from identity.user without exposing it: it only
 -- answers for users holding a role in the given tenant.
 begin;
-select plan(21);
+select plan(16);
 
 select has_table('notifications', 'notification_template', 'templates table exists');
 select has_table('notifications', 'notification', 'inbox table exists');
@@ -17,25 +16,12 @@ select has_function('notifications', 'recipient_email', array['uuid', 'uuid'],
   'member email lookup exists');
 
 
-select table_privs_are('notifications', 'notification', 'erp_engine',
-  array['SELECT', 'INSERT', 'UPDATE', 'DELETE'],
-  'engine owns the inbox lifecycle');
-select table_privs_are('notifications', 'notification_email', 'erp_engine',
-  array['SELECT', 'INSERT', 'UPDATE', 'DELETE'],
-  'engine owns the outbox lifecycle');
 select ok(not has_table_privilege('public', 'notifications.notification',
   'select, insert, update, delete, truncate, references, trigger'),
   'public has no inbox privileges');
 select ok(not has_table_privilege('public', 'notifications.notification_email',
   'select, insert, update, delete, truncate, references, trigger'),
   'public has no outbox privileges');
-select table_privs_are('queue', 'q_default', 'erp_engine',
-  array['INSERT'],
-  'engine holds only INSERT on the default queue table (plus a'
-  ' column-scoped SELECT on msg_id for insert ... returning)');
-select ok(
-  has_function_privilege('erp_engine', 'notifications.recipient_email(uuid, uuid)', 'EXECUTE'),
-  'engine can resolve member emails');
 select ok(
   not has_function_privilege('public', 'notifications.recipient_email(uuid, uuid)', 'EXECUTE'),
   'public cannot resolve member emails');
@@ -44,8 +30,8 @@ select is(
   (select count(*)::int from meta.entity where key = 'notifications.NotificationTemplate'),
   1, 'templates are a metadata entity (tenant-customizable)');
 
--- Constraints and grants, exercised as the engine role. The role graph
--- needs real tenant and user rows for its foreign keys.
+-- Constraints and the email lookup. The role graph needs real tenant and
+-- user rows for its foreign keys.
 insert into core.tenant (id, name, slug) values
   ('bbbbbbbb-0000-0000-0000-000000000001', 'T1', 't1'),
   ('bbbbbbbb-0000-0000-0000-000000000002', 'T2', 't2');
@@ -69,10 +55,6 @@ values
   ('aaaaaaaa-0000-0000-0000-000000000002', 'bbbbbbbb-0000-0000-0000-000000000002',
    '11111111-0000-0000-0000-000000000002', 'comment_mentioned', 'Hi', 'hello');
 
-grant usage on schema extensions to erp_engine;
-set local role erp_engine;
-
-
 select throws_ok(
   $$insert into notifications.notification_email
      (tenant_id, notification_id, to_user_id, to_email, subject, body_text, status)
@@ -89,9 +71,6 @@ select throws_ok(
            ('bbbbbbbb-0000-0000-0000-000000000001', 'NT-DUP2', 'dup', 'Hi', 'x')$$,
   '23505', null, 'template keys are unique per tenant');
 
-select throws_ok(
-  $$select message from queue.q_default$$,
-  '42501', null, 'engine cannot read queued payloads');
 select is(
   (select notifications.recipient_email('bbbbbbbb-0000-0000-0000-000000000001',
                                '11111111-0000-0000-0000-000000000001')),
@@ -122,7 +101,5 @@ select is(
   (select notification_id from notifications.notification_email
     where id = 'cccccccc-0000-0000-0000-000000000001'),
   null, 'deleting the inbox row unlinks (never cascades) the email');
-
-reset role;
 
 rollback;

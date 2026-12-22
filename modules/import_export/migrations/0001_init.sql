@@ -65,5 +65,4 @@ create index ix_transfer_job_tenant_id_created_at
 create index ix_transfer_job_tenant_id_status
   on import_export.transfer_job (tenant_id, status);
 
-grant select, insert, update, delete on import_export.transfer_job to erp_engine;
 revoke all on import_export.transfer_job from public;

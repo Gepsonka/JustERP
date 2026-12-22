@@ -78,4 +78,3 @@ begin
 end $$;
 
 revoke all on function core.check_invitation_acceptance(uuid, uuid, text) from public;
-grant execute on function core.check_invitation_acceptance(uuid, uuid, text) to erp_engine;

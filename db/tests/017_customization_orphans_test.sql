@@ -2,7 +2,7 @@
 -- Columns, partial index, unchanged grants, and the flag lifecycle.
 -- Run with `erp db test` (rollback at the end keeps the shared DB clean).
 begin;
-select plan(10);
+select plan(9);
 
 -- Orphan columns exist with the right shape.
 select has_column('meta', 'customization', 'is_orphaned', 'customization has is_orphaned');
@@ -16,9 +16,7 @@ select is(
 select has_index('meta', 'customization', 'ix_customization_orphaned',
   'partial orphan index exists');
 
--- Grants are unchanged from 0006: engine-only.
-select table_privs_are('meta', 'customization', 'erp_engine',
-  array['DELETE', 'INSERT', 'SELECT', 'UPDATE'], 'engine still has full DML on customization');
+-- Grants are unchanged from 0006: no PUBLIC access.
 select is_empty(
   $$select 1 from information_schema.role_table_grants
     where table_schema = 'meta' and table_name = 'customization'

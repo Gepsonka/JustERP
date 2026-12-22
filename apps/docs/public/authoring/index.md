@@ -856,15 +856,13 @@ listener on 8001 through the web origin):
 ```bash
 export AUTH_INTERNAL_URL=http://127.0.0.1:8002
 export AUTH_INTERNAL_SECRET=<auth-internal-secret>
-export DATABASE_URL=<owner-database-url>
-export ENGINE_DATABASE_URL=<engine-database-url>
+export DATABASE_URL=<database-url>
 uv run erp tenant create <tenant-slug> --admin-email admin@example.com \
   --password-stdin --modules quality <<<"<admin-password>"
 ```
 
 Without `--password-stdin` the CLI generates a password and prints it
-once. `metadata compile --check` below reads `ENGINE_DATABASE_URL`
-(the engine connection string), not `DATABASE_URL`.
+once. `metadata compile --check` below uses the same `DATABASE_URL`.
 
 Then call the API with a JWT from the auth sidecar for a member of that
 tenant (the `Authorization: Bearer <jwt>` header; the tenant comes from

@@ -150,6 +150,13 @@ jobs:
         run: uv run python tools/ci/check_raw_writes.py
       - name: raw write guard self-tests
         run: uv run pytest tools/ci/tests/test_check_raw_writes.py -q
+      # Issue #362: one database role; which component (engine, worker,
+      # platform, CLI) may reach which tables is declared in the data layer
+      # (erp_core.data.components) and every component's code stays inside it.
+      - name: component table access (code reaches only its component's tables)
+        run: uv run python tools/ci/check_component_tables.py
+      - name: component table guard self-tests
+        run: uv run pytest tools/ci/tests/test_check_component_tables.py -q
 
   python:
     if: inputs.python != '[]'
@@ -313,7 +320,6 @@ jobs:
       - name: Python database tests
         env:
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55433/justerp
-          ENGINE_DATABASE_URL: postgresql://erp_engine:postgres@127.0.0.1:55433/justerp
           # Printing PDFs and reporting exports are stored in S3: the compose
           # RustFS started above, with the .env.example credentials.
           S3_ENDPOINT_URL: http://127.0.0.1:9000
@@ -368,7 +374,6 @@ jobs:
       - name: metadata upgrade suite (v1 + all customization kinds -> v2)
         env:
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55433/justerp
-          ENGINE_DATABASE_URL: postgresql://erp_engine:postgres@127.0.0.1:55433/justerp
         run: >
           uv run pytest -m db
           packages/erp-core/tests/test_module_upgrade.py -q
@@ -501,7 +506,6 @@ jobs:
           echo "::add-mask::$PASSWORD"
           {
             echo "DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:55433/justerp"
-            echo "ENGINE_DATABASE_URL=postgresql://erp_engine:postgres@127.0.0.1:55433/justerp"
             echo "AUTH_DATABASE_URL=postgresql://erp_auth:postgres@127.0.0.1:55433/justerp"
             echo "AUTH_PORT=8001"
             echo "AUTH_URL=http://127.0.0.1:8001"

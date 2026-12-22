@@ -41,21 +41,11 @@ spec:
               value: api
             - name: PORT
               value: "8000"
-            - name: ENGINE_DATABASE_URL
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.database.engineUrl.existingSecret.name }}
-                  key: {{ .Values.database.engineUrl.existingSecret.key }}
-            {{- with .Values.database.ownerUrl.existingSecret }}
-            {{- if .name }}
-            # Opt-in owner URL (database.ownerUrl): runtime installs and bundles.
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:
-                  name: {{ .name }}
-                  key: {{ .key }}
-            {{- end }}
-            {{- end }}
+                  name: {{ .Values.database.url.existingSecret.name }}
+                  key: {{ .Values.database.url.existingSecret.key }}
             # The engine's credential for the sidecar's internal listener.
             - name: AUTH_INTERNAL_SECRET
               valueFrom:

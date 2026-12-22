@@ -120,8 +120,9 @@ create index ix_stock_entry_tenant_id_posting_date
 
 # Grants and Exposure
 
-- Only the platform roles exist: `erp_engine` (the API), `erp_worker` (the worker), `erp_auth` (the auth sidecar, `identity.*` only). They are cluster-wide, created idempotently by the platform migrations, and never dropped.
-- `erp_engine`: `select, insert, update, delete` on business tables; `usage` on schemas; `execute` on specific functions.
+- **One application role** (issue #362): the API, the worker and the CLI connect with `DATABASE_URL`, the role that owns the database and runs the migrations. It owns every table, so migrations add **no grants and no roles** for it. Deployments use a dedicated non-superuser role.
+- **Component access is code, not grants.** Which part of the backend (engine, worker, platform, cli) may reach which tables is declared in `packages/erp-core/src/erp_core/data/components.py` and enforced at run time (`ComponentAccessError`) and in CI (`tools/ci/check_component_tables.py`). A new kernel table that only some components may use is declared there (ARCHITECTURE.md §6.8).
+- The one other role is `erp_auth` (the auth sidecar): grants on `identity.*` and execute on `core.token_claims` only, created idempotently by the platform migrations. No backend component reaches `identity.*`.
 - `public` (every other role): **no access** to business schemas. The FastAPI engine is the only API; no table is exposed to a client.
 - **Revoke defaults:** `revoke all on <table> from public;` and `revoke all on all functions in schema <s> from public;` then grant explicitly.
 - Live updates go through `LISTEN/NOTIFY` and the API's SSE stream (§13.8), never through a database publication.
@@ -136,6 +137,7 @@ create index ix_stock_entry_tenant_id_posting_date
   - `set search_path = ''` and **fully qualify every object** (`core.naming_counter`, `pg_catalog.now()`).
   - Place it in a schema `public` has no usage on.
   - `revoke execute ... from public;` and grant only to the roles that need it.
+  - Only the functions that read `identity.*` for the engine remain security definer (`core.token_claims`, `core.find_auth_user_id_by_email`, `core.list_tenant_users`, `core.list_user_sessions`, `core.revoke_user_sessions`, `core.check_invitation_acceptance`, `notifications.recipient_email`). Do not add new ones: the application role owns everything else, so the logic belongs in Python.
 - Mark volatility correctly (`immutable`, `stable`, `volatile`). Wrong markings cause wrong results or poor plans.
 - `language sql` for simple queries; `plpgsql` for control flow. Keep functions short and single-purpose.
 - Raise errors with codes and context: `raise exception 'Stock would go negative for item % in warehouse %', p_item, p_wh using errcode = 'P0001', hint = 'Check reserved quantities';`
@@ -227,7 +229,7 @@ create constraint trigger trg_gl_entry_after_insert_balanced
 
 # Platform Features
 
-- **Token claims (`core.token_claims(p_user_id uuid) returns jsonb`):** the single place access-token claims are built for the BetterAuth sidecar (`tenant_id`, `principal_type`, `roles` or `scopes`, `platform_admin`, `email`) from server-controlled tables. Keep it a fast `stable` `security definer` function with a fixed `search_path = ''`; grant `execute` to `erp_auth` only and revoke it from everyone else (`public`, `erp_engine`). Keep it simple; it runs on every token issue. Identity tables live in schema `identity`, reachable by the engine only through security-definer helpers.
+- **Token claims (`core.token_claims(p_user_id uuid) returns jsonb`):** the single place access-token claims are built for the BetterAuth sidecar (`tenant_id`, `principal_type`, `roles` or `scopes`, `platform_admin`, `email`) from server-controlled tables. Keep it a fast `stable` `security definer` function with a fixed `search_path = ''`; grant `execute` to `erp_auth` only and revoke it from everyone else (`public`). Keep it simple; it runs on every token issue. Identity tables live in schema `identity`, reachable by the engine only through security-definer helpers.
 - **Files** live in S3-compatible storage (RustFS by default), never in the database. Object keys follow `<tenant_id>/<entity>/<document_id>/<file>` and downloads go through presigned URLs issued by the engine after permission checks.
 - **Queues (built-in `queue.*`):** one table pair per consumer type (`events`, `default`, `long`, `webhooks`). Messages carry `tenant_id` and an idempotency key. Archive instead of delete for traceability where volume allows.
 - **Schedules** run in the worker's own scheduler (`@scheduled`), never in the database. Job names are namespaced by module (`inventory.nightly_reorder_check`).
@@ -256,7 +258,7 @@ Tests live in `db/tests/` (platform) and `modules/<name>/tests/db/` (module), ru
 
 - Tables, columns, constraints, and indexes exist as designed
 - **Tenant integrity:** a row of tenant A cannot reference a row of tenant B (composite foreign keys); no table has RLS and no policy exists. Read/write isolation is proven by the Python isolation suites (`apps/api/tests/test_isolation.py`, `modules/*/tests/*isolation*`), not by pgTAP
-- Roles without business grants (`public`, `erp_auth`, `erp_worker`) cannot read or write business tables
+- Roles without business grants (`public`, `erp_auth`) cannot read or write business tables
 - Kernel write hooks (not triggers) block updates to submitted documents and ledgers (`erp_core.kernel.document_guards`)
 - The accounting module's write hooks reject unbalanced vouchers
 - Security definer functions are not executable by `public`
@@ -302,7 +304,7 @@ rollback;
 - Postgres enums for extensible choice lists
 - `security definer` without `set search_path = ''` and revoked execute
 - Functions that read tenant data without a tenant parameter
-- Any grant to `public`, or to a role other than `erp_engine`, on business tables
+- Any grant to `public` or `erp_auth` on business tables; new roles or per-component grants (declare component access in `erp_core.data.components` instead)
 - Extensions other than `pgcrypto`, or objects a plain Postgres 17 does not have
 - Editing applied migrations; renaming/dropping columns in one release
 - `create index` (non-concurrent) on large hot tables

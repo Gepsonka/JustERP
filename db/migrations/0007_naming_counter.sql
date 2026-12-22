@@ -13,8 +13,6 @@ create table core.naming_counter (
   primary key (tenant_id, series_key)
 );
 
-grant usage on schema core to erp_engine;
-grant select, insert, update, delete on core.naming_counter to erp_engine;
 revoke all on core.naming_counter from public;
 
 create index if not exists ix_naming_counter_tenant_id

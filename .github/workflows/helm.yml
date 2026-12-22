@@ -51,12 +51,8 @@ jobs:
         run: |
           out=$(helm template justerp "$CHART_DIR" \
             -f "$CHART_DIR/ci/kind-values.yaml" \
-            --set database.engineUrl.existingSecret.name=custom-db \
-            --set database.engineUrl.existingSecret.key=engine-url \
-            --set database.workerUrl.existingSecret.name=custom-db \
-            --set database.workerUrl.existingSecret.key=worker-url \
-            --set database.migrateUrl.existingSecret.name=custom-migrate \
-            --set database.migrateUrl.existingSecret.key=database-url \
+            --set database.url.existingSecret.name=custom-db \
+            --set database.url.existingSecret.key=database-url \
             --set database.authUrl.existingSecret.name=custom-auth-db \
             --set database.authUrl.existingSecret.key=auth-url \
             --set s3.accessKey.existingSecret.name=custom-s3 \
@@ -64,9 +60,6 @@ jobs:
             --set s3.secretKey.existingSecret.name=custom-s3 \
             --set s3.secretKey.existingSecret.key=secret-key)
           echo "$out" | grep -q "name: custom-db"
-          echo "$out" | grep -q "key: engine-url"
-          echo "$out" | grep -q "key: worker-url"
-          echo "$out" | grep -q "name: custom-migrate"
           echo "$out" | grep -q "key: database-url"
           echo "$out" | grep -q "name: custom-auth-db"
           echo "$out" | grep -q "key: auth-url"
@@ -109,18 +102,16 @@ jobs:
             --set service.auth.type=LoadBalancer)
           echo "$out" | grep -A14 "name: justerp-auth-internal" \
             | grep -q "type: ClusterIP"
-      - name: owner URL is opt-in for the api
+      - name: api, workers and migrate share one DATABASE_URL
         run: |
-          api=$(helm template justerp "$CHART_DIR" \
-            -f "$CHART_DIR/ci/kind-values.yaml" \
-            --show-only templates/api-deployment.yaml)
-          echo "$api" | grep -q "name: DATABASE_URL" && exit 1
-          api=$(helm template justerp "$CHART_DIR" \
-            -f "$CHART_DIR/ci/kind-values.yaml" \
-            --set database.ownerUrl.existingSecret.name=justerp-migrate \
-            --show-only templates/api-deployment.yaml)
-          echo "$api" | grep -A4 "name: DATABASE_URL" \
-            | grep -q "name: justerp-migrate"
+          for t in api-deployment worker-deployment migrate-job; do
+            out=$(helm template justerp "$CHART_DIR" \
+              -f "$CHART_DIR/ci/kind-values.yaml" \
+              --set database.url.existingSecret.name=custom-db \
+              --show-only "templates/$t.yaml")
+            echo "$out" | grep -A4 "name: DATABASE_URL" \
+              | grep -q "name: custom-db"
+          done
       - name: schema rejects bad values
         run: |
           if helm template justerp "$CHART_DIR" \
@@ -161,16 +152,13 @@ jobs:
       - name: pre-create secrets
         run: |
           kubectl create secret generic justerp-backend \
-            --from-literal=engineUrl='postgresql://engine:x@db/postgres' \
-            --from-literal=workerUrl='postgresql://worker:x@db/postgres' \
+            --from-literal=databaseUrl='postgresql://justerp:x@db/postgres' \
             --from-literal=s3AccessKey='dummy' \
             --from-literal=s3SecretKey='dummy'
           kubectl create secret generic justerp-auth \
             --from-literal=databaseUrl='postgresql://auth:x@db/postgres' \
             --from-literal=AUTH_SECRET='dummy' \
             --from-literal=AUTH_INTERNAL_SECRET='dummy'
-          kubectl create secret generic justerp-migrate \
-            --from-literal=databaseUrl='postgresql://dba:x@db/postgres'
       - name: fresh install
         run: |
           helm install justerp "$CHART_DIR" \

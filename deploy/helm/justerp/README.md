@@ -52,42 +52,33 @@ Service port only: never route it. The api reaches it as
 
 ## Database
 
-The `migrate` hook applies the platform migrations (`erp db migrate`)
-and then the module migrations (`erp modules upgrade --all`) with the
-owner URL. **Create the three login roles with strong passwords before the
-first install**, as that owner role. The platform migrations create
-`erp_engine`, `erp_worker` and `erp_auth` only when they are missing, and
-then with the local-development password `postgres`; roles that already
-exist keep yours, so there is never a window with a known password:
+The api, the workers and the `migrate` hook all connect with one URL,
+`database.url` (`DATABASE_URL`): the application role, which owns the
+database. The hook applies the platform migrations (`erp db migrate`) and
+then the module migrations (`erp modules upgrade --all`) with it. The
+BetterAuth sidecar has its own role, `erp_auth`, with grants on the
+`identity` schema only (`database.authUrl`).
+
+**Create both login roles and the database before the first install**, as
+a superuser or a role with `CREATEROLE` and `CREATEDB`. The platform
+migrations create `erp_auth` only when it is missing, and then with the
+local-development password `postgres`; a role that already exists keeps
+your password, so there is never a window with a known password (and the
+application role needs no `CREATEROLE`):
 
 ```sql
--- As the owner role the migrate URL uses, before `helm install`:
-CREATE ROLE erp_engine LOGIN NOBYPASSRLS PASSWORD '<strong secret>';
-CREATE ROLE erp_worker LOGIN NOBYPASSRLS PASSWORD '<strong secret>';
-CREATE ROLE erp_auth   LOGIN NOBYPASSRLS PASSWORD '<strong secret>';
+-- As an administrator, before `helm install`:
+CREATE ROLE justerp  LOGIN PASSWORD '<strong secret>';
+CREATE ROLE erp_auth LOGIN PASSWORD '<strong secret>';
+CREATE DATABASE justerp OWNER justerp;
 ```
 
-Then put the role URLs in the Secrets below. Behind PgBouncer use
-transaction mode; the engine already disables prepared-statement caching.
-Run the migrate URL directly or in session mode: `erp db migrate` holds a
-session-level advisory lock.
-
-### Owner connection for the api (opt-in)
-
-A few platform paths run on the owner connection, like the CLI: runtime
-module installs, module catalog changes and runtime frontend bundles. By
-default the api pods get **no** owner URL, and those paths answer `503`
-`feature_unavailable` ("no owner database connection configured"); modules
-built into the image work as usual. Setting `database.ownerUrl` enables
-them, at the cost of owner privileges in every api pod (a compromised api
-pod could then bypass the engine and the database grants). The owner URL is the migrate
-one, so the simplest setting, ExternalSecrets included, is:
-
-```yaml
-database:
-  ownerUrl:
-    existingSecret: { name: justerp-migrate, key: databaseUrl }
-```
+The migrations create the schemas and the `pgcrypto` extension (a trusted
+extension, so the database owner may create it) and grant `erp_auth` what
+the sidecar needs. Then put the two URLs in the Secrets below. `erp db
+migrate` holds a session-level advisory lock on `database.url`, so connect
+directly or, behind PgBouncer, in session mode; the engine already disables
+prepared-statement caching.
 
 ## Secrets
 
@@ -96,34 +87,27 @@ existing Secret via `secretKeyRef`:
 
 | Consumer                                     | Value                                             | Default Secret / key                             |
 | -------------------------------------------- | ------------------------------------------------- | ------------------------------------------------ |
-| api `ENGINE_DATABASE_URL`                    | `database.engineUrl.existingSecret`               | `justerp-backend` / `engineUrl`                  |
-| worker `WORKER_DATABASE_URL`                 | `database.workerUrl.existingSecret`               | `justerp-backend` / `workerUrl`                  |
-| worker `ENGINE_DATABASE_URL`                 | `database.engineUrl.existingSecret`               | `justerp-backend` / `engineUrl`                  |
+| api/worker/migrate `DATABASE_URL`            | `database.url.existingSecret`                     | `justerp-backend` / `databaseUrl`                |
 | api/worker `S3_ACCESS_KEY` / `S3_SECRET_KEY` | `s3.accessKey` / `s3.secretKey` `.existingSecret` | `justerp-backend` / `s3AccessKey`, `s3SecretKey` |
 | auth `AUTH_DATABASE_URL`                     | `database.authUrl.existingSecret`                 | `justerp-auth` / `databaseUrl`                   |
 | auth `AUTH_SECRET`, `AUTH_INTERNAL_SECRET`   | `auth.secretRef` (all keys, as env vars)          | `justerp-auth`                                   |
 | api `AUTH_INTERNAL_SECRET`                   | `auth.secretRef`                                  | `justerp-auth` / `AUTH_INTERNAL_SECRET`          |
-| migrate `DATABASE_URL`                       | `database.migrateUrl.existingSecret`              | `justerp-migrate` / `databaseUrl`                |
-| api `DATABASE_URL` (opt-in owner URL)        | `database.ownerUrl.existingSecret`                | none (unset)                                     |
 
 Pre-create the Secrets (or set `externalSecrets.enabled: true` with
 External Secrets Operator installed — the chart then creates
-ExternalSecret objects that materialize `secrets.backend`,
-`secrets.migrate` and `auth.secretRef` from your `SecretStore`, matching
+ExternalSecret objects that materialize `secrets.backend` and
+`auth.secretRef` from your `SecretStore`, matching
 the defaults above, so no extra config is needed):
 
 ```bash
 kubectl create secret generic justerp-backend \
-  --from-literal=engineUrl='postgresql://erp_engine:…@…/justerp' \
-  --from-literal=workerUrl='postgresql://erp_worker:…@…/justerp' \
+  --from-literal=databaseUrl='postgresql://justerp:…@…/justerp' \
   --from-literal=s3AccessKey='…' \
   --from-literal=s3SecretKey='…'
 kubectl create secret generic justerp-auth \
   --from-literal=databaseUrl='postgresql://erp_auth:…@…/justerp' \
   --from-literal=AUTH_SECRET="$(openssl rand -hex 32)" \
   --from-literal=AUTH_INTERNAL_SECRET="$(openssl rand -hex 32)"
-kubectl create secret generic justerp-migrate \
-  --from-literal=databaseUrl='postgresql://postgres:…@…/justerp'
 ```
 
 SMTP credentials, when the relay needs them, go into the same `justerp-auth`

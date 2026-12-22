@@ -27,8 +27,8 @@ from erp_core.store import EntityStore, TableStore
 
 ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 ENGINE_DSN = os.environ.get(
-    "ENGINE_DATABASE_URL",
-    "postgresql://erp_engine:postgres@127.0.0.1:55433/justerp",
+    "DATABASE_URL",
+    "postgresql://postgres:postgres@127.0.0.1:55433/justerp",
 )
 
 pytestmark = pytest.mark.db
@@ -99,7 +99,6 @@ async def _ensure_store(admin: asyncpg.Connection) -> None:
           updated_at timestamptz NOT NULL DEFAULT now()
         )"""
     )
-    await admin.execute("GRANT ALL ON t99.plain_job TO erp_engine")
 
 
 async def _drop_store(admin: asyncpg.Connection) -> None:

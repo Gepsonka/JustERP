@@ -1,8 +1,7 @@
 -- pgTAP: core tenancy tables (ARCHITECTURE.md §5, §6.1, §15.1).
--- Follows 002_entity_standards_test.sql: seeds as the table owner, then runs
--- grant assertions as erp_engine.
+-- Follows 002_entity_standards_test.sql: seeds and asserts as the table owner.
 begin;
-select plan(20);
+select plan(14);
 
 select has_table('core', 'tenant', 'core.tenant exists');
 select has_table('core', 'user', 'core.user exists');
@@ -58,18 +57,6 @@ select throws_ok(
             '11111111-1111-1111-1111-111111111111')$$,
   '23503'::char(5), null::text, 'core.user requires a matching identity.user row');
 
--- Engine grants: only what the engine needs.
-select table_privs_are('core', 'tenant', 'erp_engine',
-  array['INSERT', 'SELECT', 'UPDATE'], 'engine can read and manage tenants');
-select table_privs_are('core', 'user', 'erp_engine',
-  array['INSERT', 'SELECT', 'UPDATE'], 'engine can read and manage users');
-select table_privs_are('core', 'role', 'erp_engine',
-  array['DELETE', 'INSERT', 'SELECT', 'UPDATE'], 'engine has full DML on roles');
-select table_privs_are('core', 'user_role', 'erp_engine',
-  array['DELETE', 'INSERT', 'SELECT', 'UPDATE'], 'engine has full DML on memberships');
-select table_privs_are('core', 'platform_admin', 'erp_engine',
-  array['SELECT'], 'engine can only read the admin flag');
-
 -- Client roles have no access to any tenancy table.
 select is_empty(
   $$select 1 from information_schema.role_table_grants
@@ -78,10 +65,8 @@ select is_empty(
       and grantee = 'PUBLIC'$$,
   'public have no grants on tenancy tables');
 
--- Engine DML as the engine role. Tenant scoping is the engine's job (Python
--- isolation suite); the database keeps grants and constraints.
-grant usage on schema extensions to erp_engine; -- pgTAP functions; rolled back with the test
-set local role erp_engine;
+-- Engine DML. Tenant scoping is the engine's job (Python isolation suite);
+-- the database keeps grants and constraints.
 select set_config('app.user_id', 'aaaaaaaa-0000-0000-0000-000000000001', true);
 
 update core.tenant set name = 'Acme Updated'
@@ -89,16 +74,11 @@ update core.tenant set name = 'Acme Updated'
 select is(
   (select name from core.tenant where id = '11111111-1111-1111-1111-111111111111'),
   'Acme Updated', 'engine can update a tenant row');
-select throws_ok(
-  $$insert into core.platform_admin (user_id)
-    values ('bbbbbbbb-0000-0000-0000-000000000002')$$,
-  '42501'::char(5), null::text, 'engine cannot provision platform admins');
 update core."user" set display_name = 'U3 in A'
   where id = 'cccccccc-0000-0000-0000-000000000003';
 select is(
   (select display_name from core."user" where id = 'cccccccc-0000-0000-0000-000000000003'),
   'U3 in A', 'engine can update member rows');
-reset role;
 
 -- Deletes cascade from identity.user through core.user into memberships.
 delete from identity."user" where id = 'bbbbbbbb-0000-0000-0000-000000000002';

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 
+from erp_core.data import Component, acting_as
 from erp_core.jobs import get_jobs, get_schedules
 from erp_core.kernel.access_guards import register_kernel_guards
 from erp_core.kernel.audit import register_kernel_audit
@@ -90,8 +91,14 @@ async def run() -> None:
 
 
 def main() -> None:
-    """Run the worker until it is stopped."""
-    asyncio.run(run())
+    """Run the worker until it is stopped.
+
+    The process acts as the worker component (``erp_core.data.components``):
+    its own connections reach the queues, the outbox and the audit log, never
+    business data; job and handler transactions switch to the engine.
+    """
+    with acting_as(Component.WORKER):
+        asyncio.run(run())
 
 
 if __name__ == "__main__":

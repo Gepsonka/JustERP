@@ -11,13 +11,13 @@ to a positive number (``0`` keeps everything forever).
 Partition maintenance is plain DDL from Python (there are no SQL
 maintenance functions): creating, detaching and dropping partitions are
 schema changes, never row deletes, so the append-only rule of
-``audit.change_log`` (a kernel before-write hook) is untouched. They need
-ownership of the table, which ``erp_worker`` holds (migration 0071). The
-runner hands jobs an engine-role connection (``HandlerContext.connection``),
-which owns nothing, so this job opens its own short-lived worker-role
-connection from the same ``RunnerSettings`` configuration the runner uses
-for its queue pools, and never touches ``ctx.connection``. Month boundaries
-come from the database clock and time zone, as they did in SQL.
+``audit.change_log`` (a kernel before-write hook) is untouched. Partition
+upkeep is the worker component's own work, not the job's engine
+transaction (``erp_core.data.components``, issue #362): the job opens its
+own short-lived connection from the same ``RunnerSettings`` the runner uses
+for its queue pools, acts as the worker on it, and never touches
+``ctx.connection``. Month boundaries come from the database clock and time
+zone, as they did in SQL.
 """
 
 from __future__ import annotations
@@ -28,6 +28,7 @@ import re
 from typing import Any
 
 import asyncpg
+from erp_core.data import Component, acting_as
 from erp_core.jobs import scheduled
 
 from erp_worker.runner import HandlerContext, RunnerSettings
@@ -170,13 +171,15 @@ async def _drop_expired(connection: Any, retention_months: int) -> list[str]:
 )
 async def audit_maintenance(ctx: HandlerContext) -> dict[str, Any]:
     """Ensure near-term partitions, then drop expired ones when configured."""
-    connection = await _worker_connection()
-    try:
-        created = await ensure_partitions(connection, PARTITIONS_AHEAD)
-        retention = retention_months()
-        dropped = await drop_expired_partitions(connection, retention) if retention > 0 else []
-    finally:
-        await connection.close()
+    # The job runs in an engine transaction; partition upkeep is the worker's own.
+    with acting_as(Component.WORKER):
+        connection = await _worker_connection()
+        try:
+            created = await ensure_partitions(connection, PARTITIONS_AHEAD)
+            retention = retention_months()
+            dropped = await drop_expired_partitions(connection, retention) if retention > 0 else []
+        finally:
+            await connection.close()
     logger.info(
         "audit maintenance ensured %d partition(s), dropped %d (retention=%d) for tenant %s",
         len(created),

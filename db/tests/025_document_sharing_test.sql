@@ -1,8 +1,8 @@
 -- pgTAP: document sharing (issue #92, slice 1).
--- Follows 003_tenancy_test.sql: seeds as the table owner, then runs
--- isolation assertions as erp_engine.
+-- Follows 003_tenancy_test.sql: seeds and runs the
+-- isolation assertions as the table owner.
 begin;
-select plan(9);
+select plan(8);
 
 select has_table('core', 'doc_share', 'core.doc_share exists');
 select has_column('core', 'doc_share', 'entity_key', 'doc_share names its entity');
@@ -50,8 +50,6 @@ select throws_ok(
 -- (issue #360, packages/erp-core/tests/test_access_guards.py).
 
 -- Grants.
-select table_privs_are('core', 'doc_share', 'erp_engine',
-  array['DELETE', 'INSERT', 'SELECT', 'UPDATE'], 'engine has full DML on doc shares');
 select is_empty(
   $$select 1 from information_schema.role_table_grants
     where table_schema = 'core' and table_name = 'doc_share'

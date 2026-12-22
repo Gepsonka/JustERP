@@ -43,5 +43,4 @@ create index ix_idempotency_expiry on core.idempotency_key (expires_at);
 -- (tenant_id, user_id, key) so one user's key never replays another's.
 -- ---------------------------------------------------------------------------
 
-grant select, insert, update, delete on core.idempotency_key to erp_engine;
 revoke all on core.idempotency_key from public;

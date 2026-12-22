@@ -1,9 +1,9 @@
 -- pgTAP: core.attachment table (migration 0027, issue #34).
--- Tenant-scoped (no RLS), engine-only grants, lifecycle status
+-- Tenant-scoped (no RLS), no PUBLIC grants, lifecycle status
 -- constraint. Uses throwaway tenants; rolled back at the end so the
 -- shared database stays clean.
 begin;
-select plan(6);
+select plan(5);
 
 select has_table('core', 'attachment', 'core.attachment exists');
 select columns_are('core', 'attachment',
@@ -12,8 +12,6 @@ select columns_are('core', 'attachment',
         'checksum_sha256', 'status', 'uploaded_by', 'created_at',
         'attached_at', 'deleted_at'],
   'columns match the contract');
-select table_privs_are('core', 'attachment', 'erp_engine',
-  array['SELECT', 'INSERT', 'UPDATE', 'DELETE'], 'engine has full DML');
 select ok(not has_table_privilege('public', 'core.attachment',
   'select, insert, update, delete, truncate, references, trigger'),
   'public has no privileges');

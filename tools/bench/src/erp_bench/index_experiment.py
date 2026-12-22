@@ -2,7 +2,7 @@
 
 Measures the ``tier = gold`` custom-field filter on the biggest bench
 tenant in three arms — baseline, extended statistics only, and the real
-``core.ensure_custom_field_index`` mechanism (partial expression index plus
+``erp_core.metadata.indexes.ensure_custom_field_index`` mechanism (partial expression index plus
 statistics, ADR 0006) — then drops everything again. The verdict section
 says which arm the engine keeps; nothing here changes application code.
 
@@ -21,6 +21,7 @@ from typing import Any
 
 import asyncpg
 import httpx
+from erp_core.metadata.indexes import ensure_custom_field_index
 
 from erp_bench.bench import LIST_SCENARIOS, _app_for, _measure_get, member_ids
 from erp_bench.config import BenchConfig
@@ -54,7 +55,7 @@ async def run(config: BenchConfig) -> dict[str, Any]:
     from erp_bench.seed import require_crm_installed
 
     await require_crm_installed(config)
-    os.environ.setdefault("ENGINE_DATABASE_URL", config.engine_dsn)
+    os.environ.setdefault("DATABASE_URL", config.engine_dsn)
     ids = member_ids(config.seed)
     tenant_id = ids["tenant_id"]
     params = _custom_params()
@@ -65,7 +66,7 @@ async def run(config: BenchConfig) -> dict[str, Any]:
             "Same in-process app as the list benchmark; the custom-field"
             " scenario (tier = gold on bench-01) is measured at baseline,"
             " with extended statistics only, and with the real"
-            " core.ensure_custom_field_index mechanism (ADR 0006), which is"
+            " ensure_custom_field_index mechanism (ADR 0006), which is"
             " dropped again afterwards."
         ),
         "tenant": str(tenant_id),
@@ -133,8 +134,8 @@ async def run(config: BenchConfig) -> dict[str, Any]:
                 await _measure_get(client, params, config.list_iterations)
             )
             await admin.execute(f"DROP STATISTICS IF EXISTS crm.{stats_name}")
-            index_name = await admin.fetchval(
-                "SELECT core.ensure_custom_field_index($1, $2, $3, $4, $5)",
+            index_name = await ensure_custom_field_index(
+                admin,
                 CUSTOMER_SCHEMA,
                 CUSTOMER_TABLE,
                 CUSTOM_FIELD,

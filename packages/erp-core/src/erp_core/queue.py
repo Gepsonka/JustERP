@@ -43,6 +43,8 @@ from typing import Any, Final
 
 import asyncpg
 
+from erp_core.data.components import Component, check_queue_operation, current_component
+from erp_core.data.connection import TenantConnection
 from erp_core.data.writes import Table, raw_write, upsert
 from erp_core.data.writes import delete as delete_row
 
@@ -136,6 +138,18 @@ def _known(name: str) -> Iterator[None]:
         raise QueueError(f"unknown queue: {name!r}") from exc
 
 
+def _allowed(connection: Any, operation: str) -> None:
+    """Refuse ``operation`` to the acting component (issue #362).
+
+    A tenant connection acts as the engine unless the code declared another
+    component; on a plain connection only a declared component is checked.
+    """
+    component = current_component()
+    if component is None and isinstance(connection, TenantConnection):
+        component = Component.ENGINE
+    check_queue_operation(operation, component)
+
+
 def _json_text(message: Mapping[str, Any] | str) -> str:
     return message if isinstance(message, str) else json.dumps(dict(message))
 
@@ -147,6 +161,7 @@ async def create_queue(connection: Any, name: str) -> None:
     table pair for a registered name is recreated. DDL: only the table
     owner (migrations, the CLI, tests) can call it.
     """
+    _allowed(connection, "create")
     _checked(name)
     messages, archived = _tables(name)
     await upsert(connection, QUEUES, {"name": name}, conflict=["name"], update=None)
@@ -206,6 +221,7 @@ async def read(connection: Any, queue: str, *, vt: int, qty: int) -> list[QueueM
     from now (wall clock). Returns the claimed messages with their new
     ``read_ct`` and ``vt``.
     """
+    _allowed(connection, "read")
     messages, _ = _tables(_checked(queue))
     if qty < 1:
         raise QueueError(f"qty must be positive, got {qty}")
@@ -236,6 +252,7 @@ async def archive(connection: Any, queue: str, msg_id: int) -> bool:
 
     One statement: the delete and the archive insert commit together.
     """
+    _allowed(connection, "archive")
     messages, archived = _tables(_checked(queue))
     with _known(queue):
         rows = await raw_write(
@@ -255,6 +272,7 @@ async def archive(connection: Any, queue: str, msg_id: int) -> bool:
 
 async def delete(connection: Any, queue: str, msg_id: int) -> bool:
     """Delete message ``msg_id`` without archiving; ``False`` when there is none."""
+    _allowed(connection, "delete")
     messages, _ = _tables(_checked(queue))
     with _known(queue):
         return await delete_row(connection, messages, msg_id) is not None
@@ -266,6 +284,7 @@ async def pop(connection: Any, queue: str) -> QueueMessage | None:
     For ops tooling: no visibility lease and no ``read_ct`` bump, the row
     is gone. One statement, ``FOR UPDATE SKIP LOCKED`` like :func:`read`.
     """
+    _allowed(connection, "pop")
     messages, _ = _tables(_checked(queue))
     with _known(queue):
         rows = await raw_write(

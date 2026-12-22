@@ -33,7 +33,7 @@ _PERSON_TABLE = sdk.Table("t71.person", columns=("email",), register=False)
 
 
 ENGINE_DSN = os.environ.get(
-    "ENGINE_DATABASE_URL", "postgresql://erp_engine:postgres@127.0.0.1:55433/justerp"
+    "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp"
 )
 
 
@@ -616,9 +616,8 @@ async def test_attachments_deleted_only_on_request(seed: dict[str, Any]) -> None
 
 
 async def test_anonymization_log_is_append_only(seed: dict[str, Any]) -> None:
-    """The audit trail cannot be rewritten: refused by the write hooks and the grants."""
+    """The audit trail cannot be rewritten: the write hooks refuse it (raw SQL is CI-guarded)."""
     admin = await _admin()
-    engine = await asyncpg.connect(ENGINE_DSN)
     try:
         tenant_a = seed["tenant_a"]
         tenant_id = tenant_a["tenant_id"]
@@ -640,14 +639,6 @@ async def test_anonymization_log_is_append_only(seed: dict[str, Any]) -> None:
         # Deleting the run would cascade into the log past the layer.
         with pytest.raises(errors.ImmutableDocument, match="append-only"):
             await delete_where(conn, ANONYMIZATION_RUN, {"id": run_id})
-        # The engine role holds no update or delete grant on the log either.
-        with pytest.raises(asyncpg.exceptions.InsufficientPrivilegeError):
-            await engine.execute(
-                "UPDATE compliance.anonymization_log SET rows_affected = 0"
-                " WHERE tenant_id = $1 AND run_id = $2",
-                tenant_id,
-                run_id,
-            )
         assert (
             await admin.fetchval(
                 "SELECT count(*) FROM compliance.anonymization_log WHERE run_id = $1", run_id
@@ -655,7 +646,6 @@ async def test_anonymization_log_is_append_only(seed: dict[str, Any]) -> None:
             == 1
         )
     finally:
-        await engine.close()
         await admin.close()
 
 
@@ -929,12 +919,12 @@ async def test_anonymize_setting_does_not_leak_across_requests(seed: dict[str, A
 async def test_audit_scrub_guard_rejects_unsafe_updates(seed: dict[str, Any]) -> None:
     """The audit log's append-only hook, exercised where each check bites.
 
-    As ``erp_engine`` (the realistic path) a ``diff`` rewrite outside
-    ``audit_scrub`` is refused and inside it succeeds; the grant itself
-    stops ``actor``/``action`` writes there, so the hook's own column check
-    is proven on a superuser session, where grants pass and only the hook
-    judges. Neutering the hook (or either of its checks) lets a forbidden
-    write through and fails this test (issue #357, formerly a trigger).
+    On the engine's connection a ``diff`` rewrite outside ``audit_scrub``
+    is refused and inside it succeeds; ``actor``/``action`` writes stay
+    refused inside the scrub. Postgres grants nothing here (one application
+    role, issue #362): the hook alone judges. Neutering the hook (or either
+    of its checks) lets a forbidden write through and fails this test
+    (issue #357, formerly a trigger).
     """
     admin = await _admin()
     engine = await asyncpg.connect(ENGINE_DSN)
@@ -955,8 +945,8 @@ async def test_audit_scrub_guard_rejects_unsafe_updates(seed: dict[str, Any]) ->
             await update(as_engine, CHANGE_LOG, key, {"diff": "{}"})
         with audit_scrub():
             assert await update(as_engine, CHANGE_LOG, key, {"diff": "{}"}) is not None
-        # Grants pass for a superuser, so only the hook judges the column
-        # check: actor/action stay refused inside the scrub.
+        # Only the hook judges the column check: actor/action stay refused
+        # inside the scrub.
         as_admin = TenantConnection(admin, tenant_id)
         own = await insert(
             as_admin,
@@ -968,14 +958,6 @@ async def test_audit_scrub_guard_rejects_unsafe_updates(seed: dict[str, Any]) ->
             await update(as_admin, CHANGE_LOG, own_key, {"actor": uuid.uuid4()})
         with audit_scrub(), pytest.raises(errors.ImmutableDocument, match="only rewrite"):
             await update(as_admin, CHANGE_LOG, own_key, {"action": "delete"})
-        # The engine's grant stops the other columns before any hook.
-        with pytest.raises(asyncpg.exceptions.InsufficientPrivilegeError):
-            await engine.execute(
-                "UPDATE audit.change_log SET actor = $2 WHERE tenant_id = $1 AND id = $3",
-                tenant_id,
-                uuid.uuid4(),
-                row["id"],
-            )
     finally:
         await engine_tx.rollback()
         await admin_tx.rollback()

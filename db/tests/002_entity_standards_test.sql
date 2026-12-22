@@ -1,7 +1,7 @@
 -- pgTAP: entity table standards (§6.2–§6.4), outbox shape (§13.1). The audit
 -- trail is the engine's kernel write hook (packages/erp-core/tests/test_audit.py).
 begin;
-select plan(12);
+select plan(11);
 
 create schema if not exists tst;
 select core.create_entity_table('tst', 'doc', false);
@@ -17,7 +17,6 @@ select has_column('tst', 'doc_item', 'idx', 'child has idx');
 select has_column('core', 'company', 'deleted_at', 'core.company upgraded with deleted_at');
 
 -- Grants
-select table_privs_are('tst', 'doc', 'erp_engine', array['SELECT', 'INSERT', 'UPDATE', 'DELETE'], 'engine has DML');
 select ok(not has_table_privilege('public', 'tst.doc',
   'select, insert, update, delete, truncate, references, trigger'),
   'public has no privileges');

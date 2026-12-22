@@ -36,7 +36,6 @@ revoke all on function invoicing.is_finite_amount(numeric)
 
 -- CHECK constraints evaluate as the calling role, so the engine needs
 -- execute rights (trigger functions need none).
-grant execute on function invoicing.is_finite_amount(numeric) to erp_engine;
 
 -- Invoice settings: one document per tenant holding the base currency
 -- and the default posting accounts. Every field is optional in the

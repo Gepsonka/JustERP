@@ -375,7 +375,7 @@ async def run_all(config: BenchConfig) -> dict[str, Any]:
     from erp_bench.seed import require_crm_installed
 
     await require_crm_installed(config)
-    os.environ.setdefault("ENGINE_DATABASE_URL", config.engine_dsn)
+    os.environ.setdefault("DATABASE_URL", config.engine_dsn)
     ids = member_ids(config.seed)
     app = _app_for(ids["tenant_id"], ids["user_id"])
     report: dict[str, Any] = {

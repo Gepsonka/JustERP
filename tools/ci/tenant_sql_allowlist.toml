@@ -106,6 +106,42 @@ reason = "Tenant switcher: deliberately cross-tenant, every row keyed by the cal
 findings = 4
 
 [[allow]]
+path = "packages/erp-core/src/erp_core/kernel/invitations.py"
+scope = "pending_invitations"
+reason = "Self-service invitee path: lists the caller's own pending invitations by verified email across tenants, by design; tenant, role and profile names come from each invitation's own tenant."
+findings = 4
+
+[[allow]]
+path = "packages/erp-core/src/erp_core/kernel/invitations.py"
+scope = "count_pending_invitations"
+reason = "Counts the address's pending invitations in every tenant to decide whether the shared set-password link may end; only a number leaves the query."
+findings = 1
+
+[[allow]]
+path = "packages/erp-core/src/erp_core/metadata/indexes.py"
+scope = "_managed"
+reason = "Platform index maintenance on a plain connection: one registry row by its index name, which is unique across tenants."
+findings = 1
+
+[[allow]]
+path = "packages/erp-core/src/erp_core/metadata/indexes.py"
+scope = "drop_custom_field_index"
+reason = "Platform index maintenance: whether any managed index still uses a statistics object shared by every tenant of the table."
+findings = 1
+
+[[allow]]
+path = "packages/erp-core/src/erp_core/metadata/indexes.py"
+scope = "<module>"
+reason = "The worker's daily proposal query (_CANDIDATES_SQL) runs across every tenant by design: it pairs flagged fields with tenants and skips tenants that already have the index or a pending proposal."
+findings = 4
+
+[[allow]]
+path = "packages/erp-core/src/erp_core/metadata/indexes.py"
+scope = "drop_orphan_custom_field_indexes"
+reason = "The worker's daily orphan sweep reads the whole index registry across tenants by design, to drop indexes whose tenant, entity or field is gone."
+findings = 3
+
+[[allow]]
 path = "packages/erp-core/src/erp_core/metadata/customizations.py"
 scope = "refresh_orphan_flags"
 reason = "Platform-wide maintenance on the owner connection after a module upgrade: reads every tenant's customizations; each update is keyed by the row's own tenant_id and id."
@@ -168,13 +204,13 @@ findings = 2
 [[allow]]
 path = "apps/worker/src/erp_worker/dispatcher.py"
 scope = "dispatch_batch"
-reason = "Outbox dispatcher (erp_worker role): moves every tenant's committed events to the queue; each message carries its row's tenant_id and handlers run in that tenant's scoped transaction."
+reason = "Outbox dispatcher (the worker component): moves every tenant's committed events to the queue; each message carries its row's tenant_id and handlers run in that tenant's scoped transaction."
 findings = 2
 
 [[allow]]
 path = "apps/worker/src/erp_worker/scheduler.py"
 scope = "run_tick"
-reason = "Scheduler (erp_worker role): lists active tenants and keeps per-(tenant, schedule) state; jobs are enqueued with their tenant_id and run in that tenant's scoped transaction."
+reason = "Scheduler (the worker component): lists active tenants and keeps per-(tenant, schedule) state; jobs are enqueued with their tenant_id and run in that tenant's scoped transaction."
 findings = 3
 
 [[allow]]
@@ -225,17 +261,6 @@ scope = "list_sessions"
 reason = "Reads one user's identity sessions through core.list_user_sessions on the unscoped connection; identity rows are not tenant data and the route first requires the user to be a member of the caller's tenant."
 findings = 1
 
-[[allow]]
-path = "apps/api/src/erp_api/users.py"
-scope = "_revoke_invitation_link"
-reason = "Counts the address's pending invitations in every tenant (on the unscoped connection) to decide whether the shared set-password link may end; only a number leaves the query."
-findings = 1
-
-[[allow]]
-path = "apps/api/src/erp_api/users.py"
-scope = "my_pending_invitations"
-reason = "Self-service invitee path: core.my_pending_invitations lists the caller's own invitations by verified email across tenants, by design."
-findings = 1
 
 [[allow]]
 path = "apps/api/src/erp_api/users.py"

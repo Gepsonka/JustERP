@@ -133,8 +133,6 @@ create table if not exists inventory.reorder_state (
   constraint pk_reorder_state primary key (tenant_id, item_id, warehouse_id)
 );
 
-grant usage on schema inventory to erp_engine;
-grant select, insert, update, delete on inventory.reorder_state to erp_engine;
 revoke all on inventory.reorder_state from public;
 
 create index if not exists ix_reorder_state_tenant

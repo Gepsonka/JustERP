@@ -57,8 +57,6 @@ create table if not exists notifications.notification (
   created_at timestamptz not null default now()
 );
 
-grant usage on schema notifications to erp_engine;
-grant select, insert, update, delete on notifications.notification to erp_engine;
 revoke all on notifications.notification from public;
 
 create index if not exists ix_notification_inbox
@@ -91,7 +89,6 @@ create table if not exists notifications.notification_email (
   updated_at timestamptz not null default now()
 );
 
-grant select, insert, update, delete on notifications.notification_email to erp_engine;
 revoke all on notifications.notification_email from public;
 
 create index if not exists ix_notification_email_outbox
@@ -114,7 +111,6 @@ set search_path = pg_catalog, public as $$
 $$;
 
 revoke all on function notifications.recipient_email(uuid, uuid) from public;
-grant execute on function notifications.recipient_email(uuid, uuid) to erp_engine;
 
 -- Notification retry enqueue: engine rights on the default queue
 -- (issue #54: `0038_notification_enqueue_default` on the held branch).
@@ -126,5 +122,3 @@ grant execute on function notifications.recipient_email(uuid, uuid) to erp_engin
 -- column-scoped SELECT on just `msg_id` (enough for
 -- `insert ... returning msg_id`; the engine cannot read queued payloads).
 -- Reads/archives stay worker-only.
-grant usage on schema queue to erp_engine;
-grant insert, select (msg_id) on table queue.q_default to erp_engine;

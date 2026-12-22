@@ -18,7 +18,7 @@ Plus the rules that apply to every change:
   add a new numbered file instead and follow expand/contract (new shape first,
   old shape removed one release later). Never add row-level security or
   policies: scope every query by `tenant_id` ([tenant isolation](../tenant-isolation.md)),
-  give tenant references composite `(tenant_id, x)` keys, and keep every role but `erp_engine` without grants on business tables. Never
+  give tenant references composite `(tenant_id, x)` keys, and add no roles or grants: one application role owns the database, and which component reaches which tables is declared in `erp_core.data.components` ([component access](../tenant-isolation.md#component-access)). Never
   run `erp db reset` against a database you share with others, and never stop
   or reset the shared local Postgres instance. Details: [migrations runbook](../runbooks/migrations.md).
 - **Checksums:** module migrations are recorded with SHA-256 in

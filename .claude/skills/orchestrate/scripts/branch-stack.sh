@@ -35,7 +35,7 @@ if [[ "$cmd" == dev ]]; then
   trap instance_unlock EXIT
   ensure_pg_instance "$ROOT" || exit 1
   database_exists justerp_dev || create_database justerp_dev
-  ( cd "$ROOT" && export DATABASE_URL="$PG_ADMIN/justerp_dev" ENGINE_DATABASE_URL="postgresql://erp_engine:postgres@$PG_HOST/justerp_dev" \
+  ( cd "$ROOT" && export DATABASE_URL="$PG_ADMIN/justerp_dev" \
       && uv run --all-packages --all-groups erp db migrate && uv run --all-packages --all-groups erp modules install --all )
   exit $?
 fi
@@ -99,8 +99,6 @@ write_env() {
     echo "JWT_ISS=http://127.0.0.1:$AUTH_PORT/auth"
     echo "JWT_AUD=authenticated"
     echo "DATABASE_URL=$PG_ADMIN/$DATABASE"
-    echo "ENGINE_DATABASE_URL=postgresql://erp_engine:postgres@$PG_HOST/$DATABASE"
-    echo "WORKER_DATABASE_URL=postgresql://erp_worker:postgres@$PG_HOST/$DATABASE"
     echo "S3_ENDPOINT_URL=http://127.0.0.1:$S3_PORT"
     echo "S3_TEST_ENDPOINT=http://127.0.0.1:$S3_PORT"
     echo "S3_BUCKET=$BUCKET"

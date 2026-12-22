@@ -74,7 +74,7 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """Warm up the ``erp_engine`` pool; listen for metadata invalidation."""
+    """Warm up the engine pool; listen for metadata invalidation."""
     del app  # the pool is process-wide (see ``erp_core.db``).
     pool = await db.get_pool()
     # The kernel hooks that follow the catalog (document rules, #358),
