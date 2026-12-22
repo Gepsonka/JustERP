@@ -1,6 +1,3 @@
--- Harden internal tables: engine grants only; the engine scopes rows by tenant.
--- Forward-only (never edit 0001).
+-- Harden internal tables. Its grants are gone (issue #362: one application
+-- role); the file stays so the migration ledger keeps its numbering.
 set lock_timeout = '5s';
-
-
-
