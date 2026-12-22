@@ -100,3 +100,8 @@ reason = "Permissive (OSI-approved, MIT-like); transitive dev dependency of type
 package = "@isaacs/nonrecursive-glob-match"
 license = "BlueOak-1.0.0"
 reason = "Permissive (OSI-approved, MIT-like); transitive dev dependency of typescript-eslint (typescript-estree)."
+
+[[exceptions]]
+package = "lru-cache"
+license = "BlueOak-1.0.0"
+reason = "Permissive (OSI-approved, MIT-like) cache used by jsdom 29 (the vitest test DOM, bumped for the parse5 advisory in #394); test tooling only."
