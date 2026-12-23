@@ -23,16 +23,30 @@ from typing import Any, Final
 from uuid import UUID
 
 from erp_core import errors
-from erp_core.data import register_tenant_function
+from erp_core.identity import get_identity_directory
 from erp_core.sdk import NOW, Excluded, Table, insert, insert_many, upsert
 from erp_core.tables import USER_VIEW_SETTINGS
 
 from erp_notifications import defaults, templates
 from erp_notifications.queue import enqueue_email_job
 
-# notifications.recipient_email(p_tenant_id, p_user_id) reads one tenant's
-# member address: callers must pass the tenant as a bound $n (issue #343).
-register_tenant_function("notifications.recipient_email", tenant_arg=0)
+
+async def recipient_email(connection: Any, *, tenant_id: UUID, user_id: UUID) -> str | None:
+    """A member's address from the sign-in service (was ``notifications.recipient_email``).
+
+    Only a user holding a role in ``tenant_id`` gets one: never another
+    tenant's member, never a stranger (issue #362).
+    """
+    member = await connection.fetchval(
+        "SELECT EXISTS (SELECT 1 FROM core.user_role WHERE tenant_id = $1 AND user_id = $2)",
+        tenant_id,
+        user_id,
+    )
+    if not member:
+        return None
+    identity = await get_identity_directory().user(user_id)
+    return identity.email if identity is not None else None
+
 
 __all__ = [
     "CHANNEL_EMAIL",
@@ -436,9 +450,7 @@ async def notify(
             recipient = item["user_id"]
             if await email_opted_out(connection, tenant_id=tenant_id, user_id=recipient):
                 continue
-            address = await connection.fetchval(
-                "SELECT notifications.recipient_email($1, $2)", tenant_id, recipient
-            )
+            address = await recipient_email(connection, tenant_id=tenant_id, user_id=recipient)
             if not address or "\r" in address or "\n" in address:
                 email_row = await insert(
                     connection,

@@ -678,13 +678,17 @@ def test_compose_runs_on_its_own_plain_postgres() -> None:
         ("api", "DATABASE_URL"),
         ("worker", "DATABASE_URL"),
         ("migrate", "DATABASE_URL"),
-        ("auth", "AUTH_DATABASE_URL"),
         # The platform API paths (catalog, runtime installs, frontend
         # bundles) need the owner URL inside the network too (#328 review).
         ("api", "DATABASE_URL"),
         ("worker", "DATABASE_URL"),
     ):
         assert "@db:5432/justerp}" in services[name]["environment"][variable]
+    # The sign-in service alone uses its own database next to it (#362).
+    assert "@db:5432/justerp_identity}" in services["auth"]["environment"]["AUTH_DATABASE_URL"]
+    assert services["auth"]["environment"]["ENGINE_INTERNAL_URL"].endswith("http://api:8000}")
+    for name in ("api", "worker"):
+        assert "AUTH_INTERNAL_URL" in services[name]["environment"]
     assert "54322" not in text
 
 

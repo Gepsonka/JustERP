@@ -83,7 +83,10 @@ write_env() {
     echo "AUTH_INTERNAL_PORT=$AUTH_INTERNAL_PORT"
     echo "AUTH_INTERNAL_HOST=127.0.0.1"
     echo "AUTH_INTERNAL_URL=http://127.0.0.1:$AUTH_INTERNAL_PORT"
-    echo "AUTH_DATABASE_URL=postgresql://erp_auth:postgres@$PG_HOST/$DATABASE"
+    # The sidecar connects only to the identity database `erp db migrate` creates next to the main one (#362).
+    echo "AUTH_DATABASE_URL=postgresql://erp_auth:postgres@$PG_HOST/${DATABASE}_identity"
+    # The sidecar gets token claims from the ticket's API (api port = 8100 + N % 700, as in the reviewer brief).
+    echo "ENGINE_INTERNAL_URL=http://127.0.0.1:$((8100 + ISSUE % 700))"
     echo "AUTH_PUBLIC_URL=http://127.0.0.1:$WEB_PORT"
     echo "AUTH_WEB_URL=http://127.0.0.1:$WEB_PORT"
     echo "AUTH_TRUSTED_ORIGINS=http://127.0.0.1:$AUTH_PORT"
@@ -185,6 +188,7 @@ case "$cmd" in
     if [[ -n "$fresh" ]] && database_exists "$DATABASE"; then
       stop_sidecar
       drop_database "$DATABASE" > /dev/null
+      drop_database "${DATABASE}_identity" > /dev/null
       rm -f "$DEMO_FILE"
     fi
     database_exists "$DATABASE" || create_database "$DATABASE"
@@ -193,7 +197,8 @@ case "$cmd" in
       if grep -q "was modified after it was applied\|was applied as" "$STATE/stack-migrate.log"; then
         echo "database $DATABASE is stale (an applied migration changed); recreating it"
         stop_sidecar
-        drop_database "$DATABASE" > /dev/null && create_database "$DATABASE"
+        drop_database "$DATABASE" > /dev/null && drop_database "${DATABASE}_identity" > /dev/null \
+          && create_database "$DATABASE"
         rm -f "$DEMO_FILE"
         erp db migrate > "$STATE/stack-migrate.log" 2>&1 \
           || { tail -n 10 "$STATE/stack-migrate.log" >&2; echo "migrations failed" >&2; exit 1; }
@@ -238,10 +243,10 @@ case "$cmd" in
     ;;
   down)
     stop_sidecar
-    if container_running "$PG_CONTAINER"; then drop_database "$DATABASE" > /dev/null || true; fi
+    if container_running "$PG_CONTAINER"; then drop_database "$DATABASE" > /dev/null || true; drop_database "${DATABASE}_identity" > /dev/null || true; fi
     if container_running "$S3_CONTAINER"; then s3_bucket remove "$BUCKET" "$SRC" || echo "warning: bucket $BUCKET not removed" >&2; fi
     rm -f "$ENV_FILE" "$DEMO_FILE" "$WT/.stack.env" 2>/dev/null || true
-    echo "stack $PROJECT removed (database $DATABASE dropped)"
+    echo "stack $PROJECT removed (databases $DATABASE and ${DATABASE}_identity dropped)"
     ;;
   *)
     sed -n 2,24p "$0" | sed 's/^# \{0,1\}//' >&2

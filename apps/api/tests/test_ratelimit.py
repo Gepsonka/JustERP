@@ -29,7 +29,7 @@ from erp_core.auth import JwtVerifier, TokenVerificationError
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, configure_verifier, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
-from erp_core.testing import create_identity_user
+from erp_core.testing import create_identity_user, delete_identity_user
 from fastapi import FastAPI
 
 ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
@@ -137,6 +137,26 @@ async def test_ip_guard_limits_when_enabled() -> None:
     assert limited.status_code == 429
     assert limited.headers["retry-after"].isdigit()
     assert limited.json()["type"] == "rate_limited"
+
+
+async def test_ip_guard_lets_the_sign_in_service_through_with_the_secret(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The sidecar asks for every user's claims from one address (issue #362)."""
+    monkeypatch.setenv("AUTH_INTERNAL_SECRET", "flood-362")
+    app = _stub_app(
+        rate_limit_max_requests=1_000_000,
+        rate_limit_tenant_max_requests=1_000_000,
+        rate_limit_ip_max_requests=2,
+    )
+    path = "/internal/v1/not-a-route"
+    trusted = {"Authorization": "Bearer flood-362"}
+    for _ in range(5):
+        assert (await _get(app, path, headers=trusted)).status_code == 404
+    # A wrong secret is an ordinary caller: limited like anyone else.
+    for _ in range(2):
+        assert (await _get(app, path, headers={"Authorization": "Bearer nope"})).status_code == 404
+    assert (await _get(app, path, headers={"Authorization": "Bearer nope"})).status_code == 429
 
 
 async def test_tenant_limit_applies_with_ip_guard_installed() -> None:
@@ -276,10 +296,8 @@ async def verified_tenants() -> AsyncIterator[dict[str, Any]]:
             for uid in (first["user_id"], second["user_id"], service_user_id):
                 await admin.execute('DELETE FROM core."user" WHERE id = $1', uid)
             await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant_id)
-            await admin.execute(
-                'DELETE FROM identity."user" WHERE id = ANY($1)',
-                [first["user_id"], second["user_id"], service_user_id],
-            )
+            for uid in (first["user_id"], second["user_id"], service_user_id):
+                await delete_identity_user(admin, uid)
         finally:
             invalidate_all_cached()
             await admin.close()

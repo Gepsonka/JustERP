@@ -84,6 +84,11 @@ when the ingress has TLS). Required: the sidecar issues tokens for
 {{- printf "http://%s-auth-internal:%v" (include "justerp.fullname" .) .Values.service.auth.internalPort -}}
 {{- end -}}
 
+{{/* In-cluster base URL of the api (the sidecar's token-claims source). */}}
+{{- define "justerp.apiService" -}}
+{{- printf "http://%s-api:%v" (include "justerp.fullname" .) .Values.service.api.port -}}
+{{- end -}}
+
 {{/*
 S3 endpoint: the RustFS subchart service when enabled and no external
 endpoint is set, otherwise the external endpoint from values.

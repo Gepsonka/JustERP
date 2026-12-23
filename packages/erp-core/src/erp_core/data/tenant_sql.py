@@ -101,19 +101,14 @@ __all__ = [
 ]
 
 #: Relations that carry no ``tenant_id`` column: platform-wide metadata,
-#: identity (sidecar-owned), queues and the platform registry. Everything
+#: queues and the platform registry (identity lives in the sign-in
+#: service's own database since issue #362). Everything
 #: else is a tenant table. ``erp_core`` tests compare this list with the
 #: live catalogue, so it cannot drift from the migrations.
 GLOBAL_TABLES: frozenset[str] = frozenset(
     {
         "core.platform_admin",
         "core.platform_job",
-        "identity.account",
-        "identity.jwks",
-        "identity.rate_limit",
-        "identity.session",
-        "identity.user",
-        "identity.verification",
         "meta.entity",
         "meta.field",
         "meta.frontend_bundle",
@@ -154,21 +149,16 @@ NULLABLE_TENANT_TABLES: frozenset[str] = frozenset({"core.managed_index"})
 #: Kernel SQL functions that read one tenant's rows, mapped to the position
 #: of their tenant-id argument, which must be a ``$n`` bound to the tenant.
 #: Modules add theirs with :func:`register_tenant_function`.
-TENANT_FUNCTIONS: dict[str, int] = {
-    "core.list_tenant_users": 0,
-}
+TENANT_FUNCTIONS: dict[str, int] = {}
 
-#: Schema-qualified SQL functions that read or write no tenant rows:
-#: identity lookups and the tree DDL helpers. Any other schema-qualified function outside
+#: Schema-qualified SQL functions that read or write no tenant rows: the
+#: tree DDL helpers and the id generator. Any other schema-qualified function outside
 #: :data:`GLOBAL_SCHEMAS` is refused wherever it appears.
 GLOBAL_FUNCTIONS: frozenset[str] = frozenset(
     {
         "core.apply_tree_standards",
         "core.drop_tree_standards",
-        "core.find_auth_user_id_by_email",
-        "core.revoke_user_sessions",
         "core.uuid_v7",
-        "identity.provision_user",
     }
 )
 

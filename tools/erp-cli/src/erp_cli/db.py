@@ -8,7 +8,12 @@ advisory lock so two migrators never double-apply. Like module migrations
 (:mod:`erp_core.modules.migrations`), a file whose bytes no longer match
 its recorded checksum stops the run before anything is applied.
 
-``erp db reset`` drops and recreates the database, then migrates: it is a
+It then migrates the sign-in service's identity database (issue #362):
+``db/identity/migrations`` on ``IDENTITY_DATABASE_URL``, by default the main
+database's name plus ``_identity`` on the same instance, created when
+missing. Each database keeps its own ledger.
+
+``erp db reset`` drops and recreates both databases, then migrates: it is a
 development tool and refuses every host that is not the local machine.
 ``erp db test`` runs the pgTAP suite in ``db/tests`` with ``pg_prove``
 (from ``PATH``, or inside the ``db/Dockerfile`` image when it is not
@@ -36,6 +41,7 @@ import typer
 from erp_core.data import Table, insert
 from erp_core.data.publish import publishing_transaction
 from erp_core.db import resolve_database_url
+from erp_core.identity import identity_database_url
 
 from erp_cli.common import repo_root
 
@@ -374,8 +380,33 @@ async def reset_database(database_url: str) -> None:
         await maintenance.close()
 
 
+async def ensure_database(database_url: str) -> bool:
+    """Create the database ``database_url`` names when it is missing; ``True`` if created.
+
+    Runs on the instance's ``postgres`` maintenance database with the same
+    credentials, so the creating role owns the new database (issue #362:
+    the identity database next to the main one).
+    """
+    database = _database_of(database_url)
+    if not _SAFE_DATABASE_RE.match(database):
+        raise PlatformMigrationError(f"refusing to create database {database!r}: not a plain name")
+    maintenance = await asyncpg.connect(_with_database(database_url, "postgres"))
+    try:
+        if await maintenance.fetchval("select 1 from pg_database where datname = $1", database):
+            return False
+        await maintenance.execute(f'create database "{database}"')
+    finally:
+        await maintenance.close()
+    return True
+
+
 def _db_root() -> Path:
     return repo_root() / "db"
+
+
+def _identity_migrations_dir() -> Path:
+    """The sign-in service's identity database migrations (issue #362)."""
+    return _db_root() / "identity" / "migrations"
 
 
 def _migrations_dir(value: str) -> Path:
@@ -390,21 +421,29 @@ async def _migrate(database_url: str, migrations_dir: Path) -> PlatformMigration
         await conn.close()
 
 
-def _run_migrate(database_url: str, migrations_dir: Path) -> None:
-    try:
-        result = asyncio.run(_migrate(database_url, migrations_dir))
-    except PlatformMigrationError as exc:
-        typer.echo(f"error: {exc}", err=True)
-        raise typer.Exit(1) from exc
-    except (OSError, asyncpg.PostgresError) as exc:
-        typer.echo(f"error: cannot reach the database: {exc}", err=True)
-        raise typer.Exit(1) from exc
-    for warning in result.warnings:
-        typer.echo(f"warning: {warning}", err=True)
-    if result.applied:
-        typer.echo(f"platform: applied {len(result.applied)} of {result.total_files} migrations")
-    else:
-        typer.echo(f"platform: up to date ({result.total_files} migrations)")
+def _run_migrate(database_url: str, migrations_dir: Path, identity_url: str = "") -> None:
+    """Migrate the main database, then the identity database next to it."""
+    identity = identity_url or identity_database_url(database_url)
+    for label, url, directory in (
+        ("platform", database_url, migrations_dir),
+        ("identity", identity, _identity_migrations_dir()),
+    ):
+        try:
+            if label == "identity" and asyncio.run(ensure_database(url)):
+                typer.echo(f"identity: created database {_database_of(url)!r}")
+            result = asyncio.run(_migrate(url, directory))
+        except PlatformMigrationError as exc:
+            typer.echo(f"error: {label}: {exc}", err=True)
+            raise typer.Exit(1) from exc
+        except (OSError, asyncpg.PostgresError) as exc:
+            typer.echo(f"error: cannot reach the {label} database: {exc}", err=True)
+            raise typer.Exit(1) from exc
+        for warning in result.warnings:
+            typer.echo(f"warning: {label}: {warning}", err=True)
+        if result.applied:
+            typer.echo(f"{label}: applied {len(result.applied)} of {result.total_files} migrations")
+        else:
+            typer.echo(f"{label}: up to date ({result.total_files} migrations)")
 
 
 _DATABASE_URL_OPTION = typer.Option(
@@ -412,6 +451,15 @@ _DATABASE_URL_OPTION = typer.Option(
     "--database-url",
     envvar="DATABASE_URL",
     help="Admin Postgres URL (defaults to $DATABASE_URL)",
+)
+_IDENTITY_DATABASE_URL_OPTION = typer.Option(
+    "",
+    "--identity-database-url",
+    envvar="IDENTITY_DATABASE_URL",
+    help=(
+        "The sign-in service's identity database (default: the main database's name"
+        " plus `_identity`, same instance and credentials; created when missing)."
+    ),
 )
 _MIGRATIONS_DIR_OPTION = typer.Option(
     "",
@@ -424,9 +472,10 @@ _MIGRATIONS_DIR_OPTION = typer.Option(
 def migrate(
     database_url: str = _DATABASE_URL_OPTION,
     migrations_dir: str = _MIGRATIONS_DIR_OPTION,
+    identity_url: str = _IDENTITY_DATABASE_URL_OPTION,
 ) -> None:
-    """Apply pending platform migrations (checksummed, serialized by an advisory lock)."""
-    _run_migrate(resolve_database_url(database_url), _migrations_dir(migrations_dir))
+    """Apply pending platform and identity migrations (checksummed, advisory-locked)."""
+    _run_migrate(resolve_database_url(database_url), _migrations_dir(migrations_dir), identity_url)
 
 
 @db_app.command("status")
@@ -469,24 +518,32 @@ def status(
 def reset(
     database_url: str = _DATABASE_URL_OPTION,
     migrations_dir: str = _MIGRATIONS_DIR_OPTION,
+    identity_url: str = _IDENTITY_DATABASE_URL_OPTION,
     yes: bool = typer.Option(False, "--yes", "-y", help="Do not ask for confirmation."),
 ) -> None:
-    """Drop, recreate and migrate a LOCAL development database (refuses other hosts)."""
+    """Drop, recreate and migrate a LOCAL development database and its identity database."""
     url = resolve_database_url(database_url)
+    identity = identity_url or identity_database_url(url)
     try:
         database = require_local_database(url)
+        identity_database = require_local_database(identity)
     except PlatformMigrationError as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(1) from exc
     if not yes:
-        typer.confirm(f"Drop and recreate database {database!r}? All its data is lost", abort=True)
-    try:
-        asyncio.run(reset_database(url))
-    except (OSError, asyncpg.PostgresError) as exc:
-        typer.echo(f"error: cannot reset {database!r}: {exc}", err=True)
-        raise typer.Exit(1) from exc
-    typer.echo(f"database {database!r} recreated")
-    _run_migrate(url, _migrations_dir(migrations_dir))
+        typer.confirm(
+            f"Drop and recreate databases {database!r} and {identity_database!r}?"
+            " All their data is lost",
+            abort=True,
+        )
+    for name, target in ((database, url), (identity_database, identity)):
+        try:
+            asyncio.run(reset_database(target))
+        except (OSError, asyncpg.PostgresError) as exc:
+            typer.echo(f"error: cannot reset {name!r}: {exc}", err=True)
+            raise typer.Exit(1) from exc
+        typer.echo(f"database {name!r} recreated")
+    _run_migrate(url, _migrations_dir(migrations_dir), identity)
 
 
 def _docker_reachable_url(database_url: str) -> str:

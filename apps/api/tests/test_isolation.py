@@ -332,6 +332,10 @@ ISOLATION_ALLOWLIST: dict[str, str] = {
     "GET /api/v1/session/tenants": (
         "returns only the caller's own memberships (id/name/slug), like /me"
     ),
+    "GET /internal/v1/token-claims/{user_id}": (
+        "sign-in service only (shared secret); a user's own claims, never "
+        "tenant business data; covered by apps/api/tests/test_internal_claims.py"
+    ),
     # Platform API (issue #104, slice 2): operator-only routes guarded by
     # the platform_admin claim; owner-level connections, never tenant
     # transactions, and responses carry only platform-level facts (names,

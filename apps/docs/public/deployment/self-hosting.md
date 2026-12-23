@@ -95,9 +95,12 @@ the lock. The build generates, under the out directory:
   `worker` and `auth` start; `web` and `rustfs` complete it. It refuses to
   start until `AUTH_SECRET` and `AUTH_INTERNAL_SECRET` are set. The
   sidecar's ports are not published: `web` reaches the public listener
-  (8001) and `api` the internal one (8002) on the compose network. For an
-  external Postgres set `DATABASE_URL` (the application role) and
-  `AUTH_DATABASE_URL` (`erp_auth`) and drop the `db` service.
+  (8001) and `api` and `worker` the internal one (8002) on the compose
+  network; the sidecar reaches the API at `http://api:8000` for token
+  claims. `migrate` also creates and migrates the identity database
+  (`justerp_identity`) next to the main one. For an external Postgres set
+  `DATABASE_URL` (the application role) and `AUTH_DATABASE_URL` (`erp_auth`
+  on the identity database) and drop the `db` service.
 - Helm values for the `deploy/helm/justerp` chart (distribution name and
   version, backend/web image repositories and tags, the locked module
   list, modules enabled for new tenants, remote modules, and the auth
@@ -144,11 +147,13 @@ The names match the settings classes exactly:
 | Variable                                                                                                                     | Used by                         | Meaning                                                                                                                                                                                                                                                   |
 | ---------------------------------------------------------------------------------------------------------------------------- | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `DATABASE_URL`                                                                                                               | `migrate`, `api`, `worker`, CLI | Postgres URL of the one application role, which owns the database and runs the migrations.                                                                                                                                                                |
-| `AUTH_DATABASE_URL`                                                                                                          | `auth`                          | Postgres URL with the `erp_auth` role (grants on `identity.*` only; set your own password).                                                                                                                                                               |
+| `IDENTITY_DATABASE_URL`                                                                                                      | `migrate`, CLI                  | Optional: the identity database `erp db migrate` creates and migrates (default: `DATABASE_URL`'s database name plus `_identity`, same role). No service connects to it but the sidecar.                                                                   |
+| `AUTH_DATABASE_URL`                                                                                                          | `auth`                          | Identity database URL with the `erp_auth` role (for example `postgresql://erp_auth:…@db:5432/justerp_identity`; grants on its identity tables only; set your own password).                                                                               |
+| `ENGINE_INTERNAL_URL`                                                                                                        | `auth`                          | API base URL the sidecar fetches token claims from (`/internal/v1/token-claims/{user_id}`, bearer `AUTH_INTERNAL_SECRET`); `http://api:8000` in compose. Required once the secret is set.                                                                 |
 | `AUTH_PUBLIC_URL`, `AUTH_WEB_URL`, `AUTH_TRUSTED_ORIGINS`                                                                    | `auth`                          | Web origin the browser reaches `/auth/` on, where email links land, and extra allowed origins.                                                                                                                                                            |
 | `AUTH_SECRET`                                                                                                                | `auth`                          | BetterAuth signing and encryption secret; required, server-side only.                                                                                                                                                                                     |
-| `AUTH_INTERNAL_SECRET`                                                                                                       | `auth`, `api`, CLI              | Bearer secret for the engine-only `/internal/v1` admin API; the API refuses user administration while it is unset.                                                                                                                                        |
-| `AUTH_INTERNAL_URL`                                                                                                          | `api`, CLI                      | Where the engine reaches the sidecar's internal admin API (default `http://127.0.0.1:8002`).                                                                                                                                                              |
+| `AUTH_INTERNAL_SECRET`                                                                                                       | `auth`, `api`, `worker`, CLI    | Bearer secret for both internal APIs: the sidecar's `/internal/v1` (user administration and sign-in data) and the API's token-claims endpoint; both refuse every call while it is unset.                                                                  |
+| `AUTH_INTERNAL_URL`                                                                                                          | `api`, `worker`, CLI            | Where the engine reaches the sidecar's internal admin API (default `http://127.0.0.1:8002`).                                                                                                                                                              |
 | `AUTH_SIGNUP_ENABLED`, `AUTH_REQUIRE_EMAIL_VERIFICATION`                                                                     | `auth`                          | Public sign-up (default off) and email verification (default on). Invitations are refused while sign-up is on without verification.                                                                                                                       |
 | `AUTH_SIGN_IN_RATE_LIMIT`                                                                                                    | `auth`                          | Sign-in attempts per client address per minute (default 10), shared by all replicas.                                                                                                                                                                      |
 | `AUTH_HOST`, `AUTH_PORT`                                                                                                     | `auth`                          | Public listener (default `127.0.0.1:8001`): only `/health` and `/auth/*`; the reverse proxy forwards `/auth/` here.                                                                                                                                       |
@@ -177,10 +182,14 @@ matter when pointing at a real stack:
   `AUTH_TRUSTED_PROXIES` so the sign-in
   rate limit sees real client addresses. The internal listener
   (`AUTH_INTERNAL_PORT`) must stay on a private network reachable by the
-  API and the CLI only.
+  API, the worker and the CLI only, and the API's `/internal/v1` path must
+  not be routed to browsers either (route only `/api` to the API).
 - The API, the worker, the migrations and the CLI share one database role
-  (`DATABASE_URL`). Use a dedicated role that owns the database and is not
-  a superuser. Which part of the backend may reach which tables is enforced
+  (`DATABASE_URL`). Use a dedicated role that owns the database (and the
+  identity database) and is not a superuser. `erp_auth` should be able to
+  connect to the identity database only: the identity migration revokes
+  `PUBLIC`'s `CONNECT` there; run `REVOKE CONNECT ON DATABASE justerp FROM
+PUBLIC;` on the main database yourself. Which part of the backend may reach which tables is enforced
   in the backend, not by Postgres grants.
 - The passwords in `.env.example` (the application role's and `erp_auth`'s)
   are local-dev defaults — set strong passwords from your secrets manager,

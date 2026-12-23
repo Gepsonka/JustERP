@@ -1,6 +1,8 @@
 # Auth sidecar (apps/auth, BetterAuth): sign-in, sessions, recovery mail and
-# the JWKS the api verifies tokens against. Its tables come from the
-# platform migrations (the migrate hook runs first); it never migrates.
+# the JWKS the api verifies tokens against. It connects only to the identity
+# database (`database.authUrl`), whose tables the migrate hook creates first;
+# it never migrates. Token claims come from the api's internal endpoint
+# (ENGINE_INTERNAL_URL, bearer AUTH_INTERNAL_SECRET; ADR 0012).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -52,6 +54,8 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.database.authUrl.existingSecret.name }}
                   key: {{ .Values.database.authUrl.existingSecret.key }}
+            - name: ENGINE_INTERNAL_URL
+              value: {{ include "justerp.apiService" . | quote }}
             - name: AUTH_PUBLIC_URL
               value: {{ include "justerp.publicUrl" . | quote }}
             - name: AUTH_WEB_URL

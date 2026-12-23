@@ -46,9 +46,15 @@ from erp_core.deps import (
     bearer_scheme,
     get_verifier,
 )
+from erp_core.identity import get_identity_directory
 from erp_core.kernel.access_guards import lock_admin_roles
 from erp_core.kernel.audit import audit_actor
-from erp_core.kernel.invitations import count_pending_invitations, pending_invitations
+from erp_core.kernel.directory import list_tenant_users
+from erp_core.kernel.invitations import (
+    check_invitation_acceptance,
+    count_pending_invitations,
+    pending_invitations,
+)
 from erp_core.tables import (
     CHANGE_LOG,
     TENANT_MEMBER,
@@ -444,9 +450,8 @@ def _iso(value: Any) -> str | None:
 
 
 async def _directory(tx: TransactionContext) -> list[dict[str, Any]]:
-    """Every membership in the caller's tenant (the helper filters by it)."""
-    rows = await tx.connection.fetch("SELECT * FROM core.list_tenant_users($1)", tx.tenant_id)
-    return [dict(row) for row in rows]
+    """Every membership in the caller's tenant, with its sign-in facts."""
+    return await list_tenant_users(tx.connection, tx.tenant_id)
 
 
 async def _direct_role_ids(tx: TransactionContext, *, tenant_id: UUID, user_id: UUID) -> list[UUID]:
@@ -501,14 +506,10 @@ async def _require_member(
     tx: TransactionContext, *, tenant_id: UUID, user_id: UUID
 ) -> dict[str, Any]:
     """Directory row for a member of the caller's tenant (404 otherwise)."""
-    row = await tx.connection.fetchrow(
-        "SELECT * FROM core.list_tenant_users($1) WHERE user_id = $2",
-        tenant_id,
-        user_id,
-    )
-    if row is None:
+    rows = await list_tenant_users(tx.connection, tenant_id, user_id=user_id)
+    if not rows:
         raise errors.NotFound(f"Unknown user {user_id} in this tenant")
-    return dict(row)
+    return rows[0]
 
 
 async def _audit(
@@ -914,7 +915,7 @@ async def remove_user(user_id: UUID, ctx: CurrentContext, tx: TransactionContext
         await delete_where(tx.connection, USER_MODULE_PROFILE, {"user_id": user_id})
         await delete_where(tx.connection, USER_ROLE, {"user_id": user_id})
         await _deactivate_membership(tx, user_id=user_id, actor_id=UUID(ctx.user_id))
-        revoked = await tx.connection.fetchval("SELECT core.revoke_user_sessions($1)", user_id)
+        revoked = await get_identity_directory().revoke_sessions(user_id)
     except (errors.NotFound, errors.ValidationError):
         raise
     except BaseException as exc:
@@ -980,7 +981,7 @@ async def deactivate_user(user_id: UUID, ctx: CurrentContext, tx: TransactionCon
         # Upsert (not update): a membership row missing its state row
         # (owner-written grants without a membership row) lands inactive too.
         await _deactivate_membership(tx, user_id=user_id, actor_id=UUID(ctx.user_id))
-        revoked = await tx.connection.fetchval("SELECT core.revoke_user_sessions($1)", user_id)
+        revoked = await get_identity_directory().revoke_sessions(user_id)
     except errors.ValidationError:
         raise
     except BaseException as exc:
@@ -1059,22 +1060,20 @@ async def list_sessions(user_id: UUID, ctx: CurrentContext, tx: TransactionConte
     """List a member's active sessions and last sign-in."""
     _require_admin(ctx)
     row = await _require_member(tx, tenant_id=UUID(ctx.tenant_id), user_id=user_id)
-    # Identity sessions are not tenant data (the user's membership was checked
-    # above), so this read runs outside the tenant guard on purpose.
-    sessions = await tx.connection.unscoped.fetch(
-        "SELECT * FROM core.list_user_sessions($1)", user_id
-    )
+    # Identity sessions are the sign-in service's (the user's membership was
+    # checked above): only their active ones, never a token.
+    sessions = await get_identity_directory().list_sessions(user_id)
     return SessionsOut(
         user_id=user_id,
         last_sign_in_at=_iso(row["last_sign_in_at"]),
         sessions=[
             SessionOut(
-                session_id=UUID(str(item["session_id"])),
-                created_at=_iso(item["created_at"]),
-                refreshed_at=_iso(item["refreshed_at"]),
-                not_after=_iso(item["not_after"]),
-                ip=str(item["ip"]) if item["ip"] is not None else None,
-                user_agent=item["user_agent"],
+                session_id=item.session_id,
+                created_at=_iso(item.created_at),
+                refreshed_at=_iso(item.refreshed_at),
+                not_after=_iso(item.not_after),
+                ip=item.ip,
+                user_agent=item.user_agent,
             )
             for item in sessions
         ],
@@ -1101,7 +1100,7 @@ async def sign_out_user(user_id: UUID, ctx: CurrentContext, tx: TransactionConte
     _require_admin(ctx)
     tenant_id = UUID(ctx.tenant_id)
     await _require_member(tx, tenant_id=tenant_id, user_id=user_id)
-    revoked = await tx.connection.fetchval("SELECT core.revoke_user_sessions($1)", user_id)
+    revoked = await get_identity_directory().revoke_sessions(user_id)
     await _audit(
         tx,
         tenant_id=tenant_id,
@@ -1201,7 +1200,7 @@ async def invite_user(body: InviteIn, ctx: CurrentContext, tx: TransactionContex
             headers={"Retry-After": "3600"},
         )
     client = get_admin_client()
-    raw_auth_id = await tx.connection.fetchval("SELECT core.find_auth_user_id_by_email($1)", email)
+    raw_auth_id = await get_identity_directory().find_user_id_by_email(email)
     # Whether the address belonged to a registered account (one with a
     # password) at creation: acceptance then requires that account's email
     # to be confirmed. Set once here, so a re-invited account keeps its
@@ -1216,9 +1215,7 @@ async def invite_user(body: InviteIn, ctx: CurrentContext, tx: TransactionContex
         # A registered account: no link, the existing-account path.
         invited_id = None
         preexisting_auth_user = True
-        raw_auth_id = raw_auth_id or await tx.connection.fetchval(
-            "SELECT core.find_auth_user_id_by_email($1)", email
-        )
+        raw_auth_id = raw_auth_id or await get_identity_directory().find_user_id_by_email(email)
         if raw_auth_id is None:
             raise errors.ValidationError("This address was just registered; invite again") from None
     if invited_id is not None:
@@ -1230,9 +1227,7 @@ async def invite_user(body: InviteIn, ctx: CurrentContext, tx: TransactionContex
         try:
             raw_auth_id = UUID(await client.create_user(email))
         except AuthUserExistsError:
-            raw_auth_id = await tx.connection.fetchval(
-                "SELECT core.find_auth_user_id_by_email($1)", email
-            )
+            raw_auth_id = await get_identity_directory().find_user_id_by_email(email)
             if raw_auth_id is None:
                 raise errors.ValidationError(
                     "This address was just registered; invite again"
@@ -1355,9 +1350,7 @@ async def resend_invitation(
     email_sent = True
     auth_user_id = await _invitation_auth_user(
         tx,
-        await tx.connection.fetchval(
-            "SELECT core.find_auth_user_id_by_email($1)", invitation.email
-        ),
+        await get_identity_directory().find_user_id_by_email(invitation.email),
     )
     if auth_user_id is None:
         # Not a member anywhere yet: the sidecar mails a fresh single-use link
@@ -1443,7 +1436,7 @@ async def _revoke_invitation_link(tx: TransactionContext, email: str) -> None:
     # tenant guard and returns a number, never another tenant's rows.
     if await count_pending_invitations(tx.connection.unscoped, email) > 0:
         return
-    identity_id = await tx.connection.fetchval("SELECT core.find_auth_user_id_by_email($1)", email)
+    identity_id = await get_identity_directory().find_user_id_by_email(email)
     if identity_id is None:
         return
     await get_admin_client().revoke_invitation(str(identity_id))
@@ -1517,11 +1510,8 @@ async def accept_invitation(body: AcceptIn, claims: VerifiedContext) -> AcceptOu
             await connection.fetchval(
                 "SELECT id FROM core.invitation WHERE id = $1 FOR UPDATE", body.invitation_id
             )
-            tenant_id = await connection.fetchval(
-                "SELECT core.check_invitation_acceptance($1::uuid, $2::uuid, $3)",
-                body.invitation_id,
-                user_id,
-                claims.email,
+            tenant_id = await check_invitation_acceptance(
+                connection, body.invitation_id, user_id, claims.email
             )
             # The audit actor (the accepter may not be a member of any tenant yet).
             with audit_actor(user_id):
@@ -1546,7 +1536,7 @@ async def _join_invited_tenant(
 ) -> None:
     """Write an accepted invitation: user row, membership, grants, status.
 
-    Runs after :func:`core.check_invitation_acceptance` passed, in the same
+    Runs after :func:`erp_core.kernel.invitations.check_invitation_acceptance` passed, in the same
     transaction. Every write goes through the write layer, so the kernel
     write hooks run on it (issue #360): the role-profile assignment syncs
     its derived grants, and every grant passes the tenant check. Invited

@@ -1,7 +1,7 @@
 /**
  * Schema drift: the identity tables BetterAuth expects (for the sidecar's
- * real options and plugins) must match the platform migration that
- * creates them, column for column. The sidecar never migrates at runtime,
+ * real options and plugins) must match the identity-database migration
+ * that creates them, column for column. The sidecar never migrates at runtime,
  * so a plugin or field added without a migration fails here instead of in
  * production.
  */
@@ -14,7 +14,7 @@ import { IDENTITY_SCHEMA, snakeCase } from "../src/schema.ts";
 import { testSettings } from "./helpers.ts";
 
 const MIGRATION = fileURLToPath(
-  new URL("../../../db/migrations/0069_identity.sql", import.meta.url),
+  new URL("../../../db/identity/migrations/0001_identity.sql", import.meta.url),
 );
 
 /** Map of table name to its column names, parsed from the migration. */

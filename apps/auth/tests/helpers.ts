@@ -7,6 +7,7 @@ import type { MailMessage, Mailer } from "../src/mailer.ts";
 export const INTERNAL_SECRET = "test-internal-secret-0123456789";
 export const PUBLIC_URL = "http://127.0.0.1:7527";
 export const WEB_URL = "http://127.0.0.1:5527";
+export const ENGINE_URL = "http://127.0.0.1:8527";
 
 export function testSettings(overrides: Record<string, string> = {}): AuthSettings {
   return loadSettings({
@@ -15,6 +16,7 @@ export function testSettings(overrides: Record<string, string> = {}): AuthSettin
     AUTH_DATABASE_URL: "postgresql://erp_auth@localhost/unused",
     AUTH_SECRET: "test-secret-0123456789-0123456789-0123456789",
     AUTH_INTERNAL_SECRET: INTERNAL_SECRET,
+    ENGINE_INTERNAL_URL: ENGINE_URL,
     JWT_ISS: `${PUBLIC_URL}/auth`,
     JWT_AUD: "authenticated",
     ...overrides,

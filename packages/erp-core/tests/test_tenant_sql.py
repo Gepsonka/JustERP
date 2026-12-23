@@ -202,7 +202,7 @@ REFUSED: dict[str, str] = {
     "select into": "SELECT * INTO TEMP x FROM sales.sales_order WHERE tenant_id = $1",
     "unknown table function": "SELECT * FROM sales.sales_order_fn()",
     "tenant function fed from a column": (
-        "SELECT core.list_tenant_users(t.id, $1) FROM core.tenant t WHERE t.id = $1"
+        "SELECT quality.member_directory(t.id, $1) FROM core.tenant t WHERE t.id = $1"
     ),
     # Unpinned shapes (tests review).
     "UPDATE ... FROM": (
@@ -279,9 +279,9 @@ REFUSED: dict[str, str] = {
         "SELECT * FROM crm.customer WHERE tenant_id = $1 AND core.some_leak(id)"
     ),
     "quoted tenant function fed from a column": (
-        'SELECT core."list_tenant_users"(t.id, $1) FROM core.tenant t WHERE t.id = $1'
+        'SELECT quality."member_directory"(t.id, $1) FROM core.tenant t WHERE t.id = $1'
     ),
-    "unqualified tenant function": "SELECT * FROM list_tenant_users($1)",
+    "unqualified tenant function": "SELECT * FROM member_directory($1)",
     "query_to_xml": "SELECT query_to_xml('SELECT * FROM crm.customer', true, true, '')",
     "dblink": "SELECT * FROM dblink('dbname=x', 'SELECT 1') AS t(a int)",
     # Others the round-3 probes raised.
@@ -367,7 +367,7 @@ ACCEPTED: dict[str, str] = {
         "INSERT INTO sales.sales_order (tenant_id, id, status) VALUES ($1, $2, $3)"
         " ON CONFLICT (tenant_id, id) DO UPDATE SET status = excluded.status"
     ),
-    "tenant function with a bound tenant": "SELECT * FROM core.list_tenant_users($1)",
+    "tenant function with a bound tenant": "SELECT * FROM quality.member_directory($1)",
     "parenthesized join, every table anchored": (
         "SELECT * FROM sales.sales_order a JOIN (crm.customer b JOIN sales.sales_order_line c"
         " ON c.tenant_id = b.tenant_id) ON b.tenant_id = a.tenant_id WHERE a.tenant_id = $1"
@@ -375,7 +375,7 @@ ACCEPTED: dict[str, str] = {
     "tuple SET with the tenant from $n": (
         "UPDATE sales.sales_order SET (status, tenant_id) = ('x', $1) WHERE tenant_id = $1"
     ),
-    "quoted tenant function with a bound tenant": 'SELECT core."list_tenant_users"($1, $2)',
+    "quoted tenant function with a bound tenant": 'SELECT quality."member_directory"($1, $2)',
     "single-column SET from $n": (
         "UPDATE sales.sales_order SET (tenant_id) = $1 WHERE tenant_id = $1"
     ),
@@ -389,6 +389,11 @@ ACCEPTED: dict[str, str] = {
         "SELECT d.id FROM webhooks.delivery_log d WHERE d.tenant_id = $1 FOR UPDATE OF d"
     ),
 }
+
+
+# The kernel has no tenant functions left (issue #362 moved them to Python);
+# the examples use a module-style one.
+register_tenant_function("quality.member_directory", tenant_arg=0)
 
 
 @pytest.mark.parametrize("name", sorted(REFUSED))
@@ -663,8 +668,7 @@ def test_conflicting_or_built_in_registrations_are_refused() -> None:
     with pytest.raises(ValueError, match="already registered with tenant_arg=0"):
         register_tenant_function("quality.inspector_email", tenant_arg=1)
     for name in (
-        "core.list_tenant_users",  # kernel tenant function
-        "core.find_auth_user_id_by_email",  # kernel global function
+        "core.uuid_v7",  # kernel global function
         "pg_catalog.count",  # built-in schema
         "queue.send",  # global schema
         "quality.query_to_xml",  # a string-SQL function name

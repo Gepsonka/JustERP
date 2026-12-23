@@ -5,8 +5,9 @@
 -- constraints, triggers (see 055_tenant_integrity_test.sql) and the
 -- sidecar's separation through grants, and this suite pins exactly that: no
 -- table uses row-level security or policies (so they cannot creep back),
--- client roles hold no privileges, and erp_auth reaches only identity.* plus
--- core.token_claims. The suite fails loudly when a future
+-- client roles hold no privileges, and the sign-in service's login (erp_auth,
+-- which connects only to the separate identity database since #362) holds
+-- nothing here. The suite fails loudly when a future
 -- ticket adds a table, sequence, SECURITY DEFINER function or module
 -- schema that breaks one of these.
 --
@@ -21,14 +22,14 @@
 -- Debugging: each test's offender set is its inner query — copy the
 -- FROM/WHERE body out of this file and run it to list the offenders.
 begin;
-select plan(14);
+select plan(13);
 
 -- Platform schemas: infrastructure with no tenant business data
--- (identity accounts, extension helpers, platform migration bookkeeping).
--- queue transport/client isolation is covered by
--- 007_queues_and_worker_test.sql, identity by 054_identity_test.sql.
+-- (extension helpers, platform migration bookkeeping). queue
+-- transport/client isolation is covered by 007_queues_and_worker_test.sql.
+-- Identity accounts live in their own database (#362, ADR 0012).
 create temporary view iso_excluded_schema(name) as
-values ('identity'), ('extensions'), ('migrations'), ('queue');
+values ('extensions'), ('migrations'), ('queue');
 
 create temporary view iso_scope_class(relid, schema_name, object_name, kind) as
 select c.oid, n.nspname, c.relname, c.relkind::text
@@ -108,30 +109,29 @@ select is_empty(
        and pg_temp.iso_has_any(r.rolname, s.relid)$$,
   'no client role and not erp_auth can reach a table with a tenant_id column');
 
--- Role separation (#343): erp_auth (the BetterAuth sidecar) reaches only
--- identity.* and core.token_claims.
+-- Role separation (#343, #362): erp_auth (the sign-in service) has no
+-- business in the main database. It may not exist on this cluster at all,
+-- so it is looked up through pg_roles.
 select is_empty(
   $$select n.nspname, c.relname from pg_class c
      join pg_namespace n on n.oid = c.relnamespace
-    where n.nspname not in ('identity', 'information_schema', 'extensions')
+     join pg_roles r on r.rolname = 'erp_auth'
+    where n.nspname not in ('information_schema', 'extensions')
       and n.nspname not like 'pg\_%'
       and c.relkind in ('r', 'p', 'v', 'm', 'f')
-      and pg_temp.iso_has_any('erp_auth', c.oid)$$,
-  'erp_auth has no privileges outside identity.*');
+      and pg_temp.iso_has_any(r.rolname, c.oid)$$,
+  'erp_auth has no privileges on any relation of the main database');
 select is_empty(
   $$select p.oid::regprocedure from pg_proc p
      join pg_namespace n on n.oid = p.pronamespace
-    where n.nspname not in ('identity', 'information_schema', 'extensions')
-      and n.nspname not like 'pg\\_%'
-      and p.oid <> 'core.token_claims(uuid)'::regprocedure
+     join pg_roles r on r.rolname = 'erp_auth'
+    where n.nspname not in ('information_schema', 'extensions')
+      and n.nspname not like 'pg\_%'
       and exists (select 1 from aclexplode(p.proacl) x
-                   where x.grantee = 'erp_auth'::regrole and x.privilege_type = 'EXECUTE')$$,
-  'erp_auth is granted no function outside identity except core.token_claims');
-select is(
-  has_function_privilege('erp_auth', 'core.token_claims(uuid)', 'execute'), true,
-  'erp_auth can execute core.token_claims');
-select table_privs_are('identity', 'user', 'erp_auth',
-  array['SELECT', 'INSERT', 'UPDATE', 'DELETE'], 'erp_auth manages identity users');
+                   where x.grantee = r.oid and x.privilege_type = 'EXECUTE')$$,
+  'erp_auth is granted no function in the main database');
+select hasnt_function('core', 'token_claims', array['uuid'],
+  'token claims are engine code (erp_core.kernel.claims), not SQL');
 
 -- Every SECURITY DEFINER function in an in-scope schema pins search_path:
 -- an unpinned definer function runs with the caller's search_path and

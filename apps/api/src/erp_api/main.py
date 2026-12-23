@@ -38,6 +38,8 @@ from erp_api.i18n import (
     request_language,
 )
 from erp_api.inspector import router as inspector_router
+from erp_api.internal import INTERNAL_PREFIX, internal_secret_matches
+from erp_api.internal import router as internal_router
 from erp_api.languages import router as languages_router
 from erp_api.meta import router as meta_router
 from erp_api.module_routers import get_module_router_registrations, mount_module_routers
@@ -158,7 +160,12 @@ def create_app(
         @app.middleware("http")
         async def ip_flood_guard(request: Request, call_next):  # type: ignore[no-untyped-def]
             limiter: RateLimiter = request.app.state.rate_limiter
-            if request.url.path not in EXEMPT_PATHS:
+            # The sign-in service asks for every user's token claims from
+            # one address; with the internal secret it is not a flood.
+            trusted_internal = request.url.path.startswith(
+                INTERNAL_PREFIX + "/"
+            ) and internal_secret_matches(request.headers.get("authorization"))
+            if request.url.path not in EXEMPT_PATHS and not trusted_internal:
                 host = request.client.host if request.client is not None else None
                 if host is not None:
                     retry_after = limiter.check(
@@ -235,6 +242,7 @@ def create_app(
     app.include_router(docs_router)
     app.include_router(resource_router)
     app.include_router(session_router)
+    app.include_router(internal_router)
     app.include_router(users_router)
     app.include_router(users_invitation_router)
     app.include_router(shares_router)

@@ -34,6 +34,7 @@ from erp_core.data.publish import publishing_transaction
 from erp_core.db import EngineTransaction, resolve_database_url
 from erp_core.kernel.audit import audit_actor
 from erp_core.kernel.catalog_hooks import ensure_catalog_hooks
+from erp_core.kernel.directory import list_tenant_users
 from erp_core.metadata.compiler import get_compiled_entity
 from erp_core.modules.activation import plan_disable, plan_enable
 from erp_core.modules.errors import ModuleActivationError
@@ -718,12 +719,9 @@ async def _show_flow(url: str, slug: str) -> None:
             typer.echo("  (none)")
         for record in modules:
             typer.echo(f"  {record['module']}: {record['state']}")
-        # Addresses live in the sign-in service's data: the directory
-        # lookup reads them, the CLI never queries identity.* itself.
-        users = await conn.fetch(
-            "select display_name, email from core.list_tenant_users($1) order by email",
-            tenant_id,
-        )
+        # Addresses are the sign-in service's: the kernel directory asks it
+        # (issue #362); the CLI never reads the identity database itself.
+        users = await list_tenant_users(conn, tenant_id)
         typer.echo("users:")
         if not users:
             typer.echo("  (none)")

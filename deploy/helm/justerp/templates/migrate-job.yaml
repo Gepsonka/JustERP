@@ -1,5 +1,9 @@
 # Database migrations (`erp db migrate`, then `erp modules upgrade --all`;
-# the image's migrate role runs both) as a Helm hook.
+# the image's migrate role runs both) as a Helm hook. `erp db migrate`
+# migrates the main database, then the identity database (ADR 0012):
+# `database.identityUrl` when set, else DATABASE_URL's database name plus
+# `_identity`, created when missing (pre-create it if the role lacks
+# CREATEDB).
 # Helm runs pre-install / pre-upgrade hooks to completion before the new
 # Deployments roll out, so the schema migrates before new pods take
 # traffic. Old pods keep serving on the expanded schema meanwhile
@@ -48,6 +52,15 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.database.url.existingSecret.name }}
                   key: {{ .Values.database.url.existingSecret.key }}
+            {{- with .Values.database.identityUrl }}
+            {{- if .existingSecret.name }}
+            - name: IDENTITY_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .existingSecret.name }}
+                  key: {{ .existingSecret.key }}
+            {{- end }}
+            {{- end }}
           args:
             - --all
             {{- range .Values.migrate.args }}

@@ -151,7 +151,10 @@ def test_reset_asks_before_dropping_and_aborts_on_no(runner: CliRunner) -> None:
     )
 
     assert result.exit_code == 1
-    assert "Drop and recreate database 'justerp_scratch'?" in result.output
+    assert (
+        "Drop and recreate databases 'justerp_scratch' and 'justerp_scratch_identity'?"
+        in result.output
+    )
     assert "Aborted" in result.output
     assert "cannot reset" not in result.output
 

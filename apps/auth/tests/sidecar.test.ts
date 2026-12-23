@@ -558,3 +558,158 @@ describe("re-inviting", () => {
     ).toBe(409);
   });
 });
+
+describe("user lookup", () => {
+  const UNKNOWN = "00000000-0000-4000-8000-000000000000";
+
+  it("returns the users for the given ids, skipping unknown and malformed ones", async () => {
+    const target = memoryAuth();
+    const ada = await provision(target, "ada@example.com");
+    const bob = await provision(target, "bob@example.com");
+    await provision(target, "carol@example.com");
+    const response = await internal(target)("POST", "/users/lookup", {
+      ids: [ada, UNKNOWN, "not-a-uuid", 42, bob, ada],
+    });
+    expect(response.status).toBe(200);
+    const users = bodyOf(response).users as Record<string, unknown>[];
+    expect(users.map((user) => user.email).sort()).toEqual(["ada@example.com", "bob@example.com"]);
+    expect(users.find((user) => user.id === ada)).toEqual({
+      id: ada,
+      email: "ada@example.com",
+      email_verified: true,
+      created_at: expect.stringMatching(/^\d{4}-\d\d-\d\dT/) as unknown,
+      last_sign_in_at: null,
+    });
+  });
+
+  it("answers an empty list for no known ids", async () => {
+    const call = internal(memoryAuth());
+    expect(bodyOf(await call("POST", "/users/lookup", { ids: [] })).users).toEqual([]);
+    expect(bodyOf(await call("POST", "/users/lookup", { ids: [UNKNOWN] })).users).toEqual([]);
+  });
+
+  it("finds a user by address, trimmed and case-insensitive", async () => {
+    const target = memoryAuth();
+    const id = await provision(target, "ada@example.com");
+    // A row written with mixed case (not through the sidecar) still matches.
+    const mixed = await provision(target, "mixed@example.com");
+    const context = await target.auth.$context;
+    await context.adapter.update({
+      model: "user",
+      where: [{ field: "id", value: mixed }],
+      update: { email: "Mixed@Example.com" },
+    });
+    const call = internal(target);
+    const byUpper = await call("POST", "/users/lookup", { email: "  ADA@Example.COM " });
+    expect(byUpper.status).toBe(200);
+    expect((bodyOf(byUpper).users as { id: string }[]).map((user) => user.id)).toEqual([id]);
+    const byLower = await call("POST", "/users/lookup", { email: "mixed@example.com" });
+    expect((bodyOf(byLower).users as { id: string }[]).map((user) => user.id)).toEqual([mixed]);
+    const none = await call("POST", "/users/lookup", { email: "nobody@example.com" });
+    expect(bodyOf(none).users).toEqual([]);
+  });
+
+  it.each([
+    ["neither key", {}],
+    ["both keys", { ids: [], email: "ada@example.com" }],
+    ["ids that is not an array", { ids: "00000000-0000-4000-8000-000000000000" }],
+    ["an email that is not a string", { email: 7 }],
+    ["more than 1000 ids", { ids: Array.from({ length: 1001 }, () => UNKNOWN) }],
+    ["no body", undefined],
+  ])("refuses %s with 422", async (_, body) => {
+    const response = await internal(memoryAuth())("POST", "/users/lookup", body);
+    expect(response.status).toBe(422);
+    expect(bodyOf(response).code).toBe("invalid_lookup");
+  });
+
+  it("accepts exactly 1000 ids", async () => {
+    const response = await internal(memoryAuth())("POST", "/users/lookup", {
+      ids: Array.from({ length: 1000 }, () => UNKNOWN),
+    });
+    expect(response.status).toBe(200);
+  });
+});
+
+describe("session listing", () => {
+  const UNKNOWN_USER = "00000000-0000-4000-8000-000000000001";
+
+  async function sessionsOf(target: TestAuth, id: string) {
+    const context = await target.auth.$context;
+    return context.internalAdapter.listSessions(id);
+  }
+
+  async function setSession(target: TestAuth, sessionId: string, update: Record<string, Date>) {
+    const context = await target.auth.$context;
+    await context.adapter.update({
+      model: "session",
+      where: [{ field: "id", value: sessionId }],
+      update,
+    });
+  }
+
+  it("lists only active sessions, newest first, with the documented fields", async () => {
+    const target = memoryAuth();
+    const id = await provision(target, "busy@example.com");
+    for (let count = 0; count < 4; count += 1) await signIn(target, "busy@example.com");
+    const [expired, oldest, middle, newest] = await sessionsOf(target, id);
+    if (!expired || !oldest || !middle || !newest) throw new Error("expected four sessions");
+    const base = Date.now() - 60 * 60 * 1000;
+    // Created in insertion order, so a listing that forgets to sort is caught.
+    await setSession(target, expired.id, {
+      createdAt: new Date(base + 1000),
+      expiresAt: new Date(Date.now() - 1000),
+    });
+    await setSession(target, oldest.id, { createdAt: new Date(base + 2000) });
+    await setSession(target, middle.id, { createdAt: new Date(base + 3000) });
+    await setSession(target, newest.id, { createdAt: new Date(base + 4000) });
+
+    const response = await internal(target)("GET", `/users/${id}/sessions`);
+    expect(response.status).toBe(200);
+    const sessions = bodyOf(response).sessions as Record<string, unknown>[];
+    expect(sessions.map((session) => session.session_id)).toEqual([
+      newest.id,
+      middle.id,
+      oldest.id,
+    ]);
+    const stored = (await sessionsOf(target, id)).find((session) => session.id === newest.id);
+    if (!stored) throw new Error("newest session vanished");
+    expect(sessions[0]).toEqual({
+      session_id: newest.id,
+      created_at: new Date(base + 4000).toISOString(),
+      refreshed_at: new Date(stored.updatedAt).toISOString(),
+      not_after: new Date(stored.expiresAt).toISOString(),
+      ip: stored.ipAddress ?? null,
+      user_agent: stored.userAgent ?? null,
+    });
+  });
+
+  it("never returns a session token", async () => {
+    const target = memoryAuth();
+    const id = await provision(target, "secret@example.com");
+    await signIn(target, "secret@example.com");
+    await signIn(target, "secret@example.com");
+    const tokens = (await sessionsOf(target, id)).map((session) => session.token);
+    expect(tokens).toHaveLength(2);
+
+    const response = await internal(target)("GET", `/users/${id}/sessions`);
+    const sessions = bodyOf(response).sessions as Record<string, unknown>[];
+    expect(sessions).toHaveLength(2);
+    for (const session of sessions) {
+      expect(Object.keys(session)).not.toContain("token");
+    }
+    const text = JSON.stringify(response.body);
+    expect(text).not.toMatch(/token/i);
+    for (const token of tokens) expect(text).not.toContain(token);
+  });
+
+  it("answers an empty list for a user without sessions and 404 for an unknown user", async () => {
+    const target = memoryAuth();
+    const id = await provision(target, "idle@example.com");
+    const empty = await internal(target)("GET", `/users/${id}/sessions`);
+    expect(empty).toEqual({ status: 200, body: { sessions: [] } });
+    const unknown = await internal(target)("GET", `/users/${UNKNOWN_USER}/sessions`);
+    expect(unknown.status).toBe(404);
+    expect(bodyOf(unknown).code).toBe("unknown_user");
+    expect((await internal(target)("GET", "/users/not-a-uuid/sessions")).status).toBe(404);
+  });
+});

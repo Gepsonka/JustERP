@@ -1,8 +1,9 @@
 """``erp db migrate``/``status``/``reset`` against scratch databases.
 
 Every test creates its own ``erp_db_<hex>`` database next to the one
-``DATABASE_URL`` names and drops it afterwards; the shared database is
-never migrated, reset or otherwise touched here.
+``DATABASE_URL`` names and drops it (and the ``erp_db_<hex>_identity``
+database the CLI creates next to it, issue #362) afterwards; the shared
+database is never migrated, reset or otherwise touched here.
 """
 
 from __future__ import annotations
@@ -45,6 +46,7 @@ def scratch_url(admin_dsn: str) -> Iterator[str]:
         yield _with_database(admin_dsn, name)
     finally:
         asyncio.run(_admin(admin_dsn, f'drop database if exists "{name}" with (force)'))
+        asyncio.run(_admin(admin_dsn, f'drop database if exists "{name}_identity" with (force)'))
 
 
 async def _apply(url: str, directory: Path) -> list[str]:
@@ -162,8 +164,68 @@ def test_cli_migrates_the_platform_and_reports_status(runner: CliRunner, scratch
     assert "applied  0001_platform.sql" in status.output
     assert " 0 pending, 0 changed, 0 missing" in status.output
 
-    claims = asyncio.run(_fetch(scratch_url, "select to_regprocedure('core.token_claims(uuid)')"))
-    assert claims[0][0] is not None
+    assert "identity: applied 1 of 1 migrations" in first.output
+    assert "identity: up to date" in again.output
+
+
+def test_cli_puts_identity_in_its_own_database(runner: CliRunner, scratch_url: str) -> None:
+    """The sign-in service's tables live next to, not in, the main database (#362, ADR 0012)."""
+    result = runner.invoke(app, ["db", "migrate"], env={"DATABASE_URL": scratch_url})
+    assert result.exit_code == 0, result.output
+    identity_url = f"{scratch_url}_identity"
+
+    # The main database holds no identity schema and none of its functions.
+    [main] = asyncio.run(
+        _fetch(
+            scratch_url,
+            "select to_regnamespace('identity') as schema,"
+            " to_regprocedure('core.token_claims(uuid)') as claims,"
+            " has_schema_privilege('erp_auth', 'core', 'usage') as auth_core,"
+            " has_database_privilege('erp_auth', current_database(), 'connect')"
+            "   as auth_connect,"
+            " has_database_privilege(current_user, current_database(), 'connect')"
+            "   as app_connect",
+        )
+    )
+    assert main["schema"] is None
+    assert main["claims"] is None
+    assert main["auth_core"] is False
+    # The sign-in login cannot even open a session on the main database.
+    assert main["auth_connect"] is False
+    assert main["app_connect"] is True
+
+    # The identity database holds the sidecar's tables, for erp_auth only.
+    tables = asyncio.run(
+        _fetch(
+            identity_url,
+            "select tablename from pg_tables where schemaname = 'identity' order by tablename",
+        )
+    )
+    assert [row["tablename"] for row in tables] == [
+        "account",
+        "jwks",
+        "rate_limit",
+        "session",
+        "user",
+        "verification",
+    ]
+    [grants] = asyncio.run(
+        _fetch(
+            identity_url,
+            "select"
+            " has_table_privilege('erp_auth', 'identity.user', 'select,insert,update,delete')"
+            "   as auth_rows,"
+            " has_table_privilege('public', 'identity.user', 'select') as public_rows,"
+            " has_database_privilege('erp_auth', current_database(), 'connect') as auth_connect,"
+            " has_database_privilege('public', current_database(), 'connect') as public_connect,"
+            " has_schema_privilege('erp_auth', 'identity', 'create') as auth_ddl",
+        )
+    )
+    assert grants["auth_rows"] is True
+    assert grants["public_rows"] is False
+    assert grants["auth_connect"] is True
+    assert grants["public_connect"] is False
+    assert grants["auth_ddl"] is False
 
 
 def test_cli_status_fails_on_a_changed_file(

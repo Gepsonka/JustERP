@@ -15,7 +15,19 @@
 [[allow]]
 path = "packages/erp-core/src/erp_core/testing/identity.py"
 scope = "delete_identity_user"
-reason = "Test helper that deletes a user from the auth sidecar's own identity schema, a table owned by another product rather than the engine."
+reason = "Test helper standing in for the sign-in service: deletes a user from the identity database (another product's tables, issue #362) and, like the foreign key's old cascade, its kernel core.user row."
+findings = 2
+
+[[allow]]
+path = "packages/erp-core/src/erp_core/testing/identity.py"
+scope = "create_identity_user"
+reason = "Test helper standing in for the sign-in service's invitation provisioning: inserts into the identity database (another product's tables, issue #362)."
+findings = 1
+
+[[allow]]
+path = "packages/erp-core/src/erp_core/testing/identity.py"
+scope = "DatabaseIdentityDirectory.revoke_sessions"
+reason = "Test stand-in for the sign-in service's session revocation on the identity database (another product's tables, issue #362)."
 findings = 1
 
 [[allow]]

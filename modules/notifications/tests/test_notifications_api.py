@@ -25,7 +25,7 @@ import pytest
 import pytest_asyncio
 from erp_core import errors
 from erp_core import queue as job_queue
-from erp_core.data import TenantConnection, TenantScopeError
+from erp_core.data import TenantConnection
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.testing import (
@@ -766,26 +766,30 @@ async def test_notify_respects_email_opt_out(notify_seed: dict[str, Any]) -> Non
 
 
 async def test_recipient_email_is_tenant_scoped(notify_seed: dict[str, Any]) -> None:
-    """The address lookup answers for members and is tenant-scoped twice over.
+    """The address lookup answers only for members of the given tenant (issue #362).
 
-    ``notifications.recipient_email`` is a registered module tenant function
-    (issue #343): on the tenant connection the guard refuses a call that
-    names another tenant. The function scopes itself too: on the raw
-    connection, outside the guard, it stays silent for a foreign tenant.
+    Was the SQL function ``notifications.recipient_email``; the address now
+    comes from the sign-in service, and only for a user holding a role in
+    the tenant: another tenant's member and a stranger get nothing.
     """
     tenant_id = notify_seed["member"]["tenant_id"]
     seller_id = notify_seed["seller_id"]
     outsider_tenant = notify_seed["outsider"]["tenant_id"]
-    sql = "SELECT notifications.recipient_email($1, $2)"
     async with _EngineScope(tenant_id) as conn:
-        assert isinstance(conn, TenantConnection)
         assert (
-            await conn.fetchval(sql, tenant_id, seller_id)
+            await notify_service.recipient_email(conn, tenant_id=tenant_id, user_id=seller_id)
             == f"res54api-seller-{seller_id.hex}@test.example"
         )
-        with pytest.raises(TenantScopeError, match="not bound to the scoped tenant"):
-            await conn.fetchval(sql, outsider_tenant, seller_id)
-        assert await conn.unscoped.fetchval(sql, outsider_tenant, seller_id) is None
+        assert (
+            await notify_service.recipient_email(
+                conn.unscoped, tenant_id=outsider_tenant, user_id=seller_id
+            )
+            is None
+        )
+        assert (
+            await notify_service.recipient_email(conn, tenant_id=tenant_id, user_id=uuid.uuid4())
+            is None
+        )
 
 
 # ---------------------------------------------------------------------------

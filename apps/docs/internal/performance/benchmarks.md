@@ -271,9 +271,10 @@ the same instance, then drop it:
 ```bash
 psql "postgresql://postgres:postgres@127.0.0.1:55433/postgres" \
   -c "CREATE DATABASE erp_bench"
-# The platform migrations create everything on the fresh database, identity
-# tables included; the bench app uses a stubbed request context (never the
-# auth sidecar) and seeds its users with `identity.provision_user`.
+# The platform migrations create everything on the fresh database (and the
+# identity database `erp_bench_identity` next to it); the bench app uses a
+# stubbed request context (never the auth sidecar) and seeds its kernel user
+# straight into core."user", with no identity user.
 export DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:55433/erp_bench
 uv run erp db migrate
 uv run erp modules install --all
@@ -282,7 +283,8 @@ uv run erp-bench bench --out my-run.json   # scenarios + slowest plan
 uv run erp-bench index-experiment          # before/after, index dropped
 uv run erp-bench seed --cleanup            # remove bench tenants + rows
 psql "postgresql://postgres:postgres@127.0.0.1:55433/postgres" \
-  -c "DROP DATABASE erp_bench WITH (FORCE)"
+  -c "DROP DATABASE erp_bench WITH (FORCE)" \
+  -c "DROP DATABASE erp_bench_identity WITH (FORCE)"
 ```
 
 The benchmark never runs in CI (minutes, needs ~1M rows); only its pure

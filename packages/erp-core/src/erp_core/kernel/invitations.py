@@ -1,4 +1,4 @@
-"""An invitee's own pending invitations, across tenants (issue #362).
+"""Invitations: an invitee's pending ones and the acceptance checks (issue #362).
 
 Formerly the SECURITY DEFINER SQL function ``core.my_pending_invitations``.
 The accept page lists every pending invitation for the signed-in user's
@@ -8,13 +8,22 @@ and returns only the invitation, the inviting tenant's name and slug, and
 the invited role names. Expired invitations (``expires_at`` passed, even
 while their status still says pending) and revoked or accepted ones are
 never listed; the address matches case-insensitively.
+
+:func:`check_invitation_acceptance` was the SECURITY DEFINER SQL function
+``core.check_invitation_acceptance``: the checks an acceptance must pass
+before the API writes the membership. Only the confirmed-email check needs
+the sign-in service (:mod:`erp_core.identity`).
 """
 
 from __future__ import annotations
 
 from typing import Any
+from uuid import UUID
 
-__all__ = ["count_pending_invitations", "pending_invitations"]
+from erp_core import errors
+from erp_core.identity import get_identity_directory
+
+__all__ = ["check_invitation_acceptance", "count_pending_invitations", "pending_invitations"]
 
 
 async def pending_invitations(connection: Any, email: str) -> list[dict[str, Any]]:
@@ -51,3 +60,49 @@ async def count_pending_invitations(connection: Any, email: str) -> int:
         email,
     )
     return int(count or 0)
+
+
+async def check_invitation_acceptance(
+    connection: Any, invitation_id: UUID, user_id: UUID, email: str
+) -> UUID:
+    """The invitation's tenant when ``user_id`` (holding ``email``) may accept it.
+
+    Raises :class:`errors.NotFound` for an unknown invitation,
+    :class:`errors.PermissionDenied` when it was issued to another address or
+    the pre-existing account's address is not confirmed, and
+    :class:`errors.ValidationError` when it was revoked, accepted by someone
+    else or has expired. An invitation the same user already accepted
+    answers its tenant again (accepting twice is harmless). The caller locks
+    the invitation row first.
+    """
+    invitation = await connection.fetchrow(
+        "SELECT tenant_id, email, status, auth_user_id, preexisting_auth_user,"
+        " expires_at <= now() AS past_due"
+        " FROM core.invitation WHERE id = $1",
+        invitation_id,
+    )
+    if invitation is None:
+        raise errors.NotFound("Unknown invitation in this tenant")
+    if str(invitation["email"]).lower() != email.lower():
+        raise errors.PermissionDenied("This invitation was issued to a different email address")
+    tenant_id = UUID(str(invitation["tenant_id"]))
+    status = invitation["status"]
+    if status == "revoked":
+        raise errors.ValidationError("This invitation was revoked")
+    if status == "accepted":
+        accepted_by = invitation["auth_user_id"]
+        if accepted_by is not None and UUID(str(accepted_by)) == user_id:
+            return tenant_id
+        raise errors.ValidationError("This invitation was already accepted")
+    # Expiry is computed (on the database clock), never transitioned here:
+    # readers treat a past-due pending row as expired.
+    if status == "expired" or invitation["past_due"]:
+        raise errors.ValidationError("This invitation has expired")
+    # Proven ownership for pre-existing accounts: whoever holds the address
+    # must have confirmed it with the sign-in service. Accounts the invite
+    # itself provisioned postdate the invitation and skip this check.
+    if invitation["preexisting_auth_user"]:
+        identity = await get_identity_directory().user(user_id)
+        if identity is None or not identity.email_verified:
+            raise errors.PermissionDenied("This account's email address is not confirmed")
+    return tenant_id
