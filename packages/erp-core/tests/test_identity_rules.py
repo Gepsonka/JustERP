@@ -296,7 +296,7 @@ async def _invitation(
     accepted_by: UUID | None = None,
     preexisting: bool = False,
 ) -> UUID:
-    return await world.conn.fetchval(
+    invitation_id = await world.conn.fetchval(
         "INSERT INTO core.invitation (tenant_id, email, status, expires_at, auth_user_id,"
         " preexisting_auth_user, accepted_at, revoked_at)"
         " VALUES ($1, $2, $3, now() + $4::text::interval, $5, $6,"
@@ -309,6 +309,7 @@ async def _invitation(
         accepted_by,
         preexisting,
     )
+    return UUID(str(invitation_id))
 
 
 async def test_acceptance_returns_the_tenant_for_a_matching_address(world: World) -> None:

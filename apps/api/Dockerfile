@@ -34,6 +34,7 @@ COPY --from=builder /src/packages ./packages
 COPY --from=builder /src/apps ./apps
 COPY --from=builder /src/modules ./modules
 COPY db/migrations ./db/migrations
+COPY db/identity/migrations ./db/identity/migrations
 COPY schemas ./schemas
 COPY --from=builder /src/tools ./tools
 COPY --from=builder /src/pyproject.toml /src/uv.lock ./
