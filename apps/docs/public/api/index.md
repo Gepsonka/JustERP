@@ -92,7 +92,10 @@ Every write of an existing document requires its current `version`.
 supplied version and answer `409` with the fresh document when it is
 stale — re-read, re-apply, retry. `PATCH` also accepts `If-Match` as an
 alias for the body `version` (see
-[API conventions](conventions.md#conditional-requests)). Submitted
+[API conventions](conventions.md#conditional-requests)). Lifecycle
+actions and workflow transitions compare the version before they look at
+the document's state: if someone else moved the document first, you get
+`409` with `current_version`, not a `400` about the new state. Submitted
 documents are read-only except for fields flagged `allow_on_submit`;
 attempting anything else is `400` (or `409` on a version clash after amend).
 

@@ -62,6 +62,9 @@ is keyset (`order_by` + `limit` + `cursor`); mismatched cursors return `400`.
 Every write passes through the same path: validation, permissions, record
 rules, hooks, naming, audit and outbox. Optimistic locking is mandatory on
 update and delete (`version` in the body; stale returns `409`).
+Lifecycle actions need it too, and compare it before they judge the
+document's state: an outdated request is a `409` with `current_version`,
+an up-to-date one the state rules out is a `400`.
 
 ## List
 
