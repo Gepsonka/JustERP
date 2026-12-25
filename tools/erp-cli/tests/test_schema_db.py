@@ -51,7 +51,7 @@ fields:
   - { name: customer, type: data, required: true }
   - name: status
     type: select
-    options: { choices: [Open, Closed] }
+    options: { choices: [Open, Closed, Lost] }
     default: Open
   - { name: total, type: currency, column: { default: 0 } }
   - { name: account, type: link, target: books.Account }
@@ -241,13 +241,13 @@ CHANGES: dict[str, tuple[Callable[[Repo], None], str, list[str]]] = {
         [],
     ),
     "wider option list": (
-        _replace("[Open, Closed]", "[Open, Closed, Lost]"),
-        "CHECK (status IN ('Open', 'Closed', 'Lost'))",
+        _replace("[Open, Closed, Lost]", "[Open, Closed, Lost, Void]"),
+        "CHECK (status IN ('Open', 'Closed', 'Lost', 'Void'))",
         [],
     ),
     "narrower option list": (
-        _replace("[Open, Closed]", "[Open]"),
-        "CHECK (status IN ('Open'))",
+        _replace("[Open, Closed, Lost]", "[Open, Closed]"),
+        "CHECK (status IN ('Open', 'Closed'))",
         [_CHECK_NOTE.format("ck_order_doc_status")],
     ),
     "default": (
@@ -256,8 +256,8 @@ CHANGES: dict[str, tuple[Callable[[Repo], None], str, list[str]]] = {
         [],
     ),
     "percent signs": (
-        _replace("choices: [Open, Closed]", "choices: [Open, Closed, 100%, '\\:d']"),
-        "IN ('Open', 'Closed', '100%', '\\:d')",
+        _replace("choices: [Open, Closed, Lost]", "choices: [Open, Closed, Lost, 100%, '\\:d']"),
+        "IN ('Open', 'Closed', 'Lost', '100%', '\\:d')",
         [],
     ),
     "percent in a default": (
@@ -477,7 +477,7 @@ def test_a_failing_run_leaves_no_database_behind(
 
 def test_sigterm_drops_the_scratch_database(repo: Repo, admin_dsn: str) -> None:
     """The scratch database is up while a migration sleeps; then the process is told to stop."""
-    # A base name of its own, because the subprocess picks its own random suffix.
+    # The subprocess names its own database, so it is found by the query it runs.
     marker = f"sigterm {secrets.token_hex(8)}"
     repo.write("shop", {"migrations/0002_slow.sql": f"SELECT pg_sleep(60) /* {marker} */;"})
     process = subprocess.Popen(
@@ -605,7 +605,9 @@ def test_patch_columns_are_the_patching_modules_own_step(repo: Repo) -> None:
         " CREATE UNIQUE INDEX uq_account_tenant_id_code ON books.account (tenant_id, tier);"
     )
     repo.write("shop", {"migrations/0002_tier.sql": add + replace})
-    assert "+ index books.account.uq_account_tenant_id_code" in repo.run("check").output
+    output = repo.run("check").output
+    assert "- index books.account.uq_account_tenant_id_code" in output
+    assert "+ index books.account.uq_account_tenant_id_code" in output
 
 
 def test_a_patch_of_an_unknown_entity_fails(repo: Repo) -> None:
