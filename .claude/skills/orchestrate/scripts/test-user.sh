@@ -35,9 +35,17 @@ code="$(curl -s -o /dev/null -w '%{http_code}' -X POST "$AUTH_INTERNAL_URL/inter
   -d "{\"email\": \"$email\", \"password\": \"$password\", \"email_verified\": true}")"
 if [[ "$code" == 409 ]]; then
   # Registered earlier with a password we no longer have: set a new one.
-  # Identity lives in its own database (#362): IDENTITY_DATABASE_URL, else DATABASE_URL + "_identity".
+  # Identity lives in its own database since #362: IDENTITY_DATABASE_URL, else DATABASE_URL with "_identity"
+  # appended to the database name (before any query string). Checkouts older than #362 keep it in the main one.
   identity_url="$(sed -n 's/^IDENTITY_DATABASE_URL=//p' "$ROOT/.env" | tail -n 1)"
-  [[ -n "$identity_url" ]] || identity_url="$(sed -n 's/^DATABASE_URL=//p' "$ROOT/.env" | tail -n 1)_identity"
+  if [[ -z "$identity_url" ]]; then
+    identity_url="$(sed -n 's/^DATABASE_URL=//p' "$ROOT/.env" | tail -n 1)"
+    if [[ -d "$ROOT/db/identity/migrations" ]]; then
+      query=""
+      [[ "$identity_url" == *\?* ]] && query="?${identity_url#*\?}"
+      identity_url="${identity_url%%\?*}_identity$query"
+    fi
+  fi
   id="$(psql "$identity_url" -Atc "select id from identity.\"user\" where email = '$email'")"
   code="$(curl -s -o /dev/null -w '%{http_code}' -X PATCH "$AUTH_INTERNAL_URL/internal/v1/users/$id" \
     -H "Authorization: Bearer $AUTH_INTERNAL_SECRET" -H "Content-Type: application/json" \
