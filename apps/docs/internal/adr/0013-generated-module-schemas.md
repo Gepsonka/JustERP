@@ -71,7 +71,7 @@ id)` indexes of list and filter fields and the custom-field indexes
 - **Alembic's own runner and Python migration files.** Rejected. It needs a
   synchronous driver or an async bridge around the asyncpg connection whose
   transaction also writes the ledger, a second history next to
-  `meta.module_migrations`, and Alembic in the API image for runtime installs.
+  `meta.module_migrations`, and Alembic in the API process for runtime installs.
   The checksum would cover Python that calls a library, not the statements
   that ran: an Alembic or SQLAlchemy upgrade could change the DDL of an
   already reviewed file. SQL files keep one runner for old and new
