@@ -26,7 +26,6 @@ import asyncpg
 import pytest
 from erp_cli.cli import app
 from erp_cli.common import repo_root
-from erp_cli.schema import HAND_WRITTEN_MODULES
 from typer.testing import CliRunner
 
 pytestmark = pytest.mark.db
@@ -197,9 +196,8 @@ def test_every_module_matches_its_metadata(admin_dsn: str, clean: Clean) -> None
     result = _invoke(clean, "check", "--database-url", admin_dsn)
     assert result.exit_code == 0, result.output
     shipped = {path.parent.name for path in (repo_root() / "modules").glob("*/module.yaml")}
-    converted = shipped - HAND_WRITTEN_MODULES
-    assert {"crm", "invoicing"} <= converted
-    assert f"migrations match the metadata: {', '.join(sorted(converted))}" in result.output
+    assert "accounting" in shipped
+    assert f"migrations match the metadata: {', '.join(sorted(shipped))}" in result.output
 
 
 def test_initial_migrations_match_and_leave_no_database_behind(
