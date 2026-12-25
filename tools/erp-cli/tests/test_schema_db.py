@@ -19,6 +19,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 import asyncpg
@@ -26,7 +27,7 @@ import pytest
 from erp_cli.cli import app
 from erp_cli.common import repo_root
 from erp_cli.schema import HAND_WRITTEN_MODULES
-from typer.testing import CliRunner, Result
+from typer.testing import CliRunner
 
 pytestmark = pytest.mark.db
 
@@ -86,11 +87,28 @@ fields:
 }
 
 
+type Clean = Callable[[str | None], str]
+
+
+@dataclass(frozen=True)
+class Outcome:
+    """What a command did, its output as plain text whatever the terminal."""
+
+    exit_code: int
+    output: str
+
+
+def _invoke(clean: Clean, *args: str) -> Outcome:
+    result = CliRunner().invoke(app, ["db", *args])
+    return Outcome(result.exit_code, clean(result.output))
+
+
 class Repo:
     """A scratch checkout and the two commands run against it."""
 
-    def __init__(self, root: Path, dsn: str) -> None:
+    def __init__(self, root: Path, dsn: str, clean: Clean) -> None:
         self.root = root
+        self._clean = clean
         self._options = ["--repo-root", str(root), "--database-url", dsn]
 
     def write(self, module: str, files: dict[str, str]) -> None:
@@ -99,8 +117,8 @@ class Repo:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text)
 
-    def run(self, *args: str) -> Result:
-        return CliRunner().invoke(app, ["db", *args, *self._options])
+    def run(self, *args: str) -> Outcome:
+        return _invoke(self._clean, *args, *self._options)
 
     def revise(self, module: str, message: str) -> str:
         """Generate a revision that must cover every change; returns its SQL."""
@@ -136,20 +154,20 @@ def scratch_prefix(monkeypatch: pytest.MonkeyPatch) -> str:
 
 
 @pytest.fixture
-def repo(tmp_path: Path, admin_dsn: str, template: Path) -> Repo:
+def repo(tmp_path: Path, admin_dsn: str, template: Path, clean: Clean) -> Repo:
     """A checkout with ``books`` and ``shop`` and their initial migrations."""
     root = tmp_path / "repo"
     shutil.copytree(template, root)
-    return Repo(root, admin_dsn)
+    return Repo(root, admin_dsn, clean)
 
 
 @pytest.fixture(scope="module")
-def template(tmp_path_factory: pytest.TempPathFactory, admin_dsn: str) -> Path:
+def template(tmp_path_factory: pytest.TempPathFactory, admin_dsn: str, clean: Clean) -> Path:
     """What every test starts from a copy of: generating it takes two scratch databases."""
     root = tmp_path_factory.mktemp("template")
     for name in ("db", "schemas"):
         shutil.copytree(repo_root() / name, root / name)
-    checkout = Repo(root, admin_dsn)
+    checkout = Repo(root, admin_dsn, clean)
     checkout.write("books", BOOKS)
     checkout.write("shop", SHOP)
     for module in ("books", "shop"):
@@ -174,9 +192,9 @@ def _scratch_databases(dsn: str, prefix: str) -> list[str]:
     return asyncio.run(fetch())
 
 
-def test_every_converted_module_matches_its_metadata(admin_dsn: str) -> None:
+def test_every_converted_module_matches_its_metadata(admin_dsn: str, clean: Clean) -> None:
     """The acceptance test on the repository itself, which CI also runs as a command."""
-    result = CliRunner().invoke(app, ["db", "check", "--database-url", admin_dsn])
+    result = _invoke(clean, "check", "--database-url", admin_dsn)
     assert result.exit_code == 0, result.output
     shipped = {path.parent.name for path in (repo_root() / "modules").glob("*/module.yaml")}
     converted = shipped - HAND_WRITTEN_MODULES
@@ -639,9 +657,7 @@ def test_bad_arguments(repo: Repo, args: list[str], message: str) -> None:
     assert message in result.output
 
 
-def test_hand_written_modules_are_not_generated(admin_dsn: str) -> None:
-    result = CliRunner().invoke(
-        app, ["db", "revision", "sales", "-m", "x", "--database-url", admin_dsn]
-    )
+def test_hand_written_modules_are_not_generated(admin_dsn: str, clean: Clean) -> None:
+    result = _invoke(clean, "revision", "sales", "-m", "x", "--database-url", admin_dsn)
     assert result.exit_code == 2
     assert "hand-written" in result.output

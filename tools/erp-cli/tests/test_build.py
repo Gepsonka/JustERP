@@ -1348,7 +1348,9 @@ def test_build_duplicate_feature_providers_fail(tmp_path: Path) -> None:
         )
 
 
-def test_modules_check_reports_and_strict(tmp_path: Path) -> None:
+def test_modules_check_reports_and_strict(
+    tmp_path: Path, clean: Callable[[str | None], str]
+) -> None:
     from typer.testing import CliRunner
 
     repo = _feature_repo(tmp_path)
@@ -1386,7 +1388,7 @@ def test_modules_check_reports_and_strict(tmp_path: Path) -> None:
     )
     linked = runner.invoke(app, ["modules", "check", "--repo-root", str(repo)])
     assert linked.exit_code == 2
-    assert "stray.Note.customer" in linked.output
+    assert "stray.Note.customer" in clean(linked.output)
 
 
 _LINKED_NOTE = """\
