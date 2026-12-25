@@ -182,6 +182,10 @@ async def _lock_version_for_action(
     against ``expected`` BEFORE any hook runs, raising the same 409 shape
     (with ``current_version``) as the entry check. Hook side-effects then
     move the version freely; the write guards on the post-hook re-read.
+
+    Deleting a draft and amending take it too, before they touch another
+    row (#404): else a submit in between has the child guard answer 400
+    for the delete, and a delete in between is amended all the same.
     """
     row = await engine.tx.connection.fetchrow(
         f"SELECT version, name FROM {_qualified(bundle)}"
@@ -380,6 +384,8 @@ async def amend_document(
                 {"field": "docstatus", "message": "only cancelled documents can be amended"}
             ],
         )
+    # The source stays as read until the copy commits; amends of it queue here.
+    await _lock_version_for_action(engine, bundle, entity_key, document_id, expected=expected)
     spec = bundle.spec
     # Stored NULLs never validate: the write model has no nullable fields
     # in v0, so explicit nulls are rejected on create too. Amend mirrors
@@ -499,6 +505,8 @@ async def delete_document(
             ],
         )
     if status == 0:
+        # Lock first: the child guard refuses once the draft is submitted.
+        await _lock_version_for_action(engine, bundle, entity_key, document_id, expected=expected)
         for child_key in bundle.spec.child_targets.values():
             child_bundle = await _child_request(engine, child_key)
             await _delete_child_rows(engine, bundle=child_bundle, parent_id=document_id)

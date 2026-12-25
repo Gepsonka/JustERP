@@ -89,15 +89,15 @@ need one.
 
 Every write of an existing document requires its current `version`.
 `PATCH`, `DELETE`, lifecycle actions and settings writes compare the
-supplied version and answer `409` with the fresh document when it is
-stale — re-read, re-apply, retry. `PATCH` also accepts `If-Match` as an
-alias for the body `version` (see
+supplied version and answer `409` when it is stale, with the document's
+`current_version` in `details` — re-read, re-apply, retry. `PATCH` also
+accepts `If-Match` as an alias for the body `version` (see
 [API conventions](conventions.md#conditional-requests)). Lifecycle
 actions and workflow transitions compare the version before they look at
 the document's state: if someone else moved the document first, you get
-`409` with `current_version`, not a `400` about the new state. Submitted
-documents are read-only except for fields flagged `allow_on_submit`;
-attempting anything else is `400` (or `409` on a version clash after amend).
+`409`, not a `400` about the new state. Submitted documents are read-only
+except for fields flagged `allow_on_submit`; attempting anything else is
+`400` (or `409` on a version clash after amend).
 
 ## Errors
 
@@ -105,15 +105,15 @@ Every error is `application/problem+json` with a stable `type`
 discriminator — the full table lives in
 [API conventions](conventions.md#errors):
 
-| Status | `type`             | Meaning                                                                             |
-| ------ | ------------------ | ----------------------------------------------------------------------------------- |
-| `400`  | `validation_error` | Bad input; `errors` names the fields                                                |
-| `401`  | `unauthorized`     | Missing/invalid/expired token or revoked membership                                 |
-| `403`  | `forbidden`        | Authenticated but not allowed                                                       |
-| `404`  | `not_found`        | Unknown entity, document or route                                                   |
-| `409`  | `conflict`         | Stale version, name clash, or state violation; `details` carries the fresh document |
-| `422`  | `validation_error` | Request-shape error (see the reference schemas)                                     |
-| `429`  | `rate_limited`     | Slow down; `retry_after` seconds and a `Retry-After` header                         |
+| Status | `type`             | Meaning                                                                                               |
+| ------ | ------------------ | ----------------------------------------------------------------------------------------------------- |
+| `400`  | `validation_error` | Bad input; `errors` names the fields                                                                  |
+| `401`  | `unauthorized`     | Missing/invalid/expired token or revoked membership                                                   |
+| `403`  | `forbidden`        | Authenticated but not allowed                                                                         |
+| `404`  | `not_found`        | Unknown entity, document or route                                                                     |
+| `409`  | `conflict`         | Stale version, name clash, or state violation; a stale version carries `current_version` in `details` |
+| `422`  | `validation_error` | Request-shape error (see the reference schemas)                                                       |
+| `429`  | `rate_limited`     | Slow down; `retry_after` seconds and a `Retry-After` header                                           |
 
 ## Bulk
 

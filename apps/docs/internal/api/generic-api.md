@@ -64,7 +64,9 @@ rules, hooks, naming, audit and outbox. Optimistic locking is mandatory on
 update and delete (`version` in the body; stale returns `409`).
 Lifecycle actions need it too, and compare it before they judge the
 document's state: an outdated request is a `409` with `current_version`,
-an up-to-date one the state rules out is a `400`.
+an up-to-date one the state rules out is a `400`. Deleting a draft and
+amending also lock the document before they touch another row, so a second
+amend at the same moment waits for the first and takes the next name.
 
 ## List
 
