@@ -135,6 +135,8 @@
   "error.code.duplicate": "Ez a(z) {field} már használatban van.",
   "error.code.stale_version": "A rekord megváltozott a megnyitás óta. Töltse újra, majd próbálja újra.",
   "error.code.missing_field": "Hiányzó kötelező mező: {field}.",
+  "error.code.workflow_action_required": "A(z) {entity} csak a jóváhagyási folyamatán keresztül léptethető. Használja az egyik műveletét: {actions}.",
+  "error.code.workflow_no_action": "A(z) {entity} csak a jóváhagyási folyamatán keresztül léptethető. Jelenleg egyik művelete sem érhető el Önnek.",
   "format.relative_past": "{when} ezelőtt",
   "access.common.cancel": "Mégse",
   "access.common.hide": "Elrejtés",

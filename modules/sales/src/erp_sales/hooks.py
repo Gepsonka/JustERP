@@ -448,7 +448,13 @@ async def post_delivery_on_submit(doc: Any, ctx: Any) -> None:
             ],
         },
     )
-    submitted = await submit_document(engine, STOCK_ENTRY, UUID(str(entry["id"])), {"version": 1})
+    submitted = await submit_document(
+        engine,
+        STOCK_ENTRY,
+        UUID(str(entry["id"])),
+        {"version": 1},
+        skip_workflow="stock entry posted by a submitted delivery note",
+    )
     await update(
         connection,
         WRITE_TABLES["sales.delivery_note"],
@@ -532,7 +538,13 @@ async def reverse_delivery_before_cancel(doc: Any, ctx: Any) -> None:
             )
         entry = await stock.entry_state(connection, tenant_id=tenant_id, entry_id=entry_id)
         if entry is not None and int(entry.docstatus) == 1:
-            await cancel_document(engine, STOCK_ENTRY, entry_id, {"version": int(entry.version)})
+            await cancel_document(
+                engine,
+                STOCK_ENTRY,
+                entry_id,
+                {"version": int(entry.version)},
+                skip_workflow="stock entry reversed by a cancelled delivery note",
+            )
     order_id = UUID(str(note["sales_order"]))
     status = await connection.fetchval(
         "SELECT status FROM sales.sales_order WHERE id = $1 AND tenant_id = $2",

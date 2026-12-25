@@ -18,6 +18,14 @@ def _targets(source: str, *, tests: bool = False) -> list[str]:
     return [finding.target for finding in guard.check_source(source, "m.py", tests=tests)]
 
 
+@pytest.mark.parametrize("value", ["body.get('why')", "reason", "f'{reason}'", "''", "None"])
+def test_the_workflow_option_takes_a_literal_reason_only(value: str) -> None:
+    source = f"submit_document(engine, KEY, id, body, skip_workflow={value})"
+    assert _targets(source) == ["skip_workflow"]
+    assert _targets(source, tests=True) == []
+    assert _targets("submit_document(engine, KEY, id, body, skip_workflow='why')") == []
+
+
 def test_repository_passes_the_guard() -> None:
     assert guard.main(["--root", str(ROOT)]) == 0
 

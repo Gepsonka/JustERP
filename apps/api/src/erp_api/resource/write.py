@@ -15,6 +15,7 @@ from erp_core.engine import EngineHandle
 from erp_core.hooks import HookContext
 from erp_core.kernel.validation import validate_kernel_document
 from erp_core.metadata.compiler import CompiledEntity, get_compiled_entity
+from erp_core.metadata.workflows import place_in_workflow
 from erp_core.modules.features import FeaturesView
 from erp_core.permissions import can, forbidden, writable_fields
 from erp_core.services import ServiceRegistry
@@ -109,7 +110,9 @@ def _workflow_edit_check(
     states = workflow.get("states", [])
     if not isinstance(states, list):
         return
-    current_state = current.get("workflow_state") or workflow.get("initial_state")
+    current_state = place_in_workflow(
+        workflow, docstatus=int(current["docstatus"]), stored=current.get("workflow_state")
+    )
     definition: dict[str, Any] | None = None
     for state in states:
         if isinstance(state, dict) and state.get("name") == current_state:

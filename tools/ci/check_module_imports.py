@@ -27,6 +27,10 @@ reports:
   other modules: they compose modules in the workspace on purpose
   (parity checks, enabling a country pack).
 
+- in module sources, a ``skip_workflow=`` whose value is not a literal
+  reason (issue #410): it lets system code submit past an approval
+  workflow, so nothing a user sent may ever reach it.
+
 Module tests that need the app take it from ``erp_core.testing``
 (``create_app``); engine internals are tested in the engine's own suite.
 There is no allow-list: nothing in a module has a reason to reach around
@@ -67,6 +71,9 @@ TESTING_PACKAGE = "erp_core.testing"
 DYNAMIC_IMPORTS = frozenset({"import_module", "__import__", "importorskip", "resolve_name"})
 #: Keyword arguments those calls take the module name from.
 NAME_KEYWORDS = frozenset({"name", "modname"})
+#: The SDK option that submits or cancels past an approval workflow.
+SYSTEM_OPTION = "skip_workflow"
+SYSTEM_OPTION_REASON = "takes a literal reason only, so no user input can skip a workflow"
 #: Why another module's package is out of reach.
 CROSS_MODULE_REASON = (
     "another module's package; use the service or feature it provides (ctx.services, ctx.features)"
@@ -194,6 +201,10 @@ def _call_target(node: ast.Call, importers: set[str]) -> str | None:
     return _string_argument(node) if is_importer else None
 
 
+def _is_reason(node: ast.expr) -> bool:
+    return isinstance(node, ast.Constant) and isinstance(node.value, str) and bool(node.value)
+
+
 def check_source(
     source: str, path: str, *, tests: bool = False, boundary: Boundary = _NO_BOUNDARY
 ) -> list[Finding]:
@@ -230,6 +241,12 @@ def check_source(
             and _root_name(node) in bindings.kernel
         ):
             hits.append((_dotted(node), "private kernel name; use a public erp_core name"))
+        if isinstance(node, ast.Call) and not tests:
+            hits.extend(
+                (SYSTEM_OPTION, SYSTEM_OPTION_REASON)
+                for keyword in node.keywords
+                if keyword.arg == SYSTEM_OPTION and not _is_reason(keyword.value)
+            )
         findings.extend(
             Finding(path=path, line=getattr(node, "lineno", 0), target=target, reason=reason)
             for target, reason in hits
@@ -281,7 +298,7 @@ def main(argv: list[str] | None = None) -> int:
     if not findings:
         print(
             "module imports: clean (no erp_api, no private erp_core names, "
-            "no other module's package)"
+            "no other module's package, no computed skip_workflow)"
         )
         return 0
     for finding in findings:

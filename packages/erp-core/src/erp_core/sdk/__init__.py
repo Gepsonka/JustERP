@@ -265,17 +265,44 @@ async def patch_document(
 
 
 async def submit_document(
-    engine: EngineHandle, entity_key: str, document_id: UUID, body: dict[str, Any]
+    engine: EngineHandle,
+    entity_key: str,
+    document_id: UUID,
+    body: dict[str, Any],
+    *,
+    skip_workflow: str | None = None,
 ) -> dict[str, Any]:
-    """Submit a draft document; ``body`` carries ``version`` (and allowed edits)."""
-    return await document_backend().submit_document(engine, entity_key, document_id, body)
+    """Submit a draft document; ``body`` carries ``version``.
+
+    While the entity has an approval workflow this is refused
+    (``ValidationError``), because only the workflow's transitions submit.
+    ``skip_workflow`` is for documents the system itself derives from one
+    that is already approved, such as the stock entry of a receipt. Pass the
+    reason as a literal, never user input: it goes into the audit trail
+    (action ``workflow_skip``). The caller's ``submit`` right still applies,
+    and without a workflow the option does nothing.
+    """
+    return await document_backend().submit_document(
+        engine, entity_key, document_id, body, skip_workflow=skip_workflow
+    )
 
 
 async def cancel_document(
-    engine: EngineHandle, entity_key: str, document_id: UUID, body: dict[str, Any]
+    engine: EngineHandle,
+    entity_key: str,
+    document_id: UUID,
+    body: dict[str, Any],
+    *,
+    skip_workflow: str | None = None,
 ) -> dict[str, Any]:
-    """Cancel a submitted document; ``body`` carries ``version``."""
-    return await document_backend().cancel_document(engine, entity_key, document_id, body)
+    """Cancel a submitted document; ``body`` carries ``version``.
+
+    Refused while the entity's approval workflow has a transition into a
+    cancelled state; ``skip_workflow`` as in :func:`submit_document`.
+    """
+    return await document_backend().cancel_document(
+        engine, entity_key, document_id, body, skip_workflow=skip_workflow
+    )
 
 
 # ---------------------------------------------------------------------------
