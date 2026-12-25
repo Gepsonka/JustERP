@@ -1338,7 +1338,7 @@ async def nightly_reorder_check(ctx): ...
 
 - **Queues:** `default`, `long` (imports, PDFs, month-end), `events`, `webhooks`, operated by `erp_core.queue` (§6.7) over one plain table pair per queue.
 - **Tenant context** is serialized with the job, so jobs run with the same isolation as requests.
-- **Shutdown:** on `SIGTERM`/`SIGINT` the worker starts nothing new and lets the job in hand finish within `WORKER_SHUTDOWN_GRACE_SECONDS`; a job cut off rolls back and is retried when its queue lease runs out, without counting as a failed attempt; A `CancelledError` nobody asked for is a failed attempt.
+- **Shutdown:** on `SIGTERM`/`SIGINT` the worker starts nothing new and lets the job in hand finish within `WORKER_SHUTDOWN_GRACE_SECONDS`; a job cut off rolls back and is retried when its queue lease runs out, without counting as a failed attempt; messages claimed but not started are released at once. A `CancelledError` nobody asked for is a failed attempt.
 - **Scaling path:** if the queue transport's throughput becomes a limit, swap the queue backend (for example, Redis) behind the same `@job` interface.
 
 ### 13.4 Outbound webhooks

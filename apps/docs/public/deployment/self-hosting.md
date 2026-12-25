@@ -208,7 +208,10 @@ matter when pointing at a real stack:
 On `SIGTERM` (`docker compose stop`, a restart, a new release) the worker
 takes no new work, waits up to `WORKER_SHUTDOWN_GRACE_SECONDS` for the job in
 hand and exits. A job that needs longer is rolled back and runs again from the
-start after about a minute.
+start after about a minute. Jobs the worker had taken from the queue but not
+started go straight back, so another worker or the next start picks them up at
+once. If a job ignores the cancellation, the worker ends itself by force, and
+those wait about a minute too.
 
 The compose files give the worker a `stop_grace_period` of 30 seconds. If you
 raise `WORKER_SHUTDOWN_GRACE_SECONDS` above 25, raise

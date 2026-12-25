@@ -143,7 +143,7 @@ ENGINE_QUEUES: Final = frozenset({"queue.q_default", "queue.q_webhooks"})
 
 #: Queue operations by who may run them; ``send`` is open to every component
 #: that may reach the queue's table.
-_QUEUE_CONSUMERS: Final = frozenset({"read", "archive", "delete", "pop"})
+_QUEUE_CONSUMERS: Final = frozenset({"read", "release", "archive", "delete", "pop"})
 
 #: What each component may reach.
 COMPONENT_ACCESS: Final[dict[Component, ComponentAccess]] = {
@@ -250,8 +250,8 @@ def refused_tables(component: Component, tables: Iterable[str]) -> list[str]:
 def check_queue_operation(operation: str, component: Component | None) -> None:
     """Raise :class:`ComponentAccessError` when ``component`` may not run a queue operation.
 
-    The engine only sends; consuming a queue (``read``, ``archive``,
-    ``delete``, ``pop``) is the worker's. Creating a queue is DDL: only
+    The engine only sends; consuming a queue (``read``, ``release``,
+    ``archive``, ``delete``, ``pop``) is the worker's. Creating a queue is DDL: only
     the platform and the CLI (or undeclared code: migrations, tests) do it.
     """
     if component is None:

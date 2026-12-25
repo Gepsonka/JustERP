@@ -197,7 +197,7 @@ async def test_writes_are_refused_before_reaching_postgres() -> None:
         )
 
 
-@pytest.mark.parametrize("operation", ["read", "archive", "delete", "pop", "create"])
+@pytest.mark.parametrize("operation", ["read", "release", "archive", "delete", "pop", "create"])
 def test_engine_only_sends_to_queues(operation: str) -> None:
     check_queue_operation("send", Component.ENGINE)
     with pytest.raises(ComponentAccessError):
@@ -211,7 +211,7 @@ def test_engine_sends_only_to_its_declared_queues() -> None:
     assert not ENGINE.allows("queue.q_long")
 
 
-@pytest.mark.parametrize("operation", ["send", "read", "archive", "delete", "pop"])
+@pytest.mark.parametrize("operation", ["send", "read", "release", "archive", "delete", "pop"])
 def test_worker_consumes_queues(operation: str) -> None:
     check_queue_operation(operation, Component.WORKER)
 

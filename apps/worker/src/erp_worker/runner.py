@@ -37,7 +37,7 @@ import contextlib
 import json
 import logging
 import uuid
-from collections.abc import Callable, Coroutine, Mapping
+from collections.abc import Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Final, Literal
@@ -597,48 +597,91 @@ async def consume_queue(
     """Read ``queue`` until ``stop_event`` is set, executing every message.
 
     Once it is set, the message in hand finishes and no other is started: the
-    rest of a claimed batch returns to the queue when its lease runs out.
+    rest of a claimed batch is released back to the queue.
     """
     del schedules  # jobs and schedules share the job registry; nothing queue-specific.
     while not stop_event.is_set():
-        rows: list[job_queue.QueueMessage] = []
+        claimed = 0
         try:
             async with worker_pool.acquire() as connection:
                 rows = await job_queue.read(
                     connection, queue, vt=visibility_timeout_seconds, qty=batch_size
                 )
-                for row in rows:
-                    if stop_event.is_set():
-                        break
-                    try:
-                        body = json.loads(row.message or "")
-                    except (TypeError, ValueError):
-                        logger.warning("unparseable body on %s; archiving", queue)
-                        await job_queue.archive(connection, queue, row.msg_id)
-                        continue
-                    try:
-                        await process_message(
-                            connection,
-                            engine_pool,
-                            queue=queue,
-                            queue_msg_id=row.msg_id,
-                            body=body,
-                            handlers=handlers,
-                            jobs=jobs,
-                        )
-                    except Exception as exc:
-                        # Never let one poison message kill the consumer; the
-                        # message stays visible for redelivery after vt expiry.
-                        logger.exception("runner bug on %s: %s", queue, exc)
+                claimed = len(rows)
+                await _consume_batch(
+                    connection,
+                    engine_pool,
+                    rows,
+                    queue=queue,
+                    handlers=handlers,
+                    jobs=jobs,
+                    stop_event=stop_event,
+                )
         except asyncio.CancelledError:
             if _cancel_requested():
                 raise
             # Ending here would stop this queue while the worker looks healthy.
             logger.exception("unrequested CancelledError while consuming %s; carrying on", queue)
-            rows = []  # wait a moment before the next read
-        if not rows:
+            claimed = 0  # wait a moment before the next read
+        if not claimed:
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(stop_event.wait(), timeout=1.0)
+
+
+async def _consume_batch(
+    connection: asyncpg.Connection,
+    engine_pool: asyncpg.Pool,
+    rows: Sequence[job_queue.QueueMessage],
+    *,
+    queue: str,
+    handlers: EventHandlerRegistry,
+    jobs: JobRegistry,
+    stop_event: asyncio.Event,
+) -> None:
+    """Execute the claimed ``rows`` in order; release those never started."""
+    started = 0
+    try:
+        for row in rows:
+            if stop_event.is_set():
+                break
+            started += 1
+            try:
+                body = json.loads(row.message or "")
+            except (TypeError, ValueError):
+                logger.warning("unparseable body on %s; archiving", queue)
+                await job_queue.archive(connection, queue, row.msg_id)
+                continue
+            try:
+                await process_message(
+                    connection,
+                    engine_pool,
+                    queue=queue,
+                    queue_msg_id=row.msg_id,
+                    body=body,
+                    handlers=handlers,
+                    jobs=jobs,
+                )
+            except Exception as exc:
+                # Never let one poison message kill the consumer; the
+                # message stays visible for redelivery after vt expiry.
+                logger.exception("runner bug on %s: %s", queue, exc)
+    finally:
+        # Also when the message in hand was cancelled at the end of the grace period.
+        await _release(connection, queue, rows[started:])
+
+
+async def _release(
+    connection: asyncpg.Connection, queue: str, rows: Sequence[job_queue.QueueMessage]
+) -> None:
+    """Hand claimed, unstarted messages back; on failure their lease runs out instead."""
+    if not rows:
+        return
+    try:
+        released = await job_queue.release(connection, queue, rows)
+    except Exception:
+        logger.warning("could not release %d message(s) on %s", len(rows), queue, exc_info=True)
+    else:
+        logger.info("released %d unstarted message(s) on %s", released, queue)
 
 
 async def run_forever_runner(

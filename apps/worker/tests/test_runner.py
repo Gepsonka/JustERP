@@ -842,7 +842,7 @@ async def test_a_cancel_request_a_handler_leaves_behind_does_not_reach_the_consu
     assert ran == ["first", "second"]
 
 
-@pytest.mark.parametrize("operation", ["read"])
+@pytest.mark.parametrize("operation", ["read", "archive"])
 async def test_a_stray_cancelled_error_outside_a_handler_does_not_end_the_consumer(
     admin: asyncpg.Connection,
     engine_pool: asyncpg.Pool,
@@ -886,3 +886,41 @@ async def test_a_stray_cancelled_error_outside_a_handler_does_not_end_the_consum
         await _until(consumer, second_ran)
 
     assert ran == ["first", "second"]
+
+
+async def test_a_failed_release_does_not_stop_the_consumer_from_stopping_cleanly(
+    admin: asyncpg.Connection,
+    engine_pool: asyncpg.Pool,
+    private_queue: str,
+    seed: RunnerSeed,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tenant_id = seed.new_tenant()
+    jobs = JobRegistry()
+    stop = asyncio.Event()
+
+    async def unreachable(*args: Any, **kwargs: Any) -> int:
+        raise OSError("connection lost")
+
+    monkeypatch.setattr(job_queue, "release", unreachable)
+
+    @job(name="t399.stops", registry=jobs)
+    async def stops(ctx: HandlerContext, tag: str) -> None:
+        stop.set()
+
+    for tag in ("first", "second"):
+        await enqueue_job(
+            admin,
+            queue=private_queue,
+            handler="t399.stops",
+            tenant_id=tenant_id,
+            payload={"kwargs": {"tag": tag}},
+        )
+
+    async with _consuming(private_queue, engine_pool, jobs=jobs, stop=stop) as consumer:
+        async with asyncio.timeout(10):
+            await consumer
+
+    # Left to its lease, as before there was a release.
+    ((left, visible),) = await _queued(admin, private_queue)
+    assert (left["payload"]["kwargs"]["tag"], visible) == ("second", False)

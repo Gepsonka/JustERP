@@ -208,6 +208,13 @@ class Probes:
             (row["msg_id"], row["read_ct"], json.loads(row["message"])["attempts"]) for row in rows
         ]
 
+    async def visible(self, queue: str) -> list[int]:
+        """Messages another worker could claim now."""
+        rows = await self.admin.fetch(
+            f"SELECT msg_id FROM queue.q_{queue} WHERE vt <= clock_timestamp() ORDER BY msg_id"  # noqa: S608
+        )
+        return [row["msg_id"] for row in rows]
+
     async def archived(self, queue: str) -> list[int]:
         rows = await self.admin.fetch(f"SELECT msg_id FROM queue.a_{queue}")  # noqa: S608
         return [row["msg_id"] for row in rows]
@@ -218,9 +225,16 @@ class Probes:
         )
         return len(rows)
 
-    async def assert_kept_for_retry(self, queue: str, msg_id: int) -> None:
-        """Claimed once, not archived, not counted as a failure, nothing committed."""
-        assert await self.waiting(queue) == [(msg_id, 1, 0)]
+    async def assert_kept_for_retry(
+        self, queue: str, msg_id: int, *, released: tuple[int, ...] = ()
+    ) -> None:
+        """Claimed once, not archived, not counted as a failure, nothing committed.
+
+        ``msg_id`` stays leased; the ``released`` ones, claimed with it but
+        never started, can be claimed at once.
+        """
+        assert await self.waiting(queue) == [(each, 1, 0) for each in (msg_id, *released)]
+        assert await self.visible(queue) == list(released)
         assert await self.archived(queue) == []
         assert await self.committed() == []
         assert await self.deliveries() == 0
@@ -341,6 +355,9 @@ async def test_the_job_in_hand_finishes_and_nothing_else_starts(
     assert await probes.committed() == ["a"]
     assert await probes.archived(queue) == [running]
     assert await probes.waiting(queue) == [(claimed, 1, 0), (late, 0, 0)]
+    # "b" was claimed but never started: handed back, not left to its lease.
+    assert await probes.visible(queue) == [claimed, late]
+    assert "released 1 unstarted message(s)" in worker.log
 
 
 async def test_jobs_over_the_grace_period_are_rolled_back_and_stay_queued(
@@ -397,6 +414,7 @@ async def test_a_second_signal_cancels_without_waiting(
 ) -> None:
     queue = await probes.queue()
     msg_id = await probes.send(queue, "sleep", "sleep")
+    unstarted = await probes.send(queue, "sleep", "unstarted")  # same batch
     worker = await start_worker([queue], LONG_GRACE)
     await worker.logged("probe running: sleep")
 
@@ -410,7 +428,8 @@ async def test_a_second_signal_cancels_without_waiting(
     assert "did not finish in time" not in worker.log
     # A shutdown's cancellation is not reported as a failing job.
     assert "failed for tenant" not in worker.log
-    await probes.assert_kept_for_retry(queue, msg_id)
+    # The cancelled job keeps its lease; the one behind it does not.
+    await probes.assert_kept_for_retry(queue, msg_id, released=(unstarted,))
 
 
 @pytest.mark.parametrize("mode", ["pass", "swallow", "raise"])

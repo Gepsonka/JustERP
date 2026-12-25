@@ -14,6 +14,8 @@ semantics:
   seconds forward, so a message reappears if its consumer dies before
   archiving it. The lease runs on the wall clock (``clock_timestamp()``),
   not the transaction time, so it expires even inside a long transaction;
+- :func:`release` gives claimed messages up before their lease runs out,
+  unless somebody else has claimed them since;
 - :func:`archive` moves a message to the archive table, :func:`delete`
   drops it, :func:`pop` reads and drops the oldest visible one (ops
   tooling: no lease, no ``read_ct`` bump);
@@ -34,7 +36,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -57,6 +59,7 @@ __all__ = [
     "delete",
     "pop",
     "read",
+    "release",
     "send",
     "valid_queue_name",
 ]
@@ -245,6 +248,32 @@ async def read(connection: Any, queue: str, *, vt: int, qty: int) -> list[QueueM
             op="update",
         )
     return sorted((QueueMessage.from_row(row) for row in rows), key=lambda m: m.msg_id)
+
+
+async def release(connection: Any, queue: str, messages: Sequence[QueueMessage]) -> int:
+    """Make ``messages``, as :func:`read` returned them, visible again at once.
+
+    One statement. A message's ``read_ct`` identifies the claim: every claim
+    raises it and nothing lowers it. So a message that somebody else claimed
+    after this lease ran out is left alone, as is one already archived or
+    deleted. ``read_ct`` keeps counting claims; a release is no failed attempt
+    (those are counted in the message body). Returns how many were released.
+    """
+    _allowed(connection, "release")
+    table, _ = _tables(_checked(queue))
+    with _known(queue):
+        rows = await raw_write(
+            connection,
+            table,
+            f"UPDATE {table.qualified} AS q SET vt = clock_timestamp()"  # noqa: S608 quoted name of a checked queue
+            " FROM unnest($1::bigint[], $2::integer[]) AS claim(msg_id, read_ct)"
+            " WHERE q.msg_id = claim.msg_id AND q.read_ct = claim.read_ct"
+            " RETURNING q.msg_id",
+            [message.msg_id for message in messages],
+            [message.read_ct for message in messages],
+            op="update",
+        )
+    return len(rows)
 
 
 async def archive(connection: Any, queue: str, msg_id: int) -> bool:

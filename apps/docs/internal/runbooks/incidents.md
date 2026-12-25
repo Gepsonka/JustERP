@@ -76,8 +76,10 @@ cleanly and it exits 0 (`erp_worker.shutdown`):
 3. What still runs then is cancelled: its transaction rolls back, and the
    message is neither archived, dead-lettered nor counted as an attempt. It is
    retried once its lease (`WORKER_VISIBILITY_TIMEOUT_SECONDS`, default 60)
-   runs out. Messages claimed in the same batch but not yet started wait for
-   the same lease.
+   runs out. Messages claimed in the same batch but not yet started are
+   released (`erp_core.queue.release`): visible at once, with no attempt
+   counted. A forced exit (point 5) releases nothing, so they wait for the
+   lease.
 4. A second signal cancels at once.
 5. A thread (`asyncio.to_thread`) or a handler that swallows the cancellation
    cannot be stopped, so the process ends itself 3 seconds after the grace

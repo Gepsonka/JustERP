@@ -89,6 +89,11 @@ worker relied on.
   `erp_core.data.components`: the engine may send to `queue.q_*` but never
   reach the archives or the registry, and the worker component owns
   consumption. The per-queue table pair stays.
+- **Update (issue #399):** `erp_core.queue.release` hands claimed messages
+  back before their lease runs out, for a stopping worker. No holder column
+  was needed: every claim raises `read_ct` and nothing lowers it, so the
+  release matches `msg_id` and the `read_ct` of its own claim, and a message
+  claimed again since is left alone. A release leaves `read_ct` as it is.
 - Swapping backends later is still contained behind the `queue.*` API:
   its users are the dispatcher and runner, the engine send helpers
   (`erp_notifications/queue.py`, `erp_webhooks/delivery.py`), both

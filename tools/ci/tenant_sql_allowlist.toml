@@ -29,6 +29,12 @@ findings = 1
 
 [[allow]]
 path = "packages/erp-core/src/erp_core/queue.py"
+scope = "release"
+reason = "Job queue tables (queue.q_<name>) are global transport, not tenant tables: the table name comes from a checked queue name, and each message carries its own tenant_id for the handler's scoped transaction."
+findings = 1
+
+[[allow]]
+path = "packages/erp-core/src/erp_core/queue.py"
 scope = "read"
 reason = "Job queue tables (queue.q_<name>) are global transport, not tenant tables: the table name comes from a checked queue name, and each message carries its own tenant_id for the handler's scoped transaction."
 findings = 2
