@@ -18,12 +18,11 @@ that module.
 
 ## Data model
 
-Both tables are created through `core.create_entity_table` (tenant
-`name` unique, unique `(tenant_id, id)`; audited by the kernel hook) in
-`modules/printing/migrations/0001_init.sql`, with a follow-up
-(`0002_index_names.sql`) that keeps custom index names out of the
-engine-managed `ix_<table>_tenant_id_<column>` shape the metadata sync
-owns — read that file before adding an index.
+The two entities are generated from `metadata/entities`; the version history,
+the print log and the batches are no entities and are declared in
+`metadata/tables`. Who printed what, with which data (`format_id`, the snapshot,
+the file), are `internal_columns` of `PrintJob`: only the printing API reads
+them.
 
 - `printing.print_format`: `entity_key`, `title`, `template`,
   `header_html`, `footer_html`, paper geometry

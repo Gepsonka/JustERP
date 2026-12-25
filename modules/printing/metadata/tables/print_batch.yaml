@@ -1,0 +1,52 @@
+# yaml-language-server: $schema=../../../../schemas/table.schema.json
+# The snapshots are pinned when the batch is requested, so the worker renders
+# what the caller was allowed to see.
+table: printing.print_batch
+description: Many documents or a list as one file, with progress; only its own API reads it
+document: true
+columns:
+  - { name: entity_key, type: data, required: true }
+  - { name: format_id, type: link, target: printing.PrintFormat, on_delete: cascade }
+  - { name: format_version, type: int, default: 1 }
+  - { name: mode, type: select, options: { choices: [combined, zip, list] }, default: combined }
+  - name: status
+    type: select
+    options: { choices: [queued, rendering, done, failed] }
+    default: queued
+  - { name: total, type: int, default: 0 }
+  - { name: done_count, type: int, default: 0 }
+  - { name: document_ids, type: uuid_list, required: true }
+  - { name: list_params, type: json, default: {} }
+  - { name: document_snapshots, type: json, default: [] }
+  - { name: list_columns, type: json, default: [] }
+  - { name: result_key, type: data }
+  - { name: result_size, type: int }
+  - { name: result_mime, type: data }
+  - { name: error, type: text }
+  - { name: finished_at, type: datetime }
+  - { name: requested_by, type: uuid }
+checks:
+  - name: ck_print_batch_entity_key_length
+    expression: char_length(entity_key) BETWEEN 1 AND 300
+  - name: ck_print_batch_format_version
+    expression: format_version >= 1
+  - name: ck_print_batch_total
+    expression: total >= 0
+  - name: ck_print_batch_done_count
+    expression: done_count >= 0
+  - name: ck_print_batch_list_params_object
+    expression: jsonb_typeof(list_params) = 'object'
+  - name: ck_print_batch_snapshots_array
+    expression: jsonb_typeof(document_snapshots) = 'array'
+  - name: ck_print_batch_list_columns_array
+    expression: jsonb_typeof(list_columns) = 'array'
+  - name: ck_print_batch_result_key_length
+    expression: result_key IS NULL OR char_length(result_key) BETWEEN 1 AND 500
+  - name: ck_print_batch_result_size
+    expression: result_size IS NULL OR result_size >= 0
+  - name: ck_print_batch_result_mime_length
+    expression: result_mime IS NULL OR char_length(result_mime) BETWEEN 1 AND 100
+indexes:
+  - name: ix_print_batch_tenant_status
+    columns: [status]
+    where: deleted_at IS NULL

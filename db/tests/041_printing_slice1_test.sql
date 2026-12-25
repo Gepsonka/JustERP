@@ -79,8 +79,8 @@ select throws_ok(
      values ('41414141-0000-0000-0000-000000000001', 'T41-L1', 'crm.Customer', 'fax')$$,
   '23514'::char(5), null::text, 'unknown log output kinds are rejected');
 select throws_ok(
-  $$insert into printing.print_batch (tenant_id, name, entity_key, mode)
-     values ('41414141-0000-0000-0000-000000000001', 'T41-B1', 'crm.Customer', 'carrier-pigeon')$$,
+  $$insert into printing.print_batch (tenant_id, name, entity_key, mode, document_ids)
+     values ('41414141-0000-0000-0000-000000000001', 'T41-B1', 'crm.Customer', 'carrier-pigeon', '{}')$$,
   '23514'::char(5), null::text, 'unknown batch modes are rejected');
 
 select * from finish();
