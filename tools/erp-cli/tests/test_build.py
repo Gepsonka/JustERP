@@ -686,7 +686,13 @@ def test_compose_runs_on_its_own_plain_postgres() -> None:
         assert "@db:5432/justerp}" in services[name]["environment"][variable]
     # The sign-in service alone uses its own database next to it (#362).
     assert "@db:5432/justerp_identity}" in services["auth"]["environment"]["AUTH_DATABASE_URL"]
-    assert services["auth"]["environment"]["ENGINE_INTERNAL_URL"].endswith("http://api:8000}")
+    # Token claims come from the API's internal listener, never the public port,
+    # and no service publishes that listener (#362).
+    assert services["auth"]["environment"]["ENGINE_INTERNAL_URL"].endswith("http://api:8003}")
+    assert services["api"]["environment"]["ENGINE_INTERNAL_PORT"] == "8003"
+    published = [port for service in services.values() for port in service.get("ports", [])]
+    assert published
+    assert not [port for port in published if "8003" in str(port)]
     for name in ("api", "worker"):
         assert "AUTH_INTERNAL_URL" in services[name]["environment"]
     assert "54322" not in text

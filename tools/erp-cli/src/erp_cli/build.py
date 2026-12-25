@@ -1815,6 +1815,10 @@ services:
       JWT_JWKS_URL: ${{JWT_JWKS_URL:-http://auth:8001/auth/jwks}}
       JWT_AUD: ${{JWT_AUD:-authenticated}}
       JWT_ISS: ${{JWT_ISS:-{public_default}/auth}}
+      # The token-claims listener the sidecar calls: compose network only,
+      # never published (only 8000 is).
+      ENGINE_INTERNAL_HOST: 0.0.0.0
+      ENGINE_INTERNAL_PORT: "8003"
       JUSTERP_MODULE_STORE: {store_default}
     ports:
       - "8000:8000"
@@ -1853,7 +1857,7 @@ services:
       AUTH_WEB_URL: ${{AUTH_WEB_URL:-{public_default}}}
       AUTH_SECRET: ${{AUTH_SECRET:?set AUTH_SECRET}}
       AUTH_INTERNAL_SECRET: ${{AUTH_INTERNAL_SECRET:?set AUTH_INTERNAL_SECRET}}
-      ENGINE_INTERNAL_URL: ${{ENGINE_INTERNAL_URL:-http://api:8000}}
+      ENGINE_INTERNAL_URL: ${{ENGINE_INTERNAL_URL:-http://api:8003}}
       JWT_AUD: ${{JWT_AUD:-authenticated}}
       JWT_ISS: ${{JWT_ISS:-{public_default}/auth}}
     depends_on:

@@ -74,12 +74,14 @@ jobs:
           echo "$out" | grep -q 'JWT_ISS: "https://erp.example.com/auth"'
           echo "$out" | grep -q 'JWT_JWKS_URL: "http://justerp-auth:8001/auth/jwks"'
           echo "$out" | grep -q 'AUTH_INTERNAL_URL: "http://justerp-auth-internal:8002"'
-          # The sidecar gets token claims from the api Service (ADR 0012).
+          # The sidecar gets token claims from the api's internal Service (ADR 0012).
           echo "$out" | grep -A1 "name: ENGINE_INTERNAL_URL" \
-            | grep -q 'value: "http://justerp-api:8000"'
+            | grep -q 'value: "http://justerp-api-internal:8003"'
+          echo "$out" | grep -A1 "name: ENGINE_INTERNAL_PORT" | grep -q 'value: "8003"'
           # The ingress routes /auth to the public listener, never the internal one.
           echo "$out" | grep -A6 'path: "/auth"' | grep -q "number: 8001"
           echo "$out" | grep -q "number: 8002" && exit 1 || true
+          echo "$out" | grep -q "number: 8003" && exit 1 || true
           echo "$out" | grep -q "kind: PodDisruptionBudget"
           echo "$out" | grep -q "helm.sh/hook"
           echo "$out" | grep -q "kind: Ingress"

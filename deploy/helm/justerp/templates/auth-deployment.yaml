@@ -55,7 +55,7 @@ spec:
                   name: {{ .Values.database.authUrl.existingSecret.name }}
                   key: {{ .Values.database.authUrl.existingSecret.key }}
             - name: ENGINE_INTERNAL_URL
-              value: {{ include "justerp.apiService" . | quote }}
+              value: {{ include "justerp.apiInternalService" . | quote }}
             - name: AUTH_PUBLIC_URL
               value: {{ include "justerp.publicUrl" . | quote }}
             - name: AUTH_WEB_URL

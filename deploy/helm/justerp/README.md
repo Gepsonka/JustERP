@@ -50,10 +50,16 @@ Service port only: never route it. The api and the workers reach it as
 `AUTH_INTERNAL_URL` (user lookup, sessions, revocation) and the api
 verifies tokens through the in-cluster JWKS (`JWT_JWKS_URL`); `JWT_ISS` is
 `<publicUrl>/auth` on both. The other way round, the sidecar fetches each
-token's claims from the api Service (`ENGINE_INTERNAL_URL`,
-`http://<release>-api:8000`, path `/internal/v1/token-claims/{user_id}`),
-which the ingress never routes either (it sends only `/api` to the api).
-Both directions authenticate with the shared `AUTH_INTERNAL_SECRET`.
+token's claims from the api's internal listener (`ENGINE_INTERNAL_URL`,
+`http://<release>-api-internal:8003`, path
+`/internal/v1/token-claims/{user_id}`): a ClusterIP Service port of its own
+(`service.api.internalPort`), never routed by the ingress. The public api
+port does not serve `/internal/*` at all. Both directions authenticate with
+the shared `AUTH_INTERNAL_SECRET`.
+
+The internal listener runs inside each api process, so every api pod runs
+one worker process (the chart's default); scale with replicas or the HPA,
+never with `--workers` or `WEB_CONCURRENCY`.
 
 ## Database
 

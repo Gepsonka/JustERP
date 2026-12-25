@@ -84,9 +84,9 @@ when the ingress has TLS). Required: the sidecar issues tokens for
 {{- printf "http://%s-auth-internal:%v" (include "justerp.fullname" .) .Values.service.auth.internalPort -}}
 {{- end -}}
 
-{{/* In-cluster base URL of the api (the sidecar's token-claims source). */}}
-{{- define "justerp.apiService" -}}
-{{- printf "http://%s-api:%v" (include "justerp.fullname" .) .Values.service.api.port -}}
+{{/* In-cluster base URL of the api's internal listener (the sidecar's token-claims source). */}}
+{{- define "justerp.apiInternalService" -}}
+{{- printf "http://%s-api-internal:%v" (include "justerp.fullname" .) .Values.service.api.internalPort -}}
 {{- end -}}
 
 {{/*

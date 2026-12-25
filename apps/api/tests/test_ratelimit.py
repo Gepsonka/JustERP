@@ -139,24 +139,21 @@ async def test_ip_guard_limits_when_enabled() -> None:
     assert limited.json()["type"] == "rate_limited"
 
 
-async def test_ip_guard_lets_the_sign_in_service_through_with_the_secret(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("path", ["/internal/v1/token-claims/x", "/api/v1/me"])
+async def test_the_internal_secret_buys_no_exemption_from_the_ip_guard(
+    monkeypatch: pytest.MonkeyPatch, path: str
 ) -> None:
-    """The sidecar asks for every user's claims from one address (issue #362)."""
+    """The sign-in service talks to the internal listener, never the public app (#362)."""
     monkeypatch.setenv("AUTH_INTERNAL_SECRET", "flood-362")
     app = _stub_app(
         rate_limit_max_requests=1_000_000,
         rate_limit_tenant_max_requests=1_000_000,
         rate_limit_ip_max_requests=2,
     )
-    path = "/internal/v1/not-a-route"
     trusted = {"Authorization": "Bearer flood-362"}
-    for _ in range(5):
-        assert (await _get(app, path, headers=trusted)).status_code == 404
-    # A wrong secret is an ordinary caller: limited like anyone else.
     for _ in range(2):
-        assert (await _get(app, path, headers={"Authorization": "Bearer nope"})).status_code == 404
-    assert (await _get(app, path, headers={"Authorization": "Bearer nope"})).status_code == 429
+        assert (await _get(app, path, headers=trusted)).status_code != 429
+    assert (await _get(app, path, headers=trusted)).status_code == 429
 
 
 async def test_tenant_limit_applies_with_ip_guard_installed() -> None:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 
@@ -38,8 +39,7 @@ from erp_api.i18n import (
     request_language,
 )
 from erp_api.inspector import router as inspector_router
-from erp_api.internal import INTERNAL_PREFIX, internal_secret_matches
-from erp_api.internal import router as internal_router
+from erp_api.internal import InternalListener, start_internal_listener
 from erp_api.languages import router as languages_router
 from erp_api.meta import router as meta_router
 from erp_api.module_routers import get_module_router_registrations, mount_module_routers
@@ -76,8 +76,21 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """Warm up the engine pool; listen for metadata invalidation."""
-    del app  # the pool is process-wide (see ``erp_core.db``).
+    """Bind the internal listener, warm up the engine pool, listen for invalidation."""
+    # First, so a taken port fails the startup before anything else runs.
+    internal = await _start_internal_listener(app.state.engine_internal)
+    app.state.internal_listener = internal
+    try:
+        async with _engine_services():
+            yield
+    finally:
+        if internal is not None:
+            await internal.stop()
+
+
+@asynccontextmanager
+async def _engine_services() -> AsyncIterator[None]:
+    """The pool, the catalog hooks, the storage bucket and the shared listeners."""
     pool = await db.get_pool()
     # The kernel hooks that follow the catalog (document rules, #358),
     # before the first request; transactions re-check them.
@@ -99,6 +112,21 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         with suppress(Exception):
             await realtime_hub.stop()
         await db.close_pool()
+
+
+async def _start_internal_listener(address: tuple[str, int] | None) -> InternalListener | None:
+    """The engine-internal listener (``erp_api.internal``), when a port is configured.
+
+    Binding happens before anything else, and a port that cannot be bound
+    fails the startup: the sign-in service cannot mint tokens without it.
+    """
+    if address is None:
+        if os.environ.get("AUTH_INTERNAL_SECRET"):
+            logger.warning(
+                "ENGINE_INTERNAL_PORT is unset: the sign-in service cannot read token claims"
+            )
+        return None
+    return await start_internal_listener(*address)
 
 
 async def _ensure_storage_bucket() -> None:
@@ -145,6 +173,11 @@ def create_app(
     app.state.rate_limiter = RateLimiter()
     app.state.rate_limit_settings = resolved
     app.state.strict_global_decorators = resolved.strict_global_decorators
+    app.state.engine_internal = (
+        None
+        if resolved.engine_internal_port is None
+        else (resolved.engine_internal_host, resolved.engine_internal_port)
+    )
 
     # Best-effort flood guard, installed only when explicitly enabled with
     # a positive limit: behind a reverse proxy/ingress every client shares
@@ -160,12 +193,7 @@ def create_app(
         @app.middleware("http")
         async def ip_flood_guard(request: Request, call_next):  # type: ignore[no-untyped-def]
             limiter: RateLimiter = request.app.state.rate_limiter
-            # The sign-in service asks for every user's token claims from
-            # one address; with the internal secret it is not a flood.
-            trusted_internal = request.url.path.startswith(
-                INTERNAL_PREFIX + "/"
-            ) and internal_secret_matches(request.headers.get("authorization"))
-            if request.url.path not in EXEMPT_PATHS and not trusted_internal:
+            if request.url.path not in EXEMPT_PATHS:
                 host = request.client.host if request.client is not None else None
                 if host is not None:
                     retry_after = limiter.check(
@@ -242,7 +270,6 @@ def create_app(
     app.include_router(docs_router)
     app.include_router(resource_router)
     app.include_router(session_router)
-    app.include_router(internal_router)
     app.include_router(users_router)
     app.include_router(users_invitation_router)
     app.include_router(shares_router)

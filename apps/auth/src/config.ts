@@ -68,8 +68,8 @@ export const DEFAULT_INTERNAL_PORT = 8002;
 export const DEFAULT_HOST = "127.0.0.1";
 export const DEFAULT_BASE_PATH = "/auth";
 export const DEFAULT_SIGN_IN_RATE_LIMIT = 10;
-/** The engine API in local development (`erp dev`). */
-export const DEFAULT_ENGINE_INTERNAL_URL = "http://127.0.0.1:8000";
+/** The engine API's internal listener in local development (`ENGINE_INTERNAL_PORT`). */
+export const DEFAULT_ENGINE_INTERNAL_URL = "http://127.0.0.1:8003";
 
 type Env = Record<string, string | undefined>;
 

@@ -512,9 +512,9 @@ jobs:
             echo "AUTH_PORT=8001"
             echo "AUTH_URL=http://127.0.0.1:8001"
             echo "AUTH_INTERNAL_URL=http://127.0.0.1:8002"
-            # The sidecar fetches token claims from the live API that
-            # playwright.live.config.ts starts (port 8158).
-            echo "ENGINE_INTERNAL_URL=http://127.0.0.1:8158"
+            # The sidecar fetches token claims from the internal listener
+            # of the live API that playwright.live.config.ts starts.
+            echo "ENGINE_INTERNAL_URL=http://127.0.0.1:19158"
             echo "VITE_AUTH_URL=http://127.0.0.1:8001"
             echo "AUTH_PUBLIC_URL=http://127.0.0.1:5258"
             echo "AUTH_WEB_URL=http://127.0.0.1:5258"

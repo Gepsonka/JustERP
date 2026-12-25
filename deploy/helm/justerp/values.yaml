@@ -256,9 +256,14 @@ podSecurityContext: {}
 securityContext: {}
 
 service:
+  # -- The api's two listeners: `port` (Service `<name>-api` of `type`,
+  # behind the ingress at `/api`) and `internalPort` (Service
+  # `<name>-api-internal`, always ClusterIP, never exposed: the token
+  # claims the sidecar fetches).
   api:
     type: ClusterIP
     port: 8000
+    internalPort: 8003
   web:
     type: ClusterIP
     port: 80

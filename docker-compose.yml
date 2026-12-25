@@ -66,9 +66,12 @@ services:
       # bundles) works on owner connections, like the CLI.
       DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@db:5432/justerp
       # Sign-in data (emails, sessions) comes from the sidecar's internal
-      # API; the sidecar calls back /internal/v1/token-claims on this API.
+      # API; the sidecar calls back /internal/v1/token-claims on this API's
+      # internal listener (8003, compose network only, never published).
       # Both sides use AUTH_INTERNAL_SECRET from .env.
       AUTH_INTERNAL_URL: http://auth:8002
+      ENGINE_INTERNAL_HOST: 0.0.0.0
+      ENGINE_INTERNAL_PORT: "8003"
       JWT_JWKS_URL: http://auth:8001/auth/jwks
       JWT_AUD: ${JWT_AUD:-authenticated}
       JWT_ISS: ${JWT_ISS:-http://127.0.0.1:5173/auth}
@@ -137,8 +140,8 @@ services:
       AUTH_TRUSTED_PROXIES: ${JUSTERP_WEB_ADDRESS:-172.29.27.10}
       AUTH_DATABASE_URL: postgresql://erp_auth:postgres@db:5432/justerp_identity
       # Token claims (tenant, roles, platform admin) come from the API's
-      # internal endpoint, authenticated with AUTH_INTERNAL_SECRET.
-      ENGINE_INTERNAL_URL: http://api:8000
+      # internal listener, authenticated with AUTH_INTERNAL_SECRET.
+      ENGINE_INTERNAL_URL: http://api:8003
       AUTH_PUBLIC_URL: ${AUTH_PUBLIC_URL:-http://127.0.0.1:5173}
       AUTH_WEB_URL: ${AUTH_WEB_URL:-http://127.0.0.1:5173}
       JWT_AUD: ${JWT_AUD:-authenticated}

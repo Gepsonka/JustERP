@@ -119,7 +119,7 @@ describe("ENGINE_INTERNAL_URL", () => {
   };
 
   it("defaults to the local engine while the internal secret is unset", () => {
-    expect(loadSettings(BASE).engineInternalUrl).toBe("http://127.0.0.1:8000");
+    expect(loadSettings(BASE).engineInternalUrl).toBe("http://127.0.0.1:8003");
   });
 
   it("is required once the internal secret is set", () => {
@@ -130,9 +130,9 @@ describe("ENGINE_INTERNAL_URL", () => {
       loadSettings({
         ...BASE,
         AUTH_INTERNAL_SECRET: "s3cret",
-        ENGINE_INTERNAL_URL: "http://api:8000/",
+        ENGINE_INTERNAL_URL: "http://api:8003/",
       }).engineInternalUrl,
-    ).toBe("http://api:8000");
+    ).toBe("http://api:8003");
   });
 
   it("must be an http(s) URL", () => {
