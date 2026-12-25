@@ -23,6 +23,11 @@ Retries use exponential backoff with full jitter
 (:func:`erp_core.jobs.retry_delay_seconds`): the failed message is
 archived and re-sent with ``delay_seconds``. Exhausted messages land in
 ``events.dead_letters`` with the last error.
+
+A ``CancelledError`` means two things. The worker cancels a consumer when it
+shuts down (``Task.cancelling()`` is then set): the attempt is undone and the
+message stays queued. Raised with nobody asking, it is an ordinary failed
+attempt, so it cannot end a queue's consumer.
 """
 
 from __future__ import annotations
@@ -32,7 +37,7 @@ import contextlib
 import json
 import logging
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Coroutine, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Final, Literal
@@ -237,6 +242,12 @@ async def _file_dead_letter(
     )
 
 
+def _cancel_requested() -> bool:
+    """Whether somebody asked the running task to cancel."""
+    task = asyncio.current_task()
+    return task is not None and task.cancelling() > 0
+
+
 def _raise_if_cancelled() -> None:
     """Keep a cancelled attempt cancelled, whatever the handler made of it.
 
@@ -245,9 +256,19 @@ def _raise_if_cancelled() -> None:
     way out, must neither commit nor count as a failed attempt: the
     transaction rolls back and the message stays queued.
     """
-    task = asyncio.current_task()
-    if task is not None and task.cancelling():
+    if _cancel_requested():
         raise asyncio.CancelledError
+
+
+async def _run_handler(call: Coroutine[Any, Any, object], timeout_seconds: float) -> None:
+    """Run one handler call in a task of its own, bounded by its timeout.
+
+    Cancelling the consumer still cancels the handler. The other way round it
+    does not: a handler that cancels "the current task", or leaves a cancel
+    request behind, affects its own attempt and never the consumer's.
+    """
+    await asyncio.create_task(asyncio.wait_for(call, timeout=timeout_seconds))
+    _raise_if_cancelled()
 
 
 def _retry_or_dead(
@@ -284,8 +305,7 @@ async def run_event_handler(
         ctx = HandlerContext(
             tenant_id=event.tenant_id, event_id=event.event_id, connection=connection
         )
-        await asyncio.wait_for(fn(event, ctx), timeout=timeout_seconds)
-        _raise_if_cancelled()
+        await _run_handler(fn(event, ctx), timeout_seconds)
 
     try:
         async with engine_transaction_for_job(tenant_id=event.tenant_id, pool=engine_pool) as tx:
@@ -310,8 +330,16 @@ async def run_event_handler(
     except TimeoutError:
         logger.warning("handler %s timed out for event %s", handler_name, event.event_id)
         return _retry_or_dead(policy, event.attempts + 1, f"timed out after {timeout_seconds}s")
-    except Exception as exc:
-        logger.warning("handler %s failed for event %s: %s", handler_name, event.event_id, exc)
+    except (Exception, asyncio.CancelledError) as exc:
+        if isinstance(exc, asyncio.CancelledError) and _cancel_requested():
+            raise
+        logger.warning(
+            "handler %s failed for event %s: %s: %s",
+            handler_name,
+            event.event_id,
+            type(exc).__name__,
+            exc,
+        )
         return _retry_or_dead(policy, event.attempts + 1, f"{type(exc).__name__}: {exc}")
     return HandlerOutcome(disposition="ok")
 
@@ -339,8 +367,7 @@ async def run_job_handler(
 
     async def _invoke(connection: asyncpg.Connection) -> None:
         ctx = HandlerContext(tenant_id=tenant_id, event_id=event_id, connection=connection)
-        await asyncio.wait_for(fn(ctx, *args, **kwargs), timeout=timeout_seconds)
-        _raise_if_cancelled()
+        await _run_handler(fn(ctx, *args, **kwargs), timeout_seconds)
 
     try:
         async with engine_transaction_for_job(tenant_id=tenant_id, pool=engine_pool) as tx:
@@ -367,8 +394,12 @@ async def run_job_handler(
     except TimeoutError:
         logger.warning("job %s timed out for tenant %s", handler_name, tenant_id)
         return _retry_or_dead(policy, attempts_made + 1, f"timed out after {timeout_seconds}s")
-    except Exception as exc:
-        logger.warning("job %s failed for tenant %s: %s", handler_name, tenant_id, exc)
+    except (Exception, asyncio.CancelledError) as exc:
+        if isinstance(exc, asyncio.CancelledError) and _cancel_requested():
+            raise
+        logger.warning(
+            "job %s failed for tenant %s: %s: %s", handler_name, tenant_id, type(exc).__name__, exc
+        )
         return _retry_or_dead(policy, attempts_made + 1, f"{type(exc).__name__}: {exc}")
     return HandlerOutcome(disposition="ok")
 
@@ -570,33 +601,41 @@ async def consume_queue(
     """
     del schedules  # jobs and schedules share the job registry; nothing queue-specific.
     while not stop_event.is_set():
-        async with worker_pool.acquire() as connection:
-            rows = await job_queue.read(
-                connection, queue, vt=visibility_timeout_seconds, qty=batch_size
-            )
-            for row in rows:
-                if stop_event.is_set():
-                    break
-                try:
-                    body = json.loads(row.message or "")
-                except (TypeError, ValueError):
-                    logger.warning("unparseable body on %s; archiving", queue)
-                    await job_queue.archive(connection, queue, row.msg_id)
-                    continue
-                try:
-                    await process_message(
-                        connection,
-                        engine_pool,
-                        queue=queue,
-                        queue_msg_id=row.msg_id,
-                        body=body,
-                        handlers=handlers,
-                        jobs=jobs,
-                    )
-                except Exception as exc:
-                    # Never let one poison message kill the consumer; the
-                    # message stays visible for redelivery after vt expiry.
-                    logger.exception("runner bug on %s: %s", queue, exc)
+        rows: list[job_queue.QueueMessage] = []
+        try:
+            async with worker_pool.acquire() as connection:
+                rows = await job_queue.read(
+                    connection, queue, vt=visibility_timeout_seconds, qty=batch_size
+                )
+                for row in rows:
+                    if stop_event.is_set():
+                        break
+                    try:
+                        body = json.loads(row.message or "")
+                    except (TypeError, ValueError):
+                        logger.warning("unparseable body on %s; archiving", queue)
+                        await job_queue.archive(connection, queue, row.msg_id)
+                        continue
+                    try:
+                        await process_message(
+                            connection,
+                            engine_pool,
+                            queue=queue,
+                            queue_msg_id=row.msg_id,
+                            body=body,
+                            handlers=handlers,
+                            jobs=jobs,
+                        )
+                    except Exception as exc:
+                        # Never let one poison message kill the consumer; the
+                        # message stays visible for redelivery after vt expiry.
+                        logger.exception("runner bug on %s: %s", queue, exc)
+        except asyncio.CancelledError:
+            if _cancel_requested():
+                raise
+            # Ending here would stop this queue while the worker looks healthy.
+            logger.exception("unrequested CancelledError while consuming %s; carrying on", queue)
+            rows = []  # wait a moment before the next read
         if not rows:
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(stop_event.wait(), timeout=1.0)

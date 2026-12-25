@@ -90,6 +90,12 @@ transaction (mail, HTTP calls) can happen twice. A handler that blocks the
 event loop with synchronous work also blocks the shutdown, and only the
 orchestrator's `SIGKILL` ends it.
 
+A `CancelledError` that the worker did not ask for is not a shutdown: from a
+handler it is a failed attempt, retried and dead-lettered like any other error
+(`last_error` begins with `CancelledError`), and the queue keeps being
+consumed. Each handler runs in a task of its own, so one that cancels "the
+current task" only fails itself.
+
 A loop that crashes takes the whole worker down with a non-zero exit code. It
 is logged as `<task> crashed` at once, and the process is gone within 3
 seconds even if a handler ignores the cancellation.

@@ -408,12 +408,14 @@ async def test_a_second_signal_cancels_without_waiting(
     # Cancelled cleanly, not merely killed by the forced exit a moment later.
     assert re.search(JOB_RUNNER_CANCELLED, worker.log), worker.log
     assert "did not finish in time" not in worker.log
+    # A shutdown's cancellation is not reported as a failing job.
+    assert "failed for tenant" not in worker.log
     await probes.assert_kept_for_retry(queue, msg_id)
 
 
-@pytest.mark.parametrize("mode", ["swallow", "raise"])
+@pytest.mark.parametrize("mode", ["pass", "swallow", "raise"])
 async def test_a_cancelled_event_handler_neither_commits_nor_fails(
-    probes: Probes, mode: str
+    probes: Probes, mode: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     started = asyncio.Event()
 
@@ -421,7 +423,9 @@ async def test_a_cancelled_event_handler_neither_commits_nor_fails(
         row = {"schedule": mode, "last_enqueued_at": NOW}
         await insert(ctx.connection, EFFECTS, row, tenant_id=ctx.tenant_id)
         started.set()
-        if mode == "swallow":
+        if mode == "pass":
+            await asyncio.sleep(600)
+        elif mode == "swallow":
             with contextlib.suppress(asyncio.CancelledError):
                 await asyncio.sleep(600)
         else:
@@ -458,6 +462,8 @@ async def test_a_cancelled_event_handler_neither_commits_nor_fails(
 
     assert await probes.committed() == []
     assert await probes.deliveries() == 0
+    if mode == "pass":
+        assert "failed for event" not in caplog.text
 
 
 async def test_a_crash_during_the_drain_is_reported_past_a_stuck_handler(
