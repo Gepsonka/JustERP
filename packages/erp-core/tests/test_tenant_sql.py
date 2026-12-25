@@ -391,9 +391,19 @@ ACCEPTED: dict[str, str] = {
 }
 
 
-# The kernel has no tenant functions left (issue #362 moved them to Python);
-# the examples use a module-style one.
-register_tenant_function("quality.member_directory", tenant_arg=0)
+@pytest.fixture(autouse=True)
+def member_directory(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """A module-style tenant function for the examples, in a registry of their own.
+
+    The kernel has no tenant functions left (issue #362 moved them to
+    Python). The registration goes into a copy of the process-wide registry,
+    which is restored after each test.
+    """
+    monkeypatch.setattr(tenant_sql, "_registered_functions", dict(tenant_sql._registered_functions))
+    tenant_sql.analyze.cache_clear()
+    register_tenant_function("quality.member_directory", tenant_arg=0)
+    yield
+    tenant_sql.analyze.cache_clear()
 
 
 @pytest.mark.parametrize("name", sorted(REFUSED))

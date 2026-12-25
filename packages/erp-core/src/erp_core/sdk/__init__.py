@@ -46,6 +46,10 @@ Surface:
   malformed queue), and :func:`publishing_transaction` is the
   ``connection.transaction()`` whose ``meta_changed`` / ``outbox_events``
   messages go out after it commits (:mod:`erp_core.data.publish`);
+- **member addresses** (since 1.5.0) — :func:`member_emails`: the sign-in
+  addresses of a tenant's role holders, in one lookup
+  (:mod:`erp_core.kernel.directory`). Modules read sign-in data only through
+  it, never through :mod:`erp_core.identity`;
 - **SQL building blocks** for module aggregates — :mod:`erp_core.sdk.query`;
 - **HTTP helpers** for module routes — :mod:`erp_core.sdk.http`.
 
@@ -103,6 +107,7 @@ from erp_core.engine import EngineHandle
 from erp_core.hooks import HookContext, HookRegistry
 from erp_core.kernel.audit import audit_scrub, audit_table, unaudit_table
 from erp_core.kernel.catalog_hooks import ensure_catalog_hooks
+from erp_core.kernel.directory import member_emails
 from erp_core.kernel.document_guards import register_document_rules
 from erp_core.modules.features import FeaturesView
 from erp_core.queue import QueueError
@@ -181,6 +186,7 @@ __all__ = [
     "insert",
     "insert_many",
     "list_documents",
+    "member_emails",
     "patch_document",
     "permission_bundle",
     "publishing_transaction",
@@ -200,7 +206,7 @@ __all__ = [
 ]
 
 #: Version of this surface (semver): bump minor to add, major to break.
-SDK_VERSION = "1.4.0"
+SDK_VERSION = "1.5.0"
 
 
 # ---------------------------------------------------------------------------

@@ -48,10 +48,11 @@ SMTP comes from `JUSTERP_SMTP_*` environment settings only — no
 secret ever lands in the database (the outbox stores the rendered
 subject and body, never credentials). The recipient address is read
 at send time by `erp_notifications.service.recipient_email(conn,
-tenant_id=..., user_id=...)`: only a user holding a role in that tenant
-gets an address, and the address comes from the sign-in service through
-the identity directory (`erp_core.identity`, the sidecar's internal API;
-identity data lives in its own database, ADR 0012), so the worker needs
+tenant_id=..., user_id=...)`, and `notify` resolves all its email
+recipients in one lookup, both through the SDK's `member_emails`
+(`erp_core.kernel.directory`): only a user holding a role in that tenant
+gets an address, and the address comes from the sign-in service's internal
+API (identity data lives in its own database, ADR 0012), so the worker needs
 `AUTH_INTERNAL_URL` and `AUTH_INTERNAL_SECRET`. The engine enqueues the email in
 its own transaction: its component declaration
 (`erp_core.data.components`) lets it send to `queue.q_*` but never read

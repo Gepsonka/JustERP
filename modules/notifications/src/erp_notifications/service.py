@@ -23,8 +23,7 @@ from typing import Any, Final
 from uuid import UUID
 
 from erp_core import errors
-from erp_core.identity import get_identity_directory
-from erp_core.sdk import NOW, Excluded, Table, insert, insert_many, upsert
+from erp_core.sdk import NOW, Excluded, Table, insert, insert_many, member_emails, upsert
 from erp_core.tables import USER_VIEW_SETTINGS
 
 from erp_notifications import defaults, templates
@@ -35,17 +34,9 @@ async def recipient_email(connection: Any, *, tenant_id: UUID, user_id: UUID) ->
     """A member's address from the sign-in service (was ``notifications.recipient_email``).
 
     Only a user holding a role in ``tenant_id`` gets one: never another
-    tenant's member, never a stranger (issue #362).
+    tenant's member, never a stranger (issue #362; :func:`erp_core.sdk.member_emails`).
     """
-    member = await connection.fetchval(
-        "SELECT EXISTS (SELECT 1 FROM core.user_role WHERE tenant_id = $1 AND user_id = $2)",
-        tenant_id,
-        user_id,
-    )
-    if not member:
-        return None
-    identity = await get_identity_directory().user(user_id)
-    return identity.email if identity is not None else None
+    return (await member_emails(connection, tenant_id, [user_id])).get(user_id)
 
 
 __all__ = [
@@ -57,6 +48,7 @@ __all__ = [
     "NotifyResult",
     "email_opted_out",
     "notify",
+    "recipient_email",
     "resolve_template",
     "set_email_opt_out",
 ]
@@ -446,11 +438,18 @@ async def notify(
 
     emails: list[dict[str, Any]] = []
     if CHANNEL_EMAIL in wanted_channels:
-        for item in created:
+        mailed = [
+            item
+            for item in created
+            if not await email_opted_out(connection, tenant_id=tenant_id, user_id=item["user_id"])
+        ]
+        # Every address in one lookup, not one sidecar call per recipient.
+        addresses = await member_emails(
+            connection, tenant_id, [UUID(str(item["user_id"])) for item in mailed]
+        )
+        for item in mailed:
             recipient = item["user_id"]
-            if await email_opted_out(connection, tenant_id=tenant_id, user_id=recipient):
-                continue
-            address = await recipient_email(connection, tenant_id=tenant_id, user_id=recipient)
+            address = addresses.get(UUID(str(recipient)))
             if not address or "\r" in address or "\n" in address:
                 email_row = await insert(
                     connection,

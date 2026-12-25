@@ -14,16 +14,21 @@ The rules the SQL function held:
 * a member the sign-in service does not know is left out (the old inner
   join on ``identity."user"``);
 * rows are ordered by address.
+
+:func:`member_emails` is the narrow read modules get through the SDK
+(:func:`erp_core.sdk.member_emails`, was ``notifications.recipient_email``):
+addresses of the tenant's role holders only, in one lookup.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any, Final
 from uuid import UUID
 
 from erp_core.identity import get_identity_directory
 
-__all__ = ["list_tenant_users"]
+__all__ = ["list_tenant_users", "member_emails"]
 
 _MEMBERS_SQL: Final = """
 SELECT
@@ -85,3 +90,27 @@ async def list_tenant_users(
         members.append(member)
     members.sort(key=lambda member: (member["email"], str(member["user_id"])))
     return members
+
+
+async def member_emails(
+    connection: Any, tenant_id: UUID, user_ids: Iterable[UUID]
+) -> dict[UUID, str]:
+    """The sign-in addresses of those of ``user_ids`` who hold a role in ``tenant_id``.
+
+    Never another tenant's member and never a stranger: ids without a role
+    in the tenant, and ids the sign-in service does not know, are left out.
+    One query and one sidecar lookup however many ids are asked for.
+    """
+    wanted = sorted({UUID(str(user_id)) for user_id in user_ids}, key=str)
+    if not wanted:
+        return {}
+    rows = await connection.fetch(
+        "SELECT DISTINCT user_id FROM core.user_role WHERE tenant_id = $1 AND user_id = ANY($2)",
+        tenant_id,
+        wanted,
+    )
+    members = [UUID(str(row["user_id"])) for row in rows]
+    if not members:
+        return {}
+    known = await get_identity_directory().users(members)
+    return {user_id: known[user_id].email for user_id in members if user_id in known}

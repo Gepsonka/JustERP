@@ -5,7 +5,9 @@ now identity lives in the sign-in service's own database and the rules are
 Python:
 
 * :func:`erp_core.kernel.claims.token_claims` (was ``core.token_claims``);
-* :func:`erp_core.kernel.directory.list_tenant_users` (was ``core.list_tenant_users``);
+* :func:`erp_core.kernel.directory.list_tenant_users` (was ``core.list_tenant_users``)
+  and :func:`~erp_core.kernel.directory.member_emails` (was
+  ``notifications.recipient_email``);
 * :func:`erp_core.kernel.invitations.check_invitation_acceptance`
   (was ``core.check_invitation_acceptance``);
 * the kernel write hook that refuses a ``core."user"`` row the sign-in
@@ -19,7 +21,7 @@ from __future__ import annotations
 
 import os
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterable
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -27,9 +29,10 @@ import asyncpg
 import pytest
 from erp_core import errors
 from erp_core.data import insert
+from erp_core.identity import IdentityUser, get_identity_directory, set_identity_directory
 from erp_core.kernel.access_guards import register_kernel_guards
 from erp_core.kernel.claims import token_claims
-from erp_core.kernel.directory import list_tenant_users
+from erp_core.kernel.directory import list_tenant_users, member_emails
 from erp_core.kernel.invitations import check_invitation_acceptance
 from erp_core.tables import USER
 from erp_core.testing import create_identity_user, delete_identity_user
@@ -247,11 +250,55 @@ async def test_directory_leaves_out_users_without_a_role_in_the_tenant(world: Wo
     assert await list_tenant_users(world.conn, world.tenant_a, user_id=world.bob) == []
 
 
+async def _profiles(world: World, tenant: UUID, name: str) -> tuple[UUID, UUID]:
+    """A role profile and a module profile named ``name`` in ``tenant``."""
+    role_profile = await world.conn.fetchval(
+        "INSERT INTO core.role_profile (tenant_id, name) VALUES ($1, $2) RETURNING id", tenant, name
+    )
+    module_profile = await world.conn.fetchval(
+        "INSERT INTO core.module_profile (tenant_id, name) VALUES ($1, $2) RETURNING id",
+        tenant,
+        name,
+    )
+    return role_profile, module_profile
+
+
+async def _assign(world: World, tenant: UUID, user: UUID, profiles: tuple[UUID, UUID]) -> None:
+    """Assign both profiles as rows of ``tenant`` (raw: no tenant check runs)."""
+    role_profile, module_profile = profiles
+    await world.conn.execute(
+        "INSERT INTO core.user_role_profile (tenant_id, user_id, profile_id) VALUES ($1, $2, $3)",
+        tenant,
+        user,
+        role_profile,
+    )
+    await world.conn.execute(
+        "INSERT INTO core.user_module_profile (tenant_id, user_id, profile_id) VALUES ($1, $2, $3)",
+        tenant,
+        user,
+        module_profile,
+    )
+
+
 async def test_directory_shows_only_the_tenants_own_roles(world: World) -> None:
     await _grant(world.conn, world.tenant_a, world.alice, world.clerk_a, "1 day")
     await _grant(world.conn, world.tenant_b, world.alice, world.admin_b, "1 day")
     [row] = await list_tenant_users(world.conn, world.tenant_a)
     assert row["roles"] == ["Clerk"]
+
+
+async def test_directory_shows_only_the_tenants_own_profiles(world: World) -> None:
+    await _grant(world.conn, world.tenant_a, world.alice, world.clerk_a, "1 day")
+    await _grant(world.conn, world.tenant_b, world.alice, world.admin_b, "1 day")
+    own = await _profiles(world, world.tenant_a, "Sales A")
+    other = await _profiles(world, world.tenant_b, "Sales B")
+    await _assign(world, world.tenant_a, world.alice, own)
+    await _assign(world, world.tenant_b, world.alice, other)
+    # A row of tenant A naming tenant B's profiles: never shown either.
+    await _assign(world, world.tenant_a, world.alice, other)
+    [row] = await list_tenant_users(world.conn, world.tenant_a)
+    assert row["role_profiles"] == ["Sales A"]
+    assert row["module_profiles"] == ["Sales A"]
 
 
 async def test_directory_leaves_out_members_the_sign_in_service_does_not_know(
@@ -282,6 +329,46 @@ async def test_directory_reads_the_membership_state(world: World) -> None:
     assert row["is_active"] is False
     assert row["user_type"] == "portal"
     assert row["deactivated_at"] is not None
+
+
+class _CountingDirectory:
+    """The installed directory, counting the bulk lookups that reach it."""
+
+    def __init__(self) -> None:
+        self.inner = get_identity_directory()
+        self.lookups = 0
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self.inner, name)
+
+    async def users(self, user_ids: Iterable[UUID]) -> dict[UUID, IdentityUser]:
+        self.lookups += 1
+        return await self.inner.users(user_ids)
+
+
+async def test_member_emails_are_the_tenants_role_holders_in_one_lookup(world: World) -> None:
+    ghost = uuid.uuid4()
+    await world.conn.execute('INSERT INTO core."user" (id) VALUES ($1)', ghost)
+    counting = _CountingDirectory()
+    set_identity_directory(counting)  # type: ignore[arg-type]
+    try:
+        await _grant(world.conn, world.tenant_a, world.alice, world.clerk_a, "1 day")
+        await _grant(world.conn, world.tenant_a, world.bob, world.viewer_a, "1 day")
+        await _grant(world.conn, world.tenant_b, world.carol, world.admin_b, "1 day")
+        await _grant(world.conn, world.tenant_a, ghost, world.clerk_a, "1 day")
+        emails = await member_emails(
+            world.conn, world.tenant_a, [world.alice, world.bob, world.carol, ghost, world.alice]
+        )
+        # Carol holds no role in tenant A; the ghost is unknown to the sign-in service.
+        assert emails == {world.alice: world.email("alice"), world.bob: world.email("bob")}
+        assert counting.lookups == 1
+        assert await member_emails(world.conn, world.tenant_a, [world.carol]) == {}
+        assert counting.lookups == 1
+    finally:
+        set_identity_directory(counting.inner)
+        await world.conn.execute("DELETE FROM core.user_role WHERE user_id = $1", ghost)
+        await world.conn.execute("DELETE FROM core.tenant_member WHERE user_id = $1", ghost)
+        await world.conn.execute('DELETE FROM core."user" WHERE id = $1', ghost)
 
 
 # ---------------------------------------------------------------------------

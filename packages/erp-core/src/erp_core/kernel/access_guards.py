@@ -73,6 +73,7 @@ from erp_core.data import (
     write_hooks,
 )
 from erp_core.data.write_hooks import WriteWhen
+from erp_core.identity import get_identity_directory
 from erp_core.kernel import KERNEL_NAME
 from erp_core.tables import (
     DOC_SHARE,
@@ -441,8 +442,6 @@ async def require_identity_user(event: WriteEvent) -> None:
     }
     if not wanted:
         return
-    from erp_core.identity import get_identity_directory
-
     known = await get_identity_directory().users(wanted)
     unknown = sorted(str(user_id) for user_id in wanted - set(known))
     if unknown:

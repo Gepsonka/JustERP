@@ -54,7 +54,9 @@ on a table module code may not reach: module code runs in engine
 transactions (a module's `cli.py` is CLI code), so it may use module schemas and the kernel tables the
 engine's declaration lists, but never the index registry, the migration
 ledgers, the queue archives or the sign-in service's data (its own
-identity database, reached only through `erp_core.identity`)
+identity database: modules read members' addresses through
+`sdk.member_emails` and never import `erp_core.identity`, which also ends
+sessions)
 (the declaration is `erp_core.data.components`; the same rule is checked
 at run time). These are lints for honest code, not a sandbox: in-process
 modules are trusted code. Run them locally with:
@@ -411,6 +413,18 @@ the engine. Since SDK 1.4.0:
   `connection.transaction()`, so those messages go out after the commit.
   A plain transaction still works: the messages then follow it and go out
   when it commits.
+
+## Member addresses
+
+The sign-in service owns users' addresses, in its own database. Since SDK
+1.5.0, `await sdk.member_emails(connection, tenant_id, user_ids)` returns
+`{user_id: address}` for those of `user_ids` who hold a role in
+`tenant_id`, in one lookup however many ids you pass. Another tenant's
+member, a user without a role and an id the sign-in service does not know
+are left out. A sign-in service that cannot be reached raises
+`errors.IntegrationError`, so the caller's transaction rolls back. This is
+the only sign-in data the SDK exposes: modules never import
+`erp_core.identity`.
 
 ## Testing without a database
 
