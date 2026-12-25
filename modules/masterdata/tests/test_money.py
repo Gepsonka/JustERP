@@ -46,7 +46,7 @@ async def tenant() -> AsyncIterator[UUID]:
         await ensure_fixtures(conn, tenant_id=tenant_id, user_id=user_id)
         yield tenant_id
     finally:
-        for table in ("currency_rate", "currency", "uom_conversion", "uom", "country"):
+        for table in ("country", "currency_rate", "currency", "uom_conversion", "uom"):
             await conn.execute(f"DELETE FROM masterdata.{table} WHERE tenant_id = $1", tenant_id)
         await conn.execute('DELETE FROM core."user" WHERE id = $1', user_id)
         await conn.execute("DELETE FROM core.tenant WHERE id = $1", tenant_id)

@@ -54,3 +54,17 @@ fields:
     default: true
     in_list_view: true
     in_filter: true
+
+checks:
+  - name: ck_country_alpha2_format # ISO 3166-1
+    expression: alpha2 ~ '^[A-Z]{2}$'
+  - name: ck_country_alpha3_format
+    expression: alpha3 ~ '^[A-Z]{3}$'
+  - name: ck_country_numeric_format
+    expression: numeric_code IS NULL OR numeric_code ~ '^[0-9]{3}$'
+
+indexes:
+  - name: uq_country_tenant_id_alpha3
+    columns: [alpha3]
+    unique: true
+    where: deleted_at IS NULL
