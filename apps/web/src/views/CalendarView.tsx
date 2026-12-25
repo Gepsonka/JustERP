@@ -194,7 +194,7 @@ function CalendarHeader({
             : anchor.toLocaleDateString(undefined, { dateStyle: "medium" })}
         </p>
       </div>
-      <div className="flex shrink-0 flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2 md:shrink-0">
         <div role="group" aria-label="Calendar mode" className="flex gap-1">
           {(["month", "week", "day"] as const).map((candidate) => (
             <Button
@@ -397,7 +397,7 @@ function DayCell({
           data-testid={`create-event-${dayKeyOfDate(date)}`}
           aria-label={`Create event on ${date.toLocaleDateString(undefined, { dateStyle: "medium" })}`}
           onClick={() => onCreate(date)}
-          className="inline-flex min-h-[28px] min-w-[28px] items-center justify-center rounded-md text-base leading-none text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="inline-flex min-h-[28px] min-w-[28px] max-md:min-h-[44px] max-md:min-w-[44px] items-center justify-center rounded-md text-base leading-none text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <span aria-hidden="true">+</span>
         </button>

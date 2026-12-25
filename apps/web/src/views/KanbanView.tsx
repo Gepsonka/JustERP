@@ -34,7 +34,7 @@ import {
   orderColumns,
   parseKanbanConfig,
 } from "./kanban.js";
-import { formatCellValue } from "./ListView.js";
+import { formatCellValue } from "./listColumns.js";
 
 /** Status tone mirrors the list's select cells (keyword-based, neutral fallback). */
 function toneForValue(value: string): "success" | "info" | "danger" | "neutral" {
@@ -476,7 +476,7 @@ function BoardCard({
                   <button
                     type="button"
                     aria-label={`Move ${title} to another column`}
-                    className="inline-flex min-h-[32px] min-w-[32px] shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="inline-flex min-h-[32px] min-w-[32px] max-md:min-h-[44px] max-md:min-w-[44px] shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <MoreHorizontal className="size-4" aria-hidden="true" />
                   </button>
