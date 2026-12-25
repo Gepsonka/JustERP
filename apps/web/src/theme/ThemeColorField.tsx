@@ -65,7 +65,7 @@ export function ThemeColorField({
             <input
               id={`theme-${token}-${mode}`}
               type="color"
-              className="size-9 shrink-0 cursor-pointer rounded-md border border-input bg-background"
+              className="size-9 shrink-0 cursor-pointer max-md:size-11 rounded-md border border-input bg-background"
               value={toColorInput(effectiveValue === "" ? rawValue : effectiveValue)}
               onChange={(event) => onSetColor(token, mode, event.target.value)}
             />

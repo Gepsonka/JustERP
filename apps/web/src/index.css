@@ -4,3 +4,14 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+/*
+ * Phones: the title bar, the tab bar and a form's action bar are sticky, so
+ * a focused field or an in-page jump must stop short of them.
+ */
+@media not all and (min-width: 768px) {
+  html {
+    scroll-padding-top: 4.5rem;
+    scroll-padding-bottom: 10rem;
+  }
+}

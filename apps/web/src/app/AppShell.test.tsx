@@ -154,6 +154,30 @@ describe("AppShell", () => {
     expect(clearLinkLabelCache).toHaveBeenCalled();
   });
 
+  it("reaches from the phone drawer what wide screens keep in the header", async () => {
+    const user = userEvent.setup();
+    useShellBackend();
+    server.use(
+      http.get("/api/v1/me", () =>
+        HttpResponse.json({ user_id: "user-1", tenant_id: "tenant-1", roles: ["Tenant Admin"] }),
+      ),
+    );
+    renderShell("/app/test.Customer");
+    expect(await screen.findByRole("heading", { name: "Customer" })).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Open header menu" }));
+    const menu = await screen.findByRole("dialog", { name: "Header menu" });
+    for (const name of ["Profile", "Users", "Access control", "Theme", "Workflows"]) {
+      expect(within(menu).getByRole("link", { name })).toBeInTheDocument();
+    }
+    await user.click(within(menu).getByRole("button", { name: /Toggle theme/ }));
+    expect(document.documentElement.dataset.theme).toBe("light");
+    await user.click(within(menu).getByRole("link", { name: "Apps" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Header menu" })).not.toBeInTheDocument(),
+    );
+  });
+
   it("falls back to the entity list while navigation 404s", async () => {
     // First match wins: the override goes before the fake backend.
     server.resetHandlers();
