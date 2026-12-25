@@ -39,7 +39,7 @@ import asyncio
 import contextlib
 import logging
 import weakref
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Coroutine, Sequence
 from contextlib import asynccontextmanager
 from typing import Any, Final
 
@@ -50,6 +50,7 @@ from erp_core.data.connection import TenantConnection
 __all__ = [
     "Publication",
     "PublishScope",
+    "finish_despite_cancellation",
     "publish",
     "publishing_transaction",
     "register_coalescer",
@@ -179,21 +180,33 @@ class PublishScope:
                 for payload in payloads:
                     outer.record(channel, payload)
             return
-        send = asyncio.ensure_future(_send(self._raw, self.pending()))
-        try:
-            await asyncio.shield(send)
-        except asyncio.CancelledError:
-            # Never hand back a connection with the statement in flight
-            # (a repeated cancellation waits on as well).
-            while not send.done():
-                with contextlib.suppress(asyncio.CancelledError):
-                    await asyncio.wait({send})
-            failure = None if send.cancelled() else send.exception()
-            if failure is not None:
-                logger.error(  # noqa: TRY400 - the failure is the send task's, not the current one
-                    "publishing failed while the caller was cancelled", exc_info=failure
-                )
-            raise
+        await finish_despite_cancellation(
+            _send(self._raw, self.pending()), description="publishing"
+        )
+
+
+async def finish_despite_cancellation(work: Coroutine[Any, Any, None], *, description: str) -> None:
+    """Run ``work`` to its end even when the calling task is cancelled.
+
+    For statements whose outcome must be known, and whose connection must be
+    idle again, before the caller goes on (a repeated cancellation waits on
+    as well). The cancellation is raised once ``work`` has finished; a
+    failure of ``work`` meanwhile is logged as ``description``, since the
+    cancellation is what propagates.
+    """
+    task = asyncio.ensure_future(work)
+    try:
+        await asyncio.shield(task)
+    except asyncio.CancelledError:
+        while not task.done():
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.wait({task})
+        failure = None if task.cancelled() else task.exception()
+        if failure is not None:
+            logger.error(  # noqa: TRY400 - the failure is the task's, not the current one
+                "%s failed while the caller was cancelled", description, exc_info=failure
+            )
+        raise
 
 
 async def _send(raw: Any, messages: Sequence[Publication]) -> None:

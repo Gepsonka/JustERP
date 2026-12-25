@@ -31,7 +31,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from erp_core.data.components import Component, acting_as
 from erp_core.data.connection import TenantConnection
-from erp_core.data.publish import PublishScope
+from erp_core.data.publish import PublishScope, finish_despite_cancellation
 from erp_core.data.writes import update
 from erp_core.kernel.audit import audit_actor
 from erp_core.kernel.catalog_hooks import ensure_catalog_hooks
@@ -67,9 +67,10 @@ logger = logging.getLogger(__name__)
 #: every use is still annotated at our boundary.)
 type EngineConnection = asyncpg.Connection | asyncpg.pool.PoolConnectionProxy
 
-#: Callbacks run after the transaction commits (§11 step 17: cache busts,
-#: realtime hints). They run outside any transaction, so callbacks that need
-#: the database must acquire their own connection.
+#: Callbacks run after the transaction commits (§11 step 18: cache busts,
+#: realtime hints). They run after the transaction's connection went back to
+#: the pool, so callbacks that need the database acquire their own. A request
+#: answers only after they finished: keep them short.
 AfterCommitCallback = Callable[[], "Awaitable[None] | None"]
 
 
@@ -389,6 +390,37 @@ async def current_roles_for(
     return tuple(str(row["name"]) for row in rows)
 
 
+async def _commit(transaction: asyncpg.transaction.Transaction, publishes: PublishScope) -> None:
+    """Commit, then send what the transaction published.
+
+    Runs to its end even when the task is cancelled: interrupting a
+    ``COMMIT`` leaves its outcome unknown, and a commit that went through
+    must still publish. Raises only when the commit itself failed.
+    """
+
+    async def _commit_and_publish() -> None:
+        try:
+            await transaction.commit()
+        except BaseException:
+            publishes.rolled_back()
+            raise
+        await publishes.committed()
+
+    await finish_despite_cancellation(_commit_and_publish(), description="commit")
+
+
+async def _release_committed(pool: asyncpg.Pool, connection: EngineConnection) -> None:
+    """Return a connection whose transaction committed.
+
+    A connection lost after the commit fails its reset here. The pool has
+    already discarded it, and the saved work must not be reported as failed.
+    """
+    try:
+        await pool.release(connection)
+    except Exception:
+        logger.exception("releasing a connection after its commit failed; continuing")
+
+
 @asynccontextmanager
 async def engine_transaction_for(
     *,
@@ -405,7 +437,9 @@ async def engine_transaction_for(
     connection is scoped to ``tenant_id`` (§6.4). Commits on clean exit (running
     ``after_commit`` callbacks) and rolls back on any exception, in which
     case callbacks never run and the rollback discards everything written in
-    the transaction, including audit and outbox rows.
+    the transaction, including audit and outbox rows. A cancellation during
+    the commit takes effect after it, so the work is either saved and
+    published or rolled back; once it is saved, only a cancellation raises.
     """
     resolved_pool = pool if pool is not None else await get_pool()
     connection = await resolved_pool.acquire()
@@ -428,16 +462,12 @@ async def engine_transaction_for(
             publishes.rolled_back()
             await transaction.rollback()
             raise
-        else:
-            try:
-                await transaction.commit()
-            except BaseException:
-                publishes.rolled_back()
-                raise
-            await publishes.committed()
-            await tx._run_after_commit()
-    finally:
+        await _commit(transaction, publishes)
+    except BaseException:
         await resolved_pool.release(connection)
+        raise
+    await _release_committed(resolved_pool, connection)
+    await tx._run_after_commit()
 
 
 @asynccontextmanager
@@ -472,16 +502,12 @@ async def engine_transaction_for_job(
             publishes.rolled_back()
             await transaction.rollback()
             raise
-        else:
-            try:
-                await transaction.commit()
-            except BaseException:
-                publishes.rolled_back()
-                raise
-            await publishes.committed()
-            await tx._run_after_commit()
-    finally:
+        await _commit(transaction, publishes)
+    except BaseException:
         await resolved_pool.release(connection)
+        raise
+    await _release_committed(resolved_pool, connection)
+    await tx._run_after_commit()
 
 
 async def update_active_tenant(tx: EngineTransaction, *, user_id: UUID, tenant_id: UUID) -> None:

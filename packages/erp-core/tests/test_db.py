@@ -6,6 +6,7 @@ seeds its own tenant/users under unique ids and deletes them afterwards.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -16,10 +17,13 @@ import asyncpg
 import pytest
 import pytest_asyncio
 from erp_core.data import Table, TenantConnection, TenantScopeError, insert
+from erp_core.data.publish import publish
 from erp_core.db import (
+    EngineTransaction,
     MembershipRevokedError,
     close_pool,
     engine_transaction_for,
+    get_pool,
 )
 from erp_core.kernel.audit import current_actor
 from erp_core.testing import create_identity_user, delete_identity_user
@@ -323,6 +327,101 @@ async def test_after_commit_skipped_on_rollback(seed: SeedState, _pool_teardown:
             raise RuntimeError("boom")
 
     assert calls == []
+
+
+async def test_after_commit_runs_once_the_connection_is_back(
+    seed: SeedState, _pool_teardown: None
+) -> None:
+    """A callback may take a connection without the request holding a second one."""
+    member = await seed.make_user_tenant()
+    pool = await get_pool()
+    idle: list[bool] = []
+    async with engine_transaction_for(
+        user_id=str(member.user_id), tenant_id=str(member.tenant_id)
+    ) as tx:
+        tx.on_commit(lambda: idle.append(pool.get_idle_size() == pool.get_size()))
+
+    assert idle == [True]
+
+
+async def _insert_company(tx: EngineTransaction, tenant_id: UUID) -> None:
+    await insert(
+        tx.connection,
+        _COMPANY,
+        {"name": "T409", "company_name": "Commit"},
+        tenant_id=tenant_id,
+    )
+
+
+async def _companies(seed: SeedState, tenant_id: UUID) -> int:
+    count = await seed.admin.fetchval(
+        "SELECT count(*) FROM core.company WHERE tenant_id = $1", tenant_id
+    )
+    return int(count)
+
+
+async def test_a_connection_lost_after_the_commit_does_not_fail_the_save(
+    seed: SeedState, _pool_teardown: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    member = await seed.make_user_tenant()
+    pool = await get_pool()
+    calls: list[str] = []
+
+    async def _lost(_connection: object) -> None:
+        raise ConnectionResetError("lost while resetting")
+
+    async with engine_transaction_for(
+        user_id=str(member.user_id), tenant_id=str(member.tenant_id)
+    ) as tx:
+        await _insert_company(tx, member.tenant_id)
+        tx.on_commit(lambda: calls.append("ran"))
+        monkeypatch.setattr(pool, "_reset", _lost)
+
+    assert calls == ["ran"]
+    assert await _companies(seed, member.tenant_id) == 1
+
+
+async def test_cancellation_during_the_commit_still_saves_and_publishes(
+    seed: SeedState, _pool_teardown: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An interrupted COMMIT would leave its outcome unknown and publish nothing."""
+    member = await seed.make_user_tenant()
+    committing, proceed = asyncio.Event(), asyncio.Event()
+    real_commit = asyncpg.transaction.Transaction.commit
+    published: list[str] = []
+
+    async def _slow_commit(transaction: asyncpg.transaction.Transaction) -> None:
+        committing.set()
+        await proceed.wait()
+        await real_commit(transaction)
+
+    async def _record(_raw: object, messages: list[tuple[str, str]]) -> None:
+        published.extend(channel for channel, _ in messages)
+
+    monkeypatch.setattr(asyncpg.transaction.Transaction, "commit", _slow_commit)
+    monkeypatch.setattr("erp_core.data.publish._send", _record)
+
+    async def _save() -> None:
+        async with engine_transaction_for(
+            user_id=str(member.user_id), tenant_id=str(member.tenant_id)
+        ) as tx:
+            await _insert_company(tx, member.tenant_id)
+            await publish(tx.connection, "t409")
+
+    task = asyncio.create_task(_save())
+    async with asyncio.timeout(10):
+        await committing.wait()
+    task.cancel()
+    await asyncio.wait({task}, timeout=0.1)
+    assert not task.done(), "the commit was interrupted"
+    proceed.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert await _companies(seed, member.tenant_id) == 1
+    assert published == ["t409"]
+    pool = await get_pool()
+    assert pool.get_idle_size() == pool.get_size()
 
 
 async def test_revoked_user_membership_is_rejected(seed: SeedState, _pool_teardown: None) -> None:
