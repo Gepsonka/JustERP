@@ -37,7 +37,7 @@ import contextlib
 import json
 import logging
 import uuid
-from collections.abc import Callable, Coroutine, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Final, Literal
@@ -141,6 +141,29 @@ class HandlerContext:
         from erp_core.services import get_service_registry
 
         return get_service_registry()
+
+
+@dataclass(frozen=True, slots=True)
+class DetachedContext:
+    """What a ``transaction=False`` job receives: the tenant, no connection.
+
+    The job waits for other servers without holding a database connection and
+    opens a short engine transaction whenever it reads or writes.
+    """
+
+    tenant_id: UUID
+    event_id: UUID | None
+    engine_pool: asyncpg.Pool
+
+    @contextlib.asynccontextmanager
+    async def transaction(self) -> AsyncIterator[HandlerContext]:
+        """One tenant-scoped engine transaction, committed when the block ends."""
+        async with engine_transaction_for_job(
+            tenant_id=self.tenant_id, pool=self.engine_pool
+        ) as tx:
+            yield HandlerContext(
+                tenant_id=self.tenant_id, event_id=self.event_id, connection=tx.connection
+            )
 
 
 @dataclass(frozen=True, slots=True)
@@ -344,6 +367,45 @@ async def run_event_handler(
     return HandlerOutcome(disposition="ok")
 
 
+async def _run_detached(
+    ctx: DetachedContext,
+    call: Coroutine[Any, Any, object],
+    *,
+    handler_name: str,
+    attempts: int,
+    timeout_seconds: float,
+) -> HandlerOutcome:
+    """Run a ``transaction=False`` job; its delivery is recorded when it is done."""
+    if ctx.event_id is not None:
+        async with ctx.transaction() as tx:
+            finished = await tx.connection.fetchval(
+                "SELECT finished_at FROM events.handler_deliveries"
+                " WHERE tenant_id = $1 AND handler = $2 AND event_id = $3",
+                ctx.tenant_id,
+                handler_name,
+                ctx.event_id,
+            )
+        if finished is not None:
+            call.close()
+            return HandlerOutcome(disposition="skipped_done")
+    await _run_handler(call, timeout_seconds)
+    if ctx.event_id is not None:
+        async with ctx.transaction() as tx:
+            await upsert(
+                tx.connection,
+                HANDLER_DELIVERIES,
+                {
+                    "handler": handler_name,
+                    "event_id": ctx.event_id,
+                    "attempts": attempts,
+                    "finished_at": NOW,
+                },
+                conflict=["handler", "event_id"],
+                tenant_id=ctx.tenant_id,
+            )
+    return HandlerOutcome(disposition="ok")
+
+
 async def run_job_handler(
     engine_pool: asyncpg.Pool,
     *,
@@ -355,12 +417,15 @@ async def run_job_handler(
     attempts_made: int,
     policy: RetryPolicy,
     timeout_seconds: float,
+    transaction: bool = True,
 ) -> HandlerOutcome:
     """Run one ``@job`` function in the message's tenant context.
 
     With an ``event_id`` the run is claimed exactly like an event handler;
     without one there is no dedupe row, so the function must be idempotent
-    on business keys.
+    on business keys. ``transaction=False`` runs it on a
+    :class:`DetachedContext`: a finished delivery is still skipped, but
+    nothing marks a running one, so such a job is idempotent as well.
     """
     args = payload.get("args", [])
     kwargs = payload.get("kwargs", {})
@@ -370,6 +435,17 @@ async def run_job_handler(
         await _run_handler(fn(ctx, *args, **kwargs), timeout_seconds)
 
     try:
+        if not transaction:
+            detached = DetachedContext(
+                tenant_id=tenant_id, event_id=event_id, engine_pool=engine_pool
+            )
+            return await _run_detached(
+                detached,
+                fn(detached, *args, **kwargs),
+                handler_name=handler_name,
+                attempts=attempts_made + 1,
+                timeout_seconds=timeout_seconds,
+            )
         async with engine_transaction_for_job(tenant_id=tenant_id, pool=engine_pool) as tx:
             if event_id is not None:
                 claim = await _claim_delivery(
@@ -560,6 +636,7 @@ async def _process_job_message(
         attempts_made=attempts_made,
         policy=policy,
         timeout_seconds=spec.timeout_seconds,
+        transaction=spec.transaction,
     )
     if outcome.disposition == "retry":
         new_body = dict(body)

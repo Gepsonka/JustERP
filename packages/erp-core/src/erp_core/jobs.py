@@ -120,7 +120,8 @@ class JobSpec:
     """What ``@job`` stamps onto the function (``__job_spec__``).
 
     ``str(spec)`` is the job name, so module loading that only needs the
-    name keeps working unchanged.
+    name keeps working unchanged. ``transaction=False`` runs the job outside
+    a database transaction (see :func:`job`).
     """
 
     name: str
@@ -130,6 +131,7 @@ class JobSpec:
     base_delay_seconds: float = 5.0
     max_delay_seconds: float = 3600.0
     backoff: BackoffKind = "exponential"
+    transaction: bool = True
 
     def __str__(self) -> str:
         return self.name
@@ -247,6 +249,7 @@ def job(
     base_delay_seconds: float = 5.0,
     max_delay_seconds: float = 3600.0,
     backoff: BackoffKind = "exponential",
+    transaction: bool = True,
     registry: JobRegistry | None = None,
 ) -> Callable[[F], F]:
     """Declare a background job (``ARCHITECTURE.md`` §13.3).
@@ -255,6 +258,13 @@ def job(
     worker runs it as ``await fn(ctx, **args)`` inside the job's tenant
     context. Names are namespaced by module
     (``inventory.rebuild_stock_balances``).
+
+    A job normally runs inside one engine transaction (``ctx.connection``).
+    One that waits for another server declares ``transaction=False``: it then
+    holds no connection, and opens short transactions of its own with ``async
+    with ctx.transaction() as tx`` (``tx`` is the usual context, with
+    ``connection``, ``features`` and ``services``). What it committed stays
+    when it fails later and is retried, so it must be idempotent.
     """
 
     def decorate(target: F) -> F:
@@ -273,6 +283,7 @@ def job(
             base_delay_seconds=base_delay_seconds,
             max_delay_seconds=max_delay_seconds,
             backoff=resolved_backoff,
+            transaction=transaction,
         )
         target.__job_spec__ = spec  # type: ignore[attr-defined]
         (registry if registry is not None else _default_jobs).register(spec, target)
@@ -291,6 +302,7 @@ def scheduled(
     base_delay_seconds: float = 30.0,
     max_delay_seconds: float = 3600.0,
     backoff: BackoffKind = "exponential",
+    transaction: bool = True,
     registry: JobRegistry | None = None,
     schedule_registry: ScheduleRegistry | None = None,
 ) -> Callable[[F], F]:
@@ -299,7 +311,8 @@ def scheduled(
     The function is also registered as a plain job under the same name, so
     the scheduler fans out one job message per active tenant and the runner
     executes it through the normal path. The expression is parsed eagerly:
-    a typo fails at import, not at 2am.
+    a typo fails at import, not at 2am. ``transaction`` is the one of
+    :func:`job`.
     """
 
     def decorate(target: F) -> F:
@@ -319,6 +332,7 @@ def scheduled(
             base_delay_seconds=base_delay_seconds,
             max_delay_seconds=max_delay_seconds,
             backoff=resolved_backoff,
+            transaction=transaction,
         )
         target.__job_spec__ = job_spec  # type: ignore[attr-defined]
         schedule_spec = ScheduleSpec(
