@@ -429,7 +429,7 @@ async def cleanup_pilot_tenant(
     for table in ("item", "warehouse"):
         await admin.execute(f"DELETE FROM inventory.{table} WHERE tenant_id = $1", tenant_id)
     await admin.execute("DELETE FROM inventory.reorder_state WHERE tenant_id = $1", tenant_id)
-    for table in ("customer", "contact"):
+    for table in ("contact", "customer"):
         await admin.execute(f"DELETE FROM crm.{table} WHERE tenant_id = $1", tenant_id)
     await admin.execute("DELETE FROM events.outbox WHERE tenant_id = $1", tenant_id)
     await admin.execute("DELETE FROM core.naming_counter WHERE tenant_id = $1", tenant_id)

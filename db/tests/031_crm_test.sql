@@ -6,7 +6,7 @@
 -- hold (one primary contact per customer; customer e-mail unique per
 -- tenant), and the enum/range checks reject bad values.
 begin;
-select plan(19);
+select plan(21);
 
 select has_schema('crm', 'crm schema exists');
 select has_table('crm', 'customer', 'customer table exists');
@@ -34,8 +34,9 @@ select has_index('crm', 'customer', 'uq_customer_tenant_id_email',
 -- Every tenant insert defaults through the engine role; cross-tenant
 -- reads are the engine's concern (scoped by tenant_id in Python).
 select lives_ok(
-  $$insert into crm.customer (tenant_id, name, customer_name, owner_id, created_by, modified_by)
-     values ('11111111-1111-1111-1111-111111111111', 'CUST-00001', 'Tap Co',
+  $$insert into crm.customer (id, tenant_id, name, customer_name, owner_id, created_by, modified_by)
+     values ('22222222-2222-2222-2222-222222222222',
+             '11111111-1111-1111-1111-111111111111', 'CUST-00001', 'Tap Co',
              '11111111-1111-1111-1111-111111111111',
              '11111111-1111-1111-1111-111111111111',
              '11111111-1111-1111-1111-111111111111')$$,
@@ -100,6 +101,17 @@ select throws_ok(
              '11111111-1111-1111-1111-111111111111',
              '11111111-1111-1111-1111-111111111111')$$,
   '23505'::char(5), null::text, 'second primary contact for the same customer rejected');
+
+-- Links are composite foreign keys (#365): never into another tenant, and
+-- a linked record cannot be deleted.
+select throws_ok(
+  $$insert into crm.contact (tenant_id, name, contact_name, customer)
+     values ('33333333-3333-3333-3333-333333333333', 'CONT-00003', 'Tap Three',
+             '22222222-2222-2222-2222-222222222222')$$,
+  '23503'::char(5), null::text, 'a contact cannot link to another tenant''s customer');
+select throws_ok(
+  $$delete from crm.customer where id = '22222222-2222-2222-2222-222222222222'$$,
+  '23503'::char(5), null::text, 'a customer with contacts cannot be deleted');
 
 -- Every CRM row carries its tenant (isolation is the engine's job, #343).
 select col_not_null('crm', 'customer', 'tenant_id', 'every customer row carries its tenant');

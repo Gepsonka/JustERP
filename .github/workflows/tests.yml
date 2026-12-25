@@ -308,6 +308,13 @@ jobs:
           cp .env.example .env
           podman compose up -d --wait db rustfs
           uv run erp db migrate
+      # Issue #365: a module's schema is generated from its entity metadata.
+      # Builds a scratch database from the committed migrations and fails when
+      # it differs from the metadata, CHECKs and defaults included.
+      - name: schema drift (module metadata vs committed migrations)
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55433/justerp
+        run: uv run erp db check
       - name: install every module (the kernel syncs first)
         env:
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55433/justerp

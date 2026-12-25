@@ -10,7 +10,7 @@
 -- the invoice storage and guards. Real invoice tables are used and the
 -- file ends with a rollback, so nothing persists.
 begin;
-select plan(34);
+select plan(36);
 
 select has_schema('invoicing', 'invoicing schema exists');
 select has_table('invoicing', 'sales_invoice', 'sales invoice table exists');
@@ -43,7 +43,7 @@ select has_index('invoicing', 'purchase_invoice', 'ix_purchase_invoice_purchase_
 select has_index('invoicing', 'sales_invoice_line', 'ix_sales_invoice_line_order_line',
   'sales invoice lines index their source order line');
 
--- Multi-currency and tax columns and the shared finiteness predicate.
+-- Multi-currency and tax columns.
 select has_column('invoicing', 'sales_invoice', 'tax_account',
   'sales invoice carries a tax account');
 select has_column('invoicing', 'sales_invoice', 'exchange_rate',
@@ -52,11 +52,6 @@ select has_column('invoicing', 'purchase_invoice', 'base_currency',
   'purchase invoice records the base currency');
 select has_column('invoicing', 'sales_invoice_line', 'tax_rate',
   'sales invoice lines carry a tax rate');
-select has_function('invoicing', 'is_finite_amount', '{numeric}',
-  'money finiteness predicate exists');
-select ok(
-  not has_function_privilege('public', 'invoicing.is_finite_amount(numeric)', 'execute'),
-  'public cannot execute the money predicate');
 
 -- Lifecycle wiring (the audit trail is the engine's write hook, #357).
 select hasnt_trigger('invoicing', 'sales_invoice', 'lifecycle_immutable',
@@ -127,9 +122,39 @@ select throws_ok(
        '11111111-1111-1111-1111-111111111111',
        '11111111-1111-1111-1111-111111111111')$$,
   '23514'::char(5), null::text, 'due date before the posting date refused');
-select ok(
-  invoicing.is_finite_amount('NaN'::numeric) = false,
-  'NaN is not a finite money value');
+select throws_ok(
+  $$insert into invoicing.sales_invoice
+     (tenant_id, name, customer, posting_date, grand_total)
+     values ('11111111-1111-1111-1111-111111111111', 'SINV-47-NAN',
+       'ACME', '2026-02-10', 'NaN')$$,
+  '23514'::char(5), null::text, 'NaN is not a money value');
+select throws_ok(
+  $$insert into invoicing.sales_invoice
+     (tenant_id, name, customer, posting_date, grand_total)
+     values ('11111111-1111-1111-1111-111111111111', 'SINV-47-INF',
+       'ACME', '2026-02-10', 'Infinity')$$,
+  '23514'::char(5), null::text, 'Infinity is not a money value');
+
+select throws_ok(
+  $$insert into invoicing.sales_invoice
+     (tenant_id, name, customer, posting_date, exchange_rate)
+     values ('11111111-1111-1111-1111-111111111111', 'SINV-47-RATENAN',
+       'ACME', '2026-02-10', 'NaN')$$,
+  '23514'::char(5), null::text, 'NaN is not an exchange rate');
+select throws_ok(
+  $$insert into invoicing.purchase_invoice
+     (tenant_id, name, supplier, posting_date, exchange_rate)
+     values ('11111111-1111-1111-1111-111111111111', 'PINV-47-RATEINF',
+       'ACME', '2026-02-10', 'Infinity')$$,
+  '23514'::char(5), null::text, 'Infinity is not an exchange rate');
+
+-- The account links are foreign keys to the accounting module (#365).
+select throws_ok(
+  $$insert into invoicing.sales_invoice
+     (tenant_id, name, customer, posting_date, tax_account)
+     values ('11111111-1111-1111-1111-111111111111', 'SINV-47-ACCOUNT',
+       'ACME', '2026-02-10', 'dddddddd-dddd-dddd-dddd-dddddddddddd')$$,
+  '23503'::char(5), null::text, 'an unknown tax account is refused');
 select throws_ok(
   $$insert into invoicing.purchase_invoice
      (tenant_id, name, supplier, posting_date, status, owner_id, created_by, modified_by)

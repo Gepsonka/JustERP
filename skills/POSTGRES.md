@@ -15,10 +15,10 @@ Follow the `clean-code` principles. Application logic in Python belongs to `fast
 
 # Workflow
 
-1. **Read the current schema first:** `db/migrations/`, the relevant `modules/<name>/migrations/`, and `core.create_entity_table`. Check the Postgres and extension versions available (`select version();`, `\dx`) before using newer features.
+1. **Read the current schema first:** `db/migrations/`, the relevant `modules/<name>/migrations/`, and the entity YAML they are generated from (ADR 0013). Check the Postgres and extension versions available (`select version();`, `\dx`) before using newer features.
 2. **Design** the change: tables, constraints, composite tenant keys, indexes, triggers, grants. Think about tenant scoping, locking impact, and rollback.
-3. **Write a new migration file.** Never edit a migration that has been applied anywhere (pre-release exception, epic #329: until the first tagged release, historical platform migrations may be edited and development databases are recreated).
-4. **Test locally:** `erp db reset --yes` (a local database only: drops, recreates and migrates it from scratch), then `erp modules install --all`, then `erp db test` (pgTAP through `pg_prove`). `erp db status` lists applied, pending and changed platform migrations. `pnpm lint:files sql` runs sqlfluff (Postgres dialect, `.sqlfluff`) over migrations and pgTAP tests; never reformat an applied migration to satisfy it.
+3. **Write a new migration file.** For a module, change the entity YAML and run `erp db revision <module> -m <what>`, then review the file; the platform and the modules in `HAND_WRITTEN_MODULES` (`erp_cli.schema`, until part 2 of #365) are still written by hand. Never edit a migration that has been applied anywhere (pre-release exception, epic #329: until the first tagged release, historical platform migrations may be edited and development databases are recreated).
+4. **Test locally:** `erp db reset --yes` (a local database only: drops, recreates and migrates it from scratch), then `erp modules install --all`, then `erp db test` (pgTAP through `pg_prove`). `erp db check` proves that generated migrations match the metadata (CI runs it). `erp db status` lists applied, pending and changed platform migrations. `pnpm lint:files sql` runs sqlfluff (Postgres dialect, `.sqlfluff`) over migrations and pgTAP tests; never reformat an applied migration to satisfy it.
 5. **Check plans** for new or changed queries with `explain (analyze, buffers)` on realistic seeded data.
 6. **Report:** migration summary, locks taken, backfill strategy, tests run, follow-ups.
 
@@ -71,30 +71,35 @@ Follow the `clean-code` principles. Application logic in Python belongs to `fast
 
 # Entity Tables
 
-Always create entity tables through the core helper so standard columns, indexes (including the unique `(tenant_id, id)` index) and grants are consistent (the engine's kernel audit hook audits every entity table):
+A module's entity tables are **generated from its entity YAML** (ARCHITECTURE.md §6.3, ADR 0013): never write their `CREATE TABLE` by hand and never call a database function in a migration. Express every rule in the metadata, then run `erp db revision <module>`:
 
-```sql
-select core.create_entity_table(p_schema => 'inventory', p_table => 'stock_entry', p_is_child => false);
-
-alter table inventory.stock_entry
-  add column purpose      text not null,
-  add column posting_date date not null,
-  add column warehouse_id uuid not null,
-  add constraint ck_stock_entry_purpose
-    check (purpose in ('Material Receipt', 'Material Issue', 'Material Transfer')),
-  add constraint fk_stock_entry_warehouse_id
-    foreign key (tenant_id, warehouse_id) references inventory.warehouse (tenant_id, id);
-
-create index ix_stock_entry_tenant_id_posting_date
-  on inventory.stock_entry (tenant_id, posting_date desc);
+```yaml
+fields:
+  - name: purpose
+    type: select
+    required: true
+    options: { choices: [Material Receipt, Material Issue, Material Transfer] } # CHECK
+  - { name: posting_date, type: date, required: true }
+  - { name: warehouse, type: link, target: inventory.Warehouse, required: true } # composite foreign key
+  - { name: total_qty, type: quantity, read_only: true, column: { default: 0 } } # NOT NULL DEFAULT 0
+checks:
+  - name: ck_stock_entry_total_qty
+    expression: total_qty >= 0
+indexes:
+  - name: ix_stock_entry_posting_date # tenant_id is always the first key
+    columns: [{ column: posting_date, descending: true }]
 ```
+
+- **Review the generated file.** A rename appears as a drop plus an add, a new `NOT NULL` column needs its rows filled, a type change may need `USING`: finish those by hand, remove the `REVIEW` comment, then run `erp db check` (it fails while the comment is there).
+- **A construct the metadata cannot express** needs a new metadata key in `erp_core.schema.compiler`, not a hand-written statement: the drift check refuses what the metadata does not know.
+- **Modules not generated yet** (`HAND_WRITTEN_MODULES` in `erp_cli.schema`) still use `core.create_entity_table(schema, table, is_child)` plus `ALTER TABLE`. The only new module that may join that list is one with a `ledger` entity, because ledger tables are not generated yet.
 
 **Rules:**
 
 - **Every foreign key gets an index** (Postgres does not create one automatically).
 - **Every index on a tenant table leads with `tenant_id`** unless it is a primary key or a unique global identifier.
 - **Uniqueness is tenant-scoped:** `unique (tenant_id, name)`, never `unique (name)`.
-- **References between tenant tables are composite:** `foreign key (tenant_id, x_id) references <t> (tenant_id, id)`, so a row can never point at another tenant's row. A referenced plain table needs a `unique (tenant_id, id)` key (entity tables get it from the helper). Metadata link fields whose target may live in an optional module stay plain `uuid` columns; the engine validates them in the tenant.
+- **References between tenant tables are composite:** `foreign key (tenant_id, x_id) references <t> (tenant_id, id)`, so a row can never point at another tenant's row. A referenced plain table needs a `unique (tenant_id, id)` key (entity tables get it from the helper). The compiler emits them for links to the own module, the kernel and `depends` modules (`on_delete: restrict` by default); a link to a module behind `uses` stays a plain `uuid` column that the engine validates, and any other target fails the build.
 - **Constraints over code:** `not null`, `check`, `unique`, FKs express every rule the database can enforce.
 - **Child tables** reference the parent with `on delete cascade` (drafts only can be deleted; submitted documents are protected by kernel write hooks).
 - **Soft delete** (`deleted_at`) for master data; hard delete only for drafts.

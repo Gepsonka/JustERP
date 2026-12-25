@@ -54,6 +54,7 @@ __all__ = [
     "PlatformMigrationResult",
     "StatusRow",
     "apply_platform_migrations",
+    "database_of",
     "db_app",
     "discover_platform_migrations",
     "ensure_tracking_table",
@@ -62,6 +63,7 @@ __all__ = [
     "read_applied",
     "require_local_database",
     "reset_database",
+    "with_database",
 ]
 
 #: Session-level advisory lock serializing platform migrators per database.
@@ -328,11 +330,13 @@ def _ambiguous_host(database_url: str) -> str | None:
     return None
 
 
-def _database_of(database_url: str) -> str:
+def database_of(database_url: str) -> str:
+    """The database name in ``database_url``."""
     return urlsplit(database_url).path.lstrip("/")
 
 
-def _with_database(database_url: str, database: str) -> str:
+def with_database(database_url: str, database: str) -> str:
+    """``database_url`` pointed at another database of the same server."""
     parts = urlsplit(database_url)
     return urlunsplit((parts.scheme, parts.netloc, f"/{database}", parts.query, parts.fragment))
 
@@ -358,7 +362,7 @@ def require_local_database(database_url: str) -> str:
             f"refusing to reset a database on {', '.join(remote) or 'an unknown host'}:"
             " `erp db reset` is for local development databases only"
         )
-    database = _database_of(database_url)
+    database = database_of(database_url)
     if not _SAFE_DATABASE_RE.match(database):
         raise PlatformMigrationError(f"refusing to reset database {database!r}: not a plain name")
     if database in _PROTECTED_DATABASES:
@@ -372,7 +376,7 @@ def require_local_database(database_url: str) -> str:
 async def reset_database(database_url: str) -> None:
     """Drop and recreate the local database ``database_url`` names (roles stay)."""
     database = require_local_database(database_url)
-    maintenance = await asyncpg.connect(_with_database(database_url, "postgres"))
+    maintenance = await asyncpg.connect(with_database(database_url, "postgres"))
     try:
         await maintenance.execute(f'drop database if exists "{database}" with (force)')
         await maintenance.execute(f'create database "{database}"')
@@ -390,7 +394,7 @@ async def ensure_database(database_url: str) -> bool:
     it, so the creating role owns it (issue #362: the identity database next
     to the main one).
     """
-    database = _database_of(database_url)
+    database = database_of(database_url)
     if not _SAFE_DATABASE_RE.match(database):
         raise PlatformMigrationError(f"refusing to create database {database!r}: not a plain name")
     try:
@@ -400,7 +404,7 @@ async def ensure_database(database_url: str) -> bool:
     else:
         await existing.close()
         return False
-    maintenance = await asyncpg.connect(_with_database(database_url, "postgres"))
+    maintenance = await asyncpg.connect(with_database(database_url, "postgres"))
     try:
         await maintenance.execute(f'create database "{database}"')
     finally:
@@ -515,7 +519,7 @@ def _run_migrate(database_url: str, migrations_dir: Path, identity_url: str = ""
             # holds `core`, which catches an identity URL with unknown facts.
             asyncio.run(refuse_identity_on_main(database_url, identity))
             if label == "identity" and asyncio.run(ensure_database(url)):
-                typer.echo(f"identity: created database {_database_of(url)!r}")
+                typer.echo(f"identity: created database {database_of(url)!r}")
             result = asyncio.run(_migrate(url, directory))
         except PlatformMigrationError as exc:
             typer.echo(f"error: {label}: {exc}", err=True)

@@ -39,20 +39,16 @@ Rules, enforced by the metadata sync (loader) and again by the compiler:
 
 ## Storage: one row per tenant
 
-Module migrations put the uniqueness in the database with the platform
-helper (migration `0023`):
+`singleton: true` in the entity YAML is all a module author writes: the
+generated migration (`erp db revision`,
+[ADR 0013](../adr/0013-generated-module-schemas.md)) holds a unique index on
+`(tenant_id)`, `ux_<table>_singleton_tenant`, so at most one live document
+exists per tenant.
 
-```sql
-select core.create_entity_table('billing', 'settings', false);
-alter table billing.settings add column mode text;
-select core.make_singleton('billing', 'settings');
-```
-
-`core.make_singleton(schema, table)` adds a unique index on
-`(tenant_id)` (idempotent), so at most one live document exists per
-tenant. It revokes nothing and grants nothing: table creation (standard
-indexes) stays in `create_entity_table`; the engine's
-audit hook covers every entity table.
+The kernel and the modules whose migrations are still hand-written (issue #365,
+part 2) get the same index from the platform helper of migration `0023`,
+`core.make_singleton(schema, table)`, called after
+`core.create_entity_table`.
 
 ## Endpoints
 

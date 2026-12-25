@@ -53,7 +53,11 @@ field list, so a patch that drops a dimension fails the compile):
 
 ## Wire the tables
 
-The module migration creates **two** tables. The entry table goes through
+Ledger tables are not generated from the metadata yet (planned, issue #365).
+Until they are, write the migrations of a module with a `ledger` entity by hand
+and add the module to `HAND_WRITTEN_MODULES` in
+`tools/erp-cli/src/erp_cli/schema.py`, so that `erp db check` does not compare
+it. The migration creates **two** tables. The entry table goes through
 the ledger helper (standard columns, unique `(tenant_id, id)`, engine grants, audit
 trigger and posting-link columns). Declaring `ledger` in the entity YAML
 makes the rows append-only: the kernel's ledger rule (a write hook,

@@ -47,8 +47,8 @@ required; everything else unlocks a capability:
 
 ## Entities (`metadata/entities/*.yaml`)
 
-Validated by `schemas/entity.schema.json`, then normalized by the sync
-(`_normalize_field`). The entity key is always `Module.Entity`
+Validated by `schemas/entity.schema.json`, which refuses unknown keys, then
+normalized by the sync (`_normalize_field`). The entity key is always `Module.Entity`
 (`quality.QualityCheck`).
 
 | Field           | Type     | What it does                                                                                                                                                |
@@ -66,6 +66,8 @@ Validated by `schemas/entity.schema.json`, then normalized by the sync
 | `title_field`   | string   | Field shown as the document title                                                                                                                           |
 | `search_fields` | string[] | Fields the search endpoint matches                                                                                                                          |
 | `fields`        | object[] | Field definitions (below)                                                                                                                                   |
+| `checks`        | object[] | `{name, expression}`: conditions over the row's own columns (see [Database schema](#database-schema))                                                       |
+| `indexes`       | object[] | `{name, columns, unique?, where?}`: extra indexes (see [Database schema](#database-schema))                                                                 |
 
 Field flags (`_normalize_field`):
 
@@ -84,6 +86,8 @@ Field flags (`_normalize_field`):
 | `personal_data`                 | boolean | `false`                                            | GDPR personal data: replaced by the compliance anonymization job (§19, issue #71) |
 | `in_list_view` / `in_filter`    | boolean | `false`                                            | Shown in lists / offered as a filter                                              |
 | `ignore_user_permissions`       | boolean | `false`                                            | _(link)_ exempt from User Permission scoping                                      |
+| `on_delete`                     | string  | `restrict`                                         | _(link)_ `restrict`, `cascade` or `set_null` when the linked record is deleted    |
+| `column`                        | mapping | —                                                  | `{default, nullable}` where the database column differs from the field            |
 
 Field types: `data`, `text`, `long_text`, `rich_text`, `int`, `decimal`,
 `currency`, `percent`, `quantity`, `check`, `date`, `datetime`, `time`,
@@ -227,15 +231,107 @@ submit/cancel hooks and emit `workflow.{state}` and
 create, PATCH or import — only transitions move it — and per-state edit
 rights apply on the write path, not only in the UI.
 
+### Database schema
+
+The entity YAML is the only place a module describes its tables. `erp db
+revision` turns it into migrations ([below](#migrations-migrationssql)).
+
+Every table gets the platform columns (`id`, `tenant_id`, `name`, `docstatus`,
+`version`, `custom`, timestamps, ...), a unique `(tenant_id, id)` key and the
+default indexes; a child table (`is_child: true`) adds its parent linkage and
+is deleted with its parent. A field becomes:
+
+| In the YAML                                            | In the database                                                              |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------- |
+| `data`, `text`, `long_text`, `rich_text`, `select`     | `text`                                                                       |
+| `multi_select`                                         | `text[]`                                                                     |
+| `int`                                                  | `bigint`                                                                     |
+| `decimal`, `currency`, `percent`, `quantity`           | `numeric`                                                                    |
+| `check`                                                | `boolean not null`, `false` unless `default` says otherwise                  |
+| `date`, `datetime`, `time`                             | `date`, `timestamptz`, `time`                                                |
+| `link`, `dynamic_link`                                 | `uuid`                                                                       |
+| `json`                                                 | `jsonb`                                                                      |
+| `table`, `attachment`, `image`, `computed`             | no column                                                                    |
+| `required: true`                                       | `NOT NULL`                                                                   |
+| `default` (not for dates, times and links)             | `DEFAULT ... NOT NULL`                                                       |
+| `options.choices`                                      | a `CHECK`                                                                    |
+| `unique: true`                                         | a unique index per tenant that ignores deleted rows                          |
+| `link` to this module, the kernel, or one in `depends` | a foreign key that includes the tenant, with an index                        |
+| `link` to a module behind a `uses` feature             | no foreign key: the module may be absent, so only the engine checks the link |
+
+A link to any other module fails the build. `on_delete` says what deleting the
+linked record does: `restrict` (default: refused with a 409), `cascade` or
+`set_null`.
+
+Where the column should differ from what the form shows, a field takes a
+`column` block; rules over several fields and extra indexes go on the entity:
+
+```yaml
+fields:
+  - name: customer
+    type: link
+    target: crm.Customer # crm is in `depends`
+    required: true
+    on_delete: restrict
+  - name: grand_total
+    type: currency
+    read_only: true
+    column: { default: 0 } # NOT NULL DEFAULT 0, not a form default
+  - name: tax_status
+    type: select
+    options: { choices: [Business, Consumer] }
+    default: Business
+    column: { default: null } # the form suggests it, the column may stay empty
+
+checks:
+  - name: ck_order_due_date
+    expression: due_date IS NULL OR due_date >= order_date
+
+indexes:
+  - name: ix_order_order_date # tenant_id always comes first, do not list it
+    columns: [{ column: order_date, descending: true }]
+  - name: uq_order_reference
+    columns: [{ expression: lower(reference) }]
+    unique: true
+    where: reference IS NOT NULL AND deleted_at IS NULL
+```
+
+Names start with `ck_`, `ix_` or `uq_` and have at most 63 characters.
+Expressions may use the entity's own columns and Postgres's built-in
+functions. Write SQL keywords in upper case (`IS NOT NULL`, `AND`): the text is
+copied into the migration, which the SQL linter checks. Options, defaults and expressions may not contain tabs, line breaks
+or other control characters inside a text. A `table` field needs a child entity
+of the same module. The single-field indexes behind lists and filters are not listed
+here: the platform creates them for `in_list_view`, `in_filter` and
+`search_fields`.
+
 ## Migrations (`migrations/*.sql`)
 
-Forward-only, numbered (`0001_init.sql`, `0002_*.sql`, …). The platform
-verifies every migration's checksum before applying any of them and
-records each application in the module-migration ledger. Helpers live in
-the `core` schema — `core.create_entity_table(schema, table, is_child)`
-creates a table with the platform columns. Expand/contract discipline:
-add the new shape first, migrate data, remove the old shape in a later
-migration.
+Forward-only, numbered (`0001_init.sql`, `0002_*.sql`, …) and generated from
+the metadata:
+
+```bash
+uv run erp db revision quality                        # the first one: 0001_init.sql
+uv run erp db revision quality -m add_inspector       # after a change: 0002_add_inspector.sql
+uv run erp db revision quality -m fill_scores --empty # an empty file for a data migration
+uv run erp db check quality                           # fails when metadata and migrations differ
+```
+
+The commands compare the two on a temporary database on the server
+`DATABASE_URL` names. Review the file before you commit it: the generator
+cannot tell a renamed field from a dropped and an added one, nor fill a new
+required column, and marks such steps with a `REVIEW` comment. Finish them by hand, remove the comment and run `erp db check` again. Migrations hold plain DDL and data
+statements: tables, constraints and indexes, no functions or triggers.
+
+The platform verifies every migration's checksum before applying any of them
+and records each application in the module-migration ledger. Expand/contract
+discipline: add the new shape first, migrate data, remove the old shape in a
+later migration.
+
+A module's migrations may change its own schema only. The one exception is a
+column that a patch adds to another module's table: it is not generated, so
+write the `ALTER TABLE ... ADD COLUMN` by hand (`erp db check` reports it while
+it is missing).
 
 ## Demo data (`demo/*.yaml`, optional)
 

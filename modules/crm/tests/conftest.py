@@ -54,7 +54,7 @@ async def crm_tenants() -> AsyncIterator[dict[str, Any]]:
     finally:
         try:
             for tenant in (tenant_id, other["tenant_id"]):
-                for table in ("customer", "contact", "address", "lead", "opportunity"):
+                for table in ("lead", "opportunity", "address", "contact", "customer"):
                     await admin.execute(f"DELETE FROM crm.{table} WHERE tenant_id = $1", tenant)
                 await admin.execute("DELETE FROM core.naming_counter WHERE tenant_id = $1", tenant)
                 await admin.execute("DELETE FROM events.outbox WHERE tenant_id = $1", tenant)

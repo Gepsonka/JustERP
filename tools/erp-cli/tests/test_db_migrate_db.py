@@ -430,6 +430,6 @@ def test_ensure_database_uses_an_existing_database_without_the_maintenance_one(
     def _no_maintenance(url: str, database: str) -> str:
         raise AssertionError(f"connected to the maintenance database {database!r}")
 
-    monkeypatch.setattr(db_module, "_with_database", _no_maintenance)
+    monkeypatch.setattr(db_module, "with_database", _no_maintenance)
 
     assert asyncio.run(ensure_database(scratch_url)) is False

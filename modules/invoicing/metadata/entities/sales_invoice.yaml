@@ -65,6 +65,7 @@ fields:
     label: Base currency
     read_only: true
     in_list_view: true
+    column: { default: USD }
 
   - name: party_country
     type: data
@@ -88,6 +89,7 @@ fields:
     options: { choices: [Business, Consumer, Exempt] }
     default: Business
     description: Party status used by the tax provider; an explicit line category wins
+    column: { default: null }
 
   - name: status
     type: select
@@ -140,17 +142,20 @@ fields:
     label: Subtotal
     read_only: true
     in_list_view: true
+    column: { default: 0 }
 
   - name: tax_total
     type: currency
     label: Tax total
     read_only: true
+    column: { default: 0 }
 
   - name: grand_total
     type: currency
     label: Grand total
     read_only: true
     in_list_view: true
+    column: { default: 0 }
 
   - name: outstanding_amount
     type: currency
@@ -160,7 +165,42 @@ fields:
     allow_on_submit: true
     in_list_view: true
     in_filter: true
+    column: { default: 0 }
 
   - name: remarks
     type: text
     label: Remarks
+
+# The upper bounds also refuse NaN and Infinity: Postgres sorts both above
+# every finite number.
+checks:
+  - name: ck_sales_invoice_due_date
+    expression: due_date IS NULL OR due_date >= posting_date
+  - name: ck_sales_invoice_rate
+    expression: >-
+      exchange_rate IS NULL OR (exchange_rate > 0 AND exchange_rate < 10000000000000000)
+  - name: ck_sales_invoice_subtotal
+    expression: subtotal >= 0 AND subtotal < 10000000000000000
+  - name: ck_sales_invoice_tax_total
+    expression: tax_total >= 0 AND tax_total < 10000000000000000
+  - name: ck_sales_invoice_grand_total
+    expression: grand_total >= 0 AND grand_total < 10000000000000000
+  - name: ck_sales_invoice_outstanding
+    expression: >-
+      outstanding_amount >= 0 AND outstanding_amount <= grand_total
+      AND outstanding_amount < 10000000000000000
+
+indexes:
+  - name: ix_sales_invoice_customer
+    columns: [customer]
+  - name: ix_sales_invoice_posting_date
+    columns: [{ column: posting_date, descending: true }]
+  - name: ix_sales_invoice_sales_order
+    columns: [sales_order]
+    where: sales_order IS NOT NULL
+  - name: ix_sales_invoice_delivery_note
+    columns: [delivery_note]
+    where: delivery_note IS NOT NULL
+  - name: ix_sales_invoice_outstanding
+    columns: [status, outstanding_amount]
+    where: docstatus = 1 AND outstanding_amount > 0

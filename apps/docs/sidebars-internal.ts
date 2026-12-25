@@ -93,6 +93,7 @@ const sidebars: SidebarsConfig = {
         "adr/plain-postgres-queue",
         "adr/separate-child-tables",
         "adr/uuidv7-primary-keys",
+        "adr/generated-module-schemas",
       ],
     },
   ],

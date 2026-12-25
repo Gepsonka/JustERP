@@ -1,11 +1,9 @@
-"""CRM upgrade test (issue #47, ARCHITECTURE.md §9.6, §22).
+"""CRM re-install test (issue #47, ARCHITECTURE.md §9.6, §22).
 
-Pins the POC → pipeline upgrade contract: a tenant whose customers were
-written under the POC shape (only the 0001 columns) keeps every row after
-the module upgrade path re-runs, the promoted columns backfill, and the
-new entities accept writes. The module upgrade path is the same one
-``erp modules upgrade`` uses: verify + apply the checksummed migrations,
-then sync the YAML metadata.
+Running the module's install path again (what ``erp modules upgrade`` does:
+verify and apply the checksummed migrations, then sync the YAML metadata)
+changes nothing: tenant rows stay as they are, the columns a row left out
+carry the defaults from the metadata, and the entities stay active.
 """
 
 from __future__ import annotations
@@ -34,7 +32,7 @@ pytestmark = pytest.mark.db
 
 @pytest_asyncio.fixture
 async def upgrade_tenant() -> AsyncIterator[dict[str, Any]]:
-    """Tenant with a POC-shaped customer row; deleted afterwards."""
+    """Tenant with a customer row that leaves the defaults out; deleted afterwards."""
     admin = await asyncpg.connect(ADMIN_DSN)
     tenant_id = uuid.uuid4()
     user_id = uuid.uuid4()
@@ -70,19 +68,18 @@ async def upgrade_tenant() -> AsyncIterator[dict[str, Any]]:
                 tenant_id,
                 module,
             )
-        # A POC-shaped row: only the 0001 columns, as an upgrade would find it.
         await admin.execute(
             "INSERT INTO crm.customer"
             " (tenant_id, name, customer_name, email, phone, status, notes,"
             " owner_id, created_by, modified_by)"
             " VALUES ($1, 'CUST-00001', 'Legacy Co', 'legacy@test.example',"
-            " '+1-415-555-0100', 'Active', 'written before the upgrade', $2, $2, $2)",
+            " '+1-415-555-0100', 'Active', 'written before the re-install', $2, $2, $2)",
             tenant_id,
             user_id,
         )
         yield {"tenant_id": tenant_id, "user_id": user_id}
     finally:
-        for table in ("customer", "contact", "address", "lead", "opportunity"):
+        for table in ("lead", "opportunity", "address", "contact", "customer"):
             await admin.execute(f"DELETE FROM crm.{table} WHERE tenant_id = $1", tenant_id)
         await admin.execute("DELETE FROM events.outbox WHERE tenant_id = $1", tenant_id)
         await admin.execute("DELETE FROM meta.tenant_module WHERE tenant_id = $1", tenant_id)
@@ -95,7 +92,7 @@ async def upgrade_tenant() -> AsyncIterator[dict[str, Any]]:
         await admin.close()
 
 
-async def test_upgrade_keeps_poc_customers_and_backfills(
+async def test_reinstall_keeps_customers_and_defaults(
     upgrade_tenant: dict[str, Any],
 ) -> None:
     tenant_id = upgrade_tenant["tenant_id"]
@@ -146,6 +143,6 @@ async def test_upgrade_keeps_poc_customers_and_backfills(
                 "SELECT filename FROM meta.module_migrations WHERE module = 'crm' ORDER BY filename"
             )
         ]
-        assert applied == ["0001_init.sql", "0002_crm_entities.sql"]
+        assert applied == ["0001_init.sql"]
     finally:
         await admin.close()

@@ -26,10 +26,10 @@ changes must keep.
   Manager holds the full sales set; Sales User reads and creates
   everything but writes only owned rows (`if_owner`, one row per
   entity). Tenants may only tighten these grants.
-- `migrations/` — `0001_init.sql` (POC customer), `0002_crm_entities.sql`
-  (promotion columns plus the four new tables, all through
-  `core.create_entity_table`). New tables are never touched by platform
-  migrations.
+- `migrations/` — `0001_init.sql`, generated from the entity metadata by
+  `erp db revision crm` ([ADR 0013](../adr/0013-generated-module-schemas.md)).
+  Links between CRM records are foreign keys: a customer that contacts,
+  addresses, leads or opportunities link to cannot be deleted (409).
 - `demo/` — `customers.yaml` plus `leads.yaml`. Conversion targets are
   deliberately not static data: link columns need runtime UUIDs the
   loader cannot know, so demos seed leads and conversions create the
@@ -64,9 +64,9 @@ changes must keep.
 
 - `modules/crm/tests/` — conversion (happy path, idempotency,
   cross-tenant 404, owner matrix, option validation, audit),
-  tenant isolation and validation of every entity, the POC upgrade
+  tenant isolation and validation of every entity, the re-install
   contract (re-running the checksummed migrations plus the YAML sync
-  keeps POC rows and backfills `kind`), and the metadata/manifest shape
+  changes nothing), and the metadata/manifest shape
   (pure). The Sales User `if_owner` split is asserted per entity.
 - `modules/crm/frontend/tests/` — definition plus panel behaviour with
   stubbed `fetch` (the module package stays dependency-free; MSW lives
