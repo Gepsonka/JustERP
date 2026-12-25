@@ -55,7 +55,6 @@ from erp_core.data import NOW, Table, insert
 from erp_core.jobs import ScheduleRegistry, job
 from erp_worker import main, shutdown
 
-logging.basicConfig(level=logging.INFO, stream=sys.stderr, format="%(message)s")
 # The database is shared: no module handlers, no schedules, and a dispatcher
 # scoped to a tenant that has no outbox rows.
 main.discover_modules = dict
@@ -152,11 +151,11 @@ class WorkerProcess:
     def send(self, sig: signal.Signals) -> None:
         self.process.send_signal(sig)
 
-    async def exit_code(self) -> int:
+    async def exit_code(self, seconds: float = EXIT_SECONDS) -> int:
         try:
-            code = await asyncio.wait_for(self.process.wait(), timeout=EXIT_SECONDS)
+            code = await asyncio.wait_for(self.process.wait(), timeout=seconds)
         except TimeoutError:
-            pytest.fail(f"worker still running {EXIT_SECONDS}s on:\n{self.log}")
+            pytest.fail(f"worker still running {seconds}s on:\n{self.log}")
         await self._reader
         return code
 
@@ -208,6 +207,13 @@ class Probes:
             (row["msg_id"], row["read_ct"], json.loads(row["message"])["attempts"]) for row in rows
         ]
 
+    async def visible(self, queue: str) -> list[int]:
+        """Messages another worker could claim now."""
+        rows = await self.admin.fetch(
+            f"SELECT msg_id FROM queue.q_{queue} WHERE vt <= clock_timestamp() ORDER BY msg_id"  # noqa: S608
+        )
+        return [row["msg_id"] for row in rows]
+
     async def archived(self, queue: str) -> list[int]:
         rows = await self.admin.fetch(f"SELECT msg_id FROM queue.a_{queue}")  # noqa: S608
         return [row["msg_id"] for row in rows]
@@ -218,9 +224,16 @@ class Probes:
         )
         return len(rows)
 
-    async def assert_kept_for_retry(self, queue: str, msg_id: int) -> None:
-        """Claimed once, not archived, not counted as a failure, nothing committed."""
-        assert await self.waiting(queue) == [(msg_id, 1, 0)]
+    async def assert_kept_for_retry(
+        self, queue: str, msg_id: int, *, released: tuple[int, ...] = ()
+    ) -> None:
+        """Claimed once, not archived, not counted as a failure, nothing committed.
+
+        ``msg_id`` stays leased; the ``released`` ones, claimed with it but
+        never started, can be claimed at once.
+        """
+        assert await self.waiting(queue) == [(each, 1, 0) for each in (msg_id, *released)]
+        assert await self.visible(queue) == list(released)
         assert await self.archived(queue) == []
         assert await self.committed() == []
         assert await self.deliveries() == 0
@@ -321,6 +334,10 @@ async def test_an_idle_worker_exits_at_once(
     # Every loop saw the stop event itself: none had to be cancelled.
     assert "cancelling" not in worker.log
     assert "sidecar client closed" in worker.log
+    # main() configured the log: info lines show, with level and logger.
+    assert "INFO: erp_worker.dispatcher: outbox dispatcher started" in worker.log
+    assert f"INFO: erp_worker.shutdown: {sig.name} received" in worker.log
+    assert "INFO: erp_worker.runner: job runner stopped" in worker.log
 
 
 async def test_the_job_in_hand_finishes_and_nothing_else_starts(
@@ -341,6 +358,9 @@ async def test_the_job_in_hand_finishes_and_nothing_else_starts(
     assert await probes.committed() == ["a"]
     assert await probes.archived(queue) == [running]
     assert await probes.waiting(queue) == [(claimed, 1, 0), (late, 0, 0)]
+    # "b" was claimed but never started: handed back, not left to its lease.
+    assert await probes.visible(queue) == [claimed, late]
+    assert "released 1 unstarted message(s)" in worker.log
 
 
 async def test_jobs_over_the_grace_period_are_rolled_back_and_stay_queued(
@@ -397,6 +417,7 @@ async def test_a_second_signal_cancels_without_waiting(
 ) -> None:
     queue = await probes.queue()
     msg_id = await probes.send(queue, "sleep", "sleep")
+    unstarted = await probes.send(queue, "sleep", "unstarted")  # same batch
     worker = await start_worker([queue], LONG_GRACE)
     await worker.logged("probe running: sleep")
 
@@ -408,12 +429,15 @@ async def test_a_second_signal_cancels_without_waiting(
     # Cancelled cleanly, not merely killed by the forced exit a moment later.
     assert re.search(JOB_RUNNER_CANCELLED, worker.log), worker.log
     assert "did not finish in time" not in worker.log
-    await probes.assert_kept_for_retry(queue, msg_id)
+    # A shutdown's cancellation is not reported as a failing job.
+    assert "failed for tenant" not in worker.log
+    # The cancelled job keeps its lease; the one behind it does not.
+    await probes.assert_kept_for_retry(queue, msg_id, released=(unstarted,))
 
 
-@pytest.mark.parametrize("mode", ["swallow", "raise"])
+@pytest.mark.parametrize("mode", ["pass", "swallow", "raise"])
 async def test_a_cancelled_event_handler_neither_commits_nor_fails(
-    probes: Probes, mode: str
+    probes: Probes, mode: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     started = asyncio.Event()
 
@@ -421,7 +445,9 @@ async def test_a_cancelled_event_handler_neither_commits_nor_fails(
         row = {"schedule": mode, "last_enqueued_at": NOW}
         await insert(ctx.connection, EFFECTS, row, tenant_id=ctx.tenant_id)
         started.set()
-        if mode == "swallow":
+        if mode == "pass":
+            await asyncio.sleep(600)
+        elif mode == "swallow":
             with contextlib.suppress(asyncio.CancelledError):
                 await asyncio.sleep(600)
         else:
@@ -458,6 +484,8 @@ async def test_a_cancelled_event_handler_neither_commits_nor_fails(
 
     assert await probes.committed() == []
     assert await probes.deliveries() == 0
+    if mode == "pass":
+        assert "failed for event" not in caplog.text
 
 
 async def test_a_crash_during_the_drain_is_reported_past_a_stuck_handler(
@@ -497,5 +525,5 @@ async def test_a_crashing_loop_takes_the_worker_down(start_worker: StartWorker) 
     # Not waiting for the loops: the crash may come before they all start.
     worker = await start_worker(["t396_no_such_queue"], LONG_GRACE, ready=False)
 
-    assert await worker.exit_code() == 1, worker.log
+    assert await worker.exit_code(STARTUP_SECONDS + EXIT_SECONDS) == 1, worker.log
     assert "unknown queue" in worker.log

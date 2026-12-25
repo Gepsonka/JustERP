@@ -389,7 +389,38 @@ async def test_component_edges(
             await job_queue.send(engine, "events", {"t": seed.marker})
         with pytest.raises(ComponentAccessError):
             await job_queue.read(engine, "default", vt=60, qty=10)
+        with pytest.raises(ComponentAccessError):
+            await job_queue.release(engine, "default", [])
     with acting_as(Component.WORKER):
         assert await job_queue.delete(worker, "default", msg_id) is True
         with pytest.raises(ComponentAccessError):
             await job_queue.create_queue(worker, "tq_nope")
+
+
+async def test_release_hands_back_only_the_named_claims(
+    worker: asyncpg.Connection, seed: ProbeSeed
+) -> None:
+    kept_id = await seed.send(worker, {"n": "kept"})
+    released_id = await seed.send(worker, {"n": "released"})
+    kept, released = await _read_mine(worker, seed.marker)
+
+    with acting_as(Component.WORKER):
+        assert await job_queue.release(worker, QUEUE, [released]) == 1
+
+    # Visible at once, with the claim still counted in read_ct.
+    again = await _read_mine(worker, seed.marker)
+    assert [(row.msg_id, row.read_ct) for row in again] == [(released_id, 2)]
+    assert kept.msg_id == kept_id
+
+
+async def test_release_leaves_a_message_claimed_again_alone(
+    worker: asyncpg.Connection, seed: ProbeSeed
+) -> None:
+    """A lease that ran out and was taken by somebody else is no longer ours to give up."""
+    msg_id = await seed.send(worker)
+    (stale,) = await _read_mine(worker, seed.marker, vt=0)
+    (current,) = await _read_mine(worker, seed.marker)
+
+    assert await job_queue.release(worker, QUEUE, [stale]) == 0
+    assert await seed.queued_vt(msg_id) == current.vt
+    assert await job_queue.release(worker, QUEUE, [current]) == 1

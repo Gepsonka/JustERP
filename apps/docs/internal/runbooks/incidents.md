@@ -76,12 +76,16 @@ cleanly and it exits 0 (`erp_worker.shutdown`):
 3. What still runs then is cancelled: its transaction rolls back, and the
    message is neither archived, dead-lettered nor counted as an attempt. It is
    retried once its lease (`WORKER_VISIBILITY_TIMEOUT_SECONDS`, default 60)
-   runs out. Messages claimed in the same batch but not yet started wait for
-   the same lease.
+   runs out. Messages claimed in the same batch but not yet started are
+   released (`erp_core.queue.release`) as soon as the job in hand has ended,
+   with no attempt counted.
 4. A second signal cancels at once.
 5. A thread (`asyncio.to_thread`) or a handler that swallows the cancellation
    cannot be stopped, so the process ends itself 3 seconds after the grace
-   period (or after the second signal).
+   period (or after the second signal). Behind a handler that keeps running
+   nothing is released, so the rest of its batch waits for the lease. Behind
+   a job stuck in a thread the rest is released, since the job itself ends
+   when cancelled; only the thread forces the exit.
 
 The log says which case you hit: `shutdown grace period over; cancelling
 job-runner` for work cut off, `shutdown did not finish in time` for a forced
@@ -89,6 +93,20 @@ exit. A job cut off runs again from the start, so anything it did outside its
 transaction (mail, HTTP calls) can happen twice. A handler that blocks the
 event loop with synchronous work also blocks the shutdown, and only the
 orchestrator's `SIGKILL` ends it.
+
+A `SIGTERM` that arrives while the worker, as PID 1 of its container, is still
+importing ends it at once with `SIGTERM received while starting`
+(`erp_worker.early_signals`); only the interpreter's own start is uncovered.
+
+A `CancelledError` that the worker did not ask for is not a shutdown: from a
+handler it is a failed attempt, retried and dead-lettered like any other error
+(`last_error` begins with `CancelledError`), and the queue keeps being
+consumed. Each handler runs in a task of its own, so one that cancels "the
+current task" only fails itself.
+
+The worker logs to stderr at `WORKER_LOG_LEVEL` (default `INFO`,
+`erp_worker.logs`); HTTP and AWS client libraries are held at `WARNING`,
+because their lower levels print request URLs and signed headers.
 
 A loop that crashes takes the whole worker down with a non-zero exit code. It
 is logged as `<task> crashed` at once, and the process is gone within 3

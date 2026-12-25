@@ -62,6 +62,12 @@ findings = 1
 
 [[allow]]
 path = "packages/erp-core/src/erp_core/queue.py"
+scope = "release"
+reason = "Releasing claims is one UPDATE that matches each message against its own claim count and sets the visibility on the wall clock, which the typed write API cannot express."
+findings = 1
+
+[[allow]]
+path = "packages/erp-core/src/erp_core/queue.py"
 scope = "archive"
 reason = "Archiving moves the message in one statement (DELETE ... RETURNING feeding the archive INSERT), so the delete and the archive row commit together."
 findings = 1

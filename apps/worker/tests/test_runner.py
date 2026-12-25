@@ -13,10 +13,11 @@ depending on queue read visibility.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import uuid
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
@@ -25,10 +26,12 @@ import asyncpg
 import pytest
 import pytest_asyncio
 from erp_core import queue as job_queue
+from erp_core.data import Component, acting_as
 from erp_core.events import EventHandlerRegistry, EventHandlerSpec, WorkerEvent
 from erp_core.jobs import JobRegistry, ScheduleRegistry, job, scheduled
 from erp_worker.runner import (
     HandlerContext,
+    consume_queue,
     enqueue_job,
     process_message,
     scheduled_tick_id,
@@ -620,3 +623,304 @@ async def test_scheduler_tick_enqueues_once_per_tenant(
     assert second.enqueued == 0
     assert second.schedules == ()
     assert len(await seed.table_bodies("default")) == 1
+
+
+# -- a consumer outlives every CancelledError nobody asked for (issue #399) ----------
+
+
+@pytest_asyncio.fixture
+async def private_queue(admin: asyncpg.Connection) -> AsyncIterator[str]:
+    """A queue only this test reads, so a real consumer can run on it."""
+    name = f"t399_{uuid.uuid4().hex[:12]}"
+    await job_queue.create_queue(admin, name)
+    try:
+        yield name
+    finally:
+        await admin.execute(f"DROP TABLE queue.q_{name}, queue.a_{name}")
+        await admin.execute("DELETE FROM queue.queues WHERE name = $1", name)
+
+
+async def _queued(admin: asyncpg.Connection, queue: str) -> list[tuple[dict[str, Any], bool]]:
+    """``(body, visible)`` of the messages still on the private queue."""
+    rows = await admin.fetch(
+        f"SELECT message, vt <= clock_timestamp() AS visible FROM queue.q_{queue} ORDER BY msg_id"
+    )
+    return [(_body(row), row["visible"]) for row in rows]
+
+
+@contextlib.asynccontextmanager
+async def _consuming(
+    queue: str,
+    engine_pool: asyncpg.Pool,
+    *,
+    jobs: JobRegistry,
+    handlers: EventHandlerRegistry | None = None,
+    stop: asyncio.Event | None = None,
+) -> AsyncIterator[asyncio.Task[None]]:
+    """A running consumer of ``queue``; on exit it is stopped and must still be alive."""
+    stop = stop or asyncio.Event()
+    async with asyncpg.create_pool(WORKER_DSN, min_size=1, max_size=1) as worker_pool:
+        with acting_as(Component.WORKER):
+            consumer = asyncio.create_task(
+                consume_queue(
+                    worker_pool,
+                    engine_pool,
+                    queue=queue,
+                    handlers=handlers or EventHandlerRegistry(),
+                    jobs=jobs,
+                    stop_event=stop,
+                )
+            )
+        try:
+            yield consumer
+            stop.set()
+            async with asyncio.timeout(10):
+                await consumer
+        finally:
+            consumer.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await consumer
+
+
+async def _until(consumer: asyncio.Task[None], reached: Callable[[], Awaitable[bool]]) -> None:
+    async with asyncio.timeout(10):
+        while not await reached():
+            assert not consumer.done(), "the consumer ended"
+            await asyncio.sleep(0.02)
+
+
+async def _raise_it() -> None:
+    raise asyncio.CancelledError
+
+
+async def _await_a_cancelled_task() -> None:
+    task = asyncio.create_task(asyncio.sleep(10))
+    task.cancel()
+    await task
+
+
+async def _cancel_the_current_task() -> None:
+    task = asyncio.current_task()
+    assert task is not None
+    task.cancel()
+    await asyncio.sleep(0)
+
+
+#: A retry this far off stays queued for the test to look at.
+_MUCH_LATER = 1_000_000.0
+
+
+def _register_straying(
+    kind: str,
+    stray: Callable[[], Awaitable[None]],
+    *,
+    jobs: JobRegistry,
+    handlers: EventHandlerRegistry,
+    tenant_id: UUID,
+    max_attempts: int,
+) -> tuple[str, dict[str, Any]]:
+    """A handler that only strays, and a message for it: ``(handler name, body)``."""
+    if kind == "job":
+
+        @job(
+            name="t399.stray",
+            retries=max_attempts - 1,
+            base_delay_seconds=_MUCH_LATER,
+            max_delay_seconds=_MUCH_LATER,
+            registry=jobs,
+        )
+        async def straying_job(ctx: HandlerContext) -> None:
+            await stray()
+
+        body = {"handler": "t399.stray", "tenant_id": str(tenant_id), "attempts": 0}
+        return "t399.stray", {**body, "event_id": str(uuid.uuid4())}
+
+    async def straying_event(event: WorkerEvent, ctx: HandlerContext) -> None:
+        await stray()
+
+    spec = EventHandlerSpec(
+        event_type="t.Stray",
+        max_attempts=max_attempts,
+        base_delay_seconds=_MUCH_LATER,
+        max_delay_seconds=_MUCH_LATER,
+    )
+    handlers.register(spec, straying_event)
+    name = f"{straying_event.__module__}.{straying_event.__qualname__}"
+    return name, _event_body(tenant_id, uuid.uuid4(), "t.Stray")
+
+
+@pytest.mark.parametrize("kind", ["job", "event"])
+@pytest.mark.parametrize(
+    "stray",
+    [_raise_it, _await_a_cancelled_task, _cancel_the_current_task],
+    ids=["raised", "awaited-task", "own-task"],
+)
+async def test_a_stray_cancelled_error_is_retried_and_the_consumer_carries_on(
+    admin: asyncpg.Connection,
+    engine_pool: asyncpg.Pool,
+    private_queue: str,
+    seed: RunnerSeed,
+    kind: str,
+    stray: Callable[[], Awaitable[None]],
+) -> None:
+    tenant_id = seed.new_tenant()
+    jobs = JobRegistry()
+    handlers = EventHandlerRegistry()
+    ran: list[str] = []
+
+    @job(name="t399.next", registry=jobs)
+    async def following(ctx: HandlerContext) -> None:
+        ran.append("next")
+
+    handler_name, body = _register_straying(
+        kind, stray, jobs=jobs, handlers=handlers, tenant_id=tenant_id, max_attempts=2
+    )
+    await job_queue.send(admin, private_queue, body)
+    await enqueue_job(admin, queue=private_queue, handler="t399.next", tenant_id=tenant_id)
+
+    async def only_the_retry_left() -> bool:
+        return bool(ran) and len(await _queued(admin, private_queue)) == 1
+
+    async with _consuming(private_queue, engine_pool, jobs=jobs, handlers=handlers) as consumer:
+        await _until(consumer, only_the_retry_left)
+
+    ((retry, visible),) = await _queued(admin, private_queue)
+    assert retry["attempts"] == (1 if kind == "job" else {handler_name: 1})
+    assert not visible
+    assert await seed.delivery_rows(tenant_id, handler_name) == []
+
+
+@pytest.mark.parametrize("kind", ["job", "event"])
+async def test_a_stray_cancelled_error_on_the_last_attempt_is_dead_lettered(
+    worker: asyncpg.Connection, engine_pool: asyncpg.Pool, seed: RunnerSeed, kind: str
+) -> None:
+    tenant_id = seed.new_tenant()
+    jobs = JobRegistry()
+    handlers = EventHandlerRegistry()
+    handler_name, body = _register_straying(
+        kind, _raise_it, jobs=jobs, handlers=handlers, tenant_id=tenant_id, max_attempts=1
+    )
+    msg_id = await job_queue.send(worker, "default", body)
+
+    await _process_msg(worker, engine_pool, "default", msg_id, body, handlers, jobs)
+
+    (letter,) = await seed.dead_letters(tenant_id)
+    assert (letter["handler"], letter["attempts"]) == (handler_name, 1)
+    assert letter["last_error"].startswith("CancelledError")
+    assert await seed.table_msgs("default") == []
+
+
+async def test_a_cancel_request_a_handler_leaves_behind_does_not_reach_the_consumer(
+    admin: asyncpg.Connection, engine_pool: asyncpg.Pool, private_queue: str, seed: RunnerSeed
+) -> None:
+    """A hand-rolled timeout that never calls ``uncancel()`` keeps the task "cancelling"."""
+    tenant_id = seed.new_tenant()
+    jobs = JobRegistry()
+    ran: list[str] = []
+
+    @job(name="t399.leaks", registry=jobs)
+    async def leaks(ctx: HandlerContext, tag: str) -> None:
+        with contextlib.suppress(asyncio.CancelledError):
+            await _cancel_the_current_task()
+        ran.append(tag)
+
+    for tag in ("first", "second"):
+        await enqueue_job(
+            admin,
+            queue=private_queue,
+            handler="t399.leaks",
+            tenant_id=tenant_id,
+            payload={"kwargs": {"tag": tag}},
+        )
+
+    async def drained() -> bool:
+        return not await _queued(admin, private_queue)
+
+    async with _consuming(private_queue, engine_pool, jobs=jobs) as consumer:
+        await _until(consumer, drained)
+
+    assert ran == ["first", "second"]
+
+
+@pytest.mark.parametrize("operation", ["read", "archive"])
+async def test_a_stray_cancelled_error_outside_a_handler_does_not_end_the_consumer(
+    admin: asyncpg.Connection,
+    engine_pool: asyncpg.Pool,
+    private_queue: str,
+    seed: RunnerSeed,
+    monkeypatch: pytest.MonkeyPatch,
+    operation: str,
+) -> None:
+    tenant_id = seed.new_tenant()
+    jobs = JobRegistry()
+    ran: list[str] = []
+    real = getattr(job_queue, operation)
+    calls = 0
+
+    async def cancelled_once(*args: Any, **kwargs: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise asyncio.CancelledError
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(job_queue, operation, cancelled_once)
+
+    @job(name="t399.plain", registry=jobs)
+    async def plain(ctx: HandlerContext, tag: str) -> None:
+        ran.append(tag)
+
+    for tag in ("first", "second"):
+        await enqueue_job(
+            admin,
+            queue=private_queue,
+            handler="t399.plain",
+            tenant_id=tenant_id,
+            payload={"kwargs": {"tag": tag}},
+        )
+
+    async def second_ran() -> bool:
+        return "second" in ran
+
+    async with _consuming(private_queue, engine_pool, jobs=jobs) as consumer:
+        await _until(consumer, second_ran)
+
+    assert ran == ["first", "second"]
+
+
+async def test_a_failed_release_does_not_stop_the_consumer_from_stopping_cleanly(
+    admin: asyncpg.Connection,
+    engine_pool: asyncpg.Pool,
+    private_queue: str,
+    seed: RunnerSeed,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tenant_id = seed.new_tenant()
+    jobs = JobRegistry()
+    stop = asyncio.Event()
+
+    async def unreachable(*args: Any, **kwargs: Any) -> int:
+        raise OSError("connection lost")
+
+    monkeypatch.setattr(job_queue, "release", unreachable)
+
+    @job(name="t399.stops", registry=jobs)
+    async def stops(ctx: HandlerContext, tag: str) -> None:
+        stop.set()
+
+    for tag in ("first", "second"):
+        await enqueue_job(
+            admin,
+            queue=private_queue,
+            handler="t399.stops",
+            tenant_id=tenant_id,
+            payload={"kwargs": {"tag": tag}},
+        )
+
+    async with _consuming(private_queue, engine_pool, jobs=jobs, stop=stop) as consumer:
+        async with asyncio.timeout(10):
+            await consumer
+
+    # Left to its lease, as before there was a release.
+    ((left, visible),) = await _queued(admin, private_queue)
+    assert (left["payload"]["kwargs"]["tag"], visible) == ("second", False)
