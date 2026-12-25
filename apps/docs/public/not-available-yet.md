@@ -42,6 +42,9 @@ feature. Ticket numbers refer to the JustERP issue tracker.
   from `GET /auth/token` (signed in through the web app's auth sidecar
   session) for now. Per-user API keys are planned; OAuth client
   credentials may follow.
+- **Service accounts for unattended agents and scripts** — nothing creates
+  them yet and they cannot open documents. Use a separate user with a
+  restricted role instead (see [AI agents](api/ai-agents.md#an-agent-that-works-unattended)).
 
 ## Data in and out
 

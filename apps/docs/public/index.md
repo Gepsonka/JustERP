@@ -54,6 +54,8 @@ features, no invented screens. Anything that is not built yet is listed on
 - [API guide](api/index.md) and the [generated API
   reference](api-reference/index.md), built from the engine's OpenAPI
   document.
+- [AI agents](api/ai-agents.md) — let an assistant work with documents
+  through the MCP server.
 - [Remote modules](remote-modules/index.md) and [frontend
   modules](frontend/index.md).
 
