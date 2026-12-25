@@ -20,7 +20,8 @@ from fastapi import FastAPI
 
 ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 
-CRM_TABLES = ("customer", "contact", "address", "lead", "opportunity")
+#: Delete order: every table before the ones it links to.
+CRM_TABLES = ("lead", "opportunity", "address", "contact", "customer")
 
 
 async def make_member(admin: asyncpg.Connection, tag: str, roles: list[str]) -> dict[str, Any]:

@@ -64,3 +64,7 @@ fields:
     label: Country code
     in_list_view: true
     in_filter: true
+
+checks:
+  - name: ck_address_target
+    expression: customer IS NOT NULL OR contact IS NOT NULL

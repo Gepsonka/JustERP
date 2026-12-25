@@ -28,11 +28,13 @@ fields:
   - name: rate
     type: currency
     label: Rate
+    column: { default: 0 }
 
   - name: amount
     type: currency
     label: Amount
     read_only: true
+    column: { default: 0 }
 
   - name: expense_account
     type: link
@@ -58,3 +60,26 @@ fields:
     type: data
     label: Purchase receipt line
     description: UUID of the source purchase receipt line this row bills
+
+# The upper bounds also refuse NaN and Infinity: Postgres sorts both above
+# every finite number.
+checks:
+  - name: ck_purchase_invoice_line_qty
+    expression: qty > 0 AND qty < 10000000000000000
+  - name: ck_purchase_invoice_line_rate
+    expression: rate >= 0 AND rate < 10000000000000000
+  - name: ck_purchase_invoice_line_amount
+    expression: amount >= 0 AND amount < 10000000000000000
+  - name: ck_purchase_invoice_line_tax_rate
+    expression: tax_rate >= 0 AND tax_rate <= 100
+
+indexes:
+  - name: ix_purchase_invoice_line_item
+    columns: [item_id]
+    where: item_id IS NOT NULL
+  - name: ix_purchase_invoice_line_order_line
+    columns: [purchase_order_line]
+    where: purchase_order_line IS NOT NULL
+  - name: ix_purchase_invoice_line_receipt_line
+    columns: [purchase_receipt_line]
+    where: purchase_receipt_line IS NOT NULL

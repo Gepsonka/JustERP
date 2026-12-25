@@ -29,11 +29,13 @@ fields:
   - name: rate
     type: currency
     label: Rate
+    column: { default: 0 }
 
   - name: amount
     type: currency
     label: Amount
     read_only: true
+    column: { default: 0 }
 
   - name: income_account
     type: link
@@ -59,3 +61,26 @@ fields:
     type: data
     label: Delivery note line
     description: UUID of the source delivery note line this row bills
+
+# The upper bounds also refuse NaN and Infinity: Postgres sorts both above
+# every finite number.
+checks:
+  - name: ck_sales_invoice_line_qty
+    expression: qty > 0 AND qty < 10000000000000000
+  - name: ck_sales_invoice_line_rate
+    expression: rate >= 0 AND rate < 10000000000000000
+  - name: ck_sales_invoice_line_amount
+    expression: amount >= 0 AND amount < 10000000000000000
+  - name: ck_sales_invoice_line_tax_rate
+    expression: tax_rate >= 0 AND tax_rate <= 100
+
+indexes:
+  - name: ix_sales_invoice_line_item
+    columns: [item_id]
+    where: item_id IS NOT NULL
+  - name: ix_sales_invoice_line_order_line
+    columns: [sales_order_line]
+    where: sales_order_line IS NOT NULL
+  - name: ix_sales_invoice_line_delivery_line
+    columns: [delivery_note_line]
+    where: delivery_note_line IS NOT NULL

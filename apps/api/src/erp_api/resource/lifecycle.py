@@ -520,6 +520,11 @@ async def delete_document(
                 document_id,
                 where={"version": expected, "deleted_at": None},
             )
+        except (asyncpg.ForeignKeyViolationError, asyncpg.RestrictViolationError) as exc:
+            # A link with `on_delete: restrict` (the default) still points here.
+            raise errors.ConflictError(
+                f"{entity_key} {current['name']} cannot be deleted: other records still link to it"
+            ) from exc
         except asyncpg.PostgresError as exc:
             reraise_db_error(entity_key, exc, unique_columns={}, field_names=set())
         if deleted is None:

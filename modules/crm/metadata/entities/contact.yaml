@@ -54,3 +54,10 @@ fields:
   - name: notes
     type: text
     label: Notes
+
+indexes:
+  # At most one primary contact per customer (a second one is a 409).
+  - name: uq_contact_primary_per_customer
+    columns: [customer]
+    unique: true
+    where: is_primary AND deleted_at IS NULL

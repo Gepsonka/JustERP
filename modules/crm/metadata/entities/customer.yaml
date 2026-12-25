@@ -72,3 +72,11 @@ fields:
   - name: notes
     type: text
     label: Notes
+
+indexes:
+  # Soft-deleted rows and NULL emails stay out, so re-adding a removed
+  # address never conflicts.
+  - name: uq_customer_tenant_id_email
+    columns: [{ expression: lower(email) }]
+    unique: true
+    where: email IS NOT NULL AND deleted_at IS NULL

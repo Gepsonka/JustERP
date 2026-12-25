@@ -17,21 +17,25 @@ fields:
   - name: tax_category
     type: data
     label: Tax category
+    column: { default: standard }
 
   - name: rate
     type: percent
     label: Rate %
     read_only: true
+    column: { default: 0 }
 
   - name: taxable_base
     type: currency
     label: Taxable base
     read_only: true
+    column: { default: 0 }
 
   - name: tax_amount
     type: currency
     label: Tax amount
     read_only: true
+    column: { default: 0 }
 
   - name: tax_account
     type: link
@@ -48,3 +52,17 @@ fields:
     type: data
     label: Exemption reason
     read_only: true
+
+# The upper bounds also refuse NaN and Infinity: Postgres sorts both above
+# every finite number.
+checks:
+  - name: ck_sales_invoice_tax_rate
+    expression: rate >= 0 AND rate <= 100
+  - name: ck_sales_invoice_tax_base
+    expression: taxable_base >= 0 AND taxable_base < 10000000000000000
+  - name: ck_sales_invoice_tax_amount
+    expression: tax_amount >= 0 AND tax_amount < 10000000000000000
+
+indexes:
+  - name: ix_sales_invoice_tax_code
+    columns: [parent_id, tax_code]
