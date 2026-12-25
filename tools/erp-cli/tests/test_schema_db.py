@@ -9,7 +9,15 @@ create and drop them.
 from __future__ import annotations
 
 import asyncio
+import itertools
+import os
+import re
+import secrets
 import shutil
+import signal
+import subprocess
+import sys
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -102,6 +110,12 @@ class Repo:
         [created] = set(self.migrations(module)) - before
         return created.read_text()
 
+    def finish(self, module: str) -> None:
+        """Accept the last revision as it is: drop its REVIEW comment, as its reviewer would."""
+        path = self.migrations(module)[-1]
+        lines = path.read_text().splitlines(keepends=True)
+        path.write_text("".join(x for x in lines if not x.startswith(("-- REVIEW", "-- *"))))
+
     def migrations(self, module: str) -> list[Path]:
         return sorted((self.root / "modules" / module / "migrations").glob("*.sql"))
 
@@ -112,27 +126,46 @@ class Repo:
         path.write_text(text.replace(old, new))
 
 
+@pytest.fixture(autouse=True)
+def scratch_prefix(monkeypatch: pytest.MonkeyPatch) -> str:
+    """Name this test's scratch databases apart, so that parallel runs do not count."""
+    prefix = secrets.token_hex(4)
+    numbers = itertools.count()
+    monkeypatch.setattr("erp_cli.drift.secrets.token_hex", lambda _size: f"{prefix}{next(numbers)}")
+    return prefix
+
+
 @pytest.fixture
-def repo(tmp_path: Path, admin_dsn: str) -> Repo:
+def repo(tmp_path: Path, admin_dsn: str, template: Path) -> Repo:
     """A checkout with ``books`` and ``shop`` and their initial migrations."""
+    root = tmp_path / "repo"
+    shutil.copytree(template, root)
+    return Repo(root, admin_dsn)
+
+
+@pytest.fixture(scope="module")
+def template(tmp_path_factory: pytest.TempPathFactory, admin_dsn: str) -> Path:
+    """What every test starts from a copy of: generating it takes two scratch databases."""
+    root = tmp_path_factory.mktemp("template")
     for name in ("db", "schemas"):
-        shutil.copytree(repo_root() / name, tmp_path / name)
-    checkout = Repo(tmp_path, admin_dsn)
+        shutil.copytree(repo_root() / name, root / name)
+    checkout = Repo(root, admin_dsn)
     checkout.write("books", BOOKS)
     checkout.write("shop", SHOP)
     for module in ("books", "shop"):
         result = checkout.run("revision", module)
         assert result.exit_code == 0, result.output
-    return checkout
+    return root
 
 
-def _scratch_databases(dsn: str) -> list[str]:
+def _scratch_databases(dsn: str, prefix: str) -> list[str]:
     async def fetch() -> list[str]:
         connection = await asyncpg.connect(dsn)
         try:
             rows = await connection.fetch(
                 "SELECT datname FROM pg_database"
-                " WHERE starts_with(datname, current_database() || '_schema_')"
+                " WHERE starts_with(datname, current_database() || '_schema_' || $1)",
+                prefix,
             )
             return [str(row["datname"]) for row in rows]
         finally:
@@ -153,7 +186,9 @@ def test_every_converted_module_matches_its_metadata(admin_dsn: str) -> None:
     assert shipped >= HAND_WRITTEN_MODULES
 
 
-def test_initial_migrations_match_and_leave_no_database_behind(repo: Repo, admin_dsn: str) -> None:
+def test_initial_migrations_match_and_leave_no_database_behind(
+    repo: Repo, admin_dsn: str, scratch_prefix: str
+) -> None:
     result = repo.run("check")
     assert result.exit_code == 0, result.output
     assert "migrations match the metadata: books, shop" in result.output
@@ -161,7 +196,7 @@ def test_initial_migrations_match_and_leave_no_database_behind(repo: Repo, admin
     assert again.exit_code == 0
     assert "already match" in again.output
     assert [path.name for path in repo.migrations("shop")] == ["0001_init.sql"]
-    assert _scratch_databases(admin_dsn) == []
+    assert _scratch_databases(admin_dsn, scratch_prefix) == []
 
 
 def test_generation_is_reproducible(repo: Repo) -> None:
@@ -191,73 +226,321 @@ def _replace(old: str, new: str) -> Callable[[Repo], None]:
     return lambda repo: repo.edit_order(old, new)
 
 
-#: Every kind of metadata change, and the statement that brings the database along.
-CHANGES = {
+_KEY_NOTE = "adds the foreign key {} on order_doc: it fails on rows whose link is dangling"
+_CHECK_NOTE = "adds or changes the check {} on order_doc: it fails on rows that break it"
+
+#: Every kind of metadata change: the statement that brings the database along,
+#: and what its reviewer is told.
+CHANGES: dict[str, tuple[Callable[[Repo], None], str, list[str]]] = {
     "added field": (
-        _replace("fields:\n", "fields:\n  - { name: note, type: text }\n"),
-        "ALTER TABLE shop.order_doc ADD COLUMN note TEXT;",
+        _replace(
+            "fields:\n",
+            "fields:\n  - { name: size, type: select, options: { choices: [S, M] } }\n",
+        ),
+        "ALTER TABLE shop.order_doc ADD COLUMN size TEXT;",
+        [],
     ),
-    "option list": (
+    "wider option list": (
         _replace("[Open, Closed]", "[Open, Closed, Lost]"),
         "CHECK (status IN ('Open', 'Closed', 'Lost'))",
+        [],
+    ),
+    "narrower option list": (
+        _replace("[Open, Closed]", "[Open]"),
+        "CHECK (status IN ('Open'))",
+        [_CHECK_NOTE.format("ck_order_doc_status")],
     ),
     "default": (
         _replace("default: Open", "default: Closed"),
         "ALTER COLUMN status SET DEFAULT 'Closed'",
+        [],
     ),
-    "required": (
+    "percent signs": (
+        _replace("choices: [Open, Closed]", "choices: [Open, Closed, 100%, '\\:d']"),
+        "IN ('Open', 'Closed', '100%', '\\:d')",
+        [],
+    ),
+    "percent in a default": (
+        _replace("fields:\n", "fields:\n  - { name: promo, type: data, default: '50% :off' }\n"),
+        "DEFAULT '50% :off' NOT NULL",
+        [],
+    ),
+    "percent in a check": (
+        _replace("total >= 0", "total % 2 = 0 AND customer NOT LIKE 'x%'"),
+        "CHECK (total % 2 = 0 AND customer NOT LIKE 'x%')",
+        [_CHECK_NOTE.format("ck_order_doc_total")],
+    ),
+    "no longer required": (
         _replace("type: data, required: true }", "type: data }"),
         "ALTER COLUMN customer DROP NOT NULL",
+        [],
+    ),
+    "required": (
+        _replace("target: books.Account }", "target: books.Account, required: true }"),
+        "ALTER COLUMN account SET NOT NULL",
+        ["makes order_doc.account NOT NULL: fill its empty rows first"],
     ),
     "unique flag": (
         _replace("type: data, required: true }", "type: data, required: true, unique: true }"),
         "CREATE UNIQUE INDEX uq_order_doc_tenant_id_customer",
+        ["makes uq_order_doc_tenant_id_customer on order_doc unique: it fails on duplicate rows"],
     ),
     "type": (
         _replace("name: total, type: currency", "name: total, type: int"),
         "ALTER COLUMN total TYPE BIGINT",
-    ),
-    "check": (
-        _replace("total >= 0", "total > -1"),
-        "ADD CONSTRAINT ck_order_doc_total CHECK (total > -1)",
+        [
+            "changes the type of order_doc.total: check the cast (USING) and the table rewrite",
+            _CHECK_NOTE.format("ck_order_doc_total"),
+        ],
     ),
     "index predicate": (
         _replace("where: status = 'Open'", "where: status = 'Closed'"),
         "WHERE status = 'Closed'",
+        [],
     ),
     "on delete": (
         _replace("target: books.Account }", "target: books.Account, on_delete: set_null }"),
         "ON DELETE SET NULL (account)",
+        [_KEY_NOTE.format("fk_order_doc_account")],
+    ),
+    "new link": (
+        _replace("fields:\n", "fields:\n  - { name: other, type: link, target: shop.Order }\n"),
+        "ADD CONSTRAINT fk_order_doc_other",
+        [],
     ),
 }
 
 
 @pytest.mark.parametrize("change", CHANGES)
 def test_a_metadata_change_fails_the_check_until_it_is_migrated(repo: Repo, change: str) -> None:
-    edit, statement = CHANGES[change]
+    edit, statement, notes = CHANGES[change]
     edit(repo)
     result = repo.run("check")
     assert result.exit_code == 1
     assert "module shop: migrations ('-') and metadata ('+') disagree" in result.output
 
-    assert statement in repo.revise("shop", "change")
+    sql = repo.revise("shop", "change")
+    assert statement in sql
+    assert re.findall(r"^-- \* (.*)\.$", sql, re.MULTILINE) == notes
+    if notes:
+        unreviewed = repo.run("check")
+        assert unreviewed.exit_code == 1
+        assert "0002_change.sql: do what its REVIEW comment says" in unreviewed.output
+        repo.finish("shop")
     assert repo.run("check").exit_code == 0
 
 
-def test_a_migration_without_metadata_fails_the_check(repo: Repo) -> None:
-    repo.write(
-        "shop",
-        {
-            "migrations/0002_extra.sql": (
-                "CREATE FUNCTION shop.one() RETURNS int LANGUAGE sql AS 'SELECT 1';"
-                " ALTER TABLE shop.order_doc ADD COLUMN surprise text;"
-            )
-        },
-    )
+_FUNCTION = "CREATE FUNCTION {}.one() RETURNS int LANGUAGE sql AS 'SELECT 1'"
+
+_TRIGGER = """
+CREATE FUNCTION shop.t() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END';
+CREATE TRIGGER trg AFTER INSERT ON shop.order_doc FOR EACH ROW EXECUTE FUNCTION shop.t()"""
+
+#: What the metadata never produces, and how the check names it.
+STRAY = {
+    "column": ("ALTER TABLE shop.order_doc ADD COLUMN x text", "- column order_doc.x: text"),
+    "function": (_FUNCTION.format("shop"), "- object one(): function"),
+    "trigger": (
+        _TRIGGER,
+        "- object order_doc.trg: trigger",
+    ),
+    "view": ("CREATE VIEW shop.v AS SELECT 1 AS a", "- object v: view"),
+    "sequence": ("CREATE SEQUENCE shop.s", "- object s: sequence"),
+    "enum": ("CREATE TYPE shop.e AS ENUM ('a')", "- object e: enum type"),
+    "domain": ("CREATE DOMAIN shop.d AS text", "- object d: domain"),
+    "composite type": ("CREATE TYPE shop.c AS (a text)", "- object c: composite type"),
+    "row-level security": (
+        "ALTER TABLE shop.order_doc ENABLE ROW LEVEL SECURITY",
+        "- table order_doc: table ROW LEVEL SECURITY",
+    ),
+    "policy": ("CREATE POLICY p ON shop.order_doc USING (true)", "- object order_doc.p: policy"),
+    "rule": (
+        "CREATE RULE r AS ON DELETE TO shop.order_doc DO INSTEAD NOTHING",
+        "- object order_doc.r: rule",
+    ),
+    "statistics": (
+        "CREATE STATISTICS shop.st ON customer, status FROM shop.order_doc",
+        "- object order_doc.st: extended statistics",
+    ),
+    "table without columns": ("CREATE TABLE shop.nothing ()", "- table nothing: table"),
+    "collation": (
+        'ALTER TABLE shop.order_doc ALTER COLUMN customer TYPE text COLLATE "C"',
+        "- column order_doc.customer: text COLLATE C NOT NULL",
+    ),
+}
+
+
+@pytest.mark.parametrize("stray", STRAY)
+def test_what_the_metadata_does_not_know_fails_the_check(repo: Repo, stray: str) -> None:
+    statement, line = STRAY[stray]
+    repo.write("shop", {"migrations/0002_extra.sql": f"{statement};"})
     result = repo.run("check")
     assert result.exit_code == 1
-    assert "- column order_doc.surprise: text" in result.output
-    assert "- object one(): function" in result.output
+    assert line in result.output
+
+
+def test_a_revision_does_not_pretend_to_remove_a_view(repo: Repo) -> None:
+    repo.write("shop", {"migrations/0002_view.sql": "CREATE VIEW shop.v AS SELECT 1 AS a;"})
+    assert "take these out of the migrations" in repo.run("check").output
+    result = repo.run("revision", "shop", "-m", "drop_view")
+    assert result.exit_code == 1
+    assert "wrote nothing" in result.output
+    assert "- object v: view" in result.output
+    assert len(repo.migrations("shop")) == 2
+
+
+def test_a_revision_names_what_it_leaves_different(repo: Repo) -> None:
+    repo.write("shop", {"migrations/0002_view.sql": "CREATE VIEW shop.v AS SELECT 1 AS a;"})
+    repo.edit_order("default: Open", "default: Closed")
+    result = repo.run("revision", "shop", "-m", "change")
+    assert result.exit_code == 1
+    assert "finish it by hand" in result.output
+    assert "- object v: view" in result.output
+    assert "SET DEFAULT 'Closed'" in repo.migrations("shop")[-1].read_text()
+
+
+def test_a_revision_that_does_not_apply_says_so(repo: Repo) -> None:
+    # Postgres has no cast from boolean to jsonb.
+    repo.edit_order("fields:\n", "fields:\n  - { name: flag, type: check }\n")
+    repo.revise("shop", "add_flag")
+    repo.edit_order("name: flag, type: check", "name: flag, type: json")
+    result = repo.run("revision", "shop", "-m", "retype_flag")
+    assert result.exit_code == 1
+    assert "it does not apply to an empty database" in result.output
+
+
+#: What a ``shop`` migration must leave alone, and how the check names it.
+OUTSIDE = {
+    "another module's column": (
+        "ALTER TABLE books.account ADD COLUMN sneaky text",
+        "- column books.account.sneaky: text",
+    ),
+    "another module's index": (
+        "DROP INDEX books.uq_account_tenant_id_code",
+        "+ index books.account.uq_account_tenant_id_code",
+    ),
+    "a kernel function": (_FUNCTION.format("core"), "- object core.one(): function"),
+    "a public table": ("CREATE TABLE public.t (a int)", "- table public.t: table"),
+    "a new schema": ("CREATE SCHEMA extra", "- schema extra"),
+}
+
+
+@pytest.mark.parametrize("change", OUTSIDE)
+def test_a_module_may_not_change_what_belongs_to_others(repo: Repo, change: str) -> None:
+    statement, line = OUTSIDE[change]
+    repo.write("shop", {"migrations/0002_extra.sql": f"{statement};"})
+    result = repo.run("check")
+    assert result.exit_code == 1
+    assert "module shop: its migrations change what belongs to others" in result.output
+    assert line in result.output
+    assert "module books" not in result.output  # the one at fault is named, not its victim
+
+
+def test_the_first_drops_free_the_foreign_keys(repo: Repo) -> None:
+    """Dropping a link and its target table: the key goes before the index and the table."""
+    repo.write(
+        "shop",
+        {"metadata/entities/kind.yaml": "entity: Kind\nmodule: shop\ntable: shop.kind\nlabel: K\n"},
+    )
+    link = "  - { name: kind, type: link, target: shop.Kind }\n"
+    repo.edit_order("fields:\n", f"fields:\n{link}")
+    repo.revise("shop", "add_kind")
+    repo.edit_order(link, "")
+    (repo.root / "modules/shop/metadata/entities/kind.yaml").unlink()
+    sql = repo.revise("shop", "drop_kind")
+    order = [
+        sql.index(statement)
+        for statement in (
+            "DROP CONSTRAINT fk_order_doc_kind",
+            "DROP INDEX shop.ix_order_doc_kind_fk",
+            "DROP TABLE shop.kind",
+        )
+    ]
+    assert order == sorted(order)
+
+
+def test_a_broken_migration_is_named(repo: Repo) -> None:
+    repo.write("shop", {"migrations/0002_broken.sql": "ALTER TABEL shop.order_doc;"})
+    for command in (["check"], ["revision", "shop", "-m", "x"]):
+        result = repo.run(*command)
+        assert result.exit_code == 1
+        assert "modules/shop/migrations/0002_broken.sql does not apply: syntax" in result.output
+
+
+def test_a_failing_run_leaves_no_database_behind(
+    repo: Repo, admin_dsn: str, scratch_prefix: str
+) -> None:
+    repo.write("shop", {"migrations/0002_broken.sql": "ALTER TABEL shop.order_doc;"})
+    assert repo.run("check").exit_code == 1
+    assert _scratch_databases(admin_dsn, scratch_prefix) == []
+
+
+def test_sigterm_drops_the_scratch_database(repo: Repo, admin_dsn: str) -> None:
+    """The scratch database is up while a migration sleeps; then the process is told to stop."""
+    # A base name of its own, because the subprocess picks its own random suffix.
+    marker = f"sigterm {secrets.token_hex(8)}"
+    repo.write("shop", {"migrations/0002_slow.sql": f"SELECT pg_sleep(60) /* {marker} */;"})
+    process = subprocess.Popen(
+        [sys.executable, "-m", "erp_cli.cli", "db", "check", "--repo-root", str(repo.root)],
+        env={**os.environ, "DATABASE_URL": admin_dsn},
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+    )
+    try:
+        database = _wait_for_query(admin_dsn, marker)
+        process.send_signal(signal.SIGTERM)
+        assert process.wait(timeout=30) == 143
+    finally:
+        process.kill()
+        process.communicate()
+    assert not _exists(admin_dsn, database)
+
+
+def _wait_for_query(dsn: str, marker: str) -> str:
+    """The database in which a query holding ``marker`` runs."""
+
+    async def poll() -> str:
+        connection = await asyncpg.connect(dsn)
+        try:
+            deadline = time.monotonic() + 60
+            while time.monotonic() < deadline:
+                found = await connection.fetchval(
+                    "SELECT datname FROM pg_stat_activity"
+                    " WHERE query LIKE '%' || $1 || '%' AND datname <> current_database()",
+                    marker,
+                )
+                if found is not None:
+                    return str(found)
+                await asyncio.sleep(0.05)
+            raise AssertionError("the migration never started")
+        finally:
+            await connection.close()
+
+    return asyncio.run(poll())
+
+
+def _exists(dsn: str, database: str) -> bool:
+    async def fetch() -> bool:
+        connection = await asyncpg.connect(dsn)
+        try:
+            return bool(
+                await connection.fetchval("SELECT 1 FROM pg_database WHERE datname = $1", database)
+            )
+        finally:
+            await connection.close()
+
+    return asyncio.run(fetch())
+
+
+def test_hand_written_modules_still_declare_their_links(
+    repo: Repo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("erp_cli.schema.HAND_WRITTEN_MODULES", frozenset({"shop"}))
+    assert "hand-written, not compared" in repo.run("check").output
+    repo.edit_order("target: extras.Thing", "target: nowhere.Thing")
+    result = repo.run("check")
+    assert result.exit_code == 1
+    assert "neither depends on 'nowhere' nor uses" in result.output
 
 
 def test_a_rename_is_flagged_and_finished_by_hand(repo: Repo) -> None:
@@ -284,6 +567,7 @@ def test_removed_and_added_entities(repo: Repo) -> None:
     sql = repo.revise("shop", "drop_lines")
     assert "DROP TABLE shop.order_line;" in sql
     assert "-- * drops table order_line and its data." in sql
+    repo.finish("shop")
     assert repo.run("check").exit_code == 0
 
 
@@ -297,18 +581,45 @@ def test_an_empty_revision_holds_a_data_migration(repo: Repo) -> None:
     assert repo.run("check").exit_code == 0
 
 
-def test_patch_fields_are_reported_as_a_hand_written_step(repo: Repo) -> None:
-    repo.write(
-        "shop",
-        {
-            "metadata/patches/account.yaml": (
-                "target: books.Account\nadd_fields:\n  - { name: tier, type: data }\n"
-            )
-        },
+PATCH = "target: books.Account\nadd_fields:\n  - { name: tier, type: data, storage: column }\n"
+
+
+def test_patch_columns_are_the_patching_modules_own_step(repo: Repo) -> None:
+    repo.write("shop", {"metadata/patches/account.yaml": PATCH})
+    missing = repo.run("check")
+    assert missing.exit_code == 1
+    assert "+ column books.account.tier: declared by this module's patch" in missing.output
+
+    # The column and rules on it are expected, for the owner's comparison too.
+    add = (
+        "ALTER TABLE books.account ADD COLUMN tier text;"
+        " CREATE INDEX ix_account_tier ON books.account (tenant_id, tier);"
     )
+    repo.write("shop", {"migrations/0002_tier.sql": add})
     result = repo.run("check")
-    assert result.exit_code == 0
-    assert "adds tier to books.Account" in result.output
+    assert result.exit_code == 0, result.output
+
+    # It is no licence to change the owner's index.
+    replace = (
+        " DROP INDEX books.uq_account_tenant_id_code;"
+        " CREATE UNIQUE INDEX uq_account_tenant_id_code ON books.account (tenant_id, tier);"
+    )
+    repo.write("shop", {"migrations/0002_tier.sql": add + replace})
+    assert "+ index books.account.uq_account_tenant_id_code" in repo.run("check").output
+
+
+def test_a_patch_of_an_unknown_entity_fails(repo: Repo) -> None:
+    repo.write("shop", {"metadata/patches/x.yaml": PATCH.replace("Account", "Nope")})
+    result = repo.run("check")
+    assert result.exit_code == 1
+    assert "unknown target entity 'books.Nope'" in result.output
+
+
+def test_an_empty_first_migration_makes_its_directory(repo: Repo) -> None:
+    shutil.rmtree(repo.root / "modules" / "shop" / "migrations")
+    result = repo.run("revision", "shop", "-m", "init", "--empty")
+    assert result.exit_code == 0, result.output
+    assert [path.name for path in repo.migrations("shop")] == ["0001_init.sql"]
 
 
 @pytest.mark.parametrize(

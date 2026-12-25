@@ -15,14 +15,16 @@ snapshots instead (:mod:`erp_core.schema.snapshot`).
 from __future__ import annotations
 
 import io
-from collections.abc import Iterable, Iterator, Sequence
+import re
+from collections.abc import Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass
+from typing import Final
 
 import sqlalchemy as sa
 from alembic.autogenerate import produce_migrations
 from alembic.operations import Operations, ops
 from alembic.runtime.migration import MigrationContext
-from erp_core.schema import SchemaSnapshot
+from erp_core.schema import DIALECT, SchemaSnapshot
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -54,9 +56,13 @@ async def generate_migration(
     finally:
         await engine.dispose()
     drops, creates = _constraint_operations(metadata, actual, expected)
+    added = {(op.table_name, op.column.name) for op in table_ops if isinstance(op, ops.AddColumnOp)}
     return GeneratedMigration(
         statements=tuple(_render([*drops, *table_ops, *creates])),
-        review=tuple(_review_notes(table_ops)),
+        review=(
+            *_table_notes(table_ops),
+            *_constraint_notes(metadata, actual, expected, added),
+        ),
     )
 
 
@@ -173,14 +179,14 @@ def _render(operations: Iterable[ops.MigrateOperation]) -> Iterator[str]:
     for operation in operations:
         buffer = io.StringIO()
         context = MigrationContext.configure(
-            dialect_name="postgresql", opts={"as_sql": True, "output_buffer": buffer}
+            dialect=DIALECT, opts={"as_sql": True, "output_buffer": buffer}
         )
         Operations(context).invoke(operation)
-        text = "\n".join(line.rstrip() for line in buffer.getvalue().splitlines())
+        text = "\n".join(line.rstrip() for line in buffer.getvalue().split("\n"))
         yield from (part.strip() for part in text.split("\n\n") if part.strip())
 
 
-def _review_notes(operations: Sequence[ops.MigrateOperation]) -> Iterator[str]:
+def _table_notes(operations: Sequence[ops.MigrateOperation]) -> Iterator[str]:
     """What a generated migration cannot decide, for the person who reviews it."""
     gains_column = {op.table_name for op in operations if isinstance(op, ops.AddColumnOp)}
     creates_table = any(isinstance(op, ops.CreateTableOp) for op in operations)
@@ -215,3 +221,47 @@ def _altered_column_notes(op: ops.AlterColumnOp) -> Iterator[str]:
             f"changes the type of {op.table_name}.{op.column_name}: check the cast (USING)"
             " and the table rewrite"
         )
+
+
+def _constraint_notes(
+    metadata: sa.MetaData,
+    actual: SchemaSnapshot,
+    expected: SchemaSnapshot,
+    added: Collection[tuple[str, str]],
+) -> Iterator[str]:
+    """New or stricter rules on existing tables, which existing rows may break."""
+    for key in sorted(expected.items):
+        kind, table, name = key
+        have, want = actual.items.get(key), expected.items[key]
+        if kind not in {"constraint", "index"} or have == want or table not in actual.tables:
+            continue
+        if want.startswith(("CREATE UNIQUE INDEX", "UNIQUE")):
+            yield f"makes {name} on {table} unique: it fails on duplicate rows"
+            continue
+        if kind == "index" or _only_widens(have, want):
+            continue
+        # What a foreign key references is not a column of this table.
+        rule = _LITERAL.sub("", want).partition(" REFERENCES ")[0]
+        columns = metadata.tables[f"{metadata.schema}.{table}"].columns.keys()
+        used = {c for c in columns if re.search(rf"\b{c}\b", rule)}
+        if all((table, column) in added for column in used - {"tenant_id"}):
+            continue  # a column added here holds no old values
+        if want.startswith("FOREIGN KEY"):
+            yield f"adds the foreign key {name} on {table}: it fails on rows whose link is dangling"
+        else:
+            yield f"adds or changes the check {name} on {table}: it fails on rows that break it"
+
+
+_LITERAL: Final = re.compile(r"'(?:[^']|'')*'")
+
+
+def _only_widens(have: str | None, want: str) -> bool:
+    """Whether a CHECK changed only by accepting more options."""
+    if have is None:
+        return False
+    old, new = set(_LITERAL.findall(have)), set(_LITERAL.findall(want))
+    shape = [
+        re.sub(r"ARRAY\[.*?\]", "ARRAY[]", _LITERAL.sub("?", definition))
+        for definition in (have, want)
+    ]
+    return "ARRAY[]" in shape[0] and shape[0] == shape[1] and old <= new

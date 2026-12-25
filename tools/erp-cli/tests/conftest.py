@@ -77,7 +77,7 @@ def clean() -> Callable[[str | None], str]:
     return clean_text
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 def admin_dsn() -> str:
     return ADMIN_DSN
 
