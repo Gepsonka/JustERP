@@ -110,7 +110,7 @@ endpoints include `/auth/sign-in/email`, `/auth/get-session`,
   a `core."user"` insert whose id the directory does not know. Only
   `core."user"` is checked (nothing writes service accounts yet; their
   writer adds the same hook), and nothing cascades: deleting a user here
-  leaves its kernel rows, which the engine removes explicitly.
+  leaves its kernel rows, which stay until someone removes them.
 - Tests and seeds create users without the sidecar. pgTAP runs on the main
   database only and inserts `core."user"` rows directly. Python tests use
   `erp_core.testing.create_identity_user(conn, user_id, email,
@@ -153,7 +153,8 @@ production. To add a plugin (two-factor and passkeys are planned, #133):
   never published or proxied; the engine reaches it at
   `AUTH_INTERNAL_URL`. In docker-compose neither port is published: `web`
   reaches 8001, `api`, `worker` and `migrate` reach 8002 on the compose
-  network, and the sidecar reaches the API at `http://api:8000`. Compose
+  network, and the sidecar reaches the API's internal listener at
+  `http://api:8003`. Compose
   binds `0.0.0.0`, gives the network a fixed subnet
   (`JUSTERP_COMPOSE_SUBNET`, default `172.29.27.0/24`) and `web` a fixed
   address (`JUSTERP_WEB_ADDRESS`, default `172.29.27.10`), and trusts only
