@@ -71,6 +71,7 @@ async def install_tenant() -> AsyncIterator[dict[str, Any]]:
             "item_price",
         ):
             await admin.execute(f"DELETE FROM sales.{table} WHERE tenant_id = $1", tenant_id)
+        await admin.execute("DELETE FROM crm.customer WHERE tenant_id = $1", tenant_id)
         await admin.execute("DELETE FROM events.outbox WHERE tenant_id = $1", tenant_id)
         await admin.execute("DELETE FROM meta.tenant_module WHERE tenant_id = $1", tenant_id)
         await admin.execute('DELETE FROM core."user" WHERE id = $1', user_id)
@@ -140,12 +141,18 @@ async def test_upgrade_reruns_cleanly_with_data(install_tenant: dict[str, Any]) 
     user_id = install_tenant["user_id"]
     admin = await asyncpg.connect(ADMIN_DSN)
     try:
-        await admin.execute(
-            "INSERT INTO sales.quotation"
-            " (tenant_id, name, valid_until, owner_id) VALUES ($1, 'SAL-QTN-00001',"
-            " '2027-01-01', $2)",
+        customer = await admin.fetchval(
+            "INSERT INTO crm.customer (tenant_id, name, customer_name, owner_id)"
+            " VALUES ($1, 'CUST-00001', 'Upgrade Co', $2) RETURNING id",
             tenant_id,
             user_id,
+        )
+        await admin.execute(
+            "INSERT INTO sales.quotation (tenant_id, name, customer, valid_until, owner_id)"
+            " VALUES ($1, 'SAL-QTN-00001', $3, '2027-01-01', $2)",
+            tenant_id,
+            user_id,
+            customer,
         )
 
         migrations = REPO_ROOT / "modules" / "sales" / "migrations"

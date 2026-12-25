@@ -15,9 +15,11 @@ import urllib.request
 import uuid
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import asyncpg
 import pytest
+import typer
 from erp_cli.cli import app
 from erp_cli.common import repo_root
 from erp_cli.tenant import _load_sample_data
@@ -345,6 +347,70 @@ def test_sample_data_loaded_once(
     assert (rows, files) == (0, [])
     customers_after, _ = asyncio.run(counts())
     assert customers_after == 8
+
+
+SAMPLE_MODULES = ["crm", "inventory", "purchasing", "sales"]
+
+
+def _load_and_undo(dsn: str, root: Path, query: str) -> list[dict[str, object]]:
+    """The rows of ``query`` after loading ``root``'s demo files into a tenant, all rolled back."""
+
+    async def load() -> list[dict[str, object]]:
+        conn = await asyncpg.connect(dsn)
+        transaction = conn.transaction()
+        await transaction.start()
+        try:
+            tenant_id = uuid.uuid4()
+            await conn.execute(
+                "insert into core.tenant (id, name, slug) values ($1, 'Sample', $2)",
+                tenant_id,
+                _slug(),
+            )
+            for module in SAMPLE_MODULES:
+                await conn.execute(
+                    "insert into meta.tenant_module (tenant_id, module, state)"
+                    " values ($1, $2, 'enabled')",
+                    tenant_id,
+                    module,
+                )
+            await _load_sample_data(conn, tenant_id, uuid.uuid4(), SAMPLE_MODULES, root)
+            return [dict(row) for row in await conn.fetch(query, tenant_id)]
+        finally:
+            await transaction.rollback()
+            await conn.close()
+
+    return asyncio.run(load())
+
+
+def test_sample_links_name_their_record_by_title(installed: list[str], admin_dsn: str) -> None:
+    """The demo order and quotation are complete documents, not drafts without a party."""
+    rows = _load_and_undo(
+        admin_dsn,
+        repo_root(),
+        "select s.supplier_name as party from purchasing.purchase_order o"
+        " join purchasing.supplier s on s.tenant_id = o.tenant_id and s.id = o.supplier"
+        " where o.tenant_id = $1 union all"
+        " select c.customer_name from sales.quotation q"
+        " join crm.customer c on c.tenant_id = q.tenant_id and c.id = q.customer"
+        " where q.tenant_id = $1 order by party",
+    )
+    assert [row["party"] for row in rows] == ["Acme Manufacturing", "Acme Steel Supply"]
+
+
+def test_a_sample_link_without_its_record_is_named(
+    tmp_path: Path, installed: list[str], admin_dsn: str
+) -> None:
+    demo = tmp_path / "modules" / "purchasing" / "demo"
+    demo.mkdir(parents=True)
+    (demo / "orders.yaml").write_text(
+        "entity: purchasing.PurchaseOrder\nrows:\n"
+        "  - { supplier: Nobody, order_date: 2026-01-15 }\n"
+    )
+    with pytest.raises(
+        typer.BadParameter,
+        match=r"orders\.yaml: rows\[0\]: supplier: no purchasing\.Supplier is titled 'Nobody'",
+    ):
+        _load_and_undo(admin_dsn, tmp_path, "select $1::uuid")
 
 
 def test_sample_data_uses_naming_series(

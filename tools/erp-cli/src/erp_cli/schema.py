@@ -57,9 +57,7 @@ __all__ = ["HAND_WRITTEN_MODULES", "check", "revision"]
 HAND_WRITTEN_MODULES: Final = frozenset(
     {
         "printing",
-        "purchasing",
         "reporting",
-        "sales",
         "tax_hu",
     }
 )
