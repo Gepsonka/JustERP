@@ -1,0 +1,145 @@
+---
+title: Exchange rates
+sidebar_position: 19
+---
+
+The optional **Exchange Rates** module (`exchange_rates`, part of the
+standard build) brings in currency rates from a central bank every business
+day. It writes them into **Master data → Currency Rates**, the table invoices,
+payments and accounting already use, so nothing else changes. Without the
+module, or while it is switched off, you enter rates by hand as before.
+
+## Turn it on
+
+Enable **Exchange Rates** in the Apps catalog. Every company gets an entry
+under **Master data → Automatic Rates**, switched off: nothing is fetched until
+you turn it on. A new company gets its entry when you create it.
+
+Open the entry of a company and set:
+
+| Field                         | Meaning                                                                                                                                                                 |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Fetch rates automatically** | On or off. Turning it on starts the first fetch right away.                                                                                                             |
+| **Provider**                  | The European Central Bank (ECB) or the Hungarian National Bank (MNB). A company in forints starts with the MNB, every other one with the ECB. Neither needs an account. |
+| **Rate type**                 | Mid, buy or sell. The ECB and the MNB publish a mid rate only, so the other two are refused for them.                                                                   |
+| **Base currency**             | The currency rates are stored into. Leave it blank to use the currency of the company, or of its country.                                                               |
+
+Use the currency your ledger is kept in as the base currency. When the
+**Base currency** in Invoice Settings differs from the currency of the company,
+set the same one here.
+
+Companies share the currency rates of the tenant. Two companies with the same
+base currency therefore need the same provider and rate type; the second one is
+refused otherwise. Companies with different base currencies are independent.
+
+## What is fetched, and when
+
+The rates of every active currency that the bank publishes are stored as
+"currency → base currency". The fetch log lists the active currencies the bank
+does not publish; enter those by hand.
+
+| Provider | Published                          | Fetched from about | Not published on                                                           |
+| -------- | ---------------------------------- | ------------------ | -------------------------------------------------------------------------- |
+| ECB      | around 16:00 Central European Time | 16:20              | weekends, 1 January, Good Friday, Easter Monday, 1 May, 25 and 26 December |
+| MNB      | around 11:00 Budapest time         | 11:20              | weekends and Hungarian public holidays (24 December included)              |
+
+The times follow summer time. A normal day needs one request. On weekends and
+holidays nothing is requested, and the last rates stay in use.
+
+Each fetch reads the last two weeks again. A rate the bank corrected or
+published late is taken over with the next fetch; **Rate Fetches** counts it
+under **Rates corrected** and the history of the currency rate shows the old
+value. **Documents that are already posted keep the rate they were posted
+with.** A draft keeps its rate too, until its date or currency changes.
+
+### Inverted and cross rates
+
+A bank quotes against its own currency: the ECB in euros, the MNB in forints.
+For another base currency the rate is calculated from the published numbers:
+
+- **inverted**: 1 EUR = 1.0695 USD gives USD → EUR 0.935016362786;
+- **cross rate**: 1 EUR = 365.58 HUF and 1 EUR = 1.0695 USD give HUF → USD
+  0.002925488265.
+
+The calculation is exact and rounded once, at the end, half up to 12 decimals.
+Rates quoted for 100 or 1000 units are stored for one unit.
+
+## Where a rate came from
+
+**Currency Rates** names the source of each rate, for example `MNB (Mid)`.
+**Master data → Rate Origins** has the details: the numbers as the bank
+published them, how the rate was calculated, when it was fetched and by which
+fetch. Everyone who can read currency rates can read the origins.
+
+## Your own rates
+
+A rate you enter or change yourself always wins and is never overwritten, not
+even by a correction of the bank.
+
+- Enter it before or after the fetch, or change an automatic rate. Its source
+  becomes `Manual` unless you name one, and Rate Origins marks the replaced rate.
+- You may enter it in either direction. When you enter HUF → EUR while EUR →
+  HUF is fetched, the module stores your rate turned around for that day.
+- It counts for its own day. The next published rate applies from the next
+  business day.
+- To go back to the rate of the bank, delete yours. The next fetch within two
+  weeks brings the published one.
+
+## When rates are missing
+
+The last known rates stay in use, and **Automatic Rates** shows a warning:
+
+| Status                                | Meaning                                                                       |
+| ------------------------------------- | ----------------------------------------------------------------------------- |
+| Up to date                            | The newest rates the bank should have published are stored.                   |
+| Waiting for the bank                  | The rates of the day are not out yet.                                         |
+| Outdated: last known rates in use     | They are still missing after three tries. It may be a holiday the bank added. |
+| Fetch failed: last known rates in use | The bank could not be reached or sent something unexpected; see **Problem**.  |
+
+**Latest rates** is the day of the rates in use, **Rates expected for** the day
+that is missing. The module tries again every hour, after six tries every six
+hours, until the rates arrive.
+
+**Master data → Rate Fetches** is the log: one entry per company and day with
+the number of attempts, the problem, technical details and the time of the next
+attempt. After the third failed try, every **Tenant Admin** gets a message in
+the inbox when the [Notifications](notifications.md) module is enabled. Without
+it, the status and the log still tell.
+
+| Problem                                     | What to do                                                                                            |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| The bank cannot be reached                  | Usually passes. If it does not, check that the worker may open HTTPS connections to the bank (below). |
+| The bank refused the request                | The bank answered with an error. If it lasts, its address may have changed: update JustERP.           |
+| The bank sent an unexpected answer          | The format changed. No rate was stored. Enter rates by hand and report it.                            |
+| The bank does not publish the base currency | Choose another provider or base currency.                                                             |
+| The company has no active base currency     | Set the currency of the company, or activate it in **Currencies**.                                    |
+| Settings of another company conflict        | Give both companies the same provider and rate type.                                                  |
+
+## Fetch now
+
+Create a new entry in **Rate Fetches** and choose the company. The worker
+fetches within seconds and fills in the result; reload the entry to see it. One
+fetch per company can wait at a time, and automatic rates must be turned on.
+
+## Permissions
+
+| Role                                        | Automatic Rates | Rate Fetches    | Rate Origins |
+| ------------------------------------------- | --------------- | --------------- | ------------ |
+| Tenant Admin, Administrator, System Manager | read, change    | read, fetch now | read         |
+| Accounts Manager                            | read            | read            | read         |
+| All                                         | none            | none            | read         |
+
+Choosing a company needs the right to read companies. A role you create for
+this job needs that right as well.
+
+## For operators
+
+The worker makes the requests, never the API and never a browser. It opens
+HTTPS connections on port 443 to these hosts only:
+
+- `www.ecb.europa.eu`
+- `www.mnb.hu`
+
+Allow both if you restrict outgoing traffic; proxy settings are not read. The
+requests carry no information about your installation. Tenants share an answer
+for five minutes, so many tenants do not mean many requests.

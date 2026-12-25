@@ -37,6 +37,11 @@ adding a newer row, and conversion always uses the latest quote on or
 before the document date. Tenants only store the direction they receive:
 a stored USD → EUR quote also answers EUR → USD with its inverse.
 
+The optional [Exchange Rates](../administration/exchange-rates.md) module fills
+this table every business day from a central bank. It never changes a rate you
+entered; a correction by the bank replaces the automatic rate of that day in
+place, and the history of the rate keeps the old value.
+
 ## Units of measure
 
 | Field     | Meaning                                                     |
@@ -138,6 +143,9 @@ a build leaves masterdata out.
   `UomCategoryError`, `UnknownCurrencyError`, `UnknownUomError`), and
   hide or skip the feature instead of failing the request. See
   [Optional modules](optional-modules.md) for the rules.
+- A module that brings rates in uses the service too: `currency_ids`,
+  `stored_rates`, `save_rate` and `remove_rate`. A write names the row it
+  replaces and returns `None` when somebody changed that row meanwhile.
 - Money stays `Decimal`: `round_currency(amount, decimal_places,
 rounding)` for per-currency rounding, `convert_currency(...)` for the
   rate-table lookup, `convert_uom(...)` for chained unit conversion.

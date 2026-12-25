@@ -934,7 +934,7 @@ Modules depend on each other in two ways. A **hard dependency** (`depends`) mean
 
 ### 9.13 Distributions
 
-A distribution is the set of modules built into one deployment. **Named distributions** live in `distributions/<name>.yaml` and are selected with `--distribution`: `minimal` (kernel only), `standard` (the kernel plus the first-party optional facilities: notifications, webhooks, import and export, configuration as code) and `crm` (`standard` plus CRM). A deployment's `justerp.deploy.yaml` can `extends:` a named distribution and then add `modules:`, and every command also accepts an explicit list: `erp build --distribution standard --modules crm,quality --without webhooks`. Resolution order: the named distribution, then `modules:` of the deploy file, then `--modules`, then `--without`; dependencies are added last and a conflict is an error. The kernel is never listed.
+A distribution is the set of modules built into one deployment. **Named distributions** live in `distributions/<name>.yaml` and are selected with `--distribution`: `minimal` (kernel only), `standard` (the kernel plus the first-party optional facilities: master data, exchange rates, notifications, webhooks, import and export, configuration as code) and `crm` (`standard` plus CRM). A deployment's `justerp.deploy.yaml` can `extends:` a named distribution and then add `modules:`, and every command also accepts an explicit list: `erp build --distribution standard --modules crm,quality --without webhooks`. Resolution order: the named distribution, then `modules:` of the deploy file, then `--modules`, then `--without`; dependencies are added last and a conflict is an error. The kernel is never listed.
 
 ### 9.14 API reference UI
 
@@ -1333,6 +1333,7 @@ async def nightly_reorder_check(ctx): ...
 
 - **Queues:** `default`, `long` (imports, PDFs, month-end), `events`, `webhooks`, operated by `erp_core.queue` (§6.7) over one plain table pair per queue.
 - **Tenant context** is serialized with the job, so jobs run with the same isolation as requests.
+- **Transactions:** a job runs inside one engine transaction. A job that waits for another server declares `transaction=False`, holds no connection while it waits and opens short transactions with `ctx.transaction()`; it must be idempotent.
 - **Shutdown:** on `SIGTERM`/`SIGINT` the worker starts nothing new and lets the job in hand finish within `WORKER_SHUTDOWN_GRACE_SECONDS`; a job cut off rolls back and is retried when its queue lease runs out, without counting as a failed attempt; messages claimed but not started are released as soon as the job in hand has ended. A `CancelledError` nobody asked for is a failed attempt.
 - **Scaling path:** if the queue transport's throughput becomes a limit, swap the queue backend (for example, Redis) behind the same `@job` interface.
 
@@ -1757,7 +1758,7 @@ Shared building blocks every module uses, provided by `core`:
 | -------------------------------- | -------------------------------------------------------------------------------------------------- |
 | **Naming series**                | `SO-.YYYY.-.#####` patterns with per-tenant counters, gap-free when required (row-locked counters) |
 | **Ledger framework**             | Base pattern for append-only ledgers (stock ledger, general ledger) with reversal on cancel        |
-| **Currency and exchange rates**  | Multi-currency amounts, rate tables, rounding rules                                                |
+| **Currency and exchange rates**  | Multi-currency amounts, rate tables, rounding rules; daily central bank rates (`exchange_rates`)   |
 | **Units of measure**             | UOM and conversion factors                                                                         |
 | **Tax engine interface**         | Pluggable tax calculation (country modules provide implementations)                                |
 | **Attachments**                  | Files in RustFS (S3), linked via `core.attachment` with permission checks                          |
@@ -1797,6 +1798,7 @@ JustERP/
     ui/                   # shared shadcn/ui components and theme
   modules/
     masterdata/           # optional: Currency, UOM, Country
+    exchange_rates/       # optional: daily rates from central banks
     crm/
     sales/
     purchasing/
