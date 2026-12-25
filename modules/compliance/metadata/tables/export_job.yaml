@@ -1,0 +1,52 @@
+# yaml-language-server: $schema=../../../../schemas/table.schema.json
+# Full exports are ZIP files in S3; a data-subject export is small enough to
+# stay on the row. The daily retention job deletes expired files.
+table: compliance.export_job
+description: One tenant data export, its progress and its download; only Tenant Admins reach it
+columns:
+  - { name: kind, type: select, options: { choices: [full, subject] }, required: true }
+  - name: status
+    type: select
+    options: { choices: [queued, running, done, failed, cancelled, expired] }
+    default: queued
+  - { name: requested_by, type: uuid, required: true }
+  - { name: params, type: json, default: {} }
+  - { name: total_entities, type: int, default: 0 }
+  - { name: done_entities, type: int, default: 0 }
+  - { name: row_counts, type: json, default: {} }
+  - { name: manifest, type: json }
+  - { name: storage_key, type: data }
+  - { name: result_data, type: binary }
+  - { name: result_name, type: data }
+  - { name: file_size, type: int }
+  - { name: file_sha256, type: data }
+  - { name: download_count, type: int, default: 0 }
+  - { name: max_downloads, type: int }
+  - { name: cancel_requested, type: check }
+  - { name: error, type: text }
+  - { name: expires_at, type: datetime, required: true }
+  - { name: created_at, type: datetime, required: true }
+  - { name: updated_at, type: datetime, required: true }
+  - { name: finished_at, type: datetime }
+checks:
+  - name: ck_export_job_params_object
+    expression: jsonb_typeof(params) = 'object'
+  - name: ck_export_job_row_counts_object
+    expression: jsonb_typeof(row_counts) = 'object'
+  - name: ck_export_job_manifest_object
+    expression: manifest IS NULL OR jsonb_typeof(manifest) = 'object'
+  - name: ck_export_job_total_entities_nonnegative
+    expression: total_entities >= 0
+  - name: ck_export_job_done_entities_nonnegative
+    expression: done_entities >= 0
+  - name: ck_export_job_result_size
+    expression: result_data IS NULL OR octet_length(result_data) <= 10 * 1024 * 1024
+  - name: ck_export_job_file_size_nonnegative
+    expression: file_size IS NULL OR file_size >= 0
+  - name: ck_export_job_download_count_nonnegative
+    expression: download_count >= 0
+  - name: ck_export_job_max_downloads_positive
+    expression: max_downloads IS NULL OR max_downloads >= 1
+indexes:
+  - name: ix_export_job_tenant_status
+    columns: [status, { column: created_at, descending: true }]

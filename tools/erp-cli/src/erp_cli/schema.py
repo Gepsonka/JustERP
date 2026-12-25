@@ -56,9 +56,6 @@ __all__ = ["HAND_WRITTEN_MODULES", "check", "revision"]
 #: behind it, together with the function.
 HAND_WRITTEN_MODULES: Final = frozenset(
     {
-        "compliance",
-        "config_as_code",
-        "import_export",
         "payments",
         "printing",
         "purchasing",

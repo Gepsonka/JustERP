@@ -1,145 +1,97 @@
--- Compliance module tables (issue #71, ARCHITECTURE.md §19).
+-- compliance: init
 --
--- Tenant data export (GDPR access requests and the hosted offboarding path)
--- and personal data anonymization. Everything lives in the module schema
--- `compliance`: the kernel only carries the `personal_data` field flag
--- (platform migration 0058) and never imports this module (§9.11).
---
--- `compliance.export_job` is the record of one export: the API creates the
--- row, runs the export inline in the request (keyset-paged reads inside the
--- request-scoped tenant transaction, streamed into a ZIP in S3), and
--- serves status, progress and the short-lived download from it. Full
--- exports store the ZIP in S3 under the tenant prefix; data-subject
--- exports are small enough to ride on the row itself (bounded by the size
--- check below). Expired files are deleted by the daily retention job.
---
--- `compliance.anonymization_run` stages one anonymization: a dry-run
--- preview (counts per entity and field) stored with a content hash and the
--- expected typed confirmation, then an irreversible execute that replaces
--- every `personal_data` value in scope with a type-aware placeholder.
--- `compliance.anonymization_log` audits every execution (who, when, scope,
--- entity, counts, field NAMES — never values) and is append-only: the
--- engine may only select and insert, and a before-write hook refuses
--- updates and deletes, so the anonymization itself cannot touch its own
--- audit trail.
---
--- Forward-only. Manual rollback: drop tables compliance.export_job,
--- compliance.anonymization_run, compliance.anonymization_log.
-set lock_timeout = '5s';
+-- Generated from modules/compliance/metadata by `erp db revision compliance`
+-- (ADR 0013). Review it before you commit it; once applied it is
+-- checksummed and never edited.
 
-create schema if not exists compliance;
+SET LOCAL lock_timeout = '5s';
 
-create table compliance.export_job (
-  id uuid constraint pk_export_job primary key default core.uuid_v7(),
-  tenant_id uuid not null,
-  kind text not null
-    constraint ck_export_job_kind check (kind in ('full', 'subject')),
-  status text not null default 'queued'
-    constraint ck_export_job_status check (
-      status in ('queued', 'running', 'done', 'failed', 'cancelled', 'expired')
-    ),
-  requested_by uuid not null,
-  params jsonb not null default '{}'
-    constraint ck_export_job_params_object check (jsonb_typeof(params) = 'object'),
-  total_entities int not null default 0
-    constraint ck_export_job_total_entities_nonnegative check (total_entities >= 0),
-  done_entities int not null default 0
-    constraint ck_export_job_done_entities_nonnegative check (done_entities >= 0),
-  row_counts jsonb not null default '{}'
-    constraint ck_export_job_row_counts_object check (jsonb_typeof(row_counts) = 'object'),
-  manifest jsonb
-    constraint ck_export_job_manifest_object check (
-      manifest is null or jsonb_typeof(manifest) = 'object'
-    ),
-  storage_key text,
-  result_data bytea
-    constraint ck_export_job_result_size
-    check (result_data is null or octet_length(result_data) <= 10 * 1024 * 1024),
-  result_name text,
-  file_size bigint
-    constraint ck_export_job_file_size_nonnegative check (file_size is null or file_size >= 0),
-  file_sha256 text,
-  download_count int not null default 0
-    constraint ck_export_job_download_count_nonnegative check (download_count >= 0),
-  max_downloads int
-    constraint ck_export_job_max_downloads_positive check (max_downloads is null or max_downloads >= 1),
-  cancel_requested boolean not null default false,
-  error text,
-  expires_at timestamptz not null default now() + interval '7 days',
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now(),
-  finished_at timestamptz
+CREATE SCHEMA IF NOT EXISTS compliance;
+
+CREATE TABLE compliance.anonymization_log (
+    id UUID DEFAULT core.uuid_v7() NOT NULL,
+    tenant_id UUID NOT NULL,
+    run_id UUID NOT NULL,
+    requested_by UUID NOT NULL,
+    scope JSONB DEFAULT '{}' NOT NULL,
+    entity_key TEXT NOT NULL,
+    document_id UUID,
+    rows_affected BIGINT DEFAULT 0 NOT NULL,
+    fields TEXT[] DEFAULT ARRAY[]::TEXT[] NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    CONSTRAINT anonymization_log_pkey PRIMARY KEY (tenant_id, id),
+    CONSTRAINT ck_anonymization_log_entity_key_length CHECK (char_length(entity_key) BETWEEN 1 AND 300),
+    CONSTRAINT ck_anonymization_log_rows_nonnegative CHECK (rows_affected >= 0),
+    CONSTRAINT ck_anonymization_log_scope_object CHECK (jsonb_typeof(scope) = 'object')
 );
 
-create index ix_export_job_tenant_status
-  on compliance.export_job (tenant_id, status, created_at desc);
-
-create table compliance.anonymization_run (
-  id uuid constraint pk_anonymization_run primary key default core.uuid_v7(),
-  tenant_id uuid not null,
-  -- composite FK target: a log row stays in its run's tenant (issue #343)
-  constraint uq_anonymization_run_tenant_id_id unique (tenant_id, id),
-  requested_by uuid not null,
-  scope jsonb not null default '{}'
-    constraint ck_anonymization_run_scope_object check (jsonb_typeof(scope) = 'object'),
-  preview jsonb
-    constraint ck_anonymization_run_preview_object check (
-      preview is null or jsonb_typeof(preview) = 'object'
-    ),
-  preview_hash text,
-  confirmation text,
-  status text not null default 'preview'
-    constraint ck_anonymization_run_status check (
-      status in ('preview', 'running', 'done', 'failed', 'cancelled')
-    ),
-  cancel_requested boolean not null default false,
-  result jsonb
-    constraint ck_anonymization_run_result_object check (
-      result is null or jsonb_typeof(result) = 'object'
-    ),
-  error text,
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now(),
-  expires_at timestamptz not null default now() + interval '30 minutes',
-  finished_at timestamptz
+CREATE TABLE compliance.anonymization_run (
+    id UUID DEFAULT core.uuid_v7() NOT NULL,
+    tenant_id UUID NOT NULL,
+    requested_by UUID NOT NULL,
+    scope JSONB DEFAULT '{}' NOT NULL,
+    preview JSONB,
+    preview_hash TEXT,
+    confirmation TEXT,
+    status TEXT DEFAULT 'preview' NOT NULL,
+    cancel_requested BOOLEAN DEFAULT FALSE NOT NULL,
+    result JSONB,
+    error TEXT,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    expires_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    finished_at TIMESTAMP WITH TIME ZONE,
+    CONSTRAINT anonymization_run_pkey PRIMARY KEY (tenant_id, id),
+    CONSTRAINT ck_anonymization_run_preview_object CHECK (preview IS NULL OR jsonb_typeof(preview) = 'object'),
+    CONSTRAINT ck_anonymization_run_result_object CHECK (result IS NULL OR jsonb_typeof(result) = 'object'),
+    CONSTRAINT ck_anonymization_run_scope_object CHECK (jsonb_typeof(scope) = 'object'),
+    CONSTRAINT ck_anonymization_run_status CHECK (status IN ('preview', 'running', 'done', 'failed', 'cancelled'))
 );
 
-create index ix_anonymization_run_tenant_status
-  on compliance.anonymization_run (tenant_id, status, created_at desc);
-
-create table compliance.anonymization_log (
-  id uuid constraint pk_anonymization_log primary key default core.uuid_v7(),
-  tenant_id uuid not null,
-  run_id uuid not null,
-  constraint fk_anonymization_log_run foreign key (tenant_id, run_id)
-    references compliance.anonymization_run (tenant_id, id) on delete cascade,
-  requested_by uuid not null,
-  scope jsonb not null default '{}'
-    constraint ck_anonymization_log_scope_object check (jsonb_typeof(scope) = 'object'),
-  entity_key text not null
-    constraint ck_anonymization_log_entity_key_length
-    check (char_length(entity_key) between 1 and 300),
-  document_id uuid,
-  rows_affected int not null default 0
-    constraint ck_anonymization_log_rows_nonnegative check (rows_affected >= 0),
-  fields text[] not null default '{}',
-  created_at timestamptz not null default now()
+CREATE TABLE compliance.export_job (
+    id UUID DEFAULT core.uuid_v7() NOT NULL,
+    tenant_id UUID NOT NULL,
+    kind TEXT NOT NULL,
+    status TEXT DEFAULT 'queued' NOT NULL,
+    requested_by UUID NOT NULL,
+    params JSONB DEFAULT '{}' NOT NULL,
+    total_entities BIGINT DEFAULT 0 NOT NULL,
+    done_entities BIGINT DEFAULT 0 NOT NULL,
+    row_counts JSONB DEFAULT '{}' NOT NULL,
+    manifest JSONB,
+    storage_key TEXT,
+    result_data BYTEA,
+    result_name TEXT,
+    file_size BIGINT,
+    file_sha256 TEXT,
+    download_count BIGINT DEFAULT 0 NOT NULL,
+    max_downloads BIGINT,
+    cancel_requested BOOLEAN DEFAULT FALSE NOT NULL,
+    error TEXT,
+    expires_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    finished_at TIMESTAMP WITH TIME ZONE,
+    CONSTRAINT export_job_pkey PRIMARY KEY (tenant_id, id),
+    CONSTRAINT ck_export_job_done_entities_nonnegative CHECK (done_entities >= 0),
+    CONSTRAINT ck_export_job_download_count_nonnegative CHECK (download_count >= 0),
+    CONSTRAINT ck_export_job_file_size_nonnegative CHECK (file_size IS NULL OR file_size >= 0),
+    CONSTRAINT ck_export_job_kind CHECK (kind IN ('full', 'subject')),
+    CONSTRAINT ck_export_job_manifest_object CHECK (manifest IS NULL OR jsonb_typeof(manifest) = 'object'),
+    CONSTRAINT ck_export_job_max_downloads_positive CHECK (max_downloads IS NULL OR max_downloads >= 1),
+    CONSTRAINT ck_export_job_params_object CHECK (jsonb_typeof(params) = 'object'),
+    CONSTRAINT ck_export_job_result_size CHECK (result_data IS NULL OR octet_length(result_data) <= 10 * 1024 * 1024),
+    CONSTRAINT ck_export_job_row_counts_object CHECK (jsonb_typeof(row_counts) = 'object'),
+    CONSTRAINT ck_export_job_status CHECK (status IN ('queued', 'running', 'done', 'failed', 'cancelled', 'expired')),
+    CONSTRAINT ck_export_job_total_entities_nonnegative CHECK (total_entities >= 0)
 );
 
-create index ix_anonymization_log_tenant_created
-  on compliance.anonymization_log (tenant_id, created_at desc);
-create index ix_anonymization_log_run
-  on compliance.anonymization_log (run_id);
+CREATE INDEX ix_anonymization_log_run_id_fk ON compliance.anonymization_log (tenant_id, run_id, id);
 
--- Append-only: the anonymization writes its audit here and can never alter
--- it. Updates and deletes are refused by the compliance module's
--- before-write hook (erp_compliance.guards), on top of the engine grants
--- below carrying no update/delete.
+CREATE INDEX ix_anonymization_log_tenant_created ON compliance.anonymization_log (tenant_id, created_at DESC);
 
--- Tenant-scoped, engine-only: no client role holds any grant, so every
--- read and write goes through the engine after the Tenant Admin check.
+CREATE INDEX ix_anonymization_run_tenant_status ON compliance.anonymization_run (tenant_id, status, created_at DESC);
 
--- Append-only: no update/delete grant, so even the engine cannot rewrite
--- its own audit trail (the write hook above is the backstop).
-revoke all on compliance.export_job, compliance.anonymization_run,
-  compliance.anonymization_log from public;
+CREATE INDEX ix_export_job_tenant_status ON compliance.export_job (tenant_id, status, created_at DESC);
+
+ALTER TABLE compliance.anonymization_log ADD CONSTRAINT fk_anonymization_log_run_id FOREIGN KEY(tenant_id, run_id) REFERENCES compliance.anonymization_run (tenant_id, id) ON DELETE CASCADE;

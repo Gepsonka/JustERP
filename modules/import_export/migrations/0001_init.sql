@@ -1,68 +1,47 @@
--- Import/export transfer jobs (issues #52, #223, ARCHITECTURE.md §9.11).
+-- import_export: init
 --
--- Strict absence: everything the optional `import_export` module needs
--- lives here in its own migration under schema `import_export` — never in
--- the platform migrations (0035 was rewritten as a no-op when the feature
--- moved out of the kernel; the project has no release, so no data
--- migration: a build without this module has none of these tables, and a
--- database provisioned before the move keeps the old `core.transfer_job`
--- table as an orphan — reset with `erp db reset`, then
--- `erp modules install --all`).
---
--- Bulk data moves through the single write path, so large files cannot run
--- inside one request transaction. This table is the job record for both
--- directions: the API creates a row, processes the transfer inline for
--- small files (the row is the handoff a worker pickup would claim for
--- large ones), and serves status plus result downloads from it.
---
--- Until attachments (#34) land there is no file store, so the uploaded
--- file (imports) and the generated file (exports, error reports) live on
--- the row itself as bytea, guarded by size caps. Rows expire after
--- ``RESULT_TTL_DAYS`` (default 7) and a cleanup job may delete them.
+-- Generated from modules/import_export/metadata by `erp db revision import_export`
+-- (ADR 0013). Review it before you commit it; once applied it is
+-- checksummed and never edited.
 
-create schema if not exists import_export;
+SET LOCAL lock_timeout = '5s';
 
-create table import_export.transfer_job (
-  id uuid constraint pk_transfer_job primary key default core.uuid_v7(),
-  tenant_id uuid not null,
-  kind text not null
-    constraint ck_transfer_job_kind check (kind in ('import', 'export')),
-  entity_key text not null
-    constraint ck_transfer_job_entity_key_length
-    check (char_length(entity_key) between 1 and 300),
-  status text not null default 'preview'
-    constraint ck_transfer_job_status check (
-      status in ('preview', 'pending', 'running', 'done', 'failed', 'expired')
-    ),
-  requested_by uuid not null,
-  params jsonb not null default '{}'
-    constraint ck_transfer_job_params_object check (jsonb_typeof(params) = 'object'),
-  file_name text,
-  content_type text,
-  file_data bytea
-    constraint ck_transfer_job_file_size
-    check (file_data is null or octet_length(file_data) <= 10 * 1024 * 1024),
-  result_name text,
-  result_type text,
-  result_data bytea
-    constraint ck_transfer_job_result_size
-    check (result_data is null or octet_length(result_data) <= 25 * 1024 * 1024),
-  total_rows int not null default 0
-    constraint ck_transfer_job_total_rows_nonnegative check (total_rows >= 0),
-  done_rows int not null default 0
-    constraint ck_transfer_job_done_rows_nonnegative check (done_rows >= 0),
-  failed_rows int not null default 0
-    constraint ck_transfer_job_failed_rows_nonnegative check (failed_rows >= 0),
-  summary jsonb not null default '{}'
-    constraint ck_transfer_job_summary_object check (jsonb_typeof(summary) = 'object'),
-  expires_at timestamptz not null default now() + interval '7 days',
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
+CREATE SCHEMA IF NOT EXISTS import_export;
+
+CREATE TABLE import_export.transfer_job (
+    id UUID DEFAULT core.uuid_v7() NOT NULL,
+    tenant_id UUID NOT NULL,
+    kind TEXT NOT NULL,
+    entity_key TEXT NOT NULL,
+    status TEXT DEFAULT 'preview' NOT NULL,
+    requested_by UUID NOT NULL,
+    params JSONB DEFAULT '{}' NOT NULL,
+    file_name TEXT,
+    content_type TEXT,
+    file_data BYTEA,
+    result_name TEXT,
+    result_type TEXT,
+    result_data BYTEA,
+    total_rows BIGINT DEFAULT 0 NOT NULL,
+    done_rows BIGINT DEFAULT 0 NOT NULL,
+    failed_rows BIGINT DEFAULT 0 NOT NULL,
+    summary JSONB DEFAULT '{}' NOT NULL,
+    expires_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    CONSTRAINT transfer_job_pkey PRIMARY KEY (tenant_id, id),
+    CONSTRAINT ck_transfer_job_done_rows_nonnegative CHECK (done_rows >= 0),
+    CONSTRAINT ck_transfer_job_entity_key_length CHECK (char_length(entity_key) BETWEEN 1 AND 300),
+    CONSTRAINT ck_transfer_job_failed_rows_nonnegative CHECK (failed_rows >= 0),
+    CONSTRAINT ck_transfer_job_file_size CHECK (file_data IS NULL OR octet_length(file_data) <= 10 * 1024 * 1024),
+    CONSTRAINT ck_transfer_job_kind CHECK (kind IN ('import', 'export')),
+    CONSTRAINT ck_transfer_job_params_object CHECK (jsonb_typeof(params) = 'object'),
+    CONSTRAINT ck_transfer_job_result_size CHECK (result_data IS NULL OR octet_length(result_data) <= 25 * 1024 * 1024),
+    CONSTRAINT ck_transfer_job_status CHECK (status IN ('preview', 'pending', 'running', 'done', 'failed', 'expired')),
+    CONSTRAINT ck_transfer_job_summary_object CHECK (jsonb_typeof(summary) = 'object'),
+    CONSTRAINT ck_transfer_job_total_rows_nonnegative CHECK (total_rows >= 0)
 );
 
-create index ix_transfer_job_tenant_id_created_at
-  on import_export.transfer_job (tenant_id, created_at desc);
-create index ix_transfer_job_tenant_id_status
-  on import_export.transfer_job (tenant_id, status);
+CREATE INDEX ix_transfer_job_recent ON import_export.transfer_job (tenant_id, created_at DESC);
 
-revoke all on import_export.transfer_job from public;
+CREATE INDEX ix_transfer_job_status ON import_export.transfer_job (tenant_id, status);
