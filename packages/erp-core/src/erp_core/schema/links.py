@@ -18,8 +18,16 @@ from typing import Any
 from erp_core.kernel import KERNEL_NAME
 from erp_core.modules.manifest import ModuleManifest
 from erp_core.schema.errors import SchemaError
+from erp_core.schema.fields import is_stored
 
-__all__ = ["LinkKind", "check_module_links", "classify_link", "stored_links"]
+__all__ = [
+    "LinkKind",
+    "check_child_table",
+    "check_module_links",
+    "child_tables",
+    "classify_link",
+    "stored_links",
+]
 
 
 class LinkKind(StrEnum):
@@ -64,8 +72,28 @@ def classify_link(manifest: ModuleManifest, target: str, *, source: str) -> Link
 def stored_links(definition: Mapping[str, Any]) -> Iterable[tuple[str, str]]:
     """``(field, target)`` of every link field that is a real column."""
     for field in definition.get("fields", []):
-        if field.get("type") == "link" and field.get("storage", "column") == "column":
+        if field.get("type") == "link" and is_stored(field):
             yield str(field["name"]), str(field.get("target") or "")
+
+
+def child_tables(definition: Mapping[str, Any]) -> Iterable[tuple[str, str]]:
+    """``(field, target)`` of every ``table`` field: the entity's child rows."""
+    for field in definition.get("fields", []):
+        if field.get("type") == "table":
+            yield str(field["name"]), str(field.get("target") or "")
+
+
+def check_child_table(key: str, field: str, target: str) -> None:
+    """Refuse child rows kept in another module's table.
+
+    That module generates the table, and its foreign key can name only its
+    own parent entity, so rows of any other parent would be refused.
+    """
+    if target.partition(".")[0] != key.partition(".")[0]:
+        raise SchemaError(
+            f"{key}.{field}: child rows of {target!r} belong to another module. A 'table'"
+            " field needs a child entity of its own module; define one there"
+        )
 
 
 def check_module_links(
@@ -81,3 +109,5 @@ def check_module_links(
             continue
         for field, target in stored_links(definition):
             classify_link(manifest, target, source=f"{key}.{field}")
+        for field, target in child_tables(definition):
+            check_child_table(key, field, target)

@@ -6,12 +6,11 @@ which ``erp db revision`` generates the migrations. It is pure (no database)
 and deterministic: the same metadata gives the same tables, in the same
 order, with the same names.
 
-Every entity table gets the standard columns, keys and indexes of
-ARCHITECTURE.md §6.2; a child table adds its parent linkage. Fields add
-their column, NOT NULL and default, a CHECK for ``options.choices``, a unique
-index for ``unique`` and a composite foreign key for a link
-(:mod:`erp_core.schema.links`). What fields cannot say, the entity's
-``checks`` and ``indexes`` blocks do.
+Every entity table gets the standard shape (:mod:`erp_core.schema.standard`).
+Fields (:mod:`erp_core.schema.fields`) add their column, NOT NULL and default,
+a CHECK for ``options.choices``, a unique index for ``unique`` and a composite
+foreign key for a link (:mod:`erp_core.schema.links`). What fields cannot say,
+the entity's ``checks`` and ``indexes`` blocks do.
 
 Two kinds of index are *not* here, because they are managed while the system
 runs, not by migrations: the ``(tenant_id, <field>, id)`` indexes of list and
@@ -23,16 +22,14 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from decimal import Decimal
 from pathlib import Path
 from typing import Any, Final
 
 import sqlalchemy as sa
 import sqlglot
-from sqlalchemy.dialects import postgresql
-from sqlalchemy.sql.elements import ColumnElement, TextClause
+from sqlalchemy.sql.elements import ColumnElement
 from sqlglot import exp
 
 from erp_core.kernel.sync import load_kernel_metadata
@@ -40,64 +37,27 @@ from erp_core.metadata.indexes import (
     MAX_IDENTIFIER_BYTES,
     bounded_identifier,
     field_index_name,
-    field_needs_index,
 )
 from erp_core.metadata.sync import load_module_metadata
 from erp_core.modules.manifest import ModuleManifest
 from erp_core.schema.errors import SchemaError
-from erp_core.schema.links import classify_link
+from erp_core.schema.fields import COLUMN_TYPES, column_default, field_choices, is_stored
+from erp_core.schema.links import check_child_table, child_tables, classify_link
+from erp_core.schema.sql import (
+    quote_identifier,
+    quote_literal,
+    raw_sql,
+    refuse_control_characters,
+)
+from erp_core.schema.standard import add_standard_indexes, standard_columns
 
-__all__ = [
-    "COLUMN_TYPES",
-    "UNSTORED_TYPES",
-    "EntityCatalog",
-    "compile_module_schema",
-    "load_entity_catalog",
-    "quote_identifier",
-    "schema_ddl",
-]
+__all__ = ["EntityCatalog", "compile_module_schema", "load_entity_catalog"]
 
 #: Entity key (``crm.Customer``) to its YAML definition, for every module of
 #: the build and the kernel.
 type EntityCatalog = Mapping[str, Mapping[str, Any]]
 
-#: Column type per field type (ARCHITECTURE.md §7.2).
-COLUMN_TYPES: Final[Mapping[str, Callable[[], sa.types.TypeEngine[Any]]]] = {
-    "data": sa.Text,
-    "text": sa.Text,
-    "long_text": sa.Text,
-    "rich_text": sa.Text,
-    "select": sa.Text,
-    "multi_select": lambda: postgresql.ARRAY(sa.Text()),
-    "int": sa.BigInteger,
-    "decimal": sa.Numeric,
-    "currency": sa.Numeric,
-    "percent": sa.Numeric,
-    "quantity": sa.Numeric,
-    "check": sa.Boolean,
-    "date": sa.Date,
-    "datetime": lambda: sa.DateTime(timezone=True),
-    "time": sa.Time,
-    "link": sa.Uuid,
-    "dynamic_link": sa.Uuid,
-    "json": postgresql.JSONB,
-}
-
-#: Field types without a column: child rows live in their own table and files
-#: in ``core.attachment``; the rest is computed or layout only.
-UNSTORED_TYPES: Final = frozenset(
-    {"table", "attachment", "image", "computed", "section", "tab", "column"}
-)
-
-#: Types whose metadata default the engine resolves at write time
-#: (``today``), so it never becomes a column default.
-_ENGINE_DEFAULT_TYPES: Final = frozenset({"date", "datetime", "time", "link", "dynamic_link"})
-
-_NUMERIC_TYPES: Final = frozenset({"int", "decimal", "currency", "percent", "quantity"})
-
 _ON_DELETE: Final = {"restrict": "RESTRICT", "cascade": "CASCADE", "set_null": "SET NULL"}
-
-_DIALECT: Final = postgresql.asyncpg.dialect()  # type: ignore[no-untyped-call]
 
 _IDENTIFIER: Final = re.compile(r"^[a-z_][a-z0-9_]*$")
 
@@ -137,9 +97,9 @@ def _child_parents(own: EntityCatalog) -> dict[str, tuple[str, ...]]:
     """The parent entities of every child entity of the module."""
     parents: dict[str, set[str]] = {}
     for key, definition in own.items():
-        for field in definition.get("fields", []):
-            if field["type"] == "table":
-                parents.setdefault(str(field["target"]), set()).add(key)
+        for field, target in child_tables(definition):
+            check_child_table(key, field, target)
+            parents.setdefault(target, set()).add(key)
     return {child: tuple(sorted(keys)) for child, keys in parents.items()}
 
 
@@ -161,21 +121,16 @@ def _refuse_duplicate_indexes(metadata: sa.MetaData, schema: str) -> None:
 def _split_table(key: str, definition: Mapping[str, Any]) -> tuple[str, str]:
     """``(schema, table)`` of an entity; the schema must be its module's."""
     schema, _, table = str(definition["table"]).partition(".")
+    if len(table) > MAX_IDENTIFIER_BYTES:
+        raise SchemaError(
+            f"{key}: table name {table!r} is longer than {MAX_IDENTIFIER_BYTES} characters"
+        )
     if schema != key.partition(".")[0] or not _IDENTIFIER.match(table):
         raise SchemaError(
             f"{key}: 'table' must be '{key.partition('.')[0]}.<snake_case name>',"
             f" got {definition['table']!r}"
         )
     return schema, table
-
-
-def quote_identifier(name: str) -> str:
-    """``name`` for use in SQL text, quoted when it is a reserved word."""
-    return _DIALECT.identifier_preparer.quote(name)
-
-
-def _literal(value: str) -> str:
-    return "'" + value.replace("'", "''") + "'"
 
 
 @dataclass(slots=True)
@@ -193,14 +148,18 @@ class _EntityCompiler:
         """Compile the entity: columns first, then what refers to them."""
         _, name = _split_table(self.key, self.definition)
         if self.definition.get("ledger") is not None:
-            raise SchemaError(f"{self.key}: ledger entities have no generated schema yet")
-        table = sa.Table(name, self.metadata, *_standard_columns(name, is_child=self._is_child))
-        _add_standard_indexes(table, is_child=self._is_child)
+            raise SchemaError(
+                f"{self.key}: ledger tables are not generated yet (issue #365, part 2). Write"
+                f" this module's migrations by hand and add {self.manifest.name!r} to"
+                " HAND_WRITTEN_MODULES in tools/erp-cli/src/erp_cli/schema.py"
+            )
+        table = sa.Table(name, self.metadata, *standard_columns(name, is_child=self._is_child))
+        add_standard_indexes(table, is_child=self._is_child)
         if self.definition.get("singleton", False):
             sa.Index(
                 bounded_identifier(f"ux_{name}_singleton_tenant"), table.c.tenant_id, unique=True
             )
-        fields = [f for f in self.definition.get("fields", []) if self._is_stored(f)]
+        fields = [f for f in self.definition.get("fields", []) if is_stored(f)]
         for field in fields:
             self._add_field(table, field)
         for check in self.definition.get("checks", []):
@@ -219,44 +178,28 @@ class _EntityCompiler:
     def _is_child(self) -> bool:
         return bool(self.definition.get("is_child", False))
 
-    def _is_stored(self, field: Mapping[str, Any]) -> bool:
-        kind = str(field["type"])
-        if kind in UNSTORED_TYPES or field.get("storage", "column") != "column":
-            return False
-        if kind not in COLUMN_TYPES:
-            raise SchemaError(f"{self.key}.{field['name']}: unknown field type {kind!r}")
-        return True
-
     # -- Fields -----------------------------------------------------------
     def _add_field(self, table: sa.Table, field: Mapping[str, Any]) -> None:
-        name, where = str(field["name"]), f"{self.key}.{field['name']}"
+        name, kind, where = str(field["name"]), str(field["type"]), f"{self.key}.{field['name']}"
+        if kind not in COLUMN_TYPES:
+            raise SchemaError(f"{where}: unknown field type {kind!r}")
         if not _IDENTIFIER.match(name) or len(name) > MAX_IDENTIFIER_BYTES:
             raise SchemaError(f"{where}: a field name must be a snake_case identifier")
         if name in table.c:
             raise SchemaError(f"{where}: the column already exists (standard column or duplicate)")
-        override = field.get("column") or {}
-        default = self._default(field, override, where)
-        nullable = override.get("nullable", not field.get("required", False) and default is None)
-        kind = str(field["type"])
-        table.append_column(
-            sa.Column(name, COLUMN_TYPES[kind](), nullable=nullable, server_default=default)
+        default = column_default(field, where=where)
+        nullable = (field.get("column") or {}).get(
+            "nullable", not field.get("required", False) and default is None
         )
-        choices = self._choices(field)
-        if choices:
-            sql_list = ", ".join(_literal(choice) for choice in choices)
-            column = quote_identifier(name)
-            condition = (
-                f"{column} <@ ARRAY[{sql_list}]::text[]"
-                if kind == "multi_select"
-                else f"{column} IN ({sql_list})"
+        table.append_column(
+            sa.Column(
+                name,
+                COLUMN_TYPES[kind](),
+                nullable=nullable,
+                server_default=None if default is None else raw_sql(default),
             )
-            if nullable:
-                condition = f"{column} IS NULL OR {condition}"
-            table.append_constraint(
-                sa.CheckConstraint(
-                    _text(condition), name=bounded_identifier(f"ck_{table.name}_{name}")
-                )
-            )
+        )
+        self._add_choices_check(table, field, where)
         if field.get("unique", field.get("unique_field", False)):
             # Soft-deleted rows keep their values, so they leave the index.
             sa.Index(
@@ -264,44 +207,28 @@ class _EntityCompiler:
                 table.c.tenant_id,
                 table.c[name],
                 unique=True,
-                postgresql_where=_text("deleted_at IS NULL"),
+                postgresql_where=raw_sql("deleted_at IS NULL"),
             )
 
-    def _choices(self, field: Mapping[str, Any]) -> list[str]:
-        """The closed option list of a select field (``choices``, or legacy ``options``)."""
-        if field["type"] not in {"select", "multi_select"}:
-            return []
-        options = field.get("options") or {}
-        choices = options.get("choices", options.get("options")) or []
-        if not all(isinstance(choice, str) for choice in choices):
-            raise SchemaError(f"{self.key}.{field['name']}: every choice must be a string")
-        return list(choices)
-
-    def _default(
-        self, field: Mapping[str, Any], override: Mapping[str, Any], where: str
-    ) -> TextClause | None:
-        """The column default: ``column.default``, else the field's own default.
-
-        A ``check`` field is two-valued, so without a default it is false.
-        """
-        kind = str(field["type"])
-        if "default" in override:
-            value = override["default"]
-            if value is not None and kind in _ENGINE_DEFAULT_TYPES:
-                raise SchemaError(
-                    f"{where}: a {kind} column takes no database default; the engine sets it"
-                )
-        elif kind in _ENGINE_DEFAULT_TYPES:
-            return None
-        else:
-            value = field.get("default", False if kind == "check" else None)
-        if value is None:
-            return None
-        choices = self._choices(field)
-        chosen = value if isinstance(value, list) else [value]
-        if choices and not set(map(str, chosen)) <= set(choices):
-            raise SchemaError(f"{where}: default {value!r} is not one of its choices {choices}")
-        return _text(_default_sql(kind, value, where))
+    def _add_choices_check(self, table: sa.Table, field: Mapping[str, Any], where: str) -> None:
+        choices = field_choices(field, where=where)
+        if not choices:
+            return
+        name = str(field["name"])
+        column = quote_identifier(name)
+        options = ", ".join(quote_literal(choice, where=where) for choice in choices)
+        condition = (
+            f"{column} <@ ARRAY[{options}]::text[]"
+            if field["type"] == "multi_select"
+            else f"{column} IN ({options})"
+        )
+        if table.c[name].nullable:
+            condition = f"{column} IS NULL OR {condition}"
+        table.append_constraint(
+            sa.CheckConstraint(
+                raw_sql(condition), name=bounded_identifier(f"ck_{table.name}_{name}")
+            )
+        )
 
     # -- Entity-level constraints and indexes -------------------------------
     def _add_check(self, table: sa.Table, check: Mapping[str, Any]) -> None:
@@ -310,7 +237,7 @@ class _EntityCompiler:
         if name in {constraint.name for constraint in table.constraints}:
             raise SchemaError(f"{where}: {name!r} is defined twice")
         expression = self._expression(table, check.get("expression"), f"{where}.{name}")
-        table.append_constraint(sa.CheckConstraint(_text(expression), name=name))
+        table.append_constraint(sa.CheckConstraint(raw_sql(expression), name=name))
 
     def _add_index(self, table: sa.Table, index: Mapping[str, Any]) -> None:
         where = f"{self.key}.indexes"
@@ -327,7 +254,7 @@ class _EntityCompiler:
         predicate = index.get("where")
         options: dict[str, Any] = {}
         if predicate is not None:
-            options["postgresql_where"] = _text(self._expression(table, predicate, where))
+            options["postgresql_where"] = raw_sql(self._expression(table, predicate, where))
         sa.Index(
             name,
             table.c.tenant_id,
@@ -351,7 +278,7 @@ class _EntityCompiler:
             element = table.c[column]
         else:
             sql = self._expression(table, spec["expression"], where)
-            element = sa.literal_column(f"({sql})")
+            element = raw_sql(f"({sql})")
         return element.desc() if spec.get("descending", False) else element
 
     def _explicit_name(
@@ -375,6 +302,7 @@ class _EntityCompiler:
         """Check a hand-written SQL condition: this row's columns and built-ins only."""
         if not isinstance(sql, str) or not sql.strip():
             raise SchemaError(f"{where}: the expression must be a non-empty string")
+        refuse_control_characters(sql, where=where, allow_newline=True)
         try:
             tree = sqlglot.parse_one(sql, read="postgres")
         except sqlglot.errors.SqlglotError as exc:
@@ -386,6 +314,8 @@ class _EntityCompiler:
                 f"{where}: {sql!r} uses a qualified name; a constraint may not call a"
                 " database function, write the condition out"
             )
+        for literal in tree.find_all(exp.Literal):
+            refuse_control_characters(str(literal.this), where=where)
         for column in tree.find_all(exp.Column):
             if column.table or column.name not in table.c:
                 raise SchemaError(f"{where}: unknown column {column.sql()!r} in {sql!r}")
@@ -421,18 +351,14 @@ class _EntityCompiler:
             )
 
     def _is_indexed(self, table: sa.Table, field: Mapping[str, Any]) -> bool:
-        """Whether an index already serves the foreign key ``(tenant_id, <field>)``."""
+        """Whether an index of the migrations serves the foreign key ``(tenant_id, <field>)``.
+
+        The engine's field indexes do not count: they come and go with the
+        list, filter and search flags, which must not need a migration.
+        """
         name = str(field["name"])
         if self.definition.get("singleton", False):
             return True  # one row per tenant, found through its tenant index
-        if field_needs_index(
-            storage="column",
-            fieldtype="link",
-            in_list_view=bool(field.get("in_list_view", False)),
-            in_filter=bool(field.get("in_filter", False)),
-            in_search=name in (self.definition.get("search_fields") or []),
-        ):
-            return True
         return any(
             list(index.expressions)[1:2] == [table.c[name]]
             and index.dialect_options["postgresql"]["where"] is None
@@ -463,110 +389,3 @@ class _EntityCompiler:
                 use_alter=True,
             )
         )
-
-
-def _text(sql: str) -> TextClause:
-    """Literal SQL: SQLAlchemy must not read ``:name`` in it as a parameter."""
-    return sa.text(re.sub(r"(?<![:\\]):(?!:)", r"\\:", sql))
-
-
-def _default_sql(kind: str, value: object, where: str) -> str:
-    """The SQL literal of a default for a column of field type ``kind``."""
-    if kind == "check" and isinstance(value, bool):
-        return "TRUE" if value else "FALSE"
-    if kind in _NUMERIC_TYPES and isinstance(value, int | float) and not isinstance(value, bool):
-        return format(Decimal(str(value)), "f")
-    if kind == "json":
-        return _literal(json.dumps(value, sort_keys=True))
-    if kind == "multi_select" and isinstance(value, list):
-        return f"ARRAY[{', '.join(_literal(str(item)) for item in value)}]::text[]"
-    if isinstance(value, str) and kind not in {"check", "multi_select", *_NUMERIC_TYPES}:
-        return _literal(value)
-    raise SchemaError(f"{where}: default {value!r} does not fit a {kind} field")
-
-
-def _standard_columns(table: str, *, is_child: bool) -> list[sa.schema.SchemaItem]:
-    """The columns and constraints of every entity table (ARCHITECTURE.md §6.2)."""
-    now = sa.text("now()")
-    items: list[sa.schema.SchemaItem] = [
-        sa.Column("id", sa.Uuid, nullable=False, server_default=sa.text("core.uuid_v7()")),
-        sa.Column("tenant_id", sa.Uuid, nullable=False),
-        sa.Column("name", sa.Text, nullable=is_child),
-        sa.Column("docstatus", sa.SmallInteger, nullable=False, server_default=sa.text("0")),
-        sa.Column("workflow_state", sa.Text),
-        sa.Column("owner_id", sa.Uuid),
-        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=now),
-        sa.Column("created_by", sa.Uuid),
-        sa.Column("modified_at", sa.DateTime(timezone=True), nullable=False, server_default=now),
-        sa.Column("modified_by", sa.Uuid),
-        sa.Column("version", sa.Integer, nullable=False, server_default=sa.text("1")),
-        sa.Column("custom", postgresql.JSONB, nullable=False, server_default=sa.text("'{}'")),
-        sa.Column("deleted_at", sa.DateTime(timezone=True)),
-    ]
-    if is_child:
-        items += [
-            sa.Column("parent_id", sa.Uuid, nullable=False),
-            sa.Column("parent_field", sa.Text, nullable=False),
-            sa.Column("idx", sa.Integer, nullable=False, server_default=sa.text("0")),
-        ]
-    items += [
-        sa.PrimaryKeyConstraint("id", name=bounded_identifier(f"{table}_pkey")),
-        sa.CheckConstraint(
-            "docstatus IN (0, 1, 2)", name=bounded_identifier(f"{table}_docstatus_check")
-        ),
-        sa.CheckConstraint(
-            "jsonb_typeof(custom) = 'object'", name=bounded_identifier(f"{table}_custom_check")
-        ),
-    ]
-    if not is_child:
-        items.append(
-            sa.UniqueConstraint(
-                "tenant_id", "name", name=bounded_identifier(f"{table}_tenant_id_name_key")
-            )
-        )
-    return items
-
-
-def _add_standard_indexes(table: sa.Table, *, is_child: bool) -> None:
-    """The access paths of every entity table (ADR 0006), and the composite tenant key."""
-    name, columns = table.name, table.c
-    sa.Index(bounded_identifier(f"ix_{name}_tenant_id"), columns.tenant_id)
-    # Unique, so composite (tenant_id, <link>) foreign keys can reference it.
-    sa.Index(
-        bounded_identifier(f"ix_{name}_tenant_id_id"), columns.tenant_id, columns.id, unique=True
-    )
-    sa.Index(
-        bounded_identifier(f"ix_{name}_tenant_id_modified"),
-        columns.tenant_id,
-        columns.modified_at.desc(),
-        columns.id,
-    )
-    if is_child:
-        sa.Index(
-            bounded_identifier(f"ix_{name}_parent"),
-            columns.parent_id,
-            columns.parent_field,
-            columns.idx,
-        )
-
-
-def schema_ddl(metadata: sa.MetaData) -> list[str]:
-    """The statements that create a compiled module schema from nothing, in order.
-
-    What the metadata says, whatever the migrations say: the drift check and
-    the tests build the expected schema with it.
-    """
-    own = [table for table in metadata.sorted_tables if table.schema == metadata.schema]
-    indexes = [index for table in own for index in table.indexes]
-    foreign_keys = [key for table in own for key in table.foreign_key_constraints]
-    elements: list[sa.schema.ExecutableDDLElement] = [
-        *(sa.schema.CreateTable(table) for table in own),
-        *(sa.schema.CreateIndex(index) for index in sorted(indexes, key=_name)),
-        *(sa.schema.AddConstraint(key) for key in sorted(foreign_keys, key=_name)),
-    ]
-    statements = (str(element.compile(dialect=_DIALECT)).strip() for element in elements)
-    return [f"CREATE SCHEMA {quote_identifier(str(metadata.schema))}", *statements]
-
-
-def _name(item: sa.Index | sa.Constraint) -> str:
-    return str(item.name)

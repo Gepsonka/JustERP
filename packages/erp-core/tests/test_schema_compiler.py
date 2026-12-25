@@ -7,14 +7,15 @@ SQLAlchemy's objects.
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import pytest
 from erp_core.metadata.indexes import MAX_IDENTIFIER_BYTES
 from erp_core.metadata.patches import FIELD_TYPES
 from erp_core.modules.manifest import FeatureUse, ModuleManifest
-from erp_core.schema import SchemaError, compile_module_schema, schema_ddl
-from erp_core.schema.compiler import COLUMN_TYPES, UNSTORED_TYPES
+from erp_core.schema import SchemaError, check_module_links, compile_module_schema, schema_ddl
+from erp_core.schema.fields import COLUMN_TYPES, UNSTORED_TYPES
 from erp_core.store import _VIRTUAL_TYPES
 
 
@@ -130,6 +131,17 @@ def test_a_child_of_two_entities_has_no_parent_foreign_key() -> None:
     assert not [s for s in statements if "FOREIGN KEY" in s]
 
 
+def test_child_rows_of_another_module_are_refused() -> None:
+    order = _entity("shop.Doc", {"name": "notes", "type": "table", "target": "books.Note"})
+    note = _entity("books.Note", is_child=True)
+    manifest = _manifest(depends=("books >=1.0",))
+    with pytest.raises(SchemaError, match=r"shop\.Doc\.notes.*belong to another module"):
+        _ddl(order, note, manifest=manifest)
+    # `erp build` and `erp modules check` refuse it without compiling.
+    with pytest.raises(SchemaError, match=r"shop\.Doc\.notes.*belong to another module"):
+        check_module_links(manifest, {"shop.Doc": order, "books.Note": note})
+
+
 def test_a_singleton_has_one_row_per_tenant() -> None:
     assert "CREATE UNIQUE INDEX ux_doc_singleton_tenant ON shop.doc (tenant_id)" in _doc(
         singleton=True
@@ -137,7 +149,10 @@ def test_a_singleton_has_one_row_per_tenant() -> None:
 
 
 def test_ledgers_are_refused_until_they_are_generated() -> None:
-    _fails("ledger", ledger={"dimensions": ["a"], "amounts": ["b"]})
+    _fails(
+        "by hand and add 'shop' to HAND_WRITTEN_MODULES",
+        ledger={"dimensions": ["a"], "amounts": ["b"]},
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -230,6 +245,45 @@ def test_choices_become_a_check() -> None:
     assert columns["ck_doc_c"] == "CHECK (c <@ ARRAY['x']::text[])"
 
 
+@pytest.mark.parametrize("text", ["100%", "50% :off", r"\:d", "a:b", r"c\\d", "it's", "a  b "])
+def test_literals_reach_the_database_unchanged(text: str) -> None:
+    columns = _columns(
+        _doc(
+            {"name": "a", "type": "select", "required": True, "options": {"choices": [text]}},
+            {"name": "b", "type": "data", "default": text},
+            {"name": "c", "type": "json", "default": {"k": text}},
+            checks=[{"name": "ck_doc_like", "expression": f"b <> {_quoted(text)}"}],
+        )
+    )
+    assert columns["ck_doc_a"] == f"CHECK (a IN ({_quoted(text)}))"
+    assert columns["b"] == f"TEXT DEFAULT {_quoted(text)} NOT NULL"
+    assert columns["c"] == f"JSONB DEFAULT {_quoted(json.dumps({'k': text}))} NOT NULL"
+    assert columns["ck_doc_like"] == f"CHECK (b <> {_quoted(text)})"
+
+
+def _quoted(text: str) -> str:
+    return "'" + text.replace("'", "''") + "'"
+
+
+@pytest.mark.parametrize("character", ["\t", "\n", "\r", "\x85", "\u2028"])
+def test_control_characters_are_refused(character: str) -> None:
+    text = f"a{character}b"
+    _fails("control character", {"name": "f", "type": "select", "options": {"choices": [text]}})
+    _fails("control character", {"name": "f", "type": "data", "default": text})
+    _fails("control character", checks=[{"name": "ck_doc_x", "expression": f"name <> '{text}'"}])
+
+
+def test_a_check_may_span_lines() -> None:
+    [check] = [
+        statement
+        for statement in _doc(
+            checks=[{"name": "ck_doc_x", "expression": "version > 0\n  AND version < 9"}]
+        )
+        if "ck_doc_x" in statement
+    ]
+    assert "CHECK (version > 0\n  AND version < 9)" in check
+
+
 def test_reserved_words_are_quoted() -> None:
     entity = _entity(
         "shop.Doc",
@@ -296,6 +350,11 @@ def test_bad_expressions_are_refused(expression: str, match: str) -> None:
         {"name": "a", "type": "int"},
         checks=[{"name": "ck_doc_a", "expression": expression}],
     )
+
+
+def test_a_check_name_is_used_once() -> None:
+    check = {"name": "ck_doc_x", "expression": "version > 0"}
+    _fails("'ck_doc_x' is defined twice", checks=[check, check])
 
 
 def test_indexes_lead_with_the_tenant() -> None:
@@ -417,15 +476,20 @@ def test_bad_on_delete_is_refused() -> None:
         )
 
 
-@pytest.mark.parametrize(
-    "extra",
-    [
-        {"in_filter": True},  # the metadata sync creates (tenant_id, ref, id)
-        {"in_list_view": True},
-    ],
-)
-def test_a_foreign_key_does_not_repeat_a_field_index(extra: dict[str, Any]) -> None:
-    assert not [s for s in _doc(_link("shop.Doc", **extra)) if "ix_doc_ref_fk" in s]
+@pytest.mark.parametrize("flags", [{}, {"in_filter": True}, {"in_list_view": True}])
+@pytest.mark.parametrize("search", [[], ["ref"]])
+def test_list_and_filter_flags_never_change_the_schema(
+    flags: dict[str, Any], search: list[str]
+) -> None:
+    statements = _doc(_link("shop.Doc", **flags), search_fields=search)
+    assert statements == _doc(_link("shop.Doc"))
+    assert "CREATE INDEX ix_doc_ref_fk ON shop.doc (tenant_id, ref)" in statements
+
+
+def test_a_singletons_foreign_key_needs_no_index() -> None:
+    statements = _doc(_link("shop.Doc"), singleton=True)
+    assert len(_foreign_keys(statements)) == 1
+    assert not [s for s in statements if "ix_doc_ref_fk" in s]
 
 
 def test_a_foreign_key_reuses_a_declared_index_that_covers_every_row() -> None:
@@ -461,7 +525,21 @@ def test_long_names_are_shortened_deterministically() -> None:
     constraint = key.split(" ")[0]
     assert len(constraint) <= MAX_IDENTIFIER_BYTES
     assert constraint.startswith("fk_anentitywitharatherlongnameofitsown_a_rather")
-    assert statements == _ddl(entity, _entity("shop.Doc"))
+    # Names that share their first 63 bytes stay different.
+    twin = _entity(
+        "shop.AnEntityWithARatherLongNameOfItsOwn",
+        {**_link("shop.Doc"), "name": name},
+        {**_link("shop.Doc"), "name": f"{name}_too"},
+    )
+    names = [k.split(" ")[0] for k in _foreign_keys(_ddl(twin, _entity("shop.Doc")))]
+    assert len(set(names)) == 2
+    assert constraint in names
+    assert all(len(shortened) <= MAX_IDENTIFIER_BYTES for shortened in names)
+
+
+def test_a_table_name_must_fit_postgres() -> None:
+    with pytest.raises(SchemaError, match="is longer than 63 characters"):
+        _ddl({**_entity("shop.Doc"), "table": "shop." + "t" * 64})
 
 
 def test_the_table_lives_in_the_modules_schema() -> None:

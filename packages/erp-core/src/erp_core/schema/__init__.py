@@ -2,7 +2,9 @@
 
 - :mod:`erp_core.schema.links`: which foreign key a link field gets, by the
   dependency between the two modules.
-- :mod:`erp_core.schema.compiler`: entity YAML to SQLAlchemy Core tables.
+- :mod:`erp_core.schema.compiler`: entity YAML to SQLAlchemy Core tables, on top
+  of ``fields`` (one field's column), ``standard`` (what every table has) and
+  ``sql`` (rendering).
 - :mod:`erp_core.schema.snapshot`: a Postgres schema as comparable data, for
   the drift check and the tests.
 
@@ -13,18 +15,19 @@ Nothing here runs in the API or the worker.
 
 from __future__ import annotations
 
-from erp_core.schema.compiler import (
-    EntityCatalog,
-    compile_module_schema,
-    load_entity_catalog,
-    quote_identifier,
-    schema_ddl,
-)
+from erp_core.schema.compiler import EntityCatalog, compile_module_schema, load_entity_catalog
 from erp_core.schema.errors import SchemaError
 from erp_core.schema.links import LinkKind, check_module_links, classify_link
-from erp_core.schema.snapshot import SchemaSnapshot, diff_snapshots, read_schema
+from erp_core.schema.snapshot import (
+    SchemaSnapshot,
+    diff_snapshots,
+    read_all_schemas,
+    read_schema,
+)
+from erp_core.schema.sql import DIALECT, quote_identifier, schema_ddl
 
 __all__ = [
+    "DIALECT",
     "EntityCatalog",
     "LinkKind",
     "SchemaError",
@@ -35,6 +38,7 @@ __all__ = [
     "diff_snapshots",
     "load_entity_catalog",
     "quote_identifier",
+    "read_all_schemas",
     "read_schema",
     "schema_ddl",
 ]
