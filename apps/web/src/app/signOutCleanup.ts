@@ -22,8 +22,7 @@ function clearStoredChoices(): void {
  * only what is stored (company theme, per-user view choices, app files).
  */
 export async function clearUserTraces(queryClient: QueryClient): Promise<void> {
-  // Cancel first: an answer still under way would refill the cache.
-  await queryClient.cancelQueries();
+  // Requests still under way go with their queries and can not refill the cache.
   queryClient.clear();
   useUiStore.getState().clearToasts();
   clearStoredChoices();

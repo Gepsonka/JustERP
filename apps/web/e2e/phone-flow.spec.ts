@@ -252,12 +252,19 @@ test("the action bar leaves the last field and the drawer its last entry reachab
   const [barBox, lastBox] = [await bar.boundingBox(), await comment.boundingBox()];
   expect(lastBox!.y + lastBox!.height).toBeLessThanOrEqual(barBox!.y);
 
-  // A field reached by keyboard scrolls clear of the bar.
+  // Jumping to a field (keyboard, "next" on the phone's keyboard) stops
+  // clear of the bars at both ends.
   const total = page.getByRole("textbox", { name: "Grand total" });
   await page.evaluate(() => window.scrollTo(0, 0));
-  await total.focus();
+  await total.evaluate((field) => field.scrollIntoView({ block: "nearest" }));
   const totalBox = await total.boundingBox();
   expect(totalBox!.y + totalBox!.height).toBeLessThanOrEqual((await bar.boundingBox())!.y);
+  const reference = page.getByRole("textbox", { name: "Reference" });
+  await reference.evaluate((field) => field.scrollIntoView({ block: "nearest" }));
+  const headerBox = await page.getByRole("banner").boundingBox();
+  expect((await reference.boundingBox())!.y).toBeGreaterThanOrEqual(
+    headerBox!.y + headerBox!.height,
+  );
 
   // The drawer scrolls, so signing out works on short screens too.
   await page.setViewportSize({ width: 375, height: 480 });
