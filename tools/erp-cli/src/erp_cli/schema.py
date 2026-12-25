@@ -59,7 +59,6 @@ HAND_WRITTEN_MODULES: Final = frozenset(
         "compliance",
         "config_as_code",
         "import_export",
-        "notifications",
         "payments",
         "printing",
         "purchasing",

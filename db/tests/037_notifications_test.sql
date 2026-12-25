@@ -41,20 +41,21 @@ insert into core.user_role (tenant_id, user_id, role_id) values
    '22222222-0000-0000-0000-000000000001');
 
 insert into notifications.notification
-  (id, tenant_id, user_id, template, subject, body_text)
+  (id, tenant_id, user_id, template, subject, body_text, created_at)
 values
   ('aaaaaaaa-0000-0000-0000-000000000001', 'bbbbbbbb-0000-0000-0000-000000000001',
-   '11111111-0000-0000-0000-000000000001', 'comment_mentioned', 'Hi', 'hello'),
+   '11111111-0000-0000-0000-000000000001', 'comment_mentioned', 'Hi', 'hello', now()),
   ('aaaaaaaa-0000-0000-0000-000000000002', 'bbbbbbbb-0000-0000-0000-000000000002',
-   '11111111-0000-0000-0000-000000000002', 'comment_mentioned', 'Hi', 'hello');
+   '11111111-0000-0000-0000-000000000002', 'comment_mentioned', 'Hi', 'hello', now());
 
 select throws_ok(
   $$insert into notifications.notification_email
-     (tenant_id, notification_id, to_user_id, to_email, subject, body_text, status)
+     (tenant_id, notification_id, to_user_id, to_email, subject, body_text, status,
+      created_at, updated_at)
      values ('bbbbbbbb-0000-0000-0000-000000000001',
              'aaaaaaaa-0000-0000-0000-000000000001',
              '11111111-0000-0000-0000-000000000001', 't1member@t.example',
-             'Hi', 'x', 'bogus')$$,
+             'Hi', 'x', 'bogus', now(), now())$$,
   '23514', null, 'outbox status is constrained to the lifecycle');
 
 select throws_ok(
@@ -66,12 +67,13 @@ select throws_ok(
 
 select lives_ok(
   $$insert into notifications.notification_email
-     (id, tenant_id, notification_id, to_user_id, to_email, subject, body_text)
+     (id, tenant_id, notification_id, to_user_id, to_email, subject, body_text,
+      created_at, updated_at)
      values ('cccccccc-0000-0000-0000-000000000001',
              'bbbbbbbb-0000-0000-0000-000000000001',
              'aaaaaaaa-0000-0000-0000-000000000001',
              '11111111-0000-0000-0000-000000000001', 't1member@t.example',
-             'Hi', 'hello')$$,
+             'Hi', 'hello', now(), now())$$,
   'an outbox row links to its inbox row');
 select lives_ok(
   $$delete from notifications.notification
