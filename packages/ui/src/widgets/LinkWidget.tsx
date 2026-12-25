@@ -12,6 +12,14 @@ import {
   CommandList,
 } from "../components/ui/command.js";
 import { Popover, PopoverContent, PopoverTrigger } from "../components/ui/popover.js";
+import {
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger,
+} from "../components/ui/sheet.js";
+import { useIsCompact } from "../use-media-query.js";
 import { FieldShell, errorClass, isLocked } from "./field.js";
 
 /** One searchable target of a `link` field. */
@@ -96,6 +104,41 @@ function writeLinkLabelCache(id: string, label: string | null, now: number = Dat
   linkLabelCache.set(id, { label, at: now });
 }
 
+/**
+ * Display title of a stored link id for read-only text: `null` while it
+ * loads, the raw id when it cannot be read. Shares the comboboxes' cache.
+ */
+export function useLinkLabel(id: string, loadLabel: LinkWidgetExtra["loadLabel"]): string | null {
+  const [loaded, setLoaded] = useState<{ id: string; label: string } | null>(null);
+  // The caller builds a fresh loader every render; only a new id reloads.
+  const loader = useRef(loadLabel);
+  useEffect(() => {
+    loader.current = loadLabel;
+  });
+  useEffect(() => {
+    const load = loader.current;
+    const cached = readLinkLabelCache(id);
+    const controller = new AbortController();
+    const label =
+      cached !== undefined
+        ? Promise.resolve(cached)
+        : load === undefined
+          ? Promise.resolve(null)
+          : load(id, controller.signal).then((found) => {
+              if (!controller.signal.aborted) writeLinkLabelCache(id, found);
+              return found;
+            });
+    label
+      .catch(() => null)
+      .then((found) => {
+        if (!controller.signal.aborted) setLoaded({ id, label: found ?? id });
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [id]);
+  return loaded?.id === id ? loaded.label : null;
+}
+
 function optionText(option: LinkOption): string {
   return `${option.label} ${option.name ?? ""} ${option.id}`;
 }
@@ -111,6 +154,7 @@ function optionText(option: LinkOption): string {
  */
 export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
   const { value, onChange, extra } = props;
+  const compact = useIsCompact();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [options, setOptions] = useState<LinkOption[]>(extra.initialOptions ?? []);
@@ -238,110 +282,124 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
     if (edge !== undefined) setActiveValue(optionText(edge));
   };
 
+  const isOpen = open && !props.locked;
+  const trigger = (
+    <Button
+      id={props.controlId}
+      type="button"
+      variant="outline"
+      role="combobox"
+      aria-expanded={open}
+      aria-required={props.required}
+      aria-invalid={props.error !== undefined}
+      aria-describedby={props.describedBy}
+      disabled={props.locked || props.disabled}
+      className={cn(
+        "h-9 flex-1 justify-between px-3 font-normal max-md:min-w-0",
+        selectedLabel === null && "text-muted-foreground",
+        errorClass(props.error),
+      )}
+    >
+      <span className="truncate">{selectedLabel ?? props.placeholder}</span>
+      <ChevronsUpDown className="size-4 shrink-0 opacity-50" aria-hidden="true" />
+    </Button>
+  );
+  // A bad search payload must blank the option list, never the form: the
+  // picker owns its boundary with an inline retry.
+  const picker = (
+    <ErrorBoundary
+      name="link-popover"
+      fallback={({ reset }) => (
+        <div role="alert" className="flex flex-col items-start gap-1 p-3 text-sm">
+          <p className="text-muted-foreground">Could not load options.</p>
+          <Button type="button" variant="outline" size="sm" onClick={reset}>
+            Retry
+          </Button>
+        </div>
+      )}
+    >
+      <Command
+        value={activeValue}
+        onValueChange={setActiveValue}
+        // eslint-disable-next-line react-hooks/refs -- pre-existing ref read during render; moving it into state changes re-render timing
+        shouldFilter={extraRef.current.onSearch === undefined}
+        label={`Search ${props.fieldLabel}`}
+      >
+        <CommandInput
+          value={query}
+          placeholder={extra.searchPlaceholder ?? props.placeholder}
+          onValueChange={setQuery}
+          onKeyDown={(event) => {
+            if (event.key === "Home") {
+              event.preventDefault();
+              jumpToEdge("first");
+            } else if (event.key === "End") {
+              event.preventDefault();
+              jumpToEdge("last");
+            }
+          }}
+        />
+        <CommandList aria-label={props.fieldLabel}>
+          <CommandEmpty>{query.trim() === "" ? "Type to search" : "No matches"}</CommandEmpty>
+          {options.map((option) => (
+            <CommandItem
+              key={option.id}
+              value={optionText(option)}
+              keywords={[option.label, option.name ?? "", option.id]}
+              onSelect={() => pick(option)}
+            >
+              <Check
+                className={cn(
+                  "size-4 shrink-0",
+                  option.id === selectedId ? "opacity-100" : "opacity-0",
+                )}
+                aria-hidden="true"
+              />
+              <span className="truncate">{option.label}</span>
+              {option.name !== undefined && option.name !== null && option.name !== "" && (
+                <span className="ml-auto shrink-0 text-xs text-muted-foreground">
+                  {option.name}
+                </span>
+              )}
+            </CommandItem>
+          ))}
+        </CommandList>
+      </Command>
+      {pending ? (
+        <p className="border-t border-border px-3 py-1 text-sm text-muted-foreground" role="status">
+          Searching…
+        </p>
+      ) : null}
+      {searchFailed && !pending ? (
+        <p className="border-t border-border px-3 py-1 text-sm text-muted-foreground" role="status">
+          Search failed — try again.
+        </p>
+      ) : null}
+    </ErrorBoundary>
+  );
+
   return (
     <div className="flex w-full items-center gap-1">
-      <Popover open={open && !props.locked} onOpenChange={setOpen}>
-        <PopoverTrigger asChild>
-          <Button
-            id={props.controlId}
-            type="button"
-            variant="outline"
-            role="combobox"
-            aria-expanded={open}
-            aria-required={props.required}
-            aria-invalid={props.error !== undefined}
-            aria-describedby={props.describedBy}
-            disabled={props.locked || props.disabled}
-            className={cn(
-              "h-9 flex-1 justify-between px-3 font-normal",
-              selectedLabel === null && "text-muted-foreground",
-              errorClass(props.error),
-            )}
-          >
-            <span className="truncate">{selectedLabel ?? props.placeholder}</span>
-            <ChevronsUpDown className="size-4 shrink-0 opacity-50" aria-hidden="true" />
-          </Button>
-        </PopoverTrigger>
-        <PopoverContent className="w-[var(--radix-popover-trigger-width)] p-0" align="start">
-          {/* A bad search payload must blank the option list, never the
-              form: the popover owns its boundary with an inline retry. */}
-          <ErrorBoundary
-            name="link-popover"
-            fallback={({ reset }) => (
-              <div role="alert" className="flex flex-col items-start gap-1 p-3 text-sm">
-                <p className="text-muted-foreground">Could not load options.</p>
-                <Button type="button" variant="outline" size="sm" onClick={reset}>
-                  Retry
-                </Button>
-              </div>
-            )}
-          >
-            <Command
-              value={activeValue}
-              onValueChange={setActiveValue}
-              // eslint-disable-next-line react-hooks/refs -- pre-existing ref read during render; moving it into state changes re-render timing
-              shouldFilter={extraRef.current.onSearch === undefined}
-              label={`Search ${props.fieldLabel}`}
-            >
-              <CommandInput
-                value={query}
-                placeholder={extra.searchPlaceholder ?? props.placeholder}
-                onValueChange={setQuery}
-                onKeyDown={(event) => {
-                  if (event.key === "Home") {
-                    event.preventDefault();
-                    jumpToEdge("first");
-                  } else if (event.key === "End") {
-                    event.preventDefault();
-                    jumpToEdge("last");
-                  }
-                }}
-              />
-              <CommandList aria-label={props.fieldLabel}>
-                <CommandEmpty>{query.trim() === "" ? "Type to search" : "No matches"}</CommandEmpty>
-                {options.map((option) => (
-                  <CommandItem
-                    key={option.id}
-                    value={optionText(option)}
-                    keywords={[option.label, option.name ?? "", option.id]}
-                    onSelect={() => pick(option)}
-                  >
-                    <Check
-                      className={cn(
-                        "size-4 shrink-0",
-                        option.id === selectedId ? "opacity-100" : "opacity-0",
-                      )}
-                      aria-hidden="true"
-                    />
-                    <span className="truncate">{option.label}</span>
-                    {option.name !== undefined && option.name !== null && option.name !== "" && (
-                      <span className="ml-auto shrink-0 text-xs text-muted-foreground">
-                        {option.name}
-                      </span>
-                    )}
-                  </CommandItem>
-                ))}
-              </CommandList>
-            </Command>
-            {pending ? (
-              <p
-                className="border-t border-border px-3 py-1 text-sm text-muted-foreground"
-                role="status"
-              >
-                Searching…
-              </p>
-            ) : null}
-            {searchFailed && !pending ? (
-              <p
-                className="border-t border-border px-3 py-1 text-sm text-muted-foreground"
-                role="status"
-              >
-                Search failed — try again.
-              </p>
-            ) : null}
-          </ErrorBoundary>
-        </PopoverContent>
-      </Popover>
+      {compact ? (
+        // A popover would open under the on-screen keyboard: phones search in
+        // a sheet at the top of the screen, results between field and keyboard.
+        <Sheet open={isOpen} onOpenChange={setOpen}>
+          <SheetTrigger asChild>{trigger}</SheetTrigger>
+          <SheetContent side="top" aria-describedby={undefined} className="p-0">
+            <SheetHeader className="p-4 pe-12 text-start">
+              <SheetTitle className="text-base">{props.fieldLabel}</SheetTitle>
+            </SheetHeader>
+            {picker}
+          </SheetContent>
+        </Sheet>
+      ) : (
+        <Popover open={isOpen} onOpenChange={setOpen}>
+          <PopoverTrigger asChild>{trigger}</PopoverTrigger>
+          <PopoverContent className="w-[var(--radix-popover-trigger-width)] p-0" align="start">
+            {picker}
+          </PopoverContent>
+        </Popover>
+      )}
       {selectedId !== null && !props.locked ? (
         <Button
           type="button"

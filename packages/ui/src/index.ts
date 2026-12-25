@@ -1,4 +1,5 @@
 export { cn } from "./cn.js";
+export { COMPACT_QUERY, useIsCompact, useMediaQuery } from "./use-media-query.js";
 export { Button, buttonVariants } from "./components/ui/button.js";
 export type { ButtonProps } from "./components/ui/button.js";
 export { Input } from "./components/ui/input.js";
@@ -179,6 +180,9 @@ export {
 export { RichTextWidget } from "./widgets/RichTextWidget.js";
 export { SelectWidget } from "./widgets/SelectWidget.js";
 export { TableWidget } from "./widgets/TableWidget.js";
+export type { TableWidgetExtra } from "./widgets/TableWidget.js";
+export { formatFieldValue } from "./widgets/field-display.js";
+export type { FieldDisplayOptions } from "./widgets/field-display.js";
 export { ChartCardShell, ChartDataTable } from "./components/charts/ChartCardShell.js";
 export { BarChartCard } from "./components/charts/BarChartCard.js";
 export type { BarChartCardProps } from "./components/charts/BarChartCard.js";

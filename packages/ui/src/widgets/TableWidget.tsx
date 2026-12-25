@@ -25,8 +25,12 @@ import {
   TableHeader,
   TableRow,
 } from "../components/ui/table.js";
+import { useIsCompact } from "../use-media-query.js";
 import { FieldShell, isLocked } from "./field.js";
+import type { LinkWidgetExtra } from "./LinkWidget.js";
 import { formatNumber, type NumberKind } from "./NumberWidget.js";
+import { TableCards } from "./TableCards.js";
+import { TableTotals } from "./TableTotals.js";
 
 type Row = Record<string, unknown>;
 
@@ -42,15 +46,27 @@ function cellText(value: unknown): string {
   return JSON.stringify(value);
 }
 
+/** Extra props the form renderer passes; all optional, used by the phone layout. */
+export interface TableWidgetExtra {
+  /** Search and title callbacks for the link columns. */
+  columnExtras?: (column: FieldDef) => LinkWidgetExtra;
+  /** Amount fields of the parent document to show below the rows. */
+  totals?: FieldDef[];
+  /** True while the rows have edits the server has not totalled yet. */
+  totalsStale?: boolean;
+}
+
 /**
  * Editable child-table grid for `table` fields. Columns come from
  * `options.fields`; each cell renders a small editor matching the child
  * column type (checkbox, number, date, select, or text). Tab order follows the
- * grid, so keyboard entry needs no extra handling.
+ * grid, so keyboard entry needs no extra handling. On phones the rows are
+ * cards edited in a sheet, with the document's totals below them.
  */
-export function TableWidget(props: WidgetProps): JSX.Element {
+export function TableWidget(props: WidgetProps & TableWidgetExtra): JSX.Element {
   const { def, value, onChange, error } = props;
   const locked = isLocked(def, props);
+  const compact = useIsCompact();
   const columns: FieldDef[] = Array.isArray(def.options?.fields) ? def.options.fields : [];
   const rows = asRows(value);
   const documentCurrency =
@@ -69,6 +85,37 @@ export function TableWidget(props: WidgetProps): JSX.Element {
   const removeRow = (rowIndex: number): void => {
     onChange(rows.filter((_, index) => index !== rowIndex));
   };
+
+  if (compact && columns.length > 0) {
+    return (
+      <FieldShell def={def} error={error}>
+        {(controlId, describedBy) => (
+          <div className="flex w-full min-w-0 flex-col gap-3">
+            <TableCards
+              def={def}
+              controlId={controlId}
+              describedBy={describedBy}
+              columns={columns}
+              rows={rows}
+              locked={locked}
+              locale={props.locale}
+              currency={documentCurrency}
+              formValues={props.formValues}
+              columnExtras={props.columnExtras}
+              onChange={onChange}
+            />
+            <TableTotals
+              totals={props.totals ?? []}
+              values={props.formValues ?? {}}
+              currency={documentCurrency}
+              locale={props.locale}
+              stale={props.totalsStale === true}
+            />
+          </div>
+        )}
+      </FieldShell>
+    );
+  }
 
   return (
     <FieldShell def={def} error={error}>
