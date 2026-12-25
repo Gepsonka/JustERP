@@ -21,6 +21,7 @@
   "accounting.Account.fields.is_group.label": "Is group",
   "accounting.Account.fields.currency.label": "Currency",
   "accounting.Account.fields.disabled.label": "Disabled",
+  "accounting.Account.fields.is_system.label": "Seeded",
   "accounting.GLEntry.label": "GL Entry",
   "accounting.GLEntry.fields.account.label": "Account",
   "accounting.GLEntry.fields.posting_date.label": "Posting date",

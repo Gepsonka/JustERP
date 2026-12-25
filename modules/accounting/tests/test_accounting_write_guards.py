@@ -169,6 +169,14 @@ async def _refused(write: Awaitable[Any]) -> errors.ValidationError:
     return caught.value
 
 
+async def _violates(constraint: str, books: Books, write: Awaitable[Any]) -> None:
+    """The foreign key refuses the write; the transaction goes on."""
+    with pytest.raises(asyncpg.ForeignKeyViolationError) as caught:
+        async with books.conn.transaction():
+            await write
+    assert caught.value.constraint_name == constraint
+
+
 def _assert_ledger_refusal(refused: errors.ValidationError, sentence: str) -> None:
     assert str(refused) == sentence
     assert refused.field_errors == [{"field": "lines", "message": sentence}]
@@ -371,9 +379,9 @@ async def test_posting_guards_refuse_with_the_trigger_messages(books: Books) -> 
             books.leg(books.income, "0", "10", voucher, **extra),
         )
 
+    gone = await books.account("G-1400", deleted_at=GONE)
     cases = [
-        (pair(uuid.uuid4()), "GL posting refused: the account does not exist in this tenant"),
-        (pair(books.foreign), "GL posting refused: the account does not exist in this tenant"),
+        (pair(gone), "GL posting refused: the account is deleted"),
         (pair(books.group), f"GL posting refused: account {books.group} is a group"),
         (pair(books.disabled), "GL posting refused: the account is disabled"),
         (
@@ -387,6 +395,9 @@ async def test_posting_guards_refuse_with_the_trigger_messages(books: Books) -> 
     ]
     for write, sentence in cases:
         _assert_ledger_refusal(await _refused(write), sentence)
+    # A missing account and another tenant's are no rows the key can name.
+    for account in (uuid.uuid4(), books.foreign):
+        await _violates("fk_gl_entry_account", books, pair(account))
     assert await _ledger_count(books, voucher) == 0
 
 
@@ -447,6 +458,15 @@ async def test_reversals_must_mirror_their_original(books: Books) -> None:
         books.leg(books.cash, "10", "0", voucher), books.leg(books.income, "0", "10", voucher)
     )
 
+    elsewhere = uuid.uuid4()
+    [other, _] = [
+        row["id"]
+        for row in await books.post(
+            books.leg(books.cash, "10", "0", elsewhere),
+            books.leg(books.income, "0", "10", elsewhere),
+        )
+    ]
+
     def reversal(original: dict[str, Any], account: UUID, debit: str, credit: str) -> dict:
         return books.leg(
             account, debit, credit, voucher, is_reversal=True, reversal_of=original["id"]
@@ -457,12 +477,18 @@ async def test_reversals_must_mirror_their_original(books: Books) -> None:
         (reversal(debit, books.cash, "-9", "0"), reversal(credit, books.income, "0", "-9")),
         (reversal(credit, books.cash, "-10", "0"), reversal(debit, books.income, "0", "-10")),
         (
-            books.leg(books.cash, "-10", "0", voucher, is_reversal=True, reversal_of=uuid.uuid4()),
+            books.leg(books.cash, "-10", "0", voucher, is_reversal=True, reversal_of=other),
             reversal(credit, books.income, "0", "-10"),
         ),
     ]
     for legs in mismatches:
         _assert_ledger_refusal(await _refused(books.post(*legs)), sentence)
+    nothing = books.leg(books.cash, "-10", "0", voucher, is_reversal=True, reversal_of=uuid.uuid4())
+    await _violates(
+        "fk_gl_entry_reversal_of",
+        books,
+        books.post(nothing, reversal(credit, books.income, "0", "-10")),
+    )
     # A disabled account still takes its reversal (history stays reversible).
     await books.conn.execute(
         "UPDATE accounting.account SET disabled = true WHERE tenant_id = $1 AND id = $2",
@@ -519,9 +545,15 @@ async def test_account_guards_reject_reshaping_and_removing_history(books: Books
         books.leg(books.cash, "10", "0", voucher), books.leg(books.income, "0", "10", voucher)
     )
     leaf_parent = await books.account("G-1300")
+    # The foreign keys keep an account with postings, and one with children.
+    for account, key in (
+        (books.cash, "fk_gl_entry_account"),
+        (books.group, "fk_account_parent_account"),
+    ):
+        await _violates(
+            key, books, delete(books.conn, ACCOUNT_TABLE, account, tenant_id=books.tenant)
+        )
     writes = [
-        delete(books.conn, ACCOUNT_TABLE, books.cash, tenant_id=books.tenant),
-        delete(books.conn, ACCOUNT_TABLE, books.group, tenant_id=books.tenant),
         update(
             books.conn,
             ACCOUNT_TABLE,
@@ -567,8 +599,8 @@ async def test_account_guards_reject_reshaping_and_removing_history(books: Books
     assert moved["parent_account"] == books.group
 
 
-async def test_account_refusal_is_the_api_400(accounting_tenants: dict[str, Any]) -> None:
-    """Deleting a posted account through the resource API is the generic 400."""
+async def test_deleting_a_posted_account_is_the_api_409(accounting_tenants: dict[str, Any]) -> None:
+    """The entries link to the account: the resource API says so."""
     app = app_for(accounting_tenants["users"]["admin"], ("Tenant Admin",))
     cash = await create_doc(
         app,
@@ -599,11 +631,8 @@ async def test_account_refusal_is_the_api_400(accounting_tenants: dict[str, Any]
         f"/api/v1/resource/accounting.Account/{cash['id']}",
         json={"version": cash["version"]},
     )
-    assert deleted.status_code == 400, deleted.text
-    body = deleted.json()
-    assert body["type"] == "validation_error"
-    assert [error["field"] for error in body["errors"]] == ["body"]
-    assert body["errors"][0]["code"] == "invalid"
+    assert deleted.status_code == 409, deleted.text
+    assert "other records still link to it" in deleted.json()["detail"]
 
 
 # ---------------------------------------------------------------------------
@@ -621,9 +650,13 @@ async def test_fiscal_year_guards(books: Books) -> None:
             {"end_date": date(2027, 12, 30)},
             tenant_id=books.tenant,
         ),
-        delete(books.conn, FISCAL_YEAR_TABLE, books.year, tenant_id=books.tenant),
     ):
         _assert_rejected(await _refused(write), year)
+    await _violates(
+        "fk_fiscal_period_fiscal_year",
+        books,
+        delete(books.conn, FISCAL_YEAR_TABLE, books.year, tenant_id=books.tenant),
+    )
     # A year of exactly 548 days, a soft-deleted overlap and a period-less
     # year's delete all pass.
     assert await books.fiscal_year("FY-OK", date(2030, 1, 1), date(2031, 7, 3))
@@ -658,6 +691,7 @@ async def test_overlapping_year_is_the_api_400(accounting_tenants: dict[str, Any
 # ---------------------------------------------------------------------------
 async def test_period_guards_and_dates(books: Books) -> None:
     period = "accounting.FiscalPeriod"
+    gone = await books.fiscal_year("FY-GONE", date(2026, 1, 1), date(2026, 12, 31), deleted_at=GONE)
     for write in (
         # period_guards: closed periods keep their dates and stay.
         update(
@@ -676,7 +710,7 @@ async def test_period_guards_and_dates(books: Books) -> None:
         ),
         delete(books.conn, FISCAL_PERIOD_TABLE, books.february, tenant_id=books.tenant),
         # period_dates: inside a live year of the tenant, no overlap.
-        books.period(uuid.uuid4(), "2026-03", date(2026, 3, 1), date(2026, 3, 31)),
+        books.period(gone, "2026-03", date(2026, 3, 1), date(2026, 3, 31)),
         books.period(books.year, "2027-01", date(2026, 12, 1), date(2027, 1, 31)),
         books.period(books.year, "2026-01b", date(2026, 1, 15), date(2026, 2, 14)),
         update(
@@ -775,3 +809,27 @@ async def test_overlapping_periods_serialize_on_their_year(
         await first.close()
         await second.close()
         await watcher.close()
+
+
+async def test_a_period_does_not_wait_for_another_ones_foreign_key(
+    accounting_tenants: dict[str, Any],
+) -> None:
+    """Two periods written at once must not deadlock on their year.
+
+    The other, still open, period's foreign key holds ``KEY SHARE`` on the
+    year; the date check must lock the year without waiting for it.
+    """
+    tenant = accounting_tenants["tenant_id"]
+    other, conn = await asyncpg.connect(ADMIN_DSN), await asyncpg.connect(ADMIN_DSN)
+    try:
+        seed = Books(conn, tenant, tenant, *[uuid.uuid4()] * 10)
+        year = await seed.fiscal_year("FY-KEY-SHARE", date(2046, 1, 1), date(2046, 12, 31))
+        async with other.transaction(), conn.transaction():
+            await other.fetch(
+                "SELECT 1 FROM accounting.fiscal_year WHERE id = $1 FOR KEY SHARE", year
+            )
+            await conn.execute("SET LOCAL lock_timeout = '2s'")
+            assert await seed.period(year, "2046-01", date(2046, 1, 1), date(2046, 1, 31))
+    finally:
+        await other.close()
+        await conn.close()
