@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+# First, so that it covers the slow imports below (issue #399).
+import erp_worker.early_signals
+
+# isort: split
 import asyncio
 import contextlib
 
@@ -47,16 +51,20 @@ async def _run_meta_listener() -> None:
         raise
 
 
-async def run() -> None:
+async def run(shutdown: Shutdown | None = None) -> None:
     """Discover modules, freeze registries, and run every worker loop.
 
     The dispatcher moves outbox rows to the queue transport, the runner executes jobs
     and event handlers with retries, and the scheduler fans out
     ``@scheduled`` ticks — all until SIGTERM/SIGINT, then the work in hand
     finishes within the grace period (:mod:`erp_worker.shutdown`).
+
+    Without a ``shutdown`` of its own, the caller's process is never ended by
+    force: only :func:`main` asks for that.
     """
     # Before anything slow, so a signal during startup stops the worker too.
-    shutdown = Shutdown(ShutdownSettings().shutdown_grace_seconds)
+    if shutdown is None:
+        shutdown = Shutdown(ShutdownSettings().shutdown_grace_seconds)
     shutdown.install_signal_handlers()
     # Module jobs call the module SDK: resolve its backend before any loop
     # starts, so a missing or foreign backend stops the worker (issue #347).
@@ -123,8 +131,10 @@ def main() -> None:
     business data; job and handler transactions switch to the engine.
     """
     configure_logging()
+    # This function owns the process, so it may end it by force (shutdown.py).
+    shutdown = Shutdown(ShutdownSettings().shutdown_grace_seconds, force_exit=True)
     with acting_as(Component.WORKER):
-        asyncio.run(run())
+        asyncio.run(run(shutdown))
 
 
 if __name__ == "__main__":

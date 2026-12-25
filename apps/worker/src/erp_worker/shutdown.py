@@ -9,7 +9,9 @@ when its lease runs out. A second signal cancels at once.
 Some work cannot be cancelled: a thread started with ``asyncio.to_thread``, or
 a handler that swallows the cancellation. :data:`CLEANUP_SECONDS` after the
 grace period the process ends regardless, which drops its connections (and so
-rolls back) before the orchestrator has to send SIGKILL.
+rolls back) before the orchestrator has to send SIGKILL. Only a :class:`Shutdown`
+told that it owns the process (``force_exit``) does that:
+:func:`erp_worker.main.main` creates it so.
 """
 
 from __future__ import annotations
@@ -58,10 +60,11 @@ async def first_of(*waits: Coroutine[Any, Any, object], seconds: float | None = 
 class Shutdown:
     """The worker's stop event, its signal handlers and the grace period."""
 
-    def __init__(self, grace_seconds: float) -> None:
+    def __init__(self, grace_seconds: float, *, force_exit: bool = False) -> None:
         self.stop = asyncio.Event()
         self._force = asyncio.Event()
         self._grace_seconds = grace_seconds
+        self._owns_process = force_exit
         self._exit_code = 0
         self._exit_timer: threading.Timer | None = None
         self._exit_at = math.inf
@@ -129,9 +132,12 @@ class Shutdown:
         self._exit_within(self._grace_seconds + CLEANUP_SECONDS)
 
     def _exit_within(self, seconds: float) -> None:
-        """End the process in ``seconds`` if it is still alive; never postpones."""
+        """End the process in ``seconds`` if it is still alive; never postpones.
+
+        Does nothing without ``force_exit``.
+        """
         exit_at = time.monotonic() + seconds
-        if exit_at >= self._exit_at:
+        if not self._owns_process or exit_at >= self._exit_at:
             return
         if self._exit_timer is not None:
             self._exit_timer.cancel()

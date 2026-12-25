@@ -151,11 +151,11 @@ class WorkerProcess:
     def send(self, sig: signal.Signals) -> None:
         self.process.send_signal(sig)
 
-    async def exit_code(self) -> int:
+    async def exit_code(self, seconds: float = EXIT_SECONDS) -> int:
         try:
-            code = await asyncio.wait_for(self.process.wait(), timeout=EXIT_SECONDS)
+            code = await asyncio.wait_for(self.process.wait(), timeout=seconds)
         except TimeoutError:
-            pytest.fail(f"worker still running {EXIT_SECONDS}s on:\n{self.log}")
+            pytest.fail(f"worker still running {seconds}s on:\n{self.log}")
         await self._reader
         return code
 
@@ -525,5 +525,5 @@ async def test_a_crashing_loop_takes_the_worker_down(start_worker: StartWorker) 
     # Not waiting for the loops: the crash may come before they all start.
     worker = await start_worker(["t396_no_such_queue"], LONG_GRACE, ready=False)
 
-    assert await worker.exit_code() == 1, worker.log
+    assert await worker.exit_code(STARTUP_SECONDS + EXIT_SECONDS) == 1, worker.log
     assert "unknown queue" in worker.log

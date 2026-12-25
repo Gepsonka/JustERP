@@ -92,6 +92,10 @@ transaction (mail, HTTP calls) can happen twice. A handler that blocks the
 event loop with synchronous work also blocks the shutdown, and only the
 orchestrator's `SIGKILL` ends it.
 
+A `SIGTERM` that arrives while the worker, as PID 1 of its container, is still
+importing ends it at once with `SIGTERM received while starting`
+(`erp_worker.early_signals`); only the interpreter's own start is uncovered.
+
 A `CancelledError` that the worker did not ask for is not a shutdown: from a
 handler it is a failed attempt, retried and dead-lettered like any other error
 (`last_error` begins with `CancelledError`), and the queue keeps being
