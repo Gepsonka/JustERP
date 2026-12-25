@@ -8,6 +8,18 @@ Engine code asks the sidecar instead, through its internal API
 (``/internal/v1``, bearer ``AUTH_INTERNAL_SECRET``), via the
 :class:`IdentityDirectory` returned by :func:`get_identity_directory`.
 
+Every engine caller of that API (this directory and the API's user
+administration client, ``erp_api.auth_admin``) goes through one
+:class:`SidecarClient`, which reuses one ``httpx.AsyncClient``.
+
+An answer the engine cannot read (a body that is not the documented shape,
+a bad id or timestamp, a 404 that does not say ``unknown_user``) is an
+:class:`~erp_core.errors.IntegrationError`, never an empty answer: a wrong
+``AUTH_INTERNAL_URL`` must not read as "no users" or "no sessions".
+
+Modules do not import this module: it also ends sessions. They read member
+addresses through the SDK (:func:`erp_core.sdk.member_emails`).
+
 Tests install a directory that reads the identity database directly
 (:class:`erp_core.testing.identity.DatabaseIdentityDirectory`, set by the
 erp-core pytest plugin), so the kernel's suites need no running sidecar.
@@ -15,6 +27,8 @@ erp-core pytest plugin), so the kernel's suites need no running sidecar.
 
 from __future__ import annotations
 
+import asyncio
+import hmac
 import os
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -33,10 +47,12 @@ __all__ = [
     "IdentityDirectory",
     "IdentitySession",
     "IdentityUser",
+    "SidecarClient",
     "SidecarIdentityDirectory",
     "get_identity_directory",
     "identity_database_url",
     "set_identity_directory",
+    "sidecar_client",
 ]
 
 #: Appended to the main database's name for the identity database's default name.
@@ -116,61 +132,145 @@ class IdentityDirectory(Protocol):
         ...
 
 
-def _timestamp(raw: object) -> datetime | None:
-    if not isinstance(raw, str) or not raw:
+def _malformed(what: str) -> errors.IntegrationError:
+    return errors.IntegrationError(f"the auth sidecar returned {what}")
+
+
+def _uuid(raw: object, what: str) -> UUID:
+    if not isinstance(raw, str):
+        raise _malformed(f"{what} without an id")
+    try:
+        return UUID(raw)
+    except ValueError as exc:
+        raise _malformed(f"{what} whose id is not a UUID") from exc
+
+
+def _timestamp(raw: object, what: str) -> datetime | None:
+    if raw is None:
         return None
-    return datetime.fromisoformat(raw)
+    if not isinstance(raw, str):
+        raise _malformed(f"{what} with a timestamp that is not a string")
+    try:
+        return datetime.fromisoformat(raw)
+    except ValueError as exc:
+        raise _malformed(f"{what} with a timestamp it cannot read") from exc
 
 
-def _user(raw: object) -> IdentityUser | None:
+def _user(raw: object) -> IdentityUser:
     if not isinstance(raw, Mapping):
-        return None
-    user_id, email = raw.get("id"), raw.get("email")
-    if not isinstance(user_id, str) or not isinstance(email, str):
-        return None
+        raise _malformed("a user that is not an object")
+    email, verified = raw.get("email"), raw.get("email_verified")
+    if not isinstance(email, str) or not isinstance(verified, bool):
+        raise _malformed("a user without an address or verification flag")
     return IdentityUser(
-        id=UUID(user_id),
+        id=_uuid(raw.get("id"), "a user"),
         email=email,
-        email_verified=raw.get("email_verified") is True,
-        last_sign_in_at=_timestamp(raw.get("last_sign_in_at")),
+        email_verified=verified,
+        last_sign_in_at=_timestamp(raw.get("last_sign_in_at"), "a user"),
     )
 
 
-def _session(raw: Mapping[str, object]) -> IdentitySession:
-    created, not_after = _timestamp(raw.get("created_at")), _timestamp(raw.get("not_after"))
+def _session(raw: object) -> IdentitySession:
+    if not isinstance(raw, Mapping):
+        raise _malformed("a session that is not an object")
+    created = _timestamp(raw.get("created_at"), "a session")
+    not_after = _timestamp(raw.get("not_after"), "a session")
     if created is None or not_after is None:
-        raise errors.IntegrationError("the auth sidecar returned a session without timestamps")
+        raise _malformed("a session without timestamps")
     ip, agent = raw.get("ip"), raw.get("user_agent")
     return IdentitySession(
-        session_id=UUID(str(raw.get("session_id"))),
+        session_id=_uuid(raw.get("session_id"), "a session"),
         created_at=created,
-        refreshed_at=_timestamp(raw.get("refreshed_at")),
+        refreshed_at=_timestamp(raw.get("refreshed_at"), "a session"),
         not_after=not_after,
         ip=ip if isinstance(ip, str) else None,
         user_agent=agent if isinstance(agent, str) else None,
     )
 
 
+def _list(payload: Mapping[str, object], key: str, action: str) -> list[object]:
+    raw = payload.get(key)
+    if not isinstance(raw, list):
+        raise _malformed(f"a {action} answer without a {key!r} list")
+    return raw
+
+
+class SidecarClient:
+    """The engine's one HTTP client for the sidecar's internal API.
+
+    Reuses one ``httpx.AsyncClient`` (connection pool) per event loop
+    instead of opening one per call, sends the bearer secret on every
+    request and turns an unreachable sidecar into an ``IntegrationError``.
+    """
+
+    def __init__(
+        self,
+        base_url: str,
+        internal_secret: str,
+        *,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        self.base_url = base_url.rstrip("/")
+        self._secret = internal_secret
+        self._transport = transport
+        self._http: httpx.AsyncClient | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+
+    def _client(self) -> httpx.AsyncClient:
+        # A pool belongs to the loop that opened it; a new loop (tests, a
+        # CLI's asyncio.run per command) gets a pool of its own.
+        loop = asyncio.get_running_loop()
+        if self._http is None or self._http.is_closed or self._loop is not loop:
+            self._http = httpx.AsyncClient(
+                base_url=f"{self.base_url}{INTERNAL_PREFIX}",
+                headers={"Authorization": f"Bearer {self._secret}"},
+                timeout=REQUEST_TIMEOUT_SECONDS,
+                transport=self._transport,
+            )
+            self._loop = loop
+        return self._http
+
+    async def request(
+        self,
+        method: str,
+        path: str,
+        body: Mapping[str, object] | None = None,
+        *,
+        timeout_seconds: float = REQUEST_TIMEOUT_SECONDS,
+    ) -> httpx.Response:
+        """One call to ``/internal/v1{path}``; unreachable is an ``IntegrationError``."""
+        try:
+            return await self._client().request(method, path, json=body, timeout=timeout_seconds)
+        except httpx.HTTPError as exc:
+            raise errors.IntegrationError(f"the auth sidecar is unreachable: {exc}") from exc
+
+    def has_secret(self, secret: str) -> bool:
+        """Whether this client sends ``secret`` (constant time)."""
+        return hmac.compare_digest(self._secret.encode(), secret.encode())
+
+    async def aclose(self) -> None:
+        """Close the pool (process shutdown, tests)."""
+        if self._http is not None:
+            await self._http.aclose()
+            self._http = None
+
+
+def _is_unknown_user(response: httpx.Response) -> bool:
+    """A 404 that says the user is unknown (not a wrong URL or a missing route)."""
+    if response.status_code != HTTPStatus.NOT_FOUND:
+        return False
+    try:
+        payload = response.json()
+    except ValueError:
+        return False
+    return isinstance(payload, Mapping) and payload.get("code") == "unknown_user"
+
+
 class SidecarIdentityDirectory:
     """:class:`IdentityDirectory` over the sidecar's internal API (production)."""
 
-    def __init__(self, base_url: str, internal_secret: str) -> None:
-        self._base_url = base_url.rstrip("/")
-        self._secret = internal_secret
-
-    async def _call(
-        self, method: str, path: str, body: Mapping[str, object] | None = None
-    ) -> httpx.Response:
-        try:
-            async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT_SECONDS) as client:
-                return await client.request(
-                    method,
-                    f"{self._base_url}{INTERNAL_PREFIX}{path}",
-                    json=body,
-                    headers={"Authorization": f"Bearer {self._secret}"},
-                )
-        except httpx.HTTPError as exc:
-            raise errors.IntegrationError(f"the auth sidecar is unreachable: {exc}") from exc
+    def __init__(self, client: SidecarClient) -> None:
+        self._client = client
 
     @staticmethod
     def _body(response: httpx.Response, action: str) -> Mapping[str, object]:
@@ -189,15 +289,14 @@ class SidecarIdentityDirectory:
         return payload
 
     async def _lookup(self, body: Mapping[str, object]) -> list[IdentityUser]:
-        payload = self._body(await self._call("POST", "/users/lookup", body), "user lookup")
-        raw = payload.get("users")
-        found = [_user(item) for item in raw] if isinstance(raw, list) else []
-        return [user for user in found if user is not None]
+        response = await self._client.request("POST", "/users/lookup", body)
+        payload = self._body(response, "user lookup")
+        return [_user(item) for item in _list(payload, "users", "user lookup")]
 
     async def user(self, user_id: UUID) -> IdentityUser | None:
         """One user, ``None`` when the sign-in service does not know the id."""
-        response = await self._call("GET", f"/users/{user_id}")
-        if response.status_code == HTTPStatus.NOT_FOUND:
+        response = await self._client.request("GET", f"/users/{user_id}")
+        if _is_unknown_user(response):
             return None
         return _user(self._body(response, "user read"))
 
@@ -217,28 +316,28 @@ class SidecarIdentityDirectory:
 
     async def list_sessions(self, user_id: UUID) -> list[IdentitySession]:
         """The user's active sessions, newest first."""
-        response = await self._call("GET", f"/users/{user_id}/sessions")
-        if response.status_code == HTTPStatus.NOT_FOUND:
+        response = await self._client.request("GET", f"/users/{user_id}/sessions")
+        if _is_unknown_user(response):
             return []
-        raw = self._body(response, "session list").get("sessions")
-        sessions = (
-            [_session(item) for item in raw if isinstance(item, Mapping)]
-            if isinstance(raw, list)
-            else []
-        )
+        payload = self._body(response, "session list")
+        sessions = [_session(item) for item in _list(payload, "sessions", "session list")]
         return sorted(sessions, key=lambda session: session.created_at, reverse=True)
 
     async def revoke_sessions(self, user_id: UUID) -> int:
         """End every session of the user; the number ended (0 for an unknown user)."""
-        response = await self._call("POST", f"/users/{user_id}/revoke-sessions")
-        if response.status_code == HTTPStatus.NOT_FOUND:
+        response = await self._client.request("POST", f"/users/{user_id}/revoke-sessions")
+        if _is_unknown_user(response):
             return 0
         revoked = self._body(response, "session revocation").get("revoked")
-        return revoked if isinstance(revoked, int) else 0
+        if not isinstance(revoked, int) or isinstance(revoked, bool):
+            raise _malformed("a session revocation answer without a 'revoked' count")
+        return revoked
 
 
 class _Slot:
     directory: IdentityDirectory | None = None
+    client: SidecarClient | None = None
+    sidecar: SidecarIdentityDirectory | None = None
 
 
 def set_identity_directory(directory: IdentityDirectory | None) -> None:
@@ -246,14 +345,31 @@ def set_identity_directory(directory: IdentityDirectory | None) -> None:
     _Slot.directory = directory
 
 
-def get_identity_directory() -> IdentityDirectory:
-    """The installed directory, else the sidecar from ``AUTH_INTERNAL_URL``/``_SECRET``."""
-    if _Slot.directory is not None:
-        return _Slot.directory
-    url = os.environ.get("AUTH_INTERNAL_URL", "").strip()
+def sidecar_client() -> SidecarClient:
+    """The process-wide client from ``AUTH_INTERNAL_URL``/``AUTH_INTERNAL_SECRET``.
+
+    Built once and reused (one connection pool); rebuilt only when the
+    environment names another sidecar or secret.
+    """
+    url = os.environ.get("AUTH_INTERNAL_URL", "").strip().rstrip("/")
     secret = os.environ.get("AUTH_INTERNAL_SECRET", "")
     if not url or not secret:
         raise errors.IntegrationError(
             "the sign-in service is not configured (AUTH_INTERNAL_URL / AUTH_INTERNAL_SECRET)"
         )
-    return SidecarIdentityDirectory(url, secret)
+    client = _Slot.client
+    if client is None or client.base_url != url or not client.has_secret(secret):
+        client = SidecarClient(url, secret)
+        _Slot.client = client
+        _Slot.sidecar = None
+    return client
+
+
+def get_identity_directory() -> IdentityDirectory:
+    """The installed directory, else the sidecar from ``AUTH_INTERNAL_URL``/``_SECRET``."""
+    if _Slot.directory is not None:
+        return _Slot.directory
+    client = sidecar_client()
+    if _Slot.sidecar is None:
+        _Slot.sidecar = SidecarIdentityDirectory(client)
+    return _Slot.sidecar

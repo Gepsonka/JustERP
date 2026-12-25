@@ -16,10 +16,13 @@ import httpx
 import pytest
 from erp_core import errors
 from erp_core.identity import (
+    LOOKUP_BATCH,
+    SidecarClient,
     SidecarIdentityDirectory,
     get_identity_directory,
     identity_database_url,
     set_identity_directory,
+    sidecar_client,
 )
 
 SECRET = "s3cret-internal"
@@ -34,25 +37,23 @@ class _Sidecar:
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
-        status, body = self.routes.get((request.method, request.url.path), (404, {}))
+        status, body = self.routes.get(
+            (request.method, request.url.path), (404, {"code": "not_found"})
+        )
         return httpx.Response(status, json=body)
+
+    def directory(self) -> SidecarIdentityDirectory:
+        """A directory whose client talks to this fake."""
+        client = SidecarClient("http://auth:8002/", SECRET, transport=httpx.MockTransport(self))
+        return SidecarIdentityDirectory(client)
 
 
 @pytest.fixture
-def sidecar(monkeypatch: pytest.MonkeyPatch) -> _Sidecar:
-    fake = _Sidecar({})
-    real = httpx.AsyncClient
-
-    def client(*args: Any, **kwargs: Any) -> httpx.AsyncClient:
-        kwargs["transport"] = httpx.MockTransport(fake)
-        return real(*args, **kwargs)
-
-    monkeypatch.setattr(httpx, "AsyncClient", client)
-    return fake
+def sidecar() -> _Sidecar:
+    return _Sidecar({})
 
 
-def _directory() -> SidecarIdentityDirectory:
-    return SidecarIdentityDirectory("http://auth:8002/", SECRET)
+UNKNOWN = (404, {"code": "unknown_user", "detail": "unknown user"})
 
 
 def _user(user_id: UUID, email: str, *, verified: bool = False) -> dict[str, Any]:
@@ -71,7 +72,7 @@ async def test_users_are_looked_up_by_id_with_the_bearer(sidecar: _Sidecar) -> N
         200,
         {"users": [_user(known, "ada@example.com", verified=True)]},
     )
-    found = await _directory().users([known, unknown, known])
+    found = await sidecar.directory().users([known, unknown, known])
     assert set(found) == {known}
     assert found[known].email == "ada@example.com"
     assert found[known].email_verified is True
@@ -88,17 +89,23 @@ async def test_a_lookup_by_email_is_lower_cased(sidecar: _Sidecar) -> None:
         200,
         {"users": [_user(user, "ada@example.com")]},
     )
-    assert await _directory().find_user_id_by_email("  Ada@Example.COM ") == user
+    assert await sidecar.directory().find_user_id_by_email("  Ada@Example.COM ") == user
     assert json.loads(sidecar.requests[0].content) == {"email": "ada@example.com"}
     sidecar.routes[("POST", "/internal/v1/users/lookup")] = (200, {"users": []})
-    assert await _directory().find_user_id_by_email("nobody@example.com") is None
+    assert await sidecar.directory().find_user_id_by_email("nobody@example.com") is None
 
 
 async def test_an_unknown_user_is_none_and_revokes_nothing(sidecar: _Sidecar) -> None:
     user = uuid4()
-    assert await _directory().user(user) is None
-    assert await _directory().list_sessions(user) == []
-    assert await _directory().revoke_sessions(user) == 0
+    for method, path in (
+        ("GET", f"/internal/v1/users/{user}"),
+        ("GET", f"/internal/v1/users/{user}/sessions"),
+        ("POST", f"/internal/v1/users/{user}/revoke-sessions"),
+    ):
+        sidecar.routes[(method, path)] = UNKNOWN
+    assert await sidecar.directory().user(user) is None
+    assert await sidecar.directory().list_sessions(user) == []
+    assert await sidecar.directory().revoke_sessions(user) == 0
 
 
 async def test_sessions_come_back_newest_first(sidecar: _Sidecar) -> None:
@@ -118,7 +125,7 @@ async def test_sessions_come_back_newest_first(sidecar: _Sidecar) -> None:
             ]
         },
     )
-    sessions = await _directory().list_sessions(user)
+    sessions = await sidecar.directory().list_sessions(user)
     assert [item.session_id for item in sessions] == [newer, older]
     assert sessions[0].ip == "10.0.0.1"
 
@@ -126,7 +133,7 @@ async def test_sessions_come_back_newest_first(sidecar: _Sidecar) -> None:
 async def test_revoking_returns_the_count(sidecar: _Sidecar) -> None:
     user = uuid4()
     sidecar.routes[("POST", f"/internal/v1/users/{user}/revoke-sessions")] = (200, {"revoked": 3})
-    assert await _directory().revoke_sessions(user) == 3
+    assert await sidecar.directory().revoke_sessions(user) == 3
 
 
 @pytest.mark.parametrize("status", [401, 500, 503])
@@ -135,29 +142,128 @@ async def test_a_refusal_is_an_integration_error_not_an_empty_answer(
 ) -> None:
     sidecar.routes[("POST", "/internal/v1/users/lookup")] = (status, {"code": "x"})
     with pytest.raises(errors.IntegrationError):
-        await _directory().users([uuid4()])
+        await sidecar.directory().users([uuid4()])
     with pytest.raises(errors.IntegrationError):
-        await _directory().find_user_id_by_email("ada@example.com")
+        await sidecar.directory().find_user_id_by_email("ada@example.com")
 
 
-async def test_an_unreachable_sidecar_is_an_integration_error(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_an_unreachable_sidecar_is_an_integration_error() -> None:
     def down(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("refused", request=request)
 
-    real = httpx.AsyncClient
-    monkeypatch.setattr(
-        httpx,
-        "AsyncClient",
-        lambda *a, **k: real(*a, **{**k, "transport": httpx.MockTransport(down)}),
-    )
+    client = SidecarClient("http://auth:8002", SECRET, transport=httpx.MockTransport(down))
     with pytest.raises(errors.IntegrationError, match="unreachable"):
-        await _directory().user(uuid4())
+        await SidecarIdentityDirectory(client).user(uuid4())
+
+
+async def test_a_404_without_unknown_user_is_an_integration_error(sidecar: _Sidecar) -> None:
+    """A wrong AUTH_INTERNAL_URL answers 404 for everything: never "no sessions"."""
+    user = uuid4()
+    directory = sidecar.directory()
+    with pytest.raises(errors.IntegrationError):
+        await directory.user(user)
+    with pytest.raises(errors.IntegrationError):
+        await directory.list_sessions(user)
+    with pytest.raises(errors.IntegrationError):
+        await directory.revoke_sessions(user)
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {},
+        {"users": "ada"},
+        {"users": [{"id": "not-a-uuid", "email": "a@example.com", "email_verified": True}]},
+        {"users": [{"id": str(uuid4()), "email_verified": True}]},
+        {"users": [{"id": str(uuid4()), "email": "a@example.com", "email_verified": "yes"}]},
+        {
+            "users": [
+                {
+                    "id": str(uuid4()),
+                    "email": "a@example.com",
+                    "email_verified": True,
+                    "last_sign_in_at": "yesterday",
+                }
+            ]
+        },
+        {"users": ["ada"]},
+    ],
+)
+async def test_a_malformed_lookup_is_an_integration_error(
+    sidecar: _Sidecar, answer: dict[str, Any]
+) -> None:
+    sidecar.routes[("POST", "/internal/v1/users/lookup")] = (200, answer)
+    with pytest.raises(errors.IntegrationError):
+        await sidecar.directory().users([uuid4()])
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {},
+        {"sessions": [{"session_id": "x", "created_at": "2026-01-01T00:00:00Z"}]},
+        {"sessions": [{"session_id": str(uuid4()), "created_at": "soon", "not_after": "later"}]},
+        {"sessions": [{"session_id": str(uuid4())}]},
+        {"sessions": ["one"]},
+    ],
+)
+async def test_a_malformed_session_list_is_an_integration_error(
+    sidecar: _Sidecar, answer: dict[str, Any]
+) -> None:
+    user = uuid4()
+    sidecar.routes[("GET", f"/internal/v1/users/{user}/sessions")] = (200, answer)
+    with pytest.raises(errors.IntegrationError):
+        await sidecar.directory().list_sessions(user)
+
+
+@pytest.mark.parametrize("answer", [{}, {"revoked": "3"}, {"revoked": True}])
+async def test_a_revocation_without_a_count_is_an_integration_error(
+    sidecar: _Sidecar, answer: dict[str, Any]
+) -> None:
+    user = uuid4()
+    sidecar.routes[("POST", f"/internal/v1/users/{user}/revoke-sessions")] = (200, answer)
+    with pytest.raises(errors.IntegrationError):
+        await sidecar.directory().revoke_sessions(user)
+
+
+async def test_large_lookups_go_out_in_batches_of_the_sidecars_cap() -> None:
+    wanted = [uuid4() for _ in range(LOOKUP_BATCH * 2 + 1)]
+    batches: list[list[str]] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        ids = json.loads(request.content)["ids"]
+        batches.append(ids)
+        return httpx.Response(
+            200, json={"users": [_user(UUID(i), f"{i}@example.com") for i in ids]}
+        )
+
+    client = SidecarClient("http://auth:8002", SECRET, transport=httpx.MockTransport(answer))
+    found = await SidecarIdentityDirectory(client).users(wanted)
+
+    assert set(found) == set(wanted)
+    assert [len(batch) for batch in batches] == [LOOKUP_BATCH, LOOKUP_BATCH, 1]
+    assert sorted(i for batch in batches for i in batch) == sorted(str(u) for u in wanted)
+
+
+async def test_one_connection_pool_serves_every_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    opened: list[httpx.AsyncClient] = []
+    real = httpx.AsyncClient
+
+    def counting(*args: Any, **kwargs: Any) -> httpx.AsyncClient:
+        opened.append(real(*args, **kwargs))
+        return opened[-1]
+
+    monkeypatch.setattr(httpx, "AsyncClient", counting)
+    sidecar = _Sidecar({("POST", "/internal/v1/users/lookup"): (200, {"users": []})})
+    directory = sidecar.directory()
+    for _ in range(3):
+        await directory.users([uuid4()])
+    assert len(sidecar.requests) == 3
+    assert len(opened) == 1
 
 
 async def test_no_lookup_is_sent_for_no_ids(sidecar: _Sidecar) -> None:
-    assert await _directory().users([]) == {}
+    assert await sidecar.directory().users([]) == {}
     assert sidecar.requests == []
 
 
@@ -171,7 +277,13 @@ def test_the_default_directory_needs_the_sidecars_url_and_secret(
         with pytest.raises(errors.IntegrationError, match="not configured"):
             get_identity_directory()
         monkeypatch.setenv("AUTH_INTERNAL_URL", "http://auth:8002")
-        assert isinstance(get_identity_directory(), SidecarIdentityDirectory)
+        directory = get_identity_directory()
+        assert isinstance(directory, SidecarIdentityDirectory)
+        # Built once: the same directory and client on every call.
+        assert get_identity_directory() is directory
+        assert sidecar_client() is sidecar_client()
+        monkeypatch.setenv("AUTH_INTERNAL_SECRET", "rotated")
+        assert get_identity_directory() is not directory
     finally:
         from erp_core.testing.identity import DatabaseIdentityDirectory
 
