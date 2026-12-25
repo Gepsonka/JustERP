@@ -10,55 +10,76 @@ from typing import Any, Final
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
+from erp_core.metadata.field_types import COLUMN_SQL_TYPES, NUMERIC_TYPES, UNSTORED_TYPES
 from erp_core.schema.errors import SchemaError
 from erp_core.schema.sql import quote_literal
 
 __all__ = [
-    "COLUMN_TYPES",
-    "UNSTORED_TYPES",
     "column_default",
+    "column_type",
     "field_choices",
     "is_stored",
 ]
 
-#: Column type per field type (ARCHITECTURE.md §7.2).
-COLUMN_TYPES: Final[Mapping[str, Callable[[], sa.types.TypeEngine[Any]]]] = {
-    "data": sa.Text,
+#: SQLAlchemy type per Postgres type.
+_SQLALCHEMY_TYPES: Final[Mapping[str, Callable[[], sa.types.TypeEngine[Any]]]] = {
     "text": sa.Text,
-    "long_text": sa.Text,
-    "rich_text": sa.Text,
-    "select": sa.Text,
-    "multi_select": lambda: postgresql.ARRAY(sa.Text()),
-    "int": sa.BigInteger,
-    "decimal": sa.Numeric,
-    "currency": sa.Numeric,
-    "percent": sa.Numeric,
-    "quantity": sa.Numeric,
-    "check": sa.Boolean,
+    "text[]": lambda: postgresql.ARRAY(sa.Text()),
+    "bigint": sa.BigInteger,
+    "numeric": sa.Numeric,
+    "boolean": sa.Boolean,
     "date": sa.Date,
-    "datetime": lambda: sa.DateTime(timezone=True),
+    "timestamptz": lambda: sa.DateTime(timezone=True),
     "time": sa.Time,
-    "link": sa.Uuid,
-    "dynamic_link": sa.Uuid,
-    "json": postgresql.JSONB,
+    "uuid": sa.Uuid,
+    "uuid[]": lambda: postgresql.ARRAY(sa.Uuid()),
+    "jsonb": postgresql.JSONB,
+    "bytea": postgresql.BYTEA,
 }
 
-#: Field types without a column: child rows live in their own table and files
-#: in ``core.attachment``; the rest is computed or layout only.
-UNSTORED_TYPES: Final = frozenset(
-    {"table", "attachment", "image", "computed", "section", "tab", "column"}
-)
+#: Types only a declared column may have (``internal_columns`` and the tables
+#: without an entity): no form or filter knows them.
+_DECLARED_ONLY_TYPES: Final[Mapping[str, str]] = {
+    "uuid": "uuid",
+    "uuid_list": "uuid[]",
+    "binary": "bytea",
+}
 
 #: Types whose metadata default the engine resolves at write time
 #: (``today``), so it never becomes a column default.
-_ENGINE_DEFAULT_TYPES: Final = frozenset({"date", "datetime", "time", "link", "dynamic_link"})
+_ENGINE_DEFAULT_TYPES: Final = frozenset(
+    {"date", "datetime", "time", "link", "dynamic_link", "uuid"}
+)
 
-_NUMERIC_TYPES: Final = frozenset({"int", "decimal", "currency", "percent", "quantity"})
+_TEXT_TYPES: Final = frozenset(
+    kind for kind, sql_type in COLUMN_SQL_TYPES.items() if sql_type == "text"
+)
 
 
 def is_stored(field: Mapping[str, Any]) -> bool:
     """Whether the field has a column on the entity's own table."""
     return field.get("type") not in UNSTORED_TYPES and field.get("storage", "column") == "column"
+
+
+def column_type(
+    field: Mapping[str, Any], *, where: str, declared: bool = False
+) -> sa.types.TypeEngine[Any]:
+    """The column type of a field, or of a ``declared`` column that is not a field."""
+    kind = str(field["type"])
+    override = (field.get("column") or {}).get("type")
+    if override is not None:
+        if kind != "data" or override != "uuid":
+            raise SchemaError(
+                f"{where}: 'column.type' is for a 'data' field that holds a uuid, not {kind!r}"
+            )
+        kind = override
+        declared = True
+    sql_type = COLUMN_SQL_TYPES.get(kind)
+    if sql_type is None and declared:
+        sql_type = _DECLARED_ONLY_TYPES.get(kind)
+    if sql_type is None:
+        raise SchemaError(f"{where}: unknown field type {kind!r}")
+    return _SQLALCHEMY_TYPES[sql_type]()
 
 
 def field_choices(field: Mapping[str, Any], *, where: str) -> list[str]:
@@ -77,8 +98,8 @@ def column_default(field: Mapping[str, Any], *, where: str) -> str | None:
 
     A ``check`` field is two-valued, so without a default it is false.
     """
-    kind = str(field["type"])
     override = field.get("column") or {}
+    kind = str(override.get("type", field["type"]))
     if "default" in override:
         value = override["default"]
         if value is not None and kind in _ENGINE_DEFAULT_TYPES:
@@ -102,14 +123,19 @@ def _default_sql(kind: str, value: object, where: str) -> str:
     """The SQL literal of a default for a column of field type ``kind``."""
     if kind == "check" and isinstance(value, bool):
         return "TRUE" if value else "FALSE"
-    if kind in _NUMERIC_TYPES and isinstance(value, int | float) and not isinstance(value, bool):
-        return format(Decimal(str(value)), "f")
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        number = Decimal(str(value))
+        if kind in NUMERIC_TYPES and number.is_finite():
+            return format(number, "f")
+        # Postgres would round a fraction in a bigint column without a word.
+        if kind == "int" and number.is_finite() and number == number.to_integral_value():
+            return str(int(number))
     if kind == "json":
         return quote_literal(json.dumps(value, sort_keys=True), where=where)
     if kind == "multi_select" and isinstance(value, list):
         return (
-            f"ARRAY[{', '.join(quote_literal(str(item), where=where) for item in value)}]::text[]"
+            f"ARRAY[{', '.join(quote_literal(str(item), where=where) for item in value)}]::TEXT[]"
         )
-    if isinstance(value, str) and kind not in {"check", "multi_select", *_NUMERIC_TYPES}:
+    if isinstance(value, str) and kind in _TEXT_TYPES:
         return quote_literal(value, where=where)
     raise SchemaError(f"{where}: default {value!r} does not fit a {kind} field")

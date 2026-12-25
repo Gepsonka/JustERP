@@ -28,8 +28,13 @@ create tables.
    hash.
 2. **What fields cannot say is declared next to them.** An entity may list
    `checks` and `indexes` (partial, unique, descending, on an expression), and
-   a field may carry a `column` block (`default`, `nullable`) where the
-   database differs from the form. An expression may use only the row's own
+   a field may carry a `column` block (`default`, `nullable`, `type: uuid`)
+   where the database differs from the form. A column users may see is a
+   field, `read_only` when only the server fills it; one they may not see is
+   listed under the entity's `internal_columns`. A table that is no entity (a
+   job record, a log, a secret) is declared in `metadata/tables/<name>.yaml`,
+   with the same column grammar. There is no other way to get a column or a
+   table. An expression may use only the row's own
    columns and built-in functions. Anything the metadata cannot express
    needs a new metadata key first, because the drift check refuses what the
    metadata does not know (decision 4). Control characters in options, defaults
@@ -61,18 +66,36 @@ revision` takes its constraint and index steps from that difference, and
    unless the field says `cascade` or `set_null`. A link to a module behind a
    `uses` feature stays a plain `uuid` that the engine validates, because the
    table may not exist. A link to any other module fails `erp build`, `erp
-modules check`, `erp db revision` and `erp db check`. A child table
+modules check`, `erp db revision` and `erp db check`. A link may name a table
+   without an entity only from another declared column of the same module. A child table
    references its parent with `ON DELETE CASCADE`
    ([ADR 0004](0004-separate-child-tables.md)); its parent must be in the same
-   module. Every foreign key has an index of its own, whatever the field's
-   list, filter and search flags say, so those flags never need a migration. A
+   module. Every foreign key has an index, whatever the field's
+   list, filter and search flags say, so those flags never need a migration: a
+   declared index or key that starts with the link, or else
+   `(tenant_id, <link>, id)`. A
    singleton needs none: it has one row per tenant.
 6. **Field indexes stay with the index manager.** The `(tenant_id, <field>,
 id)` indexes of list and filter fields and the custom-field indexes
    ([ADR 0006](0006-index-management.md)) are created by the metadata sync and
    the worker and registered in `core.managed_index`. They follow flags that
    need no migration, and the scratch databases, which never run the sync, do
-   not have them.
+   not have them. The sync creates none where the migrations already have an
+   index with the same keys, so the foreign key's index also serves filtering by
+   the link and paging, and a table carries one index per link. The same holds
+   for the parent link of a tree.
+7. **A `ledger` block implies its storage.** The compiler adds the posting
+   links to the entry table and generates the balance cache `<table>_balance`
+   from the dimensions and amounts (`erp_core.schema.ledgers`), the same
+   metadata `erp_core.ledger` posts with. An entity on the cache table only
+   shows it: one that names another column or type is refused.
+8. **No number is NaN or infinite.** Every `numeric` column gets the check
+   `ck_<table>_<column>_finite`. Postgres accepts NaN and the infinities in
+   `numeric`, `rate > 0` lets two of them pass, and one of them spoils every
+   sum. A rule that each author has to remember had already been missed twice.
+9. **The database sets no time.** A `now()` default is refused in declared
+   columns; Python sets the value. The standard columns keep theirs until issue
+   #363.
 
 ## Alternatives considered
 
@@ -108,11 +131,15 @@ id)` indexes of list and filter fields and the custom-field indexes
   the worker import neither. No new database driver: Alembic runs through
   SQLAlchemy's asyncpg dialect.
 - Both commands need a server on which the role may create a database.
-- **Two kinds of migrations exist until part 2 of #365.** `crm` and
-  `invoicing` are generated; the modules in `HAND_WRITTEN_MODULES`
-  (`erp_cli.schema`) still call `core.create_entity_table`. One runner applies
-  both. Part 2 converts the rest and the kernel, and removes the set and the
-  function.
+- Deleting is stricter in every module: a supplier with orders, an account with
+  postings or an item with stock entries answers 409. Guards that checked only
+  this were removed; those that also cover soft deletes stay.
+- The primary key of a table without an entity is `(tenant_id, id)`, which is
+  also what a composite foreign key references: one index instead of two.
+- **The kernel is not generated yet.** Its tables (`db/migrations`) and the
+  `notes` example still call `core.create_entity_table`. Part 3 of #365 converts
+  them and removes the function, `HAND_WRITTEN_MODULES` (empty since part 2) and
+  the code behind it.
 
 ## Open questions
 

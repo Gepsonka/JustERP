@@ -192,7 +192,7 @@ def _scratch_databases(dsn: str, prefix: str) -> list[str]:
     return asyncio.run(fetch())
 
 
-def test_every_converted_module_matches_its_metadata(admin_dsn: str, clean: Clean) -> None:
+def test_every_module_matches_its_metadata(admin_dsn: str, clean: Clean) -> None:
     """The acceptance test on the repository itself, which CI also runs as a command."""
     result = _invoke(clean, "check", "--database-url", admin_dsn)
     assert result.exit_code == 0, result.output
@@ -200,8 +200,6 @@ def test_every_converted_module_matches_its_metadata(admin_dsn: str, clean: Clea
     converted = shipped - HAND_WRITTEN_MODULES
     assert {"crm", "invoicing"} <= converted
     assert f"migrations match the metadata: {', '.join(sorted(converted))}" in result.output
-    # The list may only shrink: every name on it is a real module.
-    assert shipped >= HAND_WRITTEN_MODULES
 
 
 def test_initial_migrations_match_and_leave_no_database_behind(
@@ -613,6 +611,115 @@ def test_an_empty_revision_holds_a_data_migration(repo: Repo) -> None:
     assert repo.run("check").exit_code == 0
 
 
+LEDGER = """\
+entity: Movement
+module: shop
+table: shop.movement
+label: Movement
+ledger: { dimensions: [account, bin], amounts: [qty] }
+fields:
+  - { name: account, type: link, target: books.Account, required: true }
+  - { name: bin, type: data, required: true }
+  - { name: qty, type: quantity, required: true }
+"""
+JOB = """\
+table: shop.job
+description: A job only the shop's own code reads
+columns:
+  - { name: order_id, type: link, target: shop.Order, required: true, on_delete: cascade }
+  - { name: state, type: select, options: { choices: [open, done] }, default: open }
+  - { name: file, type: binary }
+"""
+
+
+def test_ledgers_and_tables_without_an_entity(repo: Repo) -> None:
+    files = {"metadata/entities/movement.yaml": LEDGER, "metadata/tables/job.yaml": JOB}
+    repo.write("shop", files)
+    missing = repo.run("check")
+    assert missing.exit_code == 1
+    assert "+ table movement_balance: table" in missing.output
+    assert "+ column job.file: bytea" in missing.output
+    sql = repo.revise("shop", "add_movements")
+    assert "CREATE UNIQUE INDEX uq_movement_balance_dims" in sql
+    assert repo.run("check").exit_code == 0
+
+    # The cache follows the ledger: its new dimension reaches both tables.
+    repo.write(
+        "shop",
+        {
+            "metadata/entities/movement.yaml": LEDGER.replace("[account, bin]", "[account]"),
+            "metadata/tables/job.yaml": JOB.replace("[open, done]", "[open, done, failed]"),
+        },
+    )
+    sql = repo.revise("shop", "drop_bins")
+    assert "ALTER TABLE shop.movement_balance DROP COLUMN bin;" in sql
+    assert "ALTER TABLE shop.movement DROP" not in sql
+    assert "'failed'" in sql
+
+
+@pytest.mark.parametrize(
+    ("table", "message"),
+    [
+        (JOB.replace("type: binary", "type: blob"), "columns/2/type: 'blob' is not one of"),
+        (JOB.replace("shop.job", "books.job"), "'table' must be 'shop.<name>', got 'books.job'"),
+        (JOB + "purpose: jobs\n", "'purpose' was unexpected"),
+        ("table: [", "invalid YAML"),
+    ],
+)
+def test_a_bad_table_is_named(repo: Repo, table: str, message: str) -> None:
+    repo.write("shop", {"metadata/tables/job.yaml": table})
+    result = repo.run("check")
+    assert result.exit_code == 1
+    assert "shop/metadata/tables/job.yaml: " in result.output
+    assert message in result.output
+
+
+def test_a_table_is_declared_in_one_file(repo: Repo) -> None:
+    repo.write("shop", {"metadata/tables/a.yaml": JOB, "metadata/tables/b.yaml": JOB})
+    assert "table 'shop.job' is declared twice" in repo.run("check").output
+
+
+def test_a_module_without_tables_needs_no_migration(repo: Repo) -> None:
+    repo.write("plain", {"module.yaml": "name: plain\ntitle: Plain\nversion: 1.0.0\n"})
+    result = repo.run("revision", "plain")
+    assert result.exit_code == 0, result.output
+    assert not repo.migrations("plain")
+    assert repo.run("check").exit_code == 0
+
+
+def test_a_dependency_is_revised_first(repo: Repo) -> None:
+    thing = BOOKS["metadata/entities/account.yaml"].replace("Account", "Thing")
+    repo.write(
+        "books", {"metadata/entities/thing.yaml": thing.replace("books.account", "books.thing")}
+    )
+    repo.edit_order("target: books.Account", "target: books.Thing")
+    result = repo.run("check")
+    assert result.exit_code == 1
+    assert "shop.Order" in result.output
+    assert "Run `erp db revision books` first" in result.output
+
+
+@pytest.mark.parametrize(
+    ("statement", "message"),
+    [
+        (
+            "DO $$ BEGIN RAISE EXCEPTION 'disk is full' USING ERRCODE = '53100'; END $$",
+            "disk is full",
+        ),
+        ("SELECT pg_terminate_backend(pg_backend_pid())", "terminating connection"),
+    ],
+)
+def test_a_server_problem_is_not_blamed_on_the_metadata(
+    repo: Repo, monkeypatch: pytest.MonkeyPatch, statement: str, message: str
+) -> None:
+    monkeypatch.setattr("erp_cli.drift.schema_ddl", lambda _: [statement])
+    result = repo.run("check", "books")
+    assert result.exit_code == 1
+    assert "error: cannot build the scratch database: " in result.output
+    assert message in result.output
+    assert "module books" not in result.output
+
+
 PATCH = "target: books.Account\nadd_fields:\n  - { name: tier, type: data, storage: column }\n"
 
 
@@ -626,6 +733,7 @@ def test_patch_columns_are_the_patching_modules_own_step(repo: Repo) -> None:
     assert revision.exit_code == 1
     assert advice in revision.output
     assert "`erp db revision shop -m <what> --empty`" in revision.output
+    assert "already match" not in revision.output
 
     # The column and rules on it are expected, for the owner's comparison too.
     add = (
@@ -740,7 +848,10 @@ def test_bad_arguments(repo: Repo, args: list[str], message: str) -> None:
     assert message in result.output
 
 
-def test_hand_written_modules_are_not_generated(admin_dsn: str, clean: Clean) -> None:
-    result = _invoke(clean, "revision", "sales", "-m", "x", "--database-url", admin_dsn)
+def test_hand_written_modules_are_not_generated(
+    repo: Repo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("erp_cli.schema.HAND_WRITTEN_MODULES", frozenset({"shop"}))
+    result = repo.run("revision", "shop", "-m", "x")
     assert result.exit_code == 2
     assert "hand-written" in result.output

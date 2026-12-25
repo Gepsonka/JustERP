@@ -69,10 +69,8 @@ already applied anywhere shared; add a new numbered file instead.
   left. For a data migration without a
   schema change, `erp db revision <module> -m <what> --empty` writes an empty
   file.
-- Modules listed in `HAND_WRITTEN_MODULES`
-  (`tools/erp-cli/src/erp_cli/schema.py`) are not generated yet (issue #365,
-  part 2): add the next `NNNN_*.sql` by hand. The same runner applies both
-  kinds.
+- The kernel's tables (`db/migrations`) are still written by hand (issue #365,
+  part 3).
 
 ## Expand/contract
 

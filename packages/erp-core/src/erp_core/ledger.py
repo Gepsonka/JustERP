@@ -2,9 +2,9 @@
 
 The kernel's mechanism for stock and general ledgers; the kernel itself
 ships no ledger tables. A module declares a ledger in its entity YAML
-(``ledger: {dimensions, amounts, allow_negative}``), wires the entry table
-with ``core.apply_ledger_standards`` and creates the generated
-``<table>_balance`` cache in its migration, then posts through this
+(``ledger: {dimensions, amounts, allow_negative}``); its migrations, the
+posting links and the ``<table>_balance`` cache included, are generated
+from it (:mod:`erp_core.schema.ledgers`). It then posts through this
 module only. Ledgers whose rows carry voucher details beyond dimensions
 and amounts (the general ledger's posting date, currency and party —
 issue #59) declare those as ordinary stored-column fields: they travel
@@ -59,6 +59,7 @@ from erp_core.data.writes import (
 )
 from erp_core.db import EngineConnection
 from erp_core.kernel.audit import current_actor
+from erp_core.metadata.field_types import COLUMN_SQL_TYPES, UNSTORED_TYPES
 
 __all__ = [
     "LedgerEntry",
@@ -74,39 +75,11 @@ __all__ = [
 #: Amount fields must be numeric: the balance cache sums them.
 _AMOUNT_TYPES: Final = frozenset({"int", "decimal", "currency", "percent", "quantity"})
 
-#: Dimensions need a stored column to group and index on.
-_NON_DIMENSION_TYPES: Final = frozenset({"table", "computed"})
-
 #: Metadata field names are safe SQL identifiers when they match this.
 _IDENTIFIER: Final = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
-#: Columns the posting service manages (migration 0048 adds them).
+#: Columns the posting service manages (:mod:`erp_core.schema.ledgers` generates them).
 _LINK_COLUMNS: Final = ("source_entity", "source_id", "reversal_of", "is_reversal")
-
-#: SQL casts for voucher-detail (``extra``) columns by metadata field type
-#: (issue #59): ``None`` params carry no type for asyncpg to infer, so
-#: every extra placeholder is cast explicitly from the declared type.
-_EXTRA_CASTS: Final = {
-    "link": "uuid",
-    "attachment": "uuid",
-    "image": "uuid",
-    "date": "date",
-    "datetime": "timestamptz",
-    "time": "time",
-    "int": "bigint",
-    "decimal": "numeric",
-    "currency": "numeric",
-    "percent": "numeric",
-    "quantity": "numeric",
-    "check": "boolean",
-    "data": "text",
-    "text": "text",
-    "long_text": "text",
-    "rich_text": "text",
-    "select": "text",
-    "multi_select": "text[]",
-    "json": "jsonb",
-}
 
 
 @dataclass(frozen=True, slots=True)
@@ -234,8 +207,8 @@ def _missing_unique(spec: LedgerSpec, exc: asyncpg.PostgresError) -> errors.Inte
         return None
     return errors.IntegrationError(
         f"{spec.entity_key!r} balance table needs a unique constraint on"
-        f" (tenant_id, {', '.join(spec.dimensions)}): the module migration"
-        " must create it (see the ledger authoring guide)"
+        f" (tenant_id, {', '.join(spec.dimensions)}): run `erp db revision`"
+        " for the module (see the ledger authoring guide)"
     )
 
 
@@ -376,7 +349,7 @@ async def _resolve_spec(connection: EngineConnection, entity_key: str) -> Ledger
         if (
             column is None
             or str(column["storage"]) != "column"
-            or str(column["fieldtype"]) in _NON_DIMENSION_TYPES
+            or str(column["fieldtype"]) in UNSTORED_TYPES
         ):
             raise errors.ValidationError(
                 f"{entity_key!r} ledger dimension {name!r} is not a stored column field",
@@ -416,7 +389,8 @@ async def _resolve_spec(connection: EngineConnection, entity_key: str) -> Ledger
             or name in _LINK_COLUMNS
         ):
             continue
-        cast = _EXTRA_CASTS.get(str(column["fieldtype"]))
+        # NULL parameters carry no type, so every extra value is cast to its column's.
+        cast = COLUMN_SQL_TYPES.get(str(column["fieldtype"]))
         if cast is None:
             raise errors.IntegrationError(
                 f"{entity_key!r} field {name!r} (type"
@@ -628,7 +602,7 @@ async def post_entries(
         raise errors.IntegrationError(
             f"{spec.entity_key!r} entry table"
             f" {spec.schema}.{spec.table} is missing a declared column:"
-            " the module migration must create every metadata field"
+            " run `erp db revision` for the module"
             " (see the ledger authoring guide)"
         ) from exc
     ids = [UUID(str(row["id"])) for row in stored]

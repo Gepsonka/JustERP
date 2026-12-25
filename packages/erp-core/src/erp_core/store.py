@@ -65,6 +65,7 @@ from erp_core.filters import (
     tree_scope_for_table,
 )
 from erp_core.kernel.document_guards import DocumentTable, register_document_table
+from erp_core.metadata.field_types import UNSTORED_TYPES
 
 if TYPE_CHECKING:
     from erp_core.metadata.compiler import CompiledEntity
@@ -132,9 +133,6 @@ _ENTITY_WRITE_COLUMNS: Final = (
     "idx",
 )
 
-#: Field types with no column of their own on the entity table.
-_VIRTUAL_TYPES: Final = frozenset({"table", "computed", "attachment", "image"})
-
 
 def entity_write_table(entity: CompiledEntity) -> Table:
     """The write-layer :class:`Table` of an entity table (§6.2, issue #356).
@@ -149,7 +147,7 @@ def entity_write_table(entity: CompiledEntity) -> Table:
     columns = tuple(
         field.name
         for field in entity.fields
-        if field.storage != "custom" and field.type not in _VIRTUAL_TYPES
+        if field.storage != "custom" and field.type not in UNSTORED_TYPES
     )
     register_document_table(DocumentTable.from_compiled(entity))
     return _entity_write_table(entity.table, columns)

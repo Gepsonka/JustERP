@@ -159,11 +159,12 @@ async def expected_schema(
         for statement in schema_ddl(compile_module_schema(manifest, catalog)):
             try:
                 await connection.execute(statement)
-            except asyncpg.PostgresError as exc:
+            except (asyncpg.SyntaxOrAccessError, asyncpg.DataError) as exc:
                 raise _metadata_mistake(exc, statement, manifest.name, catalog) from exc
         return await read_schema(connection, manifest.name)
     finally:
-        await transaction.rollback()
+        if not connection.is_closed():  # lost: its own error says so
+            await transaction.rollback()
 
 
 _STATEMENT_TABLE: Final = re.compile(
@@ -185,7 +186,12 @@ def _metadata_mistake(
             # The last constraint that starts before the error holds it.
             before = statement[: int(exc.position)]
             where += re.findall(r"\bCONSTRAINT (\S+)", before)[-1:]
-    return SchemaError(f"{', '.join(where)}: {exc.message}")
+    hint = ""
+    reference = re.search(r" REFERENCES \"?([a-z0-9_]+)", statement)
+    if reference and isinstance(exc, asyncpg.UndefinedTableError):
+        # The other module's metadata has the table, its migrations do not.
+        hint = f". Run `erp db revision {reference[1]}` first"
+    return SchemaError(f"{', '.join(where)}: {exc.message}{hint}")
 
 
 async def missing_patch_columns(

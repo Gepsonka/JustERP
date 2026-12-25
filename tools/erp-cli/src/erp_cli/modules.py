@@ -185,9 +185,20 @@ def _targets(name: str | None, all_modules: bool, root: Path) -> tuple[list[str]
     ordered = ordered_for(wanted, manifests)
     _refuse_colliding_prefixes({name: manifests[name] for name in ordered})
     for target in wanted:
-        if not (root / "modules" / target / "migrations").is_dir():
+        if (
+            _has_tables(root / "modules" / target)
+            and not (root / "modules" / target / "migrations").is_dir()
+        ):
             raise typer.BadParameter(f"no migrations dir for module: {target!r}")
     return ordered, root
+
+
+def _has_tables(module_dir: Path) -> bool:
+    """Whether the module declares tables, which only its migrations create."""
+    return any(
+        next((module_dir / "metadata" / part).glob("*.yaml"), None) is not None
+        for part in ("entities", "tables")
+    )
 
 
 def _run_ensure(verb: str, ordered: list[str], database_url: str, root: Path) -> None:
