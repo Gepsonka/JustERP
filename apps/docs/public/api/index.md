@@ -50,11 +50,13 @@ only lists operations the caller's roles allow.
 List, bulk and aggregate endpoints accept a `filters` query parameter
 with a JSON expression. Operators: `=`, `!=`, `<`, `<=`, `>`, `>=`,
 `in`, `not_in`, `like`, `is_null`, `between`, `descendant_of`,
-`ancestor_of`. Combinators: `and`, `or`, `not`. Field references may use
-dotted paths for child tables.
+`ancestor_of`. A condition names a `field`, an `op` and a `value`;
+conditions combine with `and` and `or` (there is no `not`). A dotted field
+follows links to the linked document, up to two levels, for example
+`customer.territory`. `like` is case-sensitive, and `%` stands for any text.
 
 ```text
-GET /api/v1/resource/crm.Customer?filters={"and":[{"status":{"=":"Active"}},{"created_at":{">=":"2026-01-01"}}]}
+GET /api/v1/resource/crm.Customer?filters={"and":[{"field":"status","op":"=","value":"Active"},{"field":"created_at","op":">=","value":"2026-01-01"}]}
 ```
 
 Unknown fields, unknown operators and type mismatches are `400` with a

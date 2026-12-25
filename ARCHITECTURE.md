@@ -1372,18 +1372,28 @@ permissions, record rules, workflows, versions and hooks apply exactly as for a 
 - **Token.** Read from `ERP_API_TOKEN` or the file named by `ERP_API_TOKEN_FILE` (read again for
   every call, so it can be renewed while the server runs), never a tool argument, never in
   output, errors or logs. It is an access token of the auth sidecar (§15.1). Today that means a
-  user's token: a person's, or that of a user created for the agent with a restricted role.
-  Service accounts cannot be used yet: nothing creates them, they have no client-secret sign-in,
+  user's token: a person's, or that of a separate user created for the agent.
+  Service accounts cannot be used yet (#412): nothing creates them, they have no client-secret sign-in,
   and the API authorises documents by role while their tokens carry only scopes.
 - **Connection.** `ERP_API_URL` (no default for these tools) and `ERP_API_TIMEOUT_SECONDS`
-  (default 30). Redirects are never followed, so the token stays with the configured host.
+  (default 30). Plain `http` is refused for any host but the local machine unless
+  `ERP_API_ALLOW_HTTP=true`. Redirects are never followed. Proxy variables are ignored for the
+  local machine and followed otherwise; over `https` a proxy only sees the encrypted connection.
+- **Workflows.** `doc_submit` and `doc_cancel` refuse an entity with a workflow before changing
+  anything and name its actions: the workflow decides who may take those steps.
+- **What limits an agent.** Its user's rights and the client's confirmation per tool. A custom
+  role has no rights (tenant rules only tighten module grants, §15.2), so today no single user can
+  be allowed to create but not submit an entity whose shipped roles grant both. Taking `submit`
+  away in the permission matrix works, but for everyone with the role. Per user, the only limits are
+  the choice among shipped roles, module profiles and User Permissions.
 - **Retries.** `doc_create` requires an `idempotency_key` chosen by the agent, so a repeated call
   returns the first document. Actions send a key derived from the request, which is safe because
   an action moves the version. An update is guarded by its `version` alone.
 - **Lists and documents** are bounded (50 documents a page, 40,000 characters), carry the `version` the next
-  change needs, and name what was left out. Errors name the fields and the next step.
+  change needs, and name what was left out;
+  engine columns of table rows are dropped. Errors name the fields and the next step.
 - **Untrusted text.** Documents hold text written by others. Tool descriptions and the server's
-  instructions tell the agent to treat it as data; roles, not instructions, are the safeguard.
+  instructions tell the agent to treat it as data; rights, not instructions, are the safeguard.
 
 **Developer tools** are read-only and describe the checkout and the installation, not a tenant:
 
