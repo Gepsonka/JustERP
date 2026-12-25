@@ -6,7 +6,7 @@
 -- and a nullable line tax_rate keeps the provider/category default. Real
 -- tables are used and the file ends with a rollback.
 begin;
-select plan(36);
+select plan(35);
 
 select has_schema('tax_hu', 'tax_hu schema exists');
 select has_table('tax_hu', 'tax_category', 'tax category table exists');
@@ -47,8 +47,6 @@ select has_column('invoicing', 'sales_invoice_line', 'tax_category',
   'sales invoice line carries a tax category');
 select has_column('invoicing', 'sales_invoice_tax', 'tax_amount',
   'sales invoice tax rows carry the amount');
-select has_function('tax_hu', 'is_finite_amount', '{numeric}',
-  'tax pack money finiteness predicate exists');
 select hasnt_trigger('invoicing', 'sales_invoice_tax', 'child_lifecycle_immutable',
   'no child lifecycle trigger on invoice tax rows: a kernel write hook (#358)');
 

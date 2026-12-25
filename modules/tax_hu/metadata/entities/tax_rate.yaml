@@ -31,6 +31,7 @@ fields:
     label: Rate %
     required: true
     in_list_view: true
+    column: { default: 0 }
 
   - name: valid_from
     type: date
@@ -57,3 +58,18 @@ fields:
     label: Seeded
     read_only: true
     description: True for the rows this pack seeds on install
+
+checks:
+  - name: ck_tax_rate_value
+    expression: rate >= 0 AND rate <= 100
+  - name: ck_tax_rate_validity
+    expression: valid_to IS NULL OR valid_to >= valid_from
+
+indexes:
+  # A rate change closes the old row and adds one with the next start date.
+  - name: ux_tax_hu_rate_code_from
+    columns: [code, valid_from]
+    unique: true
+  - name: ix_tax_hu_rate_lookup
+    columns: [category, { column: valid_from, descending: true }]
+    where: active AND deleted_at IS NULL

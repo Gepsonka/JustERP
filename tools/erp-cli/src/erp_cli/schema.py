@@ -58,7 +58,6 @@ HAND_WRITTEN_MODULES: Final = frozenset(
     {
         "printing",
         "reporting",
-        "tax_hu",
     }
 )
 
