@@ -166,6 +166,32 @@ async def test_primary_contact_is_unique_per_customer(
     assert ok_other.status_code == 201, ok_other.text
 
 
+async def test_a_linked_customer_cannot_be_deleted(crm_tenants: dict[str, Any]) -> None:
+    """The link is a foreign key with ON DELETE RESTRICT (issue #365): 409, nothing changes."""
+    app = app_for(crm_tenants["users"]["admin"], ("Tenant Admin",))
+    customer = await _create(app, "crm.Customer", {"customer_name": "Linked Co"})
+    contact = await _create(
+        app, "crm.Contact", {"contact_name": "Linker", "customer": customer["id"]}
+    )
+
+    async def delete(entity: str, document: dict[str, Any]) -> Any:
+        return await api_request(
+            app,
+            "DELETE",
+            f"/api/v1/resource/{entity}/{document['id']}",
+            json={"version": document["version"]},
+        )
+
+    refused = await delete("crm.Customer", customer)
+    assert refused.status_code == 409, refused.text
+    assert "other records still link to it" in refused.text
+    kept = await api_request(app, "GET", f"/api/v1/resource/crm.Customer/{customer['id']}")
+    assert kept.status_code == 200
+
+    assert (await delete("crm.Contact", contact)).status_code == 204
+    assert (await delete("crm.Customer", customer)).status_code == 204
+
+
 async def test_tables_carry_tenant_and_hide_rows_from_other_tenants(
     crm_tenants: dict[str, Any],
 ) -> None:
@@ -174,7 +200,7 @@ async def test_tables_carry_tenant_and_hide_rows_from_other_tenants(
 
     admin = await asyncpg.connect(ADMIN_DSN)
     try:
-        for table in ("customer", "contact", "address", "lead", "opportunity"):
+        for table in ("lead", "opportunity", "address", "contact", "customer"):
             nullable = await admin.fetchval(
                 "SELECT is_nullable FROM information_schema.columns"
                 " WHERE table_schema = 'crm' AND table_name = $1 AND column_name = 'tenant_id'",

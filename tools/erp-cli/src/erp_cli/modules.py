@@ -314,10 +314,12 @@ def check(
     provider is absent, the fallback, and which module would provide it.
     A ``uses`` of a feature nobody provides is allowed (that is the
     point), so the default only reports; ``--strict-features`` turns any
-    unmet ``uses`` into an error.
+    unmet ``uses`` into an error. A link field to a module that is neither
+    in ``depends`` nor behind a ``uses`` feature is always an error.
     """
     from erp_core.modules.errors import DuplicateFeatureError
     from erp_core.modules.features import build_degradation, format_degradation
+    from erp_core.schema import SchemaError, check_module_links, load_entity_catalog
 
     root = _repo_root(repo_root_opt)
     manifests = manifests_or_error(root)
@@ -329,6 +331,12 @@ def check(
         selected = {name: manifests[name] for name in wanted}
     else:
         selected = dict(manifests)
+    try:
+        catalog = load_entity_catalog(root, sorted(selected))
+        for manifest in selected.values():
+            check_module_links(manifest, catalog)
+    except (MetadataError, SchemaError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
     try:
         entries = build_degradation(selected, catalog=manifests)
     except DuplicateFeatureError as exc:

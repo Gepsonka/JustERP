@@ -3,25 +3,43 @@
   "title": "JustERP entity metadata",
   "type": "object",
   "properties": {
-    "entity": { "type": "string" },
-    "module": { "type": "string" },
-    "table": { "type": "string" },
-    "label": { "type": "string" },
-    "submittable": { "type": "boolean" },
-    "singleton": { "type": "boolean" },
+    "entity": {
+      "type": "string"
+    },
+    "module": {
+      "type": "string"
+    },
+    "table": {
+      "type": "string"
+    },
+    "label": {
+      "type": "string"
+    },
+    "submittable": {
+      "type": "boolean"
+    },
+    "singleton": {
+      "type": "boolean"
+    },
     "ledger": {
       "type": "object",
       "description": "Append-only ledger declaration (ARCHITECTURE.md §20): the table holds entries, never balances; corrections append reversals",
       "properties": {
         "dimensions": {
           "type": "array",
-          "items": { "type": "string", "minLength": 1 },
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
           "minItems": 1,
           "description": "Column fields the balance cache is keyed by"
         },
         "amounts": {
           "type": "array",
-          "items": { "type": "string", "minLength": 1 },
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
           "minItems": 1,
           "description": "Numeric column fields summed into the balance cache"
         },
@@ -59,8 +77,13 @@
     "naming": {
       "type": "object",
       "properties": {
-        "series": { "type": "string", "minLength": 1 },
-        "gap_free": { "type": "boolean" }
+        "series": {
+          "type": "string",
+          "minLength": 1
+        },
+        "gap_free": {
+          "type": "boolean"
+        }
       },
       "required": ["series"],
       "additionalProperties": false
@@ -70,6 +93,64 @@
       "items": {
         "type": "object",
         "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "module": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "storage": {
+            "type": "string"
+          },
+          "depends_on": {
+            "type": "string"
+          },
+          "options": {},
+          "default": {},
+          "default_val": {
+            "description": "Alias of 'default'"
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "read_only": {
+            "type": "boolean"
+          },
+          "unique": {
+            "type": "boolean"
+          },
+          "unique_field": {
+            "type": "boolean",
+            "description": "Alias of 'unique'"
+          },
+          "permlevel": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "allow_on_submit": {
+            "type": "boolean"
+          },
+          "in_list_view": {
+            "type": "boolean"
+          },
+          "in_filter": {
+            "type": "boolean"
+          },
+          "ignore_user_permissions": {
+            "type": "boolean"
+          },
           "personal_data": {
             "type": "boolean",
             "default": false,
@@ -79,10 +160,119 @@
             "type": "boolean",
             "default": false,
             "description": "The effective default is owned by the server (country pack or tenant settings). New-document forms leave the field blank and omit it from the POST until the user edits it."
+          },
+          "on_delete": {
+            "enum": ["restrict", "cascade", "set_null"],
+            "default": "restrict",
+            "description": "What deleting the linked record does (ADR 0013): refuse it, delete this row too, or clear the field. Only for links with a database foreign key (own module, kernel, 'depends')."
+          },
+          "column": {
+            "type": "object",
+            "description": "Where the database column differs from what the field says (ADR 0013). Never shown to users.",
+            "properties": {
+              "default": {
+                "description": "Column default instead of the field's own default; null for none"
+              },
+              "nullable": {
+                "type": "boolean",
+                "description": "Whether the column accepts NULL (default: only without 'required' and without a default)"
+              }
+            },
+            "minProperties": 1,
+            "additionalProperties": false
           }
-        }
+        },
+        "additionalProperties": false
       }
+    },
+    "checks": {
+      "type": "array",
+      "description": "CHECK constraints over the row's own columns (ADR 0013)",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^ck_[a-z0-9_]+$",
+            "maxLength": 63
+          },
+          "expression": {
+            "type": "string",
+            "minLength": 1,
+            "description": "SQL condition over the row's own columns with built-in functions only. Write keywords in upper case: the text is copied into the migration, which sqlfluff lints"
+          }
+        },
+        "required": ["name", "expression"],
+        "additionalProperties": false
+      }
+    },
+    "indexes": {
+      "type": "array",
+      "description": "Extra indexes; every one starts with tenant_id, which is not listed (ADR 0013)",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^(ix|uq|ux)_[a-z0-9_]+$",
+            "maxLength": 63
+          },
+          "columns": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": ["string", "object"],
+              "minLength": 1,
+              "description": "A column name, or a mapping with either 'column' or 'expression'",
+              "properties": {
+                "column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "expression": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "descending": {
+                  "type": "boolean"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "unique": {
+            "type": "boolean",
+            "default": false
+          },
+          "where": {
+            "type": "string",
+            "minLength": 1,
+            "description": "SQL condition of a partial index"
+          }
+        },
+        "required": ["name", "columns"],
+        "additionalProperties": false
+      }
+    },
+    "is_child": {
+      "type": "boolean",
+      "description": "A child table: rows live and die with a document of the parent entity"
+    },
+    "title_field": {
+      "type": "string"
+    },
+    "search_fields": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "track_changes": {
+      "type": "boolean"
+    },
+    "description": {
+      "type": "string"
     }
   },
-  "additionalProperties": true
+  "additionalProperties": false
 }

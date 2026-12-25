@@ -34,8 +34,10 @@ from erp_core.data.writes import NOW, Table, delete, upsert, upsert_many
 __all__ = [
     "DEFAULT_CUSTOM_INDEX_QUOTA",
     "INDEXABLE_METADATA_TYPES",
+    "MAX_IDENTIFIER_BYTES",
     "PROPOSAL_ROW_THRESHOLD",
     "IndexManagementError",
+    "bounded_identifier",
     "custom_field_expression",
     "custom_field_index_name",
     "custom_field_stats_name",
@@ -88,7 +90,7 @@ DEFAULT_CUSTOM_INDEX_QUOTA: Final[int] = 20
 PROPOSAL_ROW_THRESHOLD: Final[int] = 100_000
 
 #: Longest Postgres identifier in bytes (NAMEDATALEN - 1).
-_MAX_IDENTIFIER_BYTES: Final[int] = 63
+MAX_IDENTIFIER_BYTES: Final[int] = 63
 
 _IDENTIFIER_RE: Final[re.Pattern[str]] = re.compile(r"^[a-z_][a-z0-9_]*$")
 
@@ -113,15 +115,19 @@ def tenant_suffix(tenant_id: UUID) -> str:
     return tenant_id.hex[:8]
 
 
+def bounded_identifier(base: str) -> str:
+    """``base`` when it fits a Postgres identifier, else a deterministic hash-truncated form."""
+    if len(base.encode("utf-8")) <= MAX_IDENTIFIER_BYTES:
+        return base
+    digest = hashlib.md5(base.encode("utf-8"), usedforsecurity=False).hexdigest()[:7]
+    return f"{base[:55]}_{digest}"
+
+
 def field_index_name(table: str, column: str) -> str:
     """Per-field column index name: ``ix_<table>_tenant_id_<column>``, hash-truncated."""
     validate_identifier(table, "table")
     validate_identifier(column, "column")
-    base = f"ix_{table}_tenant_id_{column}"
-    if len(base.encode("utf-8")) <= _MAX_IDENTIFIER_BYTES:
-        return base
-    digest = hashlib.md5(base.encode("utf-8"), usedforsecurity=False).hexdigest()[:7]
-    return f"{base[:55]}_{digest}"
+    return bounded_identifier(f"ix_{table}_tenant_id_{column}")
 
 
 def custom_field_index_name(table: str, field: str, tenant_id: UUID) -> str:
@@ -134,7 +140,7 @@ def custom_field_index_name(table: str, field: str, tenant_id: UUID) -> str:
     validate_identifier(table, "table")
     validate_identifier(field, "custom field")
     name = f"{table}_cf_{field}_{tenant_suffix(tenant_id)}"
-    if len(name.encode("utf-8")) > _MAX_IDENTIFIER_BYTES:
+    if len(name.encode("utf-8")) > MAX_IDENTIFIER_BYTES:
         raise ValueError(
             f"custom-field index name {name} exceeds 63 bytes; use a shorter field name"
         )
@@ -145,11 +151,7 @@ def custom_field_stats_name(table: str, field: str) -> str:
     """Extended-statistics object name for one (table, field) expression, hash-truncated."""
     validate_identifier(table, "table")
     validate_identifier(field, "custom field")
-    base = f"{table}_{field}_cfstats"
-    if len(base.encode("utf-8")) <= _MAX_IDENTIFIER_BYTES:
-        return base
-    digest = hashlib.md5(base.encode("utf-8"), usedforsecurity=False).hexdigest()[:7]
-    return f"{base[:55]}_{digest}"
+    return bounded_identifier(f"{table}_{field}_cfstats")
 
 
 def field_needs_index(

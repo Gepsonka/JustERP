@@ -1348,10 +1348,13 @@ def test_build_duplicate_feature_providers_fail(tmp_path: Path) -> None:
         )
 
 
-def test_modules_check_reports_and_strict(tmp_path: Path) -> None:
+def test_modules_check_reports_and_strict(
+    tmp_path: Path, clean: Callable[[str | None], str]
+) -> None:
     from typer.testing import CliRunner
 
     repo = _feature_repo(tmp_path)
+    shutil.copytree(repo_root() / "schemas", repo / "schemas", dirs_exist_ok=True)
     runner = CliRunner()
 
     full = runner.invoke(app, ["modules", "check", "--repo-root", str(repo)])
@@ -1376,6 +1379,42 @@ def test_modules_check_reports_and_strict(tmp_path: Path) -> None:
         app, ["modules", "check", "--repo-root", str(repo), "--modules", "ghost"]
     )
     assert unknown.exit_code != 0
+
+    # A link to a module the shop does not declare is an error (issue #365).
+    write_module(
+        repo / "modules",
+        "stray",
+        entities={"note.yaml": _LINKED_NOTE.replace("notes", "stray")},
+    )
+    linked = runner.invoke(app, ["modules", "check", "--repo-root", str(repo)])
+    assert linked.exit_code == 2
+    assert "stray.Note.customer" in clean(linked.output)
+
+
+_LINKED_NOTE = """\
+entity: Note
+module: notes
+table: notes.note
+label: Note
+fields:
+  - { name: customer, type: link, target: clients.Client }
+"""
+
+
+@pytest.mark.parametrize(("depends", "allowed"), [((), False), (("clients",), True)])
+def test_links_to_undeclared_modules_fail_the_build(
+    tmp_path: Path, depends: tuple[str, ...], allowed: bool
+) -> None:
+    """A link's target module must be in ``depends`` or behind ``uses`` (issue #365)."""
+    base = tmp_path / "modules"
+    write_module(base, "clients", entities={"client.yaml": "entity: Client\nmodule: clients\n"})
+    write_module(base, "notes", depends=depends, entities={"note.yaml": _LINKED_NOTE})
+    fetched = _fetched(base, "clients", "notes")
+    if allowed:
+        check_metadata(fetched)
+        return
+    with pytest.raises(BuildError, match=r"notes\.Note\.customer: links to 'clients\.Client'"):
+        check_metadata(fetched)
 
 
 def _fetched(modules_dir: Path, *names: str) -> dict[str, FetchedModule]:

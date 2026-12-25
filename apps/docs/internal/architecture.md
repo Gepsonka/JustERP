@@ -18,7 +18,7 @@ section, linking to the section anchor.
 ## Data and tenancy
 
 - [§5. Tenancy Model](/root/ARCHITECTURE#5-tenancy-model): shared database and schema with `tenant_id` on every row (chosen over per-tenant schemas or projects).
-- [§6. Data Layer](/root/ARCHITECTURE#6-data-layer): schemas, standard columns, the `create_entity_table` helper, tenant isolation in the engine (tenant SQL guards, composite keys; contributor guide: [Tenant isolation](./tenant-isolation.md)), custom-field JSONB, pooler notes.
+- [§6. Data Layer](/root/ARCHITECTURE#6-data-layer): schemas, standard columns, generated table definitions, tenant isolation in the engine (tenant SQL guards, composite keys; contributor guide: [Tenant isolation](./tenant-isolation.md)), custom-field JSONB, pooler notes.
 
 ## Metadata and customization
 

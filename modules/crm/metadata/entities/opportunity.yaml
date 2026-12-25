@@ -45,6 +45,7 @@ fields:
     type: data
     label: Currency
     default: USD
+    column: { default: null } # the form default only; the column may stay empty
 
   - name: expected_close_date
     type: date
@@ -59,3 +60,7 @@ fields:
   - name: notes
     type: text
     label: Notes
+
+checks:
+  - name: ck_opportunity_probability
+    expression: probability IS NULL OR (probability >= 0 AND probability <= 100)

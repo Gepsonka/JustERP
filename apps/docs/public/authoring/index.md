@@ -328,49 +328,58 @@ allow. Users with no grant on the entity do not see it at all.
 
 ## 6. The migration
 
-`migrations/0001_init.sql` creates the schema and table. Migrations are
-forward-only: once a migration has shipped, never edit it — add a new
-numbered file. The platform records a SHA-256 checksum per migration and
-refuses to run a changed file:
+The migration creates the module's tables. You do not write it: generate it
+from the entity YAML, then read it and commit it. The command needs a Postgres
+server on which your role may create databases (it compares on a temporary
+one):
 
-```sql
--- 0001_init.sql: quality check table.
-create schema if not exists quality;
-
-SELECT core.create_entity_table('quality', 'check', false);
-
-ALTER TABLE quality.check
-  ADD COLUMN title text NOT NULL,
-  ADD COLUMN inspection_date date NOT NULL,
-  ADD COLUMN result text NOT NULL,
-  ADD COLUMN notes text;
+```bash
+uv run erp db revision quality   # writes modules/quality/migrations/0001_init.sql
 ```
 
-`core.create_entity_table(schema, table, is_child)` creates the table with
-the platform columns (id, name, owner, tenant, version, docstatus,
-timestamps) and a unique `(tenant_id, id)` index. Your migration only adds
-business columns.
+```sql
+CREATE SCHEMA IF NOT EXISTS quality;
+
+CREATE TABLE quality."check" (
+    id UUID DEFAULT core.uuid_v7() NOT NULL,
+    tenant_id UUID NOT NULL,
+    -- ... the other platform columns ...
+    title TEXT NOT NULL,
+    inspection_date DATE NOT NULL,
+    result TEXT NOT NULL,
+    notes TEXT,
+    CONSTRAINT check_pkey PRIMARY KEY (id),
+    CONSTRAINT ck_check_result CHECK (result IN ('pass', 'fail', 'hold')),
+    -- ...
+);
+-- ... and the platform indexes, with a unique (tenant_id, id)
+```
+
+The [definition reference](definition.md#database-schema) lists what each
+field becomes and how to declare extra checks and indexes.
+
+Migrations are forward-only: once one has shipped, never edit it. Change the
+YAML and generate the next numbered file instead, and let `erp db check` prove
+that the two agree:
+
+```bash
+uv run erp db revision quality -m add_inspector
+uv run erp db check quality
+```
+
+The platform records a SHA-256 checksum per migration and refuses to run a
+changed file.
 
 The database does **not** filter rows by tenant (there is no row-level
 security); your code scopes every query (see
-[Tenant scoping](#tenant-scoping-required)). The schema still keeps
-references inside one tenant: a reference to another tenant table is a
-composite foreign key, and a plain (non-entity) table that others reference
-needs its own `unique (tenant_id, id)`:
-
-```sql
-ALTER TABLE quality.check
-  ADD COLUMN item_id uuid NOT NULL,
-  ADD CONSTRAINT fk_check_item_id
-    FOREIGN KEY (tenant_id, item_id) REFERENCES inventory.item (tenant_id, id);
-```
-
-Metadata link fields whose target may live in an optional module stay
-plain `uuid` columns; the engine validates them in the tenant. Keep the
-expand/contract discipline for later changes: first add the new
-column/table (expand), migrate data, then remove the old one in a later
-migration (contract) — never rename or drop in the same migration that
-adds its replacement.
+[Tenant scoping](#tenant-scoping-required)). References still stay inside one
+tenant: a `link` to your own module, the kernel or a module in `depends`
+becomes a foreign key on `(tenant_id, <field>)`. A link to a module you only
+`use` has none, because that module may be absent; the engine validates it.
+Keep the expand/contract discipline for later changes: first add the new
+column or table (expand), migrate data, then remove the old one in a later
+migration (contract). Never rename or drop in the same migration that adds
+its replacement.
 
 ## 7. The backend package
 
@@ -968,10 +977,10 @@ installer refuses anything the lock does not know.
 
 - Bump `version` in `module.yaml` (and the backend `pyproject.toml`) for
   every change you ship.
-- Schema changes are new numbered migrations (`0002_*.sql`, ...). Never
-  edit a shipped migration: the checksum ledger rejects changed files,
+- Schema changes are new numbered migrations (`0002_*.sql`, ...), generated
+  with `erp db revision`. Never edit a shipped migration: the checksum ledger rejects changed files,
   and existing installations already applied the old content.
-- Metadata-only changes (fields, views, permissions) need no migration —
+- Changes without a column (labels, views, permissions) need no migration —
   `erp modules upgrade quality` re-syncs them. Metadata sync is
   authoritative: entities, views or permissions removed from YAML are
   deactivated for every tenant.

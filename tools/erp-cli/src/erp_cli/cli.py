@@ -25,6 +25,8 @@ from erp_cli.i18n import i18n_app
 from erp_cli.kernel import kernel_app
 from erp_cli.metadata import metadata_app
 from erp_cli.modules import modules_app
+from erp_cli.schema import check as check_schema
+from erp_cli.schema import revision
 from erp_cli.tenant import tenant_app
 
 __all__ = ["CLI_ENTRY_POINT_GROUP", "app", "build_cli", "discover_cli_groups"]
@@ -34,6 +36,10 @@ __all__ = ["CLI_ENTRY_POINT_GROUP", "app", "build_cli", "discover_cli_groups"]
 #: are discovered, not imported). Entry-point names must match the
 #: group's ``typer`` name.
 CLI_ENTRY_POINT_GROUP = "erp.cli"
+
+
+db_app.command("revision")(revision)
+db_app.command("check")(check_schema)
 
 
 class CliGroupError(ValueError):

@@ -64,20 +64,22 @@ def runner(monkeypatch: pytest.MonkeyPatch) -> CliRunner:
 
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+#: The borders rich draws around errors; a wrapped message has them in the middle.
+_BOX_RE = re.compile(r"[\u2500-\u257f]")
 
 
 def clean_text(output: str | None) -> str:
-    """Strip ANSI codes and collapse whitespace so assertions ignore layout."""
-    return re.sub(r"\s+", " ", _ANSI_RE.sub("", output or "")).strip()
+    """Strip ANSI codes and box borders, collapse whitespace: assertions ignore layout."""
+    return re.sub(r"\s+", " ", _BOX_RE.sub("", _ANSI_RE.sub("", output or ""))).strip()
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 def clean() -> Callable[[str | None], str]:
     """Assertion helper: terminal-independent text of CLI output."""
     return clean_text
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 def admin_dsn() -> str:
     return ADMIN_DSN
 

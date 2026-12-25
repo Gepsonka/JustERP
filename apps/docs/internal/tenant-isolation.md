@@ -195,11 +195,16 @@ sidecar's internal API (`erp_core.identity`).
 
 - Every tenant table has `tenant_id uuid not null`, leading its indexes.
 - A table that others reference has a unique `(tenant_id, id)` key
-  (entity tables get it from `core.create_entity_table`), and references
+  (every entity table has one), and references
   between tenant tables are composite `(tenant_id, x)` foreign keys
   (`db/migrations/0070_tenant_integrity.sql`, module migrations).
-- Metadata link fields are plain `uuid` columns validated by the engine,
-  because their target may live in an optional module.
+- A metadata link to the same module, the kernel or a module in `depends`
+  is such a foreign key too, generated from the metadata
+  ([ADR 0013](adr/0013-generated-module-schemas.md)). A link to a module the
+  linking one only `uses` is a plain `uuid` column, because the target may be
+  absent. The engine validates every link in the tenant either way.
+  (Modules with hand-written migrations keep plain columns until part 2 of
+  issue #365.)
 - The audit actor is Python context of the engine transaction
   (`erp_core.kernel.audit`), never a session setting; it grants nothing.
 - Postgres holds one application role and no per-component grants
