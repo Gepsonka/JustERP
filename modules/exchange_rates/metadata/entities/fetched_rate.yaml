@@ -1,0 +1,119 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Where an automatic rate came from: one row per rate this module wrote into
+# masterdata.CurrencyRate, with what the bank published and when it was
+# fetched. `written_version` is the version of that write: a rate whose
+# version moved on was changed by a person and is never touched again.
+entity: FetchedRate
+module: exchange_rates
+table: exchange_rates.fetched_rate
+label: Rate Origin
+submittable: false
+naming:
+  series: FXO-.YYYY.-.#####
+title_field: name
+fields:
+  - name: from_currency
+    type: link
+    target: masterdata.Currency
+    label: From currency
+    required: true
+    read_only: true
+    in_list_view: true
+    in_filter: true
+
+  - name: to_currency
+    type: link
+    target: masterdata.Currency
+    label: To currency
+    required: true
+    read_only: true
+    in_list_view: true
+    in_filter: true
+
+  - name: rate_date
+    type: date
+    label: Rate date
+    required: true
+    read_only: true
+    in_list_view: true
+    in_filter: true
+
+  - name: rate
+    type: decimal
+    label: Rate
+    required: true
+    read_only: true
+    in_list_view: true
+
+  - name: provider
+    type: select
+    label: Provider
+    options: { choices: [ECB, MNB] }
+    read_only: true
+    in_list_view: true
+    in_filter: true
+
+  - name: rate_type
+    type: select
+    label: Rate type
+    options: { choices: [Mid, Buy, Sell] }
+    read_only: true
+
+  - name: method
+    type: select
+    label: How it was calculated
+    options: { choices: [Published, Inverted, Cross rate, Own rate inverted] }
+    required: true
+    read_only: true
+    in_list_view: true
+
+  - name: published
+    type: data
+    label: Published by the bank
+    read_only: true
+    in_list_view: true
+
+  - name: fetched_at
+    type: datetime
+    label: Fetched
+    read_only: true
+    in_list_view: true
+
+  - name: replaced_by_person
+    type: check
+    label: Replaced by your own rate
+    default: false
+    read_only: true
+    in_list_view: true
+    in_filter: true
+
+  - name: currency_rate
+    type: link
+    target: masterdata.CurrencyRate
+    label: Currency rate
+    required: true
+    read_only: true
+    on_delete: cascade
+
+  - name: written_version
+    type: int
+    label: Version written
+    required: true
+    read_only: true
+
+  - name: rate_fetch
+    type: link
+    target: exchange_rates.RateFetch
+    label: Rate fetch
+    read_only: true
+    on_delete: set_null
+
+checks:
+  - name: ck_fetched_rate_positive
+    expression: rate > 0
+
+indexes:
+  - name: uq_fetched_rate_pair_day
+    columns: [from_currency, to_currency, rate_date]
+    unique: true
+    where: deleted_at IS NULL

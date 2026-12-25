@@ -15,6 +15,7 @@ members = [
   "apps/worker",
   "modules/accounting",
   "modules/crm",
+  "modules/exchange_rates",
   "modules/inventory",
   "modules/invoicing",
   "modules/masterdata",

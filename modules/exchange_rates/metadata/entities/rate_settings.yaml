@@ -1,0 +1,101 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# One company's automatic rates: which bank, which rate, on or off. The row
+# appears with the company, switched off; everything below `enabled` is
+# written by the fetch and shows how current the rates are.
+entity: RateSettings
+module: exchange_rates
+table: exchange_rates.rate_settings
+label: Automatic Rates
+submittable: false
+naming:
+  series: FXA-.#####
+title_field: name
+fields:
+  - name: company
+    type: link
+    target: core.Company
+    label: Company
+    required: true
+    unique: true
+    on_delete: cascade
+    in_list_view: true
+    in_filter: true
+
+  - name: enabled
+    type: check
+    label: Fetch rates automatically
+    default: false
+    in_list_view: true
+    in_filter: true
+
+  - name: provider
+    type: select
+    label: Provider
+    options: { choices: [ECB, MNB] }
+    default: ECB
+    required: true
+    in_list_view: true
+    in_filter: true
+    description: ECB is the European Central Bank, MNB the Hungarian National Bank
+
+  - name: rate_type
+    type: select
+    label: Rate type
+    options: { choices: [Mid, Buy, Sell] }
+    default: Mid
+    required: true
+    in_list_view: true
+    description: The ECB and the MNB publish a mid rate only
+
+  - name: base_currency
+    type: link
+    target: masterdata.Currency
+    label: Base currency
+    description: Rates are stored into this currency. Leave blank to use the currency of the company
+
+  - name: status
+    type: select
+    label: Status
+    options: { choices: ["Off", Waiting, Up to date, Outdated, Failed] }
+    read_only: true
+    in_list_view: true
+    in_filter: true
+    column: { default: "Off", nullable: false }
+
+  - name: problem
+    type: select
+    label: Problem
+    options:
+      choices:
+        - Not published yet
+        - Bank unreachable
+        - Bank refused
+        - Unexpected answer
+        - Currency not offered
+        - No company currency
+        - Conflicting settings
+        - Internal error
+    read_only: true
+    in_list_view: true
+
+  - name: latest_rate_date
+    type: date
+    label: Latest rates
+    read_only: true
+    in_list_view: true
+    description: Documents use these rates until newer ones arrive
+
+  - name: expected_rate_date
+    type: date
+    label: Rates expected for
+    read_only: true
+
+  - name: stored_currency
+    type: data
+    label: Rates stored into
+    read_only: true
+
+  - name: checked_at
+    type: datetime
+    label: Last checked
+    read_only: true
