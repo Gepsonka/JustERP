@@ -18,9 +18,19 @@ __all__ = ["LOG_FORMAT", "LogSettings", "configure_logging"]
 #: Level first, like the API's server lines. The container runtime adds the time.
 LOG_FORMAT: Final = "%(levelname)s: %(name)s: %(message)s"
 
-#: Libraries whose INFO or DEBUG lines carry request URLs (which may hold
-#: tokens) or signed headers: warnings and errors only, at any level.
-_QUIET: Final = ("boto3", "botocore", "httpcore", "httpx", "s3transfer", "urllib3")
+#: Libraries held to warnings and errors at any level: their INFO or DEBUG lines
+#: carry request URLs (which may hold tokens) or signed headers, or are many for
+#: every PDF rendered (weasyprint, fontTools).
+_QUIET: Final = (
+    "boto3",
+    "botocore",
+    "fontTools",
+    "httpcore",
+    "httpx",
+    "s3transfer",
+    "urllib3",
+    "weasyprint",
+)
 
 
 class LogSettings(BaseSettings):

@@ -77,13 +77,15 @@ cleanly and it exits 0 (`erp_worker.shutdown`):
    message is neither archived, dead-lettered nor counted as an attempt. It is
    retried once its lease (`WORKER_VISIBILITY_TIMEOUT_SECONDS`, default 60)
    runs out. Messages claimed in the same batch but not yet started are
-   released (`erp_core.queue.release`): visible at once, with no attempt
-   counted. A forced exit (point 5) releases nothing, so they wait for the
-   lease.
+   released (`erp_core.queue.release`) as soon as the job in hand has ended,
+   with no attempt counted.
 4. A second signal cancels at once.
 5. A thread (`asyncio.to_thread`) or a handler that swallows the cancellation
    cannot be stopped, so the process ends itself 3 seconds after the grace
-   period (or after the second signal).
+   period (or after the second signal). Behind a handler that keeps running
+   nothing is released, so the rest of its batch waits for the lease. Behind
+   a job stuck in a thread the rest is released, since the job itself ends
+   when cancelled; only the thread forces the exit.
 
 The log says which case you hit: `shutdown grace period over; cancelling
 job-runner` for work cut off, `shutdown did not finish in time` for a forced

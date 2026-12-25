@@ -19,6 +19,8 @@ for name, level in [
     ("erp_worker.probe", "info"),
     ("erp_worker.probe", "warning"),
     ("httpx", "info"),
+    ("weasyprint.progress", "info"),
+    ("fontTools.subset", "info"),
     ("botocore.probe", "debug"),
     ("httpx", "warning"),
 ]:
@@ -46,7 +48,7 @@ def _stderr(body: str, *, level: str | None = None) -> str:
 _CONFIGURE = "from erp_worker.logs import configure_logging\nconfigure_logging()\n"
 
 
-def test_info_lines_show_by_default_and_url_logging_libraries_stay_quiet() -> None:
+def test_info_lines_show_by_default_and_listed_libraries_stay_quiet() -> None:
     assert _stderr(_CONFIGURE).splitlines() == [
         "INFO: erp_worker.probe: info from erp_worker.probe",
         "WARNING: erp_worker.probe: warning from erp_worker.probe",

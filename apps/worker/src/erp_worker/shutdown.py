@@ -64,7 +64,7 @@ class Shutdown:
         self.stop = asyncio.Event()
         self._force = asyncio.Event()
         self._grace_seconds = grace_seconds
-        self._owns_process = force_exit
+        self._force_exit = force_exit
         self._exit_code = 0
         self._exit_timer: threading.Timer | None = None
         self._exit_at = math.inf
@@ -137,7 +137,7 @@ class Shutdown:
         Does nothing without ``force_exit``.
         """
         exit_at = time.monotonic() + seconds
-        if not self._owns_process or exit_at >= self._exit_at:
+        if not self._force_exit or exit_at >= self._exit_at:
             return
         if self._exit_timer is not None:
             self._exit_timer.cancel()
