@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import re
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -93,6 +93,8 @@ async def test_csv_import_is_idempotent_and_keeps_signed_lines(
     assert body["created"] is True
     assert body["line_count"] == 2
     statement_id = body["statement"]["id"]
+    imported_at = datetime.fromisoformat(body["statement"]["imported_at"])
+    assert abs(datetime.now(UTC) - imported_at) < timedelta(minutes=5)
 
     again = await _import(app, bank["id"], statement_date="2026-03-31")
     assert again.status_code == 200, again.text

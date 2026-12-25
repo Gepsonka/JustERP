@@ -38,11 +38,13 @@ fields:
   - name: opening_balance
     type: currency
     label: Opening balance
+    column: { default: 0 }
 
   - name: closing_balance
     type: currency
     label: Closing balance
     in_list_view: true
+    column: { default: 0 }
 
   - name: currency_code
     type: data
@@ -63,3 +65,21 @@ fields:
     type: datetime
     label: Imported at
     read_only: true
+    column: { nullable: false }
+
+checks:
+  - name: ck_bank_statement_opening
+    expression: abs(opening_balance) < 10000000000000000
+  - name: ck_bank_statement_closing
+    expression: abs(closing_balance) < 10000000000000000
+  - name: ck_bank_statement_period
+    expression: period_start IS NULL OR period_end IS NULL OR period_end >= period_start
+
+indexes:
+  # Importing the same file again returns the statement it made the first time.
+  - name: uq_bank_statement_source
+    columns: [bank_account, source_hash]
+    unique: true
+    where: source_hash IS NOT NULL AND deleted_at IS NULL
+  - name: ix_bank_statement_date
+    columns: [bank_account, { column: statement_date, descending: true }]

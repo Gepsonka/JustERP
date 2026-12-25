@@ -19,6 +19,7 @@ fields:
     default: Sales Invoice
     required: true
     in_list_view: true
+    column: { default: null } # the form suggests it, the writer must say it
 
   - name: invoice
     type: data
@@ -26,6 +27,7 @@ fields:
     description: UUID of the allocated invoice
     required: true
     in_list_view: true
+    column: { type: uuid } # no link: `invoice_type` names one of two entities
 
   - name: invoice_name
     type: data
@@ -44,3 +46,18 @@ fields:
     label: Invoice base amount
     description: Base-currency amount settled at the invoice's own rate (server-managed)
     read_only: true
+    column: { default: 0 }
+
+checks:
+  - name: ck_payment_allocation_amount
+    expression: allocated_amount > 0 AND allocated_amount < 10000000000000000
+  - name: ck_payment_allocation_invoice_base
+    expression: invoice_base_amount >= 0 AND invoice_base_amount < 10000000000000000
+
+indexes:
+  - name: uq_payment_allocation_invoice # one row per invoice in a payment
+    columns: [parent_id, parent_field, invoice]
+    unique: true
+    where: deleted_at IS NULL
+  - name: ix_payment_allocation_invoice
+    columns: [invoice]
