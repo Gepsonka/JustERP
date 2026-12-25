@@ -71,6 +71,8 @@ tests `erp_core.testing.identity.DatabaseIdentityDirectory`): `user(id)`,
 `users(ids)`, `find_user_id_by_email(email)` (case-insensitive),
 `list_sessions(user_id)` (active sessions, newest first, never the token)
 and `revoke_sessions(user_id)` (the revoked count; 0 for an unknown user).
+An answer the engine cannot read (wrong shape, bad id or timestamp, a 404
+without `unknown_user`) raises `IntegrationError`, never an empty answer.
 The rules that were SQL helpers until issue #362 are Python, each with a
 test that fails when the rule is removed:
 

@@ -189,7 +189,8 @@ The engine (the API, the worker and the `erp` CLI) calls `/internal/v1`
 server to server on the internal listener: user administration through
 `apps/api/src/erp_api/auth_admin.py` (tests inject a fake with
 `set_admin_client`), reads through `erp_core.identity.SidecarIdentityDirectory`
-(tests use `DatabaseIdentityDirectory`). Every call needs
+(tests use `DatabaseIdentityDirectory`). Both share one
+`erp_core.identity.SidecarClient` (one connection pool). Every call needs
 `Authorization: Bearer <AUTH_INTERNAL_SECRET>`; the API is refused while
 the secret is unset, and the web proxies never route it to browsers.
 
