@@ -98,6 +98,11 @@ def test_migrations_and_modules_run_db() -> None:
     assert "mcp" in run("modules/crm/metadata/entities/customer.yaml")
 
 
+def test_the_mcp_server_runs_db() -> None:
+    # Its document tools are tested against the real API and database.
+    assert {"mcp", "db"} <= run("apps/mcp/src/erp_mcp/api.py")
+
+
 def test_ci_changes_run_everything() -> None:
     assert run(".github/workflows/ci.yml") == set(SCOPES)
 
