@@ -10,7 +10,7 @@
 -- the invoice storage and guards. Real invoice tables are used and the
 -- file ends with a rollback, so nothing persists.
 begin;
-select plan(34);
+select plan(36);
 
 select has_schema('invoicing', 'invoicing schema exists');
 select has_table('invoicing', 'sales_invoice', 'sales invoice table exists');
@@ -134,6 +134,19 @@ select throws_ok(
      values ('11111111-1111-1111-1111-111111111111', 'SINV-47-INF',
        'ACME', '2026-02-10', 'Infinity')$$,
   '23514'::char(5), null::text, 'Infinity is not a money value');
+
+select throws_ok(
+  $$insert into invoicing.sales_invoice
+     (tenant_id, name, customer, posting_date, exchange_rate)
+     values ('11111111-1111-1111-1111-111111111111', 'SINV-47-RATENAN',
+       'ACME', '2026-02-10', 'NaN')$$,
+  '23514'::char(5), null::text, 'NaN is not an exchange rate');
+select throws_ok(
+  $$insert into invoicing.purchase_invoice
+     (tenant_id, name, supplier, posting_date, exchange_rate)
+     values ('11111111-1111-1111-1111-111111111111', 'PINV-47-RATEINF',
+       'ACME', '2026-02-10', 'Infinity')$$,
+  '23514'::char(5), null::text, 'Infinity is not an exchange rate');
 
 -- The account links are foreign keys to the accounting module (#365).
 select throws_ok(

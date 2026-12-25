@@ -177,7 +177,8 @@ checks:
   - name: ck_sales_invoice_due_date
     expression: due_date IS NULL OR due_date >= posting_date
   - name: ck_sales_invoice_rate
-    expression: exchange_rate IS NULL OR exchange_rate > 0
+    expression: >-
+      exchange_rate IS NULL OR (exchange_rate > 0 AND exchange_rate < 10000000000000000)
   - name: ck_sales_invoice_subtotal
     expression: subtotal >= 0 AND subtotal < 10000000000000000
   - name: ck_sales_invoice_tax_total

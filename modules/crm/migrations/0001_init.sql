@@ -158,11 +158,17 @@ CREATE TABLE crm.opportunity (
     CONSTRAINT opportunity_tenant_id_name_key UNIQUE (tenant_id, name)
 );
 
+CREATE INDEX ix_address_contact_fk ON crm.address (tenant_id, contact);
+
+CREATE INDEX ix_address_customer_fk ON crm.address (tenant_id, customer);
+
 CREATE INDEX ix_address_tenant_id ON crm.address (tenant_id);
 
 CREATE UNIQUE INDEX ix_address_tenant_id_id ON crm.address (tenant_id, id);
 
 CREATE INDEX ix_address_tenant_id_modified ON crm.address (tenant_id, modified_at DESC, id);
+
+CREATE INDEX ix_contact_customer_fk ON crm.contact (tenant_id, customer);
 
 CREATE INDEX ix_contact_tenant_id ON crm.contact (tenant_id);
 
@@ -191,6 +197,8 @@ CREATE INDEX ix_lead_tenant_id ON crm.lead (tenant_id);
 CREATE UNIQUE INDEX ix_lead_tenant_id_id ON crm.lead (tenant_id, id);
 
 CREATE INDEX ix_lead_tenant_id_modified ON crm.lead (tenant_id, modified_at DESC, id);
+
+CREATE INDEX ix_opportunity_customer_fk ON crm.opportunity (tenant_id, customer);
 
 CREATE INDEX ix_opportunity_tenant_id ON crm.opportunity (tenant_id);
 
