@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -59,6 +60,9 @@ FORMATS: frozenset[str] = frozenset({"csv", "xlsx", "pdf"})
 #: Naming series for run rows (mirrors ``metadata/entities/report_run.yaml``).
 RUN_NAMING_SERIES = "RPTR-.#####"
 
+#: How long a run and its file can be downloaded.
+RUN_RETENTION = timedelta(days=7)
+
 RUN_TABLE = Table(
     "reporting.report_run",
     columns=(
@@ -77,6 +81,7 @@ RUN_TABLE = Table(
         "result_size",
         "total_rows",
         "error",
+        "expires_at",
         "finished_at",
         "modified_at",
         "version",
@@ -155,8 +160,6 @@ async def resolve_saved_report(engine: Any, report_id: UUID) -> dict[str, Any]:
 
 def run_expired(row: dict[str, Any]) -> bool:
     """True when the run's 7-day result window has passed."""
-    from datetime import UTC, datetime
-
     expires_at = row.get("expires_at")
     if expires_at is None:
         return False
@@ -411,6 +414,7 @@ async def create_run(
             "roles": _json.dumps(list(engine.roles)),
             "params": _json.dumps(params or {}),
             "definition": _json.dumps(definition or {}),
+            "expires_at": datetime.now(UTC) + RUN_RETENTION,
         },
         tenant_id=engine.tenant_id,
     )

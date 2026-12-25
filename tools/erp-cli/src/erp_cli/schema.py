@@ -54,11 +54,7 @@ __all__ = ["HAND_WRITTEN_MODULES", "check", "revision"]
 #: links, and what they change outside their own schema, are checked. Every
 #: module is generated now; part 3 of issue #365 removes this set and the code
 #: behind it, together with the function.
-HAND_WRITTEN_MODULES: Final = frozenset(
-    {
-        "reporting",
-    }
-)
+HAND_WRITTEN_MODULES: Final[frozenset[str]] = frozenset()
 
 #: The shell's exit code for a process ended by SIGTERM.
 _TERMINATED: Final = 143
