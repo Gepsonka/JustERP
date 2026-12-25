@@ -21,10 +21,13 @@ from erp_core.db import EngineTransaction, resolve_database_url
 from erp_core.metadata.compiler import get_compiled_entity
 from erp_core.metadata.patches import PatchError
 
+from erp_cli.workflow_states import workflow_states
+
 metadata_app = typer.Typer(
     name="metadata",
     help="Compile installed entities per tenant; report patch/customization failures.",
 )
+metadata_app.command("workflow-states")(workflow_states)
 
 
 @metadata_app.command("compile")
