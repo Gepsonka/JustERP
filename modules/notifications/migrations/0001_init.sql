@@ -11,9 +11,9 @@
 -- YAML defaults (seeded by `on_install`). notifications.notification is a
 -- plain engine table (one row per recipient, custom inbox API);
 -- notifications.notification_email is the email outbox the worker drains.
--- notifications.recipient_email resolves a member's address from
--- identity."user" without exposing it to engine reads: it only answers for
--- users holding a role in the given tenant.
+-- A recipient's address comes from the sign-in service (issue #362,
+-- erp_notifications.service.recipient_email): only for users holding a role
+-- in the given tenant.
 
 create schema if not exists notifications;
 
@@ -93,24 +93,6 @@ revoke all on notifications.notification_email from public;
 
 create index if not exists ix_notification_email_outbox
   on notifications.notification_email (tenant_id, status, next_attempt_at, id);
-
--- Member email lookup for the email channel. Runs as the owner so it
--- can read `identity."user"`, but only answers for users holding a role
--- in the tenant — never cross-tenant, never for strangers.
-create or replace function notifications.recipient_email(p_tenant_id uuid, p_user_id uuid)
-returns text language sql stable security definer
-set search_path = pg_catalog, public as $$
-  select u.email
-    from identity."user" u
-   where u.id = p_user_id
-     and exists (
-       select 1 from core.user_role m
-        where m.tenant_id = p_tenant_id
-          and m.user_id = p_user_id
-     )
-$$;
-
-revoke all on function notifications.recipient_email(uuid, uuid) from public;
 
 -- Notification retry enqueue: engine rights on the default queue
 -- (issue #54: `0038_notification_enqueue_default` on the held branch).

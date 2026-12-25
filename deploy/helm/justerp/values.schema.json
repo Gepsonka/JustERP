@@ -85,6 +85,24 @@
         },
         "authUrl": {
           "$ref": "#/$defs/existingSecretRef"
+        },
+        "identityUrl": {
+          "type": "object",
+          "properties": {
+            "existingSecret": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "key": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": ["key"]
+            }
+          }
         }
       },
       "required": ["url", "authUrl"]

@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 
 from erp_core.data import Component, acting_as
+from erp_core.identity import close_sidecar_client
 from erp_core.jobs import get_jobs, get_schedules
 from erp_core.kernel.access_guards import register_kernel_guards
 from erp_core.kernel.audit import register_kernel_audit
@@ -77,17 +78,21 @@ async def run() -> None:
     dispatcher_settings = DispatcherSettings()
     runner_settings = RunnerSettings()
     scheduler_settings = SchedulerSettings()
-    async with asyncio.TaskGroup() as group:
-        group.create_task(_run_meta_listener(), name="meta-changed-listener")
-        group.create_task(run_forever(dispatcher_settings))
-        group.create_task(
-            run_forever_runner(
-                runner_settings,
-                handlers=result.event_handlers,
-                jobs=result.jobs_registry,
+    try:
+        async with asyncio.TaskGroup() as group:
+            group.create_task(_run_meta_listener(), name="meta-changed-listener")
+            group.create_task(run_forever(dispatcher_settings))
+            group.create_task(
+                run_forever_runner(
+                    runner_settings,
+                    handlers=result.event_handlers,
+                    jobs=result.jobs_registry,
+                )
             )
-        )
-        group.create_task(run_forever_scheduler(scheduler_settings, schedules=result.schedules))
+            group.create_task(run_forever_scheduler(scheduler_settings, schedules=result.schedules))
+    finally:
+        # Email recipients are read through it.
+        await close_sidecar_client()
 
 
 def main() -> None:

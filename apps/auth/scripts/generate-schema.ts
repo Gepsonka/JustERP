@@ -3,9 +3,9 @@
  * `auth generate` for the Kysely adapter) would run for the sidecar's
  * options, against an EMPTY scratch database given in `SCHEMA_DATABASE_URL`.
  *
- * Used once to write the identity tables of the platform migration, and
+ * Used once to write the identity tables (`db/identity/migrations/`), and
  * again whenever a plugin is enabled: paste the output into a new
- * platform migration (snake_case columns come from `src/schema.ts`).
+ * identity-database migration (snake_case columns come from `src/schema.ts`).
  * The sidecar never runs this at runtime.
  *
  *   SCHEMA_DATABASE_URL=postgresql://... node scripts/generate-schema.ts

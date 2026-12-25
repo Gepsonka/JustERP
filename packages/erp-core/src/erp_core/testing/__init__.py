@@ -11,7 +11,7 @@
   through the ``erp.sdk:host`` entry point so module tests never import
   ``erp_api``;
 - :func:`create_identity_user` / :func:`delete_identity_user` — identity
-  users in the auth sidecar's schema (issue #327).
+  users in the sign-in service's own identity database (issues #327, #362).
 """
 
 from __future__ import annotations

@@ -74,7 +74,7 @@ A function call is checked wherever it appears (select list, `FROM`,
   ```python
   from erp_core.data import register_tenant_function
 
-  register_tenant_function("notifications.recipient_email", tenant_arg=0)
+  register_tenant_function("quality.inspector_email", tenant_arg=0)
   ```
 
   The CI guard reads the same calls from the module source, so the
@@ -168,7 +168,9 @@ the source of truth:
 | `platform` | platform administration (module installs, tenant provisioning, the platform API)         | every kernel schema but `migrations`, and module schemas                                                                 |
 | `cli`      | the `erp` CLI and the developer MCP server                                               | every kernel schema and module schemas                                                                                   |
 
-No component reaches `identity`, the sign-in sidecar's schema.
+No component reaches identity data: it lives in the sign-in sidecar's own
+database ([ADR 0012](adr/0012-identity-database.md)), read through the
+sidecar's internal API (`erp_core.identity`).
 
 - **Run time.** Every statement on a `TenantConnection` and every write
   through `erp_core.data.writes` is checked against the current component
@@ -202,8 +204,9 @@ No component reaches `identity`, the sign-in sidecar's schema.
   (`erp_core.kernel.audit`), never a session setting; it grants nothing.
 - Postgres holds one application role and no per-component grants
   (issue #362); which tables each component reaches is declared in code
-  (see Component access below). The sign-in sidecar's `erp_auth` role sees
-  only `identity.*` and `core.token_claims`.
+  (see Component access below). The sign-in sidecar's `erp_auth` role
+  connects only to the separate identity database and holds nothing in
+  the main one (`db/tests/009_tenant_isolation_test.sql` pins it).
 
 ## Tests
 

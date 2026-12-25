@@ -25,7 +25,11 @@ export interface AuthSettings {
   internalHost: string;
   /** Proxy addresses (exact or IPv4 CIDR) whose X-Forwarded-For is believed. */
   trustedProxies: string[];
-  /** Postgres URL for the `erp_auth` role (grants on `identity.*` only). */
+  /**
+   * Postgres URL of the identity database (`<main>_identity`, e.g.
+   * `justerp_identity`) for the `erp_auth` role. The sidecar connects to
+   * nothing else: kernel data (claims) comes from the engine's internal API.
+   */
   databaseUrl: string;
   /** Secret BetterAuth signs cookies and encrypts the JWKS private keys with. */
   secret: string;
@@ -37,8 +41,14 @@ export interface AuthSettings {
   webUrl: string;
   /** Browser origins allowed to call the public endpoints. */
   trustedOrigins: string[];
-  /** Shared secret for the engine-only `/internal/v1` endpoints; empty refuses them. */
+  /**
+   * Shared secret for the engine-only `/internal/v1` endpoints (both ways:
+   * the engine calls the sidecar's, the sidecar calls the engine's token
+   * claims); empty refuses them.
+   */
   internalSecret: string;
+  /** Base URL of the engine's internal API (token claims for every access token). */
+  engineInternalUrl: string;
   /** JWT `iss` and `aud` (must match the engine's `JWT_ISS` / `JWT_AUD`). */
   jwtIssuer: string;
   jwtAudience: string;
@@ -58,6 +68,8 @@ export const DEFAULT_INTERNAL_PORT = 8002;
 export const DEFAULT_HOST = "127.0.0.1";
 export const DEFAULT_BASE_PATH = "/auth";
 export const DEFAULT_SIGN_IN_RATE_LIMIT = 10;
+/** The engine API's internal listener in local development (`ENGINE_INTERNAL_PORT`). */
+export const DEFAULT_ENGINE_INTERNAL_URL = "http://127.0.0.1:8003";
 
 type Env = Record<string, string | undefined>;
 
@@ -122,6 +134,29 @@ function trimSlash(url: string): string {
   return url.replace(/\/+$/, "");
 }
 
+/**
+ * `ENGINE_INTERNAL_URL` as an http(s) base URL without a trailing slash.
+ * Required once the internal secret is set (tokens carry claims from it);
+ * without the secret no token can get claims anyway, so local dev falls
+ * back to the default engine address.
+ */
+function engineInternalUrl(env: Env, internalSecret: string): string {
+  const raw =
+    internalSecret === ""
+      ? optional(env, "ENGINE_INTERNAL_URL", DEFAULT_ENGINE_INTERNAL_URL)
+      : required(env, "ENGINE_INTERNAL_URL");
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new Error("ENGINE_INTERNAL_URL must be an http(s) URL");
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    throw new Error("ENGINE_INTERNAL_URL must be an http(s) URL");
+  }
+  return trimSlash(raw);
+}
+
 /** Parse the sidecar settings; throws with the variable name when one is missing. */
 export function loadSettings(env: Env = process.env): AuthSettings {
   const publicUrl = trimSlash(required(env, "AUTH_PUBLIC_URL"));
@@ -130,6 +165,7 @@ export function loadSettings(env: Env = process.env): AuthSettings {
   const port = integer(env, "AUTH_PORT", DEFAULT_PORT);
   const internalPort = integer(env, "AUTH_INTERNAL_PORT", DEFAULT_INTERNAL_PORT);
   if (internalPort === port) throw new Error("AUTH_INTERNAL_PORT must differ from AUTH_PORT");
+  const internalSecret = env.AUTH_INTERNAL_SECRET ?? "";
   return {
     port,
     host: optional(env, "AUTH_HOST", DEFAULT_HOST),
@@ -142,7 +178,8 @@ export function loadSettings(env: Env = process.env): AuthSettings {
     basePath: DEFAULT_BASE_PATH,
     webUrl,
     trustedOrigins: [...new Set([new URL(webUrl).origin, ...origins])],
-    internalSecret: env.AUTH_INTERNAL_SECRET ?? "",
+    internalSecret,
+    engineInternalUrl: engineInternalUrl(env, internalSecret),
     jwtIssuer: required(env, "JWT_ISS"),
     jwtAudience: required(env, "JWT_AUD"),
     signupEnabled: flag(env, "AUTH_SIGNUP_ENABLED", false),

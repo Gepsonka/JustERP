@@ -9,21 +9,23 @@ Identity is served by a small Node service, `apps/auth` (pnpm package
 1.7.25. It owns email and password sign-in, sessions, email verification,
 password reset, sign-in rate limiting and access-token issuance. Tenancy,
 roles, memberships and invitations stay in the kernel (`core.*`); the
-BetterAuth organization plugin is not used.
+BetterAuth organization plugin is not used. Its data lives in its own
+identity database, which only the sidecar connects to at run time
+([ADR 0012](adr/0012-identity-database.md)).
 
 ## Layout
 
 | Path                               | Purpose                                                                                      |
 | ---------------------------------- | -------------------------------------------------------------------------------------------- |
-| `src/main.ts`                      | Entry point: Postgres pool as `erp_auth` with `identity` on the search path, mailer, server  |
+| `src/main.ts`                      | Entry point: identity-database pool as `erp_auth` (`identity` on the search path), server    |
 | `src/config.ts`                    | The only reader of `process.env`; missing required values fail at startup                    |
-| `src/auth.ts`                      | BetterAuth options (rate limit), the JWT plugin, claims from `core.token_claims`             |
+| `src/auth.ts`                      | BetterAuth options (rate limit), the JWT plugin, claims from the engine's internal endpoint  |
 | `src/schema.ts`                    | Table and snake_case column mapping onto the `identity` schema                               |
 | `src/server.ts`                    | Two HTTP listeners: public (`/auth/*`, `/health`) and internal (`/internal/v1/*`, `/health`) |
 | `src/internal.ts`                  | Engine-only admin API                                                                        |
 | `src/mailer.ts`                    | Invitation, verification and recovery mail over the `JUSTERP_SMTP_*` relay                   |
 | `scripts/generate-schema.ts`       | Prints the SQL BetterAuth would create for the current options                               |
-| `tests/schema-drift.test.ts`       | Fails when BetterAuth's expected schema and the platform migration differ                    |
+| `tests/schema-drift.test.ts`       | Fails when BetterAuth's expected schema and the identity migration differ                    |
 | `tests/sidecar.test.ts`, `helpers` | End-to-end tests over BetterAuth's in-memory adapter (no database)                           |
 | `Dockerfile`                       | Node 22 image, build context is the repository root                                          |
 
@@ -33,7 +35,8 @@ step, so relative imports carry their `.ts` extension.
 ## Running it
 
 After `docker compose up -d --wait db` (plain Postgres 17) and
-`uv run erp db migrate`:
+`uv run erp db migrate` (which also creates and migrates the identity
+database, `justerp_identity`):
 
 ```bash
 set -a; . ./.env; set +a
@@ -57,39 +60,70 @@ pnpm --filter @justerp/auth typecheck
 
 The JWT plugin issues ES256 access tokens valid for one hour, served by
 `GET /auth/token` and published at `GET /auth/jwks`; the API verifies them
-with `JWT_JWKS_URL`, `JWT_ISS` and `JWT_AUD`. The payload comes from the
-SQL function `core.token_claims(p_user_id uuid) returns jsonb` (`tenant_id`,
-`principal_type`, `roles` or `scopes`, `platform_admin`, `email`), the
-single place claims are built. The web client fetches a fresh token before
+with `JWT_JWKS_URL`, `JWT_ISS` and `JWT_AUD`. The payload is the user's
+`email` plus the claims the engine builds (`tenant_id`, `principal_type`,
+`roles` or `scopes`, `platform_admin`; `erp_core.kernel.claims`, the single
+place claims are built): the sidecar's JWT payload callback calls the API's
+`GET /internal/v1/token-claims/{user_id}` at `ENGINE_INTERNAL_URL` with
+`Authorization: Bearer <AUTH_INTERNAL_SECRET>`. That URL is the API's
+internal listener (`ENGINE_INTERNAL_HOST`/`ENGINE_INTERNAL_PORT`, 8003 in
+compose and Helm), a port of its own that the API binds at startup (a taken
+port stops it) and that deployments never publish or route; the public API
+port answers 404 for `/internal/*`. The API compares the secret in constant
+time and answers 503 while it is unset and 401 on a wrong one. The sidecar
+accepts only the claims shape the engine builds (`tenant_id` a UUID or
+absent, `principal_type` `user` or `service`, `roles`/`scopes` string
+arrays, `platform_admin` a boolean, no other keys). A failed call or any
+other answer fails the token request: a token is never issued with an
+empty or forged claim set. The web client fetches a fresh token before
 expiry and after `POST /api/v1/session/switch-tenant`. Public BetterAuth
 endpoints include `/auth/sign-in/email`, `/auth/get-session`,
 `/auth/token`, `/auth/sign-out` and `/auth/jwks`.
 
 ## Database
 
-- Tables `identity.user`, `session`, `account`, `verification`, `jwks` and
-  `rate_limit` (uuid ids, snake_case columns) come from the platform
-  migration `db/migrations/0069_identity.sql`. The sidecar never
-  migrates at runtime.
-- The sidecar connects as `erp_auth`: grants on `identity.*` and execute
-  on `core.token_claims` only. The local-dev password is `postgres`;
-  deployments set their own.
-- No backend component (engine, worker, platform, cli) may reach
-  `identity.*`: `erp_core.data.components` refuses it at run time and
-  `tools/ci/check_component_tables.py` in CI. Kernel code reads and
-  changes identity data only through security-definer helpers
-  (`core.find_auth_user_id_by_email`, `core.list_tenant_users`,
-  `core.list_user_sessions`, `core.revoke_user_sessions`,
-  `core.check_invitation_acceptance`); see [Users and invitations](api/users.md).
-- Tests and seeds create users without the sidecar: pgTAP uses the
-  owner-only `identity.provision_user(id, email, email_verified)`, Python
-  tests use `erp_core.testing.create_identity_user(conn, user_id, email,
-email_verified=False)` and `delete_identity_user`.
+- The sidecar's tables live in their own database on the same Postgres
+  instance: `<main database>_identity` (`justerp_identity` in development),
+  or `IDENTITY_DATABASE_URL` ([ADR 0012](adr/0012-identity-database.md)).
+  Tables `identity.user`, `session`, `account`, `verification`, `jwks` and
+  `rate_limit` (uuid ids, snake_case columns) come from
+  `db/identity/migrations/0001_identity.sql`, which `erp db migrate` applies
+  after the main migrations (creating the database when it is missing,
+  with its own migration ledger); `erp db reset` resets both. The sidecar
+  never migrates at runtime.
+- The sidecar connects only to that database, as `erp_auth`
+  (`AUTH_DATABASE_URL`): `CONNECT` on the identity database (revoked from
+  `PUBLIC`) and DML on its identity tables only. It is the one login role and
+  grant set the project keeps, an explicit exception to epic #364. The
+  local-dev password is `postgres`; deployments create the role first with
+  their own. Platform migration `0071_main_database_connect.sql` revokes
+  `PUBLIC`'s `CONNECT` on the main database, so `erp_auth` cannot open it.
+- No backend component (engine, worker, platform, cli) connects to the
+  identity database at run time; only `erp db migrate` / `reset` and the
+  test helpers do. The engine reads and changes identity data through the
+  sidecar's [internal API](#internal-admin-api) (`erp_core.identity`'s
+  `IdentityDirectory`: user by id, lookup by ids or email, active sessions,
+  revocation); see [Users and invitations](api/users.md).
+- `core."user".id` and `core.service_account.auth_user_id` hold the
+  sidecar's user ids, without a foreign key across databases: the kernel
+  write hook `erp_core.kernel.access_guards.require_identity_user` refuses
+  a `core."user"` insert whose id the directory does not know. Only
+  `core."user"` is checked (nothing writes service accounts yet; their
+  writer adds the same hook), and nothing cascades: deleting a user here
+  leaves its kernel rows, which stay until someone removes them.
+- Tests and seeds create users without the sidecar. pgTAP runs on the main
+  database only and inserts `core."user"` rows directly. Python tests use
+  `erp_core.testing.create_identity_user(conn, user_id, email,
+email_verified=False)` and `delete_identity_user`, which write the
+  identity database; the erp-core pytest plugin installs
+  `erp_core.testing.identity.DatabaseIdentityDirectory`, the same contract
+  as the sidecar client straight on that database.
 
 ## Schema drift and adding a BetterAuth plugin
 
 `tests/schema-drift.test.ts` compares the tables BetterAuth expects for the
-sidecar's real options with the columns created by `0069_identity.sql`.
+sidecar's real options with the columns created by
+`db/identity/migrations/0001_identity.sql`.
 A plugin or field added without a migration fails there, not in
 production. To add a plugin (two-factor and passkeys are planned, #133):
 
@@ -103,9 +137,9 @@ production. To add a plugin (two-factor and passkeys are planned, #133):
      node scripts/generate-schema.ts
    ```
 
-3. Put the new tables and columns in a **new** platform migration under
-   `db/migrations/` (never edit released migrations), with grants to
-   `erp_auth` only.
+3. Put the new tables and columns in a **new** identity migration under
+   `db/identity/migrations/` (never edit released migrations), with grants
+   to `erp_auth` only.
 4. Point the drift test at the new migration as well and run
    `pnpm --filter @justerp/auth test`.
 
@@ -118,7 +152,9 @@ production. To add a plugin (two-factor and passkeys are planned, #133):
   `127.0.0.1:8002`) serves only `/health` and `/internal/v1/*`. It is
   never published or proxied; the engine reaches it at
   `AUTH_INTERNAL_URL`. In docker-compose neither port is published: `web`
-  reaches 8001 and `api` reaches 8002 on the compose network. Compose
+  reaches 8001, `api`, `worker` and `migrate` reach 8002 on the compose
+  network, and the sidecar reaches the API's internal listener at
+  `http://api:8003`. Compose
   binds `0.0.0.0`, gives the network a fixed subnet
   (`JUSTERP_COMPOSE_SUBNET`, default `172.29.27.0/24`) and `web` a fixed
   address (`JUSTERP_WEB_ADDRESS`, default `172.29.27.10`), and trusts only
@@ -150,21 +186,26 @@ production. To add a plugin (two-factor and passkeys are planned, #133):
 
 ## Internal admin API
 
-The engine calls `/internal/v1` server to server on the internal listener
-(`apps/api/src/erp_api/auth_admin.py`; tests inject a fake with
-`set_admin_client`). Every call needs `Authorization: Bearer
-<AUTH_INTERNAL_SECRET>`; the API is refused while the secret is unset, and
-the web proxies never route it to browsers.
+The engine (the API, the worker and the `erp` CLI) calls `/internal/v1`
+server to server on the internal listener: user administration through
+`apps/api/src/erp_api/auth_admin.py` (tests inject a fake with
+`set_admin_client`), reads through `erp_core.identity.SidecarIdentityDirectory`
+(tests use `DatabaseIdentityDirectory`). Both share one
+`erp_core.identity.SidecarClient` (one connection pool). Every call needs
+`Authorization: Bearer <AUTH_INTERNAL_SECRET>`; the API is refused while
+the secret is unset, and the web proxies never route it to browsers.
 
-| Endpoint                             | Purpose                                                                           |
-| ------------------------------------ | --------------------------------------------------------------------------------- |
-| `GET /config`                        | Sign-up and email-verification settings (invitation gate)                         |
-| `POST /invitations`                  | Mail a fresh link to a new or passwordless user (409 has a password, 503 no SMTP) |
-| `POST /users`                        | Create a user without mail                                                        |
-| `GET`, `PATCH`, `DELETE /users/{id}` | Read, update (email, password) and delete a user                                  |
-| `POST /users/{id}/recovery`          | Send a password-recovery email                                                    |
-| `POST /users/{id}/revoke-sessions`   | Revoke every session of the user                                                  |
-| `DELETE /users/{id}/invitation`      | End the user's unused set-password (invitation) link                              |
+| Endpoint                             | Purpose                                                                                      |
+| ------------------------------------ | -------------------------------------------------------------------------------------------- |
+| `GET /config`                        | Sign-up and email-verification settings (invitation gate)                                    |
+| `POST /invitations`                  | Mail a fresh link to a new or passwordless user (409 has a password, 503 no SMTP)            |
+| `POST /users`                        | Create a user without mail                                                                   |
+| `POST /users/lookup`                 | `{"ids": [...]}` (at most 1000) or `{"email": "..."}` (case-insensitive): `{"users": [...]}` |
+| `GET`, `PATCH`, `DELETE /users/{id}` | Read, update (email, password) and delete a user                                             |
+| `GET /users/{id}/sessions`           | The user's active sessions, newest first, never the token: `{"sessions": [...]}`             |
+| `POST /users/{id}/recovery`          | Send a password-recovery email                                                               |
+| `POST /users/{id}/revoke-sessions`   | Revoke every session of the user                                                             |
+| `DELETE /users/{id}/invitation`      | End the user's unused set-password (invitation) link                                         |
 
 Invitation mail links to `/accept-invitation?token=…`, recovery mail to
 `/reset-password?token=…`, both on `AUTH_WEB_URL`. The invitation token
@@ -180,25 +221,28 @@ on `/auth/reset-password`.
 
 ## Environment
 
-| Variable                                                 | Meaning                                                                              |
-| -------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `AUTH_HOST`, `AUTH_PORT`                                 | Public listener (default `127.0.0.1:8001`)                                           |
-| `AUTH_INTERNAL_HOST`, `AUTH_INTERNAL_PORT`               | Internal listener (default `127.0.0.1:8002`); keep it private                        |
-| `AUTH_TRUSTED_PROXIES`                                   | Peers whose `X-Forwarded-For` is believed (addresses or IPv4 CIDRs, comma-separated) |
-| `AUTH_DATABASE_URL`                                      | Postgres URL with the `erp_auth` role                                                |
-| `AUTH_PUBLIC_URL`                                        | Web origin the browser reaches `/auth/` on                                           |
-| `AUTH_WEB_URL`                                           | Where links in mail land (defaults to `AUTH_PUBLIC_URL`)                             |
-| `AUTH_TRUSTED_ORIGINS`                                   | Extra allowed origins, comma-separated                                               |
-| `AUTH_SECRET`                                            | BetterAuth secret (required)                                                         |
-| `AUTH_INTERNAL_SECRET`                                   | Bearer for `/internal/v1`; also set on the API and CLI                               |
-| `AUTH_SIGNUP_ENABLED`, `AUTH_REQUIRE_EMAIL_VERIFICATION` | Public sign-up (default false), email verification (default true)                    |
-| `AUTH_SIGN_IN_RATE_LIMIT`                                | Sign-in attempts per client address per minute (default 10), shared by replicas      |
-| `JWT_ISS`, `JWT_AUD`                                     | Issuer and audience; `JWT_ISS` must match the API's value                            |
-| `JUSTERP_SMTP_*`                                         | Mail relay, shared with notifications                                                |
+| Variable                                                 | Meaning                                                                                       |
+| -------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `AUTH_HOST`, `AUTH_PORT`                                 | Public listener (default `127.0.0.1:8001`)                                                    |
+| `AUTH_INTERNAL_HOST`, `AUTH_INTERNAL_PORT`               | Internal listener (default `127.0.0.1:8002`); keep it private                                 |
+| `AUTH_TRUSTED_PROXIES`                                   | Peers whose `X-Forwarded-For` is believed (addresses or IPv4 CIDRs, comma-separated)          |
+| `AUTH_DATABASE_URL`                                      | Identity database URL with the `erp_auth` role (`.../justerp_identity`)                       |
+| `ENGINE_INTERNAL_URL`                                    | The API's internal listener for `/internal/v1/token-claims` (required once the secret is set) |
+| `AUTH_PUBLIC_URL`                                        | Web origin the browser reaches `/auth/` on                                                    |
+| `AUTH_WEB_URL`                                           | Where links in mail land (defaults to `AUTH_PUBLIC_URL`)                                      |
+| `AUTH_TRUSTED_ORIGINS`                                   | Extra allowed origins, comma-separated                                                        |
+| `AUTH_SECRET`                                            | BetterAuth secret (required)                                                                  |
+| `AUTH_INTERNAL_SECRET`                                   | Bearer for both internal APIs; also set on the API, worker and CLI                            |
+| `AUTH_SIGNUP_ENABLED`, `AUTH_REQUIRE_EMAIL_VERIFICATION` | Public sign-up (default false), email verification (default true)                             |
+| `AUTH_SIGN_IN_RATE_LIMIT`                                | Sign-in attempts per client address per minute (default 10), shared by replicas               |
+| `JWT_ISS`, `JWT_AUD`                                     | Issuer and audience; `JWT_ISS` must match the API's value                                     |
+| `JUSTERP_SMTP_*`                                         | Mail relay, shared with notifications                                                         |
 
 Engine side: `AUTH_INTERNAL_URL` (default `http://127.0.0.1:8002`, where
-the API, `erp tenant create --auth-internal-url`, the pilot seed and
-`test-user.sh` reach the internal listener), `AUTH_INTERNAL_SECRET`,
-`JWT_JWKS_URL`. Browser side: `VITE_AUTH_URL` (dev proxy target, the
+the API, the worker, the `erp` CLI (`erp tenant create --auth-internal-url`),
+the pilot seed and `test-user.sh` reach the internal listener),
+`AUTH_INTERNAL_SECRET`, `JWT_JWKS_URL`, and `IDENTITY_DATABASE_URL` for
+`erp db migrate` / `reset` only (default: `DATABASE_URL`'s database name
+plus `_identity`). Browser side: `VITE_AUTH_URL` (dev proxy target, the
 public listener). The live Playwright project also reads `AUTH_URL` as the
 public sidecar base.

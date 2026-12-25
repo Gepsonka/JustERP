@@ -607,11 +607,11 @@ code that calls it; calls must then pass the tenant as a bound `$n`:
 ```python
 from erp_core.data import register_tenant_function
 
-# notifications.recipient_email(p_tenant_id uuid, p_user_id uuid)
-register_tenant_function("notifications.recipient_email", tenant_arg=0)
+# quality.inspector_email(p_tenant_id uuid, p_user_id uuid)
+register_tenant_function("quality.inspector_email", tenant_arg=0)
 
 address = await tx.connection.fetchval(
-    "SELECT notifications.recipient_email($1, $2)", tx.connection.tenant_id, user_id
+    "SELECT quality.inspector_email($1, $2)", tx.connection.tenant_id, user_id
 )
 ```
 

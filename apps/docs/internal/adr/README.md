@@ -19,6 +19,7 @@ decision, alternatives, consequences, open questions.
 | [0009](0009-wasm-script-sandbox.md)             | WebAssembly runtime for tenant server scripts (no JS isolate service)                    |
 | [0010](0010-open-core-licensing.md)             | Every module, kernel and first-party, is open source; no proprietary tier                |
 | [0011](0011-report-engine.md)                   | Reports on Postgres and read replicas; OLAP store only past named load thresholds        |
+| [0012](0012-identity-database.md)               | Identity data in its own database; only the sign-in service (`erp_auth`) connects to it  |
 
 ## Still open (see `ARCHITECTURE.md` §27)
 

@@ -1,6 +1,6 @@
 ---
 name: postgres
-description: PostgreSQL specialist for the ERP platform (plain Postgres 17, only pgcrypto). Use PROACTIVELY for schema design, SQL migrations (platform and module), tenant keys and integrity, Postgres functions and triggers, indexes and query performance, ledgers and constraints, identity token claims (`core.token_claims`), Queues (built-in `queue.*`), LISTEN/NOTIFY, and pgTAP database tests. Stack context: TypeScript + pnpm for Node frontend, uv for Python backend, Vitest as the unit testing framework for frontend.
+description: PostgreSQL specialist for the ERP platform (plain Postgres 17, only pgcrypto). Use PROACTIVELY for schema design, SQL migrations (platform and module), tenant keys and integrity, Postgres functions and triggers, indexes and query performance, ledgers and constraints, the separate identity database (ADR 0012), Queues (built-in `queue.*`), LISTEN/NOTIFY, and pgTAP database tests. Stack context: TypeScript + pnpm for Node frontend, uv for Python backend, Vitest as the unit testing framework for frontend.
 tools: Read, Edit, Write, Glob, Grep, Bash
 model: inherit
 ---
@@ -113,7 +113,7 @@ create index ix_stock_entry_tenant_id_posting_date
 - **Register it correctly for the guards:** a relation without tenant data belongs in `GLOBAL_TABLES` (`packages/erp-core/src/erp_core/data/tenant_sql.py`); a test keeps that list in sync with the catalogue, so a new global table fails it until listed.
 - **SQL in functions and Python** must still be tenant-anchored: functions called by the engine take the tenant as a parameter and filter by it; Python SQL goes through `tx.connection`, `EntityStore` or `TableStore` (see `fastapi-backend`). The runtime guard (`ERP_TENANT_SQL_GUARD=enforce`, on in every pytest run) and the CI guard (`tools/ci/check_tenant_sql.py`, allow-list `tools/ci/tenant_sql_allowlist.toml`) refuse unproven statements.
 - **The audit actor** is Python context of the engine transaction (`erp_core.kernel.audit`), not a session setting; there is no `app.user_id`.
-- **Never trust client-editable profile fields** (users can edit them). Tenant and role claims come from `core.token_claims`, which the auth sidecar calls for every token, sourced from server-controlled tables (`core.user`, `core.user_role`).
+- **Never trust client-editable profile fields** (users can edit them). Tenant and role claims come from `erp_core.kernel.claims` (served to the auth sidecar by the API's `/internal/v1/token-claims/{user_id}` for every token), sourced from server-controlled tables (`core.user`, `core.user_role`).
 - **Grants, triggers and functions are what is in place today.** A later epic (#364) moves them into Python too; do not add new database-side access logic.
 
 ---
@@ -122,7 +122,7 @@ create index ix_stock_entry_tenant_id_posting_date
 
 - **One application role** (issue #362): the API, the worker and the CLI connect with `DATABASE_URL`, the role that owns the database and runs the migrations. It owns every table, so migrations add **no grants and no roles** for it. Deployments use a dedicated non-superuser role.
 - **Component access is code, not grants.** Which part of the backend (engine, worker, platform, cli) may reach which tables is declared in `packages/erp-core/src/erp_core/data/components.py` and enforced at run time (`ComponentAccessError`) and in CI (`tools/ci/check_component_tables.py`). A new kernel table that only some components may use is declared there (ARCHITECTURE.md §6.8).
-- The one other role is `erp_auth` (the auth sidecar): grants on `identity.*` and execute on `core.token_claims` only, created idempotently by the platform migrations. No backend component reaches `identity.*`.
+- The one other role is `erp_auth` (the auth sidecar), and it lives in the **identity database**, not the main one (ADR 0012): `db/identity/migrations` creates it idempotently, grants it `CONNECT` on the identity database and DML on its identity tables, and nothing else. This is the only role and grant set the project keeps. The main database has no `identity` schema, no grants to `erp_auth` and no functions reading identity data; no backend component connects to the identity database at run time (the engine uses the sidecar's internal API, `erp_core.identity`). New identity tables go in a new file under `db/identity/migrations/`.
 - `public` (every other role): **no access** to business schemas. The FastAPI engine is the only API; no table is exposed to a client.
 - **Revoke defaults:** `revoke all on <table> from public;` and `revoke all on all functions in schema <s> from public;` then grant explicitly.
 - Live updates go through `LISTEN/NOTIFY` and the API's SSE stream (§13.8), never through a database publication.
@@ -137,7 +137,7 @@ create index ix_stock_entry_tenant_id_posting_date
   - `set search_path = ''` and **fully qualify every object** (`core.naming_counter`, `pg_catalog.now()`).
   - Place it in a schema `public` has no usage on.
   - `revoke execute ... from public;` and grant only to the roles that need it.
-  - Only the functions that read `identity.*` for the engine remain security definer (`core.token_claims`, `core.find_auth_user_id_by_email`, `core.list_tenant_users`, `core.list_user_sessions`, `core.revoke_user_sessions`, `core.check_invitation_acceptance`, `notifications.recipient_email`). Do not add new ones: the application role owns everything else, so the logic belongs in Python.
+  - Do not add new ones: the application role owns everything, so the logic belongs in Python. The last ones, which read identity data (`core.token_claims` and the user and session helpers), became Python when identity moved to its own database (#362).
 - Mark volatility correctly (`immutable`, `stable`, `volatile`). Wrong markings cause wrong results or poor plans.
 - `language sql` for simple queries; `plpgsql` for control flow. Keep functions short and single-purpose.
 - Raise errors with codes and context: `raise exception 'Stock would go negative for item % in warehouse %', p_item, p_wh using errcode = 'P0001', hint = 'Check reserved quantities';`
@@ -229,7 +229,7 @@ create constraint trigger trg_gl_entry_after_insert_balanced
 
 # Platform Features
 
-- **Token claims (`core.token_claims(p_user_id uuid) returns jsonb`):** the single place access-token claims are built for the BetterAuth sidecar (`tenant_id`, `principal_type`, `roles` or `scopes`, `platform_admin`, `email`) from server-controlled tables. Keep it a fast `stable` `security definer` function with a fixed `search_path = ''`; grant `execute` to `erp_auth` only and revoke it from everyone else (`public`). Keep it simple; it runs on every token issue. Identity tables live in schema `identity`, reachable by the engine only through security-definer helpers.
+- **Identity database and token claims:** the sidecar's tables (`identity.user`, `session`, `account`, `verification`, `jwks`, `rate_limit`) live in `<main>_identity` (`db/identity/migrations`, applied by `erp db migrate` after the main migrations). The main database never references them: `core."user".id` holds the sidecar's user id without a foreign key, checked by the kernel write hook `require_identity_user`. Token claims (`tenant_id`, `principal_type`, `roles` or `scopes`, `platform_admin`) are built in Python (`erp_core.kernel.claims`) and served to the sidecar by the API. pgTAP runs on the main database only and inserts `core."user"` rows directly.
 - **Files** live in S3-compatible storage (RustFS by default), never in the database. Object keys follow `<tenant_id>/<entity>/<document_id>/<file>` and downloads go through presigned URLs issued by the engine after permission checks.
 - **Queues (built-in `queue.*`):** one table pair per consumer type (`events`, `default`, `long`, `webhooks`). Messages carry `tenant_id` and an idempotency key. Archive instead of delete for traceability where volume allows.
 - **Schedules** run in the worker's own scheduler (`@scheduled`), never in the database. Job names are namespaced by module (`inventory.nightly_reorder_check`).
@@ -258,7 +258,7 @@ Tests live in `db/tests/` (platform) and `modules/<name>/tests/db/` (module), ru
 
 - Tables, columns, constraints, and indexes exist as designed
 - **Tenant integrity:** a row of tenant A cannot reference a row of tenant B (composite foreign keys); no table has RLS and no policy exists. Read/write isolation is proven by the Python isolation suites (`apps/api/tests/test_isolation.py`, `modules/*/tests/*isolation*`), not by pgTAP
-- Roles without business grants (`public`, `erp_auth`) cannot read or write business tables
+- Roles without business grants (`public`, or a throwaway role the test creates) cannot read or write business tables
 - Kernel write hooks (not triggers) block updates to submitted documents and ledgers (`erp_core.kernel.document_guards`)
 - The accounting module's write hooks reject unbalanced vouchers
 - Security definer functions are not executable by `public`
@@ -281,7 +281,9 @@ select throws_ok(
   'a tenant A stock entry cannot reference a tenant B warehouse'
 );
 
-set local role erp_auth;
+create role t_inventory_nogrants nologin;  -- rolled back with the test
+grant usage on schema extensions to t_inventory_nogrants;  -- pgTAP functions
+set local role t_inventory_nogrants;
 select throws_ok(
   $$ delete from inventory.stock_entry $$,
   '42501',
@@ -304,7 +306,7 @@ rollback;
 - Postgres enums for extensible choice lists
 - `security definer` without `set search_path = ''` and revoked execute
 - Functions that read tenant data without a tenant parameter
-- Any grant to `public` or `erp_auth` on business tables; new roles or per-component grants (declare component access in `erp_core.data.components` instead)
+- Any grant to `public` on business tables, anything for `erp_auth` in the main database; new roles or per-component grants (declare component access in `erp_core.data.components` instead)
 - Extensions other than `pgcrypto`, or objects a plain Postgres 17 does not have
 - Editing applied migrations; renaming/dropping columns in one release
 - `create index` (non-concurrent) on large hot tables

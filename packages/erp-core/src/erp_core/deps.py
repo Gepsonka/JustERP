@@ -57,7 +57,7 @@ class RequestContext:
     §15.1): they verify exactly like people and differ only in the
     ``principal_type``/``scopes`` claims plus a valid ``tenant_id``.
     ``roles`` comes from the compact ``roles`` claim resolved by
-    ``core.token_claims`` in the auth sidecar; ``platform_admin`` mirrors the
+    ``erp_core.kernel.claims`` for the auth sidecar; ``platform_admin`` mirrors the
     ``platform_admin`` claim (``core.platform_admin``, §15.1) and grants
     access to platform endpoints only, never to tenant data.
 

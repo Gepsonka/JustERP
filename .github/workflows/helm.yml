@@ -74,9 +74,14 @@ jobs:
           echo "$out" | grep -q 'JWT_ISS: "https://erp.example.com/auth"'
           echo "$out" | grep -q 'JWT_JWKS_URL: "http://justerp-auth:8001/auth/jwks"'
           echo "$out" | grep -q 'AUTH_INTERNAL_URL: "http://justerp-auth-internal:8002"'
+          # The sidecar gets token claims from the api's internal Service (ADR 0012).
+          echo "$out" | grep -A1 "name: ENGINE_INTERNAL_URL" \
+            | grep -q 'value: "http://justerp-api-internal:8003"'
+          echo "$out" | grep -A1 "name: ENGINE_INTERNAL_PORT" | grep -q 'value: "8003"'
           # The ingress routes /auth to the public listener, never the internal one.
           echo "$out" | grep -A6 'path: "/auth"' | grep -q "number: 8001"
           echo "$out" | grep -q "number: 8002" && exit 1 || true
+          echo "$out" | grep -q "number: 8003" && exit 1 || true
           echo "$out" | grep -q "kind: PodDisruptionBudget"
           echo "$out" | grep -q "helm.sh/hook"
           echo "$out" | grep -q "kind: Ingress"
@@ -112,6 +117,24 @@ jobs:
             echo "$out" | grep -A4 "name: DATABASE_URL" \
               | grep -q "name: custom-db"
           done
+      - name: api and workers carry the internal secret; identityUrl is optional
+        run: |
+          for t in api-deployment worker-deployment; do
+            helm template justerp "$CHART_DIR" \
+              -f "$CHART_DIR/ci/kind-values.yaml" \
+              --show-only "templates/$t.yaml" \
+              | grep -q "name: AUTH_INTERNAL_SECRET"
+          done
+          out=$(helm template justerp "$CHART_DIR" \
+            -f "$CHART_DIR/ci/kind-values.yaml" \
+            --show-only templates/migrate-job.yaml)
+          echo "$out" | grep -q IDENTITY_DATABASE_URL && exit 1 || true
+          helm template justerp "$CHART_DIR" \
+            -f "$CHART_DIR/ci/kind-values.yaml" \
+            --set database.identityUrl.existingSecret.name=custom-identity \
+            --show-only templates/migrate-job.yaml \
+            | grep -A4 "name: IDENTITY_DATABASE_URL" \
+            | grep -q "name: custom-identity"
       - name: schema rejects bad values
         run: |
           if helm template justerp "$CHART_DIR" \

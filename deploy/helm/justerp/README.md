@@ -46,36 +46,69 @@ ingress:
 The ingress sends `/api` to the api, `/auth` to the sidecar's public
 listener and everything else to the web app. The sidecar's internal
 listener (the engine-only admin API, port 8002) is a cluster-internal
-Service port only: never route it. The api reaches it as
-`AUTH_INTERNAL_URL` and verifies tokens through the in-cluster JWKS
-(`JWT_JWKS_URL`); `JWT_ISS` is `<publicUrl>/auth` on both.
+Service port only: never route it. The api and the workers reach it as
+`AUTH_INTERNAL_URL` (user lookup, sessions, revocation) and the api
+verifies tokens through the in-cluster JWKS (`JWT_JWKS_URL`); `JWT_ISS` is
+`<publicUrl>/auth` on both. The other way round, the sidecar fetches each
+token's claims from the api's internal listener (`ENGINE_INTERNAL_URL`,
+`http://<release>-api-internal:8003`, path
+`/internal/v1/token-claims/{user_id}`): a ClusterIP Service port of its own
+(`service.api.internalPort`), never routed by the ingress. The public api
+port does not serve `/internal/*` at all. Both directions authenticate with
+the shared `AUTH_INTERNAL_SECRET`.
+
+The internal listener runs inside each api process, so every api pod runs
+one worker process (the chart's default); scale with replicas or the HPA,
+never with `--workers` or `WEB_CONCURRENCY`.
 
 ## Database
 
-The api, the workers and the `migrate` hook all connect with one URL,
-`database.url` (`DATABASE_URL`): the application role, which owns the
-database. The hook applies the platform migrations (`erp db migrate`) and
-then the module migrations (`erp modules upgrade --all`) with it. The
-BetterAuth sidecar has its own role, `erp_auth`, with grants on the
-`identity` schema only (`database.authUrl`).
+JustERP uses two databases on the same PostgreSQL instance (ADR 0012):
 
-**Create both login roles and the database before the first install**, as
-a superuser or a role with `CREATEROLE` and `CREATEDB`. The platform
-migrations create `erp_auth` only when it is missing, and then with the
+- the **main database** (`justerp`): tenancy, metadata, business data. The
+  api, the workers and the `migrate` hook connect with one URL,
+  `database.url` (`DATABASE_URL`): the application role, which owns it.
+- the **identity database** (`justerp_identity`): the sign-in service's
+  users, sessions, credentials and signing keys. Only the BetterAuth
+  sidecar connects to it at run time, as its own login `erp_auth`
+  (`database.authUrl`), with grants on its identity tables only. The
+  engine never reads it: it asks the sidecar's internal API.
+
+The hook applies the platform migrations (`erp db migrate`), which then
+migrate the identity database (`db/identity/migrations`), and then the
+module migrations (`erp modules upgrade --all`). The identity database's
+URL is `DATABASE_URL` with `_identity` appended to the database name (same
+role and host); set `database.identityUrl.existingSecret` to point the
+hook at another name (`IDENTITY_DATABASE_URL`, still owned by the
+application role).
+
+**Create both login roles and both databases before the first install**,
+as a superuser or a role with `CREATEROLE` and `CREATEDB`. The identity
+migration creates `erp_auth` only when it is missing, and then with the
 local-development password `postgres`; a role that already exists keeps
 your password, so there is never a window with a known password (and the
-application role needs no `CREATEROLE`):
+application role needs neither `CREATEROLE` nor, with the identity
+database pre-created, `CREATEDB`; the hook then connects to the identity
+database directly and needs no access to the `postgres` maintenance
+database):
 
 ```sql
 -- As an administrator, before `helm install`:
 CREATE ROLE justerp  LOGIN PASSWORD '<strong secret>';
 CREATE ROLE erp_auth LOGIN PASSWORD '<strong secret>';
-CREATE DATABASE justerp OWNER justerp;
+CREATE DATABASE justerp          OWNER justerp;
+CREATE DATABASE justerp_identity OWNER justerp;
+-- erp_auth may connect to the identity database only. The identity
+-- migration revokes PUBLIC's CONNECT there and grants it to erp_auth;
+-- do the same on the main database so erp_auth cannot even log in to it:
+REVOKE CONNECT ON DATABASE justerp FROM PUBLIC;
 ```
 
-The migrations create the schemas and the `pgcrypto` extension (a trusted
+(The application role keeps CONNECT on both as their owner.) The
+migrations create the schemas and the `pgcrypto` extension (a trusted
 extension, so the database owner may create it) and grant `erp_auth` what
-the sidecar needs. Then put the two URLs in the Secrets below. `erp db
+the sidecar needs, in the identity database only: the one role and grant
+the project keeps. Then put the two URLs in the Secrets below. `erp db
 migrate` holds a session-level advisory lock on `database.url`, so connect
 directly or, behind PgBouncer, in session mode; the engine already disables
 prepared-statement caching.
@@ -89,9 +122,10 @@ existing Secret via `secretKeyRef`:
 | -------------------------------------------- | ------------------------------------------------- | ------------------------------------------------ |
 | api/worker/migrate `DATABASE_URL`            | `database.url.existingSecret`                     | `justerp-backend` / `databaseUrl`                |
 | api/worker `S3_ACCESS_KEY` / `S3_SECRET_KEY` | `s3.accessKey` / `s3.secretKey` `.existingSecret` | `justerp-backend` / `s3AccessKey`, `s3SecretKey` |
-| auth `AUTH_DATABASE_URL`                     | `database.authUrl.existingSecret`                 | `justerp-auth` / `databaseUrl`                   |
+| migrate `IDENTITY_DATABASE_URL` (optional)   | `database.identityUrl.existingSecret`             | unset: derived from `DATABASE_URL`               |
+| auth `AUTH_DATABASE_URL` (identity database) | `database.authUrl.existingSecret`                 | `justerp-auth` / `databaseUrl`                   |
 | auth `AUTH_SECRET`, `AUTH_INTERNAL_SECRET`   | `auth.secretRef` (all keys, as env vars)          | `justerp-auth`                                   |
-| api `AUTH_INTERNAL_SECRET`                   | `auth.secretRef`                                  | `justerp-auth` / `AUTH_INTERNAL_SECRET`          |
+| api/worker `AUTH_INTERNAL_SECRET`            | `auth.secretRef`                                  | `justerp-auth` / `AUTH_INTERNAL_SECRET`          |
 
 Pre-create the Secrets (or set `externalSecrets.enabled: true` with
 External Secrets Operator installed — the chart then creates
@@ -105,7 +139,7 @@ kubectl create secret generic justerp-backend \
   --from-literal=s3AccessKey='…' \
   --from-literal=s3SecretKey='…'
 kubectl create secret generic justerp-auth \
-  --from-literal=databaseUrl='postgresql://erp_auth:…@…/justerp' \
+  --from-literal=databaseUrl='postgresql://erp_auth:…@…/justerp_identity' \
   --from-literal=AUTH_SECRET="$(openssl rand -hex 32)" \
   --from-literal=AUTH_INTERNAL_SECRET="$(openssl rand -hex 32)"
 ```
@@ -130,7 +164,7 @@ helm upgrade justerp deploy/helm/justerp \
 The `migrate` Job re-runs first (pre-upgrade hook, weight -5); Helm
 waits for it to complete before the new `api`/`worker` pods roll out,
 so migrations land before new pods take traffic (the platform's first,
-then the modules'). Drops and renames
+then the identity database's, then the modules'). Drops and renames
 must still follow the expand/contract rule (ARCH 9.6).
 
 ## Object storage
@@ -151,7 +185,7 @@ Secret so the app logs in with matching credentials.
 ## Dedicated tenant tier (ARCH §5)
 
 One Helm release per dedicated customer, each pointing at that
-customer's own database:
+customer's own database (and its own `<db>_identity` next to it):
 
 ```bash
 helm install tenant-acme deploy/helm/justerp \

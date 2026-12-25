@@ -9,9 +9,11 @@ never routed to browsers and authenticate with the shared
 
 Every method has an in-memory fake behind :func:`set_admin_client`, so
 tests never touch the network or need real credentials;
-:func:`get_admin_client` builds the httpx implementation from the process
-environment (``AUTH_INTERNAL_URL`` / ``AUTH_INTERNAL_SECRET``). The internal
-URL is the sidecar's separate internal listener, never the public one.
+:func:`get_admin_client` builds the httpx implementation on the engine's
+shared sidecar client (:func:`erp_core.identity.sidecar_client`, from
+``AUTH_INTERNAL_URL`` / ``AUTH_INTERNAL_SECRET``; one connection pool for
+this client and the identity directory). The internal URL is the sidecar's
+separate internal listener, never the public one.
 
 Delivery semantics: ``POST /internal/v1/invitations`` both provisions the
 user and mails the set-password link, but answers 503 and creates nothing
@@ -23,7 +25,6 @@ invite is pending but undelivered.
 from __future__ import annotations
 
 import logging
-import os
 import time
 from dataclasses import dataclass
 from http import HTTPStatus
@@ -31,6 +32,7 @@ from typing import Final, Protocol
 
 import httpx
 from erp_core import errors
+from erp_core.identity import SidecarClient, sidecar_client
 
 __all__ = [
     "AuthAdminClient",
@@ -51,9 +53,6 @@ CONFIG_CACHE_TTL_SECONDS: Final = 60.0
 
 #: Timeout for one admin call (mail delivery happens inside some of them).
 REQUEST_TIMEOUT_SECONDS: Final = 15.0
-
-#: Path prefix of the sidecar's engine-only endpoints.
-INTERNAL_PREFIX: Final = "/internal/v1"
 
 
 class AuthUserExistsError(ValueError):
@@ -164,24 +163,16 @@ def _user_info(payload: dict[str, object], fallback_id: str = "") -> AuthUserInf
 class HttpxAuthAdminClient:
     """Live client over httpx (production; the fake covers tests)."""
 
-    def __init__(self, base_url: str, internal_secret: str) -> None:
-        self._base_url = base_url
-        self._secret = internal_secret
+    def __init__(self, client: SidecarClient) -> None:
+        self._client = client
         self._config_cache: tuple[float, AuthConfig] | None = None
 
     async def _request(
         self, method: str, path: str, payload: dict[str, object] | None = None
     ) -> httpx.Response:
-        try:
-            async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT_SECONDS) as client:
-                return await client.request(
-                    method,
-                    f"{self._base_url}{INTERNAL_PREFIX}{path}",
-                    json=payload,
-                    headers={"Authorization": f"Bearer {self._secret}"},
-                )
-        except httpx.HTTPError as exc:
-            raise errors.IntegrationError(f"the auth sidecar is unreachable: {exc}") from exc
+        return await self._client.request(
+            method, path, payload, timeout_seconds=REQUEST_TIMEOUT_SECONDS
+        )
 
     @staticmethod
     def _raise_for(response: httpx.Response, action: str) -> None:
@@ -326,11 +317,5 @@ def set_admin_client(client: AuthAdminClient | None) -> None:
 def get_admin_client() -> AuthAdminClient:
     """Return the process-wide client, building it from the environment once."""
     if _slot.client is None:
-        url = os.environ.get("AUTH_INTERNAL_URL", "").rstrip("/")
-        secret = os.environ.get("AUTH_INTERNAL_SECRET", "")
-        if not url or not secret:
-            raise errors.IntegrationError(
-                "AUTH_INTERNAL_URL / AUTH_INTERNAL_SECRET are not configured"
-            )
-        _slot.client = HttpxAuthAdminClient(url, secret)
+        _slot.client = HttpxAuthAdminClient(sidecar_client())
     return _slot.client

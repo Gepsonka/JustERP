@@ -137,13 +137,19 @@ want() { [[ -z "$ONLY" || "$ONLY" == "$1" ]]; }
 # (the ticket's own, other reviews, the dev database) are never touched, so an agent running its own tests at the
 # same moment cannot make the review fail.
 REVIEW_DB="justerp_review_$ISSUE"
-drop_review_db() { container_running "$PG_CONTAINER" && drop_database "$REVIEW_DB" > /dev/null 2>&1 || true; }
+# `erp db migrate` creates the identity database `<db>_identity` next to it (#362): both go together.
+drop_review_db() {
+  container_running "$PG_CONTAINER" || return 0
+  drop_database "$REVIEW_DB" > /dev/null 2>&1 || true
+  drop_database "${REVIEW_DB}_identity" > /dev/null 2>&1 || true
+}
 setup_review_db() {
   # Runs in check's subshell: the lock (instance.sh) covers the instance start and the migration that may create
   # the cluster-wide roles, and is released however that ends.
   instance_lock || return 1
   local migrated=0
-  ensure_pg_instance "$WT" && drop_database "$REVIEW_DB" > /dev/null && create_database "$REVIEW_DB" \
+  ensure_pg_instance "$WT" && drop_database "$REVIEW_DB" > /dev/null \
+    && drop_database "${REVIEW_DB}_identity" > /dev/null && create_database "$REVIEW_DB" \
     && uv run --all-packages --all-groups erp db migrate > /dev/null && migrated=1
   instance_unlock
   [[ "$migrated" == 1 ]] || return 1

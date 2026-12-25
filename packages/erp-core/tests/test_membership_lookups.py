@@ -23,7 +23,7 @@ import asyncpg
 import pytest
 from erp_core import db
 from erp_core.kernel.invitations import count_pending_invitations, pending_invitations
-from erp_core.testing import create_identity_user
+from erp_core.testing import create_identity_user, delete_identity_user
 
 pytestmark = pytest.mark.db
 
@@ -77,7 +77,7 @@ async def world() -> AsyncIterator[World]:
         await conn.execute(
             "delete from core.tenant where id = any($1::uuid[])", [tenant_a, tenant_b]
         )
-        await conn.execute('delete from identity."user" where id = $1', user)
+        await delete_identity_user(conn, user)
         await conn.close()
 
 

@@ -215,8 +215,9 @@ insert into invoicing.sales_invoice
     '11111111-1111-1111-1111-111111111111',
     '11111111-1111-1111-1111-111111111111');
 
-grant usage on schema extensions to erp_auth; -- pgTAP functions; rolled back with the test
-set local role erp_auth;
+create role erp_pgtap_t47 nologin; -- rolled back with the test
+grant usage on schema extensions to erp_pgtap_t47; -- pgTAP functions
+set local role erp_pgtap_t47;
 select throws_ok(
   $$insert into invoicing.sales_invoice
      (tenant_id, name, customer, posting_date, owner_id, created_by, modified_by)
@@ -225,7 +226,7 @@ select throws_ok(
        '11111111-1111-1111-1111-111111111111',
        '11111111-1111-1111-1111-111111111111',
        '11111111-1111-1111-1111-111111111111')$$,
-  '42501'::char(5), null::text, 'a role without business grants (erp_auth) cannot write business tables');
+  '42501'::char(5), null::text, 'a role without business grants cannot write business tables');
 
 select * from finish();
 rollback;

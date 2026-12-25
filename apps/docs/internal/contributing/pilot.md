@@ -40,7 +40,8 @@ them if your CI echoes the environment:
 ```bash
 docker compose up -d --wait db   # plain Postgres 17 on 127.0.0.1:55433
 export DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:55433/justerp"
-export AUTH_DATABASE_URL="postgresql://erp_auth:postgres@127.0.0.1:55433/justerp"
+# The sidecar's own database, which `erp db migrate` creates next to the main one.
+export AUTH_DATABASE_URL="postgresql://erp_auth:postgres@127.0.0.1:55433/justerp_identity"
 uv run erp db migrate
 export AUTH_PORT=8001 AUTH_URL="http://127.0.0.1:8001" VITE_AUTH_URL="http://127.0.0.1:8001"
 export AUTH_PUBLIC_URL="http://127.0.0.1:5258" AUTH_WEB_URL="http://127.0.0.1:5258"

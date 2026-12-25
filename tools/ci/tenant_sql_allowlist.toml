@@ -257,16 +257,57 @@ findings = 1
 
 [[allow]]
 path = "apps/api/src/erp_api/users.py"
-scope = "list_sessions"
-reason = "Reads one user's identity sessions through core.list_user_sessions on the unscoped connection; identity rows are not tenant data and the route first requires the user to be a member of the caller's tenant."
+scope = "accept_invitation"
+reason = "The invitee accepts on a plain pool connection: the invitation is locked by its id and checked by erp_core.kernel.invitations.check_invitation_acceptance with the caller's verified user id and email, and the membership is then written on a connection scoped to the invitation's own tenant."
 findings = 1
 
+[[allow]]
+path = "packages/erp-core/src/erp_core/kernel/claims.py"
+scope = "token_claims"
+reason = "Token claims are decided per user across tenants (was core.token_claims, issue #362): which tenant the token names is the question being answered. Keyed by the one user id the sign-in service asks about; only that user's own service account, grants and active tenant are read, and only that tenant's role names are returned."
+findings = 3
 
 [[allow]]
-path = "apps/api/src/erp_api/users.py"
-scope = "accept_invitation"
-reason = "The invitee accepts on a plain pool connection: the invitation is locked by its id and checked by core.check_invitation_acceptance with the caller's verified user id and email, and the membership is then written on a connection scoped to the invitation's own tenant."
-findings = 2
+path = "packages/erp-core/src/erp_core/kernel/invitations.py"
+scope = "check_invitation_acceptance"
+reason = "Reads one invitation by its id for the invitee, who may belong to no tenant yet (was core.check_invitation_acceptance, issue #362); the invitation is only usable by the address it was issued to and answers its own tenant."
+findings = 1
+
+[[allow]]
+path = "packages/erp-core/src/erp_core/testing/identity.py"
+scope = "create_identity_user"
+reason = "Test helper standing in for the sign-in service: writes the identity database (issue #362), which has no tenants."
+findings = 1
+
+[[allow]]
+path = "packages/erp-core/src/erp_core/testing/identity.py"
+scope = "delete_identity_user"
+reason = "Test helper standing in for the sign-in service: deletes from the identity database (issue #362), which has no tenants."
+findings = 1
+
+[[allow]]
+path = "packages/erp-core/src/erp_core/testing/identity.py"
+scope = "DatabaseIdentityDirectory.users"
+reason = "Test stand-in for the sign-in service's internal API on the identity database (issue #362), which has no tenants."
+findings = 1
+
+[[allow]]
+path = "packages/erp-core/src/erp_core/testing/identity.py"
+scope = "DatabaseIdentityDirectory.find_user_id_by_email"
+reason = "Test stand-in for the sign-in service's internal API on the identity database (issue #362), which has no tenants."
+findings = 1
+
+[[allow]]
+path = "packages/erp-core/src/erp_core/testing/identity.py"
+scope = "DatabaseIdentityDirectory.list_sessions"
+reason = "Test stand-in for the sign-in service's internal API on the identity database (issue #362), which has no tenants."
+findings = 1
+
+[[allow]]
+path = "packages/erp-core/src/erp_core/testing/identity.py"
+scope = "DatabaseIdentityDirectory.revoke_sessions"
+reason = "Test stand-in for the sign-in service's internal API on the identity database (issue #362), which has no tenants."
+findings = 1
 
 # --- Modules -----------------------------------------------------------------
 

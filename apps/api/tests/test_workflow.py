@@ -27,6 +27,7 @@ from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.outbox import OUTBOX_CHANNEL
 from erp_core.testing import create_identity_user, delete_identity_user, record_published
+from erp_core.testing.identity import identity_connection
 from fastapi import FastAPI
 from scratch import (
     disable_modules,
@@ -268,7 +269,8 @@ async def _scrub_leftovers(admin: asyncpg.Connection) -> None:
             await admin.execute('DELETE FROM core."user" WHERE active_tenant_id = $1', tenant_id)
             await admin.execute("DELETE FROM meta.tenant_module WHERE tenant_id = $1", tenant_id)
             await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant_id)
-        await admin.execute("DELETE FROM identity.\"user\" WHERE email LIKE 'wf44api-%'")
+        async with identity_connection(admin) as identity:
+            await identity.execute("DELETE FROM identity.\"user\" WHERE email LIKE 'wf44api-%'")
         await admin.execute("DELETE FROM meta.workflow WHERE entity_key = $1", WIDGET)
         with contextlib.suppress(Exception):
             await drop_widget(admin)

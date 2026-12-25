@@ -73,7 +73,7 @@ EC_PEM, EC_JWK = _ec_keypair("test-ec-1")
 
 
 def make_claims(**overrides: Any) -> dict[str, Any]:
-    """Claim set shaped like the auth sidecar's tokens (``core.token_claims``)."""
+    """Claim set shaped like the auth sidecar's tokens (:mod:`erp_core.kernel.claims`)."""
     now = int(time.time())
     base: dict[str, Any] = {
         "sub": "user-123",

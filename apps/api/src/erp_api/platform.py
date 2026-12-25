@@ -1,7 +1,7 @@
 """Platform API: deployment operators, not tenants (``ARCHITECTURE.md`` §15.1).
 
 Every route here needs the ``platform_admin`` JWT claim (``core.platform_admin``,
-stamped by ``core.token_claims`` in the auth sidecar). A Tenant Admin is not a platform
+stamped from ``erp_core.kernel.claims`` by the auth sidecar). A Tenant Admin is not a platform
 admin: anything without the claim fails with 403. A platform admin has **no
 tenant data access**: these routes never open a tenant transaction, never
 read business tables, and return only platform-level facts (names, states,

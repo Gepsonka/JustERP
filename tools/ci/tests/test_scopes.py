@@ -121,7 +121,7 @@ def test_docs_only_change_runs_only_the_docs_check() -> None:
         "web",
     }
     # The identity migration also runs the sidecar's schema-drift test.
-    assert "auth" in run("db/migrations/0069_identity.sql")
+    assert "auth" in run("db/identity/migrations/0001_identity.sql")
     # Docs plus code: both run (bench, api-reference and openapi-contract
     # follow the API change; licenses follows the Python change for the
     # platform-dependency gate).

@@ -64,6 +64,15 @@ class ApiSettings(BaseSettings):
         default=False, validation_alias="STRICT_GLOBAL_DECORATORS"
     )
 
+    # Engine-internal listener (issue #362): the token-claims endpoint the
+    # sign-in service calls, served on its own address, never on the public
+    # port. Unset port: no internal listener (the sign-in service then
+    # cannot mint access tokens). Never publish or route this port.
+    engine_internal_host: str = Field(default="127.0.0.1", validation_alias="ENGINE_INTERNAL_HOST")
+    engine_internal_port: int | None = Field(
+        default=None, ge=0, le=65535, validation_alias="ENGINE_INTERNAL_PORT"
+    )
+
     def cors_origins(self) -> list[str]:
         """Parsed allowlist: split on commas, drop blanks."""
         return [part.strip() for part in self.cors_allow_origins.split(",") if part.strip()]

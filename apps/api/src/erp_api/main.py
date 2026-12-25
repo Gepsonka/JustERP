@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 
 import asyncpg
 from erp_core import db, errors
 from erp_core.deps import CurrentContext
+from erp_core.identity import close_sidecar_client
 from erp_core.kernel.access_guards import register_kernel_guards
 from erp_core.kernel.audit import register_kernel_audit
 from erp_core.kernel.catalog_hooks import ensure_catalog_hooks
@@ -38,6 +40,7 @@ from erp_api.i18n import (
     request_language,
 )
 from erp_api.inspector import router as inspector_router
+from erp_api.internal import InternalListener, start_internal_listener
 from erp_api.languages import router as languages_router
 from erp_api.meta import router as meta_router
 from erp_api.module_routers import get_module_router_registrations, mount_module_routers
@@ -74,8 +77,30 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """Warm up the engine pool; listen for metadata invalidation."""
-    del app  # the pool is process-wide (see ``erp_core.db``).
+    """Bind the internal listener, warm up the engine pool, listen for invalidation."""
+    # First, so a taken port fails the startup before anything else runs.
+    internal = await _start_internal_listener(app.state.engine_internal)
+    app.state.internal_listener = internal
+    try:
+        async with _engine_services():
+            yield
+    finally:
+        # The listener before the pool: a claims request after the pool closed
+        # would open a new one during shutdown.
+        try:
+            if internal is not None:
+                await internal.stop()
+        finally:
+            await close_sidecar_client()
+            await db.close_pool()
+
+
+@asynccontextmanager
+async def _engine_services() -> AsyncIterator[None]:
+    """The pool, the catalog hooks, the storage bucket and the shared listeners.
+
+    ``lifespan`` closes the pool, after the internal listener that uses it.
+    """
     pool = await db.get_pool()
     # The kernel hooks that follow the catalog (document rules, #358),
     # before the first request; transactions re-check them.
@@ -96,7 +121,21 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 await listener
         with suppress(Exception):
             await realtime_hub.stop()
-        await db.close_pool()
+
+
+async def _start_internal_listener(address: tuple[str, int] | None) -> InternalListener | None:
+    """The engine-internal listener (``erp_api.internal``), when a port is configured.
+
+    Binding happens before anything else, and a port that cannot be bound
+    fails the startup: the sign-in service cannot mint tokens without it.
+    """
+    if address is None:
+        if os.environ.get("AUTH_INTERNAL_SECRET"):
+            logger.warning(
+                "ENGINE_INTERNAL_PORT is unset: the sign-in service cannot read token claims"
+            )
+        return None
+    return await start_internal_listener(*address)
 
 
 async def _ensure_storage_bucket() -> None:
@@ -143,6 +182,11 @@ def create_app(
     app.state.rate_limiter = RateLimiter()
     app.state.rate_limit_settings = resolved
     app.state.strict_global_decorators = resolved.strict_global_decorators
+    app.state.engine_internal = (
+        None
+        if resolved.engine_internal_port is None
+        else (resolved.engine_internal_host, resolved.engine_internal_port)
+    )
 
     # Best-effort flood guard, installed only when explicitly enabled with
     # a positive limit: behind a reverse proxy/ingress every client shares

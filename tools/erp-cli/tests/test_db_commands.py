@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
+import asyncpg
 import erp_cli.db as db_module
 import pytest
 from erp_cli.cli import app
@@ -12,6 +14,7 @@ from erp_cli.db import (
     MigrationState,
     PlatformMigrationError,
     discover_platform_migrations,
+    ensure_database,
     migration_status,
     pg_prove_command,
     require_local_database,
@@ -151,7 +154,10 @@ def test_reset_asks_before_dropping_and_aborts_on_no(runner: CliRunner) -> None:
     )
 
     assert result.exit_code == 1
-    assert "Drop and recreate database 'justerp_scratch'?" in result.output
+    assert (
+        "Drop and recreate databases 'justerp_scratch' and 'justerp_scratch_identity'?"
+        in result.output
+    )
     assert "Aborted" in result.output
     assert "cannot reset" not in result.output
 
@@ -188,6 +194,38 @@ def test_reset_command_refuses_a_remote_host_before_touching_it(runner: CliRunne
 
     assert result.exit_code == 1
     assert "local development databases only" in result.output
+
+
+def test_reset_refuses_a_remote_identity_database_before_touching_anything(
+    runner: CliRunner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def _touched(*_: object) -> None:
+        raise AssertionError("reset touched a database")
+
+    monkeypatch.setattr(db_module, "reset_database", _touched)
+    monkeypatch.setattr(db_module, "refuse_identity_on_main", _touched)
+    result = runner.invoke(
+        app,
+        [
+            "db",
+            "reset",
+            "--yes",
+            "--database-url",
+            "postgresql://u:p@127.0.0.1:1/justerp_scratch",
+            "--identity-database-url",
+            "postgresql://u:p@db.example.com/justerp_identity",
+        ],
+    )
+
+    assert result.exit_code == 1
+    assert "refusing to reset a database on db.example.com" in result.output
+
+
+@pytest.mark.parametrize("database", ["bad-name", 'x"; drop database justerp; --', ""])
+def test_ensure_database_refuses_an_unsafe_name(database: str) -> None:
+    # Port 1 on loopback: the refusal comes before any connection attempt.
+    with pytest.raises(PlatformMigrationError, match="refusing to create database"):
+        asyncio.run(ensure_database(f"postgresql://u:p@127.0.0.1:1/{database}"))
 
 
 def test_pg_prove_runs_locally_when_installed(tmp_path: Path) -> None:
@@ -290,3 +328,31 @@ def test_repo_root_prefers_the_environment(tmp_path: Path, monkeypatch: pytest.M
 
     monkeypatch.delenv("JUSTERP_REPO_ROOT")
     assert (repo_root() / "db" / "migrations").is_dir()
+
+
+@pytest.mark.parametrize(
+    "refusal", [asyncpg.InsufficientPrivilegeError, asyncpg.UndefinedFunctionError]
+)
+def test_an_unreadable_system_identifier_is_unknown_not_a_failure(
+    monkeypatch: pytest.MonkeyPatch, refusal: type[asyncpg.PostgresError]
+) -> None:
+    class _Connection:
+        async def fetchval(self, query: str) -> int:
+            raise refusal("pg_control_system")
+
+        async def fetch(self, query: str) -> list[dict[str, object]]:
+            return [{"address": "10.0.0.1", "port": 5432, "database": "app", "has_core": False}]
+
+        async def close(self) -> None:
+            return None
+
+    async def _connect(url: str) -> _Connection:
+        return _Connection()
+
+    monkeypatch.setattr(asyncpg, "connect", _connect)
+
+    facts = asyncio.run(db_module._server_facts("postgresql://u:p@db/app"))
+
+    assert facts is not None
+    assert facts.system_identifier is None
+    assert facts.same_database(facts), "address and port still identify the server"

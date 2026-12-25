@@ -2,8 +2,10 @@
  * Engine-only admin endpoints under `/internal/v1` (server to server).
  *
  * The kernel calls these to invite and provision users, send recovery
- * mail, read contact facts, change an email or password, and revoke every
- * session of a user. They are authenticated with the shared
+ * mail, read contact facts (one user, a batch by id, or by address), list
+ * and revoke the sessions of a user, and change an email or password. The
+ * identity tables live in their own database that only this sidecar
+ * connects to, so these endpoints are the engine's only way to read them. They are authenticated with the shared
  * `AUTH_INTERNAL_SECRET` (bearer), refused outright while it is unset,
  * and never routed to browsers: the web proxies forward only the public
  * BetterAuth prefix.
@@ -17,6 +19,12 @@ import { MailUnavailableError, templates, type Mailer } from "./mailer.ts";
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, validPasswordLength } from "./passwords.ts";
 
 export const INTERNAL_PREFIX = "/internal/v1";
+
+/** Most ids one `POST /users/lookup` accepts. */
+export const MAX_LOOKUP_IDS = 1000;
+
+/** Most active sessions `GET /users/{id}/sessions` lists. */
+export const MAX_LISTED_SESSIONS = 1000;
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -39,6 +47,15 @@ interface IdentityUser {
   emailVerified: boolean;
   createdAt: Date;
   lastSignInAt?: Date | null;
+}
+
+interface IdentitySession {
+  id: string;
+  createdAt: Date;
+  updatedAt: Date;
+  expiresAt: Date;
+  ipAddress?: string | null;
+  userAgent?: string | null;
 }
 
 export interface InternalDependencies {
@@ -101,6 +118,22 @@ function userOut(user: IdentityUser): Record<string, unknown> {
     email_verified: user.emailVerified,
     created_at: user.createdAt.toISOString(),
     last_sign_in_at: user.lastSignInAt ? new Date(user.lastSignInAt).toISOString() : null,
+  };
+}
+
+function isoString(value: Date | string): string {
+  return new Date(value).toISOString();
+}
+
+/** A session as the engine sees it: never the session token. */
+function sessionOut(session: IdentitySession): Record<string, unknown> {
+  return {
+    session_id: session.id,
+    created_at: isoString(session.createdAt),
+    refreshed_at: isoString(session.updatedAt),
+    not_after: isoString(session.expiresAt),
+    ip: session.ipAddress ?? null,
+    user_agent: session.userAgent ?? null,
   };
 }
 
@@ -268,6 +301,66 @@ export function internalHandler(deps: InternalDependencies) {
     return json(200, userOut((await findUser(id)) ?? user));
   }
 
+  /**
+   * Users by id (`{"ids": [...]}`, at most MAX_LOOKUP_IDS; ids that are not
+   * UUIDs or not known are skipped) or by address (`{"email": "..."}`,
+   * trimmed, case-insensitive). Exactly one of the two keys.
+   */
+  async function lookup(body: unknown): Promise<InternalResponse> {
+    const ids = field(body, "ids");
+    const email = field(body, "email");
+    if ((ids === undefined) === (email === undefined)) {
+      return problem(422, "invalid_lookup", "give exactly one of ids or email");
+    }
+    const ctx = await auth.$context;
+    if (ids !== undefined) {
+      if (!Array.isArray(ids)) return problem(422, "invalid_lookup", "ids must be an array");
+      if (ids.length > MAX_LOOKUP_IDS) {
+        return problem(422, "invalid_lookup", `at most ${MAX_LOOKUP_IDS} ids per lookup`);
+      }
+      const wanted = [
+        ...new Set(
+          ids.filter(
+            (value): value is string => typeof value === "string" && UUID_PATTERN.test(value),
+          ),
+        ),
+      ];
+      if (wanted.length === 0) return json(200, { users: [] });
+      const users = await ctx.adapter.findMany<IdentityUser>({
+        model: "user",
+        where: [{ field: "id", operator: "in", value: wanted }],
+        limit: wanted.length,
+      });
+      return json(200, { users: users.map(userOut) });
+    }
+    if (typeof email !== "string") return problem(422, "invalid_lookup", "email must be a string");
+    const address = email.trim();
+    if (address === "") return json(200, { users: [] });
+    const users = await ctx.adapter.findMany<IdentityUser>({
+      model: "user",
+      where: [{ field: "email", value: address, mode: "insensitive" }],
+      limit: 1,
+    });
+    return json(200, { users: users.map(userOut) });
+  }
+
+  /** The user's active sessions (not yet expired), newest first; never the token. */
+  async function listSessions(id: string): Promise<InternalResponse> {
+    const user = await findUser(id);
+    if (user === null) return problem(404, "unknown_user", "unknown user");
+    const ctx = await auth.$context;
+    const sessions = await ctx.adapter.findMany<IdentitySession>({
+      model: "session",
+      where: [
+        { field: "userId", value: id },
+        { field: "expiresAt", operator: "gt", value: new Date() },
+      ],
+      sortBy: { field: "createdAt", direction: "desc" },
+      limit: MAX_LISTED_SESSIONS,
+    });
+    return json(200, { sessions: sessions.map(sessionOut) });
+  }
+
   async function revokeSessions(id: string): Promise<InternalResponse> {
     const user = await findUser(id);
     if (user === null) return problem(404, "unknown_user", "unknown user");
@@ -309,6 +402,9 @@ export function internalHandler(deps: InternalDependencies) {
     if (resource === "users" && segments.length === 1 && method === "POST") {
       return provision(request.body);
     }
+    if (resource === "users" && id === "lookup" && segments.length === 2 && method === "POST") {
+      return lookup(request.body);
+    }
     if (resource === "users" && id !== undefined && segments.length === 2) {
       if (method === "GET") {
         const user = await findUser(id);
@@ -322,6 +418,15 @@ export function internalHandler(deps: InternalDependencies) {
     if (resource === "users" && id !== undefined && segments.length === 3 && method === "POST") {
       if (action === "recovery") return recover(id);
       if (action === "revoke-sessions") return revokeSessions(id);
+    }
+    if (
+      resource === "users" &&
+      id !== undefined &&
+      segments.length === 3 &&
+      action === "sessions" &&
+      method === "GET"
+    ) {
+      return listSessions(id);
     }
     if (
       resource === "users" &&

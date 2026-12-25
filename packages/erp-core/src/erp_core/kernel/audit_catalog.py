@@ -16,9 +16,9 @@ cascade chain reaches an audited table (``core.tenant`` excepted: deleting
 a tenant removes the whole tenant and is not audited). Before the delete it
 reads the dependent rows, one locked query per dependent table and batch,
 and logs them as ``delete`` rows, or ``update`` rows of the nulled columns,
-following the chain through unaudited tables (deleting an identity user
-deletes ``core."user"``, which deletes the memberships). It writes in the
-delete's transaction and savepoint: a refused delete leaves no audit row.
+following the chain through unaudited tables down to the audited ones. It
+writes in the delete's transaction and savepoint: a refused delete leaves no
+audit row.
 """
 
 from __future__ import annotations
@@ -220,8 +220,7 @@ async def _audit_cascades(event: WriteEvent) -> None:
     cascaded delete (``delete``) or ``SET NULL`` (``update`` of the nulled
     columns), in the delete's transaction and savepoint: if the delete
     fails, they go with it. Cascades are followed through unaudited tables
-    too (deleting an identity user deletes ``core."user"``, which cascades
-    into the memberships).
+    too, down to the audited ones.
     """
     if event.op != "delete":
         return

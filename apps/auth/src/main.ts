@@ -1,12 +1,15 @@
 /**
  * Entry point: `pnpm --filter @justerp/auth start` (or the Docker image).
  *
- * Connects as `erp_auth` with `identity` on the search path, so BetterAuth
- * reads and writes only the identity tables the platform migrations
- * created. The sidecar never migrates the schema itself.
+ * Connects as `erp_auth` to the identity database (`AUTH_DATABASE_URL`, its
+ * own database next to the main one) with `identity` on the search path, so
+ * BetterAuth reads and writes only the identity tables its migrations
+ * (`db/identity/migrations/`) created. The sidecar never migrates the schema
+ * itself and reads no kernel table: token claims come from the engine's
+ * internal API (`ENGINE_INTERNAL_URL`).
  */
 import pg from "pg";
-import { createAuth, databaseClaims } from "./auth.ts";
+import { createAuth, engineClaims } from "./auth.ts";
 import { loadSettings } from "./config.ts";
 import { createMailer } from "./mailer.ts";
 import { IDENTITY_SCHEMA } from "./schema.ts";
@@ -26,7 +29,8 @@ pool.on("error", (error) => {
   console.error(`auth sidecar: idle database connection lost: ${error.message}`);
 });
 const mailer = createMailer(settings.smtp);
-const auth = createAuth(settings, { database: pool, claims: databaseClaims(pool), mailer });
+const claims = engineClaims(settings.engineInternalUrl, settings.internalSecret);
+const auth = createAuth(settings, { database: pool, claims, mailer });
 
 const deps = {
   auth,

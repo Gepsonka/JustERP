@@ -1627,10 +1627,11 @@ COPY --from=builder /src/apps ./apps
 {runtime_modules}
 COPY --from=builder /src/tools/erp-cli ./tools/erp-cli
 COPY --from=builder /src/pyproject.toml /src/uv.lock ./
-# The migrate role applies the platform migrations, then the modules; the
-# CLI lives in the venv and finds db/, modules/ and schemas/ through
-# JUSTERP_REPO_ROOT.
+# The migrate role applies the platform and identity migrations, then the
+# modules; the CLI lives in the venv and finds db/, modules/ and schemas/
+# through JUSTERP_REPO_ROOT.
 COPY db/migrations ./db/migrations
+COPY db/identity/migrations ./db/identity/migrations
 COPY schemas ./schemas
 ENV JUSTERP_REPO_ROOT=/app
 COPY {_ctx_path(out_prefix, "entrypoint.sh")} ./entrypoint.sh
@@ -1750,7 +1751,9 @@ def render_compose(
     """
     _ = fetched
     admin_default = "postgresql://postgres:postgres@db:5432/justerp"
-    auth_db_default = "postgresql://erp_auth:postgres@db:5432/justerp"
+    # The sign-in service's own database (issue #362): `migrate` creates it
+    # next to the main one (`<main>_identity`), the sidecar alone uses it.
+    auth_db_default = "postgresql://erp_auth:postgres@db:5432/justerp_identity"
     # The sidecar believes X-Forwarded-For only from the web container's
     # nginx, which gets a fixed address; never the whole subnet (the Docker
     # gateway browsers may arrive from is in it).
@@ -1785,7 +1788,9 @@ def render_compose(
 # volume): `migrate` applies the platform and module migrations, then
 # `auth`, `api` and `worker` start. For an external Postgres 17 (RDS, Cloud
 # SQL, Neon, ...; only pgcrypto is needed) set DATABASE_URL and
-# AUTH_DATABASE_URL and drop the `db` service and the dependencies on it. The `auth` sidecar
+# AUTH_DATABASE_URL (the identity database `migrate` creates next to the main
+# one, `<main>_identity`; set IDENTITY_DATABASE_URL on `migrate` to put it
+# elsewhere) and drop the `db` service and the dependencies on it. The `auth` sidecar
 # issues the tokens: JWT_ISS must be the same on `auth` and `api`, and
 # JWT_JWKS_URL only needs to be reachable from inside the container.
 # AUTH_SECRET and AUTH_INTERNAL_SECRET have no defaults on purpose: set
@@ -1810,6 +1815,10 @@ services:
       JWT_JWKS_URL: ${{JWT_JWKS_URL:-http://auth:8001/auth/jwks}}
       JWT_AUD: ${{JWT_AUD:-authenticated}}
       JWT_ISS: ${{JWT_ISS:-{public_default}/auth}}
+      # The token-claims listener the sidecar calls: compose network only,
+      # never published (only 8000 is).
+      ENGINE_INTERNAL_HOST: 0.0.0.0
+      ENGINE_INTERNAL_PORT: "8003"
       JUSTERP_MODULE_STORE: {store_default}
     ports:
       - "8000:8000"
@@ -1827,6 +1836,8 @@ services:
     environment:
       ERP_ROLE: worker
       DATABASE_URL: ${{DATABASE_URL:-{admin_default}}}
+      AUTH_INTERNAL_URL: ${{AUTH_INTERNAL_URL:-http://auth:8002}}
+      AUTH_INTERNAL_SECRET: ${{AUTH_INTERNAL_SECRET:?set AUTH_INTERNAL_SECRET}}
       JUSTERP_MODULE_STORE: {store_default}
     depends_on:
       migrate:
@@ -1846,6 +1857,7 @@ services:
       AUTH_WEB_URL: ${{AUTH_WEB_URL:-{public_default}}}
       AUTH_SECRET: ${{AUTH_SECRET:?set AUTH_SECRET}}
       AUTH_INTERNAL_SECRET: ${{AUTH_INTERNAL_SECRET:?set AUTH_INTERNAL_SECRET}}
+      ENGINE_INTERNAL_URL: ${{ENGINE_INTERNAL_URL:-http://api:8003}}
       JWT_AUD: ${{JWT_AUD:-authenticated}}
       JWT_ISS: ${{JWT_ISS:-{public_default}/auth}}
     depends_on:
@@ -1866,6 +1878,7 @@ services:
     environment:
       ERP_ROLE: migrate
       DATABASE_URL: ${{DATABASE_URL:-{admin_default}}}
+      IDENTITY_DATABASE_URL: ${{IDENTITY_DATABASE_URL:-}}
     restart: "no"
     depends_on:
       db:

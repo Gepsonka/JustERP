@@ -73,6 +73,7 @@ from erp_core.data import (
     write_hooks,
 )
 from erp_core.data.write_hooks import WriteWhen
+from erp_core.identity import get_identity_directory
 from erp_core.kernel import KERNEL_NAME
 from erp_core.tables import (
     DOC_SHARE,
@@ -425,6 +426,30 @@ async def protect_admin_grants_of_user(event: WriteEvent) -> None:
         )
 
 
+async def require_identity_user(event: WriteEvent) -> None:
+    """Refuse a ``core."user"`` row whose id the sign-in service does not know.
+
+    The check that was the foreign key to ``identity."user"`` (issue #362: the
+    identity rows live in the sign-in service's own database). Runs before
+    the insert, so a refused row is never written.
+    """
+    if event.op not in {"insert", "upsert"}:
+        return
+    wanted = {
+        UUID(str(change.new["id"]))
+        for change in event.changes
+        if change.new is not None and change.new.get("id") is not None
+    }
+    if not wanted:
+        return
+    known = await get_identity_directory().users(wanted)
+    unknown = sorted(str(user_id) for user_id in wanted - set(known))
+    if unknown:
+        raise errors.ValidationError(
+            f"unknown sign-in user {', '.join(unknown)}: create the identity user first"
+        )
+
+
 async def ensure_tenant_member(event: WriteEvent) -> None:
     """Give every newly granted user a membership row (history, never deleted)."""
     users = {
@@ -682,6 +707,7 @@ KERNEL_GUARDS: Final[tuple[tuple[Table, WriteWhen, WriteHook], ...]] = (
     (USER_ROLE, "before", protect_last_admin_grant),
     (ROLE_PROFILE, "before", protect_admin_grants_of_profile),
     (USER, "before", protect_admin_grants_of_user),
+    (USER, "before", require_identity_user),
     (USER_ROLE, "after", ensure_tenant_member),
     (TENANT_MEMBER, "after", protect_last_active_administrator),
     (ROLE_PROFILE_ROLE, "after", check_role_profile_role),
