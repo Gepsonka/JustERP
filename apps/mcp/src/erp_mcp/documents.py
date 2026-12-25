@@ -38,6 +38,24 @@ _FIELD_ATTRIBUTES: Final = (
     "depends_on",
 )
 
+#: Engine columns of a table row. An agent needs the row's ``id`` and ``idx``.
+_ROW_SYSTEM_COLUMNS: Final = frozenset(
+    {
+        "tenant_id",
+        "name",
+        "docstatus",
+        "workflow_state",
+        "owner_id",
+        "created_at",
+        "created_by",
+        "modified_at",
+        "modified_by",
+        "version",
+        "parent_id",
+        "parent_field",
+    }
+)
+
 #: Not workflow actions: they have tools of their own (amend has none), which a
 #: client allows or refuses separately.
 _LIFECYCLE_ACTIONS: Final = frozenset({"submit", "cancel", "amend"})
@@ -66,9 +84,11 @@ async def describe_entity(api: ErpApi, entity: str) -> dict[str, Any]:
         "label": meta["label"],
         "title_field": meta.get("title_field"),
         "search_fields": meta.get("search_fields", []),
-        "your_rights": sorted(
-            right for right, held in (meta.get("caller_rights") or {}).items() if held
-        ),
+        # The API describes an entity only to those who may read it.
+        "your_rights": [
+            "read",
+            *sorted(right for right, held in (meta.get("caller_rights") or {}).items() if held),
+        ],
         "submittable": bool(meta.get("is_submittable")),
         "fields": [_describe_field(item) for item in meta["fields"]],
     }
@@ -142,8 +162,10 @@ async def list_documents(
 
 
 async def _list_fields(api: ErpApi, entity: str) -> list[str]:
-    """The columns the entity's own list shows, plus its state."""
+    """The columns the entity's own list shows, plus its state; a table row in full."""
     meta = await _metadata(api, entity)
+    if meta.get("is_child"):
+        return ["idx", *(item["name"] for item in meta["fields"])]
     names = ["name"]
     if meta.get("title_field"):
         names.append(meta["title_field"])
@@ -233,6 +255,25 @@ async def run_workflow_action(
     return await run_action(api, entity, document_id, action, version=version, comment=comment)
 
 
+async def submit_or_cancel(
+    api: ErpApi, entity: str, document_id: UUID, action: str, *, version: int
+) -> dict[str, Any]:
+    """Submit or cancel a document whose entity has no workflow.
+
+    A workflow decides who may take these steps, so they go through its actions.
+    """
+    workflow = (await _metadata(api, entity)).get("workflow")
+    if workflow:
+        steps = ", ".join(
+            f"{step['name']!r} (from {step['from']!r})" for step in workflow.get("transitions", [])
+        )
+        raise ErpApiError(
+            f"{entity} has a workflow, so {action} is not available for it. Nothing was changed."
+            f" Use doc_workflow_action if the user asked for one of its actions: {steps}."
+        )
+    return await run_action(api, entity, document_id, action, version=version)
+
+
 async def run_action(
     api: ErpApi,
     entity: str,
@@ -276,6 +317,11 @@ def _written(reply: ApiReply) -> dict[str, Any]:
 
 def _document(document: dict[str, Any]) -> dict[str, Any]:
     """The document, without its largest fields when it is too big to return."""
+    document = {
+        name: _without_system_columns(value)
+        for name, value in document.items()
+        if name != "tenant_id"
+    }
     kept = dict(document)
     left_out: dict[str, str] = {}
     by_size = sorted(document, key=lambda name: _size(document[name]), reverse=True)
@@ -289,14 +335,30 @@ def _document(document: dict[str, Any]) -> dict[str, Any]:
         left_out[name] = f"{rows}{_size(value)} characters"
     result: dict[str, Any] = {"document": kept}
     if left_out:
+        rows_filter = {"field": "parent_id", "op": "=", "value": document.get("id")}
         result["left_out"] = left_out
         result["left_out_note"] = (
             "These fields have values but are too large to return together. Ask doc_get for one"
-            f" of them by name; a field over {MAX_RESULT_CHARS} characters cannot be returned."
-            " Never write such a field back without having read it: rows you leave out of a table"
-            " are deleted."
+            f" of them by name; it returns fields up to {MAX_RESULT_CHARS} characters. Read a"
+            " longer table page by page: doc_list with the table's row_entity from doc_describe,"
+            f' order_by "idx" and filters {json.dumps(rows_filter)}, adding'
+            ' {"field": "parent_field", "op": "=", "value": the table\'s name} if the type has'
+            " several tables of that row_entity. Never write a table back without having read"
+            " all of it: rows you leave out are deleted."
         )
     return result
+
+
+def _without_system_columns(value: Any) -> Any:
+    """A table's rows without their engine columns; any other value as it is."""
+    if not isinstance(value, list):
+        return value
+    return [
+        {name: cell for name, cell in row.items() if name not in _ROW_SYSTEM_COLUMNS}
+        if isinstance(row, dict) and "parent_id" in row
+        else row
+        for row in value
+    ]
 
 
 def _size(value: Any) -> int:

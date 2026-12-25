@@ -17,6 +17,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from http import HTTPStatus
+from ipaddress import ip_address
 from pathlib import Path
 from typing import Any, Final
 from urllib.parse import quote, urlsplit
@@ -28,6 +29,7 @@ URL_VARIABLE: Final = "ERP_API_URL"
 TOKEN_VARIABLE: Final = "ERP_API_TOKEN"  # noqa: S105 a variable name, not a token
 TOKEN_FILE_VARIABLE: Final = "ERP_API_TOKEN_FILE"  # noqa: S105 a variable name
 TIMEOUT_VARIABLE: Final = "ERP_API_TIMEOUT_SECONDS"
+ALLOW_HTTP_VARIABLE: Final = "ERP_API_ALLOW_HTTP"
 
 DEFAULT_TIMEOUT_SECONDS: Final = 30.0
 MAX_TIMEOUT_SECONDS: Final = 600.0
@@ -49,7 +51,7 @@ class ErpApiError(Exception):
 
 
 @dataclass(frozen=True, slots=True)
-class ApiSettings:
+class ConnectionSettings:
     """Where the API is and the access token to call it with."""
 
     base_url: str
@@ -65,52 +67,84 @@ class ApiReply:
     replayed: bool
 
 
-def load_settings(environ: Mapping[str, str] | None = None) -> ApiSettings:
+def load_settings(environ: Mapping[str, str] | None = None) -> ConnectionSettings:
     """Read the settings; called per tool call, so a renewed token file is picked up."""
     env = os.environ if environ is None else environ
-    return ApiSettings(
-        base_url=_base_url(env.get(URL_VARIABLE, "").strip()),
+    return ConnectionSettings(
+        base_url=_base_url(
+            env.get(URL_VARIABLE, "").strip(),
+            allow_http=env.get(ALLOW_HTTP_VARIABLE, "").strip().lower(),
+        ),
         token=_token(env),
         timeout_seconds=_timeout(env.get(TIMEOUT_VARIABLE, "").strip()),
     )
 
 
-def _base_url(raw: str) -> str:
+def _base_url(raw: str, *, allow_http: str) -> str:
     if not raw:
         raise ErpApiError(f"{URL_VARIABLE} is not set: the document tools need the API's address.")
     try:
         parts = urlsplit(raw)
-        valid = parts.scheme in {"http", "https"} and bool(parts.hostname)
+        # Reading the port checks it.
+        valid = parts.scheme in {"http", "https"} and bool(parts.hostname) and parts.port != 0
     except ValueError:
         valid = False
     # The address may hold a password, so it is not repeated in the message.
-    if not valid or parts.username or parts.password or parts.query or parts.fragment:
+    if not valid or "@" in parts.netloc or re.search(r"[?#\\\s]", raw):
         raise ErpApiError(
             f"{URL_VARIABLE} must be a plain http(s) address such as https://erp.example.com,"
             " without a user name, password, query or fragment."
         )
+    if allow_http not in {"", "true", "false"}:
+        raise ErpApiError(f"{ALLOW_HTTP_VARIABLE} must be true or false.")
+    if parts.scheme == "http" and allow_http != "true" and not _is_loopback(raw):
+        raise ErpApiError(
+            f"{URL_VARIABLE} uses http, which would send the access token unencrypted. Use https,"
+            f" or set {ALLOW_HTTP_VARIABLE}=true if the network in between is trusted."
+        )
     return raw.rstrip("/")
 
 
+def _is_loopback(url: str) -> bool:
+    """Whether ``url`` stays on this machine."""
+    host = urlsplit(url).hostname or ""
+    try:
+        return ip_address(host).is_loopback
+    except ValueError:
+        return host == "localhost"
+
+
 def _token(env: Mapping[str, str]) -> str:
-    inline = env.get(TOKEN_VARIABLE, "").strip()
+    token = env.get(TOKEN_VARIABLE, "").strip()
     file_name = env.get(TOKEN_FILE_VARIABLE, "").strip()
-    if inline and file_name:
+    if token and file_name:
         raise ErpApiError(f"Set only one of {TOKEN_VARIABLE} and {TOKEN_FILE_VARIABLE}.")
-    source = TOKEN_VARIABLE
     if file_name:
-        source = f"the file named by {TOKEN_FILE_VARIABLE}"
-        try:
-            inline = Path(file_name).read_text(encoding="utf-8").strip()
-        except (OSError, UnicodeDecodeError):
-            raise ErpApiError(f"Cannot read {source}.") from None
-    if not inline:
+        return _well_formed(_token_from_file(file_name), f"the file named by {TOKEN_FILE_VARIABLE}")
+    if not token:
         raise ErpApiError(
             f"No access token: set {TOKEN_VARIABLE} or {TOKEN_FILE_VARIABLE} for the MCP server."
         )
-    if _JWT.fullmatch(inline) is None:
+    return _well_formed(token, TOKEN_VARIABLE)
+
+
+def _token_from_file(file_name: str) -> str:
+    try:
+        token = Path(file_name).read_text(encoding="utf-8").strip()
+    except (OSError, ValueError):
+        raise ErpApiError(f"Cannot read the file named by {TOKEN_FILE_VARIABLE}.") from None
+    if not token:
+        raise ErpApiError(
+            f"The file named by {TOKEN_FILE_VARIABLE} is empty. The token may be being renewed:"
+            " try again in a moment, and tell the user if it stays empty. Nothing was sent."
+        )
+    return token
+
+
+def _well_formed(token: str, source: str) -> str:
+    if _JWT.fullmatch(token) is None:
         raise ErpApiError(f"The access token in {source} is malformed.")
-    return inline
+    return token
 
 
 def _timeout(raw: str) -> float:
@@ -159,10 +193,20 @@ def _require_tenant(token: str, tenant_id: UUID) -> None:
 
 
 def api_path(*segments: str) -> str:
-    """An ``/api/v1`` path with every segment escaped."""
-    if any(segment in {"", ".", ".."} for segment in segments):
+    """An ``/api/v1`` path with every segment escaped.
+
+    Slashes are refused although they would be escaped: a proxy that decodes
+    them could turn one path into another.
+    """
+    if any(segment in {"", ".", ".."} or re.search(r"[/\\]", segment) for segment in segments):
         raise ErpApiError("A name or id is empty or invalid. Nothing was sent.")
-    return "/api/v1/" + "/".join(quote(segment, safe="") for segment in segments)
+    try:
+        return "/api/v1/" + "/".join(quote(segment, safe="") for segment in segments)
+    except UnicodeError:
+        raise ErpApiError(_UNSENDABLE) from None
+
+
+_UNSENDABLE: Final = "The call contains text that is not valid Unicode. Nothing was sent."
 
 
 class ErpApi:
@@ -170,7 +214,7 @@ class ErpApi:
 
     def __init__(
         self,
-        settings: ApiSettings,
+        settings: ConnectionSettings,
         tenant_id: UUID,
         *,
         transport: httpx.AsyncBaseTransport | None = None,
@@ -229,6 +273,8 @@ class ErpApi:
                 timeout=timeout,
                 # A redirect could lead to another host: never follow one.
                 follow_redirects=False,
+                # Proxy variables must not send a token for this machine elsewhere.
+                trust_env=not _is_loopback(self._settings.base_url),
             ) as client:
                 response = await client.request(
                     method,
@@ -241,6 +287,12 @@ class ErpApi:
             raise ErpApiError(
                 f"The JustERP API cannot be reached ({type(exc).__name__}). Nothing was changed."
                 " Try again later; if it keeps failing, tell the user the API is down."
+            ) from None
+        except UnicodeError:
+            raise ErpApiError(_UNSENDABLE) from None
+        except httpx.InvalidURL:
+            raise ErpApiError(
+                f"The call or {URL_VARIABLE} makes an invalid address. Nothing was sent."
             ) from None
         except httpx.HTTPError as exc:
             raise ErpApiError(
@@ -274,7 +326,8 @@ class ErpApi:
     def _problem_message(self, status: int, problem: dict[str, Any], if_unknown: str | None) -> str:
         """Problem details (RFC 9457) as text: what failed, which fields, what next."""
         title = _shorten(str(problem.get("title") or "no details given"))
-        lines = [f"{problem.get('type') or 'error'} (HTTP {status}): {title}"]
+        kind = _shorten(str(problem.get("type") or "error"))
+        lines = [f"{kind} (HTTP {status}): {title}"]
         if problem.get("detail"):
             lines.append(_shorten(str(problem["detail"])))
         raw_errors = problem.get("errors")
@@ -346,11 +399,14 @@ def _conflict_advice(problem: dict[str, Any]) -> str:
             " document, or if the same request is still being processed, repeat it shortly."
         )
     return (
-        f"nothing was changed. Someone changed the document since you read it; it is now at"
-        f" version {current}. Read it again with doc_get, check that your change still makes"
-        " sense, and only then repeat it with the new version."
+        "nothing was changed. The document changed after the version you sent, perhaps by an"
+        f" earlier call of your own; it is now at version {current}. Read it"
+        " again with doc_get, check that your change still makes sense, and only then repeat"
+        " it with the new version."
     )
 
 
 def _shorten(text: str) -> str:
+    """API text on one line: a line break in it could fake a line of this message."""
+    text = " ".join(text.split())
     return text if len(text) <= MAX_MESSAGE_CHARS else text[:MAX_MESSAGE_CHARS] + "…"

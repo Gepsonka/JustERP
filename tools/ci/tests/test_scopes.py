@@ -46,7 +46,8 @@ def test_leaf_change_runs_only_that_scope() -> None:
     # API changes also run the db job (it runs pytest -m db for the API),
     # the bench scope (its unit tests import erp_api), the api-reference
     # scope (its drift test regenerates the OpenAPI reference from the API),
-    # and the openapi-contract scope (its snapshot covers the API routes).
+    # the openapi-contract scope (its snapshot covers the API routes), and
+    # the MCP server (its live tests use the API's test helpers).
     assert run("apps/api/src/erp_api/main.py") == {
         "api",
         "api-reference",
@@ -54,6 +55,7 @@ def test_leaf_change_runs_only_that_scope() -> None:
         "e2e",
         "db",
         "licenses",
+        "mcp",
         "openapi-contract",
         "pilot",
     }
@@ -139,6 +141,7 @@ def test_docs_only_change_runs_only_the_docs_check() -> None:
         "docs",
         "licenses",
         "lint",
+        "mcp",
         "openapi-contract",
         "pilot",
     }

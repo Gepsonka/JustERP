@@ -8,7 +8,6 @@ the installed program, started the way a client starts it.
 from __future__ import annotations
 
 import asyncio
-import base64
 import json
 import socket
 import sys
@@ -20,18 +19,17 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import jwt
 import pytest
 import pytest_asyncio
-from cryptography.hazmat.primitives.asymmetric import ec
-from erp_core.auth import JwtSettings, JwtVerifier
 from erp_core.deps import configure_verifier
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.types import TextContent
 
-# The pilot tenant and the live server belong to the API's test suite.
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "api" / "tests"))
+# The live server and pilot tenant are the API suite's, the tokens the kernel suite's.
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "apps/api/tests"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "packages/erp-core/tests"))
+from jwt_helpers import EC_JWK, EC_PEM, StubJwks, make_claims, make_verifier, sign_token
 from live_server import live_server
 from pilot_fixture import pilot_tenant
 
@@ -39,10 +37,6 @@ pytestmark = [pytest.mark.db, pytest.mark.asyncio(loop_scope="module")]
 
 ORDER = "sales.SalesOrder"
 PURCHASE_ORDER = "purchasing.PurchaseOrder"
-
-_KEY_ID = "mcp-test"
-_AUDIENCE = "authenticated"
-_ISSUER = "https://issuer.test/auth"
 
 
 @dataclass
@@ -93,26 +87,21 @@ class Agent:
 class Shop:
     """The pilot tenant behind a running API, and agents for its users."""
 
-    def __init__(self, url: str, pilot: dict[str, Any], key: Any, log_dir: Path) -> None:
+    def __init__(self, url: str, pilot: dict[str, Any], log_dir: Path) -> None:
         self.url = url
         self.masters = pilot["masters"]
         self.tenant_id: uuid.UUID = pilot["tenant_id"]
         self._users = pilot["users"]
-        self._key = key
         self._log_dir = log_dir
 
     def token(self, role: str, *, lifetime: int = 300) -> str:
-        now = int(time.time())
-        claims = {
-            "sub": str(self._users[role]["user_id"]),
-            "tenant_id": str(self.tenant_id),
-            "principal_type": "user",
-            "iat": now - 600,
-            "exp": now + lifetime,
-            "aud": _AUDIENCE,
-            "iss": _ISSUER,
-        }
-        return jwt.encode(claims, self._key, algorithm="ES256", headers={"kid": _KEY_ID})
+        claims = make_claims(
+            sub=str(self._users[role]["user_id"]),
+            tenant_id=str(self.tenant_id),
+            roles=[],
+            exp=int(time.time()) + lifetime,
+        )
+        return sign_token(claims, EC_PEM, "ES256", str(EC_JWK["kid"]))
 
     @asynccontextmanager
     async def agent(
@@ -144,28 +133,15 @@ class Shop:
         }
 
 
-def _published_key(key: ec.EllipticCurvePrivateKey) -> dict[str, Any]:
-    numbers = key.public_key().public_numbers()
-
-    def encode(number: int) -> str:
-        return base64.urlsafe_b64encode(number.to_bytes(32, "big")).rstrip(b"=").decode()
-
-    point = {"x": encode(numbers.x), "y": encode(numbers.y)}
-    return {"keys": [{"kty": "EC", "crv": "P-256", "kid": _KEY_ID, **point}]}
-
-
 @pytest_asyncio.fixture(scope="module", loop_scope="module")
 async def shop(tmp_path_factory: pytest.TempPathFactory) -> AsyncIterator[Shop]:
-    key = ec.generate_private_key(ec.SECP256R1())
-
-    async def published_keys() -> dict[str, Any]:
-        return _published_key(key)
-
-    settings = JwtSettings(jwks_url="https://unused.test", audience=_AUDIENCE, issuer=_ISSUER)
-    configure_verifier(JwtVerifier(settings, loader=published_keys))
+    keys = StubJwks()
+    keys.document = {"keys": [EC_JWK]}
+    verifier, _ = make_verifier(keys)
+    configure_verifier(verifier)
     try:
         async with pilot_tenant("mcp", with_other=False) as pilot, live_server() as url:
-            yield Shop(url, pilot, key, tmp_path_factory.mktemp("mcp-logs"))
+            yield Shop(url, pilot, tmp_path_factory.mktemp("mcp-logs"))
     finally:
         configure_verifier(None)
 
@@ -239,6 +215,81 @@ async def test_lists_page_with_the_cursor(shop: Shop) -> None:
             cursor = page["next_cursor"]
         assert seen == [shop.masters["item_b"]["id"], shop.masters["item_a"]["id"]]
         assert cursor is None
+
+
+async def test_the_defaults_page_through_more_documents_than_fit(shop: Shop) -> None:
+    async with shop.agent("Tenant Admin") as agent:
+        created = set()
+        for number in range(3):
+            made = await agent.change(
+                "doc_create",
+                ORDER,
+                idempotency_key=str(uuid.uuid4()),
+                values=shop.order(notes=f"page {number}"),
+            )
+            created.add(made["id"])
+        for order_by in (None, "-order_date", "customer.customer_name"):
+            seen: list[str] = []
+            cursor = None
+            while True:
+                page = await agent.do(
+                    "doc_list", entity=ORDER, limit=2, order_by=order_by, cursor=cursor
+                )
+                seen += [item["id"] for item in page["items"]]
+                cursor = page["next_cursor"]
+                if cursor is None:
+                    break
+            assert len(seen) == len(set(seen))
+            assert created <= set(seen)
+
+
+async def test_a_long_order_is_read_and_changed_whole(shop: Shop) -> None:
+    line = {"item": shop.masters["item_a"]["id"], "qty": "1"}
+    async with shop.agent("Sales User") as agent:
+        order = await agent.change(
+            "doc_create",
+            ORDER,
+            idempotency_key=str(uuid.uuid4()),
+            values=shop.order(lines=[line] * 60),
+        )
+        read = await agent.do("doc_get", entity=ORDER, id=order["id"])
+        assert "left_out" not in read
+        lines = read["document"]["lines"]
+        assert len(lines) == 60
+
+        lines[7]["qty"] = "5"
+        changed = await agent.change(
+            "doc_update",
+            ORDER,
+            id=order["id"],
+            version=read["document"]["version"],
+            values={"lines": lines},
+        )
+        assert [row["id"] for row in changed["lines"]] == [row["id"] for row in lines]
+        assert changed["lines"][7]["qty"] == "5"
+
+        # The way the note on a longer table describes.
+        rows: list[dict[str, Any]] = []
+        cursor = None
+        for _ in range(2):
+            page = await agent.do(
+                "doc_list",
+                entity="sales.SalesOrderLine",
+                filters={
+                    "and": [
+                        {"field": "parent_id", "op": "=", "value": order["id"]},
+                        {"field": "parent_field", "op": "=", "value": "lines"},
+                    ]
+                },
+                order_by="idx",
+                limit=50,
+                cursor=cursor,
+            )
+            rows += page["items"]
+            cursor = page["next_cursor"]
+        assert cursor is None
+        assert [row["id"] for row in rows] == [row["id"] for row in lines]
+        assert set(rows[0]) >= {"item", "qty", "rate", "discount_percent", "tax_rate", "amount"}
 
 
 async def test_a_retried_create_makes_one_document(shop: Shop) -> None:
@@ -339,6 +390,10 @@ async def test_workflow_actions(shop: Shop) -> None:
                 "lines": [{"item": shop.masters["item_b"]["id"], "qty": "1", "rate": "5"}],
             },
         )
+        direct = await manager.ask(
+            "doc_submit", entity=PURCHASE_ORDER, id=order["id"], version=order["version"]
+        )
+        assert "'Submit for Approval' (from 'Draft')" in direct.text
         pending = await buyer.change(
             "doc_workflow_action",
             PURCHASE_ORDER,
@@ -375,13 +430,13 @@ async def test_an_expired_token_is_named_as_the_cause(shop: Shop) -> None:
 
 async def test_an_api_that_is_down(shop: Shop) -> None:
     with socket.socket() as unused:
-        # Bound but not listening: connections are refused.
         unused.bind(("127.0.0.1", 0))
         url = f"http://127.0.0.1:{unused.getsockname()[1]}"
-        async with shop.agent("Sales User", url=url) as agent:
-            refused = await agent.ask(
-                "doc_create", entity=ORDER, idempotency_key=str(uuid.uuid4()), values=shop.order()
-            )
+    # The port is closed again, so connections are refused.
+    async with shop.agent("Sales User", url=url) as agent:
+        refused = await agent.ask(
+            "doc_create", entity=ORDER, idempotency_key=str(uuid.uuid4()), values=shop.order()
+        )
     assert refused.failed
     assert "cannot be reached" in refused.text
     assert "Nothing was changed" in refused.text
