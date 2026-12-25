@@ -441,7 +441,7 @@ async def _server_facts(database_url: str) -> _ServerFacts | None:
             system_identifier = await conn.fetchval(
                 "select system_identifier from pg_control_system()"
             )
-        except asyncpg.InsufficientPrivilegeError:
+        except asyncpg.PostgresError:  # not allowed, or not offered by this provider
             system_identifier = None
         [row] = await conn.fetch(
             "select host(inet_server_addr()) as address, inet_server_port() as port,"

@@ -21,7 +21,9 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Coroutine
 from pathlib import Path
+from typing import Any
 from uuid import UUID, uuid4
 
 import asyncpg
@@ -32,6 +34,7 @@ from erp_core.data import Table, insert, insert_many
 from erp_core.data.connection import TenantConnection
 from erp_core.data.publish import publishing_transaction
 from erp_core.db import EngineTransaction, resolve_database_url
+from erp_core.identity import use_sidecar
 from erp_core.kernel.audit import audit_actor
 from erp_core.kernel.catalog_hooks import ensure_catalog_hooks
 from erp_core.kernel.directory import list_tenant_users
@@ -441,7 +444,11 @@ def create(
         ) from exc
     try:
         tenant_id = asyncio.run(
-            _create_tenant_rows(url, slug, name or slug, admin_email, user_uuid, plan)
+            _with_sidecar(
+                api_url,
+                api_key,
+                _create_tenant_rows(url, slug, name or slug, admin_email, user_uuid, plan),
+            )
         )
     except Exception:
         _delete_auth_user(api_url, api_key, auth_user_id)
@@ -449,7 +456,9 @@ def create(
 
     sample_note = ""
     if with_sample_data:
-        rows_loaded, files = asyncio.run(_load_sample(url, tenant_id, user_uuid, plan, root))
+        rows_loaded, files = asyncio.run(
+            _with_sidecar(api_url, api_key, _load_sample(url, tenant_id, user_uuid, plan, root))
+        )
         if files:
             sample_note = f"; sample data: {rows_loaded} row(s) from {', '.join(files)}"
         else:
@@ -460,6 +469,16 @@ def create(
     typer.echo(f"admin: {admin_email}")
     if generated:
         typer.echo(f"admin password (shown once, never stored): {password}")
+
+
+async def _with_sidecar[T](base_url: str, key: str, work: Coroutine[Any, Any, T]) -> T:
+    """Run ``work`` with the kernel reading sign-in data from this command's sidecar.
+
+    The ``core."user"`` write hook asks the sign-in service whether the id
+    exists; it must ask the one ``--auth-internal-url`` names.
+    """
+    async with use_sidecar(base_url, key):
+        return await work
 
 
 async def _create_preflight(url: str, slug: str) -> tuple[UUID | None, str, set[str]]:

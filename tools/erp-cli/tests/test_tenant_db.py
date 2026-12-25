@@ -10,9 +10,11 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import threading
 import urllib.request
 import uuid
 from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import asyncpg
 import pytest
@@ -20,8 +22,10 @@ from erp_cli.cli import app
 from erp_cli.common import repo_root
 from erp_cli.tenant import _load_sample_data
 from erp_core import naming
+from erp_core.identity import set_identity_directory
 from erp_core.kernel.audit import unaudit_table
 from erp_core.kernel.catalog_hooks import mark_catalog_hooks_stale
+from erp_core.testing.identity import DatabaseIdentityDirectory
 from typer.testing import CliRunner, Result
 
 pytestmark = pytest.mark.db
@@ -491,3 +495,90 @@ def test_create_audits_the_seeded_chart(
     accounts, audited = asyncio.run(counts())
     assert accounts > 0
     assert audited == accounts
+
+
+@pytest.fixture
+def fake_sidecar() -> Iterator[tuple[str, dict[str, str]]]:
+    """A sidecar with users of its own: its URL and ``{id: email}``."""
+    users: dict[str, str] = {}
+
+    class _Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            size = int(self.headers["Content-Length"])
+            body = json.loads(self.rfile.read(size))
+            if self.path == "/internal/v1/users":
+                user_id = str(uuid.uuid4())
+                users[user_id] = body["email"]
+                self._answer({"id": user_id})
+            else:
+                assert self.path == "/internal/v1/users/lookup"
+                known = [
+                    {"id": i, "email": users[i], "email_verified": True}
+                    for i in body["ids"]
+                    if i in users
+                ]
+                self._answer({"users": known})
+
+        def do_DELETE(self) -> None:
+            users.pop(self.path.rsplit("/", 1)[1], None)
+            self._answer({})
+
+        def _answer(self, payload: dict[str, object]) -> None:
+            data = json.dumps(payload).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *args: object) -> None:
+            """No request lines in the test output."""
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), _Handler) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}", users
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+@pytest.fixture
+def no_test_directory() -> Iterator[None]:
+    """Without the pytest plugin's directory, as in production: it reads the database
+    directly and would hide which sidecar the kernel write hook asks.
+    """
+    set_identity_directory(None)
+    try:
+        yield
+    finally:
+        set_identity_directory(DatabaseIdentityDirectory())
+
+
+# Port 1 on loopback: nothing listens, like the wrong sidecar.
+@pytest.mark.parametrize("environment_url", [None, "http://127.0.0.1:1"])
+@pytest.mark.usefixtures("installed", "no_test_directory")
+def test_create_asks_the_sidecar_the_option_names(
+    runner: CliRunner,
+    cli_env: dict[str, str],
+    janitor: list[str],
+    admin_dsn: str,
+    fake_sidecar: tuple[str, dict[str, str]],
+    environment_url: str | None,
+) -> None:
+    url, users = fake_sidecar
+    slug = _slug()
+    janitor.append(slug)
+    env = {**cli_env, "AUTH_INTERNAL_URL": environment_url, "AUTH_INTERNAL_SECRET": "fake"}
+    result = runner.invoke(
+        app,
+        [
+            *("tenant", "create", slug, "--admin-email", f"{slug}@example.com"),
+            *("--password-stdin", "--modules", "crm", "--auth-internal-url", url),
+        ],
+        input="Test-pw-12345678\n",
+        env=env,
+    )
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert list(users.values()) == [f"{slug}@example.com"]
+    asyncio.run(_tenant_id(admin_dsn, slug))

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
+import asyncpg
 import erp_cli.db as db_module
 import pytest
 from erp_cli.cli import app
@@ -327,3 +328,31 @@ def test_repo_root_prefers_the_environment(tmp_path: Path, monkeypatch: pytest.M
 
     monkeypatch.delenv("JUSTERP_REPO_ROOT")
     assert (repo_root() / "db" / "migrations").is_dir()
+
+
+@pytest.mark.parametrize(
+    "refusal", [asyncpg.InsufficientPrivilegeError, asyncpg.UndefinedFunctionError]
+)
+def test_an_unreadable_system_identifier_is_unknown_not_a_failure(
+    monkeypatch: pytest.MonkeyPatch, refusal: type[asyncpg.PostgresError]
+) -> None:
+    class _Connection:
+        async def fetchval(self, query: str) -> int:
+            raise refusal("pg_control_system")
+
+        async def fetch(self, query: str) -> list[dict[str, object]]:
+            return [{"address": "10.0.0.1", "port": 5432, "database": "app", "has_core": False}]
+
+        async def close(self) -> None:
+            return None
+
+    async def _connect(url: str) -> _Connection:
+        return _Connection()
+
+    monkeypatch.setattr(asyncpg, "connect", _connect)
+
+    facts = asyncio.run(db_module._server_facts("postgresql://u:p@db/app"))
+
+    assert facts is not None
+    assert facts.system_identifier is None
+    assert facts.same_database(facts), "address and port still identify the server"

@@ -38,6 +38,12 @@ async def _admin(admin_dsn: str, statement: str) -> None:
         await conn.close()
 
 
+@pytest.fixture(autouse=True)
+def _no_identity_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A developer's own ``IDENTITY_DATABASE_URL`` must never reach migrate or reset here."""
+    monkeypatch.delenv("IDENTITY_DATABASE_URL", raising=False)
+
+
 @pytest.fixture
 def scratch_url(admin_dsn: str) -> Iterator[str]:
     """A fresh empty database on the same instance, dropped afterwards."""
