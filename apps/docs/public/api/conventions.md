@@ -77,17 +77,17 @@ Every error response is `application/problem+json` with the same shape:
   (`401`) and server failures (`500`) all use this envelope. The `500`
   body never leaks internals — just `internal_error`.
 
-| Status | `type`               | Meaning                                                                             |
-| ------ | -------------------- | ----------------------------------------------------------------------------------- |
-| `400`  | `validation_error`   | Bad input; `errors` names the fields                                                |
-| `401`  | `unauthorized`       | Missing/invalid/expired token or revoked membership; `WWW-Authenticate: Bearer`     |
-| `403`  | `forbidden`          | Authenticated but not allowed                                                       |
-| `404`  | `not_found`          | Unknown entity, document or route                                                   |
-| `405`  | `method_not_allowed` | Wrong HTTP method for the path                                                      |
-| `409`  | `conflict`           | Stale version, name clash, or state violation; `details` carries the fresh document |
-| `422`  | `validation_error`   | Request-shape or idempotency-key mismatch (same shape as `400`, distinct status)    |
-| `429`  | `rate_limited`       | Slow down; `retry_after` seconds plus `Retry-After` and `RateLimit-*` headers       |
-| `500`  | `internal_error`     | Server failure; report it, then retry without changing the request                  |
+| Status | `type`               | Meaning                                                                                               |
+| ------ | -------------------- | ----------------------------------------------------------------------------------------------------- |
+| `400`  | `validation_error`   | Bad input; `errors` names the fields                                                                  |
+| `401`  | `unauthorized`       | Missing/invalid/expired token or revoked membership; `WWW-Authenticate: Bearer`                       |
+| `403`  | `forbidden`          | Authenticated but not allowed                                                                         |
+| `404`  | `not_found`          | Unknown entity, document or route                                                                     |
+| `405`  | `method_not_allowed` | Wrong HTTP method for the path                                                                        |
+| `409`  | `conflict`           | Stale version, name clash, or state violation; a stale version carries `current_version` in `details` |
+| `422`  | `validation_error`   | Request-shape or idempotency-key mismatch (same shape as `400`, distinct status)                      |
+| `429`  | `rate_limited`       | Slow down; `retry_after` seconds plus `Retry-After` and `RateLimit-*` headers                         |
+| `500`  | `internal_error`     | Server failure; report it, then retry without changing the request                                    |
 
 ## Idempotency
 
