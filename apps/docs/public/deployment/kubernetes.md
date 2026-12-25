@@ -94,6 +94,15 @@ kubectl create secret generic justerp-auth \
 For object storage, point `s3` at any S3 endpoint or enable the bundled
 RustFS subchart (`rustfs.enabled: true`).
 
+## Stopping workers
+
+A rollout sends each worker `SIGTERM`. The worker takes no new work and lets
+the job in hand finish for `workerShutdownGraceSeconds` (default 5); a job
+that needs longer is rolled back and retried by another pod. The pods'
+`terminationGracePeriodSeconds` follows the value: 30 seconds, or the grace
+period plus 10 when that is more. Raise the value if your jobs routinely run
+longer and should not be restarted by a deploy.
+
 ## Upgrade
 
 ```bash

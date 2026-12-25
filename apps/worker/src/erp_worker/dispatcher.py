@@ -13,7 +13,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import signal
 from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Final
@@ -30,6 +29,7 @@ from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from erp_worker.realtime_hints import publish_hints_for_batch
+from erp_worker.shutdown import first_of
 
 __all__ = [
     "DEFAULT_QUEUE",
@@ -179,10 +179,10 @@ async def dispatch_batch(
 async def run_forever(
     settings: DispatcherSettings | None = None,
     *,
-    stop_event: asyncio.Event | None = None,
+    stop_event: asyncio.Event,
     tenant_ids: Collection[UUID] | None = None,
 ) -> None:
-    """Poll the outbox until ``stop_event`` is set (SIGTERM/SIGINT by default).
+    """Poll the outbox until ``stop_event`` is set.
 
     A ``LISTEN`` on the outbox channel wakes the loop early when new rows
     arrive; the poll interval is the fallback, so a missed notify only
@@ -191,7 +191,6 @@ async def run_forever(
     dispatches every tenant.
     """
     resolved = settings or DispatcherSettings()
-    stop = stop_event if stop_event is not None else _shutdown_event()
     pool = await asyncpg.create_pool(
         resolved.database_url.get_secret_value(),
         min_size=1,
@@ -210,7 +209,7 @@ async def run_forever(
                 "poll_interval": resolved.poll_interval_seconds,
             },
         )
-        while not stop.is_set():
+        while not stop_event.is_set():
             async with pool.acquire() as connection:
                 dispatched = await dispatch_batch(
                     connection, batch_size=resolved.batch_size, tenant_ids=tenant_ids
@@ -228,28 +227,9 @@ async def run_forever(
             if len(dispatched) >= resolved.batch_size:
                 continue  # backlog: drain before sleeping
             wake.clear()
-            try:
-                await asyncio.wait_for(wake.wait(), timeout=resolved.poll_interval_seconds)
-            except TimeoutError:
-                pass  # poll interval elapsed: loop around and check again
-            except asyncio.CancelledError:
-                break
+            # A notify, the stop signal or the poll interval, whichever is first.
+            await first_of(wake.wait(), stop_event.wait(), seconds=resolved.poll_interval_seconds)
     finally:
         await listener.close()
         await pool.close()
         logger.info("outbox dispatcher stopped")
-
-
-def _shutdown_event() -> asyncio.Event:
-    """An event set by SIGTERM/SIGINT for graceful shutdown."""
-    stop = asyncio.Event()
-    try:
-        loop = asyncio.get_running_loop()
-    except RuntimeError:
-        return stop
-    for sig in (signal.SIGTERM, signal.SIGINT):
-        try:
-            loop.add_signal_handler(sig, stop.set)
-        except (NotImplementedError, ValueError):
-            continue
-    return stop
