@@ -442,6 +442,64 @@ async def test_wrong_state_rejected(members: dict[str, Any]) -> None:
     assert refused.status_code == 400, refused.text
 
 
+async def test_outdated_version_conflicts_before_the_state(members: dict[str, Any]) -> None:
+    """The loser of a race hears 409, not that its transition is invalid (#404)."""
+    purchaser = _app_for(members["users"]["purchaser"], ("Purchase User",))
+    manager = _app_for(members["users"]["manager"], ("Purchase Manager",))
+    doc = await _create_widget(purchaser, status="Active")
+    pending = await _transition(purchaser, doc["id"], "Submit for Approval", doc["version"])
+    assert pending.status_code == 200, pending.text
+    approved = await _transition(manager, doc["id"], "Approve", pending.json()["version"])
+    assert approved.status_code == 200, approved.text
+    outdated, current = pending.json()["version"], approved.json()["version"]
+
+    late = await _transition(manager, doc["id"], "Approve", outdated)
+    assert late.status_code == 409, late.text
+    assert late.json()["details"]["current_version"] == current
+    invalid = await _transition(manager, doc["id"], "Approve", current)
+    assert invalid.status_code == 400, invalid.text
+    assert invalid.json()["errors"][0]["field"] == "action"
+
+    # Without a role for Approve, neither answer is available.
+    for version in (outdated, current):
+        refused = await _transition(purchaser, doc["id"], "Approve", version)
+        assert refused.status_code == 403, refused.text
+
+
+async def test_outdated_version_conflicts_before_the_condition(members: dict[str, Any]) -> None:
+    """An unmet condition is only judged for the current version (#404)."""
+    purchaser = _app_for(members["users"]["purchaser"], ("Purchase User",))
+    manager = _app_for(members["users"]["manager"], ("Purchase Manager",))
+    doc = await _create_widget(purchaser)
+    pending = await _transition(purchaser, doc["id"], "Submit for Approval", doc["version"])
+    assert pending.status_code == 200, pending.text
+
+    late = await _transition(manager, doc["id"], "Approve", doc["version"])
+    assert late.status_code == 409, late.text
+    assert late.json()["details"]["current_version"] == pending.json()["version"]
+
+
+async def test_unusable_version_is_reported_after_the_state(members: dict[str, Any]) -> None:
+    """A missing or malformed version is never read as an outdated one."""
+    purchaser = _app_for(members["users"]["purchaser"], ("Purchase User",))
+    manager = _app_for(members["users"]["manager"], ("Purchase Manager",))
+    doc = await _create_widget(purchaser, status="Active")
+    pending = await _transition(purchaser, doc["id"], "Submit for Approval", doc["version"])
+    assert pending.status_code == 200, pending.text
+    base = f"/api/v1/resource/{WIDGET}/{doc['id']}/actions"
+    bodies: tuple[dict[str, Any], ...] = ({}, {"version": "1"}, {"version": True}, {"version": 1.0})
+
+    for body in bodies:
+        # The transition fits the state: the version is the complaint ...
+        fits = await _request(manager, "POST", f"{base}/Approve", json=body)
+        assert fits.status_code == 400, (body, fits.text)
+        assert fits.json()["errors"][0]["field"] == "version", body
+        # ... and it does not: the state is.
+        unfit = await _request(purchaser, "POST", f"{base}/Submit for Approval", json=body)
+        assert unfit.status_code == 400, (body, unfit.text)
+        assert unfit.json()["errors"][0]["field"] == "action", body
+
+
 async def test_unknown_action_is_404(members: dict[str, Any]) -> None:
     """Unknown actions stay 404, like unknown lifecycle actions."""
     purchaser = _app_for(members["users"]["purchaser"], ("Purchase User",))

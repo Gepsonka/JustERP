@@ -161,9 +161,10 @@ async def test_a_duplicate_submit_leaves_one_balanced_voucher(
     first = await submit_doc(app, INVOICE, invoice)
     assert first.status_code == 200, first.text
     second = await submit_doc(app, INVOICE, invoice)
-    # The already-submitted guard runs before the version check: a
-    # sequential duplicate is a 400 (the concurrent lock race is 409).
-    assert second.status_code == 400, second.text
+    # The version is compared before the docstatus (#404): the retry still
+    # names the version the first submit moved on, a 409 like the lock race.
+    assert second.status_code == 409, second.text
+    assert second.json()["details"]["current_version"] == first.json()["version"]
     admin = await connect_admin()
     try:
         count = await admin.fetchval(
