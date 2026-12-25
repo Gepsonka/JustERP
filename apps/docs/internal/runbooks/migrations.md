@@ -38,9 +38,29 @@ already applied anywhere shared; add a new numbered file instead.
 - Every applied file is recorded in `meta.module_migrations`
   `(module, filename, checksum, applied_at)` with the SHA-256 of the raw file
   bytes. Install verifies every targeted module **before** applying anything.
-- New module migration: add the next `NNNN_*.sql` to the module's
-  `migrations/` directory (filename order is apply order), then run
-  `erp modules upgrade <name>`.
+- New module migration: change the entity YAML, then generate the file
+  ([ADR 0013](../adr/0013-generated-module-schemas.md)):
+
+  ```bash
+  uv run erp db revision crm -m add_tax_office   # writes modules/crm/migrations/0002_add_tax_office.sql
+  uv run erp db check                            # metadata and migrations agree (CI runs it)
+  uv run erp modules upgrade crm
+  ```
+
+  Both commands build a scratch database next to the one `DATABASE_URL` names
+  (`<database>_schema_<hex>`, dropped at the end), so the role needs
+  `CREATEDB`; your own database is not touched.
+
+- Review the file before committing it. `REVIEW` comments at the top name what
+  a generator cannot decide: a rename shows up as a drop plus an add, a new
+  NOT NULL column needs its rows filled first, a type change may need `USING`.
+  Edit the file, then run `erp db check` again. For a data migration without a
+  schema change, `erp db revision <module> -m <what> --empty` writes an empty
+  file.
+- Modules listed in `HAND_WRITTEN_MODULES`
+  (`tools/erp-cli/src/erp_cli/schema.py`) are not generated yet (issue #365,
+  part 2): add the next `NNNN_*.sql` by hand. The same runner applies both
+  kinds.
 
 ## Expand/contract
 

@@ -53,7 +53,8 @@ field list, so a patch that drops a dimension fails the compile):
 
 ## Wire the tables
 
-The module migration creates **two** tables. The entry table goes through
+Ledger tables are not generated from the metadata yet (planned, issue #365):
+write their migration by hand. It creates **two** tables. The entry table goes through
 the ledger helper (standard columns, unique `(tenant_id, id)`, engine grants, audit
 trigger and posting-link columns). Declaring `ledger` in the entity YAML
 makes the rows append-only: the kernel's ledger rule (a write hook,

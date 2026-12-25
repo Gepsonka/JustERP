@@ -1,0 +1,112 @@
+# ADR-0013: module schemas generated from entity metadata
+
+- Date: 2026-12-25
+- Status: accepted
+- Deciders: maintainer (issue #365); the runner and file format, implementation
+- Supersedes: none
+- Superseded by: none
+
+## Context
+
+Each module described its data twice: in the entity YAML
+([§7.3](/root/ARCHITECTURE#73-entity-definition-yaml)), which the engine reads,
+and in hand-written SQL migrations that called the database function
+`core.create_entity_table`. Nothing compared the two. A new option in a
+`select` needed a CHECK edited by hand, links had no foreign keys, and epic
+#364 (Postgres is plain storage) leaves no room for database functions that
+create tables.
+
+## Decision
+
+1. **The entity YAML is the only source of a module's schema.**
+   `erp_core.schema.compiler` turns it into SQLAlchemy Core tables
+   (`MetaData(schema="<module>")`): the standard columns, keys and indexes,
+   one column per stored field, NOT NULL and defaults, a CHECK per
+   `options.choices`, a unique index per `unique` flag, composite foreign
+   keys for links and child rows. There are no ORM classes. The compiler is
+   pure and deterministic; names longer than 63 bytes are shortened with a
+   hash.
+2. **What fields cannot say is declared next to them.** An entity may list
+   `checks` and `indexes` (partial, unique, descending, on an expression), and
+   a field may carry a `column` block (`default`, `nullable`) where the
+   database differs from the form. An expression may use only the row's own
+   columns and built-in functions. Anything the metadata cannot express
+   needs a new metadata key first: the drift check refuses database objects
+   the metadata does not know, so nothing is dropped or added silently.
+3. **Alembic generates, the existing runner applies.** `erp db revision
+<module>` builds a scratch database from the committed migrations, lets
+   Alembic's autogenerate compare its tables and columns with the compiled
+   ones, and renders the operations as SQL into the module's next
+   `migrations/NNNN_<what>.sql`. A person reviews and commits the file.
+   `erp modules install` applies it with the runner that already exists:
+   checksummed, forward-only, one transaction per file, recorded per module
+   in `meta.module_migrations`. That ledger is the module's version table;
+   there is no `alembic_version`.
+4. **Constraints and indexes are compared by Postgres.** Autogenerate does not
+   see CHECK changes and is unreliable on partial and expression indexes. So
+   both sides, the migrated schema and the compiled one, are built on the
+   same server and read back from the catalogue
+   (`erp_core.schema.snapshot`), and any textual difference counts. `erp db
+revision` takes its constraint and index steps from that difference, and
+   `erp db check`, a CI step, fails on it. The check needs no knowledge of
+   Alembic and also finds functions, triggers and views.
+5. **Foreign keys follow the dependency type.** A link to the module itself,
+   the kernel or a module in `depends` is a foreign key
+   `(tenant_id, <field>)` to `(tenant_id, id)`, with `on_delete: restrict`
+   unless the field says `cascade` or `set_null`. A link to a module behind a
+   `uses` feature stays a plain `uuid` that the engine validates, because the
+   table may not exist. A link to any other module fails `erp build`, `erp
+modules check`, `erp db revision` and `erp db check`. A child table
+   references its parent with `ON DELETE CASCADE` ([ADR 0004](0004-separate-child-tables.md)).
+   Every foreign key has an index.
+6. **Field indexes stay with the index manager.** The `(tenant_id, <field>,
+id)` indexes of list and filter fields and the custom-field indexes
+   ([ADR 0006](0006-index-management.md)) are created by the metadata sync and
+   the worker and registered in `core.managed_index`. They follow flags that
+   need no migration, and the scratch databases, which never run the sync, do
+   not have them.
+
+## Alternatives considered
+
+- **Alembic's own runner and Python migration files.** Rejected. It needs a
+  synchronous driver or an async bridge around the asyncpg connection whose
+  transaction also writes the ledger, a second history next to
+  `meta.module_migrations`, and Alembic in the API image for runtime installs.
+  The checksum would cover Python that calls a library, not the statements
+  that ran: an Alembic or SQLAlchemy upgrade could change the DDL of an
+  already reviewed file. SQL files keep one runner for old and new
+  migrations.
+- **Comparing metadata and database inside Alembic only,** with custom
+  comparators for CHECK constraints. Rejected: every construct Alembic
+  normalises differently from Postgres needs its own comparator, and a missing
+  one is a silent gap.
+- **Generating the schema at install time, without files.** Rejected: nobody
+  would review the DDL, and a rename would drop a column.
+- **SQLAlchemy ORM models as the source.** Rejected by the maintainer: the
+  metadata would no longer be the single source.
+
+## Consequences
+
+- Changing a field, an option list, a default or a flag that has a column means
+  running `erp db revision` in the same change; CI fails otherwise.
+- Autogenerate cannot tell a rename from a drop and an add, cannot fill new
+  NOT NULL columns and cannot convert data. The generated file says so in a
+  `REVIEW` comment, and the author writes those steps by hand.
+- A record that others link to can no longer be deleted: the API answers 409.
+  Before, the links were left dangling.
+- `erp-cli` depends on Alembic (MIT) and, through it, Mako (MIT). The API and
+  the worker import neither. No new database driver: Alembic runs through
+  SQLAlchemy's asyncpg dialect.
+- Both commands need a server on which the role may create a database.
+- **Two kinds of migrations exist until part 2 of #365.** `crm` and
+  `invoicing` are generated; the modules in `HAND_WRITTEN_MODULES`
+  (`erp_cli.schema`) still call `core.create_entity_table`. One runner applies
+  both. Part 2 converts the rest and the kernel, and removes the set and the
+  function.
+
+## Open questions
+
+- Fields that a module patch adds to another module's table
+  ([§10.1](/root/ARCHITECTURE#101-entity-patches)) are not generated or checked;
+  no module in this repository does it. `erp db revision` says so when a module
+  has such a patch, and the column is a hand-written step.

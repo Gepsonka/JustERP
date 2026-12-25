@@ -224,27 +224,22 @@ A modern ERP where **every business object is described by metadata**, rendered 
 
 **Unique constraint:** `(tenant_id, name)` on every parent entity table.
 
-### 6.3 Base table helper
+### 6.3 Generated table definitions
 
-Modules call a helper in their migrations so every table is consistent:
+The entity YAML (7.3) is the only description of a module's tables (ADR 0013). `erp_core.schema.compiler` turns it into SQLAlchemy Core tables under `MetaData(schema="<module>")`, with no ORM classes and no database, and `erp db revision <module>` writes the difference to the committed migrations as the next SQL file:
 
-```sql
--- Provided by core. Creates standard columns and indexes (incl. unique (tenant_id, id)); the engine audits it.
-select core.create_entity_table(
-  p_schema   => 'sales',
-  p_table    => 'sales_order',
-  p_is_child => false
-);
-
--- The module then adds its own real columns. References to other tenant
--- tables are composite, so they can never point into another tenant.
-alter table sales.sales_order
-  add column customer_id   uuid not null,
-  add column order_date    date not null,
-  add column currency      char(3) not null,
-  add column grand_total   numeric(18,4) not null default 0,
-  add foreign key (tenant_id, customer_id) references crm.customer (tenant_id, id);
+```bash
+erp db revision sales -m add_currency   # modules/sales/migrations/0002_add_currency.sql, for review
+erp db check                            # CI: metadata and migrations must agree
 ```
+
+- **Every entity table** gets the standard columns (6.2), `unique (tenant_id, name)` (parents only), a unique `(tenant_id, id)` index and the default access paths. Child tables add the parent linkage and a foreign key to their parent with `ON DELETE CASCADE`.
+- **Fields** give the column type (7.2), `NOT NULL` (`required`, or a default), `DEFAULT`, a `CHECK` for `options.choices` and a tenant-scoped unique index for `unique`. A field's `column` block states where the database differs from the form; the entity's `checks` and `indexes` hold the rest.
+- **Links** follow the dependency between the modules (9.12): the module itself, the kernel and `depends` get a composite foreign key `(tenant_id, <field>)` with an explicit `on_delete` (`restrict` by default), `uses` gets none, and anything else fails the build.
+- **The drift check** builds both sides, the migrated schema and the compiled one, on a scratch database and compares what Postgres prints for every column, constraint and index, so CHECK and default changes count. Database objects the metadata does not know (functions, triggers, extra columns) fail it too.
+- **Custom fields** stay in the `custom` JSONB column (6.5): tenants never change the DDL.
+
+Until part 2 of issue #365, the kernel and the modules listed in `HAND_WRITTEN_MODULES` (`erp_cli.schema`) still use hand-written SQL over the helper `core.create_entity_table`; `crm` and `invoicing` are generated.
 
 ### 6.4 Tenant isolation in the engine
 
@@ -262,7 +257,7 @@ await tx.connection.fetch(
 - **Proof, not convention.** `erp_core.data.analyze()` (sqlglot) proves that each tenant-table reference is anchored: `alias.tenant_id = $n`, a join to an anchored table, `USING (tenant_id)`, or an `INSERT` whose `tenant_id` comes from `$n`. `core."user"` is reachable only by `id = $n` or through an anchored membership table; `core.tenant` is keyed by `id`. `GLOBAL_TABLES` lists the relations without tenant data (a test keeps it in sync with the catalogue).
 - **Runtime guard.** The connection checks every statement: the analysis must prove it, and every tenant predicate must be bound to the connection's tenant. `ERP_TENANT_SQL_GUARD` decides what a failure does: `log` (the default in production and everywhere outside tests) emits a structured `tenant_sql_guard` warning with the statement fingerprint and the reason, never a parameter value, and lets the statement run; `enforce` (every pytest run, through the `erp_core.pytest_plugin` plugin) raises `TenantScopeError`; `off` is an explicit opt-out.
 - **CI guard.** `tools/ci/check_tenant_sql.py` runs the same analysis on every SQL literal in runtime Python (kernel, apps, modules, CLI) and fails on module code that bypasses the tenant connection (`get_pool()`, `asyncpg.connect()`, `unscoped`). What it cannot prove (dynamic SQL built from scoped pieces, deliberate cross-tenant platform work) is listed per function, with a reason, in `tools/ci/tenant_sql_allowlist.toml`; a stale entry fails.
-- **Integrity stays in the schema.** Every entity table has a unique `(tenant_id, id)` index, references between tenant tables are composite `(tenant_id, x)` foreign keys (`0070_tenant_integrity.sql`, module migrations), and the kernel references without one (a grant's role, a bundle's role and profile, a profile assignment, a document share's users) are checked by kernel write hooks (`erp_core.kernel.access_guards`, #360). Metadata link fields are plain `uuid` columns validated by the engine in the tenant, because their target may live in an optional module.
+- **Integrity stays in the schema.** Every entity table has a unique `(tenant_id, id)` index, references between tenant tables are composite `(tenant_id, x)` foreign keys (`0070_tenant_integrity.sql`, module migrations), and the kernel references without one (a grant's role, a bundle's role and profile, a profile assignment, a document share's users) are checked by kernel write hooks (`erp_core.kernel.access_guards`, #360). Metadata links to the own module, the kernel or a `depends` module are such foreign keys, generated from the metadata (6.3); a link to a module that is only used (`uses`) is a plain `uuid` column, because its target may be absent. The engine validates every link in the tenant.
 - **Actor context.** Each engine transaction carries its user as the audit actor in Python context (`erp_core.kernel.audit`), never a session setting. It grants nothing.
 - **One application role.** The API, the worker and the CLI connect with one URL, `DATABASE_URL`, the role that owns the database and runs the migrations (#362). Which part of the backend may reach which tables is declared and enforced in the data layer (6.8), not by Postgres grants. The sign-in sidecar's data lives in a separate identity database on the same instance (15.1, ADR 0012); the sidecar keeps its own login, `erp_auth`, which may connect to that database only.
 - **Only the engine reads or writes business tables.** Business data is reachable only by engine code: the worker's own connections, the outbox dispatcher and maintenance reach no module schema (6.8), and no client ever connects to the database: the API is the only way in. Direct reads would let a caller see every column of a tenant's rows, skipping field permissions and record rules (Section 15.4).
@@ -393,15 +388,15 @@ Also: `meta.workflow`, `meta.permission`, `meta.record_rule`, `meta.report`, `me
 | `text`, `long_text`                          | `text`                             | Textarea                                |
 | `rich_text`                                  | `text` (sanitized HTML)            | Rich text editor                        |
 | `int`                                        | `bigint`                           | Number input                            |
-| `decimal`, `currency`, `percent`, `quantity` | `numeric(18,p)`                    | Number input with formatting            |
+| `decimal`, `currency`, `percent`, `quantity` | `numeric`                          | Number input with formatting            |
 | `check`                                      | `boolean`                          | Checkbox / Switch                       |
 | `date`, `datetime`, `time`                   | `date`, `timestamptz`, `time`      | Date / time pickers                     |
 | `select`                                     | `text`                             | Select                                  |
 | `multi_select`                               | `text[]`                           | Multi-select combobox                   |
-| `link`                                       | `uuid` FK                          | Async Combobox (searches target entity) |
+| `link`                                       | `uuid`, foreign key by 6.3         | Async Combobox (searches target entity) |
 | `dynamic_link`                               | `uuid` + entity key column         | Combobox with entity switcher           |
 | `table` (child rows)                         | child table                        | Editable data grid                      |
-| `attachment`, `image`                        | `uuid` → `core.attachment`         | Upload / preview                        |
+| `attachment`, `image`                        | rows in `core.attachment`          | Upload / preview                        |
 | `json`                                       | `jsonb`                            | Code editor                             |
 | `computed`                                   | virtual (Python or SQL expression) | Read-only display                       |
 | `section`, `tab`, `column`                   | layout only                        | Layout containers                       |
@@ -659,15 +654,15 @@ module = InventoryModule()
 discover -> resolve dependencies -> migrate -> sync metadata -> register -> enable per tenant
 ```
 
-| Step                  | What happens                                                                                                                                             |
-| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Discover**          | Load entry points, read manifests                                                                                                                        |
-| **Resolve**           | Topological sort on `depends`; fail fast on missing modules, version conflicts, or cycles                                                                |
-| **Migrate**           | Run new SQL files in `migrations/`, tracked in `meta.module_migrations (module, filename, checksum, applied_at)`. Runs once per database, not per tenant |
-| **Sync metadata**     | Upsert YAML into `meta.*`; mark removed items; bump metadata version; `NOTIFY`                                                                           |
-| **Register**          | At process start, in dependency order: controllers, hooks, routers, jobs, services                                                                       |
-| **Enable per tenant** | `meta.tenant_module` row; run `on_install` (fixtures, defaults); tenant now sees the module's entities and menus                                         |
-| **Disable**           | Hidden from tenant; data kept. Removing schema is a database-level uninstall, allowed only when no tenant has the module enabled (9.7)                   |
+| Step                  | What happens                                                                                                                                              |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Discover**          | Load entry points, read manifests                                                                                                                         |
+| **Resolve**           | Topological sort on `depends`; fail fast on missing modules, version conflicts, or cycles                                                                 |
+| **Migrate**           | Run new SQL files in `migrations/` (6.3), tracked in `meta.module_migrations (module, filename, checksum, applied_at)`. Once per database, not per tenant |
+| **Sync metadata**     | Upsert YAML into `meta.*`; mark removed items; bump metadata version; `NOTIFY`                                                                            |
+| **Register**          | At process start, in dependency order: controllers, hooks, routers, jobs, services                                                                        |
+| **Enable per tenant** | `meta.tenant_module` row; run `on_install` (fixtures, defaults); tenant now sees the module's entities and menus                                          |
+| **Disable**           | Hidden from tenant; data kept. Removing schema is a database-level uninstall, allowed only when no tenant has the module enabled (9.7)                    |
 
 **CLI:**
 
@@ -928,7 +923,7 @@ The kernel's own entities (Company, Comment, UserViewSettings, ...) live in the 
 
 ### 9.12 Feature dependencies and graceful degradation
 
-Modules depend on each other in two ways. A **hard dependency** (`depends`) means the module cannot work without the other module: the build adds it, or fails if it cannot. A **feature dependency** means the module works without it but some of its functionality does not: the system detects this and degrades instead of failing.
+Modules depend on each other in two ways. A **hard dependency** (`depends`) means the module cannot work without the other module: the build adds it, or fails if it cannot. A **feature dependency** means the module works without it but some of its functionality does not: the system detects this and degrades instead of failing. The kind also decides the database: a link field to a hard dependency (or the kernel) is a foreign key, a link to a feature provider is validated in code only, and a link to any other module fails the build (6.3, ADR 0013).
 
 - **Providing.** A module (or the kernel) declares the features it offers in its manifest: `provides.features: [notifications.send, import.csv]`. A feature id is `<owner>.<capability>`; the kernel provides its own (`attachments.upload`, `views.kanban`, ...).
 - **Using.** A module declares what it would like to use: `uses: [{ feature: notifications.send, fallback: skip }]`, where `fallback` is `skip`, `log` or `error` (what a call does when the feature is unavailable; `error` marks a hard requirement of that code path and fails the build report, not the process). `optional_depends` (modules) stays the loading-order hint.
@@ -1841,7 +1836,7 @@ All documentation is written in **Docusaurus**: one site in `apps/docs` with an 
 ### Adding a field to a module (developer)
 
 1. Add the field to the entity YAML.
-2. Add a migration (`alter table ... add column ...`).
+2. Run `erp db revision inventory -m <what>`, review the generated migration and commit it with the YAML.
 3. Optionally place it in the view YAML.
 4. Run `erp modules upgrade inventory`. Form, list, API, filters, and reports update automatically.
 
@@ -1993,22 +1988,16 @@ operations:
 
 ### Step 4: Migration
 
+The tables come from the entity YAML of step 2:
+
+```bash
+erp db revision quality   # writes modules/quality/migrations/0001_init.sql
+```
+
+`quality` depends on `inventory`, so its links to `inventory.Item` and `inventory.StockEntry` become foreign keys. The column that the patch of step 3 adds to Item is a hand-written step at the end of the file:
+
 ```sql
--- modules/quality/migrations/0001_init.sql
-create schema if not exists quality;
-
-select core.create_entity_table('quality', 'quality_inspection', false);
-
-alter table quality.quality_inspection
-  add column item_id      uuid not null references inventory.item(id),
-  add column reference_id uuid not null references inventory.stock_entry(id),
-  add column inspected_by uuid references core.user_profile(id),
-  add column result       text not null default 'Pending',
-  add column remarks      text;
-
-create index on quality.quality_inspection (tenant_id, reference_id);
-
-alter table inventory.item add column inspection_required boolean not null default false;
+ALTER TABLE inventory.item ADD COLUMN inspection_required BOOLEAN DEFAULT false NOT NULL;
 ```
 
 ### Step 5: Hook on another module's entity
@@ -2220,6 +2209,7 @@ Settled decisions come first, with the ADR where there is one. Open decisions fo
 | Public API auth         | Personal API keys vs OAuth client credentials            | Personal API keys now (per user, tenant and permission scoped, revocable, hashed at rest); OAuth client credentials may come later (15.1; issue #104)     |
 | API versioning          | `/api/v1` vs a new major or date-based versions          | Stay on `/api/v1` with no stability promise until production use; no v2 or date-based scheme yet (12)                                                     |
 | Primary key type        | UUID v7 vs bigint                                        | UUID v7 (safe across tenants and remote modules; ADR 0005)                                                                                                |
+| Module schemas          | Hand-written SQL vs generated from metadata              | Generated from the entity YAML, reviewed as SQL files, applied by the checksummed runner (6.3; ADR 0013). Issue #365                                      |
 | Identity data storage   | Schema of the main database vs its own database          | Its own database on the same instance, reached at run time by the sign-in service only, as `erp_auth` (15.1; ADR 0012). Decided 22 Dec 2026, issue #362   |
 
 ### Open

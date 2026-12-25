@@ -42,6 +42,11 @@ parent transaction ([§12](/root/ARCHITECTURE#12-generic-api)).
   > statement with `tenant_id` and child tables keep composite `(tenant_id, id)`
   > foreign keys.
 
+  > Update (#365, Dec 2026): the entity compiler owns the pattern now
+  > ([ADR 0013](0013-generated-module-schemas.md)). The primary key is `id`, and
+  > `(tenant_id, parent_id)` is a foreign key to the parent with
+  > `ON DELETE CASCADE`.
+
 - Migration 0014/0015 fixed the first generation of child triggers — the
   pattern's sharp edges are in trigger messaging, not the model.
 
