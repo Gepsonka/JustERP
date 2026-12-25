@@ -30,7 +30,8 @@ from __future__ import annotations
 import asyncio
 import hmac
 import os
-from collections.abc import Iterable, Mapping
+from collections.abc import AsyncIterator, Iterable, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from http import HTTPStatus
@@ -49,10 +50,12 @@ __all__ = [
     "IdentityUser",
     "SidecarClient",
     "SidecarIdentityDirectory",
+    "close_sidecar_client",
     "get_identity_directory",
     "identity_database_url",
     "set_identity_directory",
     "sidecar_client",
+    "use_sidecar",
 ]
 
 #: Appended to the main database's name for the identity database's default name.
@@ -63,6 +66,13 @@ INTERNAL_PREFIX: Final = "/internal/v1"
 
 #: Timeout for one internal call (seconds).
 REQUEST_TIMEOUT_SECONDS: Final = 10.0
+
+#: Connection pool limits. Idle connections are dropped after 4 s, before the
+#: sidecar closes them (Node's keep-alive is 5 s), so no request is sent on a
+#: connection the other end is closing.
+POOL_LIMITS: Final = httpx.Limits(
+    max_connections=100, max_keepalive_connections=20, keepalive_expiry=4.0
+)
 
 #: Most ids one lookup sends (the sidecar's own cap).
 LOOKUP_BATCH: Final = 1000
@@ -225,6 +235,7 @@ class SidecarClient:
                 base_url=f"{self.base_url}{INTERNAL_PREFIX}",
                 headers={"Authorization": f"Bearer {self._secret}"},
                 timeout=REQUEST_TIMEOUT_SECONDS,
+                limits=POOL_LIMITS,
                 transport=self._transport,
             )
             self._loop = loop
@@ -249,10 +260,10 @@ class SidecarClient:
         return hmac.compare_digest(self._secret.encode(), secret.encode())
 
     async def aclose(self) -> None:
-        """Close the pool (process shutdown, tests)."""
-        if self._http is not None:
-            await self._http.aclose()
-            self._http = None
+        """Close the running loop's pool; a later request opens a new one."""
+        http, self._http = self._http, None
+        if http is not None and self._loop is asyncio.get_running_loop():
+            await http.aclose()
 
 
 def _is_unknown_user(response: httpx.Response) -> bool:
@@ -363,6 +374,30 @@ def sidecar_client() -> SidecarClient:
         _Slot.client = client
         _Slot.sidecar = None
     return client
+
+
+async def close_sidecar_client() -> None:
+    """Close the process-wide client's pool, if one was opened (API and worker shutdown)."""
+    if _Slot.client is not None:
+        await _Slot.client.aclose()
+
+
+@asynccontextmanager
+async def use_sidecar(base_url: str, internal_secret: str) -> AsyncIterator[None]:
+    """Read sign-in data from this sidecar inside the block, whatever the environment says.
+
+    For commands that take the sidecar's address as an option: the kernel
+    write hooks then ask the same sidecar as the command itself. The
+    directory in place before is restored, and the pool closed, afterwards.
+    """
+    previous = _Slot.directory
+    client = SidecarClient(base_url, internal_secret)
+    _Slot.directory = SidecarIdentityDirectory(client)
+    try:
+        yield
+    finally:
+        _Slot.directory = previous
+        await client.aclose()
 
 
 def get_identity_directory() -> IdentityDirectory:

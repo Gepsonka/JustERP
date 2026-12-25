@@ -60,24 +60,17 @@ STARTUP_POLL_SECONDS: Final = 0.01
 router = APIRouter(prefix=INTERNAL_PREFIX, include_in_schema=False)
 
 
-def _internal_secret_matches(authorization: str | None) -> bool:
-    """Whether ``authorization`` is ``Bearer <AUTH_INTERNAL_SECRET>`` (constant time)."""
-    secret = os.environ.get("AUTH_INTERNAL_SECRET", "")
-    scheme, _, token = (authorization or "").partition(" ")
-    return (
-        bool(secret)
-        and scheme.lower() == "bearer"
-        and hmac.compare_digest(token.strip().encode(), secret.encode())
-    )
-
-
 def _require_internal_secret(authorization: str | None) -> None:
-    """Refuse a call without the sidecar's shared secret (503 while it is unset)."""
-    if not os.environ.get("AUTH_INTERNAL_SECRET", ""):
+    """Require ``Bearer <AUTH_INTERNAL_SECRET>`` (constant time; 503 while it is unset)."""
+    secret = os.environ.get("AUTH_INTERNAL_SECRET", "")
+    if not secret:
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE, detail="AUTH_INTERNAL_SECRET is not configured"
         )
-    if not _internal_secret_matches(authorization):
+    scheme, _, token = (authorization or "").partition(" ")
+    if scheme.lower() != "bearer" or not hmac.compare_digest(
+        token.strip().encode(), secret.encode()
+    ):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="missing or wrong internal secret")
 
 
@@ -165,9 +158,10 @@ async def start_internal_listener(host: str, port: int) -> InternalListener:
     _refuse_multiple_workers()
     sock = _bind(host, port)
     bound_port = int(sock.getsockname()[1])
-    config = uvicorn.Config(
-        create_internal_app(), lifespan="off", log_config=None, access_log=False
-    )
+    # The uvicorn loggers are shared by the whole process: ``log_config=None``
+    # leaves them as the API's own server set them up, and ``access_log=False``
+    # would strip the handlers of ``uvicorn.access`` for the public API too.
+    config = uvicorn.Config(create_internal_app(), lifespan="off", log_config=None)
     server = _EmbeddedServer(config)
     task = asyncio.create_task(server.serve(sockets=[sock]), name="engine-internal-listener")
     loop = asyncio.get_running_loop()

@@ -11,6 +11,7 @@ from contextlib import asynccontextmanager, suppress
 import asyncpg
 from erp_core import db, errors
 from erp_core.deps import CurrentContext
+from erp_core.identity import close_sidecar_client
 from erp_core.kernel.access_guards import register_kernel_guards
 from erp_core.kernel.audit import register_kernel_audit
 from erp_core.kernel.catalog_hooks import ensure_catalog_hooks
@@ -84,13 +85,22 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         async with _engine_services():
             yield
     finally:
-        if internal is not None:
-            await internal.stop()
+        # The listener before the pool: a claims request after the pool closed
+        # would open a new one during shutdown.
+        try:
+            if internal is not None:
+                await internal.stop()
+        finally:
+            await close_sidecar_client()
+            await db.close_pool()
 
 
 @asynccontextmanager
 async def _engine_services() -> AsyncIterator[None]:
-    """The pool, the catalog hooks, the storage bucket and the shared listeners."""
+    """The pool, the catalog hooks, the storage bucket and the shared listeners.
+
+    ``lifespan`` closes the pool, after the internal listener that uses it.
+    """
     pool = await db.get_pool()
     # The kernel hooks that follow the catalog (document rules, #358),
     # before the first request; transactions re-check them.
@@ -111,7 +121,6 @@ async def _engine_services() -> AsyncIterator[None]:
                 await listener
         with suppress(Exception):
             await realtime_hub.stop()
-        await db.close_pool()
 
 
 async def _start_internal_listener(address: tuple[str, int] | None) -> InternalListener | None:

@@ -11,16 +11,19 @@ never by the public app; a port that cannot be bound fails the startup.
 
 from __future__ import annotations
 
+import logging
 import socket
 import uuid
 from collections.abc import AsyncIterator, Iterator
 
 import httpx
 import pytest
+from erp_api import main
 from erp_api.internal import create_internal_app, start_internal_listener
 from erp_api.main import create_app
 from erp_api.settings import ApiSettings
 from erp_core import db
+from erp_core.identity import close_sidecar_client
 
 SECRET = "internal-secret-362"
 HOST = "127.0.0.1"
@@ -130,3 +133,58 @@ async def test_the_api_lifespan_runs_the_internal_listener(
         assert response.status_code == 200, response.text
     with socket.create_server((HOST, port)):
         pass
+
+
+UVICORN_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.access", "uvicorn.asgi")
+
+
+def _logging_state() -> dict[str, tuple[list[logging.Handler], int, bool, bool]]:
+    loggers = {name: logging.getLogger(name) for name in UVICORN_LOGGERS}
+    return {
+        name: (list(logger.handlers), logger.level, logger.propagate, logger.disabled)
+        for name, logger in loggers.items()
+    }
+
+
+async def test_the_listener_leaves_the_public_servers_logging_alone() -> None:
+    """The uvicorn loggers are process-wide: the public API must keep its access log."""
+    access = logging.getLogger("uvicorn.access")
+    handler = logging.NullHandler()
+    access.addHandler(handler)
+    try:
+        before = _logging_state()
+        listener = await start_internal_listener(HOST, 0)
+        try:
+            assert _logging_state() == before
+        finally:
+            await listener.stop()
+        assert _logging_state() == before
+        assert handler in access.handlers
+    finally:
+        access.removeHandler(handler)
+
+
+@pytest.mark.db
+async def test_shutdown_stops_the_listener_before_the_pool_closes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = create_app(ApiSettings(engine_internal_host=HOST, engine_internal_port=0))
+    port = 0
+    closed: list[str] = []
+    close_pool, close_sidecar = db.close_pool, close_sidecar_client
+
+    async def closing_pool() -> None:
+        with pytest.raises(ConnectionRefusedError):
+            socket.create_connection((HOST, port), timeout=1).close()
+        closed.append("pool")
+        await close_pool()
+
+    async def closing_sidecar() -> None:
+        closed.append("sidecar client")
+        await close_sidecar()
+
+    monkeypatch.setattr(db, "close_pool", closing_pool)
+    monkeypatch.setattr(main, "close_sidecar_client", closing_sidecar)
+    async with app.router.lifespan_context(app):
+        port = app.state.internal_listener.port
+    assert closed == ["sidecar client", "pool"]

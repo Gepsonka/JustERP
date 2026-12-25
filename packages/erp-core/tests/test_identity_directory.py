@@ -19,10 +19,13 @@ from erp_core.identity import (
     LOOKUP_BATCH,
     SidecarClient,
     SidecarIdentityDirectory,
+    _Slot,
+    close_sidecar_client,
     get_identity_directory,
     identity_database_url,
     set_identity_directory,
     sidecar_client,
+    use_sidecar,
 )
 
 SECRET = "s3cret-internal"
@@ -260,6 +263,55 @@ async def test_one_connection_pool_serves_every_call(monkeypatch: pytest.MonkeyP
         await directory.users([uuid4()])
     assert len(sidecar.requests) == 3
     assert len(opened) == 1
+
+
+async def test_idle_connections_expire_before_the_sidecar_closes_them(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[httpx.Limits] = []
+    real = httpx.AsyncClient
+
+    def recording(*args: Any, **kwargs: Any) -> httpx.AsyncClient:
+        seen.append(kwargs["limits"])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", recording)
+    sidecar = _Sidecar({("POST", "/internal/v1/users/lookup"): (200, {"users": []})})
+    await sidecar.directory().users([uuid4()])
+    [limits] = seen
+    assert limits.keepalive_expiry is not None
+    assert limits.keepalive_expiry < 5, "Node closes idle connections after 5 s"
+    assert limits.max_connections == 100
+
+
+async def test_a_closed_client_closes_its_pool_and_can_be_used_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    opened: list[httpx.AsyncClient] = []
+    real = httpx.AsyncClient
+
+    def recording(*args: Any, **kwargs: Any) -> httpx.AsyncClient:
+        opened.append(real(*args, **kwargs))
+        return opened[-1]
+
+    monkeypatch.setattr(httpx, "AsyncClient", recording)
+    sidecar = _Sidecar({("POST", "/internal/v1/users/lookup"): (200, {"users": []})})
+    transport = httpx.MockTransport(sidecar)
+    client = SidecarClient("http://auth:8002", SECRET, transport=transport)
+    monkeypatch.setattr(_Slot, "client", client)
+    await client.request("POST", "/users/lookup", {"ids": []})
+    await close_sidecar_client()
+    assert opened[0].is_closed
+    await client.request("POST", "/users/lookup", {"ids": []})
+    assert len(opened) == 2
+    await client.aclose()
+
+
+async def test_use_sidecar_overrides_the_directory_for_the_block_only() -> None:
+    before = get_identity_directory()
+    async with use_sidecar("http://other:8002", SECRET):
+        assert isinstance(get_identity_directory(), SidecarIdentityDirectory)
+    assert get_identity_directory() is before
 
 
 async def test_no_lookup_is_sent_for_no_ids(sidecar: _Sidecar) -> None:
