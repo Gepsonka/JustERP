@@ -298,7 +298,8 @@ indexes:
 
 Names start with `ck_`, `ix_` or `uq_` and have at most 63 characters.
 Expressions may use the entity's own columns and Postgres's built-in
-functions. Options, defaults and expressions may not contain tabs, line breaks
+functions. Write SQL keywords in upper case (`IS NOT NULL`, `AND`): the text is
+copied into the migration, which the SQL linter checks. Options, defaults and expressions may not contain tabs, line breaks
 or other control characters inside a text. A `table` field needs a child entity
 of the same module. The single-field indexes behind lists and filters are not listed
 here: the platform creates them for `in_list_view`, `in_filter` and

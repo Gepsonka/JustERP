@@ -136,11 +136,12 @@ def _constraint_operations(
 ) -> tuple[list[ops.MigrateOperation], list[ops.MigrateOperation]]:
     """``(drops, creates)`` for every constraint and index that is missing, extra or different.
 
-    Foreign keys are dropped first and created last, around everything they
-    need. ``CREATE TABLE`` already holds a new table's other constraints, and
+    Constraints are dropped before indexes (the order of ``kind``) and foreign
+    keys are created last, because a foreign key needs the index it references.
+    ``CREATE TABLE`` already holds a new table's other constraints, and
     ``DROP TABLE`` takes a dropped table's constraints and indexes with it.
     """
-    drops: list[tuple[bool, ops.MigrateOperation]] = []
+    drops: list[ops.MigrateOperation] = []
     creates: list[tuple[bool, ops.MigrateOperation]] = []
     new_tables = expected.tables - actual.tables
     gone_tables = actual.tables - expected.tables
@@ -152,12 +153,9 @@ def _constraint_operations(
         is_foreign_key = (want or have or "").startswith("FOREIGN KEY")
         if have is not None and (table_name not in gone_tables or is_foreign_key):
             drops.append(
-                (
-                    not have.startswith("FOREIGN KEY"),
-                    ops.DropIndexOp(name, table_name, schema=metadata.schema)
-                    if kind == "index"
-                    else ops.DropConstraintOp(name, table_name, schema=metadata.schema),
-                )
+                ops.DropIndexOp(name, table_name, schema=metadata.schema)
+                if kind == "index"
+                else ops.DropConstraintOp(name, table_name, schema=metadata.schema)
             )
         if want is None:
             continue
@@ -168,10 +166,7 @@ def _constraint_operations(
         elif is_foreign_key or table_name not in new_tables:
             constraint = next(item for item in table.constraints if item.name == name)
             creates.append((is_foreign_key, ops.AddConstraintOp.from_constraint(constraint)))
-    return (
-        [operation for _, operation in sorted(drops, key=lambda item: item[0])],
-        [operation for _, operation in sorted(creates, key=lambda item: item[0])],
-    )
+    return drops, [operation for _, operation in sorted(creates, key=lambda item: item[0])]
 
 
 def _render(operations: Iterable[ops.MigrateOperation]) -> Iterator[str]:

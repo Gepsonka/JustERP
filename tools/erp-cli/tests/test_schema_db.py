@@ -149,7 +149,7 @@ def scratch_prefix(monkeypatch: pytest.MonkeyPatch) -> str:
     """Name this test's scratch databases apart, so that parallel runs do not count."""
     prefix = secrets.token_hex(4)
     numbers = itertools.count()
-    monkeypatch.setattr("erp_cli.drift.secrets.token_hex", lambda _size: f"{prefix}{next(numbers)}")
+    monkeypatch.setattr("erp_cli.drift._scratch_suffix", lambda: f"{prefix}{next(numbers)}")
     return prefix
 
 
@@ -504,14 +504,17 @@ def test_sigterm_drops_the_scratch_database(repo: Repo, admin_dsn: str) -> None:
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
     )
+    database = None
     try:
         database = _wait_for_query(admin_dsn, marker)
         process.send_signal(signal.SIGTERM)
         assert process.wait(timeout=30) == 143
+        assert not _exists(admin_dsn, database)
     finally:
         process.kill()
         process.communicate()
-    assert not _exists(admin_dsn, database)
+        if database is not None:
+            _drop(admin_dsn, database)
 
 
 def _wait_for_query(dsn: str, marker: str) -> str:
@@ -535,6 +538,17 @@ def _wait_for_query(dsn: str, marker: str) -> str:
             await connection.close()
 
     return asyncio.run(poll())
+
+
+def _drop(dsn: str, database: str) -> None:
+    async def drop() -> None:
+        connection = await asyncpg.connect(dsn)
+        try:
+            await connection.execute(f'DROP DATABASE IF EXISTS "{database}" WITH (FORCE)')
+        finally:
+            await connection.close()
+
+    asyncio.run(drop())
 
 
 def _exists(dsn: str, database: str) -> bool:
@@ -606,7 +620,12 @@ def test_patch_columns_are_the_patching_modules_own_step(repo: Repo) -> None:
     repo.write("shop", {"metadata/patches/account.yaml": PATCH})
     missing = repo.run("check")
     assert missing.exit_code == 1
-    assert "+ column books.account.tier: declared by this module's patch" in missing.output
+    advice = "module shop: its patch declares books.account.tier, but no migration adds it."
+    assert advice in missing.output
+    revision = repo.run("revision", "shop", "-m", "tier")
+    assert revision.exit_code == 1
+    assert advice in revision.output
+    assert "`erp db revision shop -m <what> --empty`" in revision.output
 
     # The column and rules on it are expected, for the owner's comparison too.
     add = (
@@ -628,11 +647,75 @@ def test_patch_columns_are_the_patching_modules_own_step(repo: Repo) -> None:
     assert "+ index books.account.uq_account_tenant_id_code" in output
 
 
-def test_a_patch_of_an_unknown_entity_fails(repo: Repo) -> None:
-    repo.write("shop", {"metadata/patches/x.yaml": PATCH.replace("Account", "Nope")})
-    result = repo.run("check")
+@pytest.mark.parametrize(
+    ("patch", "message"),
+    [
+        (PATCH.replace("Account", "Nope"), "unknown target entity 'books.Nope'"),
+        (PATCH.replace("name: tier, ", ""), "every entry of 'add_fields' needs a 'name'"),
+        ("target: [", "invalid YAML"),
+        ("- target", "a patch is a mapping"),
+    ],
+)
+def test_a_bad_patch_is_named(repo: Repo, patch: str, message: str) -> None:
+    repo.write("shop", {"metadata/patches/x.yaml": patch})
+    for command in (["check"], ["revision", "shop", "-m", "x"]):
+        result = repo.run(*command)
+        assert result.exit_code == 1
+        assert f"error: modules/shop/metadata/patches/x.yaml: {message}" in result.output
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "blamed"),
+    [
+        (
+            "total >= 0",
+            "LENGHT(customer) > 0",
+            "ck_order_doc_total: function lenght(text) does not exist",
+        ),
+        (
+            "where: status = 'Open'",
+            "where: total = customer",
+            "ix_order_doc_open: operator does not exist: numeric = text",
+        ),
+    ],
+)
+def test_a_mistake_in_an_expression_is_named(repo: Repo, old: str, new: str, blamed: str) -> None:
+    repo.edit_order(old, new)
+    for command in (["check"], ["revision", "shop", "-m", "x"]):
+        result = repo.run(*command)
+        assert result.exit_code == 1
+        assert f"error: module shop, shop.Order, {blamed}" in result.output
+
+
+@pytest.mark.parametrize(
+    ("comment", "exit_code"),
+    [
+        ("-- REVIEWED by accounting", 0),
+        ("  -- REVIEW, then remove these lines. This migration:", 1),
+    ],
+)
+def test_only_the_generators_review_comment_blocks(
+    repo: Repo, comment: str, exit_code: int
+) -> None:
+    repo.write("shop", {"migrations/0002_note.sql": f"{comment}\nSELECT 1;\n"})
+    assert repo.run("check").exit_code == exit_code
+
+
+def test_table_settings_are_undone_by_hand(repo: Repo) -> None:
+    statement = "ALTER TABLE shop.order_doc ENABLE ROW LEVEL SECURITY;"
+    repo.write("shop", {"migrations/0002_rls.sql": statement})
+    assert "take these out of the migrations" in repo.run("check").output
+    assert "never generated" in repo.run("revision", "shop", "-m", "x").output
+
+
+def test_a_default_alembic_calls_equal_is_a_step_by_hand(repo: Repo) -> None:
+    repo.edit_order("column: { default: 0 }", "column: { default: 0.0 }")
+    assert repo.run("check").exit_code == 1
+    result = repo.run("revision", "shop", "-m", "x")
     assert result.exit_code == 1
-    assert "unknown target entity 'books.Nope'" in result.output
+    assert "Write the step by hand (--empty)" in result.output
+    assert "never generated" not in result.output
+    assert len(repo.migrations("shop")) == 1
 
 
 def test_an_empty_first_migration_makes_its_directory(repo: Repo) -> None:

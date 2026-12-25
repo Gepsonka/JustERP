@@ -15,7 +15,7 @@ from collections.abc import AsyncIterator, Coroutine, Mapping, Sequence
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 import asyncpg
 import yaml
@@ -49,6 +49,7 @@ __all__ = [
     "apply_module",
     "expected_schema",
     "migrated_scratch",
+    "missing_patch_columns",
     "run_with_cleanup",
     "schema_drift",
 ]
@@ -66,6 +67,8 @@ class ModuleDrift:
     own: list[str] | None
     #: What its migrations changed outside its own schema, beyond its patch columns.
     outside: list[str]
+    #: Columns its patches declare on others' tables, but no migration adds.
+    missing_patch_columns: list[str]
 
 
 def run_with_cleanup[T](work: Coroutine[Any, Any, T]) -> T:
@@ -103,9 +106,14 @@ async def migrated_scratch(
             await connection.close()
 
 
+def _scratch_suffix() -> str:
+    """What tells this run's scratch database from any other's."""
+    return secrets.token_hex(4)
+
+
 @asynccontextmanager
 async def _scratch_database(database_url: str) -> AsyncIterator[str]:
-    name = f"{database_of(database_url)[:40]}_schema_{secrets.token_hex(4)}"
+    name = f"{database_of(database_url)[:40]}_schema_{_scratch_suffix()}"
     maintenance = with_database(database_url, "postgres")
     drop = f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'
     try:
@@ -149,10 +157,48 @@ async def expected_schema(
     try:
         await connection.execute(f"DROP SCHEMA IF EXISTS {quote_identifier(manifest.name)} CASCADE")
         for statement in schema_ddl(compile_module_schema(manifest, catalog)):
-            await connection.execute(statement)
+            try:
+                await connection.execute(statement)
+            except asyncpg.PostgresError as exc:
+                raise _metadata_mistake(exc, statement, manifest.name, catalog) from exc
         return await read_schema(connection, manifest.name)
     finally:
         await transaction.rollback()
+
+
+_STATEMENT_TABLE: Final = re.compile(
+    r"^(?:CREATE TABLE|CREATE (?:UNIQUE )?INDEX (?P<index>\S+) ON|ALTER TABLE) (?P<table>\S+)"
+)
+
+
+def _metadata_mistake(
+    exc: asyncpg.PostgresError, statement: str, module: str, catalog: EntityCatalog
+) -> SchemaError:
+    """Blame the entity, and the check or index, whose SQL Postgres refused."""
+    where = [f"module {module}"]
+    if match := _STATEMENT_TABLE.match(statement):
+        table = match["table"].replace('"', "")
+        where += [key for key, definition in catalog.items() if definition["table"] == table]
+        if match["index"]:
+            where.append(match["index"])
+        elif exc.position:
+            # The last constraint that starts before the error holds it.
+            before = statement[: int(exc.position)]
+            where += re.findall(r"\bCONSTRAINT (\S+)", before)[-1:]
+    return SchemaError(f"{', '.join(where)}: {exc.message}")
+
+
+async def missing_patch_columns(
+    connection: asyncpg.Connection, root: Path, module: str, catalog: EntityCatalog
+) -> list[str]:
+    """The columns a module's patches declare that its migrations have not added."""
+    columns = _patch_columns(root, module, catalog)
+    found = {schema: await read_schema(connection, schema) for schema, _, _ in columns}
+    return [
+        f"{schema}.{table}.{column}"
+        for schema, table, column in sorted(columns)
+        if ("column", table, column) not in found[schema].items
+    ]
 
 
 async def schema_drift(
@@ -185,7 +231,11 @@ async def schema_drift(
             if name not in hand_written:
                 expected = await expected_schema(connection, manifests[name], catalog)
                 own = diff_snapshots(after.get(name, SchemaSnapshot()), expected)
-            drift[name] = ModuleDrift(own, _outside_changes(name, before, after, columns))
+            drift[name] = ModuleDrift(
+                own,
+                _outside_changes(name, before, after, columns),
+                await missing_patch_columns(connection, root, name, catalog),
+            )
             before = after
     return drift
 
@@ -194,18 +244,29 @@ def _patch_columns(root: Path, module: str, catalog: EntityCatalog) -> set[tuple
     """``(schema, table, column)`` of every column the module's patches declare elsewhere."""
     columns: set[tuple[str, str, str]] = set()
     for path in sorted((root / "modules" / module / "metadata" / "patches").glob("*.yaml")):
-        patch = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        file = path.relative_to(root)
+        patch = _read_patch(path, file)
         for item in patch.get("add_fields") or []:
+            if not isinstance(item, dict) or not isinstance(item.get("name"), str):
+                raise SchemaError(f"{file}: every entry of 'add_fields' needs a 'name'")
             if not is_stored(item):
                 continue
             target = catalog.get(str(patch.get("target")))
             if target is None:
-                raise SchemaError(
-                    f"{path.relative_to(root)}: unknown target entity {patch.get('target')!r}"
-                )
+                raise SchemaError(f"{file}: unknown target entity {patch.get('target')!r}")
             schema, _, table = str(target["table"]).partition(".")
             columns.add((schema, table, str(item["name"])))
     return columns
+
+
+def _read_patch(path: Path, file: Path) -> dict[str, Any]:
+    try:
+        patch = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except yaml.YAMLError as exc:
+        raise SchemaError(f"{file}: invalid YAML ({exc})") from exc
+    if not isinstance(patch, dict) or not isinstance(patch.get("add_fields") or [], list):
+        raise SchemaError(f"{file}: a patch is a mapping, and its 'add_fields' a list")
+    return patch
 
 
 def _outside_changes(
@@ -214,7 +275,7 @@ def _outside_changes(
     after: Mapping[str, SchemaSnapshot],
     patch_columns: set[tuple[str, str, str]],
 ) -> list[str]:
-    """What a module's migrations did outside its schema; its own patch columns must exist."""
+    """What a module's migrations did outside its schema, beyond its patch columns."""
     lines: list[str] = []
     for schema in sorted((set(before) | set(after)) - {module}):
         if schema not in before:
@@ -228,11 +289,6 @@ def _outside_changes(
         for line in diff_snapshots(kept, then):
             sign, kind, rest = line.split(" ", 2)
             lines.append(f"{sign} {kind} {schema}.{rest}")
-        lines += [
-            f"+ column {schema}.{table}.{column}: declared by this module's patch"
-            for table, column in sorted(patched)
-            if ("column", table, column) not in now.items
-        ]
     return lines
 
 

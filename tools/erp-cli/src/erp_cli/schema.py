@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import Coroutine, Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
@@ -41,6 +42,7 @@ from erp_cli.drift import (
     apply_module,
     expected_schema,
     migrated_scratch,
+    missing_patch_columns,
     run_with_cleanup,
     schema_drift,
 )
@@ -78,7 +80,7 @@ _TERMINATED: Final = 143
 _MIGRATION_NUMBER: Final = re.compile(r"^(\d{4,})_")
 _SLUG: Final = re.compile(r"^[a-z][a-z0-9_]*$")
 
-_REVIEW: Final = "-- REVIEW"
+_REVIEW: Final = "-- REVIEW, then remove these lines. This migration:"
 
 _HEADER: Final = """\
 -- {title}
@@ -100,7 +102,7 @@ def _migration_text(
     title = f"{module}: {slug.replace('_', ' ')}"
     lines = [_HEADER.format(title=title, module=module)]
     if review:
-        lines.append(f"{_REVIEW}, then remove these lines. This migration:")
+        lines.append(_REVIEW)
         lines += [f"-- * {note}." for note in review]
         lines.append("")
     lines += ["SET LOCAL lock_timeout = '5s';", ""]
@@ -114,8 +116,19 @@ def _unreviewed(root: Path, modules: Iterable[str]) -> list[Path]:
         file
         for module in modules
         for file in migration_files(root / "modules" / module / "migrations")
-        if any(line.startswith(_REVIEW) for line in file.read_text(encoding="utf-8").splitlines())
+        if _REVIEW in map(str.strip, file.read_text(encoding="utf-8").splitlines())
     ]
+
+
+@dataclass(frozen=True, slots=True)
+class _Revision:
+    """What ``erp db revision`` did and what it leaves to a person."""
+
+    #: The written file; ``None`` when there was nothing to generate.
+    path: Path | None
+    #: Diff lines the generated statements do not cover.
+    remaining: list[str]
+    missing_patch_columns: list[str]
 
 
 async def _write_revision(
@@ -124,12 +137,8 @@ async def _write_revision(
     manifests: Mapping[str, ModuleManifest],
     module: str,
     slug: str,
-) -> tuple[Path | None, list[str]]:
-    """Generate the next migration; returns its path and what it leaves different.
-
-    No path: nothing to generate, though differences may remain that only a
-    person can remove.
-    """
+) -> _Revision:
+    """Generate the next migration and apply it to see what it leaves different."""
     from erp_cli.autogenerate import generate_migration
 
     catalog = load_entity_catalog(root, sorted(manifests))
@@ -142,8 +151,9 @@ async def _write_revision(
         actual = await read_schema(connection, module)
         expected = await expected_schema(connection, manifests[module], catalog)
         difference = diff_snapshots(actual, expected)
+        unpatched = await missing_patch_columns(connection, root, module, catalog)
         if files and not difference:
-            return None, []
+            return _Revision(None, [], unpatched)
         generated = await generate_migration(
             scratch_url, metadata, actual=actual, expected=expected
         )
@@ -151,7 +161,7 @@ async def _write_revision(
         if not files:
             statements.insert(0, f"CREATE SCHEMA IF NOT EXISTS {quote_identifier(module)};")
         if not statements:
-            return None, difference
+            return _Revision(None, difference, unpatched)
         path = directory / f"{_next_number(files):04d}_{slug}.sql"
         text = _migration_text(module, slug, statements, generated.review)
         directory.mkdir(parents=True, exist_ok=True)
@@ -159,9 +169,31 @@ async def _write_revision(
         try:
             async with connection.transaction():
                 await connection.execute(text)
-            return path, diff_snapshots(await read_schema(connection, module), expected)
+            remaining = diff_snapshots(await read_schema(connection, module), expected)
         except asyncpg.PostgresError as exc:
-            return path, [f"it does not apply to an empty database: {exc}"]
+            remaining = [f"it does not apply to an empty database: {exc}"]
+        return _Revision(path, remaining, unpatched)
+
+
+def _is_never_generated(lines: Sequence[str]) -> bool:
+    """Whether a difference holds only objects and table settings no revision writes."""
+    tables = [line[2:].split(":")[0] for line in lines if line[2:].startswith("table ")]
+    return all(
+        line[2:].startswith("object ")
+        # A table on both sides exists; its settings (row-level security) differ.
+        or tables.count(line[2:].split(":")[0]) == 2  # noqa: PLR2004 the two sides
+        for line in lines
+    )
+
+
+def _echo_missing_patch_columns(module: str, columns: Iterable[str]) -> None:
+    for column in columns:
+        typer.echo(
+            f"module {module}: its patch declares {column}, but no migration adds it. Write the"
+            " ALTER TABLE ... ADD COLUMN by hand, in a new file from"
+            f" `erp db revision {module} -m <what> --empty`",
+            err=True,
+        )
 
 
 _DATABASE_URL_OPTION = typer.Option(
@@ -238,23 +270,30 @@ def revision(
         path.write_text(_migration_text(module, slug, [], []), encoding="utf-8")
         typer.echo(f"wrote {path.relative_to(root)} (empty)")
         return
-    written, remaining = _run(
+    result = _run(
         _write_revision(resolve_database_url(database_url), root, manifests, module, slug)
     )
-    if written is not None:
-        typer.echo(f"wrote {written.relative_to(root)}: review it, then commit it")
-        if remaining:
+    if result.path is not None:
+        typer.echo(f"wrote {result.path.relative_to(root)}: review it, then commit it")
+        if result.remaining:
             typer.echo("finish it by hand; still different ('-' database, '+' metadata):", err=True)
-    elif remaining:
+    elif _is_never_generated(result.remaining) and result.remaining:
         typer.echo(
             f"wrote nothing: module {module} differs only in what is never generated. Take it"
             " out of the migrations, or drop it in one written by hand (--empty):",
             err=True,
         )
+    elif result.remaining:
+        typer.echo(
+            f"wrote nothing: the generator sees no change in module {module}, but Postgres"
+            " prints a difference. Write the step by hand (--empty):",
+            err=True,
+        )
     else:
         typer.echo(f"module {module}: the migrations already match the metadata")
-    if remaining:
-        _echo_lines(remaining)
+    _echo_lines(result.remaining)
+    _echo_missing_patch_columns(module, result.missing_patch_columns)
+    if result.remaining or result.missing_patch_columns:
         raise typer.Exit(1)
 
 
@@ -299,7 +338,7 @@ def _report(module: str, drift: ModuleDrift) -> bool:
     if drift.own:
         typer.echo(f"module {module}: migrations ('-') and metadata ('+') disagree:", err=True)
         _echo_lines(drift.own)
-        if all(line[2:].startswith("object ") for line in drift.own):
+        if _is_never_generated(drift.own):
             advice = "take these out of the migrations: they are never generated"
         else:
             advice = f"run `erp db revision {module} -m <what_changed>`"
@@ -307,8 +346,9 @@ def _report(module: str, drift: ModuleDrift) -> bool:
     if drift.outside:
         typer.echo(
             f"module {module}: its migrations change what belongs to others"
-            " ('-' added, '+' missing):",
+            " ('-' added, '+' removed):",
             err=True,
         )
         _echo_lines(drift.outside)
-    return bool(drift.own or drift.outside)
+    _echo_missing_patch_columns(module, drift.missing_patch_columns)
+    return bool(drift.own or drift.outside or drift.missing_patch_columns)
