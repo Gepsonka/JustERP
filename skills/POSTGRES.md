@@ -90,9 +90,9 @@ indexes:
     columns: [{ column: posting_date, descending: true }]
 ```
 
-- **Review the generated file.** A rename appears as a drop plus an add, a new `NOT NULL` column needs its rows filled, a type change may need `USING`: finish those by hand, then run `erp db check`.
+- **Review the generated file.** A rename appears as a drop plus an add, a new `NOT NULL` column needs its rows filled, a type change may need `USING`: finish those by hand, remove the `REVIEW` comment, then run `erp db check` (it fails while the comment is there).
 - **A construct the metadata cannot express** needs a new metadata key in `erp_core.schema.compiler`, not a hand-written statement: the drift check refuses what the metadata does not know.
-- **Modules not generated yet** (`HAND_WRITTEN_MODULES` in `erp_cli.schema`) still use `core.create_entity_table(schema, table, is_child)` plus `ALTER TABLE`. Do not add modules to that list.
+- **Modules not generated yet** (`HAND_WRITTEN_MODULES` in `erp_cli.schema`) still use `core.create_entity_table(schema, table, is_child)` plus `ALTER TABLE`. The only new module that may join that list is one with a `ledger` entity, because ledger tables are not generated yet.
 
 **Rules:**
 

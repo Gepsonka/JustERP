@@ -31,8 +31,9 @@ create tables.
    a field may carry a `column` block (`default`, `nullable`) where the
    database differs from the form. An expression may use only the row's own
    columns and built-in functions. Anything the metadata cannot express
-   needs a new metadata key first: the drift check refuses database objects
-   the metadata does not know, so nothing is dropped or added silently.
+   needs a new metadata key first, because the drift check refuses what the
+   metadata does not know (decision 4). Control characters in options, defaults
+   and expressions are refused: nobody would see them in a review.
 3. **Alembic generates, the existing runner applies.** `erp db revision
 <module>` builds a scratch database from the committed migrations, lets
    Alembic's autogenerate compare its tables and columns with the compiled
@@ -48,8 +49,12 @@ create tables.
    same server and read back from the catalogue
    (`erp_core.schema.snapshot`), and any textual difference counts. `erp db
 revision` takes its constraint and index steps from that difference, and
-   `erp db check`, a CI step, fails on it. The check needs no knowledge of
-   Alembic and also finds functions, triggers and views.
+   `erp db check`, a CI step, fails on it. The check also refuses
+   what is never generated: functions, triggers, views, sequences, types,
+   policies, row-level security, rules and extended statistics. It reads the
+   whole database after each module, so a module that changes another module's
+   schema, the kernel, `public` or a schema of its own invention is named too.
+   Not compared: comments, storage options, owners and grants.
 5. **Foreign keys follow the dependency type.** A link to the module itself,
    the kernel or a module in `depends` is a foreign key
    `(tenant_id, <field>)` to `(tenant_id, id)`, with `on_delete: restrict`
@@ -57,8 +62,11 @@ revision` takes its constraint and index steps from that difference, and
    `uses` feature stays a plain `uuid` that the engine validates, because the
    table may not exist. A link to any other module fails `erp build`, `erp
 modules check`, `erp db revision` and `erp db check`. A child table
-   references its parent with `ON DELETE CASCADE` ([ADR 0004](0004-separate-child-tables.md)).
-   Every foreign key has an index.
+   references its parent with `ON DELETE CASCADE`
+   ([ADR 0004](0004-separate-child-tables.md)); its parent must be in the same
+   module. Every foreign key has an index of its own, whatever the field's
+   list, filter and search flags say, so those flags never need a migration. A
+   singleton needs none: it has one row per tenant.
 6. **Field indexes stay with the index manager.** The `(tenant_id, <field>,
 id)` indexes of list and filter fields and the custom-field indexes
    ([ADR 0006](0006-index-management.md)) are created by the metadata sync and
@@ -90,8 +98,10 @@ id)` indexes of list and filter fields and the custom-field indexes
 - Changing a field, an option list, a default or a flag that has a column means
   running `erp db revision` in the same change; CI fails otherwise.
 - Autogenerate cannot tell a rename from a drop and an add, cannot fill new
-  NOT NULL columns and cannot convert data. The generated file says so in a
-  `REVIEW` comment, and the author writes those steps by hand.
+  NOT NULL columns and cannot convert data. Existing rows may also break a
+  narrower option list or a new unique index, check or foreign key. The
+  generated file says so in a `REVIEW` comment, the author finishes those steps
+  by hand, and `erp db check` fails until the comment is gone.
 - A record that others link to can no longer be deleted: the API answers 409.
   Before, the links were left dangling.
 - `erp-cli` depends on Alembic (MIT) and, through it, Mako (MIT). The API and
@@ -107,6 +117,6 @@ id)` indexes of list and filter fields and the custom-field indexes
 ## Open questions
 
 - Fields that a module patch adds to another module's table
-  ([§10.1](/root/ARCHITECTURE#101-entity-patches)) are not generated or checked;
-  no module in this repository does it. `erp db revision` says so when a module
-  has such a patch, and the column is a hand-written step.
+  ([§10.1](/root/ARCHITECTURE#101-entity-patches)) are not generated: the
+  column is a hand-written step. `erp db check` only checks that it exists, not
+  its type or rules. No module in this repository has such a patch.

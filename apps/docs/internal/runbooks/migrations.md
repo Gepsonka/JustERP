@@ -49,12 +49,24 @@ already applied anywhere shared; add a new numbered file instead.
 
   Both commands build a scratch database next to the one `DATABASE_URL` names
   (`<database>_schema_<hex>`, dropped at the end), so the role needs
-  `CREATEDB`; your own database is not touched.
+  `CREATEDB`; your own database is not touched. An interrupted run (Ctrl-C,
+  `SIGTERM`) drops it too. A run that was killed (`SIGKILL`, a crashed machine)
+  leaves it behind. To remove leftovers, make sure no `erp db` command is
+  running, then:
+
+  ```bash
+  psql "$DATABASE_URL" <<'SQL'
+  SELECT format('DROP DATABASE %I', datname) FROM pg_database
+   WHERE datname ~ ('^' || left(current_database(), 40) || '_schema_[0-9a-f]{8}$') \gexec
+  SQL
+  ```
 
 - Review the file before committing it. `REVIEW` comments at the top name what
   a generator cannot decide: a rename shows up as a drop plus an add, a new
-  NOT NULL column needs its rows filled first, a type change may need `USING`.
-  Edit the file, then run `erp db check` again. For a data migration without a
+  NOT NULL column needs its rows filled first, a type change may need `USING`, and existing rows may break a narrower option
+  list or a new unique index, check or foreign key. Edit the file, remove the
+  comment, then run `erp db check` again: it fails while a `REVIEW` comment is
+  left. For a data migration without a
   schema change, `erp db revision <module> -m <what> --empty` writes an empty
   file.
 - Modules listed in `HAND_WRITTEN_MODULES`

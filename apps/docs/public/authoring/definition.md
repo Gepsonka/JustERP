@@ -47,8 +47,8 @@ required; everything else unlocks a capability:
 
 ## Entities (`metadata/entities/*.yaml`)
 
-Validated by `schemas/entity.schema.json`, then normalized by the sync
-(`_normalize_field`). The entity key is always `Module.Entity`
+Validated by `schemas/entity.schema.json`, which refuses unknown keys, then
+normalized by the sync (`_normalize_field`). The entity key is always `Module.Entity`
 (`quality.QualityCheck`).
 
 | Field           | Type     | What it does                                                                                                                                                |
@@ -66,6 +66,8 @@ Validated by `schemas/entity.schema.json`, then normalized by the sync
 | `title_field`   | string   | Field shown as the document title                                                                                                                           |
 | `search_fields` | string[] | Fields the search endpoint matches                                                                                                                          |
 | `fields`        | object[] | Field definitions (below)                                                                                                                                   |
+| `checks`        | object[] | `{name, expression}`: conditions over the row's own columns (see [Database schema](#database-schema))                                                       |
+| `indexes`       | object[] | `{name, columns, unique?, where?}`: extra indexes (see [Database schema](#database-schema))                                                                 |
 
 Field flags (`_normalize_field`):
 
@@ -84,6 +86,8 @@ Field flags (`_normalize_field`):
 | `personal_data`                 | boolean | `false`                                            | GDPR personal data: replaced by the compliance anonymization job (§19, issue #71) |
 | `in_list_view` / `in_filter`    | boolean | `false`                                            | Shown in lists / offered as a filter                                              |
 | `ignore_user_permissions`       | boolean | `false`                                            | _(link)_ exempt from User Permission scoping                                      |
+| `on_delete`                     | string  | `restrict`                                         | _(link)_ `restrict`, `cascade` or `set_null` when the linked record is deleted    |
+| `column`                        | mapping | —                                                  | `{default, nullable}` where the database column differs from the field            |
 
 Field types: `data`, `text`, `long_text`, `rich_text`, `int`, `decimal`,
 `currency`, `percent`, `quantity`, `check`, `date`, `datetime`, `time`,
@@ -294,7 +298,9 @@ indexes:
 
 Names start with `ck_`, `ix_` or `uq_` and have at most 63 characters.
 Expressions may use the entity's own columns and Postgres's built-in
-functions. The single-field indexes behind lists and filters are not listed
+functions. Options, defaults and expressions may not contain tabs, line breaks
+or other control characters inside a text. A `table` field needs a child entity
+of the same module. The single-field indexes behind lists and filters are not listed
 here: the platform creates them for `in_list_view`, `in_filter` and
 `search_fields`.
 
@@ -313,8 +319,7 @@ uv run erp db check quality                           # fails when metadata and 
 The commands compare the two on a temporary database on the server
 `DATABASE_URL` names. Review the file before you commit it: the generator
 cannot tell a renamed field from a dropped and an added one, nor fill a new
-required column, and marks such steps with a `REVIEW` comment. Finish them by
-hand and run `erp db check` again. Migrations hold plain DDL and data
+required column, and marks such steps with a `REVIEW` comment. Finish them by hand, remove the comment and run `erp db check` again. Migrations hold plain DDL and data
 statements: tables, constraints and indexes, no functions or triggers.
 
 The platform verifies every migration's checksum before applying any of them
@@ -322,8 +327,10 @@ and records each application in the module-migration ledger. Expand/contract
 discipline: add the new shape first, migrate data, remove the old shape in a
 later migration.
 
-Columns that a patch adds to another module's table are not generated; write
-the `ALTER TABLE ... ADD COLUMN` by hand.
+A module's migrations may change its own schema only. The one exception is a
+column that a patch adds to another module's table: it is not generated, so
+write the `ALTER TABLE ... ADD COLUMN` by hand (`erp db check` reports it while
+it is missing).
 
 ## Demo data (`demo/*.yaml`, optional)
 
