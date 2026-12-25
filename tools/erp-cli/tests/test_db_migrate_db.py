@@ -16,9 +16,10 @@ from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 import asyncpg
+import erp_cli.db as db_module
 import pytest
 from erp_cli.cli import app
-from erp_cli.db import PlatformMigrationError, apply_platform_migrations
+from erp_cli.db import PlatformMigrationError, apply_platform_migrations, ensure_database
 from typer.testing import CliRunner
 
 pytestmark = pytest.mark.db
@@ -46,7 +47,8 @@ def scratch_url(admin_dsn: str) -> Iterator[str]:
         yield _with_database(admin_dsn, name)
     finally:
         asyncio.run(_admin(admin_dsn, f'drop database if exists "{name}" with (force)'))
-        asyncio.run(_admin(admin_dsn, f'drop database if exists "{name}_identity" with (force)'))
+        for suffix in ("_identity", "_signin"):
+            asyncio.run(_admin(admin_dsn, f'drop database if exists "{name}{suffix}" with (force)'))
 
 
 async def _apply(url: str, directory: Path) -> list[str]:
@@ -63,6 +65,23 @@ async def _fetch(url: str, query: str) -> list[asyncpg.Record]:
         return list(await conn.fetch(query))
     finally:
         await conn.close()
+
+
+def _localhost_alias(url: str) -> str:
+    """The same database through ``localhost`` instead of ``127.0.0.1``."""
+    parts = urlsplit(url)
+    if parts.hostname != "127.0.0.1":
+        pytest.skip("the test database is not on 127.0.0.1")
+    return urlunsplit(parts._replace(netloc=parts.netloc.replace("127.0.0.1", "localhost")))
+
+
+async def _database_exists(url: str) -> bool:
+    try:
+        conn = await asyncpg.connect(url)
+    except asyncpg.InvalidCatalogNameError:
+        return False
+    await conn.close()
+    return True
 
 
 def _tiny(tmp_path: Path) -> Path:
@@ -291,3 +310,120 @@ def test_an_applied_file_missing_on_disk_only_warns(scratch_url: str, tmp_path: 
 
     assert warnings == ["migration 0002_seed.sql is recorded as applied but missing on disk"]
     assert len(asyncio.run(_fetch(scratch_url, "select 1 from t"))) == 2
+
+
+@pytest.mark.parametrize("how", ["option", "environment"])
+def test_cli_migrates_the_identity_database_the_override_names(
+    runner: CliRunner, scratch_url: str, tmp_path: Path, how: str
+) -> None:
+    identity_url = f"{scratch_url}_signin"
+    args = ["db", "migrate", "--migrations-dir", str(_tiny(tmp_path))]
+    env = {"DATABASE_URL": scratch_url}
+    if how == "option":
+        args += ["--identity-database-url", identity_url]
+    else:
+        env["IDENTITY_DATABASE_URL"] = identity_url
+
+    result = runner.invoke(app, args, env=env)
+
+    assert result.exit_code == 0, result.output
+    assert f"identity: created database '{urlsplit(identity_url).path[1:]}'" in result.output
+    tables = asyncio.run(
+        _fetch(identity_url, "select tablename from pg_tables where schemaname = 'identity'")
+    )
+    assert {row["tablename"] for row in tables} >= {"user", "session"}
+    assert not asyncio.run(_database_exists(f"{scratch_url}_identity"))
+
+
+def test_cli_migrate_refuses_an_identity_url_naming_the_main_database(
+    runner: CliRunner, scratch_url: str, tmp_path: Path
+) -> None:
+    result = runner.invoke(
+        app,
+        ["db", "migrate", "--migrations-dir", str(_tiny(tmp_path))],
+        env={"DATABASE_URL": scratch_url, "IDENTITY_DATABASE_URL": _localhost_alias(scratch_url)},
+    )
+
+    assert result.exit_code == 1
+    assert "names the main database" in result.output
+    # Refused before the first step: nothing was migrated.
+    [row] = asyncio.run(_fetch(scratch_url, "select to_regclass('public.t') as t"))
+    assert row["t"] is None
+
+
+def test_cli_migrate_refuses_an_identity_database_that_holds_the_kernel(
+    runner: CliRunner, scratch_url: str, tmp_path: Path
+) -> None:
+    identity_url = f"{scratch_url}_signin"
+    asyncio.run(ensure_database(identity_url))
+    asyncio.run(_fetch(identity_url, "create schema core"))
+
+    result = runner.invoke(
+        app,
+        ["db", "migrate", "--migrations-dir", str(_tiny(tmp_path))],
+        env={"DATABASE_URL": scratch_url, "IDENTITY_DATABASE_URL": identity_url},
+    )
+
+    assert result.exit_code == 1
+    assert "names the main database" in result.output
+
+
+def test_cli_reset_refuses_an_identity_url_naming_the_main_database(
+    runner: CliRunner, scratch_url: str, tmp_path: Path
+) -> None:
+    directory = _tiny(tmp_path)
+    asyncio.run(_apply(scratch_url, directory))
+    asyncio.run(_fetch(scratch_url, "insert into t values (42) returning id"))
+
+    result = runner.invoke(
+        app,
+        ["db", "reset", "--yes", "--migrations-dir", str(directory)],
+        env={"DATABASE_URL": scratch_url, "IDENTITY_DATABASE_URL": _localhost_alias(scratch_url)},
+    )
+
+    assert result.exit_code == 1
+    assert "names the main database" in result.output
+    assert sorted(row["id"] for row in asyncio.run(_fetch(scratch_url, "select id from t"))) == [
+        1,
+        42,
+    ]
+
+
+def test_cli_reset_clears_the_identity_database(
+    runner: CliRunner, scratch_url: str, tmp_path: Path
+) -> None:
+    directory = _tiny(tmp_path)
+    env = {"DATABASE_URL": scratch_url}
+    assert (
+        runner.invoke(app, ["db", "migrate", "--migrations-dir", str(directory)], env=env).exit_code
+        == 0
+    )
+    identity_url = f"{scratch_url}_identity"
+    asyncio.run(_fetch(identity_url, "create table public.reset_marker (id int)"))
+
+    result = runner.invoke(
+        app, ["db", "reset", "--yes", "--migrations-dir", str(directory)], env=env
+    )
+
+    assert result.exit_code == 0, result.output
+    assert f"database '{urlsplit(identity_url).path[1:]}' recreated" in result.output
+    [row] = asyncio.run(
+        _fetch(
+            identity_url,
+            "select to_regclass('public.reset_marker') as marker,"
+            " to_regclass('identity.user') as users",
+        )
+    )
+    assert row["marker"] is None
+    assert row["users"] is not None
+
+
+def test_ensure_database_uses_an_existing_database_without_the_maintenance_one(
+    scratch_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def _no_maintenance(url: str, database: str) -> str:
+        raise AssertionError(f"connected to the maintenance database {database!r}")
+
+    monkeypatch.setattr(db_module, "_with_database", _no_maintenance)
+
+    assert asyncio.run(ensure_database(scratch_url)) is False

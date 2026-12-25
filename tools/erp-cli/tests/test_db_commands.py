@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 import erp_cli.db as db_module
@@ -12,6 +13,7 @@ from erp_cli.db import (
     MigrationState,
     PlatformMigrationError,
     discover_platform_migrations,
+    ensure_database,
     migration_status,
     pg_prove_command,
     require_local_database,
@@ -191,6 +193,38 @@ def test_reset_command_refuses_a_remote_host_before_touching_it(runner: CliRunne
 
     assert result.exit_code == 1
     assert "local development databases only" in result.output
+
+
+def test_reset_refuses_a_remote_identity_database_before_touching_anything(
+    runner: CliRunner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def _touched(*_: object) -> None:
+        raise AssertionError("reset touched a database")
+
+    monkeypatch.setattr(db_module, "reset_database", _touched)
+    monkeypatch.setattr(db_module, "refuse_identity_on_main", _touched)
+    result = runner.invoke(
+        app,
+        [
+            "db",
+            "reset",
+            "--yes",
+            "--database-url",
+            "postgresql://u:p@127.0.0.1:1/justerp_scratch",
+            "--identity-database-url",
+            "postgresql://u:p@db.example.com/justerp_identity",
+        ],
+    )
+
+    assert result.exit_code == 1
+    assert "refusing to reset a database on db.example.com" in result.output
+
+
+@pytest.mark.parametrize("database", ["bad-name", 'x"; drop database justerp; --', ""])
+def test_ensure_database_refuses_an_unsafe_name(database: str) -> None:
+    # Port 1 on loopback: the refusal comes before any connection attempt.
+    with pytest.raises(PlatformMigrationError, match="refusing to create database"):
+        asyncio.run(ensure_database(f"postgresql://u:p@127.0.0.1:1/{database}"))
 
 
 def test_pg_prove_runs_locally_when_installed(tmp_path: Path) -> None:

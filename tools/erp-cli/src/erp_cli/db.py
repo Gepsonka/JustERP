@@ -41,7 +41,7 @@ import typer
 from erp_core.data import Table, insert
 from erp_core.data.publish import publishing_transaction
 from erp_core.db import resolve_database_url
-from erp_core.identity import identity_database_url
+from erp_core.identity import IDENTITY_DATABASE_SUFFIX, identity_database_url
 
 from erp_cli.common import repo_root
 
@@ -383,21 +383,103 @@ async def reset_database(database_url: str) -> None:
 async def ensure_database(database_url: str) -> bool:
     """Create the database ``database_url`` names when it is missing; ``True`` if created.
 
-    Runs on the instance's ``postgres`` maintenance database with the same
-    credentials, so the creating role owns the new database (issue #362:
-    the identity database next to the main one).
+    Connects to the database itself first, so a database created beforehand
+    (an operator without ``CREATEDB``) needs no access to anything else.
+    Only when it does not exist does this connect to the instance's
+    ``postgres`` maintenance database with the same credentials and create
+    it, so the creating role owns it (issue #362: the identity database next
+    to the main one).
     """
     database = _database_of(database_url)
     if not _SAFE_DATABASE_RE.match(database):
         raise PlatformMigrationError(f"refusing to create database {database!r}: not a plain name")
+    try:
+        existing = await asyncpg.connect(database_url)
+    except asyncpg.InvalidCatalogNameError:
+        pass
+    else:
+        await existing.close()
+        return False
     maintenance = await asyncpg.connect(_with_database(database_url, "postgres"))
     try:
-        if await maintenance.fetchval("select 1 from pg_database where datname = $1", database):
-            return False
         await maintenance.execute(f'create database "{database}"')
     finally:
         await maintenance.close()
     return True
+
+
+@dataclass(frozen=True, slots=True)
+class _ServerFacts:
+    """Where a connection landed: the instance, the database, whether it holds ``core``."""
+
+    system_identifier: int | None
+    address: str | None
+    port: int | None
+    database: str
+    has_core: bool
+
+    def same_database(self, other: _ServerFacts) -> bool:
+        """Whether both name one database; unknown facts never count as equal."""
+        if self.database != other.database:
+            return False
+        if self.system_identifier is not None and other.system_identifier is not None:
+            return self.system_identifier == other.system_identifier
+        return self.address is not None and (self.address, self.port) == (
+            other.address,
+            other.port,
+        )
+
+
+async def _server_facts(database_url: str) -> _ServerFacts | None:
+    """The facts of the database ``database_url`` names; ``None`` when it does not exist."""
+    try:
+        conn = await asyncpg.connect(database_url)
+    except asyncpg.InvalidCatalogNameError:
+        return None
+    try:
+        try:
+            system_identifier = await conn.fetchval(
+                "select system_identifier from pg_control_system()"
+            )
+        except asyncpg.InsufficientPrivilegeError:
+            system_identifier = None
+        [row] = await conn.fetch(
+            "select host(inet_server_addr()) as address, inet_server_port() as port,"
+            " current_database() as database,"
+            " exists (select 1 from pg_namespace where nspname = 'core') as has_core"
+        )
+    finally:
+        await conn.close()
+    return _ServerFacts(
+        system_identifier=system_identifier,
+        address=row["address"],
+        port=row["port"],
+        database=row["database"],
+        has_core=row["has_core"],
+    )
+
+
+async def refuse_identity_on_main(database_url: str, identity_url: str) -> None:
+    """Refuse an identity database URL that names the main database.
+
+    Compares where both URLs land (the instance's system identifier when it
+    is readable, else the server address and port, and the database name),
+    so an alias such as ``localhost`` for ``127.0.0.1`` is caught too. A
+    target that already holds the kernel's ``core`` schema is refused as
+    well, which covers connections whose server facts are unknown (Unix
+    sockets without access to ``pg_control_system``).
+    """
+    identity = await _server_facts(identity_url)
+    if identity is None:
+        return
+    main = await _server_facts(database_url)
+    if identity.has_core or (main is not None and main.same_database(identity)):
+        raise PlatformMigrationError(
+            f"the identity database URL names the main database {identity.database!r}:"
+            " the sign-in service's tables need a database of their own"
+            " (IDENTITY_DATABASE_URL / --identity-database-url, default"
+            f" <main>{IDENTITY_DATABASE_SUFFIX})"
+        )
 
 
 def _db_root() -> Path:
@@ -429,6 +511,9 @@ def _run_migrate(database_url: str, migrations_dir: Path, identity_url: str = ""
         ("identity", identity, _identity_migrations_dir()),
     ):
         try:
+            # Before each step: after the platform step the main database
+            # holds `core`, which catches an identity URL with unknown facts.
+            asyncio.run(refuse_identity_on_main(database_url, identity))
             if label == "identity" and asyncio.run(ensure_database(url)):
                 typer.echo(f"identity: created database {_database_of(url)!r}")
             result = asyncio.run(_migrate(url, directory))
@@ -536,6 +621,14 @@ def reset(
             " All their data is lost",
             abort=True,
         )
+    try:
+        asyncio.run(refuse_identity_on_main(url, identity))
+    except PlatformMigrationError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    except (OSError, asyncpg.PostgresError) as exc:
+        typer.echo(f"error: cannot reach the databases to reset: {exc}", err=True)
+        raise typer.Exit(1) from exc
     for name, target in ((database, url), (identity_database, identity)):
         try:
             asyncio.run(reset_database(target))
