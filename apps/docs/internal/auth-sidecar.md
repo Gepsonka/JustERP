@@ -65,11 +65,17 @@ with `JWT_JWKS_URL`, `JWT_ISS` and `JWT_AUD`. The payload is the user's
 `roles` or `scopes`, `platform_admin`; `erp_core.kernel.claims`, the single
 place claims are built): the sidecar's JWT payload callback calls the API's
 `GET /internal/v1/token-claims/{user_id}` at `ENGINE_INTERNAL_URL` with
-`Authorization: Bearer <AUTH_INTERNAL_SECRET>`. The API
-compares the secret in constant time, answers 503 while it is unset and 401
-on a wrong one, and leaves the route out of its OpenAPI document; the web
-proxies never route it. A failed call fails the token request: a token is
-never issued with an empty claim set. The web client fetches a fresh token before
+`Authorization: Bearer <AUTH_INTERNAL_SECRET>`. That URL is the API's
+internal listener (`ENGINE_INTERNAL_HOST`/`ENGINE_INTERNAL_PORT`, 8003 in
+compose and Helm), a port of its own that the API binds at startup (a taken
+port stops it) and that deployments never publish or route; the public API
+port answers 404 for `/internal/*`. The API compares the secret in constant
+time and answers 503 while it is unset and 401 on a wrong one. The sidecar
+accepts only the claims shape the engine builds (`tenant_id` a UUID or
+absent, `principal_type` `user` or `service`, `roles`/`scopes` string
+arrays, `platform_admin` a boolean, no other keys). A failed call or any
+other answer fails the token request: a token is never issued with an
+empty or forged claim set. The web client fetches a fresh token before
 expiry and after `POST /api/v1/session/switch-tenant`. Public BetterAuth
 endpoints include `/auth/sign-in/email`, `/auth/get-session`,
 `/auth/token`, `/auth/sign-out` and `/auth/jwks`.
@@ -101,8 +107,10 @@ endpoints include `/auth/sign-in/email`, `/auth/get-session`,
 - `core."user".id` and `core.service_account.auth_user_id` hold the
   sidecar's user ids, without a foreign key across databases: the kernel
   write hook `erp_core.kernel.access_guards.require_identity_user` refuses
-  a `core."user"` insert whose id the directory does not know, and deleting
-  an identity user through the engine deletes its kernel rows too.
+  a `core."user"` insert whose id the directory does not know. Only
+  `core."user"` is checked (nothing writes service accounts yet; their
+  writer adds the same hook), and nothing cascades: deleting a user here
+  leaves its kernel rows, which the engine removes explicitly.
 - Tests and seeds create users without the sidecar. pgTAP runs on the main
   database only and inserts `core."user"` rows directly. Python tests use
   `erp_core.testing.create_identity_user(conn, user_id, email,
@@ -211,22 +219,22 @@ on `/auth/reset-password`.
 
 ## Environment
 
-| Variable                                                 | Meaning                                                                              |
-| -------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `AUTH_HOST`, `AUTH_PORT`                                 | Public listener (default `127.0.0.1:8001`)                                           |
-| `AUTH_INTERNAL_HOST`, `AUTH_INTERNAL_PORT`               | Internal listener (default `127.0.0.1:8002`); keep it private                        |
-| `AUTH_TRUSTED_PROXIES`                                   | Peers whose `X-Forwarded-For` is believed (addresses or IPv4 CIDRs, comma-separated) |
-| `AUTH_DATABASE_URL`                                      | Identity database URL with the `erp_auth` role (`.../justerp_identity`)              |
-| `ENGINE_INTERNAL_URL`                                    | API base URL for `/internal/v1/token-claims` (required once the secret is set)       |
-| `AUTH_PUBLIC_URL`                                        | Web origin the browser reaches `/auth/` on                                           |
-| `AUTH_WEB_URL`                                           | Where links in mail land (defaults to `AUTH_PUBLIC_URL`)                             |
-| `AUTH_TRUSTED_ORIGINS`                                   | Extra allowed origins, comma-separated                                               |
-| `AUTH_SECRET`                                            | BetterAuth secret (required)                                                         |
-| `AUTH_INTERNAL_SECRET`                                   | Bearer for both internal APIs; also set on the API, worker and CLI                   |
-| `AUTH_SIGNUP_ENABLED`, `AUTH_REQUIRE_EMAIL_VERIFICATION` | Public sign-up (default false), email verification (default true)                    |
-| `AUTH_SIGN_IN_RATE_LIMIT`                                | Sign-in attempts per client address per minute (default 10), shared by replicas      |
-| `JWT_ISS`, `JWT_AUD`                                     | Issuer and audience; `JWT_ISS` must match the API's value                            |
-| `JUSTERP_SMTP_*`                                         | Mail relay, shared with notifications                                                |
+| Variable                                                 | Meaning                                                                                       |
+| -------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `AUTH_HOST`, `AUTH_PORT`                                 | Public listener (default `127.0.0.1:8001`)                                                    |
+| `AUTH_INTERNAL_HOST`, `AUTH_INTERNAL_PORT`               | Internal listener (default `127.0.0.1:8002`); keep it private                                 |
+| `AUTH_TRUSTED_PROXIES`                                   | Peers whose `X-Forwarded-For` is believed (addresses or IPv4 CIDRs, comma-separated)          |
+| `AUTH_DATABASE_URL`                                      | Identity database URL with the `erp_auth` role (`.../justerp_identity`)                       |
+| `ENGINE_INTERNAL_URL`                                    | The API's internal listener for `/internal/v1/token-claims` (required once the secret is set) |
+| `AUTH_PUBLIC_URL`                                        | Web origin the browser reaches `/auth/` on                                                    |
+| `AUTH_WEB_URL`                                           | Where links in mail land (defaults to `AUTH_PUBLIC_URL`)                                      |
+| `AUTH_TRUSTED_ORIGINS`                                   | Extra allowed origins, comma-separated                                                        |
+| `AUTH_SECRET`                                            | BetterAuth secret (required)                                                                  |
+| `AUTH_INTERNAL_SECRET`                                   | Bearer for both internal APIs; also set on the API, worker and CLI                            |
+| `AUTH_SIGNUP_ENABLED`, `AUTH_REQUIRE_EMAIL_VERIFICATION` | Public sign-up (default false), email verification (default true)                             |
+| `AUTH_SIGN_IN_RATE_LIMIT`                                | Sign-in attempts per client address per minute (default 10), shared by replicas               |
+| `JWT_ISS`, `JWT_AUD`                                     | Issuer and audience; `JWT_ISS` must match the API's value                                     |
+| `JUSTERP_SMTP_*`                                         | Mail relay, shared with notifications                                                         |
 
 Engine side: `AUTH_INTERNAL_URL` (default `http://127.0.0.1:8002`, where
 the API, the worker, the `erp` CLI (`erp tenant create --auth-internal-url`),

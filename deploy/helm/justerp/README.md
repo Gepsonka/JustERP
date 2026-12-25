@@ -88,7 +88,9 @@ migration creates `erp_auth` only when it is missing, and then with the
 local-development password `postgres`; a role that already exists keeps
 your password, so there is never a window with a known password (and the
 application role needs neither `CREATEROLE` nor, with the identity
-database pre-created, `CREATEDB`):
+database pre-created, `CREATEDB`; the hook then connects to the identity
+database directly and needs no access to the `postgres` maintenance
+database):
 
 ```sql
 -- As an administrator, before `helm install`:

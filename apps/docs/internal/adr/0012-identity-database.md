@@ -59,17 +59,23 @@ the whole main database once per-component grants were gone.
    newest first, never the token) and `POST /users/{id}/revoke-sessions`,
    next to the existing user administration endpoints.
 5. **The sidecar gets token claims only from the engine's internal
-   endpoint**, `GET /internal/v1/token-claims/{user_id}` on the API
-   (`ENGINE_INTERNAL_URL`), built by `erp_core.kernel.claims`. A failed call
-   fails the token; it never yields an empty claim set.
+   endpoint**, `GET /internal/v1/token-claims/{user_id}` on the API's
+   internal listener (`ENGINE_INTERNAL_PORT`, its own port, never the
+   public one; the sidecar's `ENGINE_INTERNAL_URL`), built by
+   `erp_core.kernel.claims`. The sidecar checks the answer's shape strictly.
+   A failed call or a malformed answer fails the token; it never yields an
+   empty claim set.
 6. **Both directions authenticate with the shared `AUTH_INTERNAL_SECRET`**
    (bearer, compared in constant time, refused while unset). Neither
    internal API is routed to browsers.
-7. **The link from `core."user"` (and `core.service_account.auth_user_id`)
-   to the identity user is checked in code**, a kernel write hook that asks
-   the directory whether the id exists before the insert, instead of a
-   foreign key across databases. Deleting an identity user through the
-   engine deletes the kernel rows too (formerly `ON DELETE CASCADE`).
+7. **The link from `core."user"` to the identity user is checked in
+   code**, a kernel write hook that asks the directory whether the id exists
+   before the insert, instead of a foreign key across databases.
+   `core.service_account.auth_user_id` is not checked: nothing writes it
+   yet, and its writer adds the same hook. Nothing cascades across the
+   databases (formerly `ON DELETE CASCADE`): deleting a user in the sidecar
+   leaves its kernel rows, and the engine has no user deletion that would
+   need one. Kernel rows are removed explicitly.
 
 ## Alternatives considered
 
@@ -99,11 +105,14 @@ the whole main database once per-component grants were gone.
   (`erp_core.kernel.invitations`), recipient addresses for notifications and
   the token claims (`erp_core.kernel.claims`).
 - The API, the worker and the `erp` CLI need `AUTH_INTERNAL_URL` and
-  `AUTH_INTERNAL_SECRET`; the sidecar needs `ENGINE_INTERNAL_URL` and
+  `AUTH_INTERNAL_SECRET`; the API needs `ENGINE_INTERNAL_PORT` (one
+  worker process per address, because the listener lives in the API
+  process); the sidecar needs `ENGINE_INTERNAL_URL` and
   `AUTH_DATABASE_URL` on the identity database. Sign-in depends on the API
   being up (claims), and user lookups depend on the sidecar.
 - The `core."user"` -> identity link is no longer enforced by Postgres:
-  rows written by raw SQL outside the engine can point at unknown users.
+  rows written by raw SQL outside the engine can point at unknown users,
+  and kernel rows outlive an identity user deleted in the sidecar.
   The single write path (#356) is what keeps the invariant.
 - Backups and restores cover two databases, taken together.
 - Pre-release: the old `identity` schema of the main database is dropped

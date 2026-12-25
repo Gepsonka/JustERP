@@ -55,8 +55,8 @@ invitations_unsafe_auth_configuration` unless sign-up is disabled
   ([ADR 0012](../adr/0012-identity-database.md)), so there is no foreign key:
   the kernel write hook `require_identity_user`
   (`erp_core.kernel.access_guards`) refuses a `core.user` insert whose id
-  the sidecar does not know, and deleting the identity user through the
-  engine deletes the kernel rows too.
+  the sidecar does not know. Nothing cascades: deleting the identity user in
+  the sidecar leaves the kernel rows, which are removed explicitly.
   One pending row per (tenant, email) (`uq_invitation_pending_email`):
   re-inviting refreshes the row. No token is generated or stored; the
   accept call is authenticated by the invitee's verified JWT email.

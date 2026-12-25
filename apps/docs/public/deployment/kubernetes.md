@@ -24,7 +24,10 @@ modules, and module defaults. `my-env-values.yaml` is yours: the public URL
 (`publicUrl`, which the sidecar issues tokens for as `<publicUrl>/auth`),
 S3, host, TLS, the sidecar's SMTP relay. The ingress routes `/api` to the
 api, `/auth` to the sidecar's public listener and everything else to the
-web app; the sidecar's internal listener stays inside the cluster.
+web app. The sidecar's internal listener and the api's internal listener
+(token claims for the sidecar, Service `<release>-api-internal`) stay inside
+the cluster. Because the api's internal listener runs in each api process,
+api pods run one worker process each: scale with replicas, not workers.
 See the [chart README](https://github.com/Gepsonka/JustERP/tree/master/deploy/helm/justerp#readme)
 for the full values reference.
 
@@ -60,10 +63,13 @@ CREATE ROLE justerp  LOGIN PASSWORD '<strong secret>';
 CREATE ROLE erp_auth LOGIN PASSWORD '<strong secret>';
 CREATE DATABASE justerp          OWNER justerp;
 CREATE DATABASE justerp_identity OWNER justerp;
--- erp_auth may connect to the identity database only (the identity
--- migration revokes PUBLIC's CONNECT there and grants it to erp_auth):
-REVOKE CONNECT ON DATABASE justerp FROM PUBLIC;
 ```
+
+`erp_auth` may then connect to the identity database only. The migrate
+job does that for you: the identity migration revokes `PUBLIC`'s `CONNECT`
+on the identity database and grants it to `erp_auth`, and platform
+migration `0071_main_database_connect.sql` revokes `PUBLIC`'s `CONNECT` on
+the main database and grants it to the application role.
 
 Put the role URLs in the Secrets below. Behind PgBouncer use transaction
 mode.

@@ -246,8 +246,9 @@ async def _actor_labels(engine: EngineHandle, user_ids: Sequence[UUID]) -> dict[
 
     Returns ``{str(id): display_name or None}``; unknown ids are absent so
     callers fall back to ``"Someone"`` instead of showing a raw UUID.
-    Email is not readable here (``identity.user`` is invisible to the engine
-    role), so the label is the ``core.\"user\".display_name`` when set.
+    Email is not read here (it lives in the sign-in service's own database,
+    reached only through its internal API), so the label is the
+    ``core.\"user\".display_name`` when set.
     """
     unique = list(dict.fromkeys(user_ids))
     if not unique:
