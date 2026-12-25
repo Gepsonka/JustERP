@@ -65,7 +65,6 @@ HAND_WRITTEN_MODULES: Final = frozenset(
         "reporting",
         "sales",
         "tax_hu",
-        "webhooks",
     }
 )
 

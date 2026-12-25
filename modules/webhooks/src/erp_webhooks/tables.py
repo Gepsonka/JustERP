@@ -30,7 +30,7 @@ WEBHOOK_SUBSCRIPTION: Final = Table(
 )
 WEBHOOK_SECRET: Final = Table(
     "webhooks.webhook_secret",
-    columns=("secret_cipher", "rotated_at"),
+    columns=("secret_cipher", "created_at", "rotated_at"),
     key=("subscription_id",),
 )
 DELIVERY_LOG: Final = Table(
@@ -47,6 +47,7 @@ DELIVERY_LOG: Final = Table(
         "last_status_code",
         "last_error",
         "last_response",
+        "created_at",
         "updated_at",
     ),
 )
@@ -59,7 +60,7 @@ async def store_secret(
     await upsert(
         connection,
         WEBHOOK_SECRET,
-        {"subscription_id": subscription_id, "secret_cipher": cipher},
+        {"subscription_id": subscription_id, "secret_cipher": cipher, "created_at": NOW},
         conflict=["subscription_id"],
         update={"secret_cipher": Excluded(), "rotated_at": NOW},
         tenant_id=tenant_id,

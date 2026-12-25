@@ -1,0 +1,42 @@
+# yaml-language-server: $schema=../../../../schemas/table.schema.json
+# It holds status codes and shortened errors and responses, never a secret.
+table: webhooks.delivery_log
+description: The retry ledger admins read, one row per subscription and event
+columns:
+  # No link: the log outlives its subscription, and deleting one parks its
+  # pending rows as dead (erp_webhooks.cleanup).
+  - { name: subscription_id, type: uuid, required: true }
+  - { name: event_id, type: uuid, required: true }
+  - { name: delivery_id, type: uuid, required: true }
+  - { name: event_type, type: data, required: true }
+  - { name: payload, type: json, default: {} }
+  - name: status
+    type: select
+    options: { choices: [pending, failed, succeeded, dead] }
+    default: pending
+  - { name: attempts, type: int, default: 0 }
+  - { name: next_attempt_at, type: datetime }
+  - { name: last_status_code, type: int }
+  - { name: last_error, type: text }
+  - { name: last_response, type: text }
+  - { name: created_at, type: datetime, required: true }
+  - { name: updated_at, type: datetime, required: true }
+checks:
+  - name: ck_delivery_log_attempts
+    expression: attempts >= 0
+indexes:
+  - name: uq_delivery_log_delivery_id
+    columns: [delivery_id]
+    unique: true
+  # An event reaches a subscription once.
+  - name: uq_delivery_log_subscription_event
+    columns: [subscription_id, event_id]
+    unique: true
+  - name: ix_delivery_log_subscription
+    columns:
+      - subscription_id
+      - { column: created_at, descending: true }
+      - { column: delivery_id, descending: true }
+  - name: ix_delivery_log_retry
+    columns: [status, next_attempt_at]
+    where: status IN ('pending', 'failed')
