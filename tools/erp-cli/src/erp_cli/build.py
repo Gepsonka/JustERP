@@ -34,6 +34,7 @@ from erp_core.modules.features import (
 )
 from erp_core.modules.manifest import ModuleManifest, load_manifest, validate_against_schema
 from erp_core.modules.resolver import resolve, resolve_auto_install
+from erp_core.schema import SchemaError, check_module_links
 from packaging.requirements import Requirement
 from packaging.specifiers import SpecifierSet
 from packaging.version import Version
@@ -1198,13 +1199,15 @@ def check_api_prefix_collisions(order: list[str], fetched: dict[str, FetchedModu
 
 
 def check_metadata(fetched: dict[str, FetchedModule]) -> None:
-    """Statically check metadata: entities parse, patch targets resolve.
+    """Statically check metadata: entities parse, links and patch targets resolve.
 
     This is the offline half of ``metadata compile --check``: it catches
-    unknown patch targets and unparsable files without a database. The full
+    unknown patch targets, links to modules the linking module does not
+    declare (issue #365) and unparsable files without a database. The full
     compile still runs in the ``migrate`` job and CI.
     """
     entities: dict[str, Path] = {}
+    definitions: dict[str, dict[str, Any]] = {}
     views: dict[str, Path] = {}
     for name in sorted(fetched):
         source_dir = fetched[name].source_dir
@@ -1226,6 +1229,7 @@ def check_metadata(fetched: dict[str, FetchedModule]) -> None:
                     f"Entity {key} is defined twice ({entities[key]} and {entity_file})."
                 )
             entities[key] = entity_file
+            definitions[key] = data
         for view_file in sorted((source_dir / "metadata" / "views").glob("*.yaml")):
             data = _read_yaml_mapping(view_file, what="View metadata")
             view = data.get("view")
@@ -1243,6 +1247,11 @@ def check_metadata(fetched: dict[str, FetchedModule]) -> None:
             if key in views:
                 raise BuildError(f"View {key} is defined twice ({views[key]} and {view_file}).")
             views[key] = view_file
+    for manifest in _load_fetched_manifests(fetched).values():
+        try:
+            check_module_links(manifest, definitions)
+        except SchemaError as exc:
+            raise BuildError(f"distribution build failed: {exc}") from exc
     for name in sorted(fetched):
         source_dir = fetched[name].source_dir
         schema_file = find_schema(source_dir, PATCH_SCHEMA_FILENAME)
