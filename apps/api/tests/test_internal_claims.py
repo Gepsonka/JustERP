@@ -97,7 +97,7 @@ async def test_a_taken_port_is_a_startup_error(taken_port: int) -> None:
 
 
 async def test_the_api_refuses_to_start_when_the_internal_port_is_taken(taken_port: int) -> None:
-    app = create_app(ApiSettings(ENGINE_INTERNAL_HOST=HOST, ENGINE_INTERNAL_PORT=taken_port))
+    app = create_app(ApiSettings(engine_internal_host=HOST, engine_internal_port=taken_port))
     with pytest.raises(RuntimeError, match="ENGINE_INTERNAL_PORT"):
         async with app.router.lifespan_context(app):
             pytest.fail("the API started without its internal listener")
@@ -122,7 +122,7 @@ async def test_the_api_lifespan_runs_the_internal_listener(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("AUTH_INTERNAL_SECRET", SECRET)
-    app = create_app(ApiSettings(ENGINE_INTERNAL_HOST=HOST, ENGINE_INTERNAL_PORT=0))
+    app = create_app(ApiSettings(engine_internal_host=HOST, engine_internal_port=0))
     async with app.router.lifespan_context(app):
         port = app.state.internal_listener.port
         async with httpx.AsyncClient(base_url=f"http://{HOST}:{port}") as http:
