@@ -1,0 +1,66 @@
+import { useUiStore } from "@justerp/engine";
+import { QueryClient } from "@tanstack/react-query";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { applyTenantTheme } from "../theme/tenantTheme.js";
+import { clearUserTraces } from "./signOutCleanup.js";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  window.localStorage.clear();
+});
+
+describe("clearUserTraces", () => {
+  it("drops loaded records, also those of a request still under way", async () => {
+    const client = new QueryClient();
+    client.setQueryData(["resource", "crm.Customer"], { items: [{ id: "secret" }] });
+    let answer: (value: string) => void = () => undefined;
+    const late = client
+      .query({
+        queryKey: ["late"],
+        queryFn: () => new Promise<string>((resolve) => (answer = resolve)),
+      })
+      .catch(() => undefined);
+
+    await clearUserTraces(client);
+    answer("secret");
+    await late;
+
+    expect(client.getQueryCache().getAll()).toEqual([]);
+  });
+
+  it("removes the company theme and per-user choices, keeps the device's mode and language", async () => {
+    const storage = window.localStorage;
+    storage.setItem("justerp-tenant-theme:tenant-1", "{}");
+    storage.setItem("justerp-last-tenant", "tenant-1");
+    storage.setItem("justerp:activity-open:user-1", "1");
+    storage.setItem("justerp.record-view:tenant-1:user-1:crm.Customer", "kanban");
+    storage.setItem("justerp-theme", "dark");
+    storage.setItem("justerp-language", "hu");
+    storage.setItem("another-app", "x");
+    applyTenantTheme(":root { --card: red }", "acme");
+    useUiStore.getState().pushToast({ title: "Saved ORD-1", variant: "success" });
+
+    await clearUserTraces(new QueryClient());
+
+    expect(Object.keys(storage).sort()).toEqual([
+      "another-app",
+      "justerp-language",
+      "justerp-theme",
+    ]);
+    expect(document.documentElement.dataset.brand).toBeUndefined();
+    expect(document.getElementById("justerp-tenant-theme")).toHaveTextContent("");
+    expect(useUiStore.getState().toasts).toEqual([]);
+  });
+
+  it("deletes the app's stored files, and only those", async () => {
+    const names = new Set(["justerp-static-1", "justerp-static-2", "another-app"]);
+    vi.stubGlobal("caches", {
+      keys: () => Promise.resolve([...names]),
+      delete: (name: string) => Promise.resolve(names.delete(name)),
+    });
+
+    await clearUserTraces(new QueryClient());
+
+    expect([...names]).toEqual(["another-app"]);
+  });
+});

@@ -128,11 +128,16 @@ describe("auth shell", () => {
     link.rel = "icon";
     link.href = "blob:previous-tenant";
     document.head.appendChild(link);
+    window.localStorage.setItem("justerp-tenant-theme:tenant-1", "{}");
 
     await user.click(screen.getByRole("button", { name: /sign out/i }));
     expect(await screen.findByRole("heading", { name: "Sign in to JustERP" })).toBeVisible();
     expect(document.getElementById("justerp-favicon")).toBeNull();
     expect(sidecar.callsTo("sign-out")).toHaveLength(1);
+    // Nothing of the user stays behind on a shared device.
+    await waitFor(() =>
+      expect(window.localStorage.getItem("justerp-tenant-theme:tenant-1")).toBeNull(),
+    );
   });
 
   it("returns to the ?next= path after sign-in", async () => {

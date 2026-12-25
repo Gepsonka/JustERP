@@ -20,6 +20,7 @@ import { AppDetailPage } from "./catalog/AppDetailPage.js";
 import { AppsPage } from "./catalog/AppsPage.js";
 import { WidgetGallery } from "./gallery.js";
 import { I18nSetup } from "./i18n/I18nSetup.js";
+import { UpdatePrompt } from "./pwa/UpdatePrompt.js";
 import { ThemeEditorPage } from "./theme/ThemeEditorPage.js";
 import { AcceptInvitationPage } from "./users/AcceptInvitationPage.js";
 import { ProfilePage } from "./users/ProfilePage.js";
@@ -302,6 +303,7 @@ export function App(): JSX.Element {
     >
       <AuthProvider>
         <I18nSetup>
+          <UpdatePrompt />
           <BrowserRouter>
             <AppRoutes />
           </BrowserRouter>

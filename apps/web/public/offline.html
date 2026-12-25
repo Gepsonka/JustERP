@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>JustERP</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        font-family: system-ui, sans-serif;
+        background: #f4f4f4;
+        color: #0a0a0a;
+      }
+      body {
+        display: grid;
+        min-height: 100dvh;
+        margin: 0;
+        place-content: center;
+        gap: 0.5rem;
+        padding: 1.5rem;
+        text-align: center;
+      }
+      h1 {
+        margin: 0;
+        font-size: 1.25rem;
+      }
+      button {
+        min-height: 44px;
+        margin-top: 0.5rem;
+        border: 0;
+        border-radius: 6px;
+        background: #0b6168;
+        color: #ffffff;
+        font: inherit;
+        font-weight: 600;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          background: #000000;
+          color: #f4f4f4;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <h1 id="title">You are offline</h1>
+    <p id="hint">JustERP needs a connection. Your saved records are safe on the server.</p>
+    <button id="retry" type="button">Try again</button>
+    <script>
+      // The app's catalogs are not available offline, so this page brings its
+      // own text for the languages the repository keeps complete.
+      if (/^hu\b/i.test(navigator.language)) {
+        document.documentElement.lang = "hu";
+        document.getElementById("title").textContent = "Nincs internetkapcsolat";
+        document.getElementById("hint").textContent =
+          "A JustERP használatához kapcsolat szükséges. A mentett rekordok biztonságban vannak a szerveren.";
+        document.getElementById("retry").textContent = "Újrapróbálás";
+      }
+      document.getElementById("retry").addEventListener("click", function () {
+        location.reload();
+      });
+      addEventListener("online", function () {
+        location.reload();
+      });
+    </script>
+  </body>
+</html>

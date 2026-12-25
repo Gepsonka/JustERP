@@ -1,5 +1,6 @@
 import { useSessionStore, useI18n } from "@justerp/engine";
 import { clearLinkLabelCache } from "@justerp/ui";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   createContext,
   useCallback,
@@ -14,6 +15,7 @@ import { Navigate, useLocation } from "react-router-dom";
 import { applyFavicon, clearBrandBlobCache } from "../theme/branding.js";
 import { getApi } from "./api.js";
 import { getAuthClient, tokenHasTenant, type AuthUser } from "./authClient.js";
+import { clearUserTraces } from "./signOutCleanup.js";
 
 type AuthStatus = "loading" | "signed-in" | "signed-out";
 
@@ -116,6 +118,7 @@ export interface AuthProviderProps {
  * a tenant switch or an accepted invitation updates every consumer).
  */
 export function AuthProvider({ children }: AuthProviderProps): JSX.Element {
+  const queryClient = useQueryClient();
   const [loaded, setLoaded] = useState(false);
   const accessToken = useSessionStore((state) => state.accessToken);
   const tenantId = useSessionStore((state) => state.tenantId);
@@ -154,7 +157,8 @@ export function AuthProvider({ children }: AuthProviderProps): JSX.Element {
     clearLinkLabelCache();
     clearBrandBlobCache();
     applyFavicon(null);
-  }, []);
+    await clearUserTraces(queryClient);
+  }, [queryClient]);
 
   const status: AuthStatus = !loaded
     ? "loading"
