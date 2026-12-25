@@ -26,6 +26,7 @@ import pytest
 import pytest_asyncio
 from erp_api.main import create_app
 from erp_api.resource import lifecycle
+from erp_core.data import insert
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
@@ -623,7 +624,8 @@ async def _until_queued_or_done(admin: asyncpg.Connection, request: asyncio.Task
         " WHERE datname = current_database() AND wait_event_type = 'Lock'"
     )
     async with asyncio.timeout(10):
-        while not request.done() and not await admin.fetchval(waiting):
+        # Polled: a backend queuing on a lock raises no event to await.
+        while not request.done() and not await admin.fetchval(waiting):  # noqa: ASYNC110
             await asyncio.sleep(0.02)
 
 
@@ -635,7 +637,6 @@ async def test_a_second_amend_waits_for_the_first(
     document = await _create_order(app)
     cancelled = await _move(app, await _move(app, document, "submit"), "cancel")
     amend_url = f"/api/v1/resource/{PARENT}/{document['id']}/actions/amend"
-    original = lifecycle.insert
     second: asyncio.Task[httpx.Response] | None = None
     admin = await asyncpg.connect(ADMIN_DSN)
 
@@ -647,7 +648,7 @@ async def test_a_second_amend_waits_for_the_first(
                 _request(app, "POST", amend_url, json={"version": cancelled["version"]})
             )
             await _until_queued_or_done(admin, second)
-        return await original(*args)
+        return await insert(*args)
 
     monkeypatch.setattr(lifecycle, "insert", holding)
     try:
