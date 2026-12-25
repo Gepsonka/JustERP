@@ -17684,7 +17684,7 @@
     },
     "/api/v1/resource/{entity}/{document_id}/actions/{action}": {
       "post": {
-        "description": "Run a lifecycle action: ``submit``, ``cancel``, ``amend`` (§11) or a\nworkflow transition (§16).\n\nWorkflow transitions match by transition name; they check the caller's\nroles, the condition, the optimistic lock and ``require_comment``.\nAccepts ``Idempotency-Key`` (issue #104): redelivering a ``submit`` after\na timeout replays instead of double-submitting.",
+        "description": "Run a lifecycle action: ``submit``, ``cancel``, ``amend`` (§11) or a\nworkflow transition (§16).\n\nWorkflow transitions match by transition name; they check the caller's\nroles, the optimistic lock, the state, the condition and\n``require_comment``.\nAccepts ``Idempotency-Key`` (issue #104): redelivering a ``submit`` after\na timeout replays instead of double-submitting.",
         "operationId": "run_lifecycle_action_api_v1_resource__entity___document_id__actions__action__post",
         "parameters": [
           {

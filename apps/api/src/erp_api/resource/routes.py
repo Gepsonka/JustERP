@@ -557,7 +557,8 @@ async def run_lifecycle_action(
     workflow transition (§16).
 
     Workflow transitions match by transition name; they check the caller's
-    roles, the condition, the optimistic lock and ``require_comment``.
+    roles, the optimistic lock, the state, the condition and
+    ``require_comment``.
     Accepts ``Idempotency-Key`` (issue #104): redelivering a ``submit`` after
     a timeout replays instead of double-submitting.
     """

@@ -284,12 +284,12 @@ class InMemoryDocuments(DocumentBackend):
         expected = _require_version(body, f"submit {entity_key}")
         self._check(entity_key, "submit")
         stored = self._stored(engine, entity_key, document_id)
+        _check_version(entity_key, stored, expected)
         if stored["docstatus"] != _DRAFT:
             raise errors.ValidationError(
                 f"{entity_key} {stored['name']} is already submitted or cancelled",
                 field_errors=[{"field": "docstatus", "message": "only drafts can be submitted"}],
             )
-        _check_version(entity_key, stored, expected)
         return self._stamp(engine, stored, {"docstatus": _SUBMITTED})
 
     @override
@@ -299,6 +299,7 @@ class InMemoryDocuments(DocumentBackend):
         expected = _require_version(body, f"cancel {entity_key}")
         self._check(entity_key, "cancel")
         stored = self._stored(engine, entity_key, document_id)
+        _check_version(entity_key, stored, expected)
         if stored["docstatus"] != _SUBMITTED:
             raise errors.ValidationError(
                 f"{entity_key} {stored['name']} is not submitted",
@@ -306,7 +307,6 @@ class InMemoryDocuments(DocumentBackend):
                     {"field": "docstatus", "message": "only submitted documents can be cancelled"}
                 ],
             )
-        _check_version(entity_key, stored, expected)
         return self._stamp(engine, stored, {"docstatus": _CANCELLED})
 
     @override

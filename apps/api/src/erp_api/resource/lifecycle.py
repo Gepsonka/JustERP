@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from typing import Any
 from uuid import UUID
 
@@ -94,6 +95,24 @@ def _require_action_version(body: dict[str, Any], *, entity_key: str, action: st
     return expected
 
 
+def _reject_outdated_version(entity_key: str, current: Mapping[str, Any], sent: object) -> None:
+    """409 with ``current_version`` when ``sent`` is not the document's version.
+
+    Actions call this before they judge the document's state (#404): the
+    loser of a race may load the document the winner already moved on, and
+    must hear that it changed, not that its action is invalid. A missing
+    or malformed ``sent`` passes: :func:`_require_action_version` reports it.
+    """
+    if isinstance(sent, bool) or not isinstance(sent, int) or sent == int(current["version"]):
+        return
+    conflict = errors.ConflictError(
+        f"{entity_key} {current['name']} was modified concurrently"
+        f" (current version: {current['version']})"
+    )
+    conflict.details["current_version"] = int(current["version"])
+    raise conflict
+
+
 async def _load_for_action(
     engine: EngineHandle,
     entity_key: str,
@@ -163,6 +182,10 @@ async def _lock_version_for_action(
     against ``expected`` BEFORE any hook runs, raising the same 409 shape
     (with ``current_version``) as the entry check. Hook side-effects then
     move the version freely; the write guards on the post-hook re-read.
+
+    Deleting a draft and amending take it too, before they touch another
+    row (#404): else a submit in between has the child guard answer 400
+    for the delete, and a delete in between is amended all the same.
     """
     row = await engine.tx.connection.fetchrow(
         f"SELECT version, name FROM {_qualified(bundle)}"
@@ -172,13 +195,7 @@ async def _lock_version_for_action(
     )
     if row is None:
         raise errors.NotFound(f"Unknown {entity_key} document {document_id}")
-    if int(row["version"]) != expected:
-        conflict = errors.ConflictError(
-            f"{entity_key} {row['name']} was modified concurrently"
-            f" (current version: {row['version']})"
-        )
-        conflict.details["current_version"] = int(row["version"])
-        raise conflict
+    _reject_outdated_version(entity_key, row, expected)
 
 
 async def _transition_docstatus(
@@ -288,18 +305,12 @@ async def submit_document(
             f"{entity_key} is not submittable in v0",
             field_errors=[{"field": "docstatus", "message": "entity is not submittable"}],
         )
+    _reject_outdated_version(entity_key, current, expected)
     if int(current["docstatus"]) != 0:
         raise errors.ValidationError(
             f"{entity_key} {current['name']} is already submitted or cancelled",
             field_errors=[{"field": "docstatus", "message": "only drafts can be submitted"}],
         )
-    if int(current["version"]) != expected:
-        conflict = errors.ConflictError(
-            f"{entity_key} {current['name']} was modified concurrently"
-            f" (current version: {current['version']})"
-        )
-        conflict.details["current_version"] = int(current["version"])
-        raise conflict
     return await _transition_docstatus(
         engine,
         bundle,
@@ -326,6 +337,7 @@ async def cancel_document(
             f"{entity_key} is not submittable in v0",
             field_errors=[{"field": "docstatus", "message": "entity is not submittable"}],
         )
+    _reject_outdated_version(entity_key, current, expected)
     if int(current["docstatus"]) != 1:
         raise errors.ValidationError(
             f"{entity_key} {current['name']} is not submitted",
@@ -333,13 +345,6 @@ async def cancel_document(
                 {"field": "docstatus", "message": "only submitted documents can be cancelled"}
             ],
         )
-    if int(current["version"]) != expected:
-        conflict = errors.ConflictError(
-            f"{entity_key} {current['name']} was modified concurrently"
-            f" (current version: {current['version']})"
-        )
-        conflict.details["current_version"] = int(current["version"])
-        raise conflict
     return await _transition_docstatus(
         engine,
         bundle,
@@ -371,6 +376,7 @@ async def amend_document(
             f"{entity_key} is not submittable in v0",
             field_errors=[{"field": "docstatus", "message": "entity is not submittable"}],
         )
+    _reject_outdated_version(entity_key, current, expected)
     if int(current["docstatus"]) != 2:
         raise errors.ValidationError(
             f"{entity_key} {current['name']} is not cancelled",
@@ -378,13 +384,8 @@ async def amend_document(
                 {"field": "docstatus", "message": "only cancelled documents can be amended"}
             ],
         )
-    if int(current["version"]) != expected:
-        conflict = errors.ConflictError(
-            f"{entity_key} {current['name']} was modified concurrently"
-            f" (current version: {current['version']})"
-        )
-        conflict.details["current_version"] = int(current["version"])
-        raise conflict
+    # The source stays as read until the copy commits; amends of it queue here.
+    await _lock_version_for_action(engine, bundle, entity_key, document_id, expected=expected)
     spec = bundle.spec
     # Stored NULLs never validate: the write model has no nullable fields
     # in v0, so explicit nulls are rejected on create too. Amend mirrors
@@ -494,13 +495,7 @@ async def delete_document(
     bundle, current = await _load_for_action(
         engine, entity_key, document_id, rights=("delete", "read"), action="delete"
     )
-    if int(current["version"]) != expected:
-        conflict = errors.ConflictError(
-            f"{entity_key} {current['name']} was modified concurrently"
-            f" (current version: {current['version']})"
-        )
-        conflict.details["current_version"] = int(current["version"])
-        raise conflict
+    _reject_outdated_version(entity_key, current, expected)
     status = int(current["docstatus"])
     if status == 1:
         raise errors.ValidationError(
@@ -510,6 +505,8 @@ async def delete_document(
             ],
         )
     if status == 0:
+        # Lock first: the child guard refuses once the draft is submitted.
+        await _lock_version_for_action(engine, bundle, entity_key, document_id, expected=expected)
         for child_key in bundle.spec.child_targets.values():
             child_bundle = await _child_request(engine, child_key)
             await _delete_child_rows(engine, bundle=child_bundle, parent_id=document_id)
@@ -665,12 +662,12 @@ async def run_workflow_transition(
 ) -> dict[str, Any]:
     """Run one workflow transition (``POST .../actions/{action}``, §16).
 
-    Checks the caller's roles, the transition condition, the optimistic
-    lock, and ``require_comment`` (the comment is stored through the
-    comments); docstatus changes run the same submit/cancel hooks as
-    :func:`submit_document`/:func:`cancel_document` and every transition
-    emits ``{entity}.workflow.{state}`` plus ``{entity}.workflow.transition``
-    through the outbox.
+    Checks the caller's roles, the optimistic lock, the current state, the
+    transition condition and ``require_comment`` (the comment is stored
+    through the comments); docstatus changes run the same submit/cancel
+    hooks as :func:`submit_document`/:func:`cancel_document` and every
+    transition emits ``{entity}.workflow.{state}`` plus
+    ``{entity}.workflow.transition`` through the outbox.
     """
     bundle, current = await _load_for_action(
         engine, entity_key, document_id, rights=_WORKFLOW_RIGHTS, action=action
@@ -683,6 +680,11 @@ async def run_workflow_transition(
             break
     if transition is None:
         raise errors.NotFound(f"Unknown {entity_key} action {action!r}")
+    # Roles first: without one, neither the state nor the version shows.
+    allowed_roles = set(transition.get("roles") or [])
+    if allowed_roles.isdisjoint(set(engine.roles)):
+        raise errors.PermissionDenied(f"Requires one of {sorted(allowed_roles)} on {entity_key}")
+    _reject_outdated_version(entity_key, current, body.get("version"))
     current_state = current.get("workflow_state") or workflow.get("initial_state")
     if transition.get("from") != current_state:
         raise errors.ValidationError(
@@ -692,17 +694,7 @@ async def run_workflow_transition(
                 {"field": "action", "message": f"transition needs state {transition.get('from')!r}"}
             ],
         )
-    allowed_roles = set(transition.get("roles") or [])
-    if allowed_roles.isdisjoint(set(engine.roles)):
-        raise errors.PermissionDenied(f"Requires one of {sorted(allowed_roles)} on {entity_key}")
     expected = _require_action_version(body, entity_key=entity_key, action=action)
-    if int(current["version"]) != expected:
-        conflict = errors.ConflictError(
-            f"{entity_key} {current['name']} was modified concurrently"
-            f" (current version: {current['version']})"
-        )
-        conflict.details["current_version"] = int(current["version"])
-        raise conflict
     condition = transition.get("condition")
     if isinstance(condition, str) and condition.strip():
         satisfied = evaluate_transition_condition(
