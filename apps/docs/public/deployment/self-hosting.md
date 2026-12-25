@@ -159,6 +159,7 @@ The names match the settings classes exactly:
 | `JWT_AUD`                                                                                                                    | `api`                           | Expected audience (`authenticated` by default).                                                                                                                                                                                                           |
 | `VITE_API_URL`, `VITE_AUTH_URL`                                                                                              | `web` (dev only)                | Vite dev proxy targets for `/api/` and `/auth/` (defaults `http://127.0.0.1:8000` and `http://127.0.0.1:8001`); not needed for built images.                                                                                                              |
 | `WORKER_BATCH_SIZE`, `WORKER_POLL_INTERVAL_SECONDS`, `WORKER_POOL_MAX_SIZE`, `WORKER_QUEUES`, `WORKER_CONCURRENCY_PER_QUEUE` | `worker`                        | Outbox dispatcher tuning.                                                                                                                                                                                                                                 |
+| `WORKER_SHUTDOWN_GRACE_SECONDS`                                                                                              | `worker`                        | How long a stopping worker lets the job in hand finish before cancelling it (default 5). See [Stopping the worker](#stopping-the-worker).                                                                                                                 |
 | `S3_ENDPOINT_URL`, `S3_BUCKET`                                                                                               | `api`, `worker`                 | S3-compatible file storage (RustFS in the dev compose file) and bucket name. The API creates the bucket at boot.                                                                                                                                          |
 | `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_REGION`                                                                                | `api`, `worker`                 | Storage credentials and region. Override every secret from your secrets manager and never commit them.                                                                                                                                                    |
 | `JUSTERP_MODULE_STORE`                                                                                                       | `api`, `worker`                 | Shared persistent volume for runtime-installed module Python libs (default `/data/module-store` in the image; empty means the per-process temp dir, dev only). API and worker must mount the same volume or the worker never sees what the API installed. |
@@ -185,6 +186,19 @@ matter when pointing at a real stack:
 - The passwords in `.env.example` (the application role's and `erp_auth`'s)
   are local-dev defaults — set strong passwords from your secrets manager,
   for example `ALTER ROLE erp_auth WITH PASSWORD '<secret from vault>';`.
+
+## Stopping the worker
+
+On `SIGTERM` (`docker compose stop`, a restart, a new release) the worker
+takes no new work, waits up to `WORKER_SHUTDOWN_GRACE_SECONDS` for the job in
+hand and exits. A job that needs longer is rolled back and runs again from the
+start after about a minute.
+
+The compose files give the worker a `stop_grace_period` of 30 seconds. If you
+raise the grace period above 25 seconds, raise `stop_grace_period` with it
+(at least the grace period plus 5 seconds), or Docker kills the worker first.
+With your own process manager, allow the same margin before it sends
+`SIGKILL`.
 
 ## First boot
 

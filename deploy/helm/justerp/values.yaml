@@ -283,6 +283,11 @@ api:
   tolerations: []
   affinity: {}
 
+# -- How long a stopping worker lets the job in hand finish before it
+# cancels it (the job is then retried). The pods'
+# terminationGracePeriodSeconds is 30, or this plus 10 when that is more.
+workerShutdownGraceSeconds: 5
+
 # -- One Deployment per queue pool (ARCH 24): `long` is isolated from
 # `events`, and every pool scales independently. `queues` renders as
 # the JSON `WORKER_QUEUES` env var (pydantic-settings needs JSON).

@@ -23,6 +23,7 @@ import erp_worker.workflow_sla  # noqa: F401  (registers the workflow SLA schedu
 from erp_worker.dispatcher import DispatcherSettings, run_forever
 from erp_worker.runner import RunnerSettings, run_forever_runner
 from erp_worker.scheduler import SchedulerSettings, run_forever_scheduler
+from erp_worker.shutdown import Shutdown, ShutdownSettings
 
 
 async def _run_meta_listener() -> None:
@@ -49,8 +50,12 @@ async def run() -> None:
 
     The dispatcher moves outbox rows to the queue transport, the runner executes jobs
     and event handlers with retries, and the scheduler fans out
-    ``@scheduled`` ticks — all until SIGTERM/SIGINT.
+    ``@scheduled`` ticks — all until SIGTERM/SIGINT, then the work in hand
+    finishes within the grace period (:mod:`erp_worker.shutdown`).
     """
+    # Before anything slow, so a signal during startup stops the worker too.
+    shutdown = Shutdown(ShutdownSettings().shutdown_grace_seconds)
+    shutdown.install_signal_handlers()
     # Module jobs call the module SDK: resolve its backend before any loop
     # starts, so a missing or foreign backend stops the worker (issue #347).
     engine_backend()
@@ -77,17 +82,34 @@ async def run() -> None:
     dispatcher_settings = DispatcherSettings()
     runner_settings = RunnerSettings()
     scheduler_settings = SchedulerSettings()
-    async with asyncio.TaskGroup() as group:
-        group.create_task(_run_meta_listener(), name="meta-changed-listener")
-        group.create_task(run_forever(dispatcher_settings))
-        group.create_task(
-            run_forever_runner(
-                runner_settings,
-                handlers=result.event_handlers,
-                jobs=result.jobs_registry,
-            )
-        )
-        group.create_task(run_forever_scheduler(scheduler_settings, schedules=result.schedules))
+    try:
+        async with asyncio.TaskGroup() as group:
+            listener = group.create_task(_run_meta_listener(), name="meta-changed-listener")
+            loops = [
+                group.create_task(
+                    run_forever(dispatcher_settings, stop_event=shutdown.stop),
+                    name="outbox-dispatcher",
+                ),
+                group.create_task(
+                    run_forever_runner(
+                        runner_settings,
+                        handlers=result.event_handlers,
+                        jobs=result.jobs_registry,
+                        stop_event=shutdown.stop,
+                    ),
+                    name="job-runner",
+                ),
+                group.create_task(
+                    run_forever_scheduler(
+                        scheduler_settings, schedules=result.schedules, stop_event=shutdown.stop
+                    ),
+                    name="scheduler",
+                ),
+            ]
+            await shutdown.drain(loops, listener=listener)
+    except BaseException:
+        shutdown.mark_failed()
+        raise
 
 
 def main() -> None:

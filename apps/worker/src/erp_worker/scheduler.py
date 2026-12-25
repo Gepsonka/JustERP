@@ -157,13 +157,12 @@ async def run_forever_scheduler(
     settings: SchedulerSettings | None = None,
     *,
     schedules: ScheduleRegistry | None = None,
-    stop_event: asyncio.Event | None = None,
+    stop_event: asyncio.Event,
 ) -> None:
     """Tick schedules until ``stop_event`` is set."""
     from erp_core.jobs import get_schedules
 
     resolved = settings or SchedulerSettings()
-    stop = stop_event if stop_event is not None else asyncio.Event()
     resolved_schedules = schedules if schedules is not None else get_schedules()
     pool = await asyncpg.create_pool(
         resolved.database_url.get_secret_value(),
@@ -176,7 +175,7 @@ async def run_forever_scheduler(
             "scheduler started",
             extra={"interval": resolved.schedule_interval_seconds},
         )
-        while not stop.is_set():
+        while not stop_event.is_set():
             async with pool.acquire() as connection:
                 try:
                     await run_tick(
@@ -187,7 +186,9 @@ async def run_forever_scheduler(
                 except Exception:
                     logger.exception("scheduler tick failed")
             with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(stop.wait(), timeout=resolved.schedule_interval_seconds)
+                await asyncio.wait_for(
+                    stop_event.wait(), timeout=resolved.schedule_interval_seconds
+                )
     finally:
         await pool.close()
         logger.info("scheduler stopped")

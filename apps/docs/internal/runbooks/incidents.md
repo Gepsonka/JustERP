@@ -64,6 +64,34 @@ select handler, attempts, first_seen_at, finished_at
   `events.schedule_state`; a new leader takes over via `pg_advisory_lock`,
   so a stuck scheduler resolves by restart.
 
+### Stopping and restarting the worker
+
+`SIGTERM` or `SIGINT` (a deploy, `docker stop`, Ctrl+C) stops the worker
+cleanly and it exits 0 (`erp_worker.shutdown`):
+
+1. One stop event, created in `erp_worker.main.run()`, reaches the dispatcher,
+   the runner and the scheduler. No new queue claim, message, schedule tick or
+   outbox batch is started. The metadata listener is cancelled.
+2. Work in hand has `WORKER_SHUTDOWN_GRACE_SECONDS` (default 5) to finish.
+3. What still runs then is cancelled: its transaction rolls back, and the
+   message is neither archived, dead-lettered nor counted as an attempt. It is
+   retried once its lease (`WORKER_VISIBILITY_TIMEOUT_SECONDS`, default 60)
+   runs out. Messages claimed in the same batch but not yet started wait for
+   the same lease.
+4. A second signal cancels at once.
+5. A thread (`asyncio.to_thread`) or a handler that swallows the cancellation
+   cannot be stopped, so the process ends itself 3 seconds after the grace
+   period (or after the second signal).
+
+The log says which case you hit: `shutdown grace period over; cancelling
+job-runner` for work cut off, `shutdown did not finish in time` for a forced
+exit. A job cut off runs again from the start, so anything it did outside its
+transaction (mail, HTTP calls) can happen twice. A handler that blocks the
+event loop with synchronous work also blocks the shutdown, and only the
+orchestrator's `SIGKILL` ends it.
+
+A loop that crashes takes the whole worker down with a non-zero exit code.
+
 ## Is it the database?
 
 - Every query failing, API and worker both down: Postgres or the pooler is

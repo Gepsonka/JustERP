@@ -101,6 +101,9 @@ services:
       rustfs:
         condition: service_started
     command: python -m erp_worker.main
+    # Longer than WORKER_SHUTDOWN_GRACE_SECONDS plus 3 s of cleanup (the Helm
+    # chart allows the same 30 s).
+    stop_grace_period: 30s
 
   # Identity (BetterAuth sidecar, issue #327): sign-in, sessions, mail, JWKS.
   # Its tables come from the platform migrations; it never migrates itself.

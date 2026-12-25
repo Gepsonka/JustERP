@@ -1828,6 +1828,9 @@ services:
       ERP_ROLE: worker
       DATABASE_URL: ${{DATABASE_URL:-{admin_default}}}
       JUSTERP_MODULE_STORE: {store_default}
+      WORKER_SHUTDOWN_GRACE_SECONDS: ${{WORKER_SHUTDOWN_GRACE_SECONDS:-5}}
+    # Longer than the grace period above plus 3 s of cleanup.
+    stop_grace_period: 30s
     depends_on:
       migrate:
         condition: service_completed_successfully
