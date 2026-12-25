@@ -1,0 +1,5 @@
+key: admin_warning
+subject: "{{ title }}"
+body_text: "{{ message }}"
+body_html: "<p>{{ message }}</p>"
+channels: [in_app]

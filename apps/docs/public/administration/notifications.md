@@ -24,8 +24,10 @@ a subject and body with `{{ placeholders }}`, an optional HTML body,
 the channels it may use (any combination of `in_app` and `email`), and
 an optional default link target.
 
-The module ships a `comment_mentioned` default that a tenant can override
-(see [Customizing forms](customizing-forms.md)): enabling the module seeds
+The module ships two defaults: `comment_mentioned`, and `admin_warning` with the
+placeholders `title` and `message`, which other modules use to warn
+administrators (missing [exchange rates](exchange-rates.md), for example). A
+tenant can override `comment_mentioned` (see [Customizing forms](customizing-forms.md)): enabling the module seeds
 it via `on_install` (idempotent), and editing the subject or body text in
 place keeps the key, so module code keeps resolving. Validation rejects
 anything that is not one of the two channels, and template reads fall back
