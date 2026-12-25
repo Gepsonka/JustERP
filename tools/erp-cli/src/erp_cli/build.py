@@ -1840,6 +1840,7 @@ services:
       AUTH_INTERNAL_SECRET: ${{AUTH_INTERNAL_SECRET:?set AUTH_INTERNAL_SECRET}}
       JUSTERP_MODULE_STORE: {store_default}
       WORKER_SHUTDOWN_GRACE_SECONDS: ${{WORKER_SHUTDOWN_GRACE_SECONDS:-5}}
+      WORKER_LOG_LEVEL: ${{WORKER_LOG_LEVEL:-INFO}}
     # Longer than the grace period above plus 3 s of cleanup: raise the two together.
     stop_grace_period: ${{WORKER_STOP_GRACE_PERIOD:-30s}}
     depends_on:

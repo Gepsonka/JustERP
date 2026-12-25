@@ -165,6 +165,7 @@ The names match the settings classes exactly:
 | `JWT_AUD`                                                                                                                    | `api`                           | Expected audience (`authenticated` by default).                                                                                                                                                                                                                                                                                                 |
 | `VITE_API_URL`, `VITE_AUTH_URL`                                                                                              | `web` (dev only)                | Vite dev proxy targets for `/api/` and `/auth/` (defaults `http://127.0.0.1:8000` and `http://127.0.0.1:8001`); not needed for built images.                                                                                                                                                                                                    |
 | `WORKER_BATCH_SIZE`, `WORKER_POLL_INTERVAL_SECONDS`, `WORKER_POOL_MAX_SIZE`, `WORKER_QUEUES`, `WORKER_CONCURRENCY_PER_QUEUE` | `worker`                        | Outbox dispatcher tuning.                                                                                                                                                                                                                                                                                                                       |
+| `WORKER_LOG_LEVEL`                                                                                                           | `worker`                        | Log level on stderr (default `INFO`). See [Worker logs](#worker-logs).                                                                                                                                                                                                                                                                          |
 | `WORKER_SHUTDOWN_GRACE_SECONDS`                                                                                              | `worker`                        | How long a stopping worker lets the job in hand finish before cancelling it (default 5). See [Stopping the worker](#stopping-the-worker).                                                                                                                                                                                                       |
 | `WORKER_STOP_GRACE_PERIOD`                                                                                                   | compose                         | How long Compose waits before it kills a stopping worker (default `30s`). Keep it at least 5 seconds above `WORKER_SHUTDOWN_GRACE_SECONDS`.                                                                                                                                                                                                     |
 | `S3_ENDPOINT_URL`, `S3_BUCKET`                                                                                               | `api`, `worker`                 | S3-compatible file storage (RustFS in the dev compose file) and bucket name. The API creates the bucket at boot.                                                                                                                                                                                                                                |
@@ -219,6 +220,13 @@ raise `WORKER_SHUTDOWN_GRACE_SECONDS` above 25, raise
 for example `WORKER_SHUTDOWN_GRACE_SECONDS=60` and
 `WORKER_STOP_GRACE_PERIOD=65s`), or Docker kills the worker first. With your
 own process manager, allow the same margin before it sends `SIGKILL`.
+
+## Worker logs
+
+The worker logs to stderr (`docker compose logs worker`): when its loops start
+and stop, what it dispatched and what its jobs did, one line each as
+`LEVEL: logger: message`. Set `WORKER_LOG_LEVEL` to `DEBUG`, `INFO` (the
+default), `WARNING`, `ERROR` or `CRITICAL`.
 
 ## First boot
 

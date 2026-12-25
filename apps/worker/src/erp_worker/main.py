@@ -22,6 +22,7 @@ import erp_worker.ledger  # registers the ledger rebuild schedule
 import erp_worker.maintenance  # registers the audit schedule
 import erp_worker.workflow_sla  # noqa: F401  (registers the workflow SLA schedule)
 from erp_worker.dispatcher import DispatcherSettings, run_forever
+from erp_worker.logs import configure_logging
 from erp_worker.runner import RunnerSettings, run_forever_runner
 from erp_worker.scheduler import SchedulerSettings, run_forever_scheduler
 from erp_worker.shutdown import Shutdown, ShutdownSettings
@@ -121,6 +122,7 @@ def main() -> None:
     its own connections reach the queues, the outbox and the audit log, never
     business data; job and handler transactions switch to the engine.
     """
+    configure_logging()
     with acting_as(Component.WORKER):
         asyncio.run(run())
 

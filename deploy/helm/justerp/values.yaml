@@ -308,6 +308,9 @@ api:
 # terminationGracePeriodSeconds is 30, or this plus 10 when that is more.
 workerShutdownGraceSeconds: 5
 
+# -- Log level of the worker pods: DEBUG, INFO, WARNING, ERROR or CRITICAL.
+workerLogLevel: INFO
+
 # -- One Deployment per queue pool (ARCH 24): `long` is isolated from
 # `events`, and every pool scales independently. `queues` renders as
 # the JSON `WORKER_QUEUES` env var (pydantic-settings needs JSON).

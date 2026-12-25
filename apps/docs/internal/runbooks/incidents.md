@@ -98,6 +98,10 @@ handler it is a failed attempt, retried and dead-lettered like any other error
 consumed. Each handler runs in a task of its own, so one that cancels "the
 current task" only fails itself.
 
+The worker logs to stderr at `WORKER_LOG_LEVEL` (default `INFO`,
+`erp_worker.logs`); HTTP and AWS client libraries are held at `WARNING`,
+because their lower levels print request URLs and signed headers.
+
 A loop that crashes takes the whole worker down with a non-zero exit code. It
 is logged as `<task> crashed` at once, and the process is gone within 3
 seconds even if a handler ignores the cancellation.

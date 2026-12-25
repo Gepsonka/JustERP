@@ -55,7 +55,6 @@ from erp_core.data import NOW, Table, insert
 from erp_core.jobs import ScheduleRegistry, job
 from erp_worker import main, shutdown
 
-logging.basicConfig(level=logging.INFO, stream=sys.stderr, format="%(message)s")
 # The database is shared: no module handlers, no schedules, and a dispatcher
 # scoped to a tenant that has no outbox rows.
 main.discover_modules = dict
@@ -335,6 +334,10 @@ async def test_an_idle_worker_exits_at_once(
     # Every loop saw the stop event itself: none had to be cancelled.
     assert "cancelling" not in worker.log
     assert "sidecar client closed" in worker.log
+    # main() configured the log: info lines show, with level and logger.
+    assert "INFO: erp_worker.dispatcher: outbox dispatcher started" in worker.log
+    assert f"INFO: erp_worker.shutdown: {sig.name} received" in worker.log
+    assert "INFO: erp_worker.runner: job runner stopped" in worker.log
 
 
 async def test_the_job_in_hand_finishes_and_nothing_else_starts(
