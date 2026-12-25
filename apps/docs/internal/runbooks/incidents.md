@@ -90,7 +90,9 @@ transaction (mail, HTTP calls) can happen twice. A handler that blocks the
 event loop with synchronous work also blocks the shutdown, and only the
 orchestrator's `SIGKILL` ends it.
 
-A loop that crashes takes the whole worker down with a non-zero exit code.
+A loop that crashes takes the whole worker down with a non-zero exit code. It
+is logged as `<task> crashed` at once, and the process is gone within 3
+seconds even if a handler ignores the cancellation.
 
 ## Is it the database?
 

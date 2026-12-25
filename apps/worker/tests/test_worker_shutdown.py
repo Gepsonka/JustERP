@@ -9,8 +9,10 @@ transaction committed.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
+import re
 import signal
 import sys
 import uuid
@@ -22,7 +24,10 @@ import asyncpg
 import pytest
 import pytest_asyncio
 from erp_core import queue as job_queue
-from erp_worker.runner import enqueue_job
+from erp_core.data import NOW, Table, insert
+from erp_core.events import WorkerEvent
+from erp_core.jobs import RetryPolicy
+from erp_worker.runner import HandlerContext, enqueue_job, run_event_handler
 
 pytestmark = [
     pytest.mark.db,
@@ -35,6 +40,12 @@ STARTUP_SECONDS = 60
 EXIT_SECONDS = 15
 LONG_GRACE = 60
 SHORT_GRACE = 0.5
+#: The loops still busy are listed on one line; idle ones may still be on their way out.
+JOB_RUNNER_CANCELLED = r"cancelling .*job-runner"
+#: Replaces CLEANUP_SECONDS where a test waits for the forced exit anyway.
+SHORT_CLEANUP = 1.0
+#: The table the probe handlers write to, inside their transaction.
+EFFECTS = Table("events.schedule_state", columns=("last_enqueued_at",), key=("schedule",))
 
 WORKER_PROGRAM = """
 import asyncio, contextlib, functools, logging, os, sys, time, uuid
@@ -42,7 +53,7 @@ from pathlib import Path
 
 from erp_core.data import NOW, Table, insert
 from erp_core.jobs import ScheduleRegistry, job
-from erp_worker import main
+from erp_worker import main, shutdown
 
 logging.basicConfig(level=logging.INFO, stream=sys.stderr, format="%(message)s")
 # The database is shared: no module handlers, no schedules, and a dispatcher
@@ -61,8 +72,21 @@ async def close_and_report():
 
 main.close_sidecar_client = close_and_report
 
+if os.environ.get("PROBE_CLEANUP_SECONDS"):
+    shutdown.CLEANUP_SECONDS = float(os.environ["PROBE_CLEANUP_SECONDS"])
 
-@job(name="shutdown_probe", retries=0)
+if os.environ.get("PROBE_BROKEN_DISPATCHER"):
+
+    async def broken_dispatcher(*_, stop_event, **__):
+        logging.info("outbox dispatcher started")
+        await stop_event.wait()
+        raise RuntimeError("dispatcher broke")
+
+    main.run_forever = broken_dispatcher
+
+
+# With a retry: a false failure then shows as a requeued copy with attempts=1.
+@job(name="shutdown_probe", retries=1)
 async def probe(ctx, mode, tag):
     row = {"schedule": tag, "last_enqueued_at": NOW}
     await insert(ctx.connection, EFFECTS, row, tenant_id=ctx.tenant_id)
@@ -80,6 +104,10 @@ async def probe(ctx, mode, tag):
             await asyncio.sleep(600)
         finally:
             raise RuntimeError("failed on the way out")
+    elif mode == "ignore":
+        while True:
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.sleep(600)
     elif mode == "thread":
         await asyncio.to_thread(time.sleep, 600)
 
@@ -184,21 +212,28 @@ class Probes:
         rows = await self.admin.fetch(f"SELECT msg_id FROM queue.a_{queue}")  # noqa: S608
         return [row["msg_id"] for row in rows]
 
+    async def deliveries(self) -> int:
+        rows = await self.admin.fetch(
+            "SELECT 1 FROM events.handler_deliveries WHERE tenant_id = $1", self.tenant_id
+        )
+        return len(rows)
+
     async def assert_kept_for_retry(self, queue: str, msg_id: int) -> None:
         """Claimed once, not archived, not counted as a failure, nothing committed."""
         assert await self.waiting(queue) == [(msg_id, 1, 0)]
         assert await self.archived(queue) == []
         assert await self.committed() == []
-        for table in ("events.dead_letters", "events.handler_deliveries"):
-            count = await self.admin.fetchval(
-                f"SELECT count(*) FROM {table} WHERE tenant_id = $1",  # noqa: S608
-                self.tenant_id,
-            )
-            assert count == 0, table
+        assert await self.deliveries() == 0
+        assert not await self.admin.fetchval(
+            "SELECT count(*) FROM events.dead_letters WHERE tenant_id = $1", self.tenant_id
+        )
         # Visible again when the lease runs out, so it is retried.
         assert await self.admin.fetchval(
             f"SELECT vt <= clock_timestamp() + interval '60 seconds' FROM queue.q_{queue}"  # noqa: S608
         )
+
+    async def drop(self, queue: str) -> None:
+        await self.admin.execute(f"DROP TABLE IF EXISTS queue.q_{queue}, queue.a_{queue}")
 
     async def cleanup(self) -> None:
         for table in ("events.schedule_state", "events.handler_deliveries", "events.dead_letters"):
@@ -207,7 +242,7 @@ class Probes:
                 self.tenant_id,
             )
         for name in self.queues:
-            await self.admin.execute(f"DROP TABLE queue.q_{name}, queue.a_{name}")
+            await self.drop(name)
             await self.admin.execute("DELETE FROM queue.queues WHERE name = $1", name)
 
 
@@ -222,17 +257,28 @@ async def probes() -> AsyncIterator[Probes]:
         await admin.close()
 
 
-StartWorker = Callable[[list[str], float], Awaitable[WorkerProcess]]
+StartWorker = Callable[..., Awaitable[WorkerProcess]]
 
 
 @pytest_asyncio.fixture
 async def start_worker(tmp_path: Path) -> AsyncIterator[StartWorker]:
-    """Start a worker on ``queues`` with a grace period; returns once all loops run."""
+    """Start a worker on ``queues`` with a grace period.
+
+    Returns once all loops run, unless ``ready`` is false (a worker that may
+    end before that).
+    """
     program = tmp_path / "worker.py"
     program.write_text(WORKER_PROGRAM, encoding="utf-8")
     started: list[WorkerProcess] = []
 
-    async def start(queues: list[str], grace: float) -> WorkerProcess:
+    async def start(
+        queues: list[str],
+        grace: float,
+        *,
+        ready: bool = True,
+        broken_dispatcher: bool = False,
+        cleanup: float | None = None,
+    ) -> WorkerProcess:
         env = {
             **os.environ,
             "WORKER_QUEUES": json.dumps(queues),
@@ -242,13 +288,18 @@ async def start_worker(tmp_path: Path) -> AsyncIterator[StartWorker]:
             "WORKER_SCHEDULE_INTERVAL_SECONDS": "3600",
             "WORKER_VISIBILITY_TIMEOUT_SECONDS": "60",
             "PROBE_GATE": str(tmp_path / "gate"),
+            "PROBE_BROKEN_DISPATCHER": "1" if broken_dispatcher else "",
+            "PROBE_CLEANUP_SECONDS": "" if cleanup is None else str(cleanup),
         }
         process = await asyncio.create_subprocess_exec(
             sys.executable, str(program), env=env, stderr=asyncio.subprocess.PIPE
         )
         worker = WorkerProcess(process)
         started.append(worker)
-        await worker.logged("outbox dispatcher started", "job runner started", "scheduler started")
+        if ready:
+            await worker.logged(
+                "outbox dispatcher started", "job runner started", "scheduler started"
+            )
         return worker
 
     try:
@@ -306,22 +357,35 @@ async def test_jobs_over_the_grace_period_are_rolled_back_and_stay_queued(
     worker.send(signal.SIGTERM)
 
     assert await worker.exit_code() == 0, worker.log
-    assert "cancelling job-runner" in worker.log
+    assert re.search(JOB_RUNNER_CANCELLED, worker.log), worker.log
     assert "sidecar client closed" in worker.log
     assert "did not finish in time" not in worker.log
+    # A cancellation counted as a failure would requeue or dead-letter here.
+    assert "runner bug" not in worker.log
     for queue, msg_id in sent.items():
         await probes.assert_kept_for_retry(queue, msg_id)
 
 
+@pytest.mark.parametrize(
+    ("grace", "signals"),
+    [
+        (SHORT_GRACE, [signal.SIGTERM]),
+        # A second signal brings the forced exit forward too.
+        (LONG_GRACE, [signal.SIGTERM, signal.SIGTERM]),
+    ],
+    ids=["grace-over", "second-signal"],
+)
 async def test_a_thread_that_cannot_be_cancelled_does_not_hold_the_process(
-    probes: Probes, start_worker: StartWorker
+    probes: Probes, start_worker: StartWorker, grace: float, signals: list[signal.Signals]
 ) -> None:
     queue = await probes.queue()
     msg_id = await probes.send(queue, "thread", "thread")
-    worker = await start_worker([queue], SHORT_GRACE)
+    worker = await start_worker([queue], grace, cleanup=SHORT_CLEANUP)
     await worker.logged("probe running: thread")
 
-    worker.send(signal.SIGTERM)
+    for sig in signals:
+        worker.send(sig)
+        await worker.logged(f"{sig.name} received")
 
     assert await worker.exit_code() == 0, worker.log
     assert "did not finish in time" in worker.log
@@ -341,11 +405,97 @@ async def test_a_second_signal_cancels_without_waiting(
     worker.send(signal.SIGINT)
 
     assert await worker.exit_code() == 0, worker.log
+    # Cancelled cleanly, not merely killed by the forced exit a moment later.
+    assert re.search(JOB_RUNNER_CANCELLED, worker.log), worker.log
+    assert "did not finish in time" not in worker.log
+    await probes.assert_kept_for_retry(queue, msg_id)
+
+
+@pytest.mark.parametrize("mode", ["swallow", "raise"])
+async def test_a_cancelled_event_handler_neither_commits_nor_fails(
+    probes: Probes, mode: str
+) -> None:
+    started = asyncio.Event()
+
+    async def handler(event: WorkerEvent, ctx: HandlerContext) -> None:
+        row = {"schedule": mode, "last_enqueued_at": NOW}
+        await insert(ctx.connection, EFFECTS, row, tenant_id=ctx.tenant_id)
+        started.set()
+        if mode == "swallow":
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.sleep(600)
+        else:
+            try:
+                await asyncio.sleep(600)
+            finally:
+                raise RuntimeError("failed on the way out")
+
+    event = WorkerEvent(
+        event_id=uuid.uuid4(),
+        tenant_id=probes.tenant_id,
+        event_type="t396.Probe.created",
+        entity_key=None,
+        document_id=None,
+        payload={},
+        attempts=0,
+    )
+    async with asyncpg.create_pool(os.environ["DATABASE_URL"], min_size=1, max_size=1) as pool:
+        attempt = asyncio.create_task(
+            run_event_handler(
+                pool,
+                handler_name="t396.handler",
+                fn=handler,
+                event=event,
+                policy=RetryPolicy(max_attempts=3),
+                timeout_seconds=600,
+            )
+        )
+        await asyncio.wait_for(started.wait(), timeout=EXIT_SECONDS)
+        attempt.cancel()
+        # No outcome at all: nothing for the caller to archive or requeue.
+        with pytest.raises(asyncio.CancelledError):
+            await attempt
+
+    assert await probes.committed() == []
+    assert await probes.deliveries() == 0
+
+
+async def test_a_crash_during_the_drain_is_reported_past_a_stuck_handler(
+    probes: Probes, start_worker: StartWorker
+) -> None:
+    queue = await probes.queue()
+    msg_id = await probes.send(queue, "ignore", "ignore")
+    worker = await start_worker([queue], SHORT_GRACE, broken_dispatcher=True, cleanup=SHORT_CLEANUP)
+    await worker.logged("probe running: ignore")
+
+    worker.send(signal.SIGTERM)
+
+    assert await worker.exit_code() == 1, worker.log
+    assert "outbox-dispatcher crashed" in worker.log
+    assert "RuntimeError: dispatcher broke" in worker.log
+    await probes.assert_kept_for_retry(queue, msg_id)
+
+
+async def test_a_crashed_consumer_ends_the_worker_past_a_stuck_handler(
+    probes: Probes, start_worker: StartWorker
+) -> None:
+    """No signal: the stuck handler would otherwise keep the worker up for ever."""
+    queue, doomed = await probes.queue(), await probes.queue()
+    msg_id = await probes.send(queue, "ignore", "ignore")
+    worker = await start_worker([queue, doomed], LONG_GRACE, cleanup=SHORT_CLEANUP)
+    await worker.logged("probe running: ignore")
+
+    await probes.drop(doomed)
+
+    assert await worker.exit_code() == 1, worker.log
+    assert f"consumer-{doomed} crashed" in worker.log
+    assert "unknown queue" in worker.log
     await probes.assert_kept_for_retry(queue, msg_id)
 
 
 async def test_a_crashing_loop_takes_the_worker_down(start_worker: StartWorker) -> None:
-    worker = await start_worker(["t396_no_such_queue"], LONG_GRACE)
+    # Not waiting for the loops: the crash may come before they all start.
+    worker = await start_worker(["t396_no_such_queue"], LONG_GRACE, ready=False)
 
     assert await worker.exit_code() == 1, worker.log
     assert "unknown queue" in worker.log

@@ -1840,8 +1840,8 @@ services:
       AUTH_INTERNAL_SECRET: ${{AUTH_INTERNAL_SECRET:?set AUTH_INTERNAL_SECRET}}
       JUSTERP_MODULE_STORE: {store_default}
       WORKER_SHUTDOWN_GRACE_SECONDS: ${{WORKER_SHUTDOWN_GRACE_SECONDS:-5}}
-    # Longer than the grace period above plus 3 s of cleanup.
-    stop_grace_period: 30s
+    # Longer than the grace period above plus 3 s of cleanup: raise the two together.
+    stop_grace_period: ${{WORKER_STOP_GRACE_PERIOD:-30s}}
     depends_on:
       migrate:
         condition: service_completed_successfully

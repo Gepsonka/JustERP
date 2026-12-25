@@ -97,6 +97,7 @@ async def run() -> None:
                         handlers=result.event_handlers,
                         jobs=result.jobs_registry,
                         stop_event=shutdown.stop,
+                        watch=shutdown.watch,
                     ),
                     name="job-runner",
                 ),
@@ -108,9 +109,6 @@ async def run() -> None:
                 ),
             ]
             await shutdown.drain(loops, listener=listener)
-    except BaseException:
-        shutdown.mark_failed()
-        raise
     finally:
         # Email recipients are read through it.
         await close_sidecar_client()

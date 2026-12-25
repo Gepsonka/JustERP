@@ -608,12 +608,14 @@ async def run_forever_runner(
     handlers: EventHandlerRegistry | None = None,
     jobs: JobRegistry | None = None,
     stop_event: asyncio.Event,
+    watch: Callable[[asyncio.Task[None]], None],
 ) -> None:
     """Consume every queue with its own pool until ``stop_event`` is set.
 
     Separate pools per queue (``ARCHITECTURE.md`` §13.3): a slow ``long``
     job cannot starve ``events``. Handler transactions share one engine
-    pool regardless of queue.
+    pool regardless of queue. ``watch`` sees every consumer task, so a crash
+    is reported even while another consumer's handler keeps the group open.
     """
     from erp_core.events import get_event_handlers
     from erp_core.jobs import get_jobs
@@ -640,7 +642,7 @@ async def run_forever_runner(
         logger.info("job runner started", extra={"queues": resolved.queues})
         async with asyncio.TaskGroup() as group:
             for queue, pool in queue_pools.items():
-                group.create_task(
+                consumer = group.create_task(
                     consume_queue(
                         pool,
                         engine_pool,
@@ -650,8 +652,10 @@ async def run_forever_runner(
                         batch_size=resolved.message_batch_size,
                         visibility_timeout_seconds=resolved.visibility_timeout_seconds,
                         stop_event=stop_event,
-                    )
+                    ),
+                    name=f"consumer-{queue}",
                 )
+                watch(consumer)
     finally:
         for pool in queue_pools.values():
             await pool.close()

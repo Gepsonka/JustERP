@@ -717,8 +717,8 @@ def test_compose_lets_the_worker_drain_before_the_kill() -> None:
         build_module.render_compose(_demo_distribution(), [], {}, "build", "..")
     )["services"]
     dev = yaml.safe_load((repo_root() / "docker-compose.yml").read_text(encoding="utf-8"))
-    assert services["worker"]["stop_grace_period"] == "30s"
-    assert dev["services"]["worker"]["stop_grace_period"] == "30s"
+    assert services["worker"]["stop_grace_period"] == "${WORKER_STOP_GRACE_PERIOD:-30s}"
+    assert dev["services"]["worker"]["stop_grace_period"] == "${WORKER_STOP_GRACE_PERIOD:-30s}"
 
 
 def test_compose_module_store_is_fixed_and_shared() -> None:

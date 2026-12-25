@@ -70,13 +70,18 @@ class Shutdown:
         """Route SIGTERM and SIGINT of the running loop here."""
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGTERM, signal.SIGINT):
-            # Windows loops have no signal handlers, nor do non-main threads.
-            with contextlib.suppress(NotImplementedError, ValueError):
+            # Windows loops have no signal handlers.
+            with contextlib.suppress(NotImplementedError):
                 loop.add_signal_handler(sig, self._on_signal, sig)
 
-    def mark_failed(self) -> None:
-        """A loop crashed: a forced exit from here on reports the failure."""
-        self._exit_code = 1
+    def watch(self, task: asyncio.Task[None]) -> None:
+        """Report ``task`` as soon as it fails, without waiting for its group.
+
+        A handler that ignores the group's cancellation would otherwise keep the
+        traceback and the exit code from ever surfacing: the process exits with
+        a failure :data:`CLEANUP_SECONDS` after the crash at the latest.
+        """
+        task.add_done_callback(self._on_task_done)
 
     async def drain(
         self, loops: Collection[asyncio.Task[None]], *, listener: asyncio.Task[None]
@@ -84,8 +89,10 @@ class Shutdown:
         """Wait for the loops; once stopping, cancel those still busy at the bound.
 
         ``listener`` has no work in hand, so it is cancelled as soon as the
-        worker stops.
+        worker stops. Every task is watched for a crash (:meth:`watch`).
         """
+        for task in (listener, *loops):
+            self.watch(task)
         await first_of(asyncio.wait(loops), self.stop.wait())
         listener.cancel()
         if self.stop.is_set():
@@ -98,6 +105,16 @@ class Shutdown:
                 )
                 for task in busy:
                     task.cancel()
+
+    def _on_task_done(self, task: asyncio.Task[None]) -> None:
+        if task.cancelled():
+            return
+        error = task.exception()
+        if error is None:
+            return
+        logger.error("%s crashed", task.get_name(), exc_info=error)
+        self._exit_code = 1
+        self._exit_within(CLEANUP_SECONDS)
 
     def _on_signal(self, sig: signal.Signals) -> None:
         if self.stop.is_set():
