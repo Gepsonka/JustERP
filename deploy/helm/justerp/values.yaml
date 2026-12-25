@@ -71,12 +71,18 @@ remoteModules: []
 publicUrl: ""
 
 # -- External PostgreSQL 17 (self-managed, RDS, Cloud SQL, Neon, ...;
-# only the pgcrypto extension is needed). Two URLs: `url` is the
-# application role, which owns the database and runs the migrations; the
-# api, the workers and the migrate Job all connect with it as
-# `DATABASE_URL`. `authUrl` is the BetterAuth sidecar's `erp_auth` role
-# (grants on the identity schema only). Each entry names an existing
-# Secret + key holding the full Postgres URL (never a URL in values).
+# only the pgcrypto extension is needed). Two databases on one instance
+# (ADR 0012): the main database and the identity database (sign-in
+# users, sessions, keys; by default the main database's name plus
+# `_identity`). `url` is the application role, which owns both databases
+# and runs the migrations; the api, the workers and the migrate Job all
+# connect with it as `DATABASE_URL` (the migrate Job migrates the
+# identity database too, on the derived URL unless `identityUrl` names
+# one). `authUrl` is the BetterAuth sidecar's `erp_auth` login on the
+# IDENTITY database (e.g. `postgresql://erp_auth:...@host/justerp_identity`):
+# the only service that connects there at run time, with grants on its
+# identity tables only. Each entry names an existing Secret + key holding
+# the full Postgres URL (never a URL in values).
 # Defaults point at `secrets.backend` and `auth.secretRef` (which
 # `externalSecrets` materializes), so ESO users need no extra config;
 # point them anywhere to use your own Secrets. The migrate Job holds a
@@ -92,6 +98,13 @@ database:
     existingSecret:
       name: justerp-auth
       key: databaseUrl
+  # -- Optional: the identity database URL for the migrate Job
+  # (`IDENTITY_DATABASE_URL`, application role). Empty `name`: derived
+  # from `url` by appending `_identity` to the database name.
+  identityUrl:
+    existingSecret:
+      name: ""
+      key: identityDatabaseUrl
 
 # -- Auth sidecar (apps/auth, BetterAuth): sign-in, sessions, password
 # recovery mail and the ES256 tokens the api verifies through its JWKS.
@@ -103,8 +116,10 @@ auth:
   pullPolicy: IfNotPresent
   replicaCount: 2
   # -- Existing Secret with `AUTH_SECRET` (signs sessions, encrypts the
-  # signing keys) and `AUTH_INTERNAL_SECRET` (the api's credential for
-  # the internal listener), plus the default `database.authUrl` key.
+  # signing keys) and `AUTH_INTERNAL_SECRET` (shared by both internal
+  # APIs: the api's and workers' credential for the sidecar's internal
+  # listener, and the sidecar's for the api's token-claims endpoint),
+  # plus the default `database.authUrl` key.
   secretRef: justerp-auth
   # -- Token audience (`JWT_AUD`), the same on the sidecar and the api.
   jwtAudience: authenticated
@@ -241,9 +256,14 @@ podSecurityContext: {}
 securityContext: {}
 
 service:
+  # -- The api's two listeners: `port` (Service `<name>-api` of `type`,
+  # behind the ingress at `/api`) and `internalPort` (Service
+  # `<name>-api-internal`, always ClusterIP, never exposed: the token
+  # claims the sidecar fetches).
   api:
     type: ClusterIP
     port: 8000
+    internalPort: 8003
   web:
     type: ClusterIP
     port: 80

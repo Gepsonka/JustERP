@@ -126,7 +126,7 @@ ensure_s3_instance() {
 # SQL as the instance superuser, on the maintenance database unless -d says otherwise.
 pg_admin() { docker exec -i "$PG_CONTAINER" psql -U postgres -v ON_ERROR_STOP=1 -qAt "$@"; }
 
-valid_database_name() { [[ "$1" =~ ^justerp_(issue|review)_[0-9]+$|^justerp_dev$ ]]; }
+valid_database_name() { [[ "$1" =~ ^justerp_((issue|review)_[0-9]+|dev)(_identity)?$ ]]; }
 database_exists() { [[ "$(pg_admin -c "select 1 from pg_database where datname = '$1'")" == 1 ]]; }
 drop_database() {
   valid_database_name "$1" || { echo "refusing to drop database $1" >&2; return 1; }

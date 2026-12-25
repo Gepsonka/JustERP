@@ -74,6 +74,7 @@ erp metadata orphans
 ## Backups
 
 JustERP stores everything in Postgres (business tables, metadata, the
-`audit.change_log`), including identities, sessions and signing keys in
-the `identity` schema used by the auth sidecar. There is no built-in
+`audit.change_log`), in two databases: the main one and the identity
+database (`<main>_identity`) holding the auth sidecar's identities,
+sessions and signing keys. Back up and restore both together. There is no built-in
 backup command: back up Postgres with your provider's tools, and always verify you can restore before an upgrade.

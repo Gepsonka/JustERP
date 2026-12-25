@@ -8,7 +8,7 @@ The first aim is **feature parity with Odoo**: everything its free (Community) a
 
 Parity is measured by what the software can do, not by its code. JustERP is designed from scratch around its own architecture, and no Odoo source code is copied (Odoo Enterprise is proprietary). The roadmap builds the platform first, then the core business modules, then the breadth.
 
-> **Status:** early development (Phase 0, proof of concept). Built so far: tenancy and the BetterAuth identity sidecar (`core.token_claims`, JWT verification via JWKS, tenant-scoped transactions), the engine's extension registries (controllers, lifecycle hooks, services), the filter DSL and the safe expression language, metadata tables with YAML sync and the patch engine, the theme tokens, and the frontend module registries. There is no usable UI yet; the first screens (sign-in, Customer list and form) are next. The full design is in [`ARCHITECTURE.md`](ARCHITECTURE.md) and the plan is on the [roadmap](https://github.com/Gepsonka/JustERP/issues/82).
+> **Status:** early development (Phase 0, proof of concept). Built so far: tenancy and the BetterAuth identity sidecar (its own identity database, token claims from the engine, JWT verification via JWKS, tenant-scoped transactions), the engine's extension registries (controllers, lifecycle hooks, services), the filter DSL and the safe expression language, metadata tables with YAML sync and the patch engine, the theme tokens, and the frontend module registries. There is no usable UI yet; the first screens (sign-in, Customer list and form) are next. The full design is in [`ARCHITECTURE.md`](ARCHITECTURE.md) and the plan is on the [roadmap](https://github.com/Gepsonka/JustERP/issues/82).
 
 ## Why JustERP
 
@@ -116,7 +116,8 @@ pnpm install
 ```
 
 Apply the platform migrations (`erp db status` lists them; `erp db reset`
-recreates a local database):
+recreates a local database). The same command creates and migrates the
+sign-in service's own database, `justerp_identity`, next to the main one:
 
 ```bash
 set -a; . ./.env; set +a; uv run erp db migrate

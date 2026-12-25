@@ -2,14 +2,14 @@
 --
 -- The token claims for people and service accounts (tenant_id,
 -- principal_type, roles or scopes, platform_admin) are resolved by
--- core.token_claims, created with the identity schema in 0069_identity.sql.
+-- erp_core.kernel.claims (issue #362).
 set lock_timeout = '5s';
 
 -- Service accounts: machine callers are ordinary identity users plus one row
 -- here (§15.1). Provisioned by the database owner through the core, never by
 -- engine writes alone: creation goes through the auth sidecar plus an
--- owner-level insert, mirroring core.platform_admin. The foreign key to
--- identity."user" is added in 0069_identity.sql.
+-- owner-level insert, mirroring core.platform_admin. auth_user_id is the
+-- sign-in service's user id, in another database (issue #362).
 create table core.service_account (
   id uuid constraint pk_service_account primary key default core.uuid_v7(),
   tenant_id uuid not null constraint fk_service_account_tenant_id references core.tenant (id) on delete cascade,

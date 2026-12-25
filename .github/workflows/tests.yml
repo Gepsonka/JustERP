@@ -488,7 +488,9 @@ jobs:
       - run: uv sync --all-packages --all-groups
       - run: pnpm install --frozen-lockfile
       # Database only: identity is served by the BetterAuth sidecar
-      # (apps/auth, issue #327), started below against this database.
+      # (apps/auth, issue #327), started below against the identity
+      # database `erp db migrate` creates next to it (justerp_identity,
+      # issue #362).
       - name: start the database and apply platform migrations
         run: |
           cp .env.example .env
@@ -506,10 +508,13 @@ jobs:
           echo "::add-mask::$PASSWORD"
           {
             echo "DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:55433/justerp"
-            echo "AUTH_DATABASE_URL=postgresql://erp_auth:postgres@127.0.0.1:55433/justerp"
+            echo "AUTH_DATABASE_URL=postgresql://erp_auth:postgres@127.0.0.1:55433/justerp_identity"
             echo "AUTH_PORT=8001"
             echo "AUTH_URL=http://127.0.0.1:8001"
             echo "AUTH_INTERNAL_URL=http://127.0.0.1:8002"
+            # The sidecar fetches token claims from the internal listener
+            # of the live API that playwright.live.config.ts starts.
+            echo "ENGINE_INTERNAL_URL=http://127.0.0.1:19158"
             echo "VITE_AUTH_URL=http://127.0.0.1:8001"
             echo "AUTH_PUBLIC_URL=http://127.0.0.1:5258"
             echo "AUTH_WEB_URL=http://127.0.0.1:5258"

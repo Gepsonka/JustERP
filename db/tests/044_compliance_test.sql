@@ -34,12 +34,13 @@ select is(
 
 -- Roles other than the engine hold no grants on business tables: even WITH
 -- the setting, the write fails on grants.
-grant usage on schema extensions to erp_auth; -- pgTAP functions; rolled back with the test
-set local role erp_auth;
+create role erp_pgtap_t44 nologin; -- rolled back with the test
+grant usage on schema extensions to erp_pgtap_t44; -- pgTAP functions
+set local role erp_pgtap_t44;
 select set_config('app.anonymize_entity', 't44.Doc', true);
 select throws_ok(
   $$update t44.doc set email = 'mallory@example.com'$$,
-  '42501', null, 'a role without business grants (erp_auth) cannot write business tables even with the setting');
+  '42501', null, 'a role without business grants cannot write business tables even with the setting');
 reset role;
 select set_config('app.anonymize_entity', '', true);
 

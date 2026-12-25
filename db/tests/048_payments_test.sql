@@ -167,14 +167,15 @@ select lives_ok(
      where id = 'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e301'$$,
   'un-matching clears the locked line');
 
-grant usage on schema extensions to erp_auth; -- pgTAP functions; rolled back with the test
-set local role erp_auth;
+create role erp_pgtap_t48 nologin; -- rolled back with the test
+grant usage on schema extensions to erp_pgtap_t48; -- pgTAP functions
+set local role erp_pgtap_t48;
 select throws_ok(
   $$insert into payments.payment_entry
      (tenant_id, name, payment_type, party, posting_date, payment_account, amount)
      values ('11111111-1111-1111-1111-111111111111', 'PAY-48-CLIENT', 'Receive',
        'ACME', '2026-02-15', 'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e202', 10)$$,
-  '42501'::char(5), null::text, 'a role without business grants (erp_auth) cannot write payment tables');
+  '42501'::char(5), null::text, 'a role without business grants cannot write payment tables');
 
 select * from finish();
 rollback;

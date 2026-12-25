@@ -53,12 +53,8 @@ async def ensure_tenants(config: BenchConfig) -> dict[str, uuid.UUID]:
         tenant_id = ids[biggest]
         user_id = uuid.uuid5(uuid.NAMESPACE_URL, f"erp-bench:{config.seed}:user")
         role_id = uuid.uuid5(uuid.NAMESPACE_URL, f"erp-bench:{config.seed}:role")
-        if await admin.fetchval('SELECT 1 FROM identity."user" WHERE id = $1', user_id) is None:
-            await admin.execute(
-                "SELECT identity.provision_user($1, $2)",
-                user_id,
-                f"bench-{config.seed}@example.com",
-            )
+        # The bench signs no one in: the kernel user needs no identity user
+        # (the sign-in service's database, issue #362).
         await admin.execute(
             'INSERT INTO core."user" (id, active_tenant_id) VALUES ($1, $2)'
             " ON CONFLICT (id) DO UPDATE SET active_tenant_id = $2",
@@ -197,8 +193,6 @@ async def cleanup(config: BenchConfig) -> None:
         user_ids = [r["id"] for r in user_rows]
         await admin.execute('DELETE FROM core."user" WHERE id = ANY($1)', user_ids)
         await admin.execute("DELETE FROM core.tenant WHERE id = ANY($1)", tenant_ids)
-        if user_ids:
-            await admin.execute('DELETE FROM identity."user" WHERE id = ANY($1)', user_ids)
     finally:
         await admin.close()
 

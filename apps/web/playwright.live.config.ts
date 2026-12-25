@@ -4,7 +4,8 @@ import { jwtEnv, loadStackFile, stackEnv } from "./e2e-live/stack-env.js";
 /**
  * Live-stack Playwright project (issue #58, Phase 2 exit criterion).
  *
- * Fixed pilot ports: 5258 for the web dev server, 8158 for the API.
+ * Fixed pilot ports: 5258 for the web dev server, 8158 for the API
+ * (19158 for its internal listener unless the stack names another).
  * Neither collides with the default dev ports (5173/8000) nor with
  * another ticket's pair. The API and web servers start only when
  * the ticket's stack env is present (`DATABASE_URL` and `AUTH_URL`, the
@@ -23,6 +24,10 @@ const authUrl = stackEnv("AUTH_URL");
 const databaseUrl = stackEnv("DATABASE_URL");
 const stackPresent = databaseUrl !== "" && authUrl !== "";
 const viteAuthUrl = process.env.VITE_AUTH_URL ?? stackFile.VITE_AUTH_URL ?? authUrl;
+// The API's internal listener the sidecar fetches token claims from: the
+// port of the stack's ENGINE_INTERNAL_URL (never the public API port).
+const engineInternalPort = new URL(stackEnv("ENGINE_INTERNAL_URL") || "http://127.0.0.1:19158")
+  .port;
 const jwt = jwtEnv(authUrl);
 
 export default defineConfig({
@@ -46,6 +51,8 @@ export default defineConfig({
             DATABASE_URL: databaseUrl,
             AUTH_INTERNAL_URL: stackEnv("AUTH_INTERNAL_URL"),
             AUTH_INTERNAL_SECRET: stackEnv("AUTH_INTERNAL_SECRET"),
+            ENGINE_INTERNAL_HOST: "127.0.0.1",
+            ENGINE_INTERNAL_PORT: engineInternalPort,
             JWT_JWKS_URL: jwt.JWT_JWKS_URL,
             JWT_ISS: jwt.JWT_ISS,
             JWT_AUD: jwt.JWT_AUD,

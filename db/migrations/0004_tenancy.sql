@@ -18,9 +18,9 @@ create table core.tenant (
 
 -- Users. One row per identity account; a user may belong to several tenants
 -- via core.user_role. The active tenant is stored here (§15.1) so the token
--- claims (core.token_claims) can stamp it into the JWT. The foreign key to
--- identity."user" (cascading deletes) is added with the identity schema in
--- 0069_identity.sql.
+-- claims (erp_core.kernel.claims) can stamp it into the JWT. The id is the
+-- sign-in service's user id; it lives in another database (issue #362), so
+-- the kernel checks it exists before inserting (a write hook), not a key.
 create table core."user" (
   id uuid constraint pk_user primary key,
   active_tenant_id uuid constraint fk_user_active_tenant_id references core.tenant (id),

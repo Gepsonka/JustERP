@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 
 from erp_core.data import Component, acting_as
+from erp_core.identity import close_sidecar_client
 from erp_core.jobs import get_jobs, get_schedules
 from erp_core.kernel.access_guards import register_kernel_guards
 from erp_core.kernel.audit import register_kernel_audit
@@ -110,6 +111,9 @@ async def run() -> None:
     except BaseException:
         shutdown.mark_failed()
         raise
+    finally:
+        # Email recipients are read through it.
+        await close_sidecar_client()
 
 
 def main() -> None:

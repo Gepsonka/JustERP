@@ -27,9 +27,10 @@ invitations_unsafe_auth_configuration` unless sign-up is disabled
    (`AUTH_REQUIRE_EMAIL_VERIFICATION=true`). Unreadable configuration
    refuses too. Both defaults are safe.
 2. **Per-invitation ownership** (`preexisting_auth_user` + the confirmed
-   check in `core.check_invitation_acceptance`): when the invited address already
-   had an identity user at creation, acceptance additionally requires
-   that account's `identity.user.email_verified` (migration `0042`).
+   check in `erp_core.kernel.invitations.check_invitation_acceptance`): when
+   the invited address already had an identity user at creation, acceptance
+   additionally requires that account's `email_verified`, as the sidecar
+   reports it.
    Accounts provisioned by the invite itself postdate it and skip the
    check; their owner proves the address on the accept-invitation page by
    choosing a password, which also marks it verified.
@@ -49,47 +50,62 @@ invitations_unsafe_auth_configuration` unless sign-up is disabled
   optional role/module profile, `user_type`, `status`
   (`pending`/`accepted`/`revoked`/`expired`), `auth_user_id` (only once a
   `core.user` row exists — the FK points there), `expires_at` (7 days).
+- `core.user.id` is the sidecar's identity user id. The identity user lives
+  in the sign-in service's own database
+  ([ADR 0012](../adr/0012-identity-database.md)), so there is no foreign key:
+  the kernel write hook `require_identity_user`
+  (`erp_core.kernel.access_guards`) refuses a `core.user` insert whose id
+  the sidecar does not know. Nothing cascades: deleting the identity user in
+  the sidecar leaves the kernel rows, which are removed explicitly.
   One pending row per (tenant, email) (`uq_invitation_pending_email`):
   re-inviting refreshes the row. No token is generated or stored; the
   accept call is authenticated by the invitee's verified JWT email.
 
-## Privileged helpers (all `SECURITY DEFINER`, fixed `search_path`)
+## Sign-in data (`erp_core.identity`)
 
-No backend component may reach `identity.*` (the auth sidecar's tables;
-`erp_core.data.components`), so directory reads and session management go
-through helpers that scope themselves. They stay in SQL until the
-sidecar's data leaves the database (a follow-up of issue #362):
+Identity data lives in the sign-in service's own database, which no backend
+component connects to ([ADR 0012](../adr/0012-identity-database.md)). The
+engine reads it through the `IdentityDirectory` (`get_identity_directory()`;
+in production `SidecarIdentityDirectory` on the sidecar's internal API, in
+tests `erp_core.testing.identity.DatabaseIdentityDirectory`): `user(id)`,
+`users(ids)`, `find_user_id_by_email(email)` (case-insensitive),
+`list_sessions(user_id)` (active sessions, newest first, never the token)
+and `revoke_sessions(user_id)` (the revoked count; 0 for an unknown user).
+An answer the engine cannot read (wrong shape, bad id or timestamp, a 404
+without `unknown_user`) raises `IntegrationError`, never an empty answer.
+The rules that were SQL helpers until issue #362 are Python, each with a
+test that fails when the rule is removed:
 
-- `core.list_tenant_users(tenant_id)` — directory rows for the caller's tenant
-  (passed by the engine), with email and last sign-in from `identity.user` and
-  `identity.session`.
-- `core.find_auth_user_id_by_email(text)` — resolve an identity user id
-  by email.
-- `core.list_user_sessions(uuid)` — active rows from `identity.session`.
-- `core.revoke_user_sessions(uuid)` — delete every `identity.session` row
-  of the user; returns the revoked count. Access tokens stay
-  cryptographically valid until expiry (1 h) but fail the per-request
-  check immediately after deactivation.
-- `core.check_invitation_acceptance(uuid, uuid, text)` — validates status,
-  expiry, email match and (for pre-existing accounts) the confirmed email,
-  and returns the invitation's tenant; it writes nothing. The accept route
-  locks the invitation, runs these checks, attributes the audit rows to
-  the invitee (`audit_actor`, the kernel audit hook), then writes through
-  the engine's write layer: the user row, the reactivated membership, the direct grants and
-  the profiles (missing roles and profiles are skipped; the role-profile
-  assignment syncs its grants through the kernel hook; zero effective
-  grants fail the accept with 400), and the accepted status.
+- `erp_core.kernel.directory.list_tenant_users(conn, tenant_id)` — the
+  tenant's directory: users holding a role in that tenant, with that
+  tenant's roles and profiles only, `is_active` and `user_type` from the
+  membership (defaults true and `system`), email and last sign-in from the
+  directory; members without an identity user are left out; ordered by
+  email.
+- `find_user_id_by_email` — resolve an identity user id by email (formerly
+  `core.find_auth_user_id_by_email`).
+- `list_sessions` / `revoke_sessions` — the sidecar's `GET
+/users/{id}/sessions` and `POST /users/{id}/revoke-sessions`. Access
+  tokens stay cryptographically valid until expiry (1 h) but fail the
+  per-request check immediately after deactivation.
+- `erp_core.kernel.invitations.check_invitation_acceptance` — an unknown
+  invitation is not found (404), another email is forbidden (403), a
+  revoked or expired one (status, or `expires_at` passed) or one accepted
+  by someone else is refused (400), one the caller already accepted
+  returns its tenant (a harmless replay), and a pre-existing account needs
+  a verified email (403). It writes nothing. The accept route locks the
+  invitation, runs these checks, attributes the audit rows to the invitee
+  (`audit_actor`, the kernel audit hook), then writes through the engine's
+  write layer: the user row, the reactivated membership, the direct grants
+  and the profiles (missing roles and profiles are skipped; the
+  role-profile assignment syncs its grants through the kernel hook; zero
+  effective grants fail the accept with 400), and the accepted status.
 
-An invitee's own pending invitations are read in Python, not by a SQL
-helper: `erp_core.kernel.invitations.pending_invitations` (and
+An invitee's own pending invitations are read in Python too:
+`erp_core.kernel.invitations.pending_invitations` (and
 `count_pending_invitations`) return the pending, unexpired rows for one
 email, whatever tenant the caller belongs to (formerly
 `core.my_pending_invitations`, issue #362).
-
-The helpers that touch `identity.*` are written in plpgsql on purpose:
-SQL-language bodies are validated at creation, and the identity tables
-are created later, by `0069_identity.sql`; plpgsql defers validation to
-the first call.
 
 ## Guardrails
 
@@ -136,7 +152,8 @@ client (its `set_auth_user_creator` seam is unchanged).
 
 Self-service `POST /profile/sign-out-everywhere` revokes all of the
 caller's sessions through the sidecar; admin sign-out and deactivation of
-another user go through `core.revoke_user_sessions`. Profile password
+another user go through the identity directory's `revoke_sessions` (the
+sidecar's `POST /users/{id}/revoke-sessions`). Profile password
 changes need the current password and sign out other devices; email
 changes are two-step (a confirmation mail to the current address, then a
 verification link to the new one, which applies the change).

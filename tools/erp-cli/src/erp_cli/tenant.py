@@ -21,7 +21,9 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Coroutine
 from pathlib import Path
+from typing import Any
 from uuid import UUID, uuid4
 
 import asyncpg
@@ -32,8 +34,10 @@ from erp_core.data import Table, insert, insert_many
 from erp_core.data.connection import TenantConnection
 from erp_core.data.publish import publishing_transaction
 from erp_core.db import EngineTransaction, resolve_database_url
+from erp_core.identity import use_sidecar
 from erp_core.kernel.audit import audit_actor
 from erp_core.kernel.catalog_hooks import ensure_catalog_hooks
+from erp_core.kernel.directory import list_tenant_users
 from erp_core.metadata.compiler import get_compiled_entity
 from erp_core.modules.activation import plan_disable, plan_enable
 from erp_core.modules.errors import ModuleActivationError
@@ -440,7 +444,11 @@ def create(
         ) from exc
     try:
         tenant_id = asyncio.run(
-            _create_tenant_rows(url, slug, name or slug, admin_email, user_uuid, plan)
+            _with_sidecar(
+                api_url,
+                api_key,
+                _create_tenant_rows(url, slug, name or slug, admin_email, user_uuid, plan),
+            )
         )
     except Exception:
         _delete_auth_user(api_url, api_key, auth_user_id)
@@ -448,7 +456,9 @@ def create(
 
     sample_note = ""
     if with_sample_data:
-        rows_loaded, files = asyncio.run(_load_sample(url, tenant_id, user_uuid, plan, root))
+        rows_loaded, files = asyncio.run(
+            _with_sidecar(api_url, api_key, _load_sample(url, tenant_id, user_uuid, plan, root))
+        )
         if files:
             sample_note = f"; sample data: {rows_loaded} row(s) from {', '.join(files)}"
         else:
@@ -459,6 +469,16 @@ def create(
     typer.echo(f"admin: {admin_email}")
     if generated:
         typer.echo(f"admin password (shown once, never stored): {password}")
+
+
+async def _with_sidecar[T](base_url: str, key: str, work: Coroutine[Any, Any, T]) -> T:
+    """Run ``work`` with the kernel reading sign-in data from this command's sidecar.
+
+    The ``core."user"`` write hook asks the sign-in service whether the id
+    exists; it must ask the one ``--auth-internal-url`` names.
+    """
+    async with use_sidecar(base_url, key):
+        return await work
 
 
 async def _create_preflight(url: str, slug: str) -> tuple[UUID | None, str, set[str]]:
@@ -718,12 +738,9 @@ async def _show_flow(url: str, slug: str) -> None:
             typer.echo("  (none)")
         for record in modules:
             typer.echo(f"  {record['module']}: {record['state']}")
-        # Addresses live in the sign-in service's data: the directory
-        # lookup reads them, the CLI never queries identity.* itself.
-        users = await conn.fetch(
-            "select display_name, email from core.list_tenant_users($1) order by email",
-            tenant_id,
-        )
+        # Addresses are the sign-in service's: the kernel directory asks it
+        # (issue #362); the CLI never reads the identity database itself.
+        users = await list_tenant_users(conn, tenant_id)
         typer.echo("users:")
         if not users:
             typer.echo("  (none)")

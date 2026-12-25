@@ -53,6 +53,13 @@ spec:
                 secretKeyRef:
                   name: {{ $.Values.database.url.existingSecret.name }}
                   key: {{ $.Values.database.url.existingSecret.key }}
+            # The engine's credential for the sidecar's internal listener
+            # (recipient emails come from the sign-in service, ADR 0012).
+            - name: AUTH_INTERNAL_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.auth.secretRef }}
+                  key: AUTH_INTERNAL_SECRET
             - name: S3_ACCESS_KEY
               valueFrom:
                 secretKeyRef:

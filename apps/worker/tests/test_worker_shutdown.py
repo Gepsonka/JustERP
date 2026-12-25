@@ -51,6 +51,15 @@ main.discover_modules = dict
 main.get_schedules = ScheduleRegistry
 main.run_forever = functools.partial(main.run_forever, tenant_ids=[uuid.uuid4()])
 EFFECTS = Table("events.schedule_state", columns=("last_enqueued_at",), key=("schedule",))
+close_sidecar_client = main.close_sidecar_client
+
+
+async def close_and_report():
+    await close_sidecar_client()
+    logging.info("sidecar client closed")
+
+
+main.close_sidecar_client = close_and_report
 
 
 @job(name="shutdown_probe", retries=0)
@@ -260,6 +269,7 @@ async def test_an_idle_worker_exits_at_once(
     assert await worker.exit_code() == 0, worker.log
     # Every loop saw the stop event itself: none had to be cancelled.
     assert "cancelling" not in worker.log
+    assert "sidecar client closed" in worker.log
 
 
 async def test_the_job_in_hand_finishes_and_nothing_else_starts(
@@ -297,6 +307,7 @@ async def test_jobs_over_the_grace_period_are_rolled_back_and_stay_queued(
 
     assert await worker.exit_code() == 0, worker.log
     assert "cancelling job-runner" in worker.log
+    assert "sidecar client closed" in worker.log
     assert "did not finish in time" not in worker.log
     for queue, msg_id in sent.items():
         await probes.assert_kept_for_retry(queue, msg_id)

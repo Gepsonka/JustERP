@@ -9,14 +9,6 @@ select has_table('core', 'role', 'core.role exists');
 select has_table('core', 'user_role', 'core.user_role exists');
 select has_table('core', 'platform_admin', 'core.platform_admin exists');
 
--- Seed identity accounts first: core.user.id references identity."user"(id).
-select identity.provision_user(v.id::uuid, v.email) from (values
-  ('aaaaaaaa-0000-0000-0000-000000000001', 'u1@example.com', 'x'),
-  ('bbbbbbbb-0000-0000-0000-000000000002', 'u2@example.com', 'x'),
-  ('cccccccc-0000-0000-0000-000000000003', 'u3@example.com', 'x'),
-  ('dddddddd-0000-0000-0000-000000000004', 'u4@example.com', 'x'),
-  ('eeeeeeee-0000-0000-0000-000000000005', 'u5@example.com', 'x')) as v(id, email, encrypted_password);
-
 -- Two tenants; u1 in A, u2 in B, u3 active in B but also member of A.
 insert into core.tenant (id, name, slug) values
   ('11111111-1111-1111-1111-111111111111', 'Acme', 'acme'),
@@ -35,10 +27,9 @@ insert into core.user_role (tenant_id, user_id, role_id) values
 insert into core.platform_admin (user_id) values ('aaaaaaaa-0000-0000-0000-000000000001');
 
 -- Constraints (owner-level: proves the rules themselves, independent of the engine).
-select is(
-  (select delete_rule from information_schema.referential_constraints
-    where constraint_schema = 'core' and constraint_name = 'fk_user_id'),
-  'CASCADE', 'core.user.id cascades from identity.user');
+-- Identity lives in its own database (issue #362): no identity schema here,
+-- and core.user.id is checked by a kernel write hook, not a foreign key.
+select hasnt_schema('identity', 'the main database has no identity schema');
 select throws_ok(
   $$insert into core.role (tenant_id, name)
     values ('11111111-1111-1111-1111-111111111111', 'Tenant Admin')$$,
@@ -51,11 +42,11 @@ select throws_ok(
   '23505'::char(5), null::text, 'duplicate membership is rejected');
 -- A membership role of the same tenant is a kernel write hook (issue #360,
 -- packages/erp-core/tests/test_access_guards.py).
-select throws_ok(
-  $$insert into core."user" (id, active_tenant_id)
-    values ('ffffffff-ffff-ffff-ffff-ffffffffffff',
-            '11111111-1111-1111-1111-111111111111')$$,
-  '23503'::char(5), null::text, 'core.user requires a matching identity.user row');
+select is_empty(
+  $$select 1 from pg_constraint
+    where conrelid = 'core."user"'::regclass and contype = 'f'
+      and confrelid <> 'core.tenant'::regclass$$,
+  'core.user has no foreign key besides its active tenant');
 
 -- Client roles have no access to any tenancy table.
 select is_empty(
@@ -80,14 +71,15 @@ select is(
   (select display_name from core."user" where id = 'cccccccc-0000-0000-0000-000000000003'),
   'U3 in A', 'engine can update member rows');
 
--- Deletes cascade from identity.user through core.user into memberships.
-delete from identity."user" where id = 'bbbbbbbb-0000-0000-0000-000000000002';
+-- Deleting a core.user row cascades into its memberships (the engine deletes
+-- the kernel row when it deletes the identity user).
+delete from core."user" where id = 'bbbbbbbb-0000-0000-0000-000000000002';
 select is(
   (select count(*)::int from core."user" where id = 'bbbbbbbb-0000-0000-0000-000000000002'),
-  0, 'deleting the auth account removes the core.user row');
+  0, 'the core.user row is gone');
 select is(
   (select count(*)::int from core.user_role where user_id = 'bbbbbbbb-0000-0000-0000-000000000002'),
-  0, 'deleting the auth account removes its memberships');
+  0, 'deleting the core.user row removes its memberships');
 
 select * from finish();
 rollback;

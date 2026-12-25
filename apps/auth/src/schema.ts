@@ -1,15 +1,16 @@
 /**
  * Table and column names of the BetterAuth schema in Postgres.
  *
- * The tables live in the `identity` schema and are created by a platform
- * migration (`db/migrations/0069_identity.sql`), never by the
- * sidecar at runtime. Columns are snake_case like every other platform
+ * The tables live in the `identity` schema of the identity database (its
+ * own database, `<main>_identity`) and are created by its migrations
+ * (`db/identity/migrations/0001_identity.sql`), never by the sidecar at
+ * runtime. Columns are snake_case like every other platform
  * table; BetterAuth's camelCase field names map onto them here. The
  * schema-drift test (`tests/schema-drift.test.ts`) fails when this
  * mapping, the enabled plugins and the migration disagree.
  */
 
-/** Postgres schema holding every BetterAuth table. */
+/** Postgres schema (in the identity database) holding every BetterAuth table. */
 export const IDENTITY_SCHEMA = "identity";
 
 /** camelCase field name to snake_case column name. */

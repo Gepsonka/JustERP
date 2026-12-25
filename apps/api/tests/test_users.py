@@ -50,6 +50,7 @@ from erp_core.tables import (
     USER_ROLE_PROFILE,
 )
 from erp_core.testing import create_identity_user, delete_identity_user
+from erp_core.testing.identity import identity_connection
 from fastapi import FastAPI
 
 ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
@@ -355,7 +356,9 @@ async def _register_auth_user(setup: dict[str, Any], auth_id: UUID, email: str) 
     """Mirror production truth: an invited user exists in identity.user."""
     conn = await asyncpg.connect(ADMIN_DSN)
     try:
-        if await conn.fetchval('SELECT 1 FROM identity."user" WHERE id = $1', auth_id) is None:
+        async with identity_connection(conn) as identity:
+            known = await identity.fetchval('SELECT 1 FROM identity."user" WHERE id = $1', auth_id)
+        if known is None:
             await create_identity_user(conn, auth_id, email)
     finally:
         await conn.close()
@@ -985,13 +988,15 @@ async def test_deactivate_revokes_sessions(setup: dict[str, Any]) -> None:
     conn = await asyncpg.connect(ADMIN_DSN)
     try:
         # A live sidecar session (the identity row cascades it on cleanup).
-        await conn.execute(
-            "INSERT INTO identity.session (id, user_id, user_agent, token, expires_at, updated_at)"
-            " VALUES ($1, $2, 'pytest', $3, now() + interval '1 day', now())",
-            uuid.uuid4(),
-            setup["a"]["member_id"],
-            f"tok-215-{uuid.uuid4().hex}",
-        )
+        async with identity_connection(conn) as identity:
+            await identity.execute(
+                "INSERT INTO identity.session"
+                " (id, user_id, user_agent, token, expires_at, updated_at)"
+                " VALUES ($1, $2, 'pytest', $3, now() + interval '1 day', now())",
+                uuid.uuid4(),
+                setup["a"]["member_id"],
+                f"tok-215-{uuid.uuid4().hex}",
+            )
     finally:
         await conn.close()
     async with _client_for(_ctx_for(tenant["tenant_id"], tenant["admin_id"])) as admin:
@@ -1324,9 +1329,10 @@ async def test_unconfirmed_preexisting_account_cannot_accept(
     # After the legitimate owner confirms the address, acceptance works.
     conn = await asyncpg.connect(ADMIN_DSN)
     try:
-        await conn.execute(
-            'UPDATE identity."user" SET email_verified = true WHERE id = $1', attacker_id
-        )
+        async with identity_connection(conn) as identity:
+            await identity.execute(
+                'UPDATE identity."user" SET email_verified = true WHERE id = $1', attacker_id
+            )
     finally:
         await conn.close()
     async with _claims_client(attacker_id, victim) as claims:
@@ -1405,9 +1411,10 @@ async def test_preregistered_attacker_cannot_accept(
     # The legitimate owner confirms the address, then acceptance works.
     conn = await asyncpg.connect(ADMIN_DSN)
     try:
-        await conn.execute(
-            'UPDATE identity."user" SET email_verified = true WHERE id = $1', attacker_id
-        )
+        async with identity_connection(conn) as identity:
+            await identity.execute(
+                'UPDATE identity."user" SET email_verified = true WHERE id = $1', attacker_id
+            )
     finally:
         await conn.close()
     async with httpx.AsyncClient(

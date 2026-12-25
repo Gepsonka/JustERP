@@ -93,9 +93,9 @@ async function syncSession(user: AuthUser | null): Promise<void> {
 /**
  * Fetch a fresh access token for the current session and mirror it into
  * the session store. Runs before the token expires, and after a tenant
- * switch: `core.token_claims` re-reads the stored active tenant for every
- * token (`ARCHITECTURE.md` §15.1), so the store lands on the new tenant
- * without a full sign-in.
+ * switch: the engine's token claims (`erp_core.kernel.claims`) re-read
+ * the stored active tenant for every token (`ARCHITECTURE.md` §15.1), so
+ * the store lands on the new tenant without a full sign-in.
  */
 export async function refreshAccessToken(): Promise<void> {
   await syncSession(await getAuthClient().getUser());

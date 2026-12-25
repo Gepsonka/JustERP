@@ -140,7 +140,7 @@ export function AcceptInvitationPage(): JSX.Element {
                 invitation={invitation}
                 onAccepted={() => {
                   void queryClient.invalidateQueries({ queryKey: ["my-invitations"] });
-                  // The next token carries the joined tenant (core.token_claims).
+                  // The next token carries the joined tenant (the engine's token claims).
                   void refreshAccessToken().then(() => navigate("/", { replace: true }));
                 }}
               />

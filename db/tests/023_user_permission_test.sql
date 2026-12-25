@@ -13,11 +13,6 @@ select has_column('core', 'user_permission', 'apply_to_all', 'has apply_to_all')
 select has_column('core', 'user_permission', 'entities', 'has entities');
 select has_column('core', 'user_permission', 'is_default', 'has is_default');
 
--- Seed identity accounts first: core.user.id references identity."user"(id).
-select identity.provision_user(v.id::uuid, v.email) from (values
-  ('aaaaaaaa-0000-0000-0000-000000000001', 'up1@example.com', 'x'),
-  ('bbbbbbbb-0000-0000-0000-000000000002', 'up2@example.com', 'x')) as v(id, email, encrypted_password);
-
 insert into core.tenant (id, name, slug) values
   ('11111111-1111-1111-1111-111111111111', 'Acme', 'acme'),
   ('22222222-2222-2222-2222-222222222222', 'Globex', 'globex');

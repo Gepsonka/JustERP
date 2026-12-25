@@ -640,12 +640,16 @@ async def _make_flow_member(conn: Any, tag: str) -> tuple[Any, Any]:
     user_id = uuid.uuid4()
     role_id = uuid.uuid4()
     email = f"uprel-{tag}-{user_id.hex[:8]}@test.example"
-    await _insert_filtered(
-        conn,
-        "identity",
-        "user",
-        {"id": user_id, "name": email, "email": email, "email_verified": True},
-    )
+    # Releases before issue #362 kept the sign-in tables in this database
+    # (and ``core.user`` had a foreign key to them); later ones keep them in
+    # a separate identity database, so there is nothing to write here.
+    if await _table_columns(conn, "identity", "user"):
+        await _insert_filtered(
+            conn,
+            "identity",
+            "user",
+            {"id": user_id, "name": email, "email": email, "email_verified": True},
+        )
     await _insert_filtered(
         conn,
         "core",

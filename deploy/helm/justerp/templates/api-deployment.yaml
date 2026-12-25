@@ -41,6 +41,12 @@ spec:
               value: api
             - name: PORT
               value: "8000"
+            # The token-claims listener for the sidecar (Service
+            # `<name>-api-internal`, never routed by the ingress).
+            - name: ENGINE_INTERNAL_HOST
+              value: 0.0.0.0
+            - name: ENGINE_INTERNAL_PORT
+              value: {{ .Values.service.api.internalPort | quote }}
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:
@@ -68,6 +74,9 @@ spec:
           ports:
             - name: http
               containerPort: 8000
+              protocol: TCP
+            - name: internal
+              containerPort: {{ .Values.service.api.internalPort }}
               protocol: TCP
           livenessProbe:
             httpGet:

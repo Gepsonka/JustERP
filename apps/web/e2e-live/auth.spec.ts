@@ -27,21 +27,11 @@ const newPassword = `second-${run}-pass`;
 const renamedEmail = `renamed-${run}@test.example`;
 const secondTenant = { slug: `live-b-${run}`, name: `Live B ${run}` };
 
-/** Owner-level SQL for set-up and clean-up only (never assertions on UI state). */
-function sql(statement: string, ...args: string[]): void {
-  const script = [
-    "import asyncio, os, sys, asyncpg",
-    "async def main():",
-    "    conn = await asyncpg.connect(os.environ['DATABASE_URL'])",
-    "    try:",
-    "        await conn.execute(sys.argv[1], *sys.argv[2:])",
-    "    finally:",
-    "        await conn.close()",
-    "asyncio.run(main())",
-  ].join("\n");
+/** Run a Python snippet in the repo env against the stack's databases; returns its stdout. */
+function python(lines: string[], ...args: string[]): string {
   const result = spawnSync(
     "uv",
-    ["run", "--all-packages", "--all-groups", "python", "-c", script, statement, ...args],
+    ["run", "--all-packages", "--all-groups", "python", "-c", lines.join("\n"), ...args],
     {
       cwd: repoRoot,
       env: { ...process.env, DATABASE_URL: stackEnv("DATABASE_URL") },
@@ -49,6 +39,72 @@ function sql(statement: string, ...args: string[]): void {
     },
   );
   if (result.status !== 0) throw new Error(`sql failed: ${result.stderr}`);
+  return result.stdout.trim();
+}
+
+/** Owner-level SQL on the main database, for set-up and clean-up only (never assertions on UI state). */
+function sql(statement: string, ...args: string[]): void {
+  python(
+    [
+      "import asyncio, os, sys, asyncpg",
+      "async def main():",
+      "    conn = await asyncpg.connect(os.environ['DATABASE_URL'])",
+      "    try:",
+      "        await conn.execute(sys.argv[1], *sys.argv[2:])",
+      "    finally:",
+      "        await conn.close()",
+      "asyncio.run(main())",
+    ],
+    statement,
+    ...args,
+  );
+}
+
+/**
+ * The sign-in user's id for an address, from the identity database (issue
+ * #362: the sidecar's tables live next to, not in, the main database).
+ */
+function identityUserId(email: string): string {
+  return python(
+    [
+      "import asyncio, sys, asyncpg",
+      "from erp_core.identity import identity_database_url",
+      "async def main():",
+      "    conn = await asyncpg.connect(identity_database_url())",
+      "    try:",
+      "        found = await conn.fetchval('SELECT id FROM identity.\"user\" WHERE email = $1', sys.argv[1])",
+      "        print(found or '')",
+      "    finally:",
+      "        await conn.close()",
+      "asyncio.run(main())",
+    ],
+    email,
+  );
+}
+
+/** Delete a sign-in user and its kernel user row (which cascades into its memberships). */
+function deleteIdentityUser(email: string): void {
+  const id = identityUserId(email);
+  if (id === "") return;
+  python(
+    [
+      "import asyncio, os, sys, asyncpg",
+      "from erp_core.identity import identity_database_url",
+      "async def main():",
+      "    identity = await asyncpg.connect(identity_database_url())",
+      "    try:",
+      "        await identity.execute('DELETE FROM identity.\"user\" WHERE id = $1::uuid', sys.argv[1])",
+      "    finally:",
+      "        await identity.close()",
+      "    conn = await asyncpg.connect(os.environ['DATABASE_URL'])",
+      "    try:",
+      "        await conn.execute('DELETE FROM core.\"user\" WHERE id = $1::uuid', sys.argv[1])",
+      "    finally:",
+      "        await conn.close()",
+      "asyncio.run(main())",
+    ],
+    id,
+  );
 }
 
 async function signOut(page: Page): Promise<void> {
@@ -71,7 +127,7 @@ test.describe("identity through the auth sidecar", () => {
   test.afterAll(async () => {
     await sink.close();
     for (const email of [invitee.email, renamedEmail]) {
-      sql('DELETE FROM identity."user" WHERE email = $1', email);
+      deleteIdentityUser(email);
     }
     sql(
       "DELETE FROM core.user_role WHERE tenant_id IN (SELECT id FROM core.tenant WHERE slug = $1)",
@@ -144,11 +200,10 @@ test.describe("identity through the auth sidecar", () => {
     );
     sql(
       "INSERT INTO core.user_role (tenant_id, user_id, role_id)" +
-        " SELECT t.id, u.id, r.id FROM core.tenant t" +
-        " JOIN core.role r ON r.tenant_id = t.id" +
-        ' JOIN identity."user" u ON u.email = $2 WHERE t.slug = $1',
+        " SELECT t.id, $2::uuid, r.id FROM core.tenant t" +
+        " JOIN core.role r ON r.tenant_id = t.id WHERE t.slug = $1",
       secondTenant.slug,
-      invitee.email,
+      identityUserId(invitee.email),
     );
     await signIn(page, invitee.email, newPassword);
     const tokens: string[] = [];
@@ -166,7 +221,7 @@ test.describe("identity through the auth sidecar", () => {
     await expect(page.getByText("Tenant switched")).toBeVisible();
     await expect(activeTenant).not.toHaveAttribute("title", before);
     // The fresh access token carries the tenant the shell now shows
-    // (core.token_claims re-read the stored active tenant).
+    // (the engine's token claims re-read the stored active tenant).
     const claims = JSON.parse(
       Buffer.from((tokens.at(-1) ?? "").split(".")[1] ?? "", "base64url").toString("utf8"),
     ) as { tenant_id?: string };

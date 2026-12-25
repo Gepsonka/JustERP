@@ -1,3 +1,5 @@
+# The public API, the one the ingress routes `/api` to. The internal
+# listener (token claims for the sidecar) has its own Service below.
 apiVersion: v1
 kind: Service
 metadata:
@@ -12,6 +14,27 @@ spec:
       targetPort: http
       protocol: TCP
       name: http
+  selector:
+    {{- include "justerp.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+---
+# The engine-internal listener the sidecar fetches token claims from.
+# Always ClusterIP, whatever `service.api.type` says, and never routed by
+# the ingress: it must not be reachable from outside the cluster.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "justerp.fullname" . }}-api-internal
+  labels:
+    {{- include "justerp.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  type: ClusterIP
+  ports:
+    - port: {{ .Values.service.api.internalPort }}
+      targetPort: internal
+      protocol: TCP
+      name: internal
   selector:
     {{- include "justerp.selectorLabels" . | nindent 4 }}
     app.kubernetes.io/component: api

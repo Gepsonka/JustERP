@@ -24,7 +24,10 @@ modules, and module defaults. `my-env-values.yaml` is yours: the public URL
 (`publicUrl`, which the sidecar issues tokens for as `<publicUrl>/auth`),
 S3, host, TLS, the sidecar's SMTP relay. The ingress routes `/api` to the
 api, `/auth` to the sidecar's public listener and everything else to the
-web app; the sidecar's internal listener stays inside the cluster.
+web app. The sidecar's internal listener and the api's internal listener
+(token claims for the sidecar, Service `<release>-api-internal`) stay inside
+the cluster. Because the api's internal listener runs in each api process,
+api pods run one worker process each: scale with replicas, not workers.
 See the [chart README](https://github.com/Gepsonka/JustERP/tree/master/deploy/helm/justerp#readme)
 for the full values reference.
 
@@ -33,24 +36,40 @@ for the full values reference.
 PostgreSQL stays external: any Postgres 17 (self-managed, RDS, Cloud SQL,
 Neon, ...) with the `pgcrypto` extension available.
 
+JustERP uses two databases on that instance: the main database
+(`justerp`) and the identity database (`justerp_identity`: the sign-in
+service's users, sessions and signing keys).
+
 The api, the workers and the `migrate` hook connect with one application
 role (`database.url`, `DATABASE_URL` in the pods). Use a dedicated role
-that owns the database and is not a superuser. The `migrate` hook applies
-the platform migrations, then the module migrations, with that role.
-Which part of the backend may reach which tables is enforced in the
-backend, not by Postgres grants.
+that owns both databases and is not a superuser. The `migrate` hook applies
+the platform migrations, then the identity database's (on `DATABASE_URL`'s
+database name plus `_identity`, or `database.identityUrl`), then the module
+migrations, with that role. Which part of the backend may reach which
+tables is enforced in the backend, not by Postgres grants.
 
-The auth sidecar connects with its own role, `erp_auth` (`database.authUrl`,
-grants on the `identity` schema only). **Create it with a strong password
-before the first install**, connected as a role allowed to create roles. The platform
-migrations only create `erp_auth` when it is missing (and then with the
-local-development password `postgres`); an existing role keeps your
-password:
+The auth sidecar is the only service that connects to the identity
+database at run time, with its own role, `erp_auth` (`database.authUrl`,
+a URL naming the identity database; grants on its identity tables only).
+**Create the role with a strong password and both databases before the
+first install**, connected as a role allowed to create roles and
+databases. The identity migration only creates `erp_auth` when it is
+missing (and then with the local-development password `postgres`); an
+existing role keeps your password:
 
 ```sql
--- As a role with CREATEROLE, before `helm install`:
+-- As a role with CREATEROLE and CREATEDB, before `helm install`:
+CREATE ROLE justerp  LOGIN PASSWORD '<strong secret>';
 CREATE ROLE erp_auth LOGIN PASSWORD '<strong secret>';
+CREATE DATABASE justerp          OWNER justerp;
+CREATE DATABASE justerp_identity OWNER justerp;
 ```
+
+`erp_auth` may then connect to the identity database only. The migrate
+job does that for you: the identity migration revokes `PUBLIC`'s `CONNECT`
+on the identity database and grants it to `erp_auth`, and platform
+migration `0071_main_database_connect.sql` revokes `PUBLIC`'s `CONNECT` on
+the main database and grants it to the application role.
 
 Put the role URLs in the Secrets below. Behind PgBouncer use transaction
 mode.
@@ -67,7 +86,7 @@ kubectl create secret generic justerp-backend \
   --from-literal=s3AccessKey='…' \
   --from-literal=s3SecretKey='…'
 kubectl create secret generic justerp-auth \
-  --from-literal=databaseUrl='postgresql://erp_auth:…@…/justerp' \
+  --from-literal=databaseUrl='postgresql://erp_auth:…@…/justerp_identity' \
   --from-literal=AUTH_SECRET="$(openssl rand -hex 32)" \
   --from-literal=AUTH_INTERNAL_SECRET="$(openssl rand -hex 32)"
 ```

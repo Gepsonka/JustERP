@@ -5,16 +5,16 @@
  *
  * Identity only: tenancy, roles, memberships and invitations stay in the
  * kernel, so the organization plugin is not used. The token payload comes
- * from `core.token_claims` (tenant, principal type, roles or scopes,
- * platform admin), the one place claims are decided.
+ * from the engine (`GET {ENGINE_INTERNAL_URL}/internal/v1/token-claims/{id}`:
+ * tenant, principal type, roles or scopes, platform admin), the one place
+ * claims are decided; a token is never minted without them.
  *
  * Later plugins (two-factor, passkey; issue #133) slot into `plugins`
- * below; their tables go into a platform migration like the others, and
- * the schema-drift test keeps the two in step.
+ * below; their tables go into an identity-database migration
+ * (`db/identity/migrations/`), and the schema-drift test keeps the two in step.
  */
 import { betterAuth, type BetterAuthOptions } from "better-auth";
 import { jwt } from "better-auth/plugins/jwt";
-import type { Pool } from "pg";
 import type { AuthSettings } from "./config.ts";
 import {
   INVITATION_SET_PASSWORD_PATH,
@@ -48,19 +48,116 @@ export const SIGN_IN_RATE_LIMIT_WINDOW = 60;
 /** Resolves the kernel claims for one identity user. */
 export type ClaimsResolver = (userId: string) => Promise<Record<string, unknown>>;
 
-/** `core.token_claims` over the sidecar's own pool (execute grant only). */
-export function databaseClaims(pool: Pool): ClaimsResolver {
+/** How long a token request waits for the engine's claims before failing. */
+export const CLAIMS_TIMEOUT_MS = 5000;
+
+/** The engine refused or failed to resolve the claims: no token is minted. */
+export class ClaimsUnavailableError extends Error {
+  constructor(detail: string) {
+    super(`token claims unavailable: ${detail}`);
+    this.name = "ClaimsUnavailableError";
+  }
+}
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
+/** The keys each principal type's claims carry (`erp_core.kernel.claims`). */
+const CLAIM_KEYS = {
+  user: { required: ["principal_type", "roles", "platform_admin"], list: "roles" },
+  service: {
+    required: ["tenant_id", "principal_type", "scopes", "platform_admin"],
+    list: "scopes",
+  },
+} as const;
+
+/**
+ * The engine's claims, checked against the exact shape it builds: a UUID
+ * `tenant_id` or none (a person without a membership), `principal_type`
+ * `user` with string `roles` or `service` with string `scopes`, a boolean
+ * `platform_admin`, and no other key. Anything else throws, so a process
+ * that is not the engine cannot get its own claims signed.
+ */
+export function parseClaims(body: unknown): Record<string, unknown> {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    throw new ClaimsUnavailableError("engine answered with a body that is not an object");
+  }
+  const claims = body as Record<string, unknown>;
+  const type = claims.principal_type;
+  if (type !== "user" && type !== "service") {
+    throw new ClaimsUnavailableError("engine answered without a known principal_type");
+  }
+  const shape = CLAIM_KEYS[type];
+  const allowed = new Set<string>([...shape.required, "tenant_id"]);
+  const extra = Object.keys(claims).filter((key) => !allowed.has(key));
+  if (extra.length > 0) {
+    throw new ClaimsUnavailableError(`engine answered with unexpected claims: ${extra.join(", ")}`);
+  }
+  const missing = shape.required.filter((key) => !(key in claims));
+  if (missing.length > 0) {
+    throw new ClaimsUnavailableError(`engine answered without ${missing.join(", ")}`);
+  }
+  if (
+    "tenant_id" in claims &&
+    (typeof claims.tenant_id !== "string" || !UUID_PATTERN.test(claims.tenant_id))
+  ) {
+    throw new ClaimsUnavailableError("engine answered with a tenant_id that is not a UUID");
+  }
+  if (!isStringArray(claims[shape.list])) {
+    throw new ClaimsUnavailableError(`engine answered with ${shape.list} that are not strings`);
+  }
+  if (typeof claims.platform_admin !== "boolean") {
+    throw new ClaimsUnavailableError("engine answered with a platform_admin that is not a boolean");
+  }
+  return claims;
+}
+
+/**
+ * The kernel claims from the engine's internal API, authenticated with the
+ * shared `AUTH_INTERNAL_SECRET`. Anything but a 200 with the exact claims
+ * shape (a refusal, an engine error, an unreachable engine, a malformed or
+ * unexpected body; see `parseClaims`) throws, so the token request fails
+ * instead of minting a token without claims or with claims the engine did
+ * not build.
+ */
+export function engineClaims(
+  url: string,
+  secret: string,
+  fetchImpl: typeof fetch = fetch,
+  timeoutMs: number = CLAIMS_TIMEOUT_MS,
+): ClaimsResolver {
+  const base = url.replace(/\/+$/, "");
   return async (userId) => {
-    const result = await pool.query<{ claims: Record<string, unknown> | null }>(
-      "select core.token_claims($1::uuid) as claims",
-      [userId],
-    );
-    return result.rows[0]?.claims ?? {};
+    let response: Response;
+    try {
+      response = await fetchImpl(`${base}/internal/v1/token-claims/${encodeURIComponent(userId)}`, {
+        method: "GET",
+        headers: { Authorization: `Bearer ${secret}`, Accept: "application/json" },
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch (error) {
+      throw new ClaimsUnavailableError(
+        `engine unreachable (${error instanceof Error ? error.message : String(error)})`,
+      );
+    }
+    if (response.status !== 200) {
+      throw new ClaimsUnavailableError(`engine answered ${response.status}`);
+    }
+    let body: unknown;
+    try {
+      body = await response.json();
+    } catch {
+      throw new ClaimsUnavailableError("engine answered with a body that is not JSON");
+    }
+    return parseClaims(body);
   };
 }
 
 export interface AuthDependencies {
-  /** The database BetterAuth reads and writes: a pool with `identity` on the search path. */
+  /** The identity database BetterAuth reads and writes: a pool with `identity` on the search path. */
   database: BetterAuthOptions["database"];
   claims: ClaimsResolver;
   mailer: Mailer | null;

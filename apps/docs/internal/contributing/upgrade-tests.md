@@ -124,8 +124,9 @@ upgrade (unexpected orphan, collision, or dropped customization).
 
 - Scratch databases need no shim: the platform migrations create
   everything they use on plain Postgres (the `extensions` schema for
-  pgcrypto, the identity schema `identity."user"`, the FK target of
-  `core."user"`). Platform files run unmodified.
+  pgcrypto; the identity tables live in the separate identity database
+  `erp db migrate` creates next to the scratch one). Platform files run
+  unmodified.
 - The old side needs `uv` plus network or a warm cache: the old ref's
   locked environment is built with `uv sync --frozen --all-packages
 --all-groups` (workspace members included, like the repo's own sync)

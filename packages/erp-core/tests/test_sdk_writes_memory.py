@@ -19,6 +19,7 @@ import pytest
 from erp_core import queue as job_queue
 from erp_core import sdk
 from erp_core.data import Expr, Predicate, publish
+from erp_core.kernel import directory
 from erp_core.testing import InMemoryTables, NoDatabaseError, memory_engine
 
 ITEM = sdk.Table(
@@ -54,8 +55,10 @@ def events() -> Iterator[list[sdk.WriteEvent]]:
 
 def test_sdk_version_announces_the_write_api() -> None:
     # 1.1.0 the write API, 1.2.0 document rules, 1.3.0 the audit helpers,
-    # 1.4.0 the job queue send and the publishing transaction.
-    assert sdk.SDK_VERSION == "1.4.0"
+    # 1.4.0 the job queue send and the publishing transaction, 1.5.0 the
+    # member addresses (the only sign-in data modules read).
+    assert sdk.SDK_VERSION == "1.5.0"
+    assert sdk.member_emails is directory.member_emails
     assert sdk.queue_send is job_queue.send
     assert sdk.QueueError is job_queue.QueueError
     assert sdk.publishing_transaction is publish.publishing_transaction

@@ -57,11 +57,19 @@ SRC="${ORCH_STACK_SRC:-$WT}"
 # ports. A port that is a known service anyway (Dropbox LAN sync 17500) moves 1400 up, out of both ranges.
 skip_known_port() { case "$1" in 17500) echo $(($1 + 1400)) ;; *) echo "$1" ;; esac; }
 AUTH_PORT="$(skip_known_port $((17200 + ISSUE % 700)))"
+# The API's own internal listener (the token-claims endpoint the sidecar calls, #362): 19200-19899, past both
+# sidecar ranges and the 17500 -> 18900 move.
+ENGINE_INTERNAL_PORT=$((19200 + ISSUE % 700))
 AUTH_INTERNAL_PORT="$(skip_known_port $((18200 + ISSUE % 700)))"
 WEB_PORT=$((5200 + ISSUE % 700))
 AUTH_PID="$STATE/auth.pid"
 has_sidecar() { [[ -f "$SRC/apps/auth/src/main.ts" ]]; }
 sidecar_installed() { [[ -d "$SRC/apps/auth/node_modules/better-auth" ]]; }
+# Branches with an identity database of their own (#362) keep the sign-in tables in `<db>_identity`;
+# older branches keep them in the main database.
+has_identity_database() { [[ -d "$SRC/db/identity/migrations" ]]; }
+IDENTITY_DATABASE="$DATABASE"
+has_identity_database && IDENTITY_DATABASE="${DATABASE}_identity"
 
 write_env() {
   # The sidecar secrets are generated once and kept across rewrites of the env file.
@@ -83,7 +91,12 @@ write_env() {
     echo "AUTH_INTERNAL_PORT=$AUTH_INTERNAL_PORT"
     echo "AUTH_INTERNAL_HOST=127.0.0.1"
     echo "AUTH_INTERNAL_URL=http://127.0.0.1:$AUTH_INTERNAL_PORT"
-    echo "AUTH_DATABASE_URL=postgresql://erp_auth:postgres@$PG_HOST/$DATABASE"
+    # The sidecar connects only to the identity database `erp db migrate` creates next to the main one (#362).
+    echo "AUTH_DATABASE_URL=postgresql://erp_auth:postgres@$PG_HOST/$IDENTITY_DATABASE"
+    # The sidecar gets token claims from the ticket's API on its internal listener (never the public port).
+    echo "ENGINE_INTERNAL_HOST=127.0.0.1"
+    echo "ENGINE_INTERNAL_PORT=$ENGINE_INTERNAL_PORT"
+    echo "ENGINE_INTERNAL_URL=http://127.0.0.1:$ENGINE_INTERNAL_PORT"
     echo "AUTH_PUBLIC_URL=http://127.0.0.1:$WEB_PORT"
     echo "AUTH_WEB_URL=http://127.0.0.1:$WEB_PORT"
     echo "AUTH_TRUSTED_ORIGINS=http://127.0.0.1:$AUTH_PORT"
@@ -166,6 +179,9 @@ stop_sidecar() {
   done
 }
 
+# The identity database goes with the main one; a branch without one has nothing extra to drop.
+drop_identity_database() { has_identity_database || return 0; drop_database "$IDENTITY_DATABASE" > /dev/null; }
+
 run_in_env() { ( set -a; source "$ENV_FILE"; set +a; cd "$SRC" && "$@" ); }
 erp() { run_in_env uv run --all-packages --all-groups erp "$@"; }
 
@@ -185,6 +201,7 @@ case "$cmd" in
     if [[ -n "$fresh" ]] && database_exists "$DATABASE"; then
       stop_sidecar
       drop_database "$DATABASE" > /dev/null
+      drop_identity_database
       rm -f "$DEMO_FILE"
     fi
     database_exists "$DATABASE" || create_database "$DATABASE"
@@ -193,7 +210,7 @@ case "$cmd" in
       if grep -q "was modified after it was applied\|was applied as" "$STATE/stack-migrate.log"; then
         echo "database $DATABASE is stale (an applied migration changed); recreating it"
         stop_sidecar
-        drop_database "$DATABASE" > /dev/null && create_database "$DATABASE"
+        drop_database "$DATABASE" > /dev/null && drop_identity_database && create_database "$DATABASE"
         rm -f "$DEMO_FILE"
         erp db migrate > "$STATE/stack-migrate.log" 2>&1 \
           || { tail -n 10 "$STATE/stack-migrate.log" >&2; echo "migrations failed" >&2; exit 1; }
@@ -238,10 +255,10 @@ case "$cmd" in
     ;;
   down)
     stop_sidecar
-    if container_running "$PG_CONTAINER"; then drop_database "$DATABASE" > /dev/null || true; fi
+    if container_running "$PG_CONTAINER"; then drop_database "$DATABASE" > /dev/null || true; drop_identity_database || true; fi
     if container_running "$S3_CONTAINER"; then s3_bucket remove "$BUCKET" "$SRC" || echo "warning: bucket $BUCKET not removed" >&2; fi
     rm -f "$ENV_FILE" "$DEMO_FILE" "$WT/.stack.env" 2>/dev/null || true
-    echo "stack $PROJECT removed (database $DATABASE dropped)"
+    echo "stack $PROJECT removed (database $DATABASE$(has_identity_database && echo " and $IDENTITY_DATABASE") dropped)"
     ;;
   *)
     sed -n 2,24p "$0" | sed 's/^# \{0,1\}//' >&2
