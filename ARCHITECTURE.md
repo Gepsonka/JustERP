@@ -1717,6 +1717,15 @@ tenant theme JSON   ->  resolveTheme(base, override)  ->  same checks  ->  CSS s
 - **Tenant themes** are `theme` customizations (Section 8), edited in the theme editor (17.6) and served by `GET /api/v1/meta/theme` with an ETag. The frontend compiles them with the same engine at runtime and sets `data-brand` on `<html>`. A company in a multi-company tenant may have its own theme (letterhead colors in print formats use the same tokens).
 - **The design system reference** is generated from the same config (`build:theme --tokens`), so docs and code cannot drift.
 
+### 17.8 Phones and the installable app
+
+- **One breakpoint, 768 px** (Tailwind `md`). Styles use `max-md:`; components whose markup differs use `useIsCompact()` from `@justerp/ui`, which reads the media query during the first render so the wrong layout never flashes. The behaviour lives in the shared components, so modules get it from their metadata (`apps/docs/public/frontend/phones.md`).
+- **Lists** are cards, **child tables** are cards with an edit sheet, and the main **form** actions sit in a sticky bar above the tab bar. Totals are never computed in the browser: after a row changes, the form says they follow on save.
+- **Service worker** (`apps/web/src/pwa`, bundled by a small Vite plugin). It may store only what an allow-list names: content-hashed build files under `/assets/`, plus one static offline page. Pages always come from the network, so a deployment is live on the next load. `/shared/` files keep their names across builds and are therefore never stored.
+- **Updates:** the build id is a hash of the shipped files and stands in both `index.html` and `sw.js`. A waiting worker with the page's own id takes over silently; a different id shows the "new version" notice, because reloading by itself would lose unsaved input.
+- **Sign-out** clears the query cache, the stored app files and every stored value of the user. Only the device's language and light or dark mode stay.
+- Not built yet: web push, offline data, a `mobile` view type, camera scanning and native apps (#108).
+
 ---
 
 ## 18. Reporting
