@@ -4,12 +4,24 @@
  * no access token is minted without its kernel claims.
  */
 import { describe, expect, it } from "vitest";
-import { CLAIMS_TIMEOUT_MS, ClaimsUnavailableError, engineClaims } from "../src/auth.ts";
+import {
+  CLAIMS_TIMEOUT_MS,
+  ClaimsUnavailableError,
+  engineClaims,
+  parseClaims,
+} from "../src/auth.ts";
 import { loadSettings } from "../src/config.ts";
 import { internalHandler } from "../src/internal.ts";
 import { cookieFrom, INTERNAL_SECRET, memoryAuth, publicCall } from "./helpers.ts";
 
 const USER = "6f1c2a4e-8b3d-4c5e-9f60-1a2b3c4d5e6f";
+const TENANT = "0b9d6f3a-4c2e-4a51-8e7f-2d3c4b5a6e7f";
+const MEMBER = {
+  tenant_id: TENANT,
+  principal_type: "user",
+  roles: ["Tenant Admin"],
+  platform_admin: false,
+};
 
 interface Recorded {
   url: string;
@@ -34,20 +46,23 @@ function jsonResponse(status: number, body: unknown): Response {
 
 describe("engineClaims", () => {
   it("calls the engine's token-claims endpoint with the bearer secret", async () => {
-    const claims = { tenant_id: "t-1", principal_type: "user", roles: ["Tenant Admin"] };
-    const { calls, impl } = fakeFetch(() => jsonResponse(200, claims));
-    const resolve = engineClaims("http://engine.internal:8000/", INTERNAL_SECRET, impl);
-    expect(await resolve(USER)).toEqual(claims);
+    const { calls, impl } = fakeFetch(() => jsonResponse(200, MEMBER));
+    const resolve = engineClaims("http://engine.internal:8003/", INTERNAL_SECRET, impl);
+    expect(await resolve(USER)).toEqual(MEMBER);
     expect(calls).toHaveLength(1);
-    expect(calls[0]?.url).toBe(`http://engine.internal:8000/internal/v1/token-claims/${USER}`);
+    expect(calls[0]?.url).toBe(`http://engine.internal:8003/internal/v1/token-claims/${USER}`);
     const headers = new Headers(calls[0]?.init?.headers);
     expect(headers.get("authorization")).toBe(`Bearer ${INTERNAL_SECRET}`);
     expect(calls[0]?.init?.method ?? "GET").toBe("GET");
   });
 
-  it("answers an empty object when the engine says so", async () => {
-    const { impl } = fakeFetch(() => jsonResponse(200, {}));
-    expect(await engineClaims("http://engine", "s", impl)(USER)).toEqual({});
+  it("refuses an answer that is not the engine's claims shape", async () => {
+    const { impl } = fakeFetch(() =>
+      jsonResponse(200, { ...MEMBER, platform_admin: "yes", tenant_id: "t-1" }),
+    );
+    await expect(engineClaims("http://engine", "s", impl)(USER)).rejects.toThrow(
+      ClaimsUnavailableError,
+    );
   });
 
   it.each([401, 403, 404, 500, 503])("throws on HTTP %i", async (status) => {
@@ -142,5 +157,47 @@ describe("ENGINE_INTERNAL_URL", () => {
     expect(() => loadSettings({ ...BASE, ENGINE_INTERNAL_URL: "file:///etc/passwd" })).toThrow(
       "ENGINE_INTERNAL_URL must be an http(s) URL",
     );
+  });
+});
+
+describe("parseClaims", () => {
+  const SERVICE = {
+    tenant_id: TENANT,
+    principal_type: "service",
+    scopes: ["read:items"],
+    platform_admin: false,
+  };
+  const STRANGER = { principal_type: "user", roles: [], platform_admin: true };
+
+  it.each([
+    ["a member", MEMBER],
+    ["a person without a membership", STRANGER],
+    ["a service account", SERVICE],
+  ])("accepts the claims of %s", (_, claims) => {
+    expect(parseClaims(claims)).toEqual(claims);
+  });
+
+  it.each([
+    ["an empty object", {}],
+    ["an unknown principal type", { ...MEMBER, principal_type: "admin" }],
+    ["no principal type", { tenant_id: TENANT, roles: [], platform_admin: false }],
+    ["a tenant id that is not a UUID", { ...MEMBER, tenant_id: "t-1" }],
+    ["a numeric tenant id", { ...MEMBER, tenant_id: 1 }],
+    ["a null tenant id", { ...MEMBER, tenant_id: null }],
+    ["roles that are not strings", { ...MEMBER, roles: [1] }],
+    ["roles that are not a list", { ...MEMBER, roles: "Administrator" }],
+    ["no roles", { tenant_id: TENANT, principal_type: "user", platform_admin: false }],
+    ["scopes on a person", { ...MEMBER, scopes: [] }],
+    ["roles on a service account", { ...SERVICE, roles: [] }],
+    ["scopes that are not strings", { ...SERVICE, scopes: [null] }],
+    ["a service account without a tenant", { ...SERVICE, tenant_id: undefined }],
+    ["platform_admin as a string", { ...MEMBER, platform_admin: "true" }],
+    ["no platform_admin", { tenant_id: TENANT, principal_type: "user", roles: [] }],
+    ["an extra claim", { ...MEMBER, email: "someone@example.com" }],
+    ["an array", [MEMBER]],
+    ["null", null],
+  ])("refuses %s", (_, body) => {
+    const json: unknown = body === null ? null : JSON.parse(JSON.stringify(body));
+    expect(() => parseClaims(json)).toThrow(ClaimsUnavailableError);
   });
 });

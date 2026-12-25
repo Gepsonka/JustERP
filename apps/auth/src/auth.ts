@@ -59,12 +59,69 @@ export class ClaimsUnavailableError extends Error {
   }
 }
 
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
+/** The keys each principal type's claims carry (`erp_core.kernel.claims`). */
+const CLAIM_KEYS = {
+  user: { required: ["principal_type", "roles", "platform_admin"], list: "roles" },
+  service: {
+    required: ["tenant_id", "principal_type", "scopes", "platform_admin"],
+    list: "scopes",
+  },
+} as const;
+
+/**
+ * The engine's claims, checked against the exact shape it builds: a UUID
+ * `tenant_id` or none (a person without a membership), `principal_type`
+ * `user` with string `roles` or `service` with string `scopes`, a boolean
+ * `platform_admin`, and no other key. Anything else throws, so a process
+ * that is not the engine cannot get its own claims signed.
+ */
+export function parseClaims(body: unknown): Record<string, unknown> {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    throw new ClaimsUnavailableError("engine answered with a body that is not an object");
+  }
+  const claims = body as Record<string, unknown>;
+  const type = claims.principal_type;
+  if (type !== "user" && type !== "service") {
+    throw new ClaimsUnavailableError("engine answered without a known principal_type");
+  }
+  const shape = CLAIM_KEYS[type];
+  const allowed = new Set<string>([...shape.required, "tenant_id"]);
+  const extra = Object.keys(claims).filter((key) => !allowed.has(key));
+  if (extra.length > 0) {
+    throw new ClaimsUnavailableError(`engine answered with unexpected claims: ${extra.join(", ")}`);
+  }
+  const missing = shape.required.filter((key) => !(key in claims));
+  if (missing.length > 0) {
+    throw new ClaimsUnavailableError(`engine answered without ${missing.join(", ")}`);
+  }
+  if (
+    "tenant_id" in claims &&
+    (typeof claims.tenant_id !== "string" || !UUID_PATTERN.test(claims.tenant_id))
+  ) {
+    throw new ClaimsUnavailableError("engine answered with a tenant_id that is not a UUID");
+  }
+  if (!isStringArray(claims[shape.list])) {
+    throw new ClaimsUnavailableError(`engine answered with ${shape.list} that are not strings`);
+  }
+  if (typeof claims.platform_admin !== "boolean") {
+    throw new ClaimsUnavailableError("engine answered with a platform_admin that is not a boolean");
+  }
+  return claims;
+}
+
 /**
  * The kernel claims from the engine's internal API, authenticated with the
- * shared `AUTH_INTERNAL_SECRET`. Anything but a 200 with a JSON object
- * (a refusal, an engine error, an unreachable engine, a malformed body)
- * throws, so the token request fails instead of minting a token without
- * claims.
+ * shared `AUTH_INTERNAL_SECRET`. Anything but a 200 with the exact claims
+ * shape (a refusal, an engine error, an unreachable engine, a malformed or
+ * unexpected body; see `parseClaims`) throws, so the token request fails
+ * instead of minting a token without claims or with claims the engine did
+ * not build.
  */
 export function engineClaims(
   url: string,
@@ -95,10 +152,7 @@ export function engineClaims(
     } catch {
       throw new ClaimsUnavailableError("engine answered with a body that is not JSON");
     }
-    if (typeof body !== "object" || body === null || Array.isArray(body)) {
-      throw new ClaimsUnavailableError("engine answered with a body that is not an object");
-    }
-    return body as Record<string, unknown>;
+    return parseClaims(body);
   };
 }
 
