@@ -153,6 +153,13 @@ Deployments and the migrate Job pick up whatever names you set. Keep them
 pointed at `secrets.*` / `auth.secretRef` while
 `externalSecrets.enabled: true`.
 
+## Worker shutdown
+
+`workerShutdownGraceSeconds` (default 5) is how long a stopping worker lets
+the job in hand finish; it sets `WORKER_SHUTDOWN_GRACE_SECONDS`, and the
+worker pods' `terminationGracePeriodSeconds` is 30, or that value plus 10
+when that is more.
+
 ## Upgrade
 
 ```bash

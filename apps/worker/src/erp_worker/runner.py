@@ -237,10 +237,24 @@ async def _file_dead_letter(
     )
 
 
+def _raise_if_cancelled() -> None:
+    """Keep a cancelled attempt cancelled, whatever the handler made of it.
+
+    Shutdown cancels work that outlives its grace period (issue #396). A
+    handler that swallows the cancellation, or raises something else on the
+    way out, must neither commit nor count as a failed attempt: the
+    transaction rolls back and the message stays queued.
+    """
+    task = asyncio.current_task()
+    if task is not None and task.cancelling():
+        raise asyncio.CancelledError
+
+
 def _retry_or_dead(
     policy: RetryPolicy, failed_attempt: int, last_error: str = ""
 ) -> HandlerOutcome:
     """Map the attempt count to another try (with backoff) or the dead letter."""
+    _raise_if_cancelled()
     if failed_attempt < policy.max_attempts:
         return HandlerOutcome(
             disposition="retry",
@@ -271,6 +285,7 @@ async def run_event_handler(
             tenant_id=event.tenant_id, event_id=event.event_id, connection=connection
         )
         await asyncio.wait_for(fn(event, ctx), timeout=timeout_seconds)
+        _raise_if_cancelled()
 
     try:
         async with engine_transaction_for_job(tenant_id=event.tenant_id, pool=engine_pool) as tx:
@@ -325,6 +340,7 @@ async def run_job_handler(
     async def _invoke(connection: asyncpg.Connection) -> None:
         ctx = HandlerContext(tenant_id=tenant_id, event_id=event_id, connection=connection)
         await asyncio.wait_for(fn(ctx, *args, **kwargs), timeout=timeout_seconds)
+        _raise_if_cancelled()
 
     try:
         async with engine_transaction_for_job(tenant_id=tenant_id, pool=engine_pool) as tx:
@@ -545,17 +561,22 @@ async def consume_queue(
     schedules: ScheduleRegistry | None = None,
     batch_size: int = 10,
     visibility_timeout_seconds: int = VISIBILITY_TIMEOUT_SECONDS,
-    stop_event: asyncio.Event | None = None,
+    stop_event: asyncio.Event,
 ) -> None:
-    """Read ``queue`` until ``stop_event`` is set, executing every message."""
+    """Read ``queue`` until ``stop_event`` is set, executing every message.
+
+    Once it is set, the message in hand finishes and no other is started: the
+    rest of a claimed batch returns to the queue when its lease runs out.
+    """
     del schedules  # jobs and schedules share the job registry; nothing queue-specific.
-    stop = stop_event if stop_event is not None else asyncio.Event()
-    while not stop.is_set():
+    while not stop_event.is_set():
         async with worker_pool.acquire() as connection:
             rows = await job_queue.read(
                 connection, queue, vt=visibility_timeout_seconds, qty=batch_size
             )
             for row in rows:
+                if stop_event.is_set():
+                    break
                 try:
                     body = json.loads(row.message or "")
                 except (TypeError, ValueError):
@@ -578,7 +599,7 @@ async def consume_queue(
                     logger.exception("runner bug on %s: %s", queue, exc)
         if not rows:
             with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(stop.wait(), timeout=1.0)
+                await asyncio.wait_for(stop_event.wait(), timeout=1.0)
 
 
 async def run_forever_runner(
@@ -586,19 +607,20 @@ async def run_forever_runner(
     *,
     handlers: EventHandlerRegistry | None = None,
     jobs: JobRegistry | None = None,
-    stop_event: asyncio.Event | None = None,
+    stop_event: asyncio.Event,
+    watch: Callable[[asyncio.Task[None]], None],
 ) -> None:
     """Consume every queue with its own pool until ``stop_event`` is set.
 
     Separate pools per queue (``ARCHITECTURE.md`` §13.3): a slow ``long``
     job cannot starve ``events``. Handler transactions share one engine
-    pool regardless of queue.
+    pool regardless of queue. ``watch`` sees every consumer task, so a crash
+    is reported even while another consumer's handler keeps the group open.
     """
     from erp_core.events import get_event_handlers
     from erp_core.jobs import get_jobs
 
     resolved = settings or RunnerSettings()
-    stop = stop_event if stop_event is not None else asyncio.Event()
     resolved_handlers = handlers if handlers is not None else get_event_handlers()
     resolved_jobs = jobs if jobs is not None else get_jobs()
     dsn = resolved.database_url.get_secret_value()
@@ -617,9 +639,10 @@ async def run_forever_runner(
             queue_pools[queue] = await asyncpg.create_pool(
                 dsn, min_size=1, max_size=resolved.pool_max_size, statement_cache_size=0
             )
+        logger.info("job runner started", extra={"queues": resolved.queues})
         async with asyncio.TaskGroup() as group:
             for queue, pool in queue_pools.items():
-                group.create_task(
+                consumer = group.create_task(
                     consume_queue(
                         pool,
                         engine_pool,
@@ -628,9 +651,11 @@ async def run_forever_runner(
                         jobs=resolved_jobs,
                         batch_size=resolved.message_batch_size,
                         visibility_timeout_seconds=resolved.visibility_timeout_seconds,
-                        stop_event=stop,
-                    )
+                        stop_event=stop_event,
+                    ),
+                    name=f"consumer-{queue}",
                 )
+                watch(consumer)
     finally:
         for pool in queue_pools.values():
             await pool.close()

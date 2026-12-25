@@ -26,6 +26,8 @@ spec:
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") $ | sha256sum }}
     spec:
       serviceAccountName: {{ include "justerp.serviceAccountName" $ }}
+      # The worker's own bound plus cleanup must end before the SIGKILL.
+      terminationGracePeriodSeconds: {{ max 30 (add (int $.Values.workerShutdownGraceSeconds) 10) }}
       {{- with $.Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
@@ -41,6 +43,8 @@ spec:
           env:
             - name: ERP_ROLE
               value: worker
+            - name: WORKER_SHUTDOWN_GRACE_SECONDS
+              value: {{ $.Values.workerShutdownGraceSeconds | quote }}
             # JSON: pydantic-settings rejects bare/comma-separated tuples.
             - name: WORKER_QUEUES
               value: {{ include "justerp.workerQueues" $pool }}

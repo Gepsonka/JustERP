@@ -632,6 +632,7 @@ def _known_env_vars() -> set[str]:
         root / "packages/erp-core/src/erp_core/auth.py",
         root / "apps/api/src/erp_api/settings.py",
         root / "apps/worker/src/erp_worker/dispatcher.py",
+        root / "apps/worker/src/erp_worker/shutdown.py",
     ]
     for settings_file in settings_files:
         text = settings_file.read_text(encoding="utf-8")
@@ -708,6 +709,16 @@ def test_migrate_role_applies_platform_then_module_migrations(tmp_path: Path) ->
     assert "COPY db/migrations ./db/migrations" in runtime
     assert "COPY schemas ./schemas" in runtime
     assert "ENV JUSTERP_REPO_ROOT=/app" in runtime
+
+
+def test_compose_lets_the_worker_drain_before_the_kill() -> None:
+    """Issue #396: the stop timeout covers the worker's shutdown grace period."""
+    services = yaml.safe_load(
+        build_module.render_compose(_demo_distribution(), [], {}, "build", "..")
+    )["services"]
+    dev = yaml.safe_load((repo_root() / "docker-compose.yml").read_text(encoding="utf-8"))
+    assert services["worker"]["stop_grace_period"] == "${WORKER_STOP_GRACE_PERIOD:-30s}"
+    assert dev["services"]["worker"]["stop_grace_period"] == "${WORKER_STOP_GRACE_PERIOD:-30s}"
 
 
 def test_compose_module_store_is_fixed_and_shared() -> None:
