@@ -1228,10 +1228,19 @@ See Section 14.
 13. Controller     after_insert
 14. Audit          The audit hook records the change (same transaction)
 15. Outbox         Insert event 'sales.SalesOrder.created' (same transaction)
-16. Commit         COMMIT (all or nothing)
-17. After commit   Run registered after_commit callbacks (cache busts, realtime hints)
-18. Respond        Serialize with read permissions applied; return 201 + document
+16. Serialize      Build the response body with read permissions applied
+17. Commit         COMMIT (all or nothing), then send the recorded messages
+18. After commit   Release the connection; run registered after_commit callbacks
+19. Respond        Send 201 + document
 ```
+
+**The response starts only after the commit.** Every endpoint takes the request transaction as `erp_core.deps.TransactionContext`, which declares it with FastAPI's `scope="function"`: it ends when the endpoint returns. FastAPI's default scope would commit after the response was sent, so a failed commit would be reported as success (issue #409).
+
+- **A failed commit is the request's error:** `500` problem+json without details, or the retryable `409` for a deadlock or serialization failure. An `Idempotency-Key` is stored in the same transaction, so a rolled-back save leaves no stored success and the same key can be retried. If the connection drops while the commit runs, the client gets a `500` although the save may have gone through; only a retry with the same key tells.
+- **After the commit nothing fails the request:** errors from publishing, from releasing the connection and from callbacks are logged. The client waits for them, so callbacks must be short; longer work goes to the queue.
+- **A client that disconnects does not stop its request:** it still commits or rolls back as a whole. A cancelled task (server shutdown) rolls back before the commit; once the `COMMIT` is running, it finishes and publishes first.
+- **A streamed body cannot use the request transaction,** which has ended by then. An endpoint either reads what it needs before it returns, or streams without `TransactionContext` and opens a short transaction of its own first, like the realtime stream (§17.3).
+- **Guard:** `apps/api/tests/test_dependency_scope.py` walks every route of the app with all modules installed. It fails on a `yield` dependency without `scope="function"` and on a streaming endpoint that takes the transaction.
 
 ### Update: optimistic locking
 
