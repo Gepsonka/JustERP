@@ -17,6 +17,13 @@ from typing import TYPE_CHECKING, Any, Final
 from uuid import UUID
 
 from erp_masterdata.errors import MasterdataError, MissingRateError, UnknownCurrencyError
+from erp_masterdata.rates import (
+    StoredRate,
+    currency_ids,
+    remove_rate,
+    save_rate,
+    stored_rates,
+)
 
 if TYPE_CHECKING:
     import asyncpg
@@ -333,6 +340,56 @@ class CurrencyService:
         return await quote_by_code(
             connection, tenant_id=tenant_id, from_code=from_code, to_code=to_code, on_date=on_date
         )
+
+    async def currency_ids(
+        self, connection: asyncpg.Connection, *, tenant_id: UUID
+    ) -> dict[str, UUID]:
+        """Active currencies by code (see :func:`~erp_masterdata.rates.currency_ids`)."""
+        return await currency_ids(connection, tenant_id=tenant_id)
+
+    async def stored_rates(
+        self,
+        connection: asyncpg.Connection,
+        *,
+        tenant_id: UUID,
+        currency: UUID,
+        since: date,
+        until: date,
+    ) -> list[StoredRate]:
+        """Rates of ``currency`` (see :func:`~erp_masterdata.rates.stored_rates`)."""
+        return await stored_rates(
+            connection, tenant_id=tenant_id, currency=currency, since=since, until=until
+        )
+
+    async def save_rate(
+        self,
+        connection: asyncpg.Connection,
+        *,
+        tenant_id: UUID,
+        from_currency: UUID,
+        to_currency: UUID,
+        on_date: date,
+        rate: Decimal,
+        source: str,
+        replaces: StoredRate | None = None,
+    ) -> StoredRate | None:
+        """Create or replace a rate (see :func:`~erp_masterdata.rates.save_rate`)."""
+        return await save_rate(
+            connection,
+            tenant_id=tenant_id,
+            from_currency=from_currency,
+            to_currency=to_currency,
+            on_date=on_date,
+            rate=rate,
+            source=source,
+            replaces=replaces,
+        )
+
+    async def remove_rate(
+        self, connection: asyncpg.Connection, *, tenant_id: UUID, stored: StoredRate
+    ) -> bool:
+        """Remove a rate (see :func:`~erp_masterdata.rates.remove_rate`)."""
+        return await remove_rate(connection, tenant_id=tenant_id, stored=stored)
 
     def round(
         self,
