@@ -17,7 +17,7 @@ from uuid import UUID
 
 from erp_core.jobs import JobRegistry, ScheduleRegistry, scheduled
 from erp_core.outbox import emit_event
-from erp_core.sdk import Table, raw_write, upsert_many
+from erp_core.sdk import NOW, Table, raw_write, upsert_many
 
 logger = logging.getLogger(__name__)
 
@@ -101,6 +101,7 @@ async def reorder_check(ctx: Any) -> dict[str, Any]:
                 "warehouse_id": UUID(str(row["warehouse_id"])),
                 "bin_qty": row["bin_qty"],
                 "reorder_level": row["reorder_level"],
+                "detected_at": NOW,
             }
             for row in breached
         ],

@@ -34,9 +34,9 @@ select ok(not has_table_privilege('public', 'inventory.reorder_state',
   'public has no privileges on the reorder state table');
 
 -- Business-key uniqueness (soft-deleted rows stay out).
-select has_index('inventory', 'item', 'uq_item_tenant_id_code',
+select has_index('inventory', 'item', 'uq_item_tenant_id_item_code',
   'item code uniqueness index exists');
-select has_index('inventory', 'warehouse', 'uq_warehouse_tenant_id_name',
+select has_index('inventory', 'warehouse', 'uq_warehouse_tenant_id_warehouse_name',
   'warehouse name uniqueness index exists');
 
 -- Ledger wiring: no trigger guards, posting-link columns,
@@ -99,6 +99,12 @@ select throws_ok(
 -- Ledger rows post through inserts (append-only is a kernel write hook,
 -- #358).
 
+insert into inventory.warehouse (id, tenant_id, name, warehouse_name)
+  values ('00000000-0000-0000-0000-00000000003f',
+    '00000000-0000-0000-0000-00000000003d', 'WH-T33-1', 'Tap Warehouse');
+insert into inventory.item (id, tenant_id, name, item_code, item_name)
+  values ('00000000-0000-0000-0000-000000000040',
+    '00000000-0000-0000-0000-00000000003d', 'ITEM-T33-1', 'T33-1', 'Tap Item');
 insert into inventory.stock_ledger_entry
   (tenant_id, name, warehouse, item, qty, source_entity, source_id)
   values ('00000000-0000-0000-0000-00000000003d', 'SLE-T33-1',
