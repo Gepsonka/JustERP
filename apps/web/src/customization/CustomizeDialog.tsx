@@ -24,6 +24,7 @@ import { useState, type JSX } from "react";
 import {
   useCreateCustomField,
   useCustomFields,
+  useCustomFieldValues,
   useDeleteCustomField,
   useUpdateCustomField,
 } from "../engine/customFields.js";
@@ -61,6 +62,7 @@ export function CustomizeDialog({
   const createField = useCreateCustomField(entity);
   const updateField = useUpdateCustomField(entity);
   const deleteField = useDeleteCustomField(entity);
+  const stored = useCustomFieldValues(entity, deleting?.name ?? null);
   const fields = fieldsQuery.data ?? [];
 
   function submit(values: CustomFieldSubmit): Promise<unknown> {
@@ -130,6 +132,7 @@ export function CustomizeDialog({
             <TabsContent value="add">
               <CustomFieldForm
                 key={editing?.name ?? "new"}
+                entity={entity}
                 editing={editing}
                 pending={pending}
                 onSubmit={submit}
@@ -223,10 +226,21 @@ export function CustomizeDialog({
               {t("custom.dialog.deactivate_title", { label: deleting?.label ?? "" })}
             </AlertDialogTitle>
             <AlertDialogDescription>{t("custom.dialog.deactivate_hint")}</AlertDialogDescription>
+            {stored.isSuccess && (
+              <p className="text-sm font-medium">
+                {t("custom.dialog.deactivate_count", { count: stored.data.records })}
+              </p>
+            )}
+            {stored.isLoading && (
+              <p role="status" className="text-sm text-muted-foreground">
+                {t("custom.dialog.deactivate_counting")}
+              </p>
+            )}
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>{t("access.common.cancel")}</AlertDialogCancel>
             <AlertDialogAction
+              disabled={stored.isLoading}
               onClick={() => {
                 if (deleting !== null) {
                   deleteField.mutate(deleting.name, { onSuccess: () => setDeleting(null) });

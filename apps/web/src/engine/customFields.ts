@@ -2,11 +2,13 @@ import {
   ApiError,
   metaKeys,
   resourceKeys,
+  useI18n,
   useSessionStore,
   useUiStore,
   type CustomField,
   type CustomFieldCreate,
   type CustomFieldPatch,
+  type CustomFieldValues,
 } from "@justerp/engine";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getApi } from "../app/api.js";
@@ -37,6 +39,50 @@ export function useInvalidateEntity(entity: string): () => Promise<void> {
       queryClient.invalidateQueries({ queryKey: metaKeys.entity(entity) }),
       queryClient.invalidateQueries({ queryKey: resourceKeys.entity(entity) }),
     ]).then(() => undefined);
+}
+
+function valuesKey(entity: string, name: string): readonly unknown[] {
+  return [...metaKeys.entity(entity), "custom-field-values", name];
+}
+
+/** How often a running clearing is asked for its progress. */
+const CLEARING_POLL_MS = 2_000;
+
+/**
+ * The values stored under a custom field name (#482): what a deactivation
+ * leaves behind and what a new field of that name would find. Always asked
+ * anew, and followed while they are being cleared. `null` asks nothing.
+ */
+export function useCustomFieldValues(entity: string, name: string | null) {
+  return useQuery<CustomFieldValues>({
+    queryKey: valuesKey(entity, name ?? ""),
+    enabled: name !== null,
+    staleTime: 0,
+    gcTime: 0,
+    refetchInterval: ({ state }) => (state.data?.clearing === true ? CLEARING_POLL_MS : false),
+    queryFn: ({ signal }) => getApi().customFieldValues(entity, name ?? "", { signal }),
+  });
+}
+
+/** Clear the values of a deactivated field, after the user confirmed their number (#482). */
+export function useClearCustomFieldValues(entity: string) {
+  const { t } = useI18n();
+  const queryClient = useQueryClient();
+  const pushToast = useUiStore((state) => state.pushToast);
+  return useMutation({
+    mutationFn: ({ name, records }: { name: string; records: number }) =>
+      getApi().clearCustomFieldValues(entity, name, records),
+    onSuccess: (values, { name }) => {
+      if (values.records === 0) {
+        pushToast({ title: t("custom.old_values.cleared_toast", { name }), variant: "success" });
+      }
+    },
+    onError: (error: unknown) =>
+      pushToast({ title: mutationErrorMessage(error), variant: "error" }),
+    // Also after a refusal: the number may have changed.
+    onSettled: (_data, _error, { name }) =>
+      queryClient.invalidateQueries({ queryKey: valuesKey(entity, name) }),
+  });
 }
 
 function mutationErrorMessage(error: unknown): string {

@@ -1,5 +1,10 @@
-import { useSessionStore, useUiStore, type CustomField } from "@justerp/engine";
-import { screen, waitFor } from "@testing-library/react";
+import {
+  useSessionStore,
+  useUiStore,
+  type CustomField,
+  type CustomFieldValues,
+} from "@justerp/engine";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -25,13 +30,27 @@ const tierField: CustomField = {
  * record writes; `fields` is the list GET returns (POST appends to it so
  * the list tab reflects the creation after the mutation invalidates).
  */
-function useFieldBackend(initial: CustomField[] = []) {
+function useFieldBackend(
+  initial: CustomField[] = [],
+  values: CustomFieldValues = { records: 0, deleted_type: null, clearing: false },
+) {
   let fields = [...initial];
+  let stored = values;
+  const cleared: unknown[] = [];
   const posted: unknown[] = [];
   const deleted: string[] = [];
   server.resetHandlers();
   server.use(
     http.get("/api/v1/meta/:entity/custom-fields", () => HttpResponse.json(fields)),
+    http.get("/api/v1/meta/:entity/custom-fields/:name/values", () => HttpResponse.json(stored)),
+    http.post(
+      "/api/v1/meta/:entity/custom-fields/:name/clear-values",
+      async ({ params, request }) => {
+        cleared.push({ name: params.name, body: await request.json() });
+        stored = { records: 0, deleted_type: null, clearing: false };
+        return HttpResponse.json(stored);
+      },
+    ),
     http.post("/api/v1/meta/:entity/custom-fields", async ({ request }) => {
       const body = (await request.json()) as CustomField;
       posted.push(body);
@@ -45,7 +64,7 @@ function useFieldBackend(initial: CustomField[] = []) {
       return new HttpResponse(null, { status: 204 });
     }),
   );
-  return { posted, deleted };
+  return { posted, deleted, cleared };
 }
 
 /** renderWithProviders seeds a role-less session; grant admin after render. */
@@ -62,6 +81,12 @@ function asAdmin(): void {
 beforeEach(() => {
   useUiStore.getState().clearToasts();
 });
+
+function renderDialog(): void {
+  renderWithProviders(
+    <CustomizeDialog entity={ENTITY} entityLabel="Customer" open onOpenChange={() => undefined} />,
+  );
+}
 
 describe("CustomizeButton", () => {
   it("stays hidden for non-admins", () => {
@@ -135,6 +160,9 @@ describe("CustomizeDialog", () => {
     server.resetHandlers();
     server.use(
       http.get("/api/v1/meta/:entity/custom-fields", () => HttpResponse.json([])),
+      http.get("/api/v1/meta/:entity/custom-fields/:name/values", () =>
+        HttpResponse.json({ records: 0, deleted_type: null, clearing: false }),
+      ),
       http.post("/api/v1/meta/:entity/custom-fields", () =>
         HttpResponse.json(
           { errors: [{ field: "name", message: "Field already exists" }] },
@@ -173,5 +201,77 @@ describe("CustomizeDialog", () => {
     await user.click(await screen.findByRole("button", { name: "Deactivate loyalty_tier" }));
     await user.click(screen.getByRole("button", { name: "Deactivate" }));
     await waitFor(() => expect(deleted).toEqual(["loyalty_tier"]));
+  });
+
+  it("tells how many records keep a value before it deactivates", async () => {
+    const user = userEvent.setup();
+    useFieldBackend([tierField], { records: 3, deleted_type: null, clearing: false });
+    renderDialog();
+    await user.click(screen.getByRole("tab", { name: /Fields/ }));
+    await user.click(await screen.findByRole("button", { name: "Deactivate loyalty_tier" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(await within(dialog).findByText("3 records have a value in this field.")).toBeVisible();
+    expect(within(dialog).getByText(/same name and type to get them back/)).toBeVisible();
+  });
+});
+
+describe("old values of a deactivated field", () => {
+  const old: CustomFieldValues = { records: 3, deleted_type: "data", clearing: false };
+
+  it("says that the same type brings them back and another type does not", async () => {
+    const user = userEvent.setup();
+    useFieldBackend([], old);
+    renderDialog();
+    await user.type(screen.getByLabelText("Label"), "Tier");
+    expect(
+      await screen.findByText(
+        "3 records still have a value of the deactivated field “tier”. They come back with this field.",
+      ),
+    ).toBeVisible();
+    await user.click(screen.getByRole("combobox", { name: "Type" }));
+    await user.click(await screen.findByRole("option", { name: "int" }));
+    expect(await screen.findByText(/had the type “data”/)).toBeVisible();
+  });
+
+  it("clears them only after a confirmation that names the field and the number", async () => {
+    const user = userEvent.setup();
+    const { cleared } = useFieldBackend([], old);
+    renderDialog();
+    await user.type(screen.getByLabelText("Label"), "Tier");
+    await user.click(await screen.findByRole("button", { name: "Clear the old values" }));
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Clear the old values of “tier”?",
+    });
+    expect(within(dialog).getByText(/3 records lose their value/)).toBeVisible();
+    expect(cleared).toHaveLength(0);
+    await user.click(within(dialog).getByRole("button", { name: "Clear the old values" }));
+    await waitFor(() => expect(cleared).toEqual([{ name: "tier", body: { records: 3 } }]));
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Clear the old values" })).toBeNull(),
+    );
+    expect(useUiStore.getState().toasts.map((toast) => toast.title)).toContain(
+      "The old values of “tier” are cleared.",
+    );
+  });
+
+  it("shows the progress of a clearing that runs in the background", async () => {
+    const user = userEvent.setup();
+    useFieldBackend([], { ...old, clearing: true });
+    renderDialog();
+    await user.type(screen.getByLabelText("Label"), "Tier");
+    expect(await screen.findByText(/are being cleared: 3 records are left/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Clear the old values" })).toBeNull();
+  });
+
+  it("is quiet about the name of a field that exists", async () => {
+    const user = userEvent.setup();
+    useFieldBackend([tierField], { records: 3, deleted_type: null, clearing: false });
+    renderDialog();
+    await screen.findByRole("tab", { name: /Fields \(1\)/ });
+    await user.type(screen.getByLabelText("Label"), "Loyalty tier");
+    // Another name is asked about, so the silence before was an answer.
+    await user.type(screen.getByLabelText("Label"), "s");
+    expect(await screen.findByText(/under the name “loyalty_tiers”/)).toBeVisible();
+    expect(screen.queryByText(/“loyalty_tier”/)).toBeNull();
   });
 });

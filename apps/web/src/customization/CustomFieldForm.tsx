@@ -15,6 +15,7 @@ import {
 import { useEffect, useState, type JSX } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
+import { OldValuesNotice } from "./OldValuesNotice.js";
 
 /** Custom field types the API accepts for this ticket (#13). */
 export const CUSTOM_FIELD_TYPES = [
@@ -71,6 +72,7 @@ function optionsFromText(text: string): string[] {
 }
 
 export interface CustomFieldFormProps {
+  entity: string;
   /** Field being edited, or null when adding. Type and name are immutable. */
   editing: CustomField | null;
   pending: boolean;
@@ -84,7 +86,12 @@ export interface CustomFieldFormProps {
  * the label but stays editable; server field errors land on the matching
  * control through `setError` in the parent via the returned form handle.
  */
-export function CustomFieldForm({ editing, pending, onSubmit }: CustomFieldFormProps): JSX.Element {
+export function CustomFieldForm({
+  entity,
+  editing,
+  pending,
+  onSubmit,
+}: CustomFieldFormProps): JSX.Element {
   const { t } = useI18n();
   const formSchema = z.object({
     label: z
@@ -121,6 +128,7 @@ export function CustomFieldForm({ editing, pending, onSubmit }: CustomFieldFormP
     handleSubmit,
     setValue,
     setError,
+    clearErrors,
     watch,
     reset,
     formState: { errors },
@@ -245,7 +253,10 @@ export function CustomFieldForm({ editing, pending, onSubmit }: CustomFieldFormP
           <Select
             value={type}
             disabled={editing !== null}
-            onValueChange={(value: CustomFieldType) => setValue("type", value)}
+            onValueChange={(value: CustomFieldType) => {
+              setValue("type", value);
+              clearErrors("type");
+            }}
           >
             <SelectTrigger id="custom-type">
               <SelectValue placeholder={t("custom.fields.type_placeholder")} />
@@ -262,6 +273,14 @@ export function CustomFieldForm({ editing, pending, onSubmit }: CustomFieldFormP
             <p role="alert" className="text-sm text-destructive">
               {errors.type.message}
             </p>
+          )}
+          {editing === null && (
+            <OldValuesNotice
+              entity={entity}
+              name={NAME_PATTERN.test(name) ? name : null}
+              type={type}
+              onCleared={() => clearErrors("type")}
+            />
           )}
         </div>
         {type === "select" && (

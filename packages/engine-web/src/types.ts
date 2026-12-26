@@ -233,6 +233,16 @@ export interface CustomField {
   help_text: string | null;
 }
 
+/** The values stored under a custom field name, whether the field exists or not (#482). */
+export interface CustomFieldValues {
+  /** Records with a value, cancelled documents included. */
+  records: number;
+  /** The type of the deleted field they come from; null while the field exists or if unknown. */
+  deleted_type: string | null;
+  /** They are being cleared in the background; `records` are left. */
+  clearing: boolean;
+}
+
 /** Payload for `POST /api/v1/meta/{entity}/custom-fields` (#13). */
 export interface CustomFieldCreate {
   name: string;
