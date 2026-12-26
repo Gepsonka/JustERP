@@ -1,5 +1,5 @@
 import { useSessionStore } from "@justerp/engine";
-import type { QueryClient } from "@tanstack/react-query";
+import { notifyManager, type QueryClient } from "@tanstack/react-query";
 import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
@@ -11,6 +11,7 @@ import { fakeBackend } from "../test/msw/handlers.js";
 import { server } from "../test/msw/server.js";
 import { renderWithProviders, testQueryClient } from "../test/render.js";
 import { AuthProvider, refreshAccessToken } from "./auth.js";
+import { getAuthClient } from "./authClient.js";
 import { announceSession, onSessionEvent, type SessionEvent } from "./sessionChannel.js";
 
 const ENTITY = "test.Customer";
@@ -240,6 +241,41 @@ describe("the end of a session", () => {
     await refresh.catch(() => undefined);
 
     expect(useSessionStore.getState().accessToken).toBeNull();
+  });
+
+  it("lets a sign-in win over a late answer that nobody was signed in", async () => {
+    // The sidecar's client answers its questions one after the other, so the
+    // late answer has to come from the client itself.
+    let answerFirst: () => void = () => undefined;
+    const getUser = vi
+      .spyOn(getAuthClient(), "getUser")
+      .mockResolvedValue(null)
+      .mockReturnValueOnce(new Promise((resolve) => (answerFirst = () => resolve(null))));
+    server.use(
+      http.get("/api/v1/me", async () => {
+        // The first question is answered while the sign-in is under way.
+        answerFirst();
+        await new Promise<void>((resolve) => notifyManager.schedule(resolve));
+        return HttpResponse.json({ user_id: "user-1", tenant_id: "tenant-1" });
+      }),
+    );
+    const page = (
+      <AuthProvider>
+        <AppRoutes />
+      </AuthProvider>
+    );
+    // Mounted twice, like strict mode does in development.
+    renderWithProviders(page, { route: "/login", signedIn: false }).unmount();
+    renderWithProviders(page, { route: "/login", signedIn: false });
+    const user = userEvent.setup();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled());
+    await user.type(screen.getByLabelText(/email/i), "test@example.com");
+    await user.type(screen.getByLabelText(/password/i), "secret");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+
+    expect(await screen.findByRole("heading", { name: "Company" })).toBeVisible();
+    expect(getUser).toHaveBeenCalledTimes(2);
+    getUser.mockRestore();
   });
 
   it("clears what an expired session left on the device", async () => {

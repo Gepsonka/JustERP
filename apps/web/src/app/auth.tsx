@@ -63,8 +63,11 @@ let endedSessions = 0;
 
 /** Forget the session in this tab. The cleanup follows from the store change. */
 function endSession(): void {
-  endedSessions += 1;
   cancelRefresh();
+  // Without a session there is nothing to end, and a sign-in under way must
+  // not take this for the end of its own.
+  if (useSessionStore.getState().userId === null) return;
+  endedSessions += 1;
   useSessionStore.getState().clearSession();
 }
 
@@ -170,11 +173,16 @@ export function AuthProvider({ children }: AuthProviderProps): JSX.Element {
     getAuthClient()
       .getUser()
       .then((user) => {
+        // A late answer to a page that is gone (or mounted again, in
+        // development) says nothing about who has signed in since.
+        if (cancelled) return;
         // The session ended while the app was closed.
         if (user === null && hasUserTraces()) void clearUserTraces(queryClient);
         return syncSession(user);
       })
-      .catch(() => useSessionStore.getState().clearSession())
+      .catch(() => {
+        if (!cancelled) endSession();
+      })
       .finally(() => {
         if (!cancelled) setLoaded(true);
       });
