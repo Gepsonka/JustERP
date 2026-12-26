@@ -214,7 +214,7 @@ async def test_a_cleared_cell_changes_the_value(shop: dict[str, Any]) -> None:
         return await _patch(shop, order, lines=rows)
 
     refused = await clear(0, "qty")
-    assert refused.status_code == 400, refused.text
+    assert refused.status_code == 422, refused.text
     for line, cell, cents in ((0, "tax_rate", 9_005_000), (1, "rate", 9_000_000)):
         cleared = await clear(line, cell)
         assert cleared.status_code == 200, cleared.text
