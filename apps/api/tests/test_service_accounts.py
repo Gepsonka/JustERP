@@ -110,6 +110,25 @@ async def test_a_scope_opens_its_record_type_only(world: AccountWorld) -> None:
         assert (await account.call("GET", f"/api/v1/meta/{other}")).status_code == 403, other
 
 
+async def test_a_type_that_is_closed_later_refuses_its_scopes(world: AccountWorld) -> None:
+    """Choosing `people_only` types is refused; a scope from before closes with the type."""
+    account = await world.account()
+    path = f"{RESOURCE}/{CUSTOMER}"
+    assert (await account.call("GET", path)).status_code == 200
+    change = "UPDATE meta.entity SET definition = {} WHERE key = $1"
+    await world.admin.execute(
+        change.format("definition || '{\"people_only\": true}'::jsonb"), CUSTOMER
+    )
+    _forget()
+    try:
+        assert (await account.call("GET", path)).status_code == 403
+        assert (await api_request(world.person(), "GET", path)).status_code == 200
+    finally:
+        await world.admin.execute(change.format("definition - 'people_only'"), CUSTOMER)
+        _forget()
+    assert (await account.call("GET", path)).status_code == 200
+
+
 async def test_a_link_needs_a_scope_on_its_target(world: AccountWorld) -> None:
     """Naming a customer the account can't read would tell that it exists."""
     account = await world.account([scope for scope in DRAFTING if scope["entity"] != CUSTOMER])
