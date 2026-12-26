@@ -41,7 +41,7 @@ export const frontendModuleVersions: Record<string, string> = {
   "invoicing": "0.1.0",
   "notifications": "0.1.0",
   "payments": "0.1.0",
-  "printing": "0.1.0",
+  "printing": "0.2.0",
   "purchasing": "0.2.0",
   "reporting": "0.1.0",
   "sales": "0.1.0",
