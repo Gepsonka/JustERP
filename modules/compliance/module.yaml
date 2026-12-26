@@ -19,6 +19,9 @@ uses:
   - feature: config.export
     fallback: skip
     reason: Tenant customizations join the full export as config-as-code when config_as_code is enabled
+  - feature: printing.end_waiting
+    fallback: skip
+    reason: Prints that still wait would show the old values of an anonymized person when printing is enabled
 # No backend navigation: export jobs and anonymization runs are plain module
 # tables, not metadata entities, so no entity navigation target exists. The
 # frontend module registers the Administration / Compliance section itself.

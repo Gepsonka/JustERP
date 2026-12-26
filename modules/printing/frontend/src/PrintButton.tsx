@@ -1,17 +1,13 @@
-import { Button } from "@justerp/ui";
-import { Printer } from "lucide-react";
+import { useI18n } from "@justerp/engine";
 import { type JSX, useEffect, useState } from "react";
+import { PrintControls } from "./PrintControls.js";
 import {
   createPrintingClient,
   PrintingApiError,
   type PrintFormat,
   type PrintJob,
 } from "./printingApi.js";
-
-function jobErrorMessage(caught: unknown): string {
-  if (caught instanceof PrintingApiError) return caught.message;
-  return caught instanceof Error ? caught.message : "Print failed";
-}
+import { usePrint } from "./usePrint.js";
 
 export interface PrintButtonProps {
   /** Entity key of the document, e.g. `crm.Customer`. */
@@ -45,118 +41,56 @@ export interface PrintButtonProps {
  * ```
  *
  * Renders the document through the worker (`printing.render_pdf`) and
- * downloads the finished PDF. While the job runs the button shows the
- * job status; failures name the cause instead of failing silently.
+ * downloads the finished PDF. While the job runs the button shows its
+ * status. A failure names the cause; a print that is still not ready after
+ * a while is no longer asked about, and the button says so.
  */
 export function PrintButton({ entity, documentId, formatId }: PrintButtonProps): JSX.Element {
+  const { t } = useI18n();
   const [formats, setFormats] = useState<PrintFormat[] | null>(null);
-  const [chosen, setChosen] = useState<string | null>(formatId ?? null);
-  const [job, setJob] = useState<PrintJob | null>(null);
-  const [phase, setPhase] = useState<"idle" | "working" | "failed">("idle");
-  const [message, setMessage] = useState<string | null>(null);
+  const print = usePrint<PrintJob>((job) => createPrintingClient().getJob(job.job_id));
 
   useEffect(() => {
     let cancelled = false;
-    async function load(): Promise<void> {
-      try {
-        const rows = await createPrintingClient().listFormats(entity);
-        if (cancelled) return;
-        const usable = rows.filter((row) => !row.disabled);
-        setFormats(usable);
-        if (chosen === null) {
-          const fallback = usable.find((row) => row.is_default) ?? usable[0] ?? null;
-          setChosen(fallback?.id ?? null);
-        }
-      } catch (caught) {
-        if (!cancelled) {
-          setFormats([]);
-          setMessage(jobErrorMessage(caught));
-          setPhase("failed");
-        }
-      }
-    }
-    void load();
+    createPrintingClient()
+      .listFormats(entity)
+      .then((rows) => {
+        if (!cancelled) setFormats(rows.filter((row) => !row.disabled));
+      })
+      // Not a reason to block the button: printing asks once more and says what is wrong.
+      .catch(() => {
+        if (!cancelled) setFormats(null);
+      });
     return () => {
       cancelled = true;
     };
-  }, [entity, chosen]);
+  }, [entity]);
 
-  async function pollUntilDone(
-    client: ReturnType<typeof createPrintingClient>,
-    id: string,
-  ): Promise<PrintJob> {
-    for (let attempt = 0; attempt < 30; attempt += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-      const current = await client.getJob(id);
-      if (current.status === "done" || current.status === "failed") return current;
+  async function queue(): Promise<PrintJob> {
+    const client = createPrintingClient();
+    let target = formatId;
+    if (target === undefined) {
+      const usable = formats ?? (await client.listFormats(entity)).filter((row) => !row.disabled);
+      target = (usable.find((row) => row.is_default) ?? usable[0])?.id;
     }
-    throw new Error("Print is taking too long — check the job status and try again.");
+    if (target === undefined) throw new PrintingApiError(404, t("printing.jobs.no_format"));
+    return client.renderDocument(target, entity, documentId);
   }
 
-  async function onPrint(): Promise<void> {
-    setPhase("working");
-    setMessage(null);
-    setJob(null);
-    try {
-      const client = createPrintingClient();
-      const target = chosen ?? (await client.listFormats(entity)).find((row) => !row.disabled)?.id;
-      if (!target) throw new Error(`No enabled print format for ${entity}.`);
-      const started = await client.renderDocument(target, entity, documentId);
-      setJob(started);
-      const finished = await pollUntilDone(client, started.job_id);
-      setJob(finished);
-      if (finished.status === "failed") {
-        setPhase("failed");
-        setMessage(finished.error ?? "The print job failed.");
-        return;
-      }
-      setPhase("idle");
-      if (finished.download_url) {
-        const anchor = document.createElement("a");
-        anchor.href = finished.download_url;
-        anchor.rel = "noopener";
-        anchor.download = "";
-        document.body.appendChild(anchor);
-        anchor.click();
-        anchor.remove();
-      } else {
-        setMessage("The PDF is ready but no download link was issued.");
-      }
-    } catch (caught) {
-      setPhase("failed");
-      setMessage(jobErrorMessage(caught));
-    }
-  }
-
-  const busy = phase === "working";
   const label =
-    phase === "failed"
-      ? "Print failed — retry"
-      : job !== null && busy
-        ? `Printing… (${job.status})`
-        : "Print";
+    print.phase === "failed"
+      ? t("printing.jobs.retry")
+      : print.phase === "working"
+        ? t("printing.jobs.working")
+        : t("printing.jobs.print");
 
   return (
-    <span className="inline-flex flex-col gap-1">
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        disabled={busy || (formats !== null && chosen === null)}
-        onClick={() => void onPrint()}
-        aria-label={`Print ${entity}`}
-      >
-        <Printer size={16} aria-hidden />
-        {label}
-      </Button>
-      {message !== null ? (
-        <span
-          role={phase === "failed" ? "alert" : "status"}
-          className="text-xs text-muted-foreground"
-        >
-          {message}
-        </span>
-      ) : null}
-    </span>
+    <PrintControls
+      name={t("printing.jobs.print_entity", { entity })}
+      label={label}
+      disabled={formatId === undefined && formats?.length === 0}
+      state={print}
+      onPrint={() => void print.start(queue)}
+    />
   );
 }

@@ -20,9 +20,11 @@ from uuid import UUID
 import asyncpg
 import pytest
 from compliance_testkit import ADMIN_DSN, FakeS3, app_for, request, storage_key_for
+from erp_compliance import tables as compliance_tables
 from erp_compliance.anonymize import placeholder_for
 from erp_compliance.tables import ANONYMIZATION_LOG, ANONYMIZATION_RUN
 from erp_core import errors, sdk
+from erp_core.modules.features import FeaturesView
 from erp_core.sdk import TenantConnection, audit_scrub, delete_where, insert, update, update_where
 from erp_core.tables import CHANGE_LOG
 
@@ -611,6 +613,75 @@ async def test_attachments_deleted_only_on_request(seed: dict[str, Any]) -> None
             await admin.fetchval("SELECT status FROM core.attachment WHERE id = $1", attachment_id)
             == "deleted"
         )
+    finally:
+        await admin.close()
+
+
+@pytest.mark.parametrize("fails_after_the_files", [False, True])
+async def test_a_failed_run_can_be_repeated_to_the_end(
+    seed: dict[str, Any], monkeypatch: pytest.MonkeyPatch, fails_after_the_files: bool
+) -> None:
+    """Files cannot be brought back, so they go last; and a repeat finds them gone."""
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        person_id = await _insert_person(
+            admin, tenant_a["tenant_id"], "PRS-RP", "repeat@example.com", "+31-6-745"
+        )
+        fake = FakeS3()
+        key = storage_key_for(tenant_a["tenant_id"], "t71.Person", person_id, "photo.png")
+        fake.objects[key] = b"png-bytes"
+        attachment_id = uuid.uuid4()
+        await admin.execute(
+            "INSERT INTO core.attachment"
+            " (id, tenant_id, parent_entity, parent_id, storage_key, filename,"
+            "  content_type, size_bytes, status, attached_at)"
+            " VALUES ($1, $2, 't71.Person', $3, $4, 'photo.png', 'image/png', 9,"
+            "  'attached', now())",
+            attachment_id,
+            tenant_a["tenant_id"],
+            person_id,
+            key,
+        )
+        app = app_for(tenant_a, fake)
+        scope = {
+            "kind": "document",
+            "entity": "t71.Person",
+            "document_id": str(person_id),
+            "include_attachments": True,
+        }
+
+        async def _fails(*_: Any, **__: Any) -> None:
+            raise errors.ConflictError("another step failed")
+
+        async def _state() -> tuple[Any, Any]:
+            return (
+                await admin.fetchval("SELECT email FROM t71.person WHERE id = $1", person_id),
+                await admin.fetchval(
+                    "SELECT status FROM core.attachment WHERE id = $1", attachment_id
+                ),
+            )
+
+        _, run = await _preview(app, scope)
+        with monkeypatch.context() as broken:
+            if fails_after_the_files:
+                broken.setattr(compliance_tables, "finish_run", _fails)
+            else:
+                broken.setattr(FeaturesView, "call", _fails)
+            failed = await _execute(app, run["id"], run["confirmation"])
+        assert failed.status_code == 409, failed.text
+        # Nothing of the failed run is left but, at worst, the deleted file.
+        assert await _state() == ("repeat@example.com", "attached")
+        assert (key in fake.objects) is not fails_after_the_files
+
+        _, again = await _preview(app, scope)
+        executed = await _execute(app, again["id"], again["confirmation"])
+        assert executed.status_code == 200, executed.text
+        assert executed.json()["result"]["attachments_deleted"] == [str(attachment_id)]
+        email, status = await _state()
+        assert email != "repeat@example.com"
+        assert status == "deleted"
+        assert key not in fake.objects
     finally:
         await admin.close()
 

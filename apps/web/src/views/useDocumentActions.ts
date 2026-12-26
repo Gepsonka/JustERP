@@ -6,6 +6,7 @@ import {
   buildZodSchema,
   cancelsByTransition,
   canEditInState,
+  fieldLabel,
   lockedFieldsForState,
   newIdempotencyKey,
   resourceKeys,
@@ -18,11 +19,20 @@ import {
   type EntityMeta,
   type FieldDef,
   type FieldValidationError,
+  type I18nContextValue,
   type WorkflowTransition,
 } from "@justerp/engine";
-import { clearLinkLabelCache } from "@justerp/ui";
+import { clearLinkLabelCache, type PendingLinks } from "@justerp/ui";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type SyntheticEvent,
+} from "react";
 import { useForm } from "react-hook-form";
 import { useNavigate } from "react-router-dom";
 import { getApi } from "../app/api.js";
@@ -129,52 +139,112 @@ function storedIds(value: unknown): string[] {
   return ids;
 }
 
-/** Form path of a server field name: `qty`, or `lines.1.qty` for `lines[1].qty`. */
-function formPath(meta: EntityMeta, name: string): string | null {
-  if (meta.fields.some((field) => field.name === name)) return name;
-  const cell = /^([^[\].]+)\[(\d+)\]\.([^[\].]+)$/.exec(name);
-  if (cell === null) return null;
-  const [, table, row, column] = cell;
-  const columns = meta.fields.find((field) => field.name === table)?.options?.fields ?? [];
-  return columns.some((field) => field.name === column) ? `${table}.${row}.${column}` : null;
+type SetServerError = (field: string, error: { type: "server"; message: string }) => void;
+
+/** What a server field name points to: a field, a row of a table, or a cell of it. */
+interface ServerPlace {
+  field: FieldDef;
+  row?: number;
+  column?: FieldDef;
+}
+
+function serverPlace(meta: EntityMeta, name: string): ServerPlace | null {
+  const field = meta.fields.find((item) => item.name === name);
+  if (field !== undefined) return { field };
+  const match = /^([^[\].]+)\[(\d+)\](?:\.([^[\].]+))?$/.exec(name);
+  const table = meta.fields.find((item) => item.name === match?.[1]);
+  if (match === null || table === undefined) return null;
+  const column = (table.options?.fields ?? []).find((item) => item.name === match[3]);
+  return { field: table, row: Number(match[2]), ...(column === undefined ? {} : { column }) };
+}
+
+/** The form field that can show the message; a row as a whole has none. */
+function formPath({ field, row, column }: ServerPlace): string | null {
+  if (row === undefined) return field.name;
+  return column === undefined ? null : `${field.name}.${row}.${column.name}`;
 }
 
 /**
- * Map server field errors onto the form, cells of child rows included.
- * Returns messages for fields that do not exist in the metadata so the
- * caller can surface them as a form error. One that `shown`, the text the
- * caller shows anyway, already says is left out, unless several fields share
- * it: then it needs their names.
+ * Some modules only say which row is wrong and name the cell in the message
+ * ("Invalid lines[1].rate: must not be negative"): the cell wins there, and
+ * the path is dropped, since nobody should read it.
+ */
+function readFieldError(
+  meta: EntityMeta,
+  item: FieldValidationError,
+): { place: ServerPlace | null; message: string } {
+  const named = /^Invalid (\S+): (.+)$/s.exec(item.message);
+  const inner = named?.[1] === undefined ? null : serverPlace(meta, named[1]);
+  if (inner === null) return { place: serverPlace(meta, item.field), message: item.message };
+  return { place: inner, message: named?.[2] ?? item.message };
+}
+
+/** A message with the labels of the place it is about. */
+function namePlace(
+  { field, row, column }: ServerPlace,
+  message: string,
+  t: I18nContextValue["t"],
+): string {
+  if (row === undefined) return `${fieldLabel(field)}: ${message}`;
+  const cell = column === undefined ? message : `${fieldLabel(column)}: ${message}`;
+  return t("form.problem.row", { table: fieldLabel(field), row: row + 1, message: cell });
+}
+
+/**
+ * Put server field errors on the form, on the cell for a child row, and
+ * return the ones that have no place there as text for the form's own error.
+ * One that `shown`, the text the caller shows anyway, already says is left
+ * out, unless several fields share it: then it needs their names.
  */
 export function applyFieldErrors(
   meta: EntityMeta,
   fieldErrors: FieldValidationError[],
-  setError: (field: string, error: { type: "server"; message: string }) => void,
+  setError: SetServerError,
+  t: I18nContextValue["t"],
   shown = "",
 ): string[] {
   const stray: string[] = [];
   for (const item of fieldErrors) {
-    const path = formPath(meta, item.field);
+    const { place, message } = readFieldError(meta, item);
+    const path = place === null ? null : formPath(place);
     if (path !== null) {
-      setError(path, { type: "server", message: item.message });
-    } else if (
-      !shown.includes(item.message) ||
-      fieldErrors.some((other) => other !== item && other.message === item.message)
-    ) {
-      stray.push(`${item.field}: ${item.message}`);
+      setError(path, { type: "server", message });
+      continue;
     }
+    const shared = fieldErrors.some((other) => other !== item && other.message === item.message);
+    if (shown.includes(message) && !shared) continue;
+    stray.push(nameFieldError(meta, item, t));
   }
   return stray;
 }
 
-/** What the server says about a refused action, with the field if it says no more than that. */
-function refusalText(meta: EntityMeta, refused: ApiError): string {
+function nameFieldError(
+  meta: EntityMeta,
+  item: FieldValidationError,
+  t: I18nContextValue["t"],
+): string {
+  const { place, message } = readFieldError(meta, item);
+  if (place !== null) return namePlace(place, message, t);
+  // "body" is the request, not a field.
+  return item.field === "body" ? message : `${item.field}: ${message}`;
+}
+
+/** Names of the server's own: a row by its index, or an entity by its key. */
+const SERVER_NAME = /\w\[\d+\]|^Invalid \w+\.\w+ document\b/;
+
+/**
+ * What the server says about a refused action, with the place if it says no
+ * more than that. `null` when its text is written for developers and the
+ * field errors say the same: the fields show those, or {@link applyFieldErrors}
+ * returns them.
+ */
+function refusalText(meta: EntityMeta, refused: ApiError, t: I18nContextValue["t"]): string | null {
   if (refused.detail === null) return refused.message;
+  if (refused.fieldErrors.length > 0 && SERVER_NAME.test(refused.detail)) return null;
   const only = refused.fieldErrors.length === 1 ? refused.fieldErrors[0] : undefined;
-  const field = meta.fields.find((item) => item.name === only?.field);
-  return field !== undefined && only?.message === refused.detail
-    ? `${field.label ?? field.name}: ${refused.detail}`
-    : refused.detail;
+  if (only?.message !== refused.detail) return refused.detail;
+  const { place, message } = readFieldError(meta, only);
+  return place === null ? message : namePlace(place, message, t);
 }
 
 /** Move keyboard focus to the document-status region after an action. */
@@ -198,6 +268,8 @@ export interface DocumentActionsOptions {
   isSubmittable?: boolean;
   /** A child row is open in its own sheet: keep what is on screen until it closes. */
   rowOpen?: boolean;
+  /** Names typed into link fields that still wait for their record. */
+  links: PendingLinks;
   reloadDocument: () => Promise<{ data: Document | undefined }>;
 }
 
@@ -237,6 +309,7 @@ export function useDocumentActions({
   docstatus = null,
   isSubmittable = false,
   rowOpen = false,
+  links,
   reloadDocument,
 }: DocumentActionsOptions) {
   const navigate = useNavigate();
@@ -279,7 +352,14 @@ export function useDocumentActions({
   // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
   const roles = useSessionStore((state) => state.roles ?? []);
 
-  const schema = useMemo(() => buildZodSchema(meta), [meta]);
+  const schema = useMemo(
+    () =>
+      buildZodSchema(meta, {
+        required: (label) => t("form.problem.required", { label }),
+        number: t("form.problem.number"),
+      }),
+    [meta, t],
+  );
   const form = useForm<Record<string, unknown>>({
     resolver: zodResolver(schema),
     defaultValues: initial,
@@ -287,9 +367,21 @@ export function useDocumentActions({
   const {
     handleSubmit,
     setError,
-    reset,
+    reset: resetForm,
     formState: { isDirty, isSubmitting, errors },
   } = form;
+  const reset = useCallback(
+    (values?: Record<string, unknown>): void => {
+      // They were typed for the values that go away here, and so was a save
+      // or an action that waits for them.
+      links.cancelAll();
+      resetForm(values);
+    },
+    [links, resetForm],
+  );
+  /** A typed name is unsaved input too, though the form's values do not have it yet. */
+  const hasTypedLinks = useSyncExternalStore(links.subscribe, links.all).size > 0;
+  const [settlingLinks, setSettlingLinks] = useState(false);
 
   // Server-state adoption (issues 274, 287): refetches land here through
   // the query cache — after our own actions, realtime-hint invalidations
@@ -308,9 +400,9 @@ export function useDocumentActions({
   // this: identical refetches never raise the banner.
   useEffect(() => {
     if (version === syncedVersion.current && doc === lastServerDoc.current) return;
-    // The rows must not change under an open row. A dirty form goes on to the
-    // banner below; a clean one adopts the new state once the row is closed.
-    if (rowOpen && !isDirty) return;
+    // The rows must not change under an open row or a typed name. A dirty form
+    // goes on to the banner below; a clean one adopts the new state afterwards.
+    if ((rowOpen || hasTypedLinks) && !isDirty) return;
     const versionMoved = version !== syncedVersion.current;
     const heldBack = lastServerDoc.current === undefined;
     lastServerDoc.current = doc;
@@ -374,7 +466,7 @@ export function useDocumentActions({
     // Same-version adopts leave `currentVersion` unchanged, so bump the
     // nonce so attachment widgets rehydrate the adopted raw ids.
     if (!versionMoved) setRefreshNonce((nonce) => nonce + 1);
-  }, [version, doc, settingsMode, documentId, isDirty, rowOpen, meta, reset]);
+  }, [version, doc, settingsMode, documentId, isDirty, rowOpen, hasTypedLinks, meta, reset]);
 
   // Workflow framing (§16): transitions the caller may take now plus the
   // field locks of the current state. The server re-checks everything —
@@ -520,15 +612,20 @@ export function useDocumentActions({
           return null;
         }
         if (caught.status === 400 || (caught.status === 409 && hasFieldErrors)) {
-          const refusal = refusalText(meta, caught);
-          const stray = applyFieldErrors(meta, caught.fieldErrors, setError, refusal);
-          // Always, also for a field error: the layout may not show the field.
-          setServerError([refusal, ...stray].join(" "));
+          const refusal = refusalText(meta, caught, t);
+          const stray = applyFieldErrors(meta, caught.fieldErrors, setError, t, refusal ?? "");
+          // Also for a field error: the layout may not show the field. Without
+          // a text of its own the form names such a field itself, as after a save.
+          const texts = [refusal, ...stray].filter((text) => text !== null);
+          setServerError(texts.length === 0 ? null : texts.join(" "));
           return null;
         }
         // 403 without the right (record rules, shares), 404, 422, 5xx:
         // the server message stands, and there is nothing to retry.
-        setServerError(refusalText(meta, caught));
+        setServerError(
+          refusalText(meta, caught, t) ??
+            caught.fieldErrors.map((item) => nameFieldError(meta, item, t)).join(" "),
+        );
         return null;
       }
       setServerError(t("form.lifecycle.network_failed"));
@@ -572,7 +669,7 @@ export function useDocumentActions({
     if (actionInFlight.current) return;
     actionInFlight.current = true;
     try {
-      const version = isDirty ? await saveEdits() : currentVersion;
+      const version = isDirty || hasTypedLinks ? await saveEdits() : currentVersion;
       if (version === null) return;
       const attempt = attemptFor(action, {
         version,
@@ -585,12 +682,40 @@ export function useDocumentActions({
   }
 
   /**
+   * Nothing is saved without what was typed: waits for the searches of typed
+   * names. `false` when one found no clear match; its field says so then. Also
+   * `false`, with nothing to say, when the edits were given up meanwhile
+   * (Discard, Reload, leaving): whoever waits here must not go on then.
+   *
+   * What goes on after `true` still uses the version of the moment it was
+   * asked for. An update that came in meanwhile is refused as a conflict.
+   */
+  async function linksSettled(): Promise<boolean> {
+    if (!hasTypedLinks) return true;
+    // One save or action waits already.
+    if (settlingLinks) return false;
+    setSettlingLinks(true);
+    const outcome = await links.settled();
+    setSettlingLinks(false);
+    if (outcome === "open") noteFailure();
+    return outcome === "found";
+  }
+
+  /** The Save button, and Enter in a field. */
+  async function save(event?: SyntheticEvent): Promise<void> {
+    event?.preventDefault();
+    if (!(await linksSettled())) return;
+    await handleSubmit(onSubmit, noteFailure)();
+  }
+
+  /**
    * First step of every action on the document: the server acts on what it
    * has stored, so edits in the form are checked and saved before. Resolves
    * to the version to act on, or null when they could not be saved; the
    * action must not run then.
    */
   async function saveEdits(): Promise<number | null> {
+    if (!(await linksSettled())) return null;
     const values = await new Promise<Record<string, unknown> | null>((resolve) => {
       void handleSubmit(
         (valid) => resolve(valid),
@@ -601,7 +726,8 @@ export function useDocumentActions({
       noteFailure();
       return null;
     }
-    if (!isDirty) return currentVersion;
+    // A typed name may have become a value just now, after this render.
+    if (!isDirty && !hasTypedLinks) return currentVersion;
     // The fields stay locked until the action is through: it replaces them.
     setTransitioning(true);
     const saved = await saveDocument(values);
@@ -658,24 +784,21 @@ export function useDocumentActions({
       return saved;
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === 400) {
-        const stray = applyFieldErrors(meta, caught.fieldErrors, setError);
-        if (stray.length > 0 || caught.fieldErrors.length === 0) {
-          setServerError([caught.message, ...stray].join(" "));
-        }
+        const stray = applyFieldErrors(meta, caught.fieldErrors, setError, t);
+        if (stray.length > 0) setServerError(stray.join(" "));
+        else if (caught.fieldErrors.length === 0) setServerError(caught.message);
         return null;
       }
       if (caught instanceof ApiError && caught.status === 409) {
         if (caught.fieldErrors.length > 0) {
-          const stray = applyFieldErrors(meta, caught.fieldErrors, setError);
-          if (stray.length > 0) {
-            setServerError([caught.message, ...stray].join(" "));
-          }
+          const stray = applyFieldErrors(meta, caught.fieldErrors, setError, t);
+          if (stray.length > 0) setServerError(stray.join(" "));
           return null;
         }
         setConflict(true);
         return null;
       }
-      setServerError(caught instanceof Error ? caught.message : "Save failed.");
+      setServerError(caught instanceof Error ? caught.message : t("form.lifecycle.save_failed"));
       return null;
     }
   }
@@ -729,7 +852,7 @@ export function useDocumentActions({
       }
       if (action === "cancel") {
         const reason = options?.reason?.trim() ?? "";
-        const version = isDirty ? await saveEdits() : currentVersion;
+        const version = isDirty || hasTypedLinks ? await saveEdits() : currentVersion;
         if (version === null) return;
         const attempt = attemptFor("cancel", {
           version,
@@ -785,6 +908,8 @@ export function useDocumentActions({
   }
 
   async function onReload(): Promise<void> {
+    // The edits go as soon as the answer is here: too late to save them.
+    links.stopWaiting();
     setServerError(null);
     setRetryAction(null);
     const { data } = await reloadDocument();
@@ -797,11 +922,14 @@ export function useDocumentActions({
 
   return {
     form,
-    handleSubmit,
+    save,
     setError,
     reset,
-    isDirty,
-    isSubmitting,
+    isDirty: isDirty || hasTypedLinks,
+    isSubmitting: isSubmitting || settlingLinks,
+    // A running save writes the values anyway: nothing to take back yet. One
+    // that still waits for a search has sent nothing, and Discard calls it off.
+    canDiscard: (isDirty || hasTypedLinks) && !isSubmitting && !transitioning,
     errors,
     serverError,
     setServerError,
@@ -829,8 +957,6 @@ export function useDocumentActions({
     runGuarded,
     onTransition,
     onLifecycleAction,
-    saveDocument,
-    onSubmit,
     onReload,
     takeHeldUpdate,
   };

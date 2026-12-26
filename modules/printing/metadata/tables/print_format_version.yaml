@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=../../../../schemas/table.schema.json
 table: printing.print_format_version
-description: An unchangeable copy of a print format per save, which jobs pin; the format shows it
+description: An unchangeable copy of a print format per change; a print uses the one it recorded
 document: true
 columns:
   - name: format_id
@@ -18,6 +18,12 @@ columns:
   - { name: footer_first_page_html, type: long_text, default: "" }
   - { name: paper_size, type: data, default: A4 }
   - { name: orientation, type: data, default: portrait }
+  - { name: margin_top_mm, type: int, default: 15 }
+  - { name: margin_bottom_mm, type: int, default: 15 }
+  - { name: margin_left_mm, type: int, default: 15 }
+  - { name: margin_right_mm, type: int, default: 15 }
+  - { name: custom_width_mm, type: int }
+  - { name: custom_height_mm, type: int }
   - { name: show_page_numbers, type: check, default: true }
   - { name: show_watermark, type: check, default: true }
 checks:

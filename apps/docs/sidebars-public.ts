@@ -113,7 +113,7 @@ const sidebars: SidebarsConfig = {
       type: "category",
       label: "Frontend",
       link: { type: "doc", id: "frontend/index" },
-      items: ["frontend/index", "frontend/phones"],
+      items: ["frontend/index", "frontend/child-tables", "frontend/phones"],
     },
     {
       type: "category",

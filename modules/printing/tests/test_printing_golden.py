@@ -74,13 +74,11 @@ def _render_default(entity_key: str, title: str, template: str) -> tuple[str, by
 
 
 @pytest.mark.parametrize(
-    ("entity_key", "title", "template", "_header", "_footer"),
-    list(DEFAULT_FORMATS),
-    ids=[f"{entity}__{title}" for entity, title, _t, _h, _f in DEFAULT_FORMATS],
+    ("entity_key", "title", "template"),
+    [(item["entity_key"], item["title"], item["template"]) for item in DEFAULT_FORMATS],
+    ids=[f"{item['entity_key']}__{item['title']}" for item in DEFAULT_FORMATS],
 )
-def test_module_format_golden(
-    entity_key: str, title: str, template: str, _header: str, _footer: str
-) -> None:
+def test_module_format_golden(entity_key: str, title: str, template: str) -> None:
     text, pdf, options = _render_default(entity_key, title, template)
     assert pdf.startswith(b"%PDF")
     assert _pdf_pages(pdf) == 1

@@ -107,7 +107,13 @@ export async function installOrders(
   );
   await page.route(`**/api/v1/resource/${ITEM}/*`, (route) => {
     const id = new URL(route.request().url()).pathname.split("/").at(-1);
-    if (id === "search") return json(route, 200, { items: itemRecords });
+    if (id === "search") {
+      const query = new URL(route.request().url()).searchParams.get("q") ?? "";
+      const items = itemRecords.filter((item) =>
+        String(item.item_name).toLowerCase().includes(query.toLowerCase()),
+      );
+      return json(route, 200, { items });
+    }
     return json(route, 200, itemRecords.find((item) => item.id === id) ?? {});
   });
   await page.route(`**/api/v1/resource/${ORDER}**`, (route) => {

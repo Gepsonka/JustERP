@@ -24,11 +24,12 @@ import httpx
 import pytest
 import pytest_asyncio
 from erp_api.main import create_app
+from erp_api.resource.timeline import _change_entries
 from erp_core.data import Table, TenantConnection, insert
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.kernel.audit import audit_actor, audit_table
-from erp_core.metadata.compiler import invalidate_all_cached
+from erp_core.metadata.compiler import CompiledField, invalidate_all_cached
 from erp_core.testing import create_identity_user, delete_identity_user
 from erp_core.testing.schema import create_entity_table
 from fastapi import FastAPI
@@ -643,6 +644,65 @@ async def test_timeline_pagination(timeline_seed: dict[str, Any]) -> None:
 
     bad = await _timeline(app, doc["id"], cursor="not-a-cursor")
     assert bad.status_code == 400
+
+
+async def test_history_leaves_out_bookkeeping_but_keeps_the_events(
+    timeline_seed: dict[str, Any],
+) -> None:
+    """No ids, owners or empty values (issue #414).
+
+    Submitting still shows although only the document status changed.
+    """
+    app = _app_for(timeline_seed["member"], ("Tenant Admin",))
+    created = await _request(
+        app,
+        "POST",
+        f"/api/v1/resource/{PARENT}",
+        json={
+            "title": "Desk",
+            "lines": [
+                {"item_code": "OAK", "qty": 2},
+                # A record id in a field that is no link: nobody can read it.
+                {"item_code": str(uuid.uuid4()), "qty": 3},
+            ],
+        },
+    )
+    doc = created.json()
+    submitted = await _request(
+        app,
+        "POST",
+        f"/api/v1/resource/{PARENT}/{doc['id']}/actions/submit",
+        json={"version": doc["version"]},
+    )
+    assert submitted.status_code == 200
+
+    items = (await _timeline(app, doc["id"])).json()["items"]
+
+    [creation] = [item for item in items if item["kind"] == "created" and "child" not in item]
+    assert {change["label"] for change in creation["changes"]} == {"Name", "Title"}
+    rows = [item["changes"] for item in items if "child" in item]
+    shown = [{(change["label"], change["new"]) for change in changes} for changes in rows]
+    assert sorted(shown, key=len) == [{("Qty", 3)}, {("Item", "OAK"), ("Qty", 2)}]
+    [submission] = [item for item in items if item["kind"] == "submitted"]
+    assert submission["changes"] == []
+
+
+def test_history_keeps_linked_records() -> None:
+    """The client shows the title of a link; other ids mean nothing to anybody."""
+    fields = {
+        name: CompiledField(
+            name=name, type=kind, label=name.title(), storage="column", module="t28"
+        )
+        for name, kind in (("item", "link"), ("order_line", "data"))
+    }
+    item = str(uuid.uuid4())
+    changes = _change_entries(
+        "insert",
+        {"item": item, "order_line": str(uuid.uuid4())},
+        readable=set(fields),
+        fields=fields,
+    )
+    assert changes == [{"field": "item", "label": "Item", "old": None, "new": item}]
 
 
 async def test_rows_route_to_month_partition_and_default(

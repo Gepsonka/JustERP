@@ -7,8 +7,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from "../components/ui/select.js";
+import { useUiText } from "../text.js";
 import { FieldShell, errorClass, isLocked } from "./field.js";
-import { type LinkOption, LinkCombobox } from "./LinkWidget.js";
+import { type LinkOption, LinkCombobox, useLinkError } from "./LinkWidget.js";
+import { PendingLinksScope, usePendingLink, usePendingLinks } from "./PendingLinksScope.js";
 
 /** One selectable target entity of a `dynamic_link` field. */
 export interface DynamicLinkTarget {
@@ -62,7 +64,19 @@ function targetList(def: WidgetProps["def"], extra: DynamicLinkWidgetExtra): Dyn
  * clears the selected document, since ids are only unique per entity.
  */
 export function DynamicLinkWidget(props: WidgetProps & DynamicLinkWidgetExtra): JSX.Element {
-  const { def, value, onChange, error } = props;
+  return (
+    <PendingLinksScope>
+      <DynamicLinkField {...props} />
+    </PendingLinksScope>
+  );
+}
+
+function DynamicLinkField(props: WidgetProps & DynamicLinkWidgetExtra): JSX.Element {
+  const { def, value, onChange } = props;
+  const { t } = useUiText();
+  const links = usePendingLinks();
+  const { place } = usePendingLink(def.name);
+  const error = useLinkError(def.name, props.error);
   const locked = isLocked(def, props);
   const current = asValue(value);
   const targets = targetList(def, props);
@@ -84,7 +98,11 @@ export function DynamicLinkWidget(props: WidgetProps & DynamicLinkWidgetExtra): 
           <Select
             value={selectedTarget}
             disabled={locked || targets.length === 0}
-            onValueChange={(next) => onChange(next.length > 0 ? { target: next, id: "" } : null)}
+            onValueChange={(next) => {
+              // Typed for the other entity.
+              links.cancel(place);
+              onChange(next.length > 0 ? { target: next, id: "" } : null);
+            }}
           >
             <SelectTrigger
               aria-label={`Entity for ${fieldLabel(def)}`}
@@ -117,7 +135,7 @@ export function DynamicLinkWidget(props: WidgetProps & DynamicLinkWidgetExtra): 
             readOnly={props.readOnly}
             disabled={props.disabled}
             error={error}
-            placeholder={def.options?.placeholder ?? "Search…"}
+            placeholder={def.options?.placeholder ?? t("ui.link.search")}
             value={current?.id ?? null}
             onChange={(id) =>
               onChange(

@@ -2,7 +2,8 @@ import type { FieldDef } from "@justerp/engine";
 import type { JSX } from "react";
 import { useUiText } from "../text.js";
 import { formatFieldValue } from "./field-display.js";
-import { type LinkWidgetExtra, useLinkLabel } from "./LinkWidget.js";
+import { useLinkLabel } from "./link-labels.js";
+import type { LinkWidgetExtra } from "./LinkWidget.js";
 
 export interface FieldTextProps {
   def: FieldDef;

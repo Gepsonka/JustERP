@@ -60,7 +60,7 @@ async def test_default_formats_seed_idempotently(sales_tenants: dict[str, Any]) 
 
     assert sorted(first) == ["Standard Delivery Note", "Standard Quotation", "Standard Sales Order"]
     assert second == []
-    assert {entity for entity, _title, _t, _h, _f in DEFAULT_FORMATS} == {
+    assert {item["entity_key"] for item in DEFAULT_FORMATS} == {
         "sales.Quotation",
         "sales.SalesOrder",
         "sales.DeliveryNote",

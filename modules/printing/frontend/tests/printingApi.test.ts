@@ -1,3 +1,4 @@
+import { useSessionStore } from "@justerp/engine";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createPrintingClient, PrintingApiError, type PrintFormat } from "../src/printingApi.js";
 
@@ -123,6 +124,27 @@ describe("printingApi", () => {
     const [_, init] = batchFetch.mock.calls[0] as unknown as [string, RequestInit];
     // eslint-disable-next-line @typescript-eslint/no-base-to-string -- the value is a JSON scalar at runtime; String() is the intended conversion
     expect((JSON.parse(String(init.body)) as { mode: string }).mode).toBe("zip");
+  });
+
+  it("signs in as the person whose session it is", async () => {
+    useSessionStore.setState({ accessToken: "token-1" });
+    try {
+      const fetchImpl = vi.fn(async () => ok([]));
+      await createPrintingClient(fetchImpl).listFormats();
+      const [, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+      expect(init.headers).toMatchObject({ authorization: "Bearer token-1" });
+    } finally {
+      useSessionStore.setState({ accessToken: null });
+    }
+  });
+
+  it("tells what is wrong, not only the kind of error", async () => {
+    const problem = { title: "Conflict", detail: "another print format is titled 'Letter'" };
+    const fetchImpl = vi.fn(async () => ok(problem, 409));
+    await expect(createPrintingClient(fetchImpl).restoreVersion("fmt-1", 1)).rejects.toMatchObject({
+      status: 409,
+      message: problem.detail,
+    });
   });
 
   it("maps HTTP errors to PrintingApiError with the status", async () => {
