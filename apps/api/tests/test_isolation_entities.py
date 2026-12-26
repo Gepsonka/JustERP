@@ -153,6 +153,9 @@ def _entity(key: str, table: str, definition: dict[str, Any]) -> dict[str, Any]:
             for f in fields
             if f.get("type") in _PATCH_VALUES and not f.get("read_only")
         },
+        # Writable, but by no field type the PATCH attack has a value for.
+        "undriven": any(not f.get("read_only") for f in fields)
+        and not any(f.get("type") in _PATCH_VALUES and not f.get("read_only") for f in fields),
         "amounts": {str(f["name"]) for f in fields if f.get("type") in {"currency", "decimal"}},
     }
 
@@ -656,14 +659,18 @@ async def _workflows(admin: asyncpg.Connection) -> dict[str, dict[str, Any]]:
 
 
 async def _editor_roles(admin: asyncpg.Connection) -> tuple[str, ...]:
-    """Tenant Admin, plus the roles a workflow lets edit or move a document (its metadata)."""
+    """Tenant Admin, then every role with a grant or a part in a workflow.
+
+    An entity only one special role may write must not drop out of the attacks.
+    """
     roles: set[str] = set()
     for workflow in (await _workflows(admin)).values():
         for state in workflow.get("states", []):
             roles.update(state.get("edit_roles") or [])
         for transition in workflow.get("transitions", []):
             roles.update(transition.get("roles") or [])
-    return ("Tenant Admin", *sorted(roles))
+    roles |= {str(r[0]) for r in await admin.fetch("SELECT DISTINCT role FROM meta.permission")}
+    return ("Tenant Admin", *sorted(roles - {"Tenant Admin"}))
 
 
 async def _writable(admin: asyncpg.Connection, roles: tuple[str, ...]) -> set[tuple[str, int]]:
@@ -1058,6 +1065,8 @@ async def test_every_write_by_id_is_isolated_between_tenants(
         for entity in linked["entities"]:
             key = entity["key"]
             attacks = _lifecycle_attacks(entity, rights, workflows.get(key))
+            if entity["undriven"] and (key, 0, "write") in rights and not entity["ledger"]:
+                problems.append(f"{key}: no value for any writable field; extend _PATCH_VALUES")
             for attack in attacks + _update_attacks(entity, rights):
                 controlled = await _attack(
                     client,
