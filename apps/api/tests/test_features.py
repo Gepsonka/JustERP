@@ -153,21 +153,24 @@ async def post(
 
 @pytest_asyncio.fixture(autouse=True)
 async def _close_engine_pool() -> AsyncIterator[None]:
-    yield
-    await close_pool()
     # The registries built above publish process singletons behind
-    # ``ctx.features`` / ``ctx.services``: reset them so later suites
-    # start from the empty registry, like production boot does.
+    # ``ctx.features`` / ``ctx.services``: put back what was there, so later
+    # suites in the same process still see the installed modules.
     from erp_core.modules.features import (
+        get_feature_manifests,
+        get_feature_registry,
         invalidate_feature_cache,
         set_feature_manifests,
         set_feature_registry,
     )
-    from erp_core.services import set_service_registry
+    from erp_core.services import get_service_registry, set_service_registry
 
-    set_feature_registry(None)
-    set_feature_manifests(None)
-    set_service_registry(None)
+    previous = (get_feature_registry(), get_feature_manifests(), get_service_registry())
+    yield
+    await close_pool()
+    set_feature_registry(previous[0])
+    set_feature_manifests(previous[1])
+    set_service_registry(previous[2])
     invalidate_feature_cache()
 
 

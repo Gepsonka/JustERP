@@ -22,6 +22,12 @@ on:
       db:
         type: boolean
         default: false
+      db_shards:
+        description: >
+          JSON list of the Python database test jobs ({name, args}); it must
+          not be empty when `db` is on
+        type: string
+        default: "[]"
       e2e:
         type: boolean
         default: false
@@ -127,12 +133,14 @@ jobs:
       # Issue #343: tenant isolation is the engine's job, so every SQL literal
       # touching a tenant table must be provably scoped (or allow-listed).
       # Issues #409 and #418: no endpoint, in any module, may answer before its
-      # transaction committed, and every connection checks its commits. Here
-      # because module-only changes do not select the api or erp-core suites.
+      # transaction committed, and every connection checks its commits. Each
+      # table has one definition, the modules' included. Here because
+      # module-only changes do not select the api or erp-core suites.
       - name: commit guards (routes of the app with every module, connections)
         run: >
           uv run pytest -q apps/api/tests/test_dependency_scope.py
           packages/erp-core/tests/test_connection_class.py
+          packages/erp-core/tests/test_table_definitions.py
       - name: static tenant-scope proof of every SQL literal
         run: uv run python tools/ci/check_tenant_sql.py
       - name: guard self-tests
@@ -164,6 +172,13 @@ jobs:
         run: uv run python tools/ci/check_component_tables.py
       - name: component table guard self-tests
         run: uv run pytest tools/ci/tests/test_check_component_tables.py -q
+      # Issue #422: the database tests are split over several jobs. Every
+      # change of a test file or conftest.py selects the ci-tools scope
+      # (scopes.toml), so this job runs for any PR that can add a test.
+      - name: every database test is in exactly one job
+        run: uv run python tools/ci/check_db_test_shards.py
+      - name: shard check self-tests
+        run: uv run pytest tools/ci/tests/test_check_db_test_shards.py -q
 
   python:
     if: inputs.python != '[]'
@@ -296,8 +311,14 @@ jobs:
     if: inputs.db
     name: database (migrations + pgTAP)
     runs-on: ${{ vars.CI_RUNNER || 'ubicloud-standard-2' }}
-    timeout-minutes: 40
+    timeout-minutes: 15
     steps:
+      # A skipped matrix passes "CI result": fail here instead.
+      - name: the database test jobs were selected
+        if: inputs.db_shards == '[]' || inputs.db_shards == ''
+        run: |
+          echo "::error::db is on but db_shards is empty"
+          exit 1
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: ./.github/actions/setup-podman
       # v10.3.0
@@ -313,7 +334,7 @@ jobs:
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55433/justerp
         run: |
           cp .env.example .env
-          podman compose up -d --wait db rustfs
+          podman compose up -d --wait db
           uv run erp db migrate
       # Issue #365: a module's schema is generated from its entity metadata.
       # Builds a scratch database from the committed migrations and fails when
@@ -331,6 +352,42 @@ jobs:
         env:
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55433/justerp
         run: uv run erp db test
+
+  # The Python database tests (pytest -m db), split into jobs of similar
+  # length, each with its own fresh database (issue #422). The split is
+  # `[db_tests]` in tools/ci/scopes.toml; the metadata upgrade suite runs in
+  # the `upgrade` job below.
+  db-tests:
+    if: inputs.db_shards != '[]'
+    name: database tests (${{ matrix.shard.name }})
+    runs-on: ${{ vars.CI_RUNNER || 'ubicloud-standard-2' }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(inputs.db_shards) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/setup-podman
+      # v10.3.0
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
+        with:
+          version: 0.13.11
+          enable-cache: true
+      - run: uv sync --all-packages --all-groups
+      - name: start Postgres and apply platform migrations
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55433/justerp
+        run: |
+          cp .env.example .env
+          podman compose up -d --wait db rustfs
+          uv run erp db migrate
+      - name: install every module (the kernel syncs first)
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55433/justerp
+        run: uv run erp modules install --all
+      # -c pins the root pytest configuration: a shard of one directory
+      # would otherwise take that package's pyproject.toml.
       - name: Python database tests
         env:
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55433/justerp
@@ -340,12 +397,10 @@ jobs:
           S3_BUCKET: justerp
           S3_ACCESS_KEY: justerp
           S3_SECRET_KEY: justerp-local-dev-only
-        # The metadata upgrade suite (test_module_upgrade.py) runs in the
-        # dedicated `upgrade` job below on its own fresh database.
-        run: >
-          uv run pytest -m db packages/erp-core/tests apps/api/tests
-          apps/worker/tests apps/mcp/tests tools/erp-cli/tests modules/*/tests -q
-          --ignore=packages/erp-core/tests/test_module_upgrade.py
+          PYTEST_ARGS: ${{ matrix.shard.args }}
+        run: |
+          read -ra args <<< "$PYTEST_ARGS"
+          uv run pytest -c pyproject.toml -m db "${args[@]}" -q --durations=20
 
   upgrade:
     if: inputs.upgrade
@@ -560,7 +615,7 @@ jobs:
       # Same install step as the db/upgrade jobs.
       - name: install every module (the kernel syncs first)
         run: uv run erp modules install --all
-      # Pytest pilot flows already run in the db job (all of
+      # Pytest pilot flows already run in the database test jobs (all of
       # apps/api/tests -m db); the pilot job owns only the live e2e.
       - run: |
           pnpm --filter @justerp/web exec playwright install \

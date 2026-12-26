@@ -13,7 +13,12 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
-from erp_core.modules.features import FeatureRegistry, FeatureSkipped, set_feature_registry
+from erp_core.modules.features import (
+    FeatureRegistry,
+    FeatureSkipped,
+    get_feature_registry,
+    set_feature_registry,
+)
 from erp_worker.runner import HandlerContext
 
 ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
@@ -33,11 +38,12 @@ class _StubConnection:
 
 @pytest.fixture(autouse=True)
 def _fresh_feature_registry() -> Any:
+    previous = get_feature_registry()
     registry = FeatureRegistry()
     registry.provide("post.send", module="courier")
     set_feature_registry(registry)
     yield
-    set_feature_registry(None)
+    set_feature_registry(previous)
 
 
 async def test_handler_features_degrade_without_provider() -> None:

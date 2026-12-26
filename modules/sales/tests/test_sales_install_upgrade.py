@@ -80,6 +80,7 @@ async def install_tenant() -> AsyncIterator[dict[str, Any]]:
         await admin.close()
 
 
+@pytest.mark.usefixtures("module_services")
 async def test_on_install_seeds_formats_idempotently_where_printing_is_enabled(
     install_tenant: dict[str, Any],
 ) -> None:
