@@ -18,7 +18,7 @@ import asyncpg
 import pytest
 import pytest_asyncio
 from erp_core import errors, sdk
-from erp_printing.batches import PRINT_BATCH
+from erp_printing.prints import PRINT_BATCH
 from erp_printing.service import PRINT_FORMAT_VERSION, PRINT_LOG
 
 pytestmark = pytest.mark.db
