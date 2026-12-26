@@ -1934,7 +1934,8 @@ async def test_shares_cross_tenant_are_denied_and_empty(seed: dict[str, Any]) ->
         "/api/v1/shares",
         params={"entity_key": WIDGET, "document_id": document_id},
     )
-    assert foreign_list.status_code == 403, foreign_list.text
+    # B may read widgets, so the answer is that of an id that does not exist.
+    assert foreign_list.status_code == 404, foreign_list.text
 
     foreign_revoke = await _request(app_b, "DELETE", f"/api/v1/shares/{uuid.uuid4()}")
     assert foreign_revoke.status_code == 404, foreign_revoke.text

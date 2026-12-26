@@ -29,6 +29,7 @@ from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.registries import EngineRegistries
 from erp_core.sdk.query import sees_every_row
 from erp_core.testing import create_identity_user, delete_identity_user
+from erp_core.testing.schema import create_entity_table
 from pilot_fixture import ADMIN_DSN, api_request, app_for
 
 pytestmark = pytest.mark.db
@@ -76,9 +77,12 @@ async def _create_shapes(admin: asyncpg.Connection) -> None:
         module, _, name = entity.partition(".")
         own = "qty" if is_child else "title"
         own_type = "int" if is_child else "data"
-        await admin.execute(
-            "SELECT core.create_entity_table('t415', $1, $2)", name.lower(), is_child
+        parents = tuple(
+            _table(key).partition(".")[2]
+            for key, (_, held) in SHAPES.items()
+            if any(target == entity for _, target, _ in held)
         )
+        await create_entity_table(admin, "t415", name.lower(), parent=parents)
         column = "integer NOT NULL DEFAULT 1" if is_child else "text"
         await admin.execute(f"ALTER TABLE {_table(entity)} ADD COLUMN {own} {column}")
         fields: list[dict[str, Any]] = [{"name": own, "type": own_type}]

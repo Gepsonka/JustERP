@@ -41,6 +41,7 @@ from erp_core.registries import EngineRegistries
 from erp_core.services import get_service_registry
 from erp_core.storage import S3Settings
 from erp_core.testing import create_identity_user, delete_identity_user
+from erp_core.testing.schema import create_entity_table
 from fastapi import FastAPI
 from pilot_fixture import ADMIN_DSN, api_request, app_for
 
@@ -198,7 +199,7 @@ async def _build(admin: asyncpg.Connection) -> None:
     for entity, fields in _FIELDS.items():
         name, table = entity.partition(".")[2], entity.lower()
         child = entity == LINE
-        await admin.execute("SELECT core.create_entity_table('t415m', $1, $2)", name.lower(), child)
+        await create_entity_table(admin, "t415m", name.lower(), parent="doc" if child else "")
         await admin.execute(f"ALTER TABLE {table} {_COLUMNS[entity]}")
         await admin.execute(
             "INSERT INTO meta.entity"
@@ -247,7 +248,7 @@ async def _grant_role(admin: asyncpg.Connection, who: Caller) -> None:
         on_rows = [right for right in ("read", "write") if who.gap != f"row {right}"]
         await grant(admin, LINE, who.role, *on_rows)
         return
-    changes = ("write", "submit", "cancel", "amend", "delete", "share", "print")
+    changes = ("write", "submit", "cancel", "create", "delete", "share", "print")
     for entity, (how, rights) in itertools.product(
         (DOC, LINE), ((who.read, ("read",)), (who.act, changes))
     ):

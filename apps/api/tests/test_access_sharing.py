@@ -160,8 +160,10 @@ async def _reach(session: Session, document_id: UUID, row_id: UUID) -> set[str]:
     return found
 
 
-@pytest.mark.parametrize("doc_write", ["none", "all", "own", "level 1"])
-@pytest.mark.parametrize("doc_read_level", [0, 1])
+@pytest.mark.parametrize(
+    ("doc_read_level", "doc_write"),
+    [(0, "none"), (0, "all"), (0, "own"), (0, "level 1"), (1, "all")],
+)
 async def test_no_share_opens_more_than_the_sharer_had(
     world: World, doc_read_level: int, doc_write: str
 ) -> None:

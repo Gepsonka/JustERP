@@ -152,10 +152,11 @@ _CHANGES: dict[str, Callable[[EngineHandle, UUID], Awaitable[Any]]] = {
     "submit": lambda engine, target: submit_document(engine, DOC, target, {"version": 1}),
     "delete": lambda engine, target: delete_document(engine, DOC, target, {"version": 1}),
     "cancel": lambda engine, target: cancel_document(engine, DOC, target, {"version": 1}),
-    "amend": lambda engine, target: amend_document(engine, DOC, target, {"version": 1}),
+    # Amending makes a new document.
+    "create": lambda engine, target: amend_document(engine, DOC, target, {"version": 1}),
 }
 #: The state a document must be in for it, where that is not a draft.
-_DOCSTATUS = {"cancel": 1, "amend": 2}
+_DOCSTATUS = {"cancel": 1, "create": 2}
 
 
 @pytest.mark.parametrize("right", list(_CHANGES))
@@ -173,9 +174,10 @@ async def test_changing_a_document(world: World, right: str) -> None:
             async with session.undone():
                 if right in _DOCSTATUS:
                     await session.engine.tx.connection.execute(
-                        "UPDATE t415m.doc SET docstatus = $2 WHERE id = $1",
+                        "UPDATE t415m.doc SET docstatus = $2 WHERE id = $1 AND tenant_id = $3",
                         document_id,
                         _DOCSTATUS[right],
+                        world.tenant_id,
                     )
                 status, _ = await session.answer(_CHANGES[right](session.engine, document_id))
             assert status in (200, 403, 404), (doc, who, status)
@@ -232,8 +234,7 @@ async def test_modules_ask_the_same_question(world: World) -> None:
                 status, _ = await session.answer(
                     ensure_document_right(session.engine, DOC, right, stored)
                 )
-                # Callers have loaded the document, so a hidden one is not asked about.
-                if reads(doc, who) and (status == 200) != holds(doc, who, right):
+                if (status == 200) != holds(doc, who, right):
                     wrong.append(f"{doc} {who} {right}: answered {status}")
 
     await world.each(_callers(), judge)
@@ -471,6 +472,9 @@ async def test_the_inspector_reports_a_blocked_module(world: World) -> None:
                 "effect": "deny",
                 "detail": {"blocked_modules": ["t415m"], "entity_module": "t415m"},
             }
+            if target is not None:
+                assert body["layers"][-1]["layer"] == "document_visibility"
+                assert body["layers"][-1]["effect"] == "deny"
     finally:
         for table in ("core.user_module_profile", "core.module_profile"):
             await world.admin.execute(f"DELETE FROM {table} WHERE tenant_id = $1", world.tenant_id)
