@@ -269,19 +269,14 @@ export function CustomFieldForm({
               ))}
             </SelectContent>
           </Select>
-          {errors.type !== undefined && (
-            <p role="alert" className="text-sm text-destructive">
-              {errors.type.message}
-            </p>
-          )}
-          {editing === null && (
-            <OldValuesNotice
-              entity={entity}
-              name={NAME_PATTERN.test(name) ? name : null}
-              type={type}
-              onCleared={() => clearErrors("type")}
-            />
-          )}
+          {/* A refused type is a matter of old values: one message says both. */}
+          <OldValuesNotice
+            entity={entity}
+            name={editing === null && NAME_PATTERN.test(name) ? name : null}
+            type={type}
+            error={errors.type?.message}
+            onCleared={() => clearErrors("type")}
+          />
         </div>
         {type === "select" && (
           <div className="grid gap-1.5">

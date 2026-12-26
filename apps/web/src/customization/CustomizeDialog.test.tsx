@@ -225,12 +225,33 @@ describe("old values of a deactivated field", () => {
     await user.type(screen.getByLabelText("Label"), "Tier");
     expect(
       await screen.findByText(
-        "3 records still have a value of the deactivated field “tier”. They come back with this field.",
+        "3 records still have a value of the deactivated field “tier”. The values come back with this field.",
       ),
     ).toBeVisible();
     await user.click(screen.getByRole("combobox", { name: "Type" }));
     await user.click(await screen.findByRole("option", { name: "int" }));
     expect(await screen.findByText(/had the type “data”/)).toBeVisible();
+  });
+
+  it("says once why the server refused the type", async () => {
+    const user = userEvent.setup();
+    useFieldBackend([], old);
+    server.use(
+      http.post("/api/v1/meta/:entity/custom-fields", () =>
+        HttpResponse.json(
+          { errors: [{ field: "type", message: "Records have old values" }] },
+          { status: 400 },
+        ),
+      ),
+    );
+    renderDialog();
+    await user.type(screen.getByLabelText("Label"), "Tier");
+    await user.click(screen.getByRole("combobox", { name: "Type" }));
+    await user.click(await screen.findByRole("option", { name: "int" }));
+    await screen.findByText(/had the type “data”/);
+    await user.click(screen.getByRole("button", { name: "Add field" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/had the type “data”/);
+    expect(screen.queryByText("Records have old values")).toBeNull();
   });
 
   it("clears them only after a confirmation that names the field and the number", async () => {

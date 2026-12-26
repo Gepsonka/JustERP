@@ -36,6 +36,8 @@ export interface OldValuesNoticeProps {
   name: string | null;
   /** The type of the new field. */
   type: string;
+  /** Why the server refused the type. The notice says it with the current number. */
+  error?: string | undefined;
   onCleared: () => void;
 }
 
@@ -48,6 +50,7 @@ export function OldValuesNotice({
   entity,
   name,
   type,
+  error,
   onCleared,
 }: OldValuesNoticeProps): JSX.Element | null {
   const { t } = useI18n();
@@ -57,7 +60,14 @@ export function OldValuesNotice({
   const { data } = useCustomFieldValues(entity, exists ? null : settled);
   const clear = useClearCustomFieldValues(entity);
   const [confirming, setConfirming] = useState(false);
-  if (settled === null || exists || data === undefined || data.records === 0) return null;
+  if (settled === null || exists || data === undefined || data.records === 0) {
+    if (error === undefined) return null;
+    return (
+      <p role="alert" className="text-sm text-destructive">
+        {error}
+      </p>
+    );
+  }
 
   const count = data.records;
   const values = { name: settled, count };
@@ -75,7 +85,10 @@ export function OldValuesNotice({
 
   return (
     <div className="grid justify-items-start gap-2 rounded-md border border-border p-3">
-      <p role="status" className="text-sm">
+      <p
+        role={error === undefined ? "status" : "alert"}
+        className={error === undefined ? "text-sm" : "text-sm text-destructive"}
+      >
         {message}
       </p>
       <Button
