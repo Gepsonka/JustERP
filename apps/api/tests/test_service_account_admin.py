@@ -253,6 +253,8 @@ async def test_changes_hold_from_the_next_request(world: AccountWorld) -> None:
 
     await world.patch(account.id, enabled=False)
     assert (await account.call("GET", ORDERS)).status_code == 401
+    # Also where no transaction checks the caller once more.
+    assert (await account.call("GET", "/api/v1/me")).status_code == 401
     await world.patch(account.id, enabled=True)
     assert (await account.call("GET", ORDERS)).status_code == 200
 
@@ -270,6 +272,7 @@ async def test_deleting_ends_the_account(world: AccountWorld) -> None:
     path = f"{ACCOUNTS}/{account.id}"
     assert (await api_request(world.person(), "DELETE", path)).status_code == 204
     assert (await account.call("GET", ORDERS)).status_code == 401
+    assert (await account.call("GET", "/api/v1/me")).status_code == 401
     assert (await api_request(world.person(), "GET", path)).status_code == 404
     assert (await world.issue(account.id)).status_code == 404
     assert uuid.UUID(account.user_id) not in world.sign_in.identities

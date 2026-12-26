@@ -54,6 +54,10 @@ for it, and so does whoever issues its secret. The account can never do more
 than these people **at that moment**:
 
 - If you lose a right, the account loses it with its next request.
+- If you hold a right only for your own records, "own" means the records that the
+  account made. For now this counts for reading and for files. Whoever can read a
+  record and holds such a right can still change, submit or delete it, and that
+  goes for the account too. A limit, for example to one customer, narrows it.
 - If you leave or are deactivated, the account can do nothing.
 - Your own User Permissions and blocked modules count for it as well.
 

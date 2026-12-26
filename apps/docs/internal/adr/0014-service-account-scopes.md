@@ -114,7 +114,9 @@ blocked modules.
 
 "Own documents" means the account's own: a grant for owned documents only, and
 `$user.id` in a record rule, refer to the account. Record rules for a role apply
-when a person who answers for the account has that role.
+when a person who answers for the account has that role. Changing, submitting and
+deleting a document ignore "owned only" today, for people and so for accounts
+(#433). An account gets no more than its person this way, but no less either.
 
 Revoking a secret, disabling and deleting need no such check, since they only
 take away.

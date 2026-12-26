@@ -317,6 +317,25 @@ async def test_an_account_loses_what_its_person_loses(world: AccountWorld) -> No
     assert (await account.order()).status_code == 201
 
 
+async def test_a_grant_for_own_records_covers_what_the_account_made(world: AccountWorld) -> None:
+    """A Sales User writes their own orders only; for the account "own" is what it made.
+
+    Files show it: ordinary changes take such grants on every document that can
+    be read, for people as well (#433).
+    """
+    sales = world.person("Sales User", "System Manager")
+    account = await world.account(scopes(ORDER, "read", "create", "write"), by=sales)
+    made = await account.order()
+    assert made.status_code == 201, made.text
+    foreign = await create(world.person("Sales User"), ORDER, world.order_values())
+    file = {"filename": "a.pdf", "content_type": "application/pdf", "size": 10}
+    for order_id, allowed in ((made.json()["id"], True), (foreign["id"], False)):
+        path = f"{RESOURCE}/{ORDER}/{order_id}/attachments"
+        assert (await account.call("GET", path)).status_code == 200
+        answer = await account.call("POST", f"{path}/uploads", json=file)
+        assert (answer.status_code != 403) is allowed, answer.text
+
+
 async def test_a_deactivated_person_leaves_the_account_without_rights(world: AccountWorld) -> None:
     account = await world.account()
     member = (world.tenant_id, world.user_id())
