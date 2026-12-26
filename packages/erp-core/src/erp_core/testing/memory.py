@@ -62,6 +62,7 @@ from erp_core.engine import EngineHandle
 from erp_core.hooks import HookRegistry
 from erp_core.metadata.workflows import (
     cancels_by_transition,
+    check_skip_reason,
     find_available_transitions,
     first_state_with,
     normalize_workflow,
@@ -306,16 +307,17 @@ class InMemoryDocuments(DocumentBackend):
         *,
         skip_workflow: str | None = None,
     ) -> dict[str, Any]:
+        check_skip_reason(skip_workflow)
         expected = _require_version(body, f"submit {entity_key}")
         self._check(entity_key, "submit")
         stored = self._stored(engine, entity_key, document_id)
         _check_version(entity_key, stored, expected)
-        skipped = self._check_workflow(engine, entity_key, stored, _SUBMITTED, skip_workflow)
         if stored["docstatus"] != _DRAFT:
             raise errors.ValidationError(
                 f"{entity_key} {stored['name']} is already submitted or cancelled",
                 field_errors=[{"field": "docstatus", "message": "only drafts can be submitted"}],
             )
+        skipped = self._check_workflow(engine, entity_key, stored, _SUBMITTED, skip_workflow)
         return self._move(engine, entity_key, stored, _SUBMITTED, skipped)
 
     @override
@@ -328,6 +330,7 @@ class InMemoryDocuments(DocumentBackend):
         *,
         skip_workflow: str | None = None,
     ) -> dict[str, Any]:
+        check_skip_reason(skip_workflow)
         expected = _require_version(body, f"cancel {entity_key}")
         self._check(entity_key, "cancel")
         stored = self._stored(engine, entity_key, document_id)
@@ -390,8 +393,6 @@ class InMemoryDocuments(DocumentBackend):
         reason: str | None,
     ) -> str | None:
         """Refuse the plain action a workflow replaces; return the reason to record."""
-        if reason is not None and not reason.strip():
-            raise ValueError("skip_workflow needs a non-blank reason: the audit trail records it")
         workflow = self._workflows.get(entity_key)
         if not workflow or (docstatus == _CANCELLED and not cancels_by_transition(workflow)):
             return None

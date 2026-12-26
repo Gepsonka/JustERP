@@ -39,7 +39,8 @@ moves on tenant workflow writes with no metadata-version bump.
 ## Transitions
 
 `POST .../actions/{action}` resolves `submit`, `cancel` and `amend` to the
-document actions, so no transition may have one of these names; any other
+document actions, so no transition may have one of these names, nor a `/`
+in its name, which would never reach the route; any other
 action looks up a workflow transition by name. One name may leave several
 states: the document's state picks the transition. The handler
 checks, in this order, the `write` grant (owner-blind) plus row
@@ -82,11 +83,15 @@ change only through its transitions (#410). Two layers hold this:
    writes both columns together. The module is private, so the import guard
    keeps modules from declaring a move.
 2. **The API** refuses earlier with an answer a person can use. After the
-   rights and the version, `submit` answers `400` with code
+   rights and the version, `submit` of a draft answers `400` with code
    `workflow_action_required` and the caller's open transitions in
    `details.workflow_actions`; `workflow_no_action` when there are none. A
    transition is listed only if the caller has the `write` right, one of its
-   roles and a met condition.
+   roles and a met condition. A document that is no draft answers that it is
+   already submitted or cancelled.
+
+An entity loaded without a workflow declares no move. If a workflow is
+activated while its plain submit is running, the kernel refuses the write.
 
 **Cancel.** A workflow with a cancelled state has a transition into it (every
 state is reachable), so the plain cancel is refused like the plain submit,
@@ -110,7 +115,7 @@ state with the new `docstatus`. The audit trail gets a row with the action
 `workflow_skip` (reason, action, from and to state), and the event carries
 `workflow_skipped`. The caller's `submit` or `cancel` right still applies. No
 route passes the option, and `tools/ci/check_module_imports.py` refuses any
-value but a literal in module sources. Its uses today:
+value but a literal, and `**` spreads on the two calls, in module sources. Its uses today:
 
 | Where                         | Document      | Why                                                      |
 | ----------------------------- | ------------- | -------------------------------------------------------- |
@@ -123,7 +128,8 @@ value but a literal in module sources. Its uses today:
 
 Registering a payment for an invoice or a bank statement line does **not**
 use it: a person enters that payment, so a workflow on payment entries
-applies, and the request is refused as a whole.
+applies. The request is refused as a whole, with a message of its own: the
+entry it created is rolled back.
 
 ## When a workflow changes while documents exist
 
@@ -131,11 +137,11 @@ Saving, resetting or upgrading a workflow never touches documents.
 `place_in_workflow` decides where each one stands: its stored state counts
 only while the workflow has that state with the document's `docstatus`.
 
-| Document                                | Without a place in the workflow                                                                                             |
-| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| Draft (older, or its state is gone)     | Is in the initial state: its edit rights apply and the approval starts over                                                 |
-| Submitted (older, or its state is gone) | Takes only the transitions into a cancelled state, from any state, with their roles and conditions; amending it starts over |
-| Cancelled                               | Stays as it is; amending it starts in the initial state                                                                     |
+| Document                                | Without a place in the workflow                                                                                                                        |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Draft (older, or its state is gone)     | Is in the initial state: its edit rights apply and the approval starts over                                                                            |
+| Submitted (older, or its state is gone) | Takes only the transitions into a cancelled state, from any state, with their roles and conditions; the plain cancel if the workflow has no such state |
+| Cancelled                               | Stays as it is; amending it starts in the initial state                                                                                                |
 
 With the workflow gone, the plain actions are back. They clear a
 `workflow_state` that was left, so it cannot disagree if a workflow returns.

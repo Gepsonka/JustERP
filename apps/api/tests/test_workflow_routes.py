@@ -1,8 +1,10 @@
 """No route moves a workflow document but the workflow's transitions (issue #410).
 
-Every way to write ``docstatus`` or ``workflow_state`` runs twice: against
-``t99.Widget`` with its approval workflow, where it must be refused, and with
-the workflow deactivated, where it must keep working. Then the rules around
+The plain submit and every module write of ``docstatus`` or
+``workflow_state`` run twice: against ``t99.Widget`` with its approval
+workflow, where they must be refused, and with the workflow deactivated,
+where they must keep working. Requests that carry either field are refused
+always, so they run once, with the workflow. Then the rules around
 it: cancel, amend, the system option, and workflows that change while
 documents exist.
 """
@@ -13,6 +15,7 @@ import copy
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -21,7 +24,7 @@ import pytest
 import pytest_asyncio
 from erp_core import errors, sdk
 from erp_core.controllers import ControllerRegistry
-from erp_core.data import Table, insert, raw_write, update, update_where, upsert
+from erp_core.data import In, Table, insert, insert_many, raw_write, update, update_where, upsert
 from erp_core.db import close_pool, engine_transaction_for
 from erp_core.engine import EngineHandle
 from erp_core.hooks import HookRegistry
@@ -154,12 +157,18 @@ async def test_plain_submit_names_the_callers_actions(shop: dict[str, Any]) -> N
     refused = await _transition(app, document["id"], "submit", document["version"])
     assert refused.status_code == 400, refused.text
     assert refused.json()["details"]["workflow_actions"] == ["Submit for Approval"]
-    assert "Submit for Approval" in refused.json()["detail"]
+    for told in (document["name"], WORKFLOW["workflow"], "Submit for Approval"):
+        assert told in refused.json()["detail"]
     assert await _stored(document["id"]) == (0, "Draft")
 
     pending = await _transition(app, document["id"], "Submit for Approval", document["version"])
     refused = await _transition(app, document["id"], "submit", pending.json()["version"])
     assert refused.json()["details"]["workflow_actions"] == ["Approve", "Reject"]
+
+    approved = await _transition(app, document["id"], "Approve", pending.json()["version"])
+    again = await _transition(app, document["id"], "submit", approved.json()["version"])
+    assert again.status_code == 400, again.text
+    assert "already submitted" in again.json()["detail"]
 
 
 async def test_plain_submit_checks_rights_then_version_then_workflow(shop: dict[str, Any]) -> None:
@@ -401,6 +410,64 @@ async def test_a_declared_move_covers_that_move_only(shop: dict[str, Any]) -> No
             await update(connection, TABLE, UUID(one["id"]), {"workflow_state": "Draft"})
 
 
+async def test_the_scope_and_lifetime_of_a_declared_move(shop: dict[str, Any]) -> None:
+    app = _boss(shop)
+    one, two = await _walk(app), await _walk(app)
+    async with _engine(shop) as engine:
+        connection = engine.tx.connection
+        move = WorkflowMove(engine.tenant_id, WIDGET, UUID(one["id"]), 0, "Pending Approval")
+        write = {"workflow_state": move.state}
+        for other in (
+            replace(move, docstatus=1),
+            replace(move, entity="t99.Other"),
+            replace(move, tenant_id=uuid4()),
+        ):
+            with workflow_move(other), pytest.raises(WorkflowMoveError):
+                await update(connection, TABLE, move.document_id, write)
+        # The declared row does not vouch for the others of its statement.
+        both = {"id": In([move.document_id, UUID(two["id"])])}
+        with workflow_move(move), pytest.raises(WorkflowMoveError):
+            await update_where(connection, TABLE, write, both)
+        # The same move, after its block.
+        with pytest.raises(WorkflowMoveError):
+            await update(connection, TABLE, move.document_id, write)
+        # A proper new row does not vouch for the rest of its batch.
+        good = {"name": "ok", "widget_name": "a", "docstatus": 0, "workflow_state": "Draft"}
+        bad = {"name": "bad", "widget_name": "b", "docstatus": 1, "workflow_state": "Approved"}
+        with pytest.raises(WorkflowMoveError):
+            await insert_many(connection, TABLE, [good, bad])
+
+
+async def test_a_hook_cannot_store_the_move_it_runs_in(shop: dict[str, Any]) -> None:
+    """Only the engine's own write is declared, not the module code around it."""
+    document = await _walk(_boss(shop))
+
+    async def store(doc: Any, ctx: Any) -> None:
+        await update(ctx.engine.tx.connection, TABLE, ctx.document_id, dict(doc))
+
+    async with _engine(shop) as engine:
+        engine.registries.hooks.register(WIDGET, "on_submit", store)
+        with pytest.raises(WorkflowMoveError):
+            await sdk.submit_document(
+                engine, WIDGET, UUID(document["id"]), {"version": 1}, skip_workflow="why"
+            )
+
+
+async def test_a_submit_in_progress_does_not_pass_a_new_workflow(shop: dict[str, Any]) -> None:
+    """The workflow is activated after the submit loaded the entity without one."""
+    await _set_workflow(None)
+    document = await _walk(_boss(shop))
+
+    async def activate(doc: Any, ctx: Any) -> None:
+        await _set_workflow(WORKFLOW)
+
+    async with _engine(shop) as engine:
+        engine.registries.hooks.register(WIDGET, "before_submit", activate)
+        with pytest.raises(WorkflowMoveError):
+            await sdk.submit_document(engine, WIDGET, UUID(document["id"]), {"version": 1})
+    assert await _stored(document["id"]) == (0, None)
+
+
 async def test_other_writes_and_new_drafts_pass(shop: dict[str, Any]) -> None:
     document = await _walk(_boss(shop), "Submit for Approval")
     async with _engine(shop) as engine:
@@ -420,7 +487,13 @@ async def test_plain_cancel_is_refused_when_the_workflow_cancels(shop: dict[str,
     refused = await _transition(app, document["id"], "cancel", document["version"])
     assert refused.status_code == 400, refused.text
     assert refused.json()["details"]["workflow_actions"] == ["Cancel"]
+    late = await _transition(app, document["id"], "cancel", document["version"] - 1)
+    assert late.status_code == 409, late.text
     assert await _stored(document["id"]) == (1, "Approved")
+    # The workflow is the answer in every state, a draft's included.
+    draft = await _walk(app)
+    refused = await _transition(app, draft["id"], "cancel", draft["version"])
+    assert refused.json()["details"]["workflow_actions"] == ["Submit for Approval"]
 
 
 def _without_cancel() -> dict[str, Any]:
@@ -472,10 +545,9 @@ async def test_a_system_submit_and_cancel_are_audited(shop: dict[str, Any]) -> N
     document_id = UUID(document["id"])
     async with _engine(shop) as engine:
         for blank in ("", "  "):
-            with pytest.raises(ValueError, match="reason"):
-                await sdk.submit_document(
-                    engine, WIDGET, document_id, {"version": 1}, skip_workflow=blank
-                )
+            for call in (sdk.submit_document, sdk.cancel_document):
+                with pytest.raises(errors.ValidationError, match="reason"):
+                    await call(engine, WIDGET, document_id, {"version": 1}, skip_workflow=blank)
         submitted = await sdk.submit_document(
             engine, WIDGET, document_id, {"version": 1}, skip_workflow="posted by a test"
         )
@@ -508,6 +580,32 @@ async def test_a_system_submit_and_cancel_are_audited(shop: dict[str, Any]) -> N
     timeline = await _request(_boss(shop), "GET", f"{RESOURCE}/{document['id']}/timeline")
     kinds = [item["kind"] for item in timeline.json()["items"] if item["action"] == "workflow_skip"]
     assert kinds == ["system", "system"]
+    manager = _app_for(shop["users"]["manager"], ("Purchase Manager",))
+    seen = await _request(manager, "GET", f"{RESOURCE}/{document['id']}/timeline")
+    assert seen.status_code == 200, seen.text
+    assert "workflow_skip" not in {item["action"] for item in seen.json()["items"]}
+    async with _admin() as admin:
+        events = await admin.fetch(
+            "SELECT event_type, payload->>'workflow_skipped' AS why FROM events.outbox"
+            " WHERE document_id = $1 AND payload ? 'workflow_skipped' ORDER BY event_type",
+            document_id,
+        )
+    assert [tuple(row) for row in events] == [
+        (f"{WIDGET}.cancelled", "reversed by a test"),
+        (f"{WIDGET}.submitted", "posted by a test"),
+    ]
+
+
+async def test_a_system_cancel_skips_nothing_when_the_workflow_does_not_cancel(
+    shop: dict[str, Any],
+) -> None:
+    await _set_workflow(_without_cancel())
+    document = await _walk(_boss(shop), "Submit for Approval", "Approve")
+    body = {"version": document["version"]}
+    async with _engine(shop) as engine:
+        await sdk.cancel_document(engine, WIDGET, UUID(document["id"]), body, skip_workflow="why")
+    assert await _stored(document["id"]) == (2, None)
+    assert await _skips(document["id"]) == []
 
 
 async def test_the_system_option_leaves_the_callers_rights(shop: dict[str, Any]) -> None:

@@ -309,15 +309,17 @@ async def test_a_workflow_replaces_the_plain_submit_and_cancel() -> None:
             with pytest.raises(errors.ConflictError):
                 await sdk.submit_document(engine, ENTITY, document_id, {"version": 2})
 
-            with pytest.raises(ValueError, match="reason"):
-                await sdk.submit_document(
-                    engine, ENTITY, document_id, {"version": 1}, skip_workflow=" "
-                )
+            # The reason is judged first, as in the engine: before the version.
+            for call in (sdk.submit_document, sdk.cancel_document):
+                with pytest.raises(errors.ValidationError, match="reason"):
+                    await call(engine, ENTITY, document_id, {}, skip_workflow=" ")
             submitted = await sdk.submit_document(
                 engine, ENTITY, document_id, {"version": 1}, skip_workflow="derived"
             )
             assert (submitted["docstatus"], submitted["workflow_state"]) == (1, "Approved")
-            with pytest.raises(errors.ValidationError):
+            with pytest.raises(errors.ValidationError, match="already submitted"):
+                await sdk.submit_document(engine, ENTITY, document_id, {"version": 2})
+            with pytest.raises(errors.ValidationError, match="approval workflow"):
                 await sdk.cancel_document(engine, ENTITY, document_id, {"version": 2})
             cancelled = await sdk.cancel_document(
                 engine, ENTITY, document_id, {"version": 2}, skip_workflow="undone"
@@ -343,5 +345,21 @@ async def test_plain_cancel_stays_when_the_workflow_does_not_cancel() -> None:
         await sdk.submit_document(
             engine, ENTITY, document_id, {"version": 1}, skip_workflow="derived"
         )
-        cancelled = await sdk.cancel_document(engine, ENTITY, document_id, {"version": 2})
+        cancelled = await sdk.cancel_document(
+            engine, ENTITY, document_id, {"version": 2}, skip_workflow="nothing to skip"
+        )
     assert (cancelled["docstatus"], cancelled["workflow_state"]) == (2, None)
+    assert [reason for _, _, reason in docs.workflow_skips] == ["derived"]
+
+
+async def test_the_double_refuses_like_the_engine() -> None:
+    """The workflow answers a cancel in every state; without ``write`` no action is named."""
+    docs = InMemoryDocuments(workflows={ENTITY: _WORKFLOW})
+    engine = memory_engine(roles=("Boss",))
+    with docs.install():
+        document_id = UUID((await _widget(engine))["id"])
+        for actions in (["Approve"], []):
+            with pytest.raises(errors.ValidationError) as caught:
+                await sdk.cancel_document(engine, ENTITY, document_id, {"version": 1})
+            assert caught.value.details["workflow_actions"] == actions
+            docs.deny(ENTITY, "write")

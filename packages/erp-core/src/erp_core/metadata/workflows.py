@@ -28,6 +28,7 @@ __all__ = [
     "RESERVED_EVENT_NAMES",
     "RESERVED_TRANSITION_NAMES",
     "cancels_by_transition",
+    "check_skip_reason",
     "check_workflow_ceiling",
     "evaluate_transition_condition",
     "find_available_transitions",
@@ -223,6 +224,12 @@ def normalize_workflow(payload: Mapping[str, Any], *, source: str) -> dict[str, 
                 source,
                 f"transition name {action!r} is reserved for the document action:"
                 f" use another one, such as {action.capitalize()!r}",
+                field_name="transitions",
+            )
+        if "/" in action:
+            raise _fail(
+                source,
+                f"transition name {action!r} must not contain '/': the name is part of a URL",
                 field_name="transitions",
             )
         from_state = raw.get("from")
@@ -486,6 +493,15 @@ def find_available_transitions(
     ]
 
 
+def check_skip_reason(reason: str | None) -> None:
+    """Refuse a ``skip_workflow`` that names no reason (``None``: not used)."""
+    if reason is not None and (not isinstance(reason, str) or not reason.strip()):
+        raise errors.ValidationError(
+            "skip_workflow needs a non-blank reason: the audit trail records it",
+            field_errors=[{"field": "skip_workflow", "message": "a reason is required"}],
+        )
+
+
 def workflow_refusal(
     workflow: Mapping[str, Any],
     *,
@@ -505,7 +521,12 @@ def workflow_refusal(
         f" {workflow.get('workflow')!r}: {advice}",
         field_errors=[{"field": "action", "message": "use a workflow action"}],
         code="workflow_action_required" if actions else "workflow_no_action",
-        params={"entity": entity_key, "actions": ", ".join(actions)},
+        params={
+            "entity": entity_key,
+            "name": name,
+            "workflow": str(workflow.get("workflow")),
+            "actions": ", ".join(actions),
+        },
     )
     refused.details["workflow_actions"] = actions
     return refused

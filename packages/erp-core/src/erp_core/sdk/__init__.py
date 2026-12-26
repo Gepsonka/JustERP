@@ -50,6 +50,9 @@ Surface:
   addresses of a tenant's role holders, in one lookup
   (:mod:`erp_core.kernel.directory`). Modules read sign-in data only through
   it, never through :mod:`erp_core.identity`;
+- **documents under an approval workflow** (since 1.6.0) —
+  ``skip_workflow="reason"`` on :func:`submit_document` and
+  :func:`cancel_document`, for documents the system derives itself;
 - **SQL building blocks** for module aggregates — :mod:`erp_core.sdk.query`;
 - **HTTP helpers** for module routes — :mod:`erp_core.sdk.http`.
 

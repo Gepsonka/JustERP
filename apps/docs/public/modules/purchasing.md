@@ -62,16 +62,16 @@ The order waits in **Pending Approval** until:
   100000;
 - either of them presses **Reject** with a comment explaining why.
 
-The threshold is the order's grand total. Rejecting returns the order
-to rework; approving submits it and opens it for receiving. Tenants may
+The threshold is the order's grand total. Approving submits the order
+and opens it for receiving. Rejecting ends its approval: the order can still
+be edited, but not sent for approval again. Tenants may
 tighten the flow (lower thresholds, extra steps) through workflow
 customizations — see [Workflows](../administration/workflows.md).
 
 These steps are the only way to approve or cancel an order; there is no
 plain Submit. A Purchase Manager cancels an approved order with **Cancel**.
-Amending a cancelled order creates a draft that needs approval again. A
-rejected order can be edited but has no step back to approval: create a new
-order instead.
+Amending a cancelled order creates a draft that needs approval again. For a
+rejected order, create a new one.
 
 ## Receiving goods
 
