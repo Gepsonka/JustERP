@@ -3,13 +3,12 @@
  *
  * Shapes mirror `erp_notifications.api` (served at the stable
  * `api_prefix` `/api/v1/notifications/...`): inbox list, unread count,
- * mark-read, mark-all-read, delete, and the email opt-out. The shell
- * owns auth — the bearer token comes from the session store exactly
- * like the webhooks module client — and failures surface as engine
- * `ApiError`, so the bell and the inbox page share the kernel's error
+ * mark-read, mark-all-read, delete, and the email opt-out. The engine
+ * sends each request with the session's token, and failures surface as
+ * engine `ApiError`, so the bell and the inbox page share the kernel's error
  * renderer.
  */
-import { ApiError, useSessionStore } from "@justerp/engine";
+import { ApiError, sendModuleRequest } from "@justerp/engine";
 
 /** Stable module mount (manifest `api_prefix`, issue #225). */
 const BASE = "/api/v1/notifications";
@@ -43,25 +42,11 @@ export const notificationKeys = {
   emailPreference: () => [...notificationKeys.all, "email-preference"] as const,
 };
 
-/** Plain-object headers only: they are spread into the merged header object. */
+/** Headers as a plain object. */
 type ApiRequestInit = Omit<RequestInit, "headers"> & { headers?: Record<string, string> };
 
-function authHeaders(extra?: Record<string, string>): Record<string, string> {
-  const token = useSessionStore.getState().accessToken;
-  return {
-    ...(extra ?? {}),
-
-    ...(token !== null && token.length > 0 ? { authorization: `Bearer ${token}` } : {}),
-  };
-}
-
 async function request<T>(path: string, init?: ApiRequestInit): Promise<T> {
-  const res = await fetch(`${BASE}${path}`, {
-    ...init,
-    headers: authHeaders(
-      init?.body !== undefined ? { "content-type": "application/json" } : init?.headers,
-    ),
-  });
+  const res = await sendModuleRequest(`${BASE}${path}`, init);
   if (!res.ok) {
     let message = `Request failed: ${res.status}`;
     try {

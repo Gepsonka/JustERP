@@ -1,4 +1,4 @@
-import { I18nProvider, useI18n, useSessionStore } from "@justerp/engine";
+import { frontendRegistry, I18nProvider, useI18n, useSessionStore } from "@justerp/engine";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
@@ -68,6 +68,21 @@ describe("legacyEntityEntries", () => {
 });
 
 describe("useNavigation", () => {
+  it("keeps the kernel's own extensions on beside the enabled modules", async () => {
+    server.use(
+      ...fakeBackend(ENTITY, { meta: customerMeta, navigation: [], enabledModules: ["crm"] }),
+    );
+    const { result, unmount } = renderHook(() => useNavigation(), {
+      wrapper: hookWrapper(freshClient()),
+    });
+    await waitFor(() => expect(result.current.data).toBeDefined());
+    expect(frontendRegistry.isEnabled("crm")).toBe(true);
+    expect(frontendRegistry.isEnabled("core")).toBe(true);
+    expect(frontendRegistry.isEnabled("webhooks")).toBe(false);
+    unmount();
+    frontendRegistry.setEnabledModules(null);
+  });
+
   it("groups endpoint entries into sections", async () => {
     server.use(
       ...fakeBackend(ENTITY, {

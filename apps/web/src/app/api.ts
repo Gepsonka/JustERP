@@ -1,4 +1,9 @@
-import { createApiClient, useSessionStore, type ApiClient } from "@justerp/engine";
+import {
+  connectModuleRequests,
+  createApiClient,
+  useSessionStore,
+  type ApiClient,
+} from "@justerp/engine";
 import { getAuthClient } from "./authClient.js";
 
 let cached: ApiClient | null = null;
@@ -38,7 +43,7 @@ export function safeNextPath(raw: string | null): string | null {
 }
 
 /**
- * Shared metadata/resource client. Uses a relative `/api` base URL so the
+ * Shared metadata/resource client, also behind the modules' requests. Uses a relative `/api` base URL so the
  * Vite dev proxy (and same-origin deployments) need no extra config; the
  * access token comes from the mirrored session store. A 401 first renews the
  * token; when that does not help, it signs the user out of the auth sidecar
@@ -68,5 +73,7 @@ export function getApi(): ApiClient {
         });
     },
   });
+  // Module pages send through this client, and share what it does about a 401.
+  connectModuleRequests(cached);
   return cached;
 }
