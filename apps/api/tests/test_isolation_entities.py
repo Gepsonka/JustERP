@@ -381,7 +381,8 @@ def _app_for(member: dict[str, UUID]) -> FastAPI:
         return RequestContext(
             user_id=str(member["user_id"]),
             tenant_id=str(member["tenant_id"]),
-            roles=("Tenant Admin",),
+            # Purchase User: only that role edits a purchase order in Draft.
+            roles=("Tenant Admin", "Purchase User"),
             platform_admin=False,
             principal_type="user",
             scopes=(),
@@ -495,8 +496,8 @@ async def _check_link(
     own: UUID,
     target_rows: dict[str, UUID],
     problems: list[str],
-) -> bool:
-    """Point ``field`` of A's row at B's target row (refused); whether the control passed."""
+) -> int:
+    """Point ``field`` of A's row at B's target row (refused); the control's status."""
     key, table, target = entity["key"], entity["table"], entity["links"][field]
     base = f"/api/v1/resource/{key}"
     # Control: linking to A's own target row is accepted, so the refusal
@@ -516,7 +517,7 @@ async def _check_link(
         problems.append(f"{key}.{field}: linking to B's {target} -> 2xx")
     if await _snapshot(admin, table, own) != before:
         problems.append(f"{key}.{field}: A's row now links to B's {target}")
-    return control.is_success
+    return control.status_code
 
 
 async def _check_links(
@@ -526,18 +527,21 @@ async def _check_links(
     rows: dict[str, dict[str, UUID]],
     problems: list[str],
 ) -> tuple[int, int]:
-    """Run the link checks of one entity; returns (links checked, controls accepted)."""
+    """Run the link checks of one entity; returns (links A may write, controls accepted).
+
+    Ledgers and logs that no user writes (403) are checked too, but not counted.
+    """
     checked = controlled = 0
     for field, target in entity["links"].items():
         target_rows = rows.get(target)
         if target_rows is None:
             continue
-        checked += 1
         own = rows[entity["key"]]["a"]
-        if await _check_link(
+        status = await _check_link(
             client, admin, entity, field, own=own, target_rows=target_rows, problems=problems
-        ):
-            controlled += 1
+        )
+        checked += status != 403
+        controlled += status < 300
     return checked, controlled
 
 
