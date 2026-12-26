@@ -46,7 +46,7 @@ from erp_core.schema.constraints import (
 )
 from erp_core.schema.errors import SchemaError
 from erp_core.schema.fields import column_default, column_type, field_choices
-from erp_core.schema.links import classify_link
+from erp_core.schema.links import check_not_child, classify_link
 from erp_core.schema.specs import ColumnSpec, TableShape, TableSpec, is_entity, module_table_specs
 from erp_core.schema.sql import (
     quote_identifier,
@@ -331,8 +331,9 @@ class _TableCompiler:
             sa.Index(bounded_identifier(f"ix_{table.name}_{name}_fk"), *keys)
 
     def _check_target(self, column: ColumnSpec, target: str, where: str) -> None:
-        """A table without an entity is its own module's business, and no field shows it."""
+        """No link names a child row, and a table without an entity is its module's business."""
         definition = self.catalog.get(target)
+        check_not_child(where, target, definition)
         if definition is None or is_entity(definition):
             return
         if column.is_field:

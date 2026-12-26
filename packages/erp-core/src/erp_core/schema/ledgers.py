@@ -8,13 +8,26 @@ from the ``ledger`` block, so a module declares neither.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, Final
 
 from erp_core.metadata.indexes import bounded_identifier
 from erp_core.schema.errors import SchemaError
 from erp_core.schema.fields import is_stored
 
 __all__ = ["balance_table", "balance_table_name", "posting_link_columns", "posting_link_indexes"]
+
+
+#: What shapes a table or its columns, and so has no effect on a balance view.
+_ENTITY_STORAGE_KEYS: Final = (
+    "internal_columns",
+    "checks",
+    "indexes",
+    "singleton",
+    "submittable",
+    "is_child",
+    "ledger",
+)
+_FIELD_STORAGE_KEYS: Final = ("unique", "unique_field", "default", "on_delete", "column")
 
 
 def posting_link_columns(entity_key: str) -> list[dict[str, Any]]:
@@ -95,13 +108,19 @@ def _check_view(
                 f"{key}.{name}: this table is the balance cache of {ledger_key}, which holds"
                 f" only the ledger's dimensions and amounts ({', '.join(sorted(cached))})"
             )
-        for part in ("type", "target"):
+        ignored = [part for part in _FIELD_STORAGE_KEYS if part in field]
+        if ignored:
+            raise SchemaError(
+                f"{key}.{name}: {', '.join(ignored)} would change nothing here:"
+                f" {ledger_key} decides the columns of its balance cache"
+            )
+        for part in ("type", "target", "options"):
             if field.get(part) != source.get(part):
                 raise SchemaError(
                     f"{key}.{name}: {part} {field.get(part)!r} differs from"
                     f" {ledger_key}.{name}, which has {source.get(part)!r}"
                 )
-    extra = [part for part in ("internal_columns", "checks", "indexes") if definition.get(part)]
+    extra = [part for part in _ENTITY_STORAGE_KEYS if definition.get(part)]
     if extra:
         raise SchemaError(
             f"{key}: {', '.join(extra)} have no place on the balance cache of {ledger_key}:"

@@ -66,7 +66,9 @@ revision` takes its constraint and index steps from that difference, and
    unless the field says `cascade` or `set_null`. A link to a module behind a
    `uses` feature stays a plain `uuid` that the engine validates, because the
    table may not exist. A link to any other module fails `erp build`, `erp
-modules check`, `erp db revision` and `erp db check`. A link may name a table
+modules check`, `erp db revision` and `erp db check`. A link to a
+   child table fails too: the engine reaches child rows only through their
+   parent. A link may name a table
    without an entity only from another declared column of the same module. A child table
    references its parent with `ON DELETE CASCADE`
    ([ADR 0004](0004-separate-child-tables.md)); its parent must be in the same
@@ -82,7 +84,10 @@ id)` indexes of list and filter fields and the custom-field indexes
    need no migration, and the scratch databases, which never run the sync, do
    not have them. The sync creates none where the migrations already have an
    index with the same keys, so the foreign key's index also serves filtering by
-   the link and paging, and a table carries one index per link. The same holds
+   the link and paging. A link has one index, unless a declared index or key
+   starts with it (`(warehouse, item)` on the stock ledger): then the sync still
+   adds `(tenant_id, <link>, id)` for a list or filter field, because the other
+   one cannot page. The same holds
    for the parent link of a tree.
 7. **A `ledger` block implies its storage.** The compiler adds the posting
    links to the entry table and generates the balance cache `<table>_balance`

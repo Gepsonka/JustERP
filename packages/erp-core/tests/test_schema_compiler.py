@@ -626,6 +626,44 @@ def test_links_to_internal_tables_stay_inside_the_module() -> None:
         _module(keyed, _table("shop.log", _link_column("shop.run")))
 
 
+def test_links_to_child_tables_are_refused() -> None:
+    line = _entity("shop.Line", is_child=True)
+    message = r"links to 'shop\.Line', a child table.*'column: \{type: uuid\}'"
+    link = {"name": "ref", "type": "link", "target": "shop.Line"}
+    for doc in (_entity("shop.Doc", link), _entity("shop.Doc", internal_columns=[link])):
+        with pytest.raises(SchemaError, match=message):
+            _ddl(doc, line)
+        # `erp build` and `erp modules check` refuse it without compiling.
+        with pytest.raises(SchemaError, match=message):
+            check_module_links(_manifest(), {"shop.Doc": doc, "shop.Line": line})
+
+
+@pytest.mark.parametrize(
+    ("column", "match"),
+    [
+        ({"type": "uuid", "target": "shop.Doc"}, "'target' is only for a 'link'"),
+        ({"type": "uuid", "on_delete": "cascade"}, "'on_delete' is only for a 'link'"),
+        ({"type": "data", "options": {"choices": ["a"]}}, "'options' is only for a select"),
+        ({"type": "select"}, r"needs 'options\.choices'"),
+    ],
+)
+def test_keys_without_effect_are_refused(column: dict[str, Any], match: str) -> None:
+    column = {"name": "f", **column}
+    _fails(rf"shop\.Doc\.f: .*{match}", internal_columns=[column])
+    with pytest.raises(SchemaError, match=rf"shop\.log\.f: .*{match}"):
+        _module(_table("shop.log", column))
+
+
+def test_declared_links_to_optional_modules_stay_plain_columns() -> None:
+    link = {"name": "ref", "type": "link", "target": "books.Account"}
+    manifest = _manifest(uses=("books.accounts",))
+    for definition in (_table("shop.log", link), _entity("shop.Log", internal_columns=[link])):
+        statements = _module(definition, manifest=manifest)
+        assert _columns(statements, "shop.log")["ref"] == "UUID"
+        assert not _foreign_keys(statements)
+        assert not [s for s in statements if "ix_log_ref_fk" in s]
+
+
 def test_links_of_tables_and_internal_columns_need_a_dependency() -> None:
     link = _link_column("books.Account")
     for definition in (_table("shop.log", link), _entity("shop.Doc", internal_columns=[link])):
@@ -679,6 +717,26 @@ def test_a_ledger_has_its_posting_links_and_its_balance_cache() -> None:
     ]  # fmt: skip
 
 
+def test_the_cache_keeps_the_type_and_choices_of_a_dimension() -> None:
+    entry = _entity(
+        "shop.Entry",
+        {"name": "kind", "type": "select", "options": {"choices": ["a", "b"]}, "required": True},
+        {"name": "row_id", "type": "data", "column": {"type": "uuid"}, "required": True},
+        {"name": "qty", "type": "quantity", "required": True},
+        ledger={"dimensions": ["kind", "row_id"], "amounts": ["qty"]},
+    )
+    balance = _columns(_ddl(entry), "shop.entry_balance")
+    assert balance["row_id"] == "UUID NOT NULL"
+    assert balance["ck_entry_balance_kind"] == "CHECK (kind IN ('a', 'b'))"
+
+
+@pytest.mark.parametrize("field", [None, {"name": "qty", "type": "quantity", "storage": "custom"}])
+def test_a_ledger_field_without_a_column_is_refused(field: dict[str, Any] | None) -> None:
+    fields = [{"name": "bin", "type": "data"}, *([field] if field else [])]
+    with pytest.raises(SchemaError, match=r"shop\.Entry: ledger field\(s\) qty have no column"):
+        _ddl(_entity("shop.Entry", *fields, ledger={"dimensions": ["bin"], "amounts": ["qty"]}))
+
+
 def _balance_view(*fields: dict[str, Any], **extra: Any) -> dict[str, Any]:
     return {**_entity("shop.Stock", *fields, **extra), "table": "shop.entry_balance"}
 
@@ -693,7 +751,39 @@ def test_an_entity_that_shows_the_balance_does_not_change_it() -> None:
     [
         (_balance_view({"name": "note", "type": "text"}), "holds only the ledger's dimensions"),
         (_balance_view({"name": "qty", "type": "int"}), "type 'int' differs from shop.Entry.qty"),
-        (_balance_view(checks=[{"name": "ck_x", "expression": "qty > 0"}]), "checks have no place"),
+        (
+            _balance_view({"name": "item", "type": "link", "target": "shop.Other"}),
+            "target 'shop.Other' differs from shop.Entry.item",
+        ),
+        (
+            _balance_view({"name": "bin", "type": "data", "options": {"x": 1}}),
+            "options .* differs from shop.Entry.bin",
+        ),
+        *(
+            (
+                _balance_view({"name": "qty", "type": "quantity", **extra}),
+                f"{next(iter(extra))} would",
+            )
+            for extra in (
+                {"unique": True},
+                {"unique_field": True},
+                {"default": 1},
+                {"on_delete": "cascade"},
+                {"column": {"nullable": True}},
+            )
+        ),
+        *(
+            (_balance_view(**extra), f"{next(iter(extra))} have no place")
+            for extra in (
+                {"checks": [{"name": "ck_x", "expression": "qty > 0"}]},
+                {"indexes": [{"name": "ix_x", "columns": ["qty"]}]},
+                {"internal_columns": [{"name": "x", "type": "data"}]},
+                {"singleton": True},
+                {"submittable": True},
+                {"is_child": True},
+                {"ledger": {"dimensions": ["bin"], "amounts": ["qty"]}},
+            )
+        ),
     ],
 )
 def test_an_entity_that_disagrees_with_the_balance_is_refused(

@@ -99,7 +99,7 @@ def module_table_specs(own: Mapping[str, Mapping[str, Any]]) -> Iterator[TableSp
             key=view or f"{ledger_key} balance",
             table=table,
             shape=TableShape.DOCUMENT,
-            columns=_declared_columns(columns),
+            columns=_declared_columns(view or ledger_key, columns),
             indexes=tuple(indexes),
         )
 
@@ -119,7 +119,7 @@ def _entity_table(key: str, definition: Mapping[str, Any], parents: tuple[str, .
         key=key,
         table=str(definition["table"]),
         shape=TableShape.CHILD if definition.get("is_child", False) else TableShape.DOCUMENT,
-        columns=(*columns, *_declared_columns(declared)),
+        columns=(*columns, *_declared_columns(key, declared)),
         checks=tuple(definition.get("checks", [])),
         indexes=tuple(indexes),
         singleton=bool(definition.get("singleton", False)),
@@ -136,15 +136,17 @@ def _declared_table(key: str, definition: Mapping[str, Any]) -> TableSpec:
         key=key,
         table=str(definition["table"]),
         shape=TableShape.DOCUMENT if document else TableShape.PLAIN,
-        columns=_declared_columns(definition["columns"]),
+        columns=_declared_columns(key, definition["columns"]),
         checks=tuple(definition.get("checks", [])),
         indexes=tuple(definition.get("indexes", [])),
         primary_key=primary_key,
     )
 
 
-def _declared_columns(columns: list[dict[str, Any]]) -> tuple[ColumnSpec, ...]:
+def _declared_columns(key: str, columns: list[dict[str, Any]]) -> tuple[ColumnSpec, ...]:
     """Declared columns: their ``default`` is the database's, there is no form."""
+    for column in columns:
+        _refuse_ignored_keys(f"{key}.{column['name']}", column)
     return tuple(
         ColumnSpec(
             {**column, "column": {"default": column["default"]}} if "default" in column else column,
@@ -152,6 +154,18 @@ def _declared_columns(columns: list[dict[str, Any]]) -> tuple[ColumnSpec, ...]:
         )
         for column in columns
     )
+
+
+def _refuse_ignored_keys(where: str, column: Mapping[str, Any]) -> None:
+    """A key that does nothing for its type is a mistake about what the column gets."""
+    kind = column["type"]
+    for part in ("target", "on_delete"):
+        if part in column and kind != "link":
+            raise SchemaError(f"{where}: {part!r} is only for a 'link', not for {kind!r}")
+    if "options" in column and kind not in {"select", "multi_select"}:
+        raise SchemaError(f"{where}: 'options' is only for a select, not for {kind!r}")
+    if kind == "select" and not (column.get("options") or {}).get("choices"):
+        raise SchemaError(f"{where}: a 'select' needs 'options.choices'; free text is 'data'")
 
 
 def _child_parents(own: Mapping[str, Mapping[str, Any]]) -> dict[str, tuple[str, ...]]:

@@ -104,7 +104,7 @@ def column_default(field: Mapping[str, Any], *, where: str) -> str | None:
         value = override["default"]
         if value is not None and kind in _ENGINE_DEFAULT_TYPES:
             raise SchemaError(
-                f"{where}: a {kind} column takes no database default; the engine sets it"
+                f"{where}: a {kind} column takes no database default; set it in Python"
             )
     elif kind in _ENGINE_DEFAULT_TYPES:
         return None

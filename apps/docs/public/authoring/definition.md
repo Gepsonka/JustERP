@@ -261,7 +261,8 @@ is deleted with its parent. A field becomes:
 | `link` to this module, the kernel, or one in `depends` | a foreign key that includes the tenant, with an index `(tenant_id, link, id)` |
 | `link` to a module behind a `uses` feature             | no foreign key: the module may be absent, so only the engine checks the link  |
 
-A link to any other module fails the build. `on_delete` says what deleting the
+A link to any other module fails the build, and so does a link to a child table:
+store the row's id in a `data` field with `column: { type: uuid }` instead. `on_delete` says what deleting the
 linked record does: `restrict` (default: refused with a 409), `cascade` or
 `set_null`.
 
@@ -362,8 +363,12 @@ columns:
 A column takes `name`, `type`, `required`, `default`, `options.choices`,
 `target`, `on_delete` and `description`. `default` is the database's default, and
 makes the column `NOT NULL`. Besides the field types with a column there are
-`uuid` (an id without a foreign key: say in a comment why), `uuid_list` and
-`binary`. A `link` may name an entity, or a table the same module declares
+`uuid` (an id without a foreign key), `uuid_list` and `binary`. Say in a comment
+why such an id is no `link`; the id of a user needs none, because no link can
+name a user. `date`, `datetime`, `time`, `link` and `uuid` columns take no
+`default`: set them in Python. A key that means nothing for the type is refused:
+`target` and `on_delete` belong to `link`, `options` to selects, and a `select`
+needs `options.choices`. A `link` may name an entity, or a table the same module declares
 (`target: notifications.notification`). A plain table has `tenant_id` and its key,
 nothing else: its key is `(tenant_id, id)`, or `(tenant_id, <primary_key>)`.
 

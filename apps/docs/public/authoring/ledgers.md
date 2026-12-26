@@ -70,12 +70,15 @@ tables from it ([migrations](definition.md#migrations-migrationssql)):
 
 To show balances to users, add an entity on the cache table with read-only
 grants, as `inventory.Bin` does. It picks which columns to show and how; it
-cannot add or change one, because the ledger decides the shape:
+cannot add or change one, because the ledger decides the shape. Keys that shape a
+table or a column (`unique`, `default`, `column`, `checks`, `singleton`, ...) are
+refused there. Take care that `table` names the ledger's own table plus
+`_balance`: with any other name it is an ordinary table that nothing fills.
 
 ```yaml
 entity: Bin
 module: inventory
-table: inventory.stock_ledger_entry_balance # <entry table>_balance
+table: inventory.stock_entry_balance # <table of the ledger above>_balance
 fields:
   - { name: warehouse, type: link, target: inventory.Warehouse, read_only: true }
   - { name: item, type: link, target: inventory.Item, read_only: true }
