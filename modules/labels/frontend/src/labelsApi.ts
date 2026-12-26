@@ -1,5 +1,5 @@
 /** The label routes (`/api/v1/m/labels`) and their shapes. */
-import { problemMessage, useSessionStore } from "@justerp/engine";
+import { callModuleRoute } from "@justerp/engine";
 import type { Definition, LocalText } from "./definition.js";
 
 const API = "/api/v1/m/labels";
@@ -125,26 +125,9 @@ export interface PrintJob {
 export type PrintSource =
   { documentIds: string[] } | { filters?: Record<string, unknown>; orderBy?: string };
 
-/**
- * Call a route with the session of the person. Errors carry the `detail`,
- * which says what is wrong; the title only says that something is.
- */
-async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const token = useSessionStore.getState().accessToken;
-  const response = await fetch(path, {
-    ...init,
-    headers: {
-      "content-type": "application/json",
-      ...(token !== null && token.length > 0 ? { authorization: `Bearer ${token}` } : {}),
-    },
-  });
-  const body: unknown = await response.json().catch(() => null);
-  if (!response.ok) {
-    const problem = (body ?? {}) as Record<string, unknown>;
-    const detail = typeof problem.detail === "string" ? problem.detail : "";
-    throw new Error(detail || problemMessage(problem, `HTTP ${response.status}`));
-  }
-  return body as T;
+/** Call a labels route with the session of the person. */
+function call<T>(path: string, init: RequestInit = {}): Promise<T> {
+  return callModuleRoute<T>(path, init);
 }
 
 function send<T>(path: string, method: string, body: unknown): Promise<T> {

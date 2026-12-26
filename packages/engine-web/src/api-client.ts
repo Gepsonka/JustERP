@@ -507,6 +507,29 @@ function detailsFrom(body: unknown): ConflictDetails | null {
   return details as ConflictDetails;
 }
 
+/** Whether a path stays on the app's origin, as the browser would resolve it. */
+function isOwnPath(path: string): boolean {
+  const own = "http://app.invalid";
+  return path.startsWith("/") && new URL(path, own).origin === own;
+}
+
+/** A refusal of a module route as an `ApiError` carrying what the server said. */
+export async function moduleRouteError(response: Response): Promise<ApiError> {
+  const { status } = response;
+  if (status === 401) return new ApiError(401, "Session expired — please sign in again");
+  const body: unknown = await response.json().catch(() => null);
+  const fieldErrors = fieldErrorsFrom(body);
+  const detail = detailFrom(body);
+  const fields = fieldErrors.map((item) => `${item.field}: ${item.message}`).join("; ");
+  // The detail says what happened, the fields say where; the title only names
+  // the kind of problem.
+  const message =
+    detail !== null && fields !== ""
+      ? `${detail} (${fields})`
+      : (detail ?? (fields || errorMessage(body, `Request failed: ${status}`)));
+  return new ApiError(status, message, { fieldErrors, details: detailsFrom(body), detail });
+}
+
 /**
  * Typed client for the generic metadata and resource APIs
  * (`ARCHITECTURE.md` §12). The access token is attached per request;
@@ -697,6 +720,24 @@ export function createApiClient(opts: ApiClientOptions) {
   };
 
   return {
+    /**
+     * A module's own route with this session's token, renewed and given up
+     * on like every other request. Answers with any status; module pages use
+     * the helpers in `module-request.ts`, which call this.
+     */
+    sendModuleRequest: async (path: string, init: RequestInit = {}): Promise<Response> => {
+      // The token never leaves the app's own origin. The path stays out of
+      // the message: it may be a presigned link, which is a secret.
+      if (!isOwnPath(path)) {
+        throw new Error("A module request takes a path on the app's own origin, starting with /");
+      }
+      const headers = Object.fromEntries(new Headers(init.headers));
+      if (typeof init.body === "string") headers["content-type"] ??= "application/json";
+      const res = await send(path, { ...init, headers: { ...languageHeaders(), ...headers } });
+      if (res.status === 401) opts.onUnauthorized?.();
+      return res;
+    },
+
     getMe: (): Promise<{
       user_id: string;
       tenant_id: string;

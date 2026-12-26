@@ -1,19 +1,4 @@
-import { useSessionStore } from "@justerp/engine";
-
-/** Plain-object headers only: they are spread into the merged header object. */
-type ApiRequestInit = Omit<RequestInit, "headers"> & { headers?: Record<string, string> };
-
-async function apiFetch(path: string, init?: ApiRequestInit): Promise<Response> {
-  const token = useSessionStore.getState().accessToken;
-  return fetch(path, {
-    ...init,
-    headers: {
-      ...(init?.headers ?? {}),
-
-      ...(token !== null && token.length > 0 ? { authorization: `Bearer ${token}` } : {}),
-    },
-  });
-}
+import { sendModuleRequest } from "@justerp/engine";
 
 export interface DeliveryEntry {
   delivery_id: string;
@@ -29,7 +14,7 @@ export interface DeliveryEntry {
 }
 
 export async function fetchEventTypes(signal?: AbortSignal): Promise<string[]> {
-  const response = await apiFetch("/api/v1/webhooks/event-types", { signal });
+  const response = await sendModuleRequest("/api/v1/webhooks/event-types", { signal });
   if (!response.ok) throw new Error(`event types: HTTP ${response.status}`);
   const body = (await response.json()) as { event_types?: unknown };
   return Array.isArray(body.event_types)
@@ -41,7 +26,7 @@ export async function fetchDeliveries(subscriptionId: string): Promise<{
   secretConfigured: boolean;
   deliveries: DeliveryEntry[];
 }> {
-  const response = await apiFetch(
+  const response = await sendModuleRequest(
     `/api/v1/webhooks/subscriptions/${encodeURIComponent(subscriptionId)}/deliveries`,
   );
   if (!response.ok) throw new Error(`deliveries: HTTP ${response.status}`);
@@ -56,7 +41,7 @@ export async function fetchDeliveries(subscriptionId: string): Promise<{
 }
 
 export async function sendTestEvent(subscriptionId: string): Promise<void> {
-  const response = await apiFetch(
+  const response = await sendModuleRequest(
     `/api/v1/webhooks/subscriptions/${encodeURIComponent(subscriptionId)}/test`,
     { method: "POST" },
   );
@@ -64,7 +49,7 @@ export async function sendTestEvent(subscriptionId: string): Promise<void> {
 }
 
 export async function redeliver(deliveryId: string): Promise<void> {
-  const response = await apiFetch(
+  const response = await sendModuleRequest(
     `/api/v1/webhooks/deliveries/${encodeURIComponent(deliveryId)}/redeliver`,
     { method: "POST" },
   );
@@ -72,7 +57,7 @@ export async function redeliver(deliveryId: string): Promise<void> {
 }
 
 export async function rotateSecret(subscriptionId: string): Promise<string> {
-  const response = await apiFetch(
+  const response = await sendModuleRequest(
     `/api/v1/webhooks/subscriptions/${encodeURIComponent(subscriptionId)}/secret/rotate`,
     { method: "POST" },
   );
