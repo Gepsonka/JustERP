@@ -1812,6 +1812,9 @@ def render_compose(
     )
     modules_comment = ", ".join(order)
     store_default = "/data/module-store"
+    # A lookup whose packet gets lost is repeated after 1 s, not 5 (the
+    # repository's docker-compose.yml says why).
+    resolver = '    dns_opt: ["timeout:1", "attempts:5"]\n'
     return f"""# {_header(dist)}
 # Modules: {modules_comment}.
 # Starts a working stack on its own Postgres 17 (`db`, data in the `pgdata`
@@ -1837,7 +1840,7 @@ name: {dist.name}
 services:
   api:
     image: {backend_tag(dist)}
-{api_build}    environment:
+{resolver}{api_build}    environment:
       ERP_ROLE: api
       DATABASE_URL: ${{DATABASE_URL:-{admin_default}}}
       AUTH_INTERNAL_URL: ${{AUTH_INTERNAL_URL:-http://auth:8002}}
@@ -1864,7 +1867,7 @@ services:
       - module-store:{store_default}
   worker:
     image: {backend_tag(dist)}
-    environment:
+{resolver}    environment:
       ERP_ROLE: worker
       DATABASE_URL: ${{DATABASE_URL:-{admin_default}}}
       AUTH_INTERNAL_URL: ${{AUTH_INTERNAL_URL:-http://auth:8002}}
@@ -1883,7 +1886,7 @@ services:
       - module-store:{store_default}
   auth:
     image: {auth_tag(dist)}
-{auth_build}    environment:
+{resolver}{auth_build}    environment:
       AUTH_HOST: 0.0.0.0
       AUTH_INTERNAL_HOST: 0.0.0.0
       AUTH_TRUSTED_PROXIES: ${{JUSTERP_WEB_ADDRESS:-{web_address_default}}}
@@ -1900,7 +1903,7 @@ services:
         condition: service_completed_successfully
   web:
     image: {web_tag(dist)}
-{web_build}    ports:
+{resolver}{web_build}    ports:
       - "8080:80"
     networks:
       default:
@@ -1910,7 +1913,7 @@ services:
       - auth
   migrate:
     image: {backend_tag(dist)}
-    environment:
+{resolver}    environment:
       ERP_ROLE: migrate
       DATABASE_URL: ${{DATABASE_URL:-{admin_default}}}
       IDENTITY_DATABASE_URL: ${{IDENTITY_DATABASE_URL:-}}

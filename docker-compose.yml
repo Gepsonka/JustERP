@@ -18,7 +18,15 @@
 # one here. Passwords
 # are the local-dev defaults of the migrations and .env.example: change them
 # for anything reachable from another machine.
+# A name lookup whose packet gets lost is repeated after 1 second, not after
+# the usual 5: podman's name server (aardvark-dns before 1.11) drops queries
+# whenever a container starts or stops, `compose run` included, and 5 seconds
+# is as long as the services wait for each other.
+x-resolver: &resolver
+  dns_opt: ["timeout:1", "attempts:5"]
+
 x-backend: &backend
+  <<: *resolver
   build:
     context: .
     dockerfile: apps/api/Dockerfile
@@ -125,6 +133,7 @@ services:
   # #362), created and migrated by `erp db migrate` from db/identity/;
   # it never migrates itself and connects to nothing else.
   auth:
+    <<: *resolver
     build:
       context: .
       dockerfile: apps/auth/Dockerfile
@@ -154,6 +163,7 @@ services:
         condition: service_completed_successfully
 
   web:
+    <<: *resolver
     build:
       context: .
       dockerfile: apps/web/Dockerfile
