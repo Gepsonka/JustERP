@@ -5,7 +5,8 @@
 
 Checks: `sql` (sqlfluff, Postgres dialect, config in .sqlfluff), `yaml` (yamllint,
 .yamllint.yaml), `shell` (shellcheck on every tracked script, actionlint with shellcheck
-on the GitHub workflows) and `schemas` (every `*.schema.json` against its metaschema).
+on the GitHub workflows), `schemas` (every `*.schema.json` against its metaschema) and
+`test-names` (no two test files with the same name).
 The tools run through `uvx` at the versions below, so nothing joins the uv lockfile.
 Standard library only.
 """
@@ -16,6 +17,7 @@ import argparse
 import shutil
 import subprocess
 import sys
+from collections.abc import Iterable
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -28,6 +30,9 @@ CHECK_JSONSCHEMA = "check-jsonschema==0.40.0"
 
 # Orchestrator tooling under .claude/ is maintained outside this repository's lint setup.
 EXCLUDED_PREFIXES = (".claude/",)
+
+# pytest handles these itself; every other test file needs a name of its own.
+SHARED_TEST_FILES = {"conftest.py", "__init__.py"}
 
 
 def tracked(*patterns: str) -> list[str]:
@@ -83,7 +88,36 @@ def check_schemas() -> bool:
     return run("check-jsonschema", uvx(CHECK_JSONSCHEMA, "--check-metaschema", *schemas))
 
 
-CHECKS = {"sql": check_sql, "yaml": check_yaml, "shell": check_shell, "schemas": check_schemas}
+def duplicate_test_files(paths: Iterable[str]) -> dict[str, list[str]]:
+    """Python files of the test directories that share a name, by that name."""
+    by_name: dict[str, list[str]] = {}
+    for path in paths:
+        by_name.setdefault(Path(path).name, []).append(path)
+    return {
+        name: sorted(found)
+        for name, found in by_name.items()
+        if len(found) > 1 and name not in SHARED_TEST_FILES
+    }
+
+
+def check_test_names() -> bool:
+    """No two test or helper files share a name: CI's database job imports them all at once."""
+    print("== test file names", flush=True)
+    duplicates = duplicate_test_files(tracked("*/tests/*.py"))
+    for name, found in sorted(duplicates.items()):
+        print(f"{name}: {', '.join(found)} (rename one: pytest imports test files by name)")
+    if duplicates:
+        print("!! test file names failed", flush=True)
+    return not duplicates
+
+
+CHECKS = {
+    "sql": check_sql,
+    "yaml": check_yaml,
+    "shell": check_shell,
+    "schemas": check_schemas,
+    "test-names": check_test_names,
+}
 
 
 def main(argv: list[str] | None = None) -> int:
