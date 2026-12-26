@@ -204,23 +204,32 @@ async def test_a_draft_rate_against_the_old_base_is_not_used(
     assert draft["base_currency"] == "USD"
     assert (await _set_base(app, "EUR")).status_code == 200
 
-    # Editing something else does not restate the rate.
-    edited = await patch_doc(app, PAYMENT, draft, {"reference": "wire"})
-    assert edited.status_code == 200, edited.text
-    refused = await submit_doc(app, PAYMENT, edited.json())
+    refused = await submit_doc(app, PAYMENT, draft)
+    assert refused.status_code == 400, refused.text
+    assert refused.json()["errors"][0]["code"] == "payments.error.rate_other_base"
+    assert refused.json()["detail"] == (
+        "The exchange rate 1.25 was entered while the base currency was USD, and it is EUR now."
+        " Save the document to clear it, then enter the GBP to EUR rate."
+    )
+
+    # What the message says to do. A form sends every field, so an unchanged
+    # rate is no new statement; entered again it is, though the same number.
+    form = {"reference": "wire", "exchange_rate": "1.25"}
+    cleared = await patch_doc(app, PAYMENT, draft, form)
+    assert cleared.status_code == 200, cleared.text
+    assert (cleared.json()["exchange_rate"], cleared.json()["base_currency"]) == (None, "EUR")
+    refused = await submit_doc(app, PAYMENT, cleared.json())
     assert refused.status_code == 400, refused.text
     assert "no exchange rate for GBP to EUR" in refused.json()["detail"]
-
-    restated = await patch_doc(app, PAYMENT, edited.json(), {"exchange_rate": "1.15"})
+    restated = await patch_doc(app, PAYMENT, cleared.json(), form)
     assert restated.status_code == 200, restated.text
-    assert restated.json()["base_currency"] == "EUR"
     submitted = await submit_doc(app, PAYMENT, restated.json())
     assert submitted.status_code == 200, submitted.text
-    assert Decimal(submitted.json()["exchange_rate"]) == Decimal("1.15")
+    assert Decimal(submitted.json()["exchange_rate"]) == Decimal("1.25")
     admin = await connect_admin()
     try:
         entries = await fetch_gl(admin, tenants["tenant_id"], PAYMENT, UUID(draft["id"]))
-        assert sum(Decimal(str(entry["debit"])) for entry in entries) == Decimal("115.00")
+        assert sum(Decimal(str(entry["debit"])) for entry in entries) == Decimal("125.00")
     finally:
         await admin.close()
 

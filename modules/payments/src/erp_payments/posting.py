@@ -278,11 +278,15 @@ async def _resolve_rate(
     posting_date: date,
     services: Any = None,
 ) -> Decimal:
-    """Resolve the payment-to-base rate, using the service's quote seam."""
+    """Resolve the payment-to-base rate, using the service's quote seam.
+
+    A rate stated against another base currency is no rate in this one (#443).
+    """
     rate = stored_rate(header.get("exchange_rate"))
+    stated = valid_currency_code(header.get("base_currency"))
     if currency == base:
         return Decimal(1)
-    if rate is not None:
+    if rate is not None and stated == base:
         return rate
     quote = await service.quote_rate(
         connection,
@@ -293,6 +297,25 @@ async def _resolve_rate(
         on_date=posting_date,
         services=services,
     )
+    if quote is None and rate is not None:
+        raise errors.ValidationError(
+            f"Invalid {PAYMENT_ENTRY} document: the exchange rate {rate.normalize():f} was entered"
+            f" while the base currency was {stated}, and it is {base} now",
+            field_errors=[
+                {
+                    "field": "exchange_rate",
+                    "code": "payments.error.rate_other_base",
+                    "message": "entered against another base currency",
+                }
+            ],
+            code="payments.error.rate_other_base",
+            params={
+                "rate": f"{rate.normalize():f}",
+                "stated": str(stated),
+                "currency": currency,
+                "base": base,
+            },
+        )
     if quote is None:
         raise errors.ValidationError(
             f"Invalid {PAYMENT_ENTRY} document: no exchange rate for {currency} to {base}",
@@ -763,9 +786,6 @@ async def prepare_payment(
     )
     if base is None:
         base = DEFAULT_CURRENCY
-    if valid_currency_code(header.get("base_currency")) != base:
-        # A rate stated against another base currency is no rate in this one (#443).
-        header = {**header, "exchange_rate": None}
     rate = await _resolve_rate(
         connection,
         tenant_id=tenant_id,

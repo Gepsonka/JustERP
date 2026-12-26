@@ -123,10 +123,19 @@ class InvoiceService:
         tenant_id: UUID,
         services: Any = None,
         features: Any = None,
+        only_chosen: bool = False,
     ) -> str:
-        """The base currency to post in: it cannot change until the transaction ends."""
+        """The base currency to post in: it cannot change until the transaction ends.
+
+        Pass ``only_chosen`` when the posting shows no base currency: the
+        bare default is then not stored as if somebody had chosen it.
+        """
         return await book_base_currency(
-            connection, tenant_id=tenant_id, services=services, features=features
+            connection,
+            tenant_id=tenant_id,
+            services=services,
+            features=features,
+            only_chosen=only_chosen,
         )
 
     async def currency_info(

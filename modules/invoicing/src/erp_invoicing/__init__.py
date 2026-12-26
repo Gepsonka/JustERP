@@ -55,7 +55,7 @@ class InvoicingModule(Module):
         ctx.routers.add(invoicing_api.router)
 
     async def on_install(self, tenant_ctx: TenantContext) -> None:
-        """Fix the base currency of a ledger that already has entries (#443)."""
+        """Fix a chosen base currency of a ledger that already has entries (#443)."""
         connection, tenant_id = tenant_ctx.connection, tenant_ctx.tenant_id
         services = get_service_registry()
         ledger = services.optional("accounting.posting")
@@ -66,6 +66,7 @@ class InvoicingModule(Module):
             tenant_id=tenant_id,
             services=services,
             features=await ledger_currency.stored_features(connection, tenant_id=tenant_id),
+            only_chosen=True,
         )
 
 

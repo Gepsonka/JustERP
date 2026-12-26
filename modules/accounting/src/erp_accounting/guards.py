@@ -625,7 +625,9 @@ async def fix_base_currency(event: WriteEvent) -> None:
 
     Entries are stated in the base currency and carry no mark of their own,
     so whoever configures it holds it for this transaction and refuses a
-    change afterwards. Invoicing does; without it there is none to fix.
+    change afterwards. Invoicing does; without it there is none to fix. An
+    entry does not show the currency either, so a default nobody chose stays
+    open; invoices and payments have fixed theirs before they get here.
     """
     if event.op not in ("insert", "upsert") or event.tenant_id is None:
         return
@@ -641,7 +643,11 @@ async def fix_base_currency(event: WriteEvent) -> None:
     if owner is None or not await features.available(BASE_CURRENCY_OWNER):
         return
     await owner.book_base_currency(
-        event.connection, tenant_id=event.tenant_id, services=services, features=features
+        event.connection,
+        tenant_id=event.tenant_id,
+        services=services,
+        features=features,
+        only_chosen=True,
     )
 
 

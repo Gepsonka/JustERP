@@ -4,15 +4,15 @@ Ledger amounts are stated in the base currency and carry no mark of their
 own. The first posting therefore stores the currency in Invoice Settings,
 and no writer may change it afterwards: not the settings API, the resource
 API, module code, or a configuration apply, and neither the company
-country nor a country pack moves it. Before the first posting it stays
-free to change.
+nor a country pack moves it. Before the first posting it stays free to
+change. The USD default is nobody's choice: a journal entry leaves it open.
 """
 
 from __future__ import annotations
 
 import asyncio
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import date
 from typing import Any
@@ -38,6 +38,7 @@ from invoicing_helpers import (
     cancel_doc,
     connect_admin,
     create_doc,
+    patch_doc,
     seed_invoice,
     submit_doc,
 )
@@ -48,6 +49,10 @@ INVOICE = "invoicing.SalesInvoice"
 JOURNAL = "accounting.JournalEntry"
 SETTINGS = "/api/v1/settings/invoicing.InvoiceSettings"
 FIXED = "invoicing.error.base_currency_fixed"
+DRAFTS = "invoicing.error.base_currency_drafts"
+IN_FORCE = "/api/v1/invoicing/base-currency"
+
+type AddCompany = Callable[..., Awaitable[None]]
 ENGLISH = (
     "The base currency cannot be changed from HUF: the ledger already has entries, and their"
     " amounts are stated in HUF. To keep the books in another currency, set up a new"
@@ -73,6 +78,25 @@ async def registered_modules() -> None:
 
 def _admin_app(tenants: dict[str, Any]) -> Any:
     return app_for(tenants["users"]["admin"], ("Tenant Admin",))
+
+
+@pytest_asyncio.fixture
+async def add_company(invoicing_tenants: dict[str, Any]) -> AsyncIterator[AddCompany]:
+    """Create companies of the billing tenant, oldest first."""
+
+    async def add(**values: Any) -> None:
+        app = _admin_app(invoicing_tenants)
+        await create_doc(app, "core.Company", {"company_name": "Acme Kft", **values})
+
+    yield add
+    await _delete_companies(invoicing_tenants["tenant_id"])
+
+
+async def _in_force(app: Any) -> tuple[str, str, str | None, bool]:
+    response = await api_request(app, "GET", IN_FORCE)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    return body["currency"], body["source"], body["company"], body["ledger_has_entries"]
 
 
 async def _settings(app: Any) -> dict[str, Any]:
@@ -283,22 +307,65 @@ async def test_module_code_and_config_writes_are_refused(
         await _write_base(connection, tenant_id, "HUF")
 
 
-async def test_a_journal_entry_fixes_the_currency(invoicing_tenants: dict[str, Any]) -> None:
-    app = _admin_app(invoicing_tenants)
-    await _journal_entry(app, invoicing_tenants["accounts"])
-
-    assert await _stored(invoicing_tenants["tenant_id"]) == "USD"
-    _assert_fixed(await _patch_base(app, "EUR"))
+async def _post_journal_entry(tenants: dict[str, Any]) -> None:
+    await _journal_entry(_admin_app(tenants), tenants["accounts"])
 
 
-async def test_a_posting_by_another_module_fixes_the_currency(
-    invoicing_tenants: dict[str, Any],
-) -> None:
+async def _post_by_another_module(tenants: dict[str, Any]) -> None:
     async with _transaction() as connection:
-        await _post_voucher(connection, invoicing_tenants)
+        await _post_voucher(connection, tenants)
+
+
+async def _post_before_enabling_invoicing(tenants: dict[str, Any]) -> None:
+    await _switch(tenants["tenant_id"], "invoicing", "disabled")
+    await _post_journal_entry(tenants)
+    # Accounting alone has no base currency to write down.
+    assert await _stored(tenants["tenant_id"]) is None
+    await _enable_invoicing(tenants["tenant_id"])
+
+
+#: Postings that show no base currency.
+silent_postings = pytest.mark.parametrize(
+    "post", [_post_journal_entry, _post_by_another_module, _post_before_enabling_invoicing]
+)
+
+
+@silent_postings
+async def test_a_posting_fixes_the_currency_the_company_chose(
+    invoicing_tenants: dict[str, Any],
+    add_company: AddCompany,
+    post: Callable[[dict[str, Any]], Awaitable[None]],
+) -> None:
+    await add_company(currency="HUF")
+    await post(invoicing_tenants)
+
+    assert await _stored(invoicing_tenants["tenant_id"]) == "HUF"
+    _assert_fixed(await _patch_base(_admin_app(invoicing_tenants), "EUR"))
+
+
+@silent_postings
+async def test_a_posting_leaves_the_default_open_for_the_first_choice(
+    invoicing_tenants: dict[str, Any], post: Callable[[dict[str, Any]], Awaitable[None]]
+) -> None:
+    """Nobody chose USD, so the entries may turn out to be in forints."""
+    app = _admin_app(invoicing_tenants)
+    await post(invoicing_tenants)
+    assert not await _stored(invoicing_tenants["tenant_id"])
+    assert await _in_force(app) == ("USD", "default", None, True)
+
+    await _set_base(app, "HUF")
+
+    assert await _in_force(app) == ("HUF", "settings", None, True)
+    for code in ("USD", ""):
+        _assert_fixed(await _patch_base(app, code))
+
+
+async def test_an_invoice_fixes_the_default_it_shows(invoicing_tenants: dict[str, Any]) -> None:
+    app = _admin_app(invoicing_tenants)
+    assert (await _post_invoice(app))["base_currency"] == "USD"
 
     assert await _stored(invoicing_tenants["tenant_id"]) == "USD"
-    _assert_fixed(await _patch_base(_admin_app(invoicing_tenants), "EUR"))
+    _assert_fixed(await _patch_base(app, "HUF"))
 
 
 async def test_one_tenant_s_postings_leave_the_other_free(
@@ -313,8 +380,60 @@ async def test_one_tenant_s_postings_leave_the_other_free(
 
 
 # ---------------------------------------------------------------------------
-# What else moves the currency while Invoice Settings names none
+# What decides the currency while Invoice Settings names none
 # ---------------------------------------------------------------------------
+async def test_the_company_s_currency_goes_before_its_country_and_usd(
+    hu_tenant: dict[str, Any], add_company: AddCompany
+) -> None:
+    app = _admin_app(hu_tenant)
+    assert await _in_force(app) == ("USD", "default", None, False)
+    await add_company(country="DE", currency="EUR")
+    assert await _in_force(app) == ("EUR", "company", "Acme Kft", False)
+    assert (await _draft(app, currency_code=""))["base_currency"] == "EUR"
+    await _delete_companies(hu_tenant["tenant_id"])
+
+    await add_company(country="HU")
+    async with _transaction() as connection:
+        # As for a company that existed before its country pack was enabled.
+        await connection.execute(
+            "UPDATE core.company SET currency = NULL WHERE tenant_id = $1", hu_tenant["tenant_id"]
+        )
+    assert await _in_force(app) == ("HUF", "country_pack", "Acme Kft", False)
+    await _delete_companies(hu_tenant["tenant_id"])
+
+    await add_company(country="HU", currency="EUR")
+    assert await _in_force(app) == ("EUR", "company", "Acme Kft", False)
+
+
+async def test_the_oldest_of_two_companies_decides(
+    invoicing_tenants: dict[str, Any], add_company: AddCompany
+) -> None:
+    app = _admin_app(invoicing_tenants)
+    await add_company(company_name="First", currency="HUF")
+    await add_company(company_name="Second", currency="EUR")
+
+    assert await _in_force(app) == ("HUF", "company", "First", False)
+
+
+async def test_a_mistyped_company_currency_is_not_fixed(
+    fx_tenant: dict[str, Any], add_company: AddCompany
+) -> None:
+    """Master data does not know it, so nothing could ever be invoiced in it."""
+    app = _admin_app(fx_tenant)
+    await add_company(currency="HUX")
+    await _journal_entry(app, fx_tenant["accounts"])
+
+    assert await _in_force(app) == ("USD", "default", None, True)
+    assert not await _stored(fx_tenant["tenant_id"])
+
+
+async def test_the_currency_in_force_needs_the_settings_grant(
+    invoicing_tenants: dict[str, Any],
+) -> None:
+    app = app_for(invoicing_tenants["users"]["admin"], ("Nobody",))
+    assert (await api_request(app, "GET", IN_FORCE)).status_code == 403
+
+
 async def _hungarian_company(app: Any) -> None:
     await create_doc(app, "core.Company", {"company_name": "Acme Kft", "country": "HU"})
 
@@ -427,28 +546,12 @@ async def test_without_accounting_the_currency_stays_free(
     assert await _stored(tenant_id) == "HUF"
 
 
-async def test_entries_posted_before_invoicing_was_enabled_fix_it_on_enable(
-    invoicing_tenants: dict[str, Any],
-) -> None:
-    tenants = invoicing_tenants
-    tenant_id = tenants["tenant_id"]
-    app = _admin_app(tenants)
-    await _switch(tenant_id, "invoicing", "disabled")
-    await _journal_entry(app, tenants["accounts"])
-    # Accounting alone has no base currency to write down.
-    assert await _stored(tenant_id) is None
-
-    await _enable_invoicing(tenant_id)
-
-    assert await _stored(tenant_id) == "USD"
-    _assert_fixed(await _patch_base(app, "EUR"))
-
-
 async def test_the_guard_counts_entries_without_a_stored_currency(
-    invoicing_tenants: dict[str, Any],
+    invoicing_tenants: dict[str, Any], add_company: AddCompany
 ) -> None:
-    """Entries and no settings row: the currency in force is the one they are in."""
+    """Entries and no settings row: the company's currency is the one they are in."""
     tenants = invoicing_tenants
+    await add_company(currency="HUF")
     tenant_id = tenants["tenant_id"]
     app = _admin_app(tenants)
     await _switch(tenant_id, "invoicing", "disabled")
@@ -467,18 +570,135 @@ async def test_the_guard_counts_entries_without_a_stored_currency(
                 tenant_id=tenant_id,
             )
     async with _transaction() as connection:
-        await _write_base(connection, tenant_id, "USD")
-    assert await _stored(tenant_id) == "USD"
+        await _write_base(connection, tenant_id, "HUF")
+    assert await _stored(tenant_id) == "HUF"
+
+
+async def test_a_write_that_names_no_currency_leaves_the_fixed_one(
+    invoicing_tenants: dict[str, Any],
+) -> None:
+    """A configuration file exported before the first posting has it blank."""
+    app = _admin_app(invoicing_tenants)
+    tenant_id = invoicing_tenants["tenant_id"]
+    await _set_base(app, "HUF")
+    await _post_invoice(app, currency_code="HUF")
+
+    async with _transaction() as connection:
+        await _write_base(connection, tenant_id, "")
+        # Inserting the row unless it exists changes nothing, whatever it names.
+        await upsert(
+            connection,
+            TABLE,
+            {"name": "invoicing.InvoiceSettings", "base_currency": "EUR"},
+            conflict=None,
+            tenant_id=tenant_id,
+        )
+        # Not a currency, so not "no choice" either.
+        with pytest.raises(errors.ValidationError):
+            await _write_base(connection, tenant_id, "HU")
+
+    assert await _stored(tenant_id) == "HUF"
+
+
+# ---------------------------------------------------------------------------
+# Drafts with a rate against the old base
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize(
+    ("language", "message"),
+    [
+        (
+            "en",
+            "The base currency cannot be changed from USD yet. Draft journal entries with"
+            " foreign-currency lines: 1. Their amounts were converted to USD. Delete these"
+            " drafts, change the base currency, then enter them again.",
+        ),
+        (
+            "hu",
+            "Az alappénznem egyelőre nem módosítható erről: USD. Devizás sort tartalmazó"
+            " naplótétel-piszkozatok száma: 1. Az összegeiket USD pénznemre számították át."
+            " Törölje ezeket a piszkozatokat, módosítsa az alappénznemet, majd rögzítse őket"
+            " újra.",
+        ),
+    ],
+)
+async def test_foreign_currency_journal_drafts_hold_the_change_up(
+    invoicing_tenants: dict[str, Any], language: str, message: str
+) -> None:
+    """Submitted later, 100 EUR at 1.1 would post 110 in the new currency."""
+    app = _admin_app(invoicing_tenants)
+    accounts = invoicing_tenants["accounts"]
+    await _set_base(app, "")
+
+    async def draft(**foreign: Any) -> dict[str, Any]:
+        return await create_doc(
+            app,
+            JOURNAL,
+            {
+                "posting_date": "2026-02-10",
+                "lines": [
+                    {"account": str(accounts["6400"]), "debit": "110", "credit": "0", **foreign},
+                    {"account": str(accounts["6300"]), "debit": "0", "credit": "110"},
+                ],
+            },
+        )
+
+    await draft()
+    foreign = await draft(transaction_currency="EUR", transaction_amount="100", exchange_rate="1.1")
+    refused = await _patch_base(app, "HUF", language=language)
+    assert refused.status_code == 400, refused.text
+    assert refused.json()["errors"][0]["code"] == DRAFTS
+    assert refused.json()["detail"] == message
+    # Writing down the currency in force changes nothing for the draft.
+    await _set_base(app, "USD")
+    await _set_base(app, "")
+
+    deleted = await api_request(
+        app,
+        "DELETE",
+        f"/api/v1/resource/{JOURNAL}/{foreign['id']}",
+        json={"version": foreign["version"]},
+    )
+    assert deleted.status_code in (200, 204), deleted.text
+    await _set_base(app, "HUF")
+
+
+async def test_a_draft_invoice_takes_a_rate_against_the_new_base(
+    invoicing_tenants: dict[str, Any],
+) -> None:
+    app = _admin_app(invoicing_tenants)
+    draft = await _draft(app, currency_code="EUR", exchange_rate="390.5")
+    assert draft["base_currency"] == "USD"
+    await _set_base(app, "HUF")
+
+    refused = await submit_doc(app, INVOICE, draft)
+    assert refused.status_code == 400, refused.text
+    assert refused.json()["errors"][0]["code"] == "invoicing.error.rate_other_base"
+    assert refused.json()["detail"] == (
+        "The exchange rate 390.5 was entered while the base currency was USD, and it is HUF now."
+        " Save the document to clear it, then enter the EUR to HUF rate."
+    )
+
+    # What the message says to do: the right rate may be the same number.
+    form = {"exchange_rate": "390.5"}
+    cleared = await patch_doc(app, INVOICE, draft, form)
+    assert cleared.status_code == 200, cleared.text
+    assert (cleared.json()["exchange_rate"], cleared.json()["base_currency"]) == (None, "HUF")
+    entered = await patch_doc(app, INVOICE, cleared.json(), form)
+    assert entered.status_code == 200, entered.text
+    submitted = await submit_doc(app, INVOICE, entered.json())
+    assert submitted.status_code == 200, submitted.text
+    assert submitted.json()["exchange_rate"] == "390.5"
 
 
 # ---------------------------------------------------------------------------
 # A posting and a change at the same moment
 # ---------------------------------------------------------------------------
 async def test_change_waits_for_a_running_first_posting(
-    invoicing_tenants: dict[str, Any],
+    invoicing_tenants: dict[str, Any], add_company: AddCompany
 ) -> None:
     """No settings row yet: the change may not slip in beside the posting."""
     tenant_id = invoicing_tenants["tenant_id"]
+    await add_company(currency="HUF")
 
     async def change() -> None:
         async with _transaction() as connection:
@@ -490,7 +710,49 @@ async def test_change_waits_for_a_running_first_posting(
         assert not await _settled(task)
     with pytest.raises(errors.ValidationError):
         await task
-    assert await _stored(tenant_id) == "USD"
+    assert await _stored(tenant_id) == "HUF"
+
+
+async def test_the_first_choice_waits_for_a_running_posting(
+    invoicing_tenants: dict[str, Any],
+) -> None:
+    """Else a second change could follow before the entry shows, and be accepted."""
+    tenant_id = invoicing_tenants["tenant_id"]
+
+    async def choose() -> None:
+        async with _transaction() as connection:
+            await _write_base(connection, tenant_id, "HUF")
+
+    async with _transaction() as posting:
+        await _post_voucher(posting, invoicing_tenants)
+        task = asyncio.create_task(choose())
+        assert not await _settled(task)
+    await task
+    assert await _stored(tenant_id) == "HUF"
+
+
+async def test_a_first_posting_waits_for_a_change_that_has_not_written_yet(
+    invoicing_tenants: dict[str, Any],
+) -> None:
+    """The change holds the blank row: the posting may not store its default over it."""
+    app = _admin_app(invoicing_tenants)
+    tenant_id = invoicing_tenants["tenant_id"]
+    await _set_base(app, "")
+    draft = await _draft(app, currency_code="EUR", exchange_rate="1.1")
+
+    async with _transaction() as change:
+        await change.execute(
+            "SELECT id FROM invoicing.invoice_settings WHERE tenant_id = $1 FOR NO KEY UPDATE",
+            tenant_id,
+        )
+        task = asyncio.create_task(submit_doc(app, INVOICE, draft))
+        assert not await _settled(task)
+        await _write_base(change, tenant_id, "EUR")
+    response = await task
+
+    assert response.status_code == 200, response.text
+    assert response.json()["base_currency"] == "EUR"
+    assert await _stored(tenant_id) == "EUR"
 
 
 async def test_a_row_created_during_a_change_is_locked_before_the_ledger_is_read(
@@ -535,9 +797,10 @@ async def test_a_row_created_during_a_change_is_locked_before_the_ledger_is_read
 
 @pytest.mark.parametrize("stored", ["", "HUF"], ids=["blank", "chosen"])
 async def test_change_through_the_api_waits_for_a_running_posting(
-    invoicing_tenants: dict[str, Any], stored: str
+    invoicing_tenants: dict[str, Any], add_company: AddCompany, stored: str
 ) -> None:
     app = _admin_app(invoicing_tenants)
+    await add_company(currency="HUF")
     await _set_base(app, stored)
 
     async with _transaction() as posting:
@@ -548,7 +811,7 @@ async def test_change_through_the_api_waits_for_a_running_posting(
     # A first posting also writes the currency, which the PATCH may see as a
     # newer version of the document instead.
     assert response.status_code in ((400, 409) if stored == "" else (400,)), response.text
-    assert await _stored(invoicing_tenants["tenant_id"]) == (stored or "USD")
+    assert await _stored(invoicing_tenants["tenant_id"]) == "HUF"
 
 
 async def test_an_invoice_submitted_during_a_change_posts_in_the_new_currency(

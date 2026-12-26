@@ -140,6 +140,7 @@
   "payments.nav.payments.reconciliation": "Bankegyeztetés",
   "payments.error.approval_workflow": "A kifizetések jóváhagyási folyamaton mennek keresztül, ezért ez a kifizetés nem rögzíthető egy lépésben. Semmi sem lett mentve. Hozzon létre egy fizetési tételt, és vigye végig a folyamatán.",
   "payments.error.invoice_other_base": "A(z) {invoice} számlát {booked} alappénznemben könyvelték, a jelenlegi alappénznem viszont {base}, ezért nem egyenlíthető ki. Sztornózza a számlát, és rögzítse újra, hogy {base} alappénznemben legyen könyvelve.",
+  "payments.error.rate_other_base": "A(z) {rate} árfolyamot {stated} alappénznem mellett adták meg, a jelenlegi alappénznem viszont {base}. Mentse a bizonylatot, ez törli az árfolyamot, majd adja meg a {currency}–{base} árfolyamot.",
   "payments.error.line_already_matched": "Érvénytelen egyeztetés: a kivonatsor már egyeztetve van.",
   "payments.error.payment_not_submitted": "Érvénytelen egyeztetés: a fizetés nincs benyújtva.",
   "payments.error.direction_mismatch": "Érvénytelen egyeztetés: a befizetés beérkező (Receive), a kifizetés kimenő (Pay) fizetéshez tartozik.",

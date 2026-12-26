@@ -912,6 +912,22 @@ class PostingService:
             )
         )
 
+    async def foreign_currency_drafts(
+        self, connection: asyncpg.Connection, *, tenant_id: UUID
+    ) -> int:
+        """How many draft journal entries have a line converted from another currency."""
+        return int(
+            await connection.fetchval(
+                "SELECT count(DISTINCT e.id) FROM accounting.journal_entry e"
+                " JOIN accounting.journal_entry_line l"
+                " ON l.tenant_id = e.tenant_id AND l.parent_id = e.id"
+                " WHERE e.tenant_id = $1 AND e.docstatus = 0 AND e.deleted_at IS NULL"
+                " AND l.deleted_at IS NULL"
+                " AND (l.exchange_rate IS NOT NULL OR l.transaction_currency <> '')",
+                tenant_id,
+            )
+        )
+
     async def post_voucher(
         self,
         connection: asyncpg.Connection,
