@@ -425,6 +425,52 @@
         "title": "BalanceSheetStatementResponse",
         "type": "object"
       },
+      "BaseCurrencyResponse": {
+        "additionalProperties": false,
+        "description": "The base currency in force, and what decides it.",
+        "properties": {
+          "company": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The company that decides, when one does",
+            "title": "Company"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "ledger_has_entries": {
+            "description": "With entries a chosen currency is final; after the default, one choice is left, and the existing amounts then count as being in it",
+            "title": "Ledger Has Entries",
+            "type": "boolean"
+          },
+          "source": {
+            "description": "Invoice Settings, the company's Currency, the pack of its country, or the USD default, which nobody chose",
+            "enum": [
+              "settings",
+              "company",
+              "country_pack",
+              "default"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "currency",
+          "source",
+          "company",
+          "ledger_has_entries"
+        ],
+        "title": "BaseCurrencyResponse",
+        "type": "object"
+      },
       "Body_preview_import_file_api_v1_import_export_import__entity__post": {
         "properties": {
           "file": {
@@ -11816,6 +11862,36 @@
         "summary": "Revoke an invitation",
         "tags": [
           "users"
+        ]
+      }
+    },
+    "/api/v1/invoicing/base-currency": {
+      "get": {
+        "description": "The currency the next posting uses, also while Invoice Settings names none.",
+        "operationId": "invoicing_base_currency",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BaseCurrencyResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "No read grant on Invoice Settings"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "The base currency in force and what decides it",
+        "tags": [
+          "invoicing"
         ]
       }
     },

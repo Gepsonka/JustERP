@@ -959,6 +959,7 @@
   "core.Company.fields.country.label": "Country",
   "core.Company.fields.language.label": "Language",
   "core.Company.fields.currency.label": "Currency",
+  "core.Company.fields.currency.help": "Default currency of documents. Until the first posting it also decides the currency of the books. If you only bill in another currency, set the base currency in Invoice Settings first. Empty follows the country pack.",
   "core.TaxSettings.label": "Tax Settings",
   "core.TaxSettings.fields.provider.label": "Tax provider",
   "core.UserViewSettings.label": "User View Settings",

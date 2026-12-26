@@ -30,6 +30,7 @@ from erp_core.kernel.catalog_hooks import ensure_catalog_hooks
 from erp_core.modules.activation import DisablePlan, EnablePlan
 from erp_core.modules.errors import ModuleActivationError
 from erp_core.modules.registration import Module
+from erp_core.services import get_service_registry
 from erp_core.tables import TENANT_MODULE
 
 __all__ = [
@@ -87,6 +88,20 @@ def _forget_enabled_modules(*connections: EngineConnection) -> None:
             connection.forget_enabled_modules()
 
 
+async def _ensure_module_services() -> None:
+    """Register the modules' services unless this process already has.
+
+    ``on_install`` asks other modules' services and writes through write
+    hooks. The API registers them with the first request that needs them,
+    which may come after this one (issue #443).
+    """
+    if get_service_registry().frozen:
+        return
+    from erp_core.registries import build_engine_registries
+
+    await build_engine_registries()
+
+
 async def apply_enable_plan(
     connection: EngineConnection,
     *,
@@ -108,6 +123,8 @@ async def apply_enable_plan(
     # on_install seeds write entity tables, from any process (CLI, platform
     # routes): the kernel's catalog hooks must be in place first.
     await ensure_catalog_hooks(scoped)
+    if any(name in modules for name in plan.to_enable):
+        await _ensure_module_services()
     try:
         async with publishing_transaction(scoped):
             existing: dict[str, str] = {}

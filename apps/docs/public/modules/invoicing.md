@@ -96,7 +96,7 @@ you add it.
 ## Multi-currency
 
 Choose the invoice currency with the **Currency** field. When it is
-the tenant's base currency (Invoice Settings, default USD) the rate is
+the tenant's base currency (Invoice Settings, else the company's) the rate is
 `1`. For a foreign currency the rate is taken from the **Currency
 Rate** history at the posting date (with Master data enabled), stored
 on the document to six decimals, and can be overridden on the invoice.
@@ -126,9 +126,10 @@ provider and its accounts in [Tax settings](../administration/tax.md).
 
 ## Settings and roles
 
-Invoice Settings holds the base currency and the default accounts for
-receivables, income, tax payable, payables, expenses and tax
-receivable. Every account is optional: an empty field falls back to the
+Invoice Settings holds the base currency, which [cannot change once something
+is posted](../administration/invoicing.md#choosing-the-base-currency), and the
+default accounts for receivables, income, tax payable, payables, expenses and
+tax receivable. Every account is optional: an empty field falls back to the
 seeded chart's account types and the submit refuses only when neither
 exists. The **Register payment** action on a submitted invoice opens the
 [Payments](../modules/payments.md) dialog and settles it without leaving

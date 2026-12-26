@@ -142,6 +142,8 @@
   "payments.nav.payments.reconciliation": "Bank Reconciliation",
   "payments.error.draft_exists": "Payment {payment} for this statement line is still a draft. Have it approved or delete it.",
   "payments.error.payment_exists": "Payment {payment} was already created from this statement line. Match it with the line, or cancel it.",
+  "payments.error.invoice_other_base": "{invoice} was booked while the base currency was {booked}, and it is {base} now, so it cannot be settled. Cancel the invoice and enter it again, so that it is booked in {base}.",
+  "payments.error.rate_other_base": "The exchange rate {rate} was entered while the base currency was {stated}, and it is {base} now. Save the document to clear it, then enter the {currency} to {base} rate.",
   "payments.error.line_already_matched": "Invalid match: the statement line is already matched.",
   "payments.error.payment_not_submitted": "Invalid match: the payment is not submitted.",
   "payments.error.direction_mismatch": "Invalid match: a deposit matches a Receive payment and a withdrawal matches a Pay payment.",
