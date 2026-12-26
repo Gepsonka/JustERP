@@ -549,7 +549,6 @@ async def test_passing_a_document_on(world: World, read: Grant, act: Grant) -> N
     role = _role(read, act)
     app = world.app(role)
     all_shares: tuple[Share, ...] = ("no", "read", "pass", "full")
-    nothing = await api_request(app, "DELETE", f"/api/v1/shares/{uuid.uuid4()}")
     for (rule, permission), mine, fits, share in itertools.product(
         NARROWED, ON_OFF, ON_OFF, all_shares
     ):
@@ -596,8 +595,8 @@ async def test_passing_a_document_on(world: World, read: Grant, act: Grant) -> N
         if (revoked.status_code == 204) != held["share"]:
             wrong.append(f"{case}: revoking answered {revoked.status_code}")
         if revoked.status_code == 404:
-            # Exactly the answer to a share that does not exist.
-            assert revoked.json() == nothing.json()
+            # The answer to a share that does not exist, naming nothing hidden.
+            assert revoked.json()["detail"] == f"Unknown share {share_id}"
     assert not wrong, "\n".join(wrong)
 
 
