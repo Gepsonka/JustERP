@@ -278,11 +278,15 @@ async def _resolve_rate(
     posting_date: date,
     services: Any = None,
 ) -> Decimal:
-    """Resolve the payment-to-base rate, using the service's quote seam."""
+    """Resolve the payment-to-base rate, using the service's quote seam.
+
+    A rate stated against another base currency is no rate in this one (#443).
+    """
     rate = stored_rate(header.get("exchange_rate"))
+    stated = valid_currency_code(header.get("base_currency"))
     if currency == base:
         return Decimal(1)
-    if rate is not None:
+    if rate is not None and stated == base:
         return rate
     quote = await service.quote_rate(
         connection,
@@ -293,6 +297,25 @@ async def _resolve_rate(
         on_date=posting_date,
         services=services,
     )
+    if quote is None and rate is not None and stated != currency:
+        raise errors.ValidationError(
+            f"Invalid {PAYMENT_ENTRY} document: the exchange rate {rate.normalize():f} was entered"
+            f" while the base currency was {stated}, and it is {base} now",
+            field_errors=[
+                {
+                    "field": "exchange_rate",
+                    "code": "payments.error.rate_other_base",
+                    "message": "entered against another base currency",
+                }
+            ],
+            code="payments.error.rate_other_base",
+            params={
+                "rate": f"{rate.normalize():f}",
+                "stated": str(stated),
+                "currency": currency,
+                "base": base,
+            },
+        )
     if quote is None:
         raise errors.ValidationError(
             f"Invalid {PAYMENT_ENTRY} document: no exchange rate for {currency} to {base}",
@@ -426,6 +449,7 @@ async def _plan_allocations(
     amount: Decimal,
     currency: str,
     rate: Decimal,
+    base: str,
     places: int,
     services: Any = None,
 ) -> tuple[tuple[AllocationPlan, ...], Decimal]:
@@ -480,6 +504,22 @@ async def _plan_allocations(
                         "message": "the invoice and the payment must share a currency",
                     }
                 ],
+            )
+        booked = valid_currency_code(invoice["base_currency"])
+        if booked != base:
+            raise errors.ValidationError(
+                f"Invalid payment: {invoice['name']} was booked while the base currency was"
+                f" {booked}, and it is {base} now, so it cannot be settled. Cancel the invoice"
+                f" and enter it again, so that it is booked in {base}.",
+                field_errors=[
+                    {
+                        "field": f"allocations[{index}].invoice",
+                        "code": "payments.error.invoice_other_base",
+                        "message": "booked in another base currency",
+                    }
+                ],
+                code="payments.error.invoice_other_base",
+                params={"invoice": str(invoice["name"]), "booked": booked, "base": base},
             )
         if str(invoice["party"]).strip().casefold() != payment_party:
             raise errors.ValidationError(
@@ -739,7 +779,8 @@ async def prepare_payment(
         services=services,
     )
     base = valid_currency_code(
-        await service.base_currency(
+        # Held to the end of the posting: it cannot change under these amounts.
+        await service.book_base_currency(
             connection, tenant_id=tenant_id, services=services, features=features
         )
     )
@@ -766,6 +807,7 @@ async def prepare_payment(
         amount=amount,
         currency=currency,
         rate=rate,
+        base=base,
         places=places,
         services=services,
     )

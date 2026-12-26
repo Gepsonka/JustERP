@@ -16,6 +16,7 @@ from invoicing_helpers import (
     api_request,
     app_for,
     cancel_doc,
+    change_base_behind_the_guard,
     connect_admin,
     fetch_gl,
     seed_invoice,
@@ -109,7 +110,7 @@ async def test_amendment_drops_a_rate_stated_against_another_base(
     app = app_for(invoicing_tenants["users"]["admin"], ("Tenant Admin",))
     await _set_base(app, "HUF")
     original = await _cancelled(app, entity, "390.5")
-    await _set_base(app, "USD")
+    await change_base_behind_the_guard(invoicing_tenants["tenant_id"], "USD")
 
     response = await _amend(app, entity, original)
 

@@ -16,6 +16,7 @@ from erp_core.hooks import HookRegistry
 from payments_helpers import (
     api_request,
     app_for,
+    change_base_behind_the_guard,
     configure_advance,
     connect_admin,
     create_payment,
@@ -119,7 +120,7 @@ async def test_amendment_after_a_base_change_needs_a_new_rate(
     app = app_for(payments_tenants["users"]["admin"], ("Tenant Admin",))
     await _set_base(app, "HUF")
     original = await _cancelled(app, payments_tenants["accounts"], currency="EUR", rate="391")
-    await _set_base(app, "USD")
+    await change_base_behind_the_guard(payments_tenants["tenant_id"], "USD")
 
     amended = await _amend(app, original)
 
@@ -135,7 +136,7 @@ async def test_amendment_after_a_base_change_takes_the_quote(
     app = app_for(fx_tenant["users"]["admin"], ("Tenant Admin",))
     await _set_base(app, "JPY")
     original = await _cancelled(app, fx_tenant["accounts"], currency="KWD", rate="450")
-    await _set_base(app, "USD")
+    await change_base_behind_the_guard(fx_tenant["tenant_id"], "USD")
 
     amended = await _amend(app, original)
     submitted = await submit_doc(app, PAYMENT, amended)

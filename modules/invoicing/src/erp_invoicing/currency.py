@@ -12,9 +12,10 @@ the feature check.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
-from typing import Any, Final
+from typing import Any, Final, Literal
 from uuid import UUID
 
 import asyncpg
@@ -29,10 +30,13 @@ from erp_invoicing.money import (
 
 __all__ = [
     "DEFAULT_CURRENCY",
+    "BaseCurrency",
     "base_currency",
     "currency_info",
     "currency_service",
+    "fallback_base_currency",
     "quote_rate",
+    "resolve_base_currency",
     "valid_currency_code",
 ]
 
@@ -59,6 +63,21 @@ def valid_currency_code(value: object) -> str | None:
 RATE_PLACES: Final = 6
 
 
+@dataclass(frozen=True, slots=True)
+class BaseCurrency:
+    """The base currency in force, and what decides it."""
+
+    code: str
+    source: Literal["settings", "company", "country_pack", "default"]
+    #: The company whose currency or country decides, when one does.
+    company: str | None = None
+
+    @property
+    def chosen(self) -> bool:
+        """Whether somebody chose it: the USD default is nobody's choice."""
+        return self.source != "default"
+
+
 async def base_currency(
     connection: asyncpg.Connection,
     *,
@@ -66,13 +85,29 @@ async def base_currency(
     services: Any = None,
     features: Any = None,
 ) -> str:
+    """The code of :func:`resolve_base_currency`."""
+    found = await resolve_base_currency(
+        connection, tenant_id=tenant_id, services=services, features=features
+    )
+    return found.code
+
+
+async def resolve_base_currency(
+    connection: asyncpg.Connection,
+    *,
+    tenant_id: UUID,
+    services: Any = None,
+    features: Any = None,
+) -> BaseCurrency:
     """The tenant's effective ledger base currency.
 
     An explicit Invoice Settings value always wins. While the singleton
-    stores no choice (the lazy row is born empty), the enabled country
-    pack's currency is used, then the documented USD fallback. The base
-    currency names the currency the ledger's two-decimal legs are kept in;
-    it never changes the ledger's fixed base scale.
+    stores no choice (the lazy row is born empty),
+    :func:`fallback_base_currency` decides. The base currency names the
+    currency the ledger's two-decimal legs are kept in; it never changes
+    the ledger's fixed base scale. A posting stores it
+    (:mod:`erp_invoicing.ledger_currency`); a submit reads it through
+    :func:`~erp_invoicing.ledger_currency.book_base_currency`.
     """
     code = await connection.fetchval(
         "SELECT base_currency FROM invoicing.invoice_settings"
@@ -81,16 +116,63 @@ async def base_currency(
     )
     explicit = valid_currency_code(code)
     if explicit is not None:
-        return explicit
+        return BaseCurrency(explicit, "settings")
+    return await fallback_base_currency(
+        connection, tenant_id=tenant_id, services=services, features=features
+    )
+
+
+async def fallback_base_currency(
+    connection: asyncpg.Connection,
+    *,
+    tenant_id: UUID,
+    services: Any = None,
+    features: Any = None,
+) -> BaseCurrency:
+    """The base currency while Invoice Settings names none.
+
+    The oldest company decides, as it does for the country pack: with its
+    own Currency, else with its country's (the order the exchange rates
+    module uses). Then the documented USD default applies.
+    """
+    company = await connection.fetchrow(
+        "SELECT company_name, currency FROM core.company"
+        " WHERE tenant_id = $1 AND deleted_at IS NULL"
+        " ORDER BY created_at, id LIMIT 1",
+        tenant_id,
+    )
+    if company is None:
+        return BaseCurrency(DEFAULT_BASE_CURRENCY, "default")
+    name = str(company["company_name"])
+    own = valid_currency_code(company["currency"])
+    if own is not None and await _usable(
+        connection, tenant_id=tenant_id, code=own, services=services, features=features
+    ):
+        return BaseCurrency(own, "company", name)
     if services is not None:
         pack = await country_pack_for_tenant(
             connection, tenant_id=tenant_id, services=services, features=features
         )
-        if pack is not None:
-            pack_code = valid_currency_code(pack.defaults.currency)
-            if pack_code is not None:
-                return pack_code
-    return DEFAULT_BASE_CURRENCY
+        code = valid_currency_code(pack.defaults.currency) if pack is not None else None
+        if code is not None:
+            return BaseCurrency(code, "country_pack", name)
+    return BaseCurrency(DEFAULT_BASE_CURRENCY, "default")
+
+
+async def _usable(
+    connection: asyncpg.Connection, *, tenant_id: UUID, code: str, services: Any, features: Any
+) -> bool:
+    """Whether Master data, when enabled, has ``code`` as an active currency.
+
+    The company form takes any three letters, and a posting must not fix a
+    typing mistake as the currency of the books.
+    """
+    if await currency_service(features, services) is None:
+        return True
+    info = await currency_info(
+        connection, tenant_id=tenant_id, features=features, code=code, services=services
+    )
+    return info is not None
 
 
 async def currency_service(features: Any, services: Any = None) -> Any | None:
