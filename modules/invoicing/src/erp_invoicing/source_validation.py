@@ -388,10 +388,11 @@ def _at_source_price(state: _SourceState, *, line: Mapping[str, Any], derived: U
     document_ref = (
         parse_id(line.get(document.line_field), field=document.line_field) if document else None
     )
+    order_line = order_ref or derived
     price = (to_decimal(line.get("rate")), to_decimal(line.get("discount_percent")))
     sources = (
         state.document_lines.get(document_ref) if document_ref is not None else None,
-        state.order_lines.get(order_ref or derived) if order_ref or derived else None,
+        state.order_lines.get(order_line) if order_line is not None else None,
     )
     return any(
         price == (to_decimal(source.rate), to_decimal(source.discount_percent))
