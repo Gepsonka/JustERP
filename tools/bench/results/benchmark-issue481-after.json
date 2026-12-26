@@ -1,0 +1,199 @@
+{
+  "method": "FastAPI app in-process with RequestContext stubbed (as in apps/api/tests/test_resource.py), requests via httpx ASGITransport. Rate limiting disabled (flood protection, not the measured path). Measures the full engine path minus TCP and JWT verification.",
+  "entity": "crm.Customer",
+  "config": {
+    "seed": 42,
+    "total_rows": 1000000,
+    "tenants": [
+      {
+        "slug": "bench-01",
+        "share": 0.4,
+        "rows": 400000
+      },
+      {
+        "slug": "bench-02",
+        "share": 0.25,
+        "rows": 250000
+      },
+      {
+        "slug": "bench-03",
+        "share": 0.15,
+        "rows": 150000
+      },
+      {
+        "slug": "bench-04",
+        "share": 0.12,
+        "rows": 120000
+      },
+      {
+        "slug": "bench-05",
+        "share": 0.08,
+        "rows": 80000
+      }
+    ],
+    "list_iterations": 200,
+    "save_iterations": 100,
+    "deep_pages": [
+      100,
+      100
+    ],
+    "concurrency": {
+      "levels": [
+        1,
+        8,
+        32
+      ],
+      "requests_per_client": 25
+    },
+    "repeat": 1
+  },
+  "machine": {
+    "system": "Darwin 25.6.0 arm64",
+    "python": "3.12.15",
+    "cpu_count": 10,
+    "memory_total": "33554432 kB",
+    "postgres": "PostgreSQL 17.12 (Debian 17.12-1.pgdg12+1) on aarch64-unknown-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit",
+    "postgres_settings": {
+      "shared_buffers": "128MB",
+      "max_connections": "100",
+      "effective_cache_size": "4GB"
+    },
+    "engine_pool": "min 1 / max 10 (erp_core.db.get_pool)",
+    "naming_pool": "min 1 / max 4 (erp_core.db.get_naming_pool)"
+  },
+  "scenarios": {
+    "list_first_default": {
+      "count": 200,
+      "min_ms": 7.570625049993396,
+      "mean_ms": 11.350037864176556,
+      "p50_ms": 10.79347892664373,
+      "p95_ms": 16.327471158001565,
+      "p99_ms": 20.71204623905938,
+      "max_ms": 32.67054189927876
+    },
+    "list_first_name_sort": {
+      "count": 200,
+      "min_ms": 7.56033300422132,
+      "mean_ms": 10.800792730879039,
+      "p50_ms": 10.610583005473018,
+      "p95_ms": 13.555011898279188,
+      "p99_ms": 15.807835392188279,
+      "max_ms": 17.070499947294593
+    },
+    "list_first_email_sort": {
+      "count": 200,
+      "min_ms": 8.60066688619554,
+      "mean_ms": 12.095618097810075,
+      "p50_ms": 11.170208570547402,
+      "p95_ms": 18.406979064457115,
+      "p99_ms": 30.116535145789328,
+      "max_ms": 56.53199995867908
+    },
+    "list_first_status_sort": {
+      "count": 200,
+      "min_ms": 8.490042062476277,
+      "mean_ms": 11.521729390369728,
+      "p50_ms": 11.017770506441593,
+      "p95_ms": 15.101206069812177,
+      "p99_ms": 17.640250725671642,
+      "max_ms": 19.288624869659543
+    },
+    "list_filter_status": {
+      "count": 200,
+      "min_ms": 9.252500021830201,
+      "mean_ms": 11.881851075449958,
+      "p50_ms": 11.49685401469469,
+      "p95_ms": 14.344601798802607,
+      "p99_ms": 21.114668401423824,
+      "max_ms": 33.340999856591225
+    },
+    "list_filter_like": {
+      "count": 200,
+      "min_ms": 7.537666009739041,
+      "mean_ms": 10.695702115772292,
+      "p50_ms": 10.417812038213015,
+      "p95_ms": 13.611133908852935,
+      "p99_ms": 15.153802181594074,
+      "max_ms": 16.390832839533687
+    },
+    "list_filter_custom": {
+      "count": 200,
+      "min_ms": 8.984207874163985,
+      "mean_ms": 11.287507865345106,
+      "p50_ms": 10.900187538936734,
+      "p95_ms": 13.892491906881327,
+      "p99_ms": 18.845115045551204,
+      "max_ms": 24.117249995470047
+    },
+    "list_deep_page": {
+      "count": 20,
+      "min_ms": 10.474374983459711,
+      "mean_ms": 13.986431283410639,
+      "p50_ms": 12.333271093666553,
+      "p95_ms": 16.26568061765285,
+      "p99_ms": 36.03920258115974,
+      "max_ms": 40.982583072036505
+    },
+    "save_create": {
+      "count": 100,
+      "min_ms": 15.860292129218578,
+      "mean_ms": 19.877847919706255,
+      "p50_ms": 18.976416904479265,
+      "p95_ms": 26.438704819884148,
+      "p99_ms": 28.969310843385813,
+      "max_ms": 39.8653328884393
+    },
+    "save_update": {
+      "count": 100,
+      "min_ms": 15.474124811589718,
+      "mean_ms": 18.431809600442648,
+      "p50_ms": 18.260958488099277,
+      "p95_ms": 21.17509199306369,
+      "p99_ms": 23.414583266712732,
+      "max_ms": 25.085249915719032
+    }
+  },
+  "concurrency": {
+    "clients_1": {
+      "count": 25,
+      "min_ms": 8.95908405072987,
+      "mean_ms": 10.32319343648851,
+      "p50_ms": 10.311000049114227,
+      "p95_ms": 11.463466240093112,
+      "p99_ms": 11.908013606444,
+      "max_ms": 12.03758385963738,
+      "throughput_rps": 96.8,
+      "wall_s": 0.26
+    },
+    "clients_8": {
+      "count": 200,
+      "min_ms": 28.467665892094374,
+      "mean_ms": 48.55925368377939,
+      "p50_ms": 43.78904192708433,
+      "p95_ms": 77.88069372763852,
+      "p99_ms": 107.16758044669399,
+      "max_ms": 115.09900004602969,
+      "throughput_rps": 163.0,
+      "wall_s": 1.23
+    },
+    "clients_32": {
+      "count": 800,
+      "min_ms": 42.485957965254784,
+      "mean_ms": 209.39829898590688,
+      "p50_ms": 150.41818760801107,
+      "p95_ms": 643.9131916151377,
+      "p99_ms": 1009.46617170237,
+      "max_ms": 1114.7130408789963,
+      "throughput_rps": 150.7,
+      "wall_s": 5.31
+    }
+  },
+  "explains": {
+    "list_first_email_sort": "Limit  (cost=0.55..7.02 rows=21 width=393) (actual time=0.039..0.079 rows=21 loops=1)\n  Buffers: shared hit=25\n  ->  Index Scan using ix_customer_tenant_id_email on customer  (cost=0.55..121564.87 rows=394400 width=393) (actual time=0.038..0.077 rows=21 loops=1)\n        Index Cond: (tenant_id = 'e32618f3-1eaa-593a-aec1-bd00cb8d2764'::uuid)\n        Filter: (deleted_at IS NULL)\n        Buffers: shared hit=25\nPlanning:\n  Buffers: shared hit=302 read=41 written=39\nPlanning Time: 1.645 ms\nExecution Time: 0.117 ms",
+    "slowest_scenario": "list_first_email_sort"
+  },
+  "save_cleanup": {
+    "created": 100,
+    "leftover": 0
+  }
+}
