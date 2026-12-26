@@ -85,6 +85,24 @@ describe("PrintButton", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("You may not print customers.");
   });
 
+  it("says in the person's language that personal data is being anonymized", async () => {
+    mockApi((url) =>
+      url.startsWith("/api/v1/m/printing/formats?")
+        ? json([FORMAT])
+        : json(
+            {
+              title: "Conflict",
+              detail: "Personal data is being anonymized. Try again shortly.",
+              details: { reason: "anonymizing", retryable: true },
+            },
+            409,
+          ),
+    );
+    await press("hu", "Nyomtatás: crm.Customer");
+    await pass(1);
+    expect(screen.getByRole("alert")).toHaveTextContent("anonimizálása folyamatban van");
+  });
+
   it("cannot be pressed twice while it works", async () => {
     const asked = printingWith(() => QUEUED);
     await press();

@@ -79,7 +79,9 @@ write hooks on the table (`formats.register_write_hooks`), not code of a route:
   refused;
 - a format saved as the default clears the entity's old default. The unique
   index `uq_print_format_one_default` has the last word: of two people who do
-  this at once, the second gets a 409;
+  this at once, the second gets a 409. The record API takes the text for it from
+  the catalog too: `<module>.conflict.<index>` words the conflict of a unique
+  index;
 - after the write, every new `template_version` gets its row in
   `print_format_version`, in the same transaction.
 
@@ -173,10 +175,20 @@ Right before storing the file the worker deletes the input itself
 When the worker is already storing the file, the run waits for that, at most
 `_STORE_SECONDS`. So keep `take_input` in front of every upload.
 
-A print can also be requested while the run commits. Both lock the tenant's row
-(`hold_off_anonymization`, `end_waiting`): the print is either ended by the run,
-or it waits and reads the new values. Call `hold_off_anonymization` before
-reading what a new kind of print shows.
+A print can also be requested while the run commits. Both lock Printing's own
+row of the tenant in `meta.tenant_module` (`hold_off_anonymization`,
+`end_waiting`): the print is either ended by the run, or it waits and reads the
+new values. Call `hold_off_anonymization` before reading what a new kind of
+print shows.
+
+- The row is there for every tenant that can print. The tenant's own row would
+  be too, but tree and fiscal year changes lock that one, and they would wait
+  for a run as well.
+- A run lasts as long as its slowest storage call, and whoever waits holds a
+  database connection. So a print request gives up after two seconds
+  (`_LOCK_WAIT`) with a 409, `details.reason` = `anonymizing`, which the print
+  button words in the person's language. A worker that claims a print the run
+  has ended gives up too, and tries again later.
 
 A run skips a tenant that has Printing switched off. So the worker asks, without
 the cache, whether the module is still on before it stores a file, and ends the
@@ -184,8 +196,10 @@ print as `expired` if it is not.
 
 **A failed print leaves no file.** An upload can finish after its attempt was
 given up, or right before the worker dies. The keys follow from the id
-(`erp_printing.files`), so the same clean-up deletes the possible files of every
-print that failed within the last hour.
+(`erp_printing.files`), so the same clean-up deletes the possible files of failed
+prints, however old they are. `files_gone_at` marks the ones it is done with:
+the deletion succeeded, and the print failed more than an hour ago, so no upload
+can still be under way.
 
 The error column holds the reason only; `prints.FailureReason` is the list, and
 a test compares the metadata and the texts with it. The log names just the

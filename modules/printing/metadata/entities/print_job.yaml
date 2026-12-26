@@ -70,6 +70,7 @@ internal_columns:
   - { name: pdf_key, type: data }
   - { name: pdf_size, type: int }
   - { name: finished_at, type: datetime }
+  - { name: files_gone_at, type: datetime } # failed: the storage holds nothing of it any more
 
 checks:
   - name: ck_print_job_entity_key_length

@@ -51,6 +51,8 @@ you add the field or menu, not after the first missing label report.
   `ValidationError(..., code="tax_hu.error.unknown_category")` (and put
   the same code on the field error) so the API can localize the detail
   and the field message while logs keep the English text.
+- The message for a duplicate in one of your unique indexes, when the general
+  "already exists" does not say enough: `<module>.conflict.<index name>`.
 - Every key must start with `<module>.`. Anything else is ignored at
   load time and fails the check.
 

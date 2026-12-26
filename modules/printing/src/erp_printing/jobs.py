@@ -38,6 +38,7 @@ from typing import Any, Final
 from uuid import UUID
 
 from erp_core.data import Table
+from erp_core.error_text import error_text, error_traceback
 from erp_core.events import WorkerEvent, on_event
 from erp_core.i18n import module_translate
 from erp_core.jobs import JobRegistry, ScheduleRegistry, scheduled
@@ -68,8 +69,9 @@ from erp_printing.prints import (
     claim_print,
     end_overdue,
     end_print,
+    failed_with_files,
     forget_orphaned_input,
-    recently_failed,
+    mark_files_gone,
     take_input,
 )
 from erp_printing.sandbox import PrintTemplateError, render_html_async
@@ -183,11 +185,14 @@ async def _finish(
         reason = "template_error"
         cause = exc.__cause__ if isinstance(exc, _PdfError) else exc
         logger.warning("print %s cannot be rendered: %s", claimed.id, type(cause).__name__)
-    except Exception:
+    except Exception as exc:
         if not last:
             raise
         reason = "no_file"
-        logger.exception("print %s failed in its last attempt", claimed.id)
+        # Not logger.exception: a database error quotes the row in its text.
+        logger.error(  # noqa: TRY400
+            "print %s failed in its last attempt\n%s", claimed.id, error_traceback(exc)
+        )
     else:
         values = {"status": "done", **finished.values}
         await end_print(
@@ -495,8 +500,8 @@ async def _notify_batch_done(ctx: Any, claimed: _Claimed, *, ok: bool, message: 
                 channels=["in_app"],
                 fallback="skip",
             )
-    except Exception:
-        logger.debug("batch notification skipped for %s", claimed.id, exc_info=True)
+    except Exception as exc:  # noqa: BLE001 - whatever it is, the print is done
+        logger.debug("batch notification skipped for %s: %s", claimed.id, error_text(exc))
 
 
 # --------------------------------------------------------------------------
@@ -525,11 +530,14 @@ async def end_overdue_prints(ctx: Any) -> None:
 
 
 async def _delete_failed_files(connection: Any, tenant_id: UUID) -> None:
-    """Delete what failed prints stored. Best effort: the next runs try again."""
-    jobs = await recently_failed(connection, PRINT_JOB, tenant_id=tenant_id)
-    batches = await recently_failed(connection, PRINT_BATCH, tenant_id=tenant_id)
-    keys = [pdf_key(tenant_id, item) for item in jobs]
-    keys += [key(tenant_id, item) for item in batches for key in (batch_pdf_key, batch_zip_key)]
+    """Delete what failed prints stored, until each is marked. Best effort: the next run repeats.
+
+    A print is marked only once it is settled, so a late upload is deleted too.
+    """
+    jobs = await failed_with_files(connection, PRINT_JOB, tenant_id=tenant_id)
+    batches = await failed_with_files(connection, PRINT_BATCH, tenant_id=tenant_id)
+    keys = [pdf_key(tenant_id, item.id) for item in jobs]
+    keys += [key(tenant_id, item.id) for item in batches for key in (batch_pdf_key, batch_zip_key)]
     settings = s3_settings_from_env()
     if not keys or not settings.endpoint_url or not settings.bucket:
         return
@@ -543,3 +551,7 @@ async def _delete_failed_files(connection: Any, tenant_id: UUID) -> None:
             tenant_id,
             exc_info=True,
         )
+        return
+    for table, failed in ((PRINT_JOB, jobs), (PRINT_BATCH, batches)):
+        settled = [item.id for item in failed if item.settled]
+        await mark_files_gone(connection, table, tenant_id=tenant_id, print_ids=settled)

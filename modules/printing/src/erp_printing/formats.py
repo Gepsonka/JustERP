@@ -209,7 +209,8 @@ def default_taken() -> errors.ConflictError:
     """The 409 when two people make a format the default at the same time."""
     return errors.ConflictError(
         "somebody else has just made another print format the default for this entity:"
-        " reload and try again"
+        " reload and try again",
+        code=f"printing.conflict.{ONE_DEFAULT}",
     )
 
 

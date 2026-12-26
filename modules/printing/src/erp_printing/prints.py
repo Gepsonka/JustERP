@@ -13,9 +13,14 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import AsyncIterator, Collection
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from typing import Any, Final, Literal, get_args
 from uuid import UUID
 
+import asyncpg
+from erp_core import errors
 from erp_core.sdk import (
     NOW,
     In,
@@ -27,6 +32,7 @@ from erp_core.sdk import (
     insert,
     register_document_rules,
     update,
+    update_where,
 )
 
 __all__ = [
@@ -35,16 +41,18 @@ __all__ = [
     "PRINT_INPUT",
     "PRINT_JOB",
     "WAIT_MINUTES",
+    "FailedPrint",
     "FailureReason",
     "PrintStoppedError",
     "claim_print",
     "end_overdue",
     "end_print",
     "end_waiting",
+    "failed_with_files",
     "forget_orphaned_input",
     "hold_off_anonymization",
     "keep_input",
-    "recently_failed",
+    "mark_files_gone",
     "take_input",
 ]
 
@@ -77,6 +85,7 @@ PRINT_JOB: Final = Table(
         "pdf_size",
         "error",
         "finished_at",
+        "files_gone_at",
         "modified_at",
         "version",
         "deleted_at",
@@ -101,6 +110,7 @@ PRINT_BATCH: Final = Table(
         "result_mime",
         "error",
         "finished_at",
+        "files_gone_at",
         "requested_by",
         "modified_at",
         "version",
@@ -120,15 +130,48 @@ PRINT_INPUT: Final = Table(
 _WAITING: Final = ("queued", "rendering")
 
 
+#: What new prints and an anonymization lock: the row that says the tenant has
+#: Printing. It is there for whoever prints, and nobody else waits for it but a
+#: change of the module itself. The tenant's own row would be there too, but
+#: tree and fiscal year changes lock that one.
+_GATE_SQL: Final = "SELECT 1 FROM meta.tenant_module WHERE tenant_id = $1 AND module = 'printing'"
+#: Whoever waits longer for a lock gives up: it holds a database connection
+#: meanwhile, and a run lasts as long as its slowest storage call.
+_LOCK_WAIT: Final = "2s"
+
+
+@asynccontextmanager
+async def _short_lock_wait(connection: Any) -> AsyncIterator[None]:
+    """Inside, a statement that waits too long raises ``LockNotAvailableError``.
+
+    That ends the transaction, and with it the setting.
+    """
+    before = await connection.fetchval("SELECT current_setting('lock_timeout')")
+    set_wait = "SELECT set_config('lock_timeout', $1, true)"
+    await connection.execute(set_wait, _LOCK_WAIT)
+    yield
+    await connection.execute(set_wait, before)
+
+
 async def hold_off_anonymization(connection: Any, *, tenant_id: UUID) -> None:
     """Call before reading what a new print will show.
 
     Either the print is queued before an anonymization ends the waiting ones,
-    and is ended with them, or it waits here and reads the new values. Prints
-    do not wait for each other. The tenant's row serves as the lock because it
-    always exists; foreign keys to it are not held up.
+    and is ended with them, or it waits here and reads the new values; a 409
+    when the run takes longer than :data:`_LOCK_WAIT`. Prints do not wait for
+    each other.
     """
-    await connection.execute("SELECT 1 FROM core.tenant WHERE id = $1 FOR SHARE", tenant_id)
+    try:
+        async with _short_lock_wait(connection):
+            await connection.execute(f"{_GATE_SQL} FOR SHARE", tenant_id)
+    except asyncpg.LockNotAvailableError as exc:
+        busy = errors.ConflictError(
+            "Personal data is being anonymized. Try again shortly.",
+            code="printing.error.anonymizing",
+        )
+        # For the client, which has the words in the person's language.
+        busy.details = {"reason": "anonymizing", "retryable": True}
+        raise busy from exc
 
 
 async def keep_input(connection: Any, *, tenant_id: UUID, print_id: UUID, content: Any) -> None:
@@ -147,16 +190,18 @@ async def claim_print(
     """Take a queued print: its row and what it shows; ``None`` when it is taken or ended.
 
     The claim is part of the worker's transaction: an attempt that fails or is
-    cut off leaves the print ``queued``.
+    cut off leaves the print ``queued``. An anonymization may hold the row: the
+    attempt then fails after :data:`_LOCK_WAIT` instead of keeping the worker busy.
     """
-    row = await update(
-        connection,
-        table,
-        print_id,
-        {"status": "rendering", "modified_at": NOW},
-        where={"status": "queued", "deleted_at": None},
-        tenant_id=tenant_id,
-    )
+    async with _short_lock_wait(connection):
+        row = await update(
+            connection,
+            table,
+            print_id,
+            {"status": "rendering", "modified_at": NOW},
+            where={"status": "queued", "deleted_at": None},
+            tenant_id=tenant_id,
+        )
     if row is None:
         return None
     content = await connection.fetchval(
@@ -218,10 +263,10 @@ async def end_waiting(connection: Any, *, tenant_id: UUID) -> None:
     For anonymization (the ``printing.end_waiting`` feature): a print of
     another document can show the person too, so all of them end. One that a
     worker is making right now stops in :func:`take_input`; when the worker is
-    already storing the file, this waits for it. New prints wait until the
-    caller's transaction ends (:func:`hold_off_anonymization`).
+    already storing the file, this waits for it. New prints are held off until
+    the caller's transaction ends (:func:`hold_off_anonymization`).
     """
-    await connection.execute("SELECT 1 FROM core.tenant WHERE id = $1 FOR NO KEY UPDATE", tenant_id)
+    await connection.execute(f"{_GATE_SQL} FOR NO KEY UPDATE", tenant_id)
     for table in (PRINT_JOB, PRINT_BATCH):
         await _give_up(connection, table, tenant_id=tenant_id, minutes=None)
     await delete_where(connection, PRINT_INPUT, {}, tenant_id=tenant_id)
@@ -257,14 +302,39 @@ async def _give_up(
     return ended
 
 
-async def recently_failed(connection: Any, table: Table, *, tenant_id: UUID) -> list[UUID]:
-    """The prints that failed within the last hour: longer than any upload lasts."""
+@dataclass(frozen=True, slots=True)
+class FailedPrint:
+    """A failed print whose files may still be in the storage."""
+
+    id: UUID
+    #: No upload of it can still be under way.
+    settled: bool
+
+
+async def failed_with_files(connection: Any, table: Table, *, tenant_id: UUID) -> list[FailedPrint]:
+    """Failed prints not marked by :func:`mark_files_gone`, the oldest first, a few hundred."""
     rows = await connection.fetch(
-        f"SELECT id FROM {table.name}"  # noqa: S608 - one of the two tables above
-        " WHERE tenant_id = $1 AND status = 'failed' AND finished_at > now() - interval '1 hour'",
+        "SELECT id, finished_at < now() - interval '1 hour' AS settled"  # noqa: S608
+        f" FROM {table.name}"  # one of the two tables above
+        " WHERE tenant_id = $1 AND status = 'failed' AND files_gone_at IS NULL"
+        " ORDER BY finished_at LIMIT 300",
         tenant_id,
     )
-    return [UUID(str(row["id"])) for row in rows]
+    return [FailedPrint(UUID(str(row["id"])), bool(row["settled"])) for row in rows]
+
+
+async def mark_files_gone(
+    connection: Any, table: Table, *, tenant_id: UUID, print_ids: Collection[UUID]
+) -> None:
+    """Write down that the storage holds nothing of these prints any more."""
+    if print_ids:
+        await update_where(
+            connection,
+            table,
+            {"files_gone_at": NOW},
+            {"id": In(list(print_ids))},
+            tenant_id=tenant_id,
+        )
 
 
 async def forget_orphaned_input(connection: Any, *, tenant_id: UUID) -> int:

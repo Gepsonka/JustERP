@@ -12,11 +12,14 @@ import { useSessionStore } from "@justerp/engine";
 type ApiRequestInit = Omit<RequestInit, "headers"> & { headers?: Record<string, string> };
 export class PrintingApiError extends Error {
   readonly status: number;
+  /** What the API calls this refusal, when the screen has its own words for it. */
+  readonly reason: string | null;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, reason: string | null = null) {
     super(message);
     this.name = "PrintingApiError";
     this.status = status;
+    this.reason = reason;
   }
 }
 
@@ -173,11 +176,16 @@ async function request(
   }
   if (!response.ok) {
     // `detail` says what is wrong here; `title` only names the kind of error.
-    const { detail, title } = (body ?? {}) as { detail?: unknown; title?: unknown };
+    const { detail, title, details } = (body ?? {}) as {
+      detail?: unknown;
+      title?: unknown;
+      details?: { reason?: unknown } | null;
+    };
     const message = [detail, title].find((text) => typeof text === "string" && text !== "");
     throw new PrintingApiError(
       response.status,
       typeof message === "string" ? message : `printing API: HTTP ${response.status}`,
+      typeof details?.reason === "string" ? details.reason : null,
     );
   }
   return body;

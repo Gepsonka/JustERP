@@ -177,8 +177,7 @@ async def test_two_defaults_at_the_same_time(
         refused = asyncio.create_task(_second())
         assert await waits_for_a_lock(refused)
     problem = await refused
-    if with_old or not record:
-        assert "somebody else" in problem["detail"]
+    assert "Somebody else" in problem["detail"]
     assert await _defaults(shop) == [(CUSTOMER, "Mine 1")]
 
 

@@ -25,6 +25,7 @@ columns:
     type: select
     options: { choices: [template_error, too_heavy, unavailable, no_file, expired] }
   - { name: finished_at, type: datetime }
+  - { name: files_gone_at, type: datetime } # as on a print job
   - { name: requested_by, type: uuid }
 checks:
   - name: ck_print_batch_entity_key_length

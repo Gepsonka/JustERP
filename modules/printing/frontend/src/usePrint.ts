@@ -89,10 +89,13 @@ export function usePrint<T extends Progress>(refresh: (print: T) => Promise<T>):
       setCurrent(print);
       await follow(print);
     } catch (caught) {
-      end(
-        "failed",
-        caught instanceof PrintingApiError ? caught.message : t("printing.jobs.request_failed"),
-      );
+      if (!(caught instanceof PrintingApiError)) {
+        end("failed", t("printing.jobs.request_failed"));
+      } else if (caught.reason === "anonymizing") {
+        end("failed", t("printing.error.anonymizing"));
+      } else {
+        end("failed", caught.message);
+      }
     }
   }
 

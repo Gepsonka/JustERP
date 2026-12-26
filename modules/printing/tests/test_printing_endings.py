@@ -7,6 +7,8 @@ import json
 import logging
 import threading
 import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -15,12 +17,13 @@ import asyncpg
 import pytest
 from erp_core.data import TenantConnection
 from erp_core.storage import get_s3_client, s3_settings_from_env
-from erp_printing import api, jobs
-from erp_printing.files import pdf_key, store_file
+from erp_printing import api, jobs, prints
+from erp_printing.files import batch_zip_key, pdf_key, store_file
 from erp_printing.pdf import PdfUnavailableError
-from erp_printing.prints import WAIT_MINUTES, end_waiting
+from erp_printing.prints import WAIT_MINUTES, end_waiting, hold_off_anonymization
 from printing_helpers import (
     ADMIN_DSN,
+    API,
     CUSTOMER,
     DEAD_STORAGE,
     Shop,
@@ -244,8 +247,9 @@ async def _start_print(shop: Shop, kind: str, format_id: str, customer_id: str) 
 
 @pytest.mark.parametrize("kind", ["single", "batch", "list"])
 async def test_a_print_asked_for_during_an_anonymization_shows_the_new_values(
-    shop: Shop, kind: str
+    shop: Shop, monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
+    monkeypatch.setattr(prints, "_LOCK_WAIT", "60s")  # the commit comes in time, on any machine
     customer = await shop.customer(phone=SECRET)
     made = await shop.format()
     async with shop.db.transaction():
@@ -290,6 +294,65 @@ async def test_an_anonymization_ends_a_print_that_is_being_asked_for(
     await anonymized
     assert await shop.waiting_input() == 0
     ended = await (shop.job if kind == "single" else shop.batch)(shop.admin, print_id)
+    assert (ended["status"], ended["error"]) == ("failed", "expired")
+
+
+@asynccontextmanager
+async def _anonymizing(shop: Shop) -> AsyncIterator[None]:
+    """A run that has ended the waiting prints and has not committed yet."""
+    async with shop.db.transaction():
+        await end_waiting(TenantConnection(shop.db, shop.tenant_id), tenant_id=shop.tenant_id)
+        yield
+
+
+@pytest.mark.parametrize("language", ["en", "hu"])
+@pytest.mark.parametrize("kind", ["formats/{format}/render", "batches/render", "lists/render"])
+async def test_a_print_does_not_wait_long_for_an_anonymization(
+    shop: Shop, kind: str, language: str
+) -> None:
+    """It holds a database connection while it waits, and there are few of them."""
+    customer, made = await shop.customer(), await shop.format()
+    body = {
+        "formats/{format}/render": {"entity": CUSTOMER, "document_id": customer["id"]},
+        "batches/render": {"entity": CUSTOMER, "document_ids": [customer["id"]]},
+        "lists/render": {"entity": CUSTOMER},
+    }[kind]
+    path = f"{API}/{kind.format(format=made['id'])}"
+    async with _anonymizing(shop), asyncio.timeout(30):
+        refused = await shop.call(
+            shop.seller, "POST", path, status=409, json=body, headers={"accept-language": language}
+        )
+    assert {"en": "being anonymized", "hu": "anonimizálása"}[language] in refused["detail"]
+    assert refused["details"]["reason"] == "anonymizing"
+    # The run is over: the same request works.
+    await shop.call(shop.seller, "POST", path, status=202, json=body)
+
+
+async def test_the_limit_ends_with_the_statement(shop: Shop) -> None:
+    async with shop.db.transaction():
+        await shop.db.execute("SET LOCAL lock_timeout = '7s'")
+        await hold_off_anonymization(shop.db, tenant_id=shop.tenant_id)
+        assert await shop.db.fetchval("SHOW lock_timeout") == "7s"
+
+
+async def test_an_anonymization_holds_up_nothing_but_prints(shop: Shop) -> None:
+    """Tree and fiscal year changes lock the tenant's row; they must not wait for a run."""
+    other = await asyncpg.connect(ADMIN_DSN)
+    try:
+        async with _anonymizing(shop), other.transaction():
+            await other.execute(
+                "SELECT 1 FROM core.tenant WHERE id = $1 FOR NO KEY UPDATE NOWAIT", shop.tenant_id
+            )
+    finally:
+        await other.close()
+
+
+async def test_a_worker_does_not_wait_long_for_an_anonymization(shop: Shop) -> None:
+    """Every waiting print would otherwise keep one of its slots until the run ends."""
+    job, _format, _customer = await _queued(shop)
+    async with _anonymizing(shop), asyncio.timeout(30):
+        assert await attempt(shop.tenant_id, job["job_id"]) == "retry"
+    ended = await shop.job(shop.admin, job["job_id"])
     assert (ended["status"], ended["error"]) == ("failed", "expired")
 
 
@@ -376,6 +439,80 @@ async def test_the_file_of_a_worker_that_died_after_storing_is_deleted(shop: Sho
     assert await _files(shop, left["job_id"]) == []
     # A finished print keeps its file.
     assert len(await _files(shop, done["job_id"])) == 1
+
+
+async def _failed_with_file(shop: Shop, *, batch: bool) -> tuple[str, str]:
+    """A failed print whose worker had stored the file: its id and table."""
+    job, _format, customer_id = await _queued(shop)
+    print_id, table, key = job["job_id"], "printing.print_job", pdf_key
+    if batch:
+        print_id = (await shop.render_batch(shop.admin, [customer_id], mode="zip"))["batch_id"]
+        table, key = "printing.print_batch", batch_zip_key
+    settings, stored_as = s3_settings_from_env(), key(shop.tenant_id, UUID(print_id))
+    store_file(settings, stored_as, b"file", content_type="application/pdf")
+    await end_waiting(TenantConnection(shop.db, shop.tenant_id), tenant_id=shop.tenant_id)
+    return print_id, table
+
+
+async def _failed_long_ago(shop: Shop, table: str, print_id: str, *, minutes: int) -> None:
+    await shop.db.execute(
+        f"UPDATE {table} SET finished_at = now() - make_interval(mins => $2)"  # noqa: S608
+        " WHERE id = $1::text::uuid",
+        print_id,
+        minutes,
+    )
+
+
+@pytest.mark.parametrize("batch", [False, True])
+async def test_a_file_is_deleted_however_late_the_clean_up_comes(shop: Shop, batch: bool) -> None:
+    print_id, table = await _failed_with_file(shop, batch=batch)
+    await _failed_long_ago(shop, table, print_id, minutes=3 * 24 * 60)
+    assert len(await _files(shop, print_id)) == 1
+    await _clean_up(shop)
+    assert await _files(shop, print_id) == []
+    gone = f"SELECT files_gone_at IS NOT NULL FROM {table} WHERE id = $1::text::uuid"  # noqa: S608
+    assert await shop.db.fetchval(gone, print_id)
+
+
+async def test_a_print_is_marked_only_when_its_file_is_surely_gone(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    print_id, table = await _failed_with_file(shop, batch=False)
+    asked: list[int] = []
+
+    async def _marked_after_clean_up() -> bool:
+        await _clean_up(shop)
+        gone = f"SELECT files_gone_at IS NOT NULL FROM {table} WHERE id = $1::text::uuid"  # noqa: S608
+        return bool(await shop.db.fetchval(gone, print_id))
+
+    # An upload may still be under way.
+    await _failed_long_ago(shop, table, print_id, minutes=30)
+    assert not await _marked_after_clean_up()
+    await _failed_long_ago(shop, table, print_id, minutes=90)
+    with monkeypatch.context() as broken:
+        broken.setenv("S3_ENDPOINT_URL", DEAD_STORAGE)
+        assert not await _marked_after_clean_up()
+    assert await _marked_after_clean_up()
+    # Then the storage is not asked about it again.
+    monkeypatch.setattr(jobs, "delete_files", lambda _settings, keys: asked.append(len(keys)))
+    await _clean_up(shop)
+    assert asked == []
+
+
+async def test_the_log_does_not_quote_a_value_the_database_refused(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    job, _format, _customer = await _queued(shop)
+
+    async def _refused(connection: Any, **_: Any) -> None:
+        await connection.execute(f"SELECT '{SECRET}'::int")
+
+    monkeypatch.setattr(jobs, "load_version", _refused)
+    with caplog.at_level(logging.DEBUG, logger="erp_printing"):
+        await work(shop.tenant_id, job["job_id"])
+    assert (await shop.job(shop.admin, job["job_id"]))["error"] == "no_file"
+    assert "InvalidTextRepresentationError" in caplog.text
+    assert SECRET not in caplog.text
 
 
 async def test_the_clean_up_ends_prints_also_without_a_storage(

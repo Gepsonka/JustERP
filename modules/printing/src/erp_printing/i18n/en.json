@@ -58,6 +58,8 @@
   "printing.PrintJob.fields.status.options.rendering": "Rendering",
   "printing.PrintJob.label": "Print Job",
   "printing.batch.ready": "{count, plural, one {# document is ready to download.} other {# documents are ready to download.}}",
+  "printing.conflict.uq_print_format_one_default": "Somebody else has just made another print format the default for this entity. Reload and try again.",
+  "printing.error.anonymizing": "Personal data is being anonymized. Try again shortly.",
   "printing.jobs.check_again": "Check again",
   "printing.jobs.error.expired": "The print waited too long or was stopped. Try again.",
   "printing.jobs.error.no_file": "The file could not be made or stored. Try again in a few minutes.",

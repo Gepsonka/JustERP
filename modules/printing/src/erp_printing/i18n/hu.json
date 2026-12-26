@@ -58,6 +58,8 @@
   "printing.PrintJob.fields.status.options.rendering": "Készül",
   "printing.PrintJob.label": "Nyomtatási feladat",
   "printing.batch.ready": "{count, plural, other {# dokumentum letölthető.}}",
+  "printing.conflict.uq_print_format_one_default": "Valaki más épp most egy másik nyomtatási formátumot tett alapértelmezetté ehhez a dokumentumtípushoz. Töltse újra az oldalt, és próbálja újra.",
+  "printing.error.anonymizing": "A személyes adatok anonimizálása folyamatban van. Próbálja újra rövidesen.",
   "printing.jobs.check_again": "Ellenőrzés újra",
   "printing.jobs.error.expired": "A nyomtatás túl sokáig várakozott, vagy leállították. Próbálja újra.",
   "printing.jobs.error.no_file": "A fájlt nem sikerült elkészíteni vagy tárolni. Próbálja újra néhány perc múlva.",

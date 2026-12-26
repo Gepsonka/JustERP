@@ -104,7 +104,8 @@ anonymization itself cannot touch.
 With the Print Formats module enabled, the run also ends every print of the
 tenant that has no file yet, because it would still show the old values; a
 print of another document can show the person too. Whoever asked for one reads
-that it was stopped, and prints again. The run can take up to half a minute
+that it was stopped, and prints again. Whoever asks for a print while the run is
+still working is told so, and tries again shortly. The run can take up to half a minute
 longer when a file is just being stored.
 
 Attachments are deleted only when the scope explicitly asks. Scopes

@@ -128,6 +128,8 @@ No stable prefix: serves under `/api/v1/m/printing`.
     `unavailable`, `no_file`, `expired`), no longer the text of an exception.
   - Making a format the default is a 409 when somebody else just did the same
     for another format of the entity.
+  - Asking for a print is a 409 with `details.reason` = `anonymizing` while
+    personal data of the tenant is being anonymized.
   - A job belongs to the person who asked for it. A finished job or batch is a
     404 for a person who may no longer read or print what it shows. Download
     links last five minutes.
