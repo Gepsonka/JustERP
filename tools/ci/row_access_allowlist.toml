@@ -46,6 +46,12 @@ reason = "Amending copies the rows of a document that was loaded through the rea
 findings = 1
 
 [[allow]]
+path = "apps/api/src/erp_api/resource/children.py"
+scope = "_has_child_rows"
+reason = "Asks whether such a copy has any rows, for the same document the amendment has already loaded."
+findings = 1
+
+[[allow]]
 path = "apps/api/src/erp_api/resource/lifecycle.py"
 scope = "_lock_version_for_action"
 reason = "Locks a document that _load_for_action just read under the caller's rules, and refuses child types there."
