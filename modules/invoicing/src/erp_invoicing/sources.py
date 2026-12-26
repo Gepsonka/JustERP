@@ -9,9 +9,10 @@ line counts against the order line that line delivers/receives too
 stored data). The open remainder is the source quantity minus the
 quantity billed by every non-cancelled invoice (drafts allocate,
 cancelled invoices free their quantities) minus what this invoice adds.
-The check runs at submit time, locks the source rows first so two
-concurrent invoices cannot both bill the same remainder, and refuses a
-total above the source quantity with a clear error.
+Drafting from a source and submitting both lock the source rows before
+they read the remainder (:func:`lock_source_lines`), so two concurrent
+invoices cannot both take it, and refuse a quantity above it with an error
+that says which drafts are in the way (issue #456).
 
 One :class:`SourceSpec` describes each of the four sources (sales
 order/delivery, purchase order/receipt), so the open-line queries, the
@@ -27,14 +28,15 @@ summed in Python per source line, in one query per check.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from typing import Any, Final, Literal
 from uuid import UUID
 
 import asyncpg
 from erp_core import errors
+from erp_core.competing_drafts import NO_DRAFTS
 from erp_core.services import get_service_registry
 
 from erp_invoicing.kinds import (
@@ -54,13 +56,18 @@ __all__ = [
     "SALES_ORDER",
     "SOURCES",
     "SUPPLIER",
+    "Billed",
     "BilledLine",
     "DocumentLevel",
+    "OpenLines",
+    "OverBilledError",
     "SourceSpec",
     "billed_lines",
     "billed_quantities",
     "document_source",
     "item_names",
+    "lock_source",
+    "lock_source_lines",
     "open_lines",
     "parse_id",
     "party_name",
@@ -245,6 +252,44 @@ def source_for(name: str) -> SourceSpec:
     return SOURCES[name]
 
 
+class OverBilledError(errors.ValidationError):
+    """More of a source line than it has left to invoice.
+
+    ``drafts`` are the invoice drafts that already bill the line. Whether the
+    caller may see their names is asked where the request is known.
+    """
+
+    def __init__(
+        self,
+        source: str,
+        *,
+        field: str,
+        left: Decimal,
+        line: UUID | None = None,
+        drafts: Collection[UUID] = (),
+    ) -> None:
+        """``source`` is the label of the document the line is in."""
+        left = max(left, Decimal(0))
+        super().__init__(
+            f"Invalid invoice: the quantity over-bills the {source} line",
+            field_errors=[
+                {
+                    "field": field,
+                    "code": "invoicing.error.only_left",
+                    "message": f"only {left} left to invoice",
+                }
+            ],
+            code="invoicing.error.over_billed",
+            params={
+                "source": source.replace(" ", "_"),
+                "left": f"{left.normalize():f}",
+                **NO_DRAFTS,
+            },
+        )
+        self.line = line
+        self.drafts = tuple(drafts)
+
+
 def parse_id(value: object, *, field: str) -> UUID | None:
     """Parse an optional UUID text column (400 when malformed)."""
     if value is None:
@@ -258,22 +303,79 @@ def parse_id(value: object, *, field: str) -> UUID | None:
         ) from exc
 
 
+async def lock_source_lines(
+    connection: asyncpg.Connection,
+    *,
+    tenant_id: UUID,
+    spec: SourceSpec,
+    order_ids: Collection[UUID],
+    document_ids: Collection[UUID],
+    services: Any = None,
+) -> None:
+    """Hold the source lines until the transaction ends.
+
+    Always the order lines first, then the delivery/receipt lines, each in id
+    order. Everything that bills a source locks through here, so no two
+    requests can hold what the other one waits for.
+    """
+    service = source_service(spec, services)
+    await service.lock_lines(connection, tenant_id=tenant_id, level="order", ids=order_ids)
+    await service.lock_lines(connection, tenant_id=tenant_id, level="document", ids=document_ids)
+
+
+async def lock_source(
+    connection: asyncpg.Connection,
+    *,
+    tenant_id: UUID,
+    spec: SourceSpec,
+    source_id: UUID,
+    services: Any = None,
+) -> None:
+    """Hold every line a conversion of ``source_id`` can bill.
+
+    Check the source and the caller's rights before, so that nothing is locked
+    for a request that is refused anyway, and again after: what is read then
+    includes whatever the requests before this one did.
+    """
+    lines = await source_service(spec, services).lines_of(
+        connection, tenant_id=tenant_id, level=spec.level, parent_id=source_id
+    )
+    ids = [line.id for line in lines]
+    await lock_source_lines(
+        connection,
+        tenant_id=tenant_id,
+        spec=spec,
+        order_ids=(
+            [line.order_line for line in lines if line.order_line is not None]
+            if spec.document_level
+            else ids
+        ),
+        document_ids=ids if spec.document_level else (),
+        services=services,
+    )
+
+
 def select_open_lines(
-    remaining: Sequence[Mapping[str, object]],
+    spec: SourceSpec,
+    still_open: OpenLines,
     requested: Sequence[Mapping[str, object]] | None,
 ) -> list[dict[str, object]]:
     """Pick the lines to invoice: every open line, or an explicit selection.
 
     ``requested`` entries name a source line in ``line`` and a quantity;
-    an unknown or fully billed line and a quantity above the open
-    remainder are refused with a 400. Without a selection every open line
+    a quantity above the open remainder is refused with an
+    :class:`OverBilledError`, also when nothing is open, and a line of another
+    document as unknown. Without a selection every open line
     is billed at exactly its open remainder, never the source line's
     original quantity (a partial invoice may already have consumed part
     of it).
     """
     if requested is None:
-        return [{**row, "qty": to_decimal(row["remaining"])} for row in remaining]
-    wanted: dict[UUID, Decimal] = {}
+        return [{**row, "qty": to_decimal(row["remaining"])} for row in still_open.lines]
+    by_id = {UUID(str(row["id"])): row for row in still_open.lines}
+    label = spec.document.label if spec.document is not None else spec.order_label
+    seen: set[UUID] = set()
+    picked: list[dict[str, object]] = []
     for index, item in enumerate(requested):
         try:
             line_id = UUID(str(item.get("line")))
@@ -282,7 +384,7 @@ def select_open_lines(
                 f"Invalid lines[{index}]: line is not a valid id",
                 field_errors=[{"field": f"lines[{index}].line", "message": "not a valid id"}],
             ) from exc
-        if line_id in wanted:
+        if line_id in seen:
             raise errors.ValidationError(
                 f"Invalid lines[{index}]: the source line is repeated",
                 field_errors=[{"field": f"lines[{index}].line", "message": "line appears twice"}],
@@ -295,21 +397,24 @@ def select_open_lines(
                     {"field": f"lines[{index}].qty", "message": "must be greater than zero"}
                 ],
             )
-        wanted[line_id] = qty
-    by_id = {UUID(str(row["id"])): row for row in remaining}
-    picked: list[dict[str, object]] = []
-    for line_id, qty in wanted.items():
+        seen.add(line_id)
+        if line_id not in still_open.drafts:
+            raise errors.ValidationError(
+                f"Invalid lines[{index}]: not a line of the {label}",
+                field_errors=[
+                    {
+                        "field": f"lines[{index}].line",
+                        "code": "invoicing.error.unknown_source_line",
+                        "message": f"not a line of the {label}",
+                    }
+                ],
+                code="invoicing.error.unknown_source_line",
+                params={"source": label.replace(" ", "_"), "line": index + 1},
+            )
         row = by_id.get(line_id)
-        if row is None:
-            raise errors.ValidationError(
-                f"Source line {line_id} has nothing left to invoice",
-                field_errors=[{"field": "lines", "message": "source line is closed or unknown"}],
-            )
-        if qty > to_decimal(row["remaining"]):
-            raise errors.ValidationError(
-                f"Source line {line_id} bills {qty} but only {row['remaining']} is open",
-                field_errors=[{"field": "lines", "message": "quantity exceeds the open remainder"}],
-            )
+        left = to_decimal(row["remaining"]) if row is not None else Decimal(0)
+        if row is None or qty > left:
+            raise OverBilledError(label, field=f"lines[{index}].qty", left=left, line=line_id)
         picked.append({**row, "qty": qty})
     return picked
 
@@ -359,6 +464,16 @@ async def item_names(
     return {str(item_id): str(info.item_name) for item_id, info in found.items()}
 
 
+@dataclass(slots=True)
+class Billed:
+    """What non-cancelled invoices bill, by source line id."""
+
+    order: dict[UUID, Decimal] = field(default_factory=dict)
+    document: dict[UUID, Decimal] = field(default_factory=dict)
+    #: The drafts among those invoices, for order and document lines alike.
+    drafts: dict[UUID, set[UUID]] = field(default_factory=dict)
+
+
 async def billed_quantities(
     connection: asyncpg.Connection,
     *,
@@ -368,10 +483,9 @@ async def billed_quantities(
     document_ids: Sequence[UUID] = (),
     exclude_invoice: UUID | None = None,
     services: Any = None,
-) -> tuple[dict[UUID, Decimal], dict[UUID, Decimal]]:
-    """Quantities billed by non-cancelled invoices: ``(per order line, per document line)``."""
-    billed_order: dict[UUID, Decimal] = {}
-    billed_document: dict[UUID, Decimal] = {}
+) -> Billed:
+    """The quantities that non-cancelled invoices bill of the given lines."""
+    billed = Billed()
     for line in await billed_lines(
         connection,
         tenant_id=tenant_id,
@@ -382,11 +496,16 @@ async def billed_quantities(
         services=services,
     ):
         qty = to_decimal(line.row["qty"])
-        if line.order is not None:
-            billed_order[line.order] = billed_order.get(line.order, Decimal(0)) + qty
-        if line.document is not None:
-            billed_document[line.document] = billed_document.get(line.document, Decimal(0)) + qty
-    return billed_order, billed_document
+        for totals, source_line in (
+            (billed.order, line.order),
+            (billed.document, line.document),
+        ):
+            if source_line is None:
+                continue
+            totals[source_line] = totals.get(source_line, Decimal(0)) + qty
+            if int(line.row["invoice_docstatus"]) == 0:
+                billed.drafts.setdefault(source_line, set()).add(line.row["parent_id"])
+    return billed
 
 
 @dataclass(frozen=True, slots=True)
@@ -435,7 +554,8 @@ async def billed_lines(
         return []
     kind = spec.invoice_kind
     rows = await connection.fetch(
-        f"SELECT il.*, i.currency_code, il.{billing.order_line_field} AS order_ref,"
+        "SELECT il.*, i.currency_code, i.docstatus AS invoice_docstatus,"
+        f" il.{billing.order_line_field} AS order_ref,"
         f" il.{document.line_field} AS document_ref"
         f" FROM {kind.line_table} il"
         f" JOIN {kind.parent_table} i ON i.id = il.parent_id AND i.tenant_id = il.tenant_id"
@@ -463,6 +583,15 @@ async def billed_lines(
             )
         )
     return billed
+
+
+@dataclass(frozen=True, slots=True)
+class OpenLines:
+    """The lines of a source that can still be invoiced."""
+
+    lines: list[dict[str, object]]
+    #: Every line of the source, closed ones included, with the drafts that bill it.
+    drafts: dict[UUID, set[UUID]]
 
 
 def _open_line(line: Any, *, order: Any | None, remaining: Decimal) -> dict[str, object]:
@@ -494,12 +623,12 @@ async def _order_lines(
     spec: SourceSpec,
     order_id: UUID,
     services: Any = None,
-) -> list[dict[str, object]]:
+) -> OpenLines:
     """Order lines with the quantity still open for invoicing (derived links counted)."""
     lines = await source_service(spec, services).lines_of(
         connection, tenant_id=tenant_id, level="order", parent_id=order_id
     )
-    billed, _ = await billed_quantities(
+    billed = await billed_quantities(
         connection,
         tenant_id=tenant_id,
         spec=spec,
@@ -508,12 +637,12 @@ async def _order_lines(
     )
     open_lines: list[dict[str, object]] = []
     for line in lines:
-        remaining = to_decimal(line.qty) - billed.get(line.id, Decimal(0))
+        remaining = to_decimal(line.qty) - billed.order.get(line.id, Decimal(0))
         if remaining > 0:
             open_lines.append(
                 {**_open_line(line, order=None, remaining=remaining), "linked_order": line.id}
             )
-    return open_lines
+    return OpenLines(open_lines, {line.id: billed.drafts.get(line.id, set()) for line in lines})
 
 
 async def _document_lines(
@@ -523,7 +652,7 @@ async def _document_lines(
     spec: SourceSpec,
     document_id: UUID,
     services: Any = None,
-) -> list[dict[str, object]]:
+) -> OpenLines:
     """Delivery/receipt lines with the quantity open on both levels.
 
     A line's open quantity is the smaller of what is unbilled on the
@@ -540,7 +669,7 @@ async def _document_lines(
     )
     links = [line.order_line for line in lines if line.order_line is not None]
     orders = await service.lines(connection, tenant_id=tenant_id, level="order", ids=links)
-    billed_order, billed_document = await billed_quantities(
+    billed = await billed_quantities(
         connection,
         tenant_id=tenant_id,
         spec=spec,
@@ -549,11 +678,15 @@ async def _document_lines(
         services=services,
     )
     open_lines: list[dict[str, object]] = []
+    drafts: dict[UUID, set[UUID]] = {}
     for line in lines:
-        remaining = to_decimal(line.qty) - billed_document.get(line.id, Decimal(0))
+        drafts[line.id] = billed.drafts.get(line.id, set()) | billed.drafts.get(
+            line.order_line, set()
+        )
+        remaining = to_decimal(line.qty) - billed.document.get(line.id, Decimal(0))
         order = orders.get(line.order_line) if line.order_line is not None else None
         if order is not None:
-            order_remaining = to_decimal(order.qty) - billed_order.get(order.id, Decimal(0))
+            order_remaining = to_decimal(order.qty) - billed.order.get(order.id, Decimal(0))
             remaining = min(remaining, order_remaining)
         if remaining <= 0:
             continue
@@ -563,7 +696,7 @@ async def _document_lines(
                 "linked_order": line.order_line,
             }
         )
-    return open_lines
+    return OpenLines(open_lines, drafts)
 
 
 async def open_lines(
@@ -573,7 +706,7 @@ async def open_lines(
     spec: SourceSpec,
     source_id: UUID,
     services: Any = None,
-) -> list[dict[str, object]]:
+) -> OpenLines:
     """Open lines of one source document (order, delivery note or receipt)."""
     if spec.document_level:
         return await _document_lines(

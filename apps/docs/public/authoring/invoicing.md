@@ -109,14 +109,31 @@ line that document line fulfils: the submit path derives the effective
 order line server-side (its own order link when present, else the
 delivery/receipt line's link) and never trusts the stored shape. It
 sums every non-cancelled invoice line against both source lines
-(drafts allocate; cancelled invoices free their quantity), locks all
-referenced order and document rows `FOR UPDATE` in id order so
-concurrent submits serialize, and refuses a total above either
-quantity. The open-line queries use the same derived expression, so an
+(drafts allocate; cancelled invoices free their quantity) and refuses a
+total above either quantity. The conversion routes, a new invoice and the
+submit path lock the referenced rows `FOR UPDATE`, always the order lines
+before the delivery/receipt lines and each in id order. A new invoice does
+this in `before_insert`, before it takes its number, because a gap-free
+number is a lock too. So concurrent requests wait for each other and see
+each other's drafts, and requests for one invoice each do not deadlock. A
+request that writes several invoices still can, for example a bulk create
+with a gap-free series: it then answers the retryable 409. A conversion
+checks the source, its state and the caller's rights before it locks
+anything, and again afterwards. The open-line queries use the same derived expression, so an
 order conversion sees quantities billed through a delivery-only
-invoice. The conversion routes pre-check the same rule for a clear
-409/400, but the submit hook is authoritative. Source links are plain
+invoice. The conversion routes check the same rule and answer 409 or 400,
+but the submit hook is authoritative. Refusals name the drafts that take
+up the quantity, if the caller may read them. Source links are plain
 data, not links: the optional modules may be absent from the build.
+
+An invoice with a total of zero submits only when every line has the terms
+of the source line it bills: currency, rate and discount. These are the
+terms of the delivery or receipt line if that has a price, otherwise those
+of the order line (a receipt has its order's currency). The same terms decide
+whether a line takes its share of the source's amounts. The invoice has no ledger entries (the
+posting date must still be open, see `check_posting_date` in [Posting to
+the general ledger](./accounting.md#a-document-with-nothing-to-post)), and
+its status goes straight to `Paid`.
 
 ## Outstanding amounts and payments
 

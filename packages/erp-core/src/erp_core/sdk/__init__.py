@@ -63,7 +63,10 @@ Surface:
   with the module's own message (:mod:`erp_core.hooks`);
 - **the order of a list as SQL** (since 1.10.0) — ``order_sql`` on
   :class:`SortPlan`, which lets the query use the sort's index;
-- **queries that rename their table** (since 1.11.0) — ``read_spec(...,
+- **the rows of a new document** (since 1.11.0) — ``new_rows`` on
+  :class:`HookContext`, for a ``before_insert`` hook that locks what they
+  refer to;
+- **queries that rename their table** (since 1.12.0) — ``read_spec(...,
   alias=...)``, whose filters and sorts then use that name, and
   :func:`erp_core.sdk.query.resolve_link_column` for the field of a linked
   document as a column;

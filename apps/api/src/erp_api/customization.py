@@ -316,7 +316,7 @@ async def list_custom_fields(
     await _require_read(entity, ctx, tx)
     rows = await tx.connection.fetch(
         "select payload, is_orphaned from meta.customization"
-        " where tenant_id = $3::uuid and target = $1 and kind = $2 order by created_at",
+        " where tenant_id = $3::uuid and target = $1 and kind = $2 order by created_at, id",
         entity,
         _CUSTOMIZATION_KIND,
         ctx.tenant_id,
@@ -892,7 +892,7 @@ async def list_customizations(
     if kind is not None:
         query += " and kind = $3"
         args.append(kind)
-    query += " order by created_at"
+    query += " order by created_at, id"
     rows = await tx.connection.fetch(query, *args)
     items: list[CustomizationItem] = []
     for row in rows:
@@ -977,7 +977,7 @@ async def update_view_patch(
     view_key = _view_key(entity, view)
     rows = await tx.connection.fetch(
         "select id, payload, is_orphaned from meta.customization"
-        " where tenant_id = $3::uuid and target = $1 and kind = $2 order by created_at",
+        " where tenant_id = $3::uuid and target = $1 and kind = $2 order by created_at, id",
         view_key,
         _VIEW_PATCH_KIND,
         ctx.tenant_id,
@@ -1287,7 +1287,7 @@ async def list_orphans(
         "select id, kind, target, payload, is_orphaned, orphan_reason"
         " from meta.customization where tenant_id = $2::uuid"
         " and (target = $1 or target like $1 || '.%')"
-        " and (is_orphaned or kind = 'workflow') order by created_at",
+        " and (is_orphaned or kind = 'workflow') order by created_at, id",
         entity,
         ctx.tenant_id,
     )
@@ -1395,7 +1395,7 @@ async def list_string_overrides(
     await _require_tenant_admin(ctx)
     rows = await tx.connection.fetch(
         "select id, target, payload from meta.customization"
-        " where tenant_id = $1::uuid and kind = 'string_override' order by created_at",
+        " where tenant_id = $1::uuid and kind = 'string_override' order by created_at, id",
         ctx.tenant_id,
     )
     return [_string_override_to_response(row) for row in rows]

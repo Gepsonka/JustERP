@@ -772,8 +772,12 @@ async def refresh_orphan_flags(connection: asyncpg.Connection) -> dict[str, list
         "select tenant_id, module from meta.tenant_module where state = 'enabled'"
     ):
         enabled.setdefault(str(row["tenant_id"]), set()).add(str(row["module"]))
+    # A workflow is judged on the compiled entity, so on the flags of the other
+    # rows: they come first. An override not flagged yet would break the entity,
+    # and a working workflow would be flagged for it (#503).
     rows = await connection.fetch(
         "select id, tenant_id, target, kind, payload, is_orphaned from meta.customization"
+        " order by kind = 'workflow', tenant_id, created_at, id"
     )
     orphaned: list[dict[str, Any]] = []
     revived: list[dict[str, Any]] = []

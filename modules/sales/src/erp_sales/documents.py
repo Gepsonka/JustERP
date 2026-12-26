@@ -27,8 +27,9 @@ from uuid import UUID
 
 import asyncpg
 from erp_core import errors
+from erp_core.competing_drafts import competing_drafts
 from erp_core.line_amounts import LineAmounts, LinePart, part_amounts
-from erp_core.sdk import NOW, Table, update
+from erp_core.sdk import NOW, EngineHandle, Table, update
 from erp_core.services import get_service_registry
 
 from erp_sales.pricing import PRICING_SERVICE, DefaultPricingService
@@ -54,6 +55,9 @@ __all__ = [
     "DocumentKind",
     "currency_rounding",
     "delivered_per_order_line",
+    "drafts_delivering",
+    "lock_order_lines",
+    "over_delivered",
     "recalculate_totals",
     "undelivered_lines",
 ]
@@ -466,6 +470,83 @@ async def delivered_per_order_line(
         exclude_note_id,
     )
     return {UUID(str(row["order_line"])): Decimal(str(row["qty"])) for row in rows}
+
+
+async def lock_order_lines(connection: asyncpg.Connection, tenant_id: UUID, order_id: UUID) -> None:
+    """Hold the lines of an order, in id order, until the transaction ends.
+
+    Every new delivery note locks the order lines it takes from
+    (:class:`_OrderShares`). Call this before counting what is left, so that
+    simultaneous requests see each other's notes (issue #456).
+    """
+    await connection.fetch(
+        "SELECT id FROM sales.sales_order_line"
+        " WHERE tenant_id = $1 AND parent_id = $2 AND parent_field = 'lines'"
+        " AND deleted_at IS NULL ORDER BY id FOR UPDATE",
+        tenant_id,
+        order_id,
+    )
+
+
+async def drafts_delivering(
+    connection: asyncpg.Connection,
+    tenant_id: UUID,
+    order_id: UUID,
+    *,
+    order_line: UUID | None = None,
+    exclude_note_id: UUID | None = None,
+) -> list[UUID]:
+    """The draft delivery notes that take from an order, or from one line of it."""
+    rows = await connection.fetch(
+        "SELECT DISTINCT n.id FROM sales.delivery_note n"
+        " JOIN sales.delivery_note_line l ON l.parent_id = n.id AND l.tenant_id = n.tenant_id"
+        " WHERE n.tenant_id = $1 AND n.sales_order = $2 AND n.docstatus = 0"
+        " AND n.deleted_at IS NULL AND l.deleted_at IS NULL"
+        " AND l.sales_order_line IS NOT NULL"
+        " AND ($3::uuid IS NULL OR l.sales_order_line = $3)"
+        " AND ($4::uuid IS NULL OR n.id <> $4)",
+        tenant_id,
+        order_id,
+        order_line,
+        exclude_note_id,
+    )
+    return [row["id"] for row in rows]
+
+
+async def over_delivered(
+    engine: EngineHandle,
+    order_id: UUID,
+    order_line: UUID,
+    *,
+    message: str,
+    field: str,
+    left: Decimal,
+    exclude_note_id: UUID | None = None,
+) -> errors.ValidationError:
+    """The refusal of more than ``order_line`` has left, naming the drafts in the way."""
+    left = max(left, Decimal(0))
+    drafts = await drafts_delivering(
+        engine.tx.connection,
+        engine.tenant_id,
+        order_id,
+        order_line=order_line,
+        exclude_note_id=exclude_note_id,
+    )
+    return errors.ValidationError(
+        message,
+        field_errors=[
+            {
+                "field": field,
+                "code": "sales.error.only_left",
+                "message": f"only {left} left to deliver",
+            }
+        ],
+        code="sales.error.over_delivered",
+        params={
+            "left": f"{left.normalize():f}",
+            **await competing_drafts(engine, DELIVERY_NOTE, drafts),
+        },
+    )
 
 
 async def undelivered_lines(

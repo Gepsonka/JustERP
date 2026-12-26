@@ -200,6 +200,39 @@ def _parse_voucher_line(raw: VoucherLine, *, index: int) -> GLVoucherLine:
     )
 
 
+async def _fiscal_year_of(
+    connection: asyncpg.Connection, *, tenant_id: UUID, posting_date: date
+) -> UUID | None:
+    """The fiscal year of a posting date; ``None`` while the tenant has no year at all."""
+    found = await connection.fetchval(
+        "SELECT id FROM accounting.fiscal_year"
+        " WHERE tenant_id = $1 AND deleted_at IS NULL"
+        " AND $2 BETWEEN start_date AND end_date ORDER BY start_date LIMIT 1",
+        tenant_id,
+        posting_date,
+    )
+    if found is not None:
+        return UUID(str(found))
+    configured = await connection.fetchval(
+        "SELECT 1 FROM accounting.fiscal_year WHERE tenant_id = $1 AND deleted_at IS NULL LIMIT 1",
+        tenant_id,
+    )
+    if configured is not None:
+        raise errors.ValidationError(
+            f"Invalid GL voucher: posting date {posting_date} falls in no fiscal year",
+            field_errors=[
+                {
+                    "field": "posting_date",
+                    "code": "accounting.error.no_fiscal_year",
+                    "message": "falls in no fiscal year",
+                }
+            ],
+            code="accounting.error.no_fiscal_year",
+            params={"date": posting_date.isoformat()},
+        )
+    return None
+
+
 async def post_gl_voucher(
     connection: asyncpg.Connection,
     *,
@@ -281,33 +314,9 @@ async def post_gl_voucher(
         connection, tenant_id=tenant_id, posting_date=posting_date, voucher="GL voucher"
     )
     if fiscal_year_id is None:
-        fiscal_year_id = await connection.fetchval(
-            "SELECT id FROM accounting.fiscal_year"
-            " WHERE tenant_id = $1 AND deleted_at IS NULL"
-            " AND $2 BETWEEN start_date AND end_date ORDER BY start_date LIMIT 1",
-            tenant_id,
-            posting_date,
+        fiscal_year_id = await _fiscal_year_of(
+            connection, tenant_id=tenant_id, posting_date=posting_date
         )
-        fiscal_year_id = UUID(str(fiscal_year_id)) if fiscal_year_id is not None else None
-    if fiscal_year_id is None:
-        configured = await connection.fetchval(
-            "SELECT 1 FROM accounting.fiscal_year"
-            " WHERE tenant_id = $1 AND deleted_at IS NULL LIMIT 1",
-            tenant_id,
-        )
-        if configured is not None:
-            raise errors.ValidationError(
-                f"Invalid GL voucher: posting date {posting_date} falls in no fiscal year",
-                field_errors=[
-                    {
-                        "field": "posting_date",
-                        "code": "accounting.error.no_fiscal_year",
-                        "message": "falls in no fiscal year",
-                    }
-                ],
-                code="accounting.error.no_fiscal_year",
-                params={"date": posting_date.isoformat()},
-            )
     try:
         return await post_entries(
             connection,
@@ -927,6 +936,20 @@ class PostingService:
                 tenant_id,
             )
         )
+
+    async def check_posting_date(
+        self, connection: asyncpg.Connection, *, tenant_id: UUID, posting_date: date
+    ) -> None:
+        """Refuse a date the ledger is closed for, or that no fiscal year covers.
+
+        :meth:`post_voucher` checks this itself. It is for a document that has
+        nothing to post, such as an invoice worth zero, and still must not
+        appear or disappear in a closed period.
+        """
+        await rules.check_open_period(
+            connection, tenant_id=tenant_id, posting_date=posting_date, voucher="GL voucher"
+        )
+        await _fiscal_year_of(connection, tenant_id=tenant_id, posting_date=posting_date)
 
     async def post_voucher(
         self,

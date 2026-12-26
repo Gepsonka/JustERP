@@ -183,7 +183,9 @@ What protects documents is never dropped on the flag alone (#424):
 | `permission_rule`, `record_rule` | Always loaded; the permission store ignores the flag. A record rule whose field is gone does not compile, so the query is refused                                                                                                                                          |
 
 - `erp modules upgrade` refreshes the flags after every sync and prints
-  each newly orphaned or revived row as a warning.
+  each newly orphaned or revived row as a warning. It checks workflows after
+  all other rows: a workflow is judged on the compiled entity, which an
+  override of a removed field breaks until it is flagged.
 - `erp metadata compile --check` reports orphans as `WARN` lines (exit
   stays zero unless a real `FAIL` exists). An invalid workflow is a `FAIL`.
 - `erp metadata orphans [--tenant <slug>]` lists flagged rows for an
