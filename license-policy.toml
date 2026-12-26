@@ -38,6 +38,7 @@ ignore_packages = [
   "justerp", "erp-api", "erp-bench", "erp-cli", "erp-core", "erp-mcp", "erp-remote-sdk", "erp-worker",
   "justerp-module-accounting",
   "justerp-module-crm",
+  "justerp-module-exchange-rates",
   "justerp-module-inventory",
   "justerp-module-invoicing",
   "justerp-module-payments",
