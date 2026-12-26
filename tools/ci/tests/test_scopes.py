@@ -1,9 +1,12 @@
 import importlib.util
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
+
+import pytest
 
 
 def _load_script(name: str) -> ModuleType:
@@ -153,7 +156,7 @@ def test_bench_scope_selection() -> None:
     # job (platform-dependency gate): nothing depends on it, and the
     # benchmark run itself is never CI.
     assert run("tools/bench/src/erp_bench/stats.py") == {"bench", "licenses"}
-    assert run("tools/bench/tests/test_stats.py") == {"bench"}
+    assert run("tools/bench/tests/test_stats.py") == {"bench", "ci-tools"}
 
 
 def test_api_reference_scope_selection() -> None:
@@ -178,8 +181,10 @@ def test_openapi_contract_scope_selection() -> None:
     assert {"api", "openapi-contract"} <= run("apps/api/scripts/dump_openapi.py")
     assert {"api", "openapi-contract"} <= run("apps/api/tests/test_ui_api_contract.py")
     assert "openapi-contract" in run("apps/api/src/erp_api/main.py")
-    # A pure business-module change never triggers the contract gate.
-    assert "openapi-contract" not in run("modules/crm/backend/src/erp_crm/service.py")
+    # Modules mount routes into the snapshot: a route can change it without touching apps/api.
+    for path in ("src/erp_crm/api.py", "backend/erp_crm/api.py", "module.yaml", "pyproject.toml"):
+        assert "openapi-contract" in run(f"modules/crm/{path}"), path
+    assert "openapi-contract" not in run("modules/crm/tests/test_crm.py")
 
 
 def test_pilot_scope_selection() -> None:
@@ -273,6 +278,7 @@ def test_business_module_change_skips_platform_scopes() -> None:
     assert {scope for scope in selected if not scope.startswith("module-")} == {
         "db",
         "licenses",
+        "openapi-contract",
         "pilot",
         "upgrade",
     }
@@ -404,6 +410,150 @@ def test_lint_scope_selection() -> None:
     assert ci.outputs(run("apps/api/src/erp_api/main.py"), SCOPES)["lint"] == "false"
 
 
+# --- Database test shards (issue #422) ------------------------------------------------------
+
+DB_TESTS = ci.load_db_tests()
+PLATFORM_DB_TESTS = {
+    "packages/erp-core/tests",
+    "apps/api/tests",
+    "apps/worker/tests",
+    "apps/mcp/tests",
+    "tools/erp-cli/tests",
+}
+MODULE_DB_TESTS = {s.tests for s in SCOPES.values() if s.kind == "module" and s.tests}
+
+
+def db_dirs(*files: str) -> set[str]:
+    selected: set[str] = ci.db_test_dirs(
+        list(files), SCOPES, KIND_PATHS, GLOBAL_ALL, db_tests=DB_TESTS
+    )
+    return selected
+
+
+def modules_of(dirs: set[str]) -> set[str]:
+    return {d.split("/")[1] for d in dirs if d.startswith("modules/")}
+
+
+def test_a_full_run_puts_every_test_directory_in_one_shard() -> None:
+    every = ci.db_test_dirs(None, SCOPES, KIND_PATHS, GLOBAL_ALL, db_tests=DB_TESTS)
+    assert every == PLATFORM_DB_TESTS | MODULE_DB_TESTS
+    shards = ci.db_shards(every, DB_TESTS)
+    assert [s["name"] for s in shards] == list(DB_TESTS.shards)
+    args = [a for s in shards for a in s["args"].split()]
+    paths = [a for a in args if not a.startswith("--")]
+    files = {p for p in paths if p.endswith(".py")}
+    assert sorted(set(paths) - files) == sorted(every)
+    assert len(paths) == len(set(paths))
+    # A file with a job of its own, and the upgrade suite, are left out of their directory's.
+    assert sorted(a for a in args if a.startswith("--")) == sorted(
+        f"--ignore={path}" for path in {DB_TESTS.upgrade, *files}
+    )
+    assert all((ci.ROOT / path).is_file() for path in files)
+
+
+def test_a_file_with_a_job_of_its_own_runs_with_its_directory() -> None:
+    db_tests = ci.DbTests(
+        shards={"a": ["x/tests"], "b": ["x/tests/test_slow.py", "y/tests"]},
+        walkers=[],
+        upgrade="x/tests/test_up.py",
+    )
+    assert ci.db_shards({"x/tests", "y/tests"}, db_tests) == [
+        {
+            "name": "a",
+            "args": "x/tests --ignore=x/tests/test_up.py --ignore=x/tests/test_slow.py",
+        },
+        {"name": "b", "args": "x/tests/test_slow.py y/tests"},
+    ]
+    assert ci.db_shards({"y/tests"}, db_tests) == [{"name": "b", "args": "y/tests"}]
+
+
+def test_platform_changes_run_every_database_test() -> None:
+    for path in (
+        "packages/erp-core/src/erp_core/hooks.py",
+        "apps/api/src/erp_api/main.py",
+        "apps/worker/src/erp_worker/dispatcher.py",
+        "tools/erp-cli/src/erp_cli/modules.py",
+        "db/migrations/0004_x.sql",
+        "pyproject.toml",
+        "uv.lock",
+        ".github/workflows/tests.yml",
+        "tools/ci/scopes.toml",
+        "schemas/module.schema.json",
+        "apps/api/tests/scratch.py",
+    ):
+        assert db_dirs(path) == PLATFORM_DB_TESTS | MODULE_DB_TESTS, path
+        # ...also next to a module change.
+        assert db_dirs(path, "modules/webhooks/x.py") == PLATFORM_DB_TESTS | MODULE_DB_TESTS
+
+
+def test_changes_outside_the_database_run_no_shard() -> None:
+    assert db_dirs("README.md", "apps/docs/internal/contributing/index.md") == set()
+    assert db_dirs("packages/ui/src/theme/css.ts") == set()
+    assert db_dirs() == set()
+    assert ci.db_shards(set(), DB_TESTS) == []
+
+
+def test_an_mcp_change_runs_only_the_mcp_tests() -> None:
+    assert db_dirs("apps/mcp/src/erp_mcp/api.py", "README.md") == {"apps/mcp/tests"}
+
+
+def test_a_module_change_runs_the_platform_suites_and_the_modules_it_affects() -> None:
+    dirs = db_dirs("modules/webhooks/src/erp_webhooks/api.py")
+    assert dirs >= PLATFORM_DB_TESTS
+    assert modules_of(dirs) == {"webhooks", *DB_TESTS.walkers}
+
+    # Declared dependents (sales depends on crm) and `uses` of their features
+    # (invoicing reads sales.invoice_sources) are retested.
+    crm = modules_of(db_dirs("modules/crm/metadata/entities/customer.yaml"))
+    assert {"crm", "sales", "invoicing", *DB_TESTS.walkers} <= crm
+    assert not crm & {"masterdata", "tax_hu", "import_export"}
+
+    # `uses` without any reference in the tests: inventory validates against masterdata.uom.
+    assert "inventory" in modules_of(db_dirs("modules/masterdata/module.yaml"))
+    # A reference in the tests without a declaration: invoicing prices with the tax_hu pack.
+    assert "invoicing" in modules_of(db_dirs("modules/tax_hu/src/erp_tax_hu/x.py"))
+
+    # The kernel reads every ledger when a document is cancelled: an accounting
+    # ledger change reaches the stock documents, which never name accounting.
+    accounting = modules_of(db_dirs("modules/accounting/metadata/entities/gl_entry.yaml"))
+    assert {"accounting", "inventory", "purchasing", "sales"} <= accounting
+    ledgers = {m.name for m in ci.ROOT.glob("modules/*") if ci.declares_ledger(m)}
+    assert ledgers == {"accounting", "inventory"}
+
+    both = modules_of(db_dirs("modules/webhooks/x.py", "modules/tax_hu/x.py"))
+    assert {"webhooks", "tax_hu", "invoicing"} <= both
+
+
+def test_module_features_match_the_manifests() -> None:
+    # scopes.py reads module.yaml without a YAML library (it runs before any install).
+    yaml = pytest.importorskip("yaml")
+    for manifest in sorted(ci.ROOT.glob("modules/*/module.yaml")):
+        data = yaml.safe_load(manifest.read_text())
+        provided = set(data.get("provides", {}).get("features", []))
+        used = {entry["feature"] for entry in data.get("uses", [])}
+        assert ci.module_features(manifest) == (provided, used), manifest
+
+
+def test_a_new_module_lands_in_the_shard_for_the_rest(tmp_path: Path) -> None:
+    named = {d for dirs in DB_TESTS.shards.values() for d in dirs}
+    assert ci.OTHER_MODULES in named
+    shards = ci.db_shards({"modules/brand_new/tests"}, DB_TESTS)
+    assert [s["args"] for s in shards] == ["modules/brand_new/tests"]
+
+
+def test_walkers_are_modules_with_tests() -> None:
+    assert {f"modules/{name}/tests" for name in DB_TESTS.walkers} <= MODULE_DB_TESTS
+
+
+def test_main_prints_the_shard_matrix(capsys: pytest.CaptureFixture[str]) -> None:
+    assert ci.main(["--files", "apps/mcp/src/erp_mcp/api.py"]) == 0
+    lines = dict(line.split("=", 1) for line in capsys.readouterr().out.splitlines())
+    assert lines["db"] == "true"
+    assert [s["args"] for s in json.loads(lines["db_shards"])] == ["apps/mcp/tests"]
+    assert ci.main(["--files", "README.md"]) == 0
+    assert "db_shards=[]" in capsys.readouterr().out
+
+
 def test_the_commit_guards_run_for_every_module_change() -> None:
     """A module endpoint alone can answer before its commit (issue #409)."""
     selected = run("modules/sales/src/erp_sales/api.py")
@@ -415,3 +565,149 @@ def test_the_commit_guards_run_for_every_module_change() -> None:
     assert "if: inputs.python != '[]' || inputs.modules != '[]'" in job
     assert "apps/api/tests/test_dependency_scope.py" in job
     assert "packages/erp-core/tests/test_connection_class.py" in job
+    assert "packages/erp-core/tests/test_table_definitions.py" in job
+
+
+# --- Gaps found in review (issue #422) ------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "db/tests/test_x.py",
+        "deploy/tests/test_x.py",
+        "packages/newpkg/tests/test_x.py",
+        "tools/newtool/tests/x_test.py",
+        "examples/foo/tests/conftest.py",
+        "tests/test_x.py",
+    ],
+)
+def test_a_new_test_file_anywhere_runs_the_shard_check(path: str) -> None:
+    # The check is in the tenant SQL guard job, which runs when a Python scope is selected.
+    assert json.loads(ci.outputs(run(path), SCOPES)["python"])
+    job = (ci.ROOT / ".github/workflows/tests.yml").read_text().split("\n  tenant-sql:\n")[1]
+    job = re.split(r"\n  \w[\w-]*:\n", job)[0]
+    assert "if: inputs.python != '[]' || inputs.modules != '[]'" in job
+    assert "tools/ci/check_db_test_shards.py" in job
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        "workflow.schema.json",
+        "table.schema.json",
+        "permissions.schema.json",
+        "record_rules.schema.json",
+        "report.schema.json",
+        "patch.schema.json",
+        "expressions/vectors.json",
+    ],
+)
+def test_a_schema_the_engine_loads_runs_its_tests(schema: str) -> None:
+    assert {"erp-core", "api", "db"} <= run(f"schemas/{schema}")
+    assert db_dirs(f"schemas/{schema}") == PLATFORM_DB_TESTS | MODULE_DB_TESTS
+
+
+def test_the_shared_vectors_run_the_frontend_engine_too() -> None:
+    assert "engine" in run("schemas/expressions/vectors.json")
+    assert "engine" in run("packages/erp-core/src/erp_core/i18n/vectors.json")
+
+
+@pytest.mark.parametrize("path", ["docker-compose.yml", ".env.example"])
+def test_the_compose_files_run_what_starts_from_them(path: str) -> None:
+    assert {"db", "upgrade", "pilot", "selfhost", "erp-cli", "ci-tools"} <= run(path)
+    assert db_dirs(path) == PLATFORM_DB_TESTS | MODULE_DB_TESTS
+
+
+def _git(root: Path, *args: str) -> str:
+    settings = ["user.name=t", "user.email=t@example.test", "commit.gpgsign=false"]
+    options = [part for setting in settings for part in ("-c", setting)]
+    return subprocess.run(
+        ["git", *options, *args], cwd=root, capture_output=True, text=True, check=True
+    ).stdout.strip()
+
+
+def _write(root: Path, files: dict[str, str]) -> None:
+    for path, text in files.items():
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).write_text(text, encoding="utf-8")
+
+
+def _commit(root: Path, files: dict[str, str]) -> str:
+    _write(root, files)
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "change")
+    return _git(root, "rev-parse", "HEAD")
+
+
+def test_an_empty_base_commit_is_refused(capsys: pytest.CaptureFixture[str]) -> None:
+    # git would read "...HEAD" as no change at all, and nothing would be tested.
+    with pytest.raises(SystemExit) as refused:
+        ci.main(["--base", ""])
+    assert refused.value.code != 0
+    assert "needs a commit" in capsys.readouterr().err
+
+
+def test_changed_files_keeps_a_non_ascii_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _git(tmp_path, "init", "-q")
+    # git's default, whatever this machine is configured with.
+    _git(tmp_path, "config", "core.quotepath", "true")
+    base = _commit(tmp_path, {"README.md": "x\n"})
+    path = "modules/tax_hu/src/erp_tax_hu/data/\u00e1fa.txt"
+    head = _commit(tmp_path, {path: "27\n"})
+    monkeypatch.setattr(ci, "ROOT", tmp_path)
+    assert ci.changed_files(base, head) == [path]
+
+
+#: A module tree where `trade`, `shop` and `till` each depend on `books` in one way.
+MODULES_BEFORE = {
+    "modules/books/module.yaml": "name: books\nprovides:\n  features: [books.post]\n",
+    "modules/books/metadata/entities/entry.yaml": "name: Entry\nledger:\n  x: 1\n",
+    "modules/trade/module.yaml": "name: trade\n",
+    "modules/trade/metadata/entities/move.yaml": "name: Move\nledger:\n  x: 1\n",
+    "modules/shop/module.yaml": "name: shop\ndepends: [books]\n",
+    "modules/till/module.yaml": "name: till\nuses:\n  - feature: books.post\n",
+    **{f"modules/{m}/tests/test_{m}.py": "" for m in ("books", "trade", "shop", "till")},
+}
+
+
+@pytest.mark.parametrize(
+    ("removed", "lost"),
+    [
+        ({"modules/books/metadata/entities/entry.yaml": "name: Entry\n"}, "trade"),
+        ({"modules/shop/module.yaml": "name: shop\n"}, "shop"),
+        ({"modules/books/module.yaml": "name: books\n"}, "till"),
+    ],
+    ids=["ledger", "depends", "provides"],
+)
+def test_a_removed_link_between_modules_still_counts(
+    removed: dict[str, str],
+    lost: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _git(tmp_path, "init", "-q")
+    base = _commit(tmp_path, MODULES_BEFORE)
+    # The same change adds a module, which the base does not have.
+    _commit(
+        tmp_path,
+        {
+            **removed,
+            "modules/books/service.py": "",
+            "modules/fresh/module.yaml": "name: fresh\n",
+        },
+    )
+    loaded = ci.load(tmp_path)
+    monkeypatch.setattr(ci, "ROOT", tmp_path)
+    monkeypatch.setattr(ci, "load", lambda: loaded)
+
+    head_only = ci.db_test_dirs(["modules/books/service.py"], *loaded, db_tests=DB_TESTS)
+    assert lost not in modules_of(head_only)
+
+    assert ci.main(["--base", base, "--head", "HEAD"]) == 0
+    printed = capsys.readouterr().out.split("db_shards=")[1]
+    args = " ".join(shard["args"] for shard in json.loads(printed))
+    assert f"modules/{lost}/tests" in args.split()

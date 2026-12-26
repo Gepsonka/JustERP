@@ -17,8 +17,9 @@ uv run --all-packages --all-groups pytest packages/erp-core/tests packages/erp-r
 ```
 
 ```bash
-# Python database tests (what the CI `db` job runs; needs DATABASE_URL):
-uv run pytest -m db packages/erp-core/tests apps/api/tests apps/worker/tests apps/mcp/tests tools/erp-cli/tests -q
+# Python database tests (what CI's `database tests` jobs run; needs DATABASE_URL):
+uv run pytest -m db packages/erp-core/tests apps/api/tests apps/worker/tests apps/mcp/tests tools/erp-cli/tests modules/*/tests -q \
+  --ignore=packages/erp-core/tests/test_module_upgrade.py
 ```
 
 ```bash
@@ -30,6 +31,23 @@ PILOT_PASSWORD='…' pnpm test:e2e:live                # live pilot flows (real 
 The live pilot flows need a database, the auth sidecar and a pilot password; see
 [Pilot tenant](pilot.md) for the stack bring-up, the required
 environment, and what each failure maps to.
+
+A test that needs a database carries the `db` marker
+(`pytestmark = pytest.mark.db`). CI runs those in parallel jobs; a new test
+file joins the job that lists its directory, and a new module's tests join the
+`modules` job, without any change to CI. A `db` test in a directory that no job
+lists fails the check `tools/ci/check_db_test_shards.py`: see
+[Database tests in CI](ci-scopes.md#database-tests).
+
+Those jobs run in separate processes, and a module change runs only some
+directories, so a test must not rely on another one having run before it:
+
+- create what it needs, such as the S3 bucket (the printing and reporting
+  `conftest.py` do) or the services modules provide
+  (`build_engine_registries`);
+- put back what it changes for the whole process or database: the feature and
+  service registries, and rows that belong to installed modules (use scratch
+  module names).
 
 A full green run is: `erp db test`, both pytest invocations, `pnpm
 test:unit`, `pnpm e2e`. **(Not run here end to end**: this guide's environment

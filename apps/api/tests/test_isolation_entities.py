@@ -11,7 +11,8 @@ then tenant A's Tenant Admin:
 - lists, searches and aggregates (count): B's row never appears;
 - patches and deletes B's row: never 2xx, B's row unchanged;
 - points each link field of its own row at B's row of the target entity:
-  never 2xx, A's row unchanged;
+  never 2xx, A's row unchanged (and at A's own row of the target first, the
+  control: most must be accepted, or the refusals prove nothing);
 - reads B's children, ancestors, timeline and comments: never 2xx.
 
 A's own row is read back first (200), so a refusal is never vacuous: an
@@ -26,6 +27,7 @@ import json
 import os
 import re
 import uuid
+from collections import Counter
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -105,6 +107,22 @@ async def _make_member(admin: asyncpg.Connection, tag: str) -> dict[str, UUID]:
     return {"tenant_id": tenant_id, "user_id": user_id}
 
 
+def _entity(key: str, table: str, definition: dict[str, Any]) -> dict[str, Any]:
+    """What the checks need to know about one entity, from its metadata."""
+    fields = definition.get("fields", [])
+    links = [f for f in fields if f.get("type") == "link" and f.get("target")]
+    return {
+        "key": key,
+        "table": table,
+        "links": {str(f["name"]): str(f["target"]) for f in links},
+        "read_only": {str(f["name"]) for f in links if f.get("read_only")},
+        "permlevels": {str(f["name"]): int(f.get("permlevel") or 0) for f in links},
+        "tables": {str(f["name"]): str(f["target"]) for f in fields if f.get("type") == "table"},
+        "tree": bool(definition.get("tree")),
+        "amounts": {str(f["name"]) for f in fields if f.get("type") in {"currency", "decimal"}},
+    }
+
+
 async def _entities(admin: asyncpg.Connection) -> list[dict[str, Any]]:
     """Every active top-level entity of the kernel and the installed modules."""
     rows = await admin.fetch(
@@ -119,12 +137,7 @@ async def _entities(admin: asyncpg.Connection) -> list[dict[str, Any]]:
         definition = row["definition"]
         if isinstance(definition, str):
             definition = json.loads(definition)
-        links = {
-            str(f["name"]): str(f["target"])
-            for f in (definition or {}).get("fields", [])
-            if f.get("type") == "link" and f.get("target")
-        }
-        entities.append({"key": str(row["key"]), "table": str(row["table_name"]), "links": links})
+        entities.append(_entity(str(row["key"]), str(row["table_name"]), definition or {}))
     return entities
 
 
@@ -143,12 +156,13 @@ _TYPE_VALUES: dict[str, Callable[[], Any]] = {
 }
 
 
-def _value_from_checks(checks: list[str]) -> Any | None:
+def _value_from_checks(checks: list[str], variant: int = 0) -> Any | None:
     """A value a single-column CHECK dictates (a digit/letter shape or the first literal)."""
     for check in checks:
         shape = _SHAPE.search(check)
         if shape:
-            return ("9" if shape.group(1) == "0-9" else "Z") * int(shape.group(2))
+            letters = "98765" if shape.group(1) == "0-9" else "ZYXWV"
+            return letters[variant] * int(shape.group(2))
     for check in checks:
         literal = _FIRST_LITERAL.search(check)
         if literal and "~" not in check and ("ANY" in check or " IN " in check or "= '" in check):
@@ -156,9 +170,9 @@ def _value_from_checks(checks: list[str]) -> Any | None:
     return None
 
 
-def _value_for(data_type: str, checks: list[str], marker: str) -> Any:
+def _value_for(data_type: str, checks: list[str], marker: str, variant: int = 0) -> Any:
     """A value that satisfies the column's type and simple CHECK constraints."""
-    from_checks = _value_from_checks(checks)
+    from_checks = _value_from_checks(checks, variant)
     if from_checks is not None:
         return from_checks
     if data_type in _TYPE_VALUES:
@@ -167,7 +181,7 @@ def _value_for(data_type: str, checks: list[str], marker: str) -> Any:
         return datetime.now(UTC)
     if data_type in {"jsonb", "json"}:
         return "[]" if any("array" in c for c in checks) else "{}"
-    return marker
+    return f"{marker}{variant}" if variant else marker
 
 
 @dataclass
@@ -193,7 +207,7 @@ class _RowDraft:
 
 
 async def _draft_row(
-    admin: asyncpg.Connection, table: str, tenant_id: UUID, marker: str
+    admin: asyncpg.Connection, table: str, tenant_id: UUID, marker: str, variant: int = 0
 ) -> _RowDraft:
     """The INSERT for ``table`` with every required column filled with a plausible value."""
     schema, name = table.split(".", 1)
@@ -228,7 +242,7 @@ async def _draft_row(
             str(c["def"]) for c in checks if named.search(re.sub(r"'[^']*'", "", str(c["def"])))
         ]
         draft.names.append(column_name)
-        draft.values.append(_value_for(str(column["data_type"]), related, marker))
+        draft.values.append(_value_for(str(column["data_type"]), related, marker, variant))
     return draft
 
 
@@ -305,13 +319,27 @@ async def _repair_draft(
     return _flip_numeric_columns(draft, definition, attempt)
 
 
-async def _seed_row(admin: asyncpg.Connection, table: str, tenant_id: UUID, marker: str) -> UUID:
+async def _seed_row(
+    admin: asyncpg.Connection,
+    table: str,
+    tenant_id: UUID,
+    marker: str,
+    *,
+    variant: int = 0,
+    values: dict[str, Any] | None = None,
+) -> UUID:
     """Insert one row for ``tenant_id`` with every required column filled.
 
     Runs with triggers and foreign-key checks off (``session_replication_role
     = replica``): the row only has to exist for the isolation checks.
     """
-    draft = await _draft_row(admin, table, tenant_id, marker)
+    draft = await _draft_row(admin, table, tenant_id, marker, variant)
+    for column, value in (values or {}).items():
+        if column in draft.names:
+            draft.values[draft.names.index(column)] = value
+        else:
+            draft.names.append(column)
+            draft.values.append(value)
     # Multi-column CHECKs (debit xor credit, ...): retry with the numeric
     # columns the failing constraint names set to 0, then one of them to 1.
     for attempt in range(8):
@@ -374,14 +402,169 @@ async def world() -> AsyncIterator[dict[str, Any]]:
             await admin.close()
 
 
-def _app_for(member: dict[str, UUID]) -> FastAPI:
+def _link_rows(entity: dict[str, Any]) -> dict[str, tuple[int, int]]:
+    """Per link field: which row of its target the control picks, and which it starts on.
+
+    Rows are numbered per target and tenant. No two link fields of a row share one, a
+    field never points at its own row, and the control always changes the value.
+    """
+    seen: Counter[str] = Counter()
+    picks: dict[str, tuple[int, int]] = {}
+    for field, target in entity["links"].items():
+        first = (1 if target == entity["key"] else 0) + 2 * seen[target]
+        seen[target] += 1
+        picks[field] = (first, first + 1)
+    return picks
+
+
+async def _columns(admin: asyncpg.Connection, table: str) -> set[str]:
+    schema, name = table.split(".", 1)
+    rows = await admin.fetch(
+        "SELECT column_name FROM information_schema.columns"
+        " WHERE table_schema = $1 AND table_name = $2",
+        schema,
+        name,
+    )
+    return {str(row["column_name"]) for row in rows}
+
+
+async def _seed_targets(
+    admin: asyncpg.Connection, world: dict[str, Any], entities: dict[str, dict[str, Any]]
+) -> dict[str, dict[str, list[UUID]]]:
+    """The rows of each entity and tenant, with as many as the link controls need."""
+    needed: Counter[str] = Counter()
+    for entity in entities.values():
+        for field, (_, start) in _link_rows(entity).items():
+            target = entity["links"][field]
+            needed[target] = max(needed[target], start + 1)
+    pool = {key: {side: [world["rows"][key][side]] for side in ("a", "b")} for key in entities}
+    for key, entity in entities.items():
+        # A parent in a tree has to be a group.
+        group = entity["tree"] and "is_group" in await _columns(admin, entity["table"])
+        for side, marker in (("a", "ISOA"), ("b", "ISOB")):
+            for variant in range(1, needed[key]):
+                row_id = await _seed_row(
+                    admin,
+                    entity["table"],
+                    world[side]["tenant_id"],
+                    marker,
+                    variant=variant,
+                    values={"is_group": True} if group else None,
+                )
+                pool[key][side].append(row_id)
+    return pool
+
+
+async def _set_links(
+    admin: asyncpg.Connection,
+    entity: dict[str, Any],
+    row_id: UUID,
+    targets: dict[str, UUID],
+) -> None:
+    """Write the link columns of one row (``targets``: field to row id)."""
+    columns = await _columns(admin, entity["table"])
+    for field, target_id in targets.items():
+        if field in columns:
+            await admin.execute(
+                f'UPDATE {entity["table"]} SET "{field}" = $1 WHERE id = $2',  # noqa: S608 catalogue identifiers
+                target_id,
+                row_id,
+            )
+
+
+@pytest_asyncio.fixture
+async def linked(world: dict[str, Any]) -> dict[str, Any]:
+    """Data a link change is accepted on, the same for both tenants.
+
+    Each tenant gets the further rows of the link targets its controls need, valid values
+    in the link columns of its rows, and one line in every child table of a document.
+    """
+    admin: asyncpg.Connection = world["admin"]
+    entities = {e["key"]: e for e in world["entities"]}
+    children = {
+        str(row["key"]): _entity(str(row["key"]), str(row["table_name"]), json.loads(row["d"]))
+        for row in await admin.fetch(
+            "SELECT key, table_name, definition::text AS d FROM meta.entity"
+            " WHERE is_active AND is_child"
+        )
+    }
+    async with admin.transaction():
+        await admin.execute("SET LOCAL session_replication_role = replica")
+        pool = await _seed_targets(admin, world, entities)
+        # Documents without a currency of their own are in USD, which has to be active.
+        await admin.execute(
+            "UPDATE masterdata.currency SET code = 'USD' WHERE id = ANY($1::uuid[])",
+            [world["rows"]["masterdata.Currency"][side] for side in ("a", "b")],
+        )
+        for key, entity in entities.items():
+            for side, marker in (("a", "ISOA"), ("b", "ISOB")):
+                row_id = world["rows"][key][side]
+                starts = {
+                    field: pool[entity["links"][field]][side][start]
+                    for field, (_, start) in _link_rows(entity).items()
+                    if entity["links"][field] in pool and field not in entity["read_only"]
+                }
+                await _set_links(admin, entity, row_id, starts)
+                for field, child_key in entity["tables"].items():
+                    child = children[child_key]
+                    line = await _seed_row(
+                        admin,
+                        child["table"],
+                        world[side]["tenant_id"],
+                        marker,
+                        values={
+                            "parent_id": row_id,
+                            "parent_field": field,
+                            "idx": 1,
+                            **{name: Decimal(1) for name in child["amounts"]},
+                        },
+                    )
+                    firsts = {
+                        name: pool[target][side][0]
+                        for name, target in child["links"].items()
+                        if target in pool
+                    }
+                    await _set_links(admin, child, line, firsts)
+    invalidate_all_cached()
+    return {**world, "pool": pool}
+
+
+async def _editor_roles(admin: asyncpg.Connection) -> tuple[str, ...]:
+    """Tenant Admin, plus the roles a workflow lets edit a document (its metadata)."""
+    rows = await admin.fetch("SELECT definition::text AS d FROM meta.workflow WHERE is_active")
+    roles = {
+        role
+        for row in rows
+        for state in json.loads(row["d"]).get("states", [])
+        for role in state.get("edit_roles") or []
+    }
+    return ("Tenant Admin", *sorted(roles))
+
+
+async def _writable(admin: asyncpg.Connection, roles: tuple[str, ...]) -> set[tuple[str, int]]:
+    """The (entity, permlevel) pairs ``roles`` may write."""
+    rows = await admin.fetch(
+        "SELECT entity_key, permlevel FROM meta.permission"
+        " WHERE can_write AND role = ANY($1::text[])",
+        list(roles),
+    )
+    return {(str(row["entity_key"]), int(row["permlevel"])) for row in rows}
+
+
+def _can_be_set(entity: dict[str, Any], field: str, writable: set[tuple[str, int]]) -> bool:
+    """Whether the metadata allows writing the link: only then is it a control."""
+    levels = {0, entity["permlevels"][field]}
+    return field not in entity["read_only"] and all((entity["key"], n) in writable for n in levels)
+
+
+def _app_for(member: dict[str, UUID], roles: tuple[str, ...] = ("Tenant Admin",)) -> FastAPI:
     app = create_app()
 
     def _override() -> RequestContext:
         return RequestContext(
             user_id=str(member["user_id"]),
             tenant_id=str(member["tenant_id"]),
-            roles=("Tenant Admin",),
+            roles=roles,
             platform_admin=False,
             principal_type="user",
             scopes=(),
@@ -523,39 +706,50 @@ async def _check_links(
     client: httpx.AsyncClient,
     admin: asyncpg.Connection,
     entity: dict[str, Any],
-    rows: dict[str, dict[str, UUID]],
+    pool: dict[str, dict[str, list[UUID]]],
+    *,
+    writable: set[tuple[str, int]],
     problems: list[str],
 ) -> tuple[int, int]:
-    """Run the link checks of one entity; returns (links checked, controls accepted)."""
+    """Run the link checks of one entity; returns (controls, controls accepted)."""
     checked = controlled = 0
+    picks = _link_rows(entity)
     for field, target in entity["links"].items():
-        target_rows = rows.get(target)
-        if target_rows is None:
+        if target not in pool:
             continue
-        checked += 1
-        own = rows[entity["key"]]["a"]
-        if await _check_link(
+        own = pool[entity["key"]]["a"][0]
+        target_rows = {side: pool[target][side][picks[field][0]] for side in ("a", "b")}
+        accepted = await _check_link(
             client, admin, entity, field, own=own, target_rows=target_rows, problems=problems
-        ):
-            controlled += 1
+        )
+        if _can_be_set(entity, field, writable):
+            checked += 1
+            controlled += accepted
     return checked, controlled
 
 
-async def test_every_entity_is_isolated_between_tenants(world: dict[str, Any]) -> None:
-    admin: asyncpg.Connection = world["admin"]
-    rows: dict[str, dict[str, UUID]] = world["rows"]
+async def test_every_entity_is_isolated_between_tenants(linked: dict[str, Any]) -> None:
+    admin: asyncpg.Connection = linked["admin"]
+    rows: dict[str, dict[str, UUID]] = linked["rows"]
     problems: list[str] = []
     links_checked = links_controlled = 0
-    assert len(world["entities"]) >= 30, "the entity enumeration went hollow"
-    async with _failing_client(_app_for(world["a"]), problems) as client:
-        for entity in world["entities"]:
+    assert len(linked["entities"]) >= 30, "the entity enumeration went hollow"
+    roles = await _editor_roles(admin)
+    writable = await _writable(admin, roles)
+    async with (
+        _failing_client(_app_for(linked["a"]), problems) as client,
+        _failing_client(_app_for(linked["a"], roles), problems) as editor,
+    ):
+        for entity in linked["entities"]:
             key = entity["key"]
             readable = await _check_own_row(client, key, rows[key]["a"], problems)
             if readable is None:
                 continue
             await _check_reads(client, key, rows[key], readable, problems)
             await _check_foreign_writes(client, admin, entity, rows[key]["b"], problems)
-            checked, controlled = await _check_links(client, admin, entity, rows, problems)
+            checked, controlled = await _check_links(
+                editor, admin, entity, linked["pool"], writable=writable, problems=problems
+            )
             links_checked += checked
             links_controlled += controlled
 

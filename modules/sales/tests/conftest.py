@@ -19,6 +19,8 @@ import pytest_asyncio
 from erp_core.db import close_pool
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.modules.features import invalidate_feature_cache
+from erp_core.sdk import build_engine_registries
+from erp_core.services import get_service_registry, set_service_registry
 from erp_core.testing import clear_module_enabled_cache
 from sales_helpers import ADMIN_DSN, add_user, cleanup_tenant, make_member
 
@@ -79,6 +81,17 @@ async def sales_tenants() -> AsyncIterator[dict[str, Any]]:
             invalidate_feature_cache()
             await close_pool()
             await admin.close()
+
+
+@pytest_asyncio.fixture
+async def module_services() -> AsyncIterator[None]:
+    """The installed modules' services (``printing.formats``), registered as at startup."""
+    previous = get_service_registry()
+    await build_engine_registries()
+    try:
+        yield
+    finally:
+        set_service_registry(previous)
 
 
 @pytest_asyncio.fixture(autouse=True)
