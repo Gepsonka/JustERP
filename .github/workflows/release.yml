@@ -26,9 +26,12 @@ jobs:
       python: ${{ steps.scopes.outputs.python }}
       node: ${{ steps.scopes.outputs.node }}
       modules: ${{ steps.scopes.outputs.modules }}
+      db_shards: ${{ steps.scopes.outputs.db_shards }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - id: scopes
+        # bash with pipefail: a crash of scopes.py must fail the job, not leave empty outputs.
+        shell: bash
         run: python3 tools/ci/scopes.py --all | tee -a "$GITHUB_OUTPUT"
 
   tests:
@@ -39,11 +42,13 @@ jobs:
       node: ${{ needs.scope.outputs.node }}
       modules: ${{ needs.scope.outputs.modules }}
       db: true
+      db_shards: ${{ needs.scope.outputs.db_shards }}
       e2e: true
       pilot: true
       licenses: true
       docs: true
       lint: true
+      i18n: true
       minimal: true
       standard: true
       upgrade: true
