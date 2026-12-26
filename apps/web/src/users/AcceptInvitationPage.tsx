@@ -27,6 +27,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { getApi } from "../app/api.js";
 import { refreshAccessToken } from "../app/auth.js";
 import { getAuthClient, type AuthUser } from "../app/authClient.js";
+import { announceSession } from "../app/sessionChannel.js";
 
 function useErrorMessage(): (caught: unknown) => string {
   const { t } = useI18n();
@@ -161,6 +162,7 @@ async function mirrorTokenFor(user: AuthUser): Promise<void> {
   const { token } = await getAuthClient().accessToken();
   const state = useSessionStore.getState();
   if (state.accessToken !== null && state.userId === user.id) return;
+  announceSession({ type: "signed-in", userId: user.id });
   state.setSession({ tenantId: "", userId: user.id, email: user.email, accessToken: token });
 }
 

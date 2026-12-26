@@ -1,5 +1,4 @@
 import { useSessionStore, useI18n } from "@justerp/engine";
-import { clearLinkLabelCache } from "@justerp/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   createContext,
@@ -12,10 +11,10 @@ import {
   type ReactNode,
 } from "react";
 import { Navigate, useLocation } from "react-router-dom";
-import { applyFavicon, clearBrandBlobCache } from "../theme/branding.js";
 import { getApi } from "./api.js";
 import { getAuthClient, tokenHasTenant, type AuthUser } from "./authClient.js";
-import { clearUserTraces } from "./signOutCleanup.js";
+import { announceSession, onSessionEvent } from "./sessionChannel.js";
+import { clearUserTraces, hasUserTraces } from "./signOutCleanup.js";
 
 type AuthStatus = "loading" | "signed-in" | "signed-out";
 
@@ -57,6 +56,19 @@ export class NoTenantError extends Error {
 }
 
 /**
+ * Counts ended sessions: an answer that was still under way when its session
+ * ended must not bring that session back.
+ */
+let endedSessions = 0;
+
+/** Forget the session in this tab. The cleanup follows from the store change. */
+function endSession(): void {
+  endedSessions += 1;
+  cancelRefresh();
+  useSessionStore.getState().clearSession();
+}
+
+/**
  * Mirror the sidecar session into the engine session store for API calls:
  * fetch an access token (JWT with the kernel claims), then `/me`. A user
  * without any membership (a brand-new invitee) keeps the token with an
@@ -65,11 +77,16 @@ export class NoTenantError extends Error {
  */
 async function syncSession(user: AuthUser | null): Promise<void> {
   if (user === null) {
-    cancelRefresh();
-    useSessionStore.getState().clearSession();
+    endSession();
     return;
   }
+  // Somebody else signed in with the shared cookie: the previous user's
+  // screens go first, so none of their state carries over.
+  const previous = useSessionStore.getState().userId;
+  if (previous !== null && previous !== user.id) endSession();
+  const session = endedSessions;
   const { token, expiresAt } = await getAuthClient().accessToken();
+  if (session !== endedSessions) return;
   // Seed the access token first: the API client reads it from the store,
   // so `/me` below must see the token before the full session lands.
   // (Without this, every real sign-in 401s and bounces back to `/login`.)
@@ -82,6 +99,7 @@ async function syncSession(user: AuthUser | null): Promise<void> {
   scheduleRefresh(expiresAt);
   if (!tokenHasTenant(token)) return;
   const me = await getApi().getMe();
+  if (session !== endedSessions) return;
   useSessionStore.getState().setSession({
     tenantId: me.tenant_id,
     userId: me.user_id,
@@ -124,11 +142,38 @@ export function AuthProvider({ children }: AuthProviderProps): JSX.Element {
   const tenantId = useSessionStore((state) => state.tenantId);
   const email = useSessionStore((state) => state.email);
 
+  // However a session ends (signed out here or in another tab, expired,
+  // replaced by another user), its records leave this tab with it.
+  useEffect(
+    () =>
+      useSessionStore.subscribe((state, before) => {
+        if (before.userId !== null && state.userId !== before.userId) {
+          void clearUserTraces(queryClient);
+        }
+      }),
+    [queryClient],
+  );
+
+  useEffect(
+    () =>
+      onSessionEvent((event) => {
+        const { userId } = useSessionStore.getState();
+        if (userId === null) return;
+        if (event.type === "signed-out") endSession();
+        else if (event.userId !== userId) void refreshAccessToken().catch(endSession);
+      }),
+    [],
+  );
+
   useEffect(() => {
     let cancelled = false;
     getAuthClient()
       .getUser()
-      .then((user) => syncSession(user))
+      .then((user) => {
+        // The session ended while the app was closed.
+        if (user === null && hasUserTraces()) void clearUserTraces(queryClient);
+        return syncSession(user);
+      })
       .catch(() => useSessionStore.getState().clearSession())
       .finally(() => {
         if (!cancelled) setLoaded(true);
@@ -136,10 +181,11 @@ export function AuthProvider({ children }: AuthProviderProps): JSX.Element {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [queryClient]);
 
   const signIn = useCallback(async (mail: string, password: string): Promise<void> => {
     const user = await getAuthClient().signIn(mail, password);
+    announceSession({ type: "signed-in", userId: user.id });
     await syncSession(user);
     setLoaded(true);
     if (!useSessionStore.getState().tenantId) throw new NoTenantError();
@@ -150,15 +196,9 @@ export function AuthProvider({ children }: AuthProviderProps): JSX.Element {
     await getAuthClient()
       .signOut()
       .catch(() => undefined);
-    useSessionStore.getState().clearSession();
-    // Session-scoped caches must not leak into the next sign-in: brand
-    // blob URLs are revoked (the next tenant must not keep the previous
-    // tenant's logo alive) and the favicon link is dropped.
-    clearLinkLabelCache();
-    clearBrandBlobCache();
-    applyFavicon(null);
-    await clearUserTraces(queryClient);
-  }, [queryClient]);
+    endSession();
+    announceSession({ type: "signed-out" });
+  }, []);
 
   const status: AuthStatus = !loaded
     ? "loading"

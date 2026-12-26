@@ -52,15 +52,29 @@ describe("clearUserTraces", () => {
     expect(useUiStore.getState().toasts).toEqual([]);
   });
 
-  it("deletes the app's stored files, and only those", async () => {
-    const names = new Set(["justerp-static-1", "justerp-static-2", "another-app"]);
+  it("deletes the app's stored files, but not the offline page or other apps' files", async () => {
+    const stored: Record<string, string[]> = {
+      "justerp-static-1": ["/offline.html", "/assets/index-D5LYr9Bi.js"],
+      "another-app": ["/theirs.js"],
+    };
     vi.stubGlobal("caches", {
-      keys: () => Promise.resolve([...names]),
-      delete: (name: string) => Promise.resolve(names.delete(name)),
+      keys: () => Promise.resolve(Object.keys(stored)),
+      open: (name: string) =>
+        Promise.resolve({
+          keys: () =>
+            Promise.resolve((stored[name] ?? []).map((path) => ({ url: `https://erp${path}` }))),
+          delete: ({ url }: { url: string }) => {
+            stored[name] = (stored[name] ?? []).filter((path) => !url.endsWith(path));
+            return Promise.resolve(true);
+          },
+        }),
     });
 
     await clearUserTraces(new QueryClient());
 
-    expect([...names]).toEqual(["another-app"]);
+    expect(stored).toEqual({
+      "justerp-static-1": ["/offline.html"],
+      "another-app": ["/theirs.js"],
+    });
   });
 });

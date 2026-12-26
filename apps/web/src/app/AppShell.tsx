@@ -54,7 +54,9 @@ import { syncThemeColor } from "../theme/themeColor.js";
 import { getApi } from "./api.js";
 import { useAuth } from "./auth.js";
 import { CommandPalette } from "./CommandPalette.js";
+import { NavigationGuard } from "./NavigationGuard.js";
 import { TenantSwitcher, TenantSwitcherDialog } from "./TenantSwitcher.js";
+import { leaveSafely } from "./unsavedChanges.js";
 import { useTenantMemberships } from "./useTenantMemberships.js";
 
 type ThemeMode = "light" | "dark" | "system";
@@ -292,11 +294,14 @@ export function AppShell(): JSX.Element {
     return () => window.removeEventListener("keydown", onKey);
   }, [setPaletteOpen]);
 
-  async function onSignOut(): Promise<void> {
-    await signOut();
+  function onSignOut(): void {
     setMenuOpen(false);
-    // Keep the original path so sign-in can return to it.
-    void navigate("/login", { replace: true, state: { from: location.pathname } });
+    leaveSafely(() => {
+      void signOut().then(() =>
+        // Keep the original path so sign-in can return to it.
+        navigate("/login", { replace: true, state: { from: location.pathname } }),
+      );
+    });
   }
 
   const crumbs = useCrumbs();
@@ -313,12 +318,16 @@ export function AppShell(): JSX.Element {
   );
   // A page neither list knows gets the app's name, never a wrong "Home".
   const onlyHome = crumbs.length === 1 && location.pathname !== "/";
+  const isRecordPage = /^\/app\/(?!settings\/|admin\/)[^/]+\/[^/]+$/.test(location.pathname);
   const mobileTitle =
     pageTitle !== undefined
       ? t(pageTitle[1])
       : onlyHome
         ? "JustERP"
-        : (crumbs.at(-1)?.label ?? "JustERP");
+        : isRecordPage
+          ? // The record's own title is the heading right below.
+            (crumbs.at(-2)?.label ?? "JustERP")
+          : (crumbs.at(-1)?.label ?? "JustERP");
   const themeLabel = t("shell.nav.theme_toggle_current", {
     mode: t(`shell.nav.theme_mode_${mode}`),
   });
@@ -339,7 +348,7 @@ export function AppShell(): JSX.Element {
           email={email}
           isTenantAdmin={isTenantAdmin}
           onNavigate={() => setMenuOpen(false)}
-          onSignOut={() => void onSignOut()}
+          onSignOut={onSignOut}
           onSwitchTenant={() => {
             setMenuOpen(false);
             setTenantOpen(true);
@@ -498,7 +507,7 @@ export function AppShell(): JSX.Element {
                   {t("shell.nav.workflows")}
                 </DropdownMenuItem>
               ) : null}
-              <DropdownMenuItem onSelect={() => void onSignOut()}>
+              <DropdownMenuItem onSelect={onSignOut}>
                 <LogOut className="size-4" aria-hidden="true" />
                 {t("shell.nav.sign_out")}
               </DropdownMenuItem>
@@ -508,7 +517,7 @@ export function AppShell(): JSX.Element {
       </header>
 
       {/* Mobile top bar: menu, title, search, New shortcut. */}
-      <header className="sticky top-0 z-30 box-content flex h-14 items-center gap-1 border-b border-border bg-card px-2 pt-[env(safe-area-inset-top)] md:hidden">
+      <header className="sticky top-0 z-30 box-content [@media(max-height:30rem)]:static flex h-14 items-center gap-1 border-b border-border bg-card px-2 pt-[env(safe-area-inset-top)] md:hidden">
         <button
           type="button"
           aria-label={t("shell.nav.open_menu")}
@@ -564,7 +573,8 @@ export function AppShell(): JSX.Element {
           </SheetHeader>
           <button
             type="button"
-            aria-label={t("shell.nav.open_palette")}
+            // Speech input goes by the words on the button.
+            aria-label={`${t("shell.nav.search_placeholder")} (${t("shell.nav.open_palette")})`}
             onClick={() => {
               setMenuOpen(false);
               setPaletteOpen(true);
@@ -573,7 +583,12 @@ export function AppShell(): JSX.Element {
           >
             <Search className="size-4 shrink-0" aria-hidden="true" />
             <span className="flex-1 truncate text-start">{t("shell.nav.search_placeholder")}</span>
-            <kbd className="rounded-md border border-sidebar-border px-1 text-xs">⌘K</kbd>
+            <kbd
+              aria-hidden="true"
+              className="rounded-md border border-sidebar-border px-1 text-xs"
+            >
+              ⌘K
+            </kbd>
           </button>
           {rail(true)}
         </SheetContent>
@@ -623,6 +638,7 @@ export function AppShell(): JSX.Element {
 
       <TenantSwitcherDialog open={tenantOpen} onOpenChange={setTenantOpen} />
       <CommandPalette />
+      <NavigationGuard />
       <Toaster
         position="bottom-right"
         mobileOffset={{ bottom: "calc(var(--shell-bottom) + 1rem)" }}

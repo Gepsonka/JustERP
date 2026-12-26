@@ -245,7 +245,10 @@ export function TenantSwitcher({
       <button
         type="button"
         aria-haspopup="dialog"
-        aria-label={t("shell.nav.switch_tenant")}
+        // With the words on the button: speech input goes by them.
+        aria-label={[t("shell.nav.switch_tenant"), current?.name, current?.slug]
+          .filter((part) => part !== undefined)
+          .join(" ")}
         onClick={() => {
           setOpen(true);
           onOpen?.();

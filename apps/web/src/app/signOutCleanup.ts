@@ -1,7 +1,10 @@
 import { useUiStore } from "@justerp/engine";
+import { clearLinkLabelCache } from "@justerp/ui";
 import type { QueryClient } from "@tanstack/react-query";
 import { clearStaticCaches } from "../pwa/appUpdate.js";
-import { applyTenantTheme } from "../theme/tenantTheme.js";
+import { applyFavicon, clearBrandBlobCache } from "../theme/branding.js";
+import { applyTenantTheme, readLastTenant } from "../theme/tenantTheme.js";
+import { forgetUnsavedChanges } from "./unsavedChanges.js";
 
 /** Settings of the device, not of a person: the sign-in page keeps using them. */
 const DEVICE_KEYS = new Set(["justerp-theme", "justerp-language"]);
@@ -16,6 +19,11 @@ function clearStoredChoices(): void {
   }
 }
 
+/** Whether a session left something behind that nobody cleared (it expired, say). */
+export function hasUserTraces(): boolean {
+  return readLastTenant() !== null;
+}
+
 /**
  * Leave nothing of the signed-out user on a shared device. An installed app
  * is not reloaded between users, so records in memory have to go too, not
@@ -24,6 +32,11 @@ function clearStoredChoices(): void {
 export async function clearUserTraces(queryClient: QueryClient): Promise<void> {
   // Requests still under way go with their queries and can not refill the cache.
   queryClient.clear();
+  clearLinkLabelCache();
+  // Brand blob URLs are revoked: the next company must not keep this logo.
+  clearBrandBlobCache();
+  applyFavicon(null);
+  forgetUnsavedChanges();
   useUiStore.getState().clearToasts();
   clearStoredChoices();
   applyTenantTheme("", null);
