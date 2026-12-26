@@ -106,6 +106,8 @@ Director:
   reached through it.
   `make-receipt`, the receipt submit and `purchasing.invoice_sources` check it.
   The receipt submit locks the order before it looks.
+- A receipt line has the order line's price or none: Invoicing bills the
+  receipt's price.
 
 `RelatedOrdersNote` on the form lists the supplier's other orders of the last
 30 days through the generic list endpoint. It goes by `created_at`, which the

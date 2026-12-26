@@ -45,7 +45,8 @@ What a supplier delivered against an approved order (`PUR-RCT-00001`,
 …): the supplier, the purchase order, the posting date, the warehouse
 the goods land in, and the receipt lines. Each line receives part of
 one order line. Receipts start as drafts: edit and delete freely.
-**Submit** checks every line against what is still open on the order,
+**Submit** checks every line against what is still open on the order and
+against its price (leave the rate empty, or enter the order's),
 moves the order forward (to **To Receive**, then **Completed**), and
 posts the quantities to stock in that warehouse. **Cancel** takes the
 quantities back off the order and reverses the stock posting. Cancelling

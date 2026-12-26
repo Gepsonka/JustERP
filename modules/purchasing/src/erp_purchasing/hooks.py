@@ -639,8 +639,8 @@ async def _claim_receipt_lines(
     """Match every receipt line against its order line (authoritative).
 
     The referenced order line must belong to the receipt's order and
-    carry the same item, and the quantity must fit what is still
-    unreceived. Locks the order, so concurrent submits
+    carry the same item and price (an invoice bills the receipt's), and
+    the quantity must fit what is still unreceived. Locks the order, so concurrent submits
     serialize on it instead of over-receiving. Returns the
     order id plus ``(order line id, item id, qty)`` claims.
     """
@@ -719,6 +719,17 @@ async def _claim_receipt_lines(
                 field_errors=[
                     {"field": f"{where}.item", "message": "must match the order line's item"}
                 ],
+            )
+        price = to_decimal(source["rate"] or 0)
+        if line["rate"] is not None and to_decimal(line["rate"]) != price:
+            raise errors.ValidationError(
+                f"Invalid {RECEIPT} document: {where}.rate differs from the price {price:f} on the"
+                " order. Leave it empty or enter the order's price",
+                field_errors=[
+                    {"field": f"{where}.rate", "message": f"must be the order's price {price:f}"}
+                ],
+                code="purchasing.error.receipt_price",
+                params={"line": index + 1, "price": f"{price:f}"},
             )
         qty = to_decimal(line["qty"])
         if qty <= 0:

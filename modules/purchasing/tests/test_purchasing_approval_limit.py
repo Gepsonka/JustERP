@@ -561,6 +561,21 @@ async def _receipt(shop: dict[str, Any], order: dict[str, Any], **line: str) -> 
     return draft
 
 
+async def test_a_receipt_keeps_the_price_of_the_order(shop: dict[str, Any]) -> None:
+    """An invoice bills the receipt's price, so it may not differ from the approved one."""
+    order = await _approve(shop["manager"], await _order(shop, _line(shop, "10", "1.5")))
+    for price in ("100000", "1", "0"):
+        receipt = await _receipt(shop, order, rate=price)
+        refused = await _transition(shop["manager"], RECEIPT, receipt["id"], "submit", 1)
+        _refused(refused, "receipt_price")
+        assert "line 1" in refused.json()["detail"]
+        assert "the price on the order, 1.5" in refused.json()["detail"]
+    for same in ({}, {"rate": "1.50"}):
+        receipt = await _receipt(shop, order, **same)
+        accepted = await _transition(shop["manager"], RECEIPT, receipt["id"], "submit", 1)
+        assert accepted.status_code == 200, accepted.text
+
+
 async def test_a_company_stage_after_the_approval_counts_as_approved(
     shop: dict[str, Any],
 ) -> None:
