@@ -513,7 +513,7 @@ def check_user_permission_links(
             for row in rows
             if row.entity_key == item.target and (row.apply_to_all or entity_key in row.entities)
         }
-        if allowed and (item.name in emptied or str(values[item.name]) not in allowed):
+        if allowed and str(values[item.name]) not in allowed:
             raise errors.PermissionDenied(
                 f"link {item.name!r} on {entity_key} is outside your"
                 f" permitted {item.target} records"
