@@ -1,5 +1,6 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig, loadEnv } from "vite";
+import { serviceWorkerPlugin } from "./scripts/service-worker-plugin.js";
 import { sharedEntries, sharedPaths } from "./scripts/shared-map.js";
 
 // Runtime frontend modules (ARCHITECTURE.md §17.5, Phase 2) import the
@@ -22,7 +23,7 @@ export default defineConfig(({ mode }) => {
   // forwarded (never the sidecar's /internal admin API).
   const authTarget = env.VITE_AUTH_URL ?? "http://127.0.0.1:8001";
   return {
-    plugins: [react()],
+    plugins: [react(), serviceWorkerPlugin()],
     envDir: "../..",
     server: {
       port: 5173,

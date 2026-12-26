@@ -46,7 +46,7 @@ function NotificationRow({ item }: { item: NotificationItem }): JSX.Element {
               });
             }}
             disabled={markRead.isPending}
-            className="text-sm text-primary hover:underline disabled:opacity-50"
+            className="text-sm text-primary hover:underline max-md:min-h-[44px] disabled:opacity-50"
           >
             Mark read
           </button>
@@ -59,7 +59,7 @@ function NotificationRow({ item }: { item: NotificationItem }): JSX.Element {
             });
           }}
           disabled={remove.isPending}
-          className="text-sm text-muted-foreground hover:underline disabled:opacity-50"
+          className="text-sm text-muted-foreground hover:underline max-md:min-h-[44px] disabled:opacity-50"
         >
           Delete
         </button>
@@ -118,7 +118,7 @@ export function NotificationsPage(): JSX.Element {
             type="button"
             onClick={() => setUnreadOnly((current) => !current)}
             aria-pressed={unreadOnly}
-            className="rounded-md border border-input px-3 py-1.5 text-sm hover:bg-accent"
+            className="rounded-md border border-input px-3 py-1.5 text-sm hover:bg-accent max-md:min-h-[44px]"
           >
             {unreadOnly ? "Show all" : "Unread only"}
           </button>
@@ -130,7 +130,7 @@ export function NotificationsPage(): JSX.Element {
               });
             }}
             disabled={markAll.isPending}
-            className="rounded-md border border-input px-3 py-1.5 text-sm hover:bg-accent disabled:opacity-50"
+            className="rounded-md border border-input px-3 py-1.5 text-sm hover:bg-accent max-md:min-h-[44px] disabled:opacity-50"
           >
             Mark all read
           </button>
@@ -163,7 +163,7 @@ export function NotificationsPage(): JSX.Element {
           type="button"
           onClick={() => void inbox.fetchNextPage()}
           disabled={inbox.isFetchingNextPage}
-          className="self-center rounded-md border border-input px-4 py-2 text-sm hover:bg-accent disabled:opacity-50"
+          className="self-center rounded-md border border-input px-4 py-2 text-sm hover:bg-accent max-md:min-h-[44px] disabled:opacity-50"
         >
           {inbox.isFetchingNextPage
             ? "Loading…"

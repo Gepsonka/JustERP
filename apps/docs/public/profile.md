@@ -26,6 +26,20 @@ uses `2026. 01. 02.`, a decimal comma and a space for thousands, while
 HUF displays without fillér (EUR keeps two places). API exports stay
 machine-readable and locale-independent.
 
+You type numbers the way they are shown. Numbers you paste may come from
+another language: `1.234,56`, `1,234.56` and `1 234,56` are all read as
+the same number. `1.234` can mean two things. It is then read by your
+language's rules, and a note below the field says how, so please check it.
+
+## When your session ends
+
+If your session ends while a form has unsaved changes, the page stays
+open and says so. Sign in again in a new tab, go back and save.
+
+If you switched to another tenant in another tab, a page you were still
+filling in stays open too. It is never saved into the new tenant: switch
+back to save it, or choose **Go on in the new tenant** to leave it.
+
 ## Password and email
 
 Changing the **password** happens right on the page — no ticket, no

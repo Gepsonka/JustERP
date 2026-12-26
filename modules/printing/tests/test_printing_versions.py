@@ -7,6 +7,7 @@ restores one as a new version (history is never mutated).
 
 from __future__ import annotations
 
+import asyncio
 import os
 import uuid
 from collections.abc import AsyncIterator
@@ -77,37 +78,50 @@ async def _make_member(admin: asyncpg.Connection, tag: str) -> dict[str, Any]:
     return {"tenant_id": tenant_id, "user_id": user_id}
 
 
-@pytest_asyncio.fixture
-async def member() -> AsyncIterator[dict[str, Any]]:
+async def _remove_member(admin: asyncpg.Connection, created: dict[str, Any]) -> None:
+    tenant_id = created["tenant_id"]
+    await admin.execute("DELETE FROM printing.print_batch WHERE tenant_id = $1", tenant_id)
+    await admin.execute("DELETE FROM printing.print_log WHERE tenant_id = $1", tenant_id)
+    await admin.execute("DELETE FROM printing.print_format_version WHERE tenant_id = $1", tenant_id)
+    await admin.execute("DELETE FROM printing.print_job WHERE tenant_id = $1", tenant_id)
+    await admin.execute("DELETE FROM printing.print_format WHERE tenant_id = $1", tenant_id)
+    await admin.execute("DELETE FROM crm.customer WHERE tenant_id = $1", tenant_id)
+    await admin.execute("DELETE FROM core.naming_counter WHERE tenant_id = $1", tenant_id)
+    await admin.execute("DELETE FROM events.outbox WHERE tenant_id = $1", tenant_id)
+    await admin.execute("DELETE FROM meta.tenant_module WHERE tenant_id = $1", tenant_id)
+    await admin.execute("DELETE FROM core.user_role WHERE tenant_id = $1", tenant_id)
+    await admin.execute("DELETE FROM core.role WHERE tenant_id = $1", tenant_id)
+    await admin.execute("DELETE FROM audit.change_log WHERE tenant_id = $1", tenant_id)
+    await admin.execute('DELETE FROM core."user" WHERE id = $1', created["user_id"])
+    await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant_id)
+    await delete_identity_user(admin, created["user_id"])
+
+
+async def _member_of_new_tenant(tag: str) -> AsyncIterator[dict[str, Any]]:
     admin = await asyncpg.connect(ADMIN_DSN)
-    created = await _make_member(admin, "a")
+    created = await _make_member(admin, tag)
     try:
         yield created
     finally:
         try:
-            tenant_id = created["tenant_id"]
-            await admin.execute("DELETE FROM printing.print_batch WHERE tenant_id = $1", tenant_id)
-            await admin.execute("DELETE FROM printing.print_log WHERE tenant_id = $1", tenant_id)
-            await admin.execute(
-                "DELETE FROM printing.print_format_version WHERE tenant_id = $1", tenant_id
-            )
-            await admin.execute("DELETE FROM printing.print_job WHERE tenant_id = $1", tenant_id)
-            await admin.execute("DELETE FROM printing.print_format WHERE tenant_id = $1", tenant_id)
-            await admin.execute("DELETE FROM crm.customer WHERE tenant_id = $1", tenant_id)
-            await admin.execute("DELETE FROM core.naming_counter WHERE tenant_id = $1", tenant_id)
-            await admin.execute("DELETE FROM events.outbox WHERE tenant_id = $1", tenant_id)
-            await admin.execute("DELETE FROM meta.tenant_module WHERE tenant_id = $1", tenant_id)
-            await admin.execute("DELETE FROM core.user_role WHERE tenant_id = $1", tenant_id)
-            await admin.execute("DELETE FROM core.role WHERE tenant_id = $1", tenant_id)
-            await admin.execute("DELETE FROM audit.change_log WHERE tenant_id = $1", tenant_id)
-            await admin.execute('DELETE FROM core."user" WHERE id = $1', created["user_id"])
-            await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant_id)
-            await delete_identity_user(admin, created["user_id"])
+            await _remove_member(admin, created)
         finally:
             clear_module_enabled_cache()
             invalidate_all_cached()
             invalidate_feature_cache()
             await admin.close()
+
+
+@pytest_asyncio.fixture
+async def member() -> AsyncIterator[dict[str, Any]]:
+    async for created in _member_of_new_tenant("a"):
+        yield created
+
+
+@pytest_asyncio.fixture
+async def other_member() -> AsyncIterator[dict[str, Any]]:
+    async for created in _member_of_new_tenant("b"):
+        yield created
 
 
 @pytest_asyncio.fixture(autouse=True)
@@ -164,6 +178,137 @@ async def test_every_save_pins_a_version(member: dict[str, Any]) -> None:
     listed = (await _request(app, "GET", f"{FORMATS}/{format_id}/versions")).json()
     assert [row["version"] for row in listed] == [2, 1]
     assert listed[0]["template"] == TEMPLATE_V2
+
+
+async def _create(app: FastAPI, title: str, template: str) -> str:
+    created = await _request(
+        app, "POST", FORMATS, json={"entity": CUSTOMER, "title": title, "template": template}
+    )
+    assert created.status_code == 201, created.text
+    return str(created.json()["id"])
+
+
+async def _history(app: FastAPI, format_id: str) -> list[tuple[int, str]]:
+    listed = await _request(app, "GET", f"{FORMATS}/{format_id}/versions")
+    assert listed.status_code == 200, listed.text
+    return [(row["version"], row["template"]) for row in listed.json()]
+
+
+async def test_formats_created_together_keep_their_own_history(member: dict[str, Any]) -> None:
+    """Ids made within a minute start alike; their versions stay apart (#425)."""
+    app = _app_for(member)
+    ids = {title: await _create(app, title, f"<p>{title} 1</p>") for title in ("A", "B", "C")}
+    for title, format_id in ids.items():
+        assert await _history(app, format_id) == [(1, f"<p>{title} 1</p>")]
+
+    for number in (2, 3):
+        for title, format_id in ids.items():
+            updated = await _request(
+                app,
+                "PATCH",
+                f"{FORMATS}/{format_id}",
+                json={"template": f"<p>{title} {number}</p>"},
+            )
+            assert updated.status_code == 200, updated.text
+    for title, format_id in ids.items():
+        assert await _history(app, format_id) == [(n, f"<p>{title} {n}</p>") for n in (3, 2, 1)]
+
+
+async def _wait_for_blocked_backends(watcher: asyncpg.Connection, count: int) -> None:
+    for _ in range(600):
+        blocked = await watcher.fetchval(
+            "SELECT count(*) FROM pg_stat_activity"
+            " WHERE datname = current_database() AND wait_event_type = 'Lock'"
+        )
+        if blocked >= count:
+            return
+        await asyncio.sleep(0.05)
+    raise AssertionError(f"{count} saves never queued on the locked format")
+
+
+async def test_two_saves_at_once_both_keep_their_version(member: dict[str, Any]) -> None:
+    """Both requests read version 1, then write: neither save is lost (#425)."""
+    app = _app_for(member)
+    format_id = await _create(app, "Both", TEMPLATE_V1)
+    holder = await asyncpg.connect(ADMIN_DSN)
+    watcher = await asyncpg.connect(ADMIN_DSN)
+    try:
+        lock = holder.transaction()
+        await lock.start()
+        await holder.execute(
+            "SELECT id FROM printing.print_format WHERE id = $1 FOR UPDATE", UUID(format_id)
+        )
+        saves = [
+            asyncio.create_task(
+                _request(app, "PATCH", f"{FORMATS}/{format_id}", json={"template": template})
+            )
+            for template in ("<p>mine</p>", "<p>theirs</p>")
+        ]
+        try:
+            await _wait_for_blocked_backends(watcher, len(saves))
+        finally:
+            await lock.rollback()
+        responses = await asyncio.gather(*saves)
+    finally:
+        await holder.close()
+        await watcher.close()
+
+    assert [response.status_code for response in responses] == [200, 200]
+    saved = {r.json()["template_version"]: r.json()["template"] for r in responses}
+    assert sorted(saved) == [2, 3]
+    assert await _history(app, format_id) == [(3, saved[3]), (2, saved[2]), (1, TEMPLATE_V1)]
+
+
+async def test_taken_version_number_is_a_conflict_not_a_silent_skip(
+    member: dict[str, Any],
+) -> None:
+    app = _app_for(member)
+    format_id = await _create(app, "Taken", TEMPLATE_V1)
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        await admin.execute(
+            "INSERT INTO printing.print_format_version"
+            " (tenant_id, name, format_id, version_number, entity_key, title, template)"
+            " VALUES ($1, 'taken', $2, 2, $3, 'Taken', '<p>other</p>')",
+            member["tenant_id"],
+            UUID(format_id),
+            CUSTOMER,
+        )
+    finally:
+        await admin.close()
+
+    saved = await _request(app, "PATCH", f"{FORMATS}/{format_id}", json={"template": TEMPLATE_V2})
+    assert saved.status_code == 409, saved.text
+    assert "version 2" in saved.json()["detail"]
+    # The whole save is rolled back: the format did not move on without its version.
+    current = (await _request(app, "GET", f"{FORMATS}/{format_id}")).json()
+    assert (current["template_version"], current["template"]) == (1, TEMPLATE_V1)
+
+
+async def test_tenants_with_equal_format_titles_keep_their_own_versions(
+    member: dict[str, Any], other_member: dict[str, Any]
+) -> None:
+    from erp_printing.fixtures import ensure_default_formats
+
+    formats: dict[str, tuple[FastAPI, str, str]] = {}
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        for tag, who in (("a", member), ("b", other_member)):
+            await ensure_default_formats(admin, tenant_id=who["tenant_id"])
+            app = _app_for(who)
+            formats[tag] = (app, await _create(app, "Same", f"<p>{tag}</p>"), f"<p>{tag}</p>")
+    finally:
+        await admin.close()
+
+    for app, format_id, template in formats.values():
+        assert await _history(app, format_id) == [(1, template)]
+        listed = (await _request(app, "GET", FORMATS, params={"entity": CUSTOMER})).json()
+        system = next(row for row in listed if row["is_system"])
+        assert [version for version, _ in await _history(app, system["id"])] == [1]
+
+    app_a = formats["a"][0]
+    foreign = await _request(app_a, "GET", f"{FORMATS}/{formats['b'][1]}/versions")
+    assert foreign.status_code == 404
 
 
 async def test_restore_creates_a_new_version(member: dict[str, Any]) -> None:
