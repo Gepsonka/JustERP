@@ -162,6 +162,11 @@ audit_table(PRINT_LOG)
 MAX_SNAPSHOT_BYTES: Final[int] = 256_000
 
 
+def format_version_name(format_id: UUID, version: int) -> str:
+    """Name of one version row: the whole id, since UUIDv7 ids start alike."""
+    return f"PRINTFVER-{format_id}-v{version}"
+
+
 @dataclass(frozen=True, slots=True)
 class PrintJobState:
     """One ``printing.print_job`` row as the worker sees it."""
