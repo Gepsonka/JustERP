@@ -4,7 +4,7 @@ import type { FieldDef } from "@justerp/engine";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { DynamicLinkWidget } from "./DynamicLinkWidget.js";
 import { clearLinkLabelCache, LINK_LABEL_TTL_MS } from "./link-labels.js";
 import { LinkWidget, type LinkOption } from "./LinkWidget.js";
@@ -153,6 +153,36 @@ describe("LinkWidget", () => {
     await waitFor(() =>
       expect(screen.queryByRole("option", { name: /Acme/ })).not.toBeInTheDocument(),
     );
+  });
+
+  it("leaves the focus alone when Escape comes while the list fades out", async () => {
+    // jsdom has no animations; with one, the list stays on the page after it closed.
+    const real = window.getComputedStyle.bind(window);
+    const styles = vi.spyOn(window, "getComputedStyle").mockImplementation((element, pseudo) => {
+      return Object.defineProperty(real(element, pseudo), "animationName", {
+        get: () => `fade-${element.getAttribute("data-state")}`,
+      });
+    });
+    onTestFinished(() => styles.mockRestore());
+    const user = userEvent.setup();
+    render(
+      <>
+        <LinkWidget
+          def={def()}
+          value={null}
+          onChange={() => {}}
+          initialOptions={customers}
+          searchDelay={0}
+        />
+        <button type="button">Next</button>
+      </>,
+    );
+    await user.click(screen.getByRole("combobox", { name: "Customer" }));
+    await user.keyboard("{Enter}");
+    screen.getByRole("button", { name: "Next" }).focus();
+    expect(screen.getByRole("listbox", { hidden: true })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("button", { name: "Next" })).toHaveFocus();
   });
 
   it("renders a failed search as a status line and keeps old options", async () => {
