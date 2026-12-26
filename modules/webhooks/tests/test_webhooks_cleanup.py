@@ -74,8 +74,8 @@ async def _subscription(conn: asyncpg.Connection, tenant_id: UUID) -> UUID:
         await conn.execute(
             "INSERT INTO webhooks.delivery_log"
             " (tenant_id, subscription_id, event_id, delivery_id, event_type, status,"
-            "  next_attempt_at)"
-            " VALUES ($1, $2, $3, $4, 'crm.Lead.created', $5, now())",
+            "  next_attempt_at, created_at, updated_at)"
+            " VALUES ($1, $2, $3, $4, 'crm.Lead.created', $5, now(), now(), now())",
             tenant_id,
             subscription_id,
             uuid.uuid4(),

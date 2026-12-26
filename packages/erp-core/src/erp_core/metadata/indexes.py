@@ -48,8 +48,10 @@ __all__ = [
     "ensure_field_index",
     "field_index_name",
     "field_needs_index",
+    "has_link_index",
     "list_custom_field_indexes",
     "propose_custom_field_indexes",
+    "release_field_index",
     "tenant_suffix",
     "validate_identifier",
 ]
@@ -277,6 +279,32 @@ async def _index_exists(conn: Any, schema: str, name: str) -> bool:
     )
 
 
+async def _equivalent_index(conn: Any, relation: int, column: str, own_name: str) -> str | None:
+    """Another index with exactly the keys ``(tenant_id, <column>, id)``, or ``None``.
+
+    The migrations create one for every link with a foreign key (ADR 0013); a
+    second one would only cost writes.
+    """
+    found = await conn.fetchval(
+        "SELECT c.relname FROM pg_index i"
+        " JOIN pg_class c ON c.oid = i.indexrelid"
+        " JOIN pg_am am ON am.oid = c.relam"
+        " WHERE i.indrelid = $1 AND c.relname <> $3 AND am.amname = 'btree'"
+        " AND i.indisvalid AND i.indpred IS NULL"
+        # Every key ascending, NULLs last.
+        " AND i.indoption::text = '0 0 0'"
+        " AND (SELECT array_agg(a.attname::text ORDER BY k.position)"
+        "        FROM unnest(i.indkey::int2[]) WITH ORDINALITY AS k(attnum, position)"
+        "        JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum)"
+        "     = ARRAY['tenant_id', $2::text, 'id']"
+        " ORDER BY c.relname LIMIT 1",
+        relation,
+        column,
+        own_name,
+    )
+    return None if found is None else str(found)
+
+
 async def _managed(conn: Any, qualified: str) -> Any:
     """The registry row of one managed index (any tenant), or ``None``."""
     return await conn.fetchrow(
@@ -286,8 +314,10 @@ async def _managed(conn: Any, qualified: str) -> Any:
 
 
 async def ensure_field_index(conn: Any, schema: str, table: str, column: str) -> str:
-    """Create one per-field ``(tenant_id, column, id)`` index; returns its name.
+    """Create one per-field ``(tenant_id, column, id)`` index; returns the name of the one in use.
 
+    When the module's migrations already have an index with the same keys,
+    that one serves and none is created; one created earlier is dropped.
     Idempotent. Refuses reserved columns, unknown tables or columns,
     non-sortable column types, and a same-named index the registry does not
     list (someone else's index is never adopted).
@@ -314,6 +344,10 @@ async def ensure_field_index(conn: Any, schema: str, table: str, column: str) ->
     qualified = f"{schema}.{name}"
     if await _index_exists(conn, schema, name) and await _managed(conn, qualified) is None:
         raise IndexManagementError(f"index {qualified} already exists and is not engine-managed")
+    equivalent = await _equivalent_index(conn, relation, column, name)
+    if equivalent is not None:
+        await release_field_index(conn, schema, table, column)
+        return equivalent
     await conn.execute(
         f"CREATE INDEX IF NOT EXISTS {_quoted(name)} ON {_quoted(schema)}.{_quoted(table)}"
         f" (tenant_id, {_quoted(column)} ASC NULLS LAST, id ASC)"
@@ -353,6 +387,21 @@ async def drop_field_index(conn: Any, schema: str, table: str, column: str) -> s
     await conn.execute(f"DROP INDEX IF EXISTS {_quoted(schema)}.{_quoted(name)}")
     await delete(conn, MANAGED_INDEX, qualified)
     return name
+
+
+async def has_link_index(conn: Any, schema: str, table: str, column: str) -> bool:
+    """Whether the migrations index ``(tenant_id, <column>, id)``, as they do for a foreign key."""
+    relation = await conn.fetchval("SELECT to_regclass($1)::oid", f"{schema}.{table}")
+    if relation is None:
+        return False
+    own_name = field_index_name(table, column)
+    return await _equivalent_index(conn, relation, column, own_name) is not None
+
+
+async def release_field_index(conn: Any, schema: str, table: str, column: str) -> None:
+    """Drop the engine's index of a field if there is one; a migration's index stays."""
+    if await _managed(conn, f"{schema}.{field_index_name(table, column)}") is not None:
+        await drop_field_index(conn, schema, table, column)
 
 
 async def _custom_field_flagged(

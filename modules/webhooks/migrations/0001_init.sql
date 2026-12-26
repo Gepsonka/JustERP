@@ -1,106 +1,79 @@
--- Webhooks module storage (issues #55, #222, ARCHITECTURE.md §9.11, §13.4).
+-- webhooks: init
 --
--- Strict absence: everything the optional `webhooks` module needs lives
--- here in its own migration under schema `webhooks` — never in the
--- platform migrations (0027/0028/0029 were rewritten as no-ops when the
--- feature moved out of the kernel; the project has no release, so no
--- data migration: a build without this module has none of these tables).
---
--- webhooks.webhook_subscription is a metadata-driven entity (Tenant Admin
--- only): title, target URL, event types, active flag. The signing secret
--- lives in webhooks.webhook_secret — a table with no metadata entity, so
--- the generic read API can never return ciphertext. webhooks.delivery_log
--- is the admin-visible retry ledger: one row per subscription × event.
--- Secrets never appear there — only status codes, truncated errors and
--- truncated response bodies.
---
--- The fan-out handler and the deliver job run inside engine transactions
--- and enqueue through `erp_core.queue.send`; reads and archives stay the
--- worker's (erp_core.data.components, issue #362). The queue itself is kernel
--- transport (platform migration 0008 creates it); the idempotent DDL
--- below keeps this migration self-sufficient when the module installs on
--- its own.
+-- Generated from modules/webhooks/metadata by `erp db revision webhooks`
+-- (ADR 0013). Review it before you commit it; once applied it is
+-- checksummed and never edited.
 
-create schema if not exists webhooks;
+SET LOCAL lock_timeout = '5s';
 
-select core.create_entity_table('webhooks', 'webhook_subscription', false);
+CREATE SCHEMA IF NOT EXISTS webhooks;
 
-alter table webhooks.webhook_subscription
-  add column if not exists title text not null,
-  add column if not exists target_url text not null,
-  add column if not exists event_types text[] not null default '{}',
-  add column if not exists active boolean not null default true;
-
-select core.apply_entity_standards('webhooks', 'webhook_subscription', false);
-
--- Signing secrets: engine-only, tenant-scoped, no generic API surface.
-create table if not exists webhooks.webhook_secret (
-  subscription_id uuid primary key,
-  tenant_id uuid not null,
-  secret_cipher text not null,
-  created_at timestamptz not null default now(),
-  rotated_at timestamptz,
-  -- upserts conflict on (tenant_id, subscription_id), so a secret can never
-  -- be rewritten from another tenant (issue #343)
-  constraint uq_webhook_secret_tenant_subscription unique (tenant_id, subscription_id),
-  constraint fk_webhook_secret_subscription foreign key (tenant_id, subscription_id)
-    references webhooks.webhook_subscription (tenant_id, id) on delete cascade
+CREATE TABLE webhooks.delivery_log (
+    id UUID DEFAULT core.uuid_v7() NOT NULL,
+    tenant_id UUID NOT NULL,
+    subscription_id UUID NOT NULL,
+    event_id UUID NOT NULL,
+    delivery_id UUID NOT NULL,
+    event_type TEXT NOT NULL,
+    payload JSONB DEFAULT '{}' NOT NULL,
+    status TEXT DEFAULT 'pending' NOT NULL,
+    attempts BIGINT DEFAULT 0 NOT NULL,
+    next_attempt_at TIMESTAMP WITH TIME ZONE,
+    last_status_code BIGINT,
+    last_error TEXT,
+    last_response TEXT,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    CONSTRAINT delivery_log_pkey PRIMARY KEY (tenant_id, id),
+    CONSTRAINT ck_delivery_log_attempts CHECK (attempts >= 0),
+    CONSTRAINT ck_delivery_log_status CHECK (status IN ('pending', 'failed', 'succeeded', 'dead'))
 );
 
-revoke all on webhooks.webhook_secret from public;
-
-create table if not exists webhooks.delivery_log (
-  id uuid primary key default core.uuid_v7(),
-  tenant_id uuid not null,
-  subscription_id uuid not null,
-  event_id uuid not null,
-  delivery_id uuid not null unique,
-  event_type text not null,
-  payload jsonb not null default '{}',
-  status text not null default 'pending'
-    check (status in ('pending', 'failed', 'succeeded', 'dead')),
-  attempts integer not null default 0 check (attempts >= 0),
-  next_attempt_at timestamptz,
-  last_status_code integer,
-  last_error text,
-  last_response text,
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now(),
-  unique (subscription_id, event_id)
+CREATE TABLE webhooks.webhook_secret (
+    tenant_id UUID NOT NULL,
+    subscription_id UUID NOT NULL,
+    secret_cipher TEXT NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    rotated_at TIMESTAMP WITH TIME ZONE,
+    CONSTRAINT webhook_secret_pkey PRIMARY KEY (tenant_id, subscription_id)
 );
 
-revoke all on webhooks.delivery_log from public;
+CREATE TABLE webhooks.webhook_subscription (
+    id UUID DEFAULT core.uuid_v7() NOT NULL,
+    tenant_id UUID NOT NULL,
+    name TEXT NOT NULL,
+    docstatus SMALLINT DEFAULT 0 NOT NULL,
+    workflow_state TEXT,
+    owner_id UUID,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    created_by UUID,
+    modified_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    modified_by UUID,
+    version INTEGER DEFAULT 1 NOT NULL,
+    custom JSONB DEFAULT '{}' NOT NULL,
+    deleted_at TIMESTAMP WITH TIME ZONE,
+    title TEXT NOT NULL,
+    target_url TEXT NOT NULL,
+    event_types TEXT[] DEFAULT ARRAY[]::TEXT[] NOT NULL,
+    active BOOLEAN DEFAULT TRUE NOT NULL,
+    CONSTRAINT webhook_subscription_pkey PRIMARY KEY (id),
+    CONSTRAINT webhook_subscription_custom_check CHECK (jsonb_typeof(custom) = 'object'),
+    CONSTRAINT webhook_subscription_docstatus_check CHECK (docstatus IN (0, 1, 2)),
+    CONSTRAINT webhook_subscription_tenant_id_name_key UNIQUE (tenant_id, name)
+);
 
-create index if not exists ix_delivery_log_subscription
-  on webhooks.delivery_log (tenant_id, subscription_id, created_at desc, delivery_id desc);
-create index if not exists ix_delivery_log_retry
-  on webhooks.delivery_log (tenant_id, status, next_attempt_at)
-  where status in ('pending', 'failed');
+CREATE INDEX ix_delivery_log_retry ON webhooks.delivery_log (tenant_id, status, next_attempt_at) WHERE status IN ('pending', 'failed');
 
--- Deleting a subscription stops its pending deliveries: cascade drops the
--- secret, and the module's after-write hook (`erp_webhooks.cleanup`,
--- issue #359) parks in-flight rows as dead (they can no longer be
--- signed). Disabling flips pending rows to dead the same way.
+CREATE INDEX ix_delivery_log_subscription ON webhooks.delivery_log (tenant_id, subscription_id, created_at DESC, delivery_id DESC);
 
--- The `webhooks` queue is kernel transport (platform migration 0008), but
--- installing this module must work on its own: create it when missing,
--- before the engine grants below that reference its table (the same shape
--- `erp_core.queue.create_queue` gives a queue; plain DDL, issue #361).
-insert into queue.queues (name) values ('webhooks') on conflict (name) do nothing;
-create table if not exists queue.q_webhooks (
-  msg_id bigint generated always as identity primary key,
-  read_ct integer not null default 0,
-  enqueued_at timestamptz not null default now(),
-  vt timestamptz not null,
-  message jsonb);
-create table if not exists queue.a_webhooks (
-  msg_id bigint primary key,
-  read_ct integer not null default 0,
-  enqueued_at timestamptz not null default now(),
-  archived_at timestamptz not null default now(),
-  vt timestamptz not null,
-  message jsonb);
+CREATE UNIQUE INDEX uq_delivery_log_delivery_id ON webhooks.delivery_log (tenant_id, delivery_id);
 
--- Engine-side enqueue for webhook jobs (fan-out + retry scheduling).
--- INSERT plus a column-scoped SELECT on just `msg_id` (enough for
--- `insert ... returning msg_id`; the engine cannot read queued payloads).
+CREATE UNIQUE INDEX uq_delivery_log_subscription_event ON webhooks.delivery_log (tenant_id, subscription_id, event_id);
+
+CREATE INDEX ix_webhook_subscription_tenant_id ON webhooks.webhook_subscription (tenant_id);
+
+CREATE UNIQUE INDEX ix_webhook_subscription_tenant_id_id ON webhooks.webhook_subscription (tenant_id, id);
+
+CREATE INDEX ix_webhook_subscription_tenant_id_modified ON webhooks.webhook_subscription (tenant_id, modified_at DESC, id);
+
+ALTER TABLE webhooks.webhook_secret ADD CONSTRAINT fk_webhook_secret_subscription_id FOREIGN KEY(tenant_id, subscription_id) REFERENCES webhooks.webhook_subscription (tenant_id, id) ON DELETE CASCADE;

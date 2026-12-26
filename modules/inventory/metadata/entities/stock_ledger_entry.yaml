@@ -37,3 +37,7 @@ fields:
     label: Quantity
     required: true
     in_list_view: true
+
+indexes:
+  - name: ix_stock_ledger_entry_dims
+    columns: [warehouse, item]

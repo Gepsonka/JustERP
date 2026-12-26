@@ -46,3 +46,14 @@ fields:
   - name: valid_until
     type: date
     label: Valid until
+
+checks:
+  - name: ck_item_price_positive
+    expression: price > 0
+  - name: ck_item_price_range
+    expression: valid_until IS NULL OR valid_from IS NULL OR valid_until >= valid_from
+
+indexes:
+  # The pricing lookup: the latest start on or before the pricing date.
+  - name: ix_item_price_lookup
+    columns: [item, currency_code, valid_from]

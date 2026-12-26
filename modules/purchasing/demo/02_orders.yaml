@@ -1,0 +1,10 @@
+# Demo purchase order loaded by `erp tenant create --with-sample-data`.
+# A draft without lines (format: see `01_suppliers.yaml`): the loader inserts
+# parent rows only, so open the order, add lines against the demo items, then
+# submit it for approval to run the purchase-to-receipt flow. `supplier` names
+# a row of the first file by its title.
+entity: purchasing.PurchaseOrder
+rows:
+  - supplier: Acme Steel Supply
+    order_date: 2026-01-15
+    currency_code: USD

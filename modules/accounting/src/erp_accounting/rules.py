@@ -26,6 +26,7 @@ __all__ = [
     "DEFAULT_PLACES",
     "MAX_AMOUNT",
     "MAX_VOUCHER_LINES",
+    "POSTING_DB_ERRORS",
     "check_line_amounts",
     "check_magnitude",
     "check_open_period",
@@ -406,19 +407,30 @@ async def check_open_period(
         )
 
 
+#: What the database refuses a ledger insert with; :func:`map_db_error` words it.
+POSTING_DB_ERRORS: Final = (
+    asyncpg.RaiseError,
+    asyncpg.CheckViolationError,
+    asyncpg.ForeignKeyViolationError,
+)
+
+
 def map_db_error(exc: BaseException, *, voucher: str) -> errors.ValidationError:
     """Map a module guard failure to a 400 (issue #59 review).
 
     The submit/cancel pipeline does not translate database errors from
     hook writes, so a guard refusal (closed period, unbalanced voucher)
     would surface as a raw 500. Every ``P0001`` the accounting guards
-    raise carries a readable message, and amount CHECKs name their
-    constraint — both re-raise as validation errors keeping the words.
+    raise carries a readable message, amount CHECKs name their
+    constraint, and a missing link is said in words.
     """
     message = str(exc).split("\n")[0]
     if isinstance(exc, asyncpg.CheckViolationError):
         constraint = getattr(exc, "constraint_name", None) or "amount check"
         message = f"Invalid {voucher}: a ledger amount failed the {constraint} check"
+    elif isinstance(exc, asyncpg.ForeignKeyViolationError):
+        # Deleted between the posting checks and the insert.
+        message = f"Invalid {voucher}: a linked account or fiscal year no longer exists"
     return errors.ValidationError(
         message,
         field_errors=[{"field": "lines", "message": message}],

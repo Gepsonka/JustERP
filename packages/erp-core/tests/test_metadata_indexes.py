@@ -10,10 +10,12 @@ from __future__ import annotations
 
 import os
 import uuid
+from collections.abc import AsyncIterator
 from uuid import UUID
 
 import asyncpg
 import pytest
+import pytest_asyncio
 from erp_core.metadata.indexes import (
     INDEXABLE_METADATA_TYPES,
     IndexManagementError,
@@ -26,8 +28,10 @@ from erp_core.metadata.indexes import (
     ensure_field_index,
     field_index_name,
     field_needs_index,
+    has_link_index,
     list_custom_field_indexes,
     propose_custom_field_indexes,
+    release_field_index,
     tenant_suffix,
     validate_identifier,
 )
@@ -208,6 +212,69 @@ async def test_ensure_and_drop_field_index_round_trip() -> None:
             "delete from core.managed_index where schema_name = 'tst' and table_name = 'pyidx'"
         )
         await conn.close()
+
+
+@pytest_asyncio.fixture
+async def link_table() -> AsyncIterator[asyncpg.Connection]:
+    """``tst.pylink`` with a ``ref`` column, rolled back afterwards."""
+    conn = await _connect()
+    transaction = conn.transaction()
+    await transaction.start()
+    try:
+        await conn.execute("create schema if not exists tst")
+        await conn.execute("create table tst.pylink (tenant_id uuid, id uuid, ref uuid)")
+        yield conn
+    finally:
+        await transaction.rollback()
+        await conn.close()
+
+
+async def _index_names(conn: asyncpg.Connection) -> list[str]:
+    rows = await conn.fetch(
+        "select indexname from pg_indexes where schemaname = 'tst' and tablename = 'pylink'"
+        " order by indexname"
+    )
+    return [str(row["indexname"]) for row in rows]
+
+
+@pytest.mark.db
+async def test_a_links_own_index_serves_its_field(link_table: asyncpg.Connection) -> None:
+    """The migrations index every foreign key: the sync adds no second one (ADR 0013)."""
+    # Created before the migration added the foreign key, so there is one of each.
+    assert await ensure_field_index(link_table, "tst", "pylink", "ref") == "ix_pylink_tenant_id_ref"
+    assert not await has_link_index(link_table, "tst", "pylink", "ref")
+    await link_table.execute("create index ix_pylink_ref_fk on tst.pylink (tenant_id, ref, id)")
+    assert await has_link_index(link_table, "tst", "pylink", "ref")
+    for _ in range(2):
+        assert await ensure_field_index(link_table, "tst", "pylink", "ref") == "ix_pylink_ref_fk"
+        assert await _index_names(link_table) == ["ix_pylink_ref_fk"]
+    registered = await link_table.fetchval(
+        "select count(*) from core.managed_index where table_name = 'pylink'"
+    )
+    assert registered == 0
+    # The field goes: the migration that drops the column takes its index.
+    await release_field_index(link_table, "tst", "pylink", "ref")
+    assert await _index_names(link_table) == ["ix_pylink_ref_fk"]
+
+
+@pytest.mark.db
+@pytest.mark.parametrize(
+    "keys",
+    [
+        "(tenant_id, ref)",
+        "(tenant_id, id, ref)",
+        "(tenant_id, ref desc, id)",
+        "(tenant_id, ref, id) where ref is not null",
+        "(tenant_id, (ref::text), id)",
+        "(tenant_id, ref, id, (1))",
+    ],
+)
+async def test_an_index_with_other_keys_does_not_replace_the_fields(
+    link_table: asyncpg.Connection, keys: str
+) -> None:
+    await link_table.execute(f"create index ix_other on tst.pylink {keys}")
+    assert await ensure_field_index(link_table, "tst", "pylink", "ref") == "ix_pylink_tenant_id_ref"
+    assert await _index_names(link_table) == ["ix_other", "ix_pylink_tenant_id_ref"]
 
 
 @pytest.mark.db

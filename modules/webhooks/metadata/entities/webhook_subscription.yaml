@@ -27,6 +27,7 @@ fields:
     label: Event types
     required: true
     in_list_view: true
+    column: { default: [] }
 
   - name: active
     type: check

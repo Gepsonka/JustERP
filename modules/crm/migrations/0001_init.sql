@@ -151,16 +151,18 @@ CREATE TABLE crm.opportunity (
     probability NUMERIC,
     notes TEXT,
     CONSTRAINT opportunity_pkey PRIMARY KEY (id),
+    CONSTRAINT ck_opportunity_expected_value_finite CHECK (expected_value > '-Infinity' AND expected_value < 'Infinity'),
     CONSTRAINT ck_opportunity_probability CHECK (probability IS NULL OR (probability >= 0 AND probability <= 100)),
+    CONSTRAINT ck_opportunity_probability_finite CHECK (probability > '-Infinity' AND probability < 'Infinity'),
     CONSTRAINT ck_opportunity_stage CHECK (stage IN ('New', 'Qualified', 'Proposal', 'Negotiation', 'Won', 'Lost')),
     CONSTRAINT opportunity_custom_check CHECK (jsonb_typeof(custom) = 'object'),
     CONSTRAINT opportunity_docstatus_check CHECK (docstatus IN (0, 1, 2)),
     CONSTRAINT opportunity_tenant_id_name_key UNIQUE (tenant_id, name)
 );
 
-CREATE INDEX ix_address_contact_fk ON crm.address (tenant_id, contact);
+CREATE INDEX ix_address_contact_fk ON crm.address (tenant_id, contact, id);
 
-CREATE INDEX ix_address_customer_fk ON crm.address (tenant_id, customer);
+CREATE INDEX ix_address_customer_fk ON crm.address (tenant_id, customer, id);
 
 CREATE INDEX ix_address_tenant_id ON crm.address (tenant_id);
 
@@ -168,7 +170,7 @@ CREATE UNIQUE INDEX ix_address_tenant_id_id ON crm.address (tenant_id, id);
 
 CREATE INDEX ix_address_tenant_id_modified ON crm.address (tenant_id, modified_at DESC, id);
 
-CREATE INDEX ix_contact_customer_fk ON crm.contact (tenant_id, customer);
+CREATE INDEX ix_contact_customer_fk ON crm.contact (tenant_id, customer, id);
 
 CREATE INDEX ix_contact_tenant_id ON crm.contact (tenant_id);
 
@@ -186,11 +188,11 @@ CREATE INDEX ix_customer_tenant_id_modified ON crm.customer (tenant_id, modified
 
 CREATE UNIQUE INDEX uq_customer_tenant_id_email ON crm.customer (tenant_id, (lower(email))) WHERE email IS NOT NULL AND deleted_at IS NULL;
 
-CREATE INDEX ix_lead_converted_contact_fk ON crm.lead (tenant_id, converted_contact);
+CREATE INDEX ix_lead_converted_contact_fk ON crm.lead (tenant_id, converted_contact, id);
 
-CREATE INDEX ix_lead_converted_customer_fk ON crm.lead (tenant_id, converted_customer);
+CREATE INDEX ix_lead_converted_customer_fk ON crm.lead (tenant_id, converted_customer, id);
 
-CREATE INDEX ix_lead_converted_opportunity_fk ON crm.lead (tenant_id, converted_opportunity);
+CREATE INDEX ix_lead_converted_opportunity_fk ON crm.lead (tenant_id, converted_opportunity, id);
 
 CREATE INDEX ix_lead_tenant_id ON crm.lead (tenant_id);
 
@@ -198,7 +200,7 @@ CREATE UNIQUE INDEX ix_lead_tenant_id_id ON crm.lead (tenant_id, id);
 
 CREATE INDEX ix_lead_tenant_id_modified ON crm.lead (tenant_id, modified_at DESC, id);
 
-CREATE INDEX ix_opportunity_customer_fk ON crm.opportunity (tenant_id, customer);
+CREATE INDEX ix_opportunity_customer_fk ON crm.opportunity (tenant_id, customer, id);
 
 CREATE INDEX ix_opportunity_tenant_id ON crm.opportunity (tenant_id);
 

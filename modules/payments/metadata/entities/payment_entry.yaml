@@ -79,6 +79,7 @@ fields:
     label: Base currency
     read_only: true
     in_list_view: true
+    column: { default: USD }
 
   - name: reference
     type: data
@@ -103,6 +104,7 @@ fields:
     description: Part posted to the advance/clearing account (read-only)
     read_only: true
     in_list_view: true
+    column: { default: 0 }
 
   - name: allocations
     type: table
@@ -112,3 +114,17 @@ fields:
   - name: remarks
     type: text
     label: Remarks
+
+checks:
+  - name: ck_payment_entry_amount
+    expression: amount > 0 AND amount < 10000000000000000
+  - name: ck_payment_entry_rate
+    expression: exchange_rate IS NULL OR (exchange_rate > 0 AND exchange_rate < 10000000000000000)
+  - name: ck_payment_entry_unallocated
+    expression: unallocated_amount >= 0 AND unallocated_amount <= amount
+
+indexes:
+  - name: ix_payment_entry_party
+    columns: [party]
+  - name: ix_payment_entry_posting_date
+    columns: [{ column: posting_date, descending: true }]

@@ -12,6 +12,10 @@ set-based queries, never one per row. After hooks see the rows as stored
 (dates and amounts evaluated, the new rows visible to their own queries),
 so a check never has to interpret an unevaluated write expression.
 
+What is linked is not checked here: foreign keys refuse a posting to an
+account that does not exist, and a hard delete of an account with postings
+or children or of a year with periods (a 409 in the resource API).
+
 Refusals keep what users saw from the triggers:
 
 - ledger rows (``accounting.gl_entry``) refuse with the guard's sentence
@@ -27,7 +31,7 @@ Concurrency: the fiscal-year overlap check serializes a tenant's checks
 by locking the tenant's ``core.tenant`` row ``FOR NO KEY UPDATE`` (the
 overlap is between rows that may not exist yet, so the fiscal-year rows
 cannot anchor it; the tenant row always exists); the period checks lock
-their fiscal-year rows ``FOR UPDATE`` in id order (periods of different
+their fiscal-year rows ``FOR NO KEY UPDATE`` in id order (periods of different
 years cannot overlap, because years cannot); postings share-lock the
 covering periods so a concurrent close waits. The voucher balance needs no
 lock: a batch can only commit when its voucher balances with what is
@@ -51,7 +55,6 @@ from erp_accounting.rules import DEFAULT_PLACES, currency_places
 
 __all__ = [
     "account_guards",
-    "fiscal_year_delete_guard",
     "fiscal_year_frozen_dates",
     "fiscal_year_no_overlap",
     "gl_posting_guards",
@@ -164,13 +167,12 @@ async def _accounts_with_children(event: WriteEvent, ids: Sequence[UUID]) -> set
 async def account_guards(event: WriteEvent) -> None:
     """Posted accounts keep their shape, parents are groups, history stays.
 
-    Deleting (hard or soft) an account with ledger postings or live
-    children is refused; a new or moved parent must be a live group
+    Soft-deleting an account with ledger postings or live children is
+    refused (its foreign keys refuse a hard delete); a new or moved parent must be a live group
     account of the tenant; a posted account keeps ``is_group`` and
     ``root_type``.
     """
     if event.op == "delete":
-        await _account_deletes(event)
         return
     pairs = [(change.old, change.new) for change in event.changes if change.new is not None]
     removed = [new for old, new in pairs if _soft_deleted(old, new)]
@@ -187,19 +189,6 @@ def _soft_deleted(old: dict[str, Any] | None, new: dict[str, Any]) -> bool:
 def _parent_moved(old: dict[str, Any] | None, new: dict[str, Any]) -> bool:
     parent = new.get("parent_account")
     return parent is not None and (old is None or old.get("parent_account") != parent)
-
-
-async def _account_deletes(event: WriteEvent) -> None:
-    olds = [change.old for change in event.changes if change.old is not None]
-    ids = _ids(row["id"] for row in olds)
-    posted = await _accounts_with_postings(event, ids)
-    parents = await _accounts_with_children(event, ids)
-    for row in olds:
-        account_id, code = UUID(str(row["id"])), row["account_code"]
-        if account_id in posted:
-            raise _rejected(ACCOUNT, f"Account {code} cannot be deleted: it has ledger postings")
-        if account_id in parents:
-            raise _rejected(ACCOUNT, f"Account {code} cannot be deleted: it has child accounts")
 
 
 async def _account_soft_deletes(event: WriteEvent, rows: Sequence[dict[str, Any]]) -> None:
@@ -303,26 +292,6 @@ async def fiscal_year_no_overlap(event: WriteEvent) -> None:
             )
 
 
-async def fiscal_year_delete_guard(event: WriteEvent) -> None:
-    """A fiscal year with live periods cannot be deleted (they would orphan)."""
-    if event.op != "delete":
-        return
-    olds = [change.old for change in event.changes if change.old is not None]
-    rows = await event.connection.fetch(
-        "SELECT DISTINCT fiscal_year FROM accounting.fiscal_period"
-        " WHERE tenant_id = $1 AND fiscal_year = ANY($2::uuid[]) AND deleted_at IS NULL",
-        event.tenant_id,
-        _ids(row["id"] for row in olds),
-    )
-    with_periods = {UUID(str(row["fiscal_year"])) for row in rows}
-    for row in olds:
-        if UUID(str(row["id"])) in with_periods:
-            raise _rejected(
-                FISCAL_YEAR,
-                f"Fiscal year {row['year_name']} cannot be deleted: it still has periods",
-            )
-
-
 async def _overlapping(event: WriteEvent, table: str, rows: Sequence[dict[str, Any]]) -> set[UUID]:
     """Ids among ``rows`` whose date range overlaps another live row of ``table``."""
     clashes = await event.connection.fetch(
@@ -362,9 +331,11 @@ async def period_guards(event: WriteEvent) -> None:
 async def period_dates(event: WriteEvent) -> None:
     """Live periods sit inside their live fiscal year and never overlap.
 
-    Locks the periods' fiscal-year rows ``FOR UPDATE`` in id order before
-    the overlap query: periods of different years cannot overlap, so two
-    transactions that could clash always queue on the same year row.
+    Locks the periods' fiscal-year rows ``FOR NO KEY UPDATE`` in id order
+    before the overlap query (the foreign key of a new period already holds
+    ``KEY SHARE`` on its year, so ``FOR UPDATE`` would deadlock two
+    writers): periods of different years cannot overlap, so two transactions
+    that could clash always queue on the same year row.
     """
     if event.op == "delete" or not _reruns(event, _PERIOD_DATE_COLUMNS):
         return
@@ -376,7 +347,7 @@ async def period_dates(event: WriteEvent) -> None:
     years = await event.connection.fetch(
         "SELECT id, start_date, end_date FROM accounting.fiscal_year"
         " WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND deleted_at IS NULL"
-        " ORDER BY id FOR UPDATE",
+        " ORDER BY id FOR NO KEY UPDATE",
         event.tenant_id,
         _ids(row["fiscal_year"] for row in live),
     )
@@ -410,7 +381,7 @@ async def gl_posting_guards(event: WriteEvent) -> None:
     concurrent close waits) and closed fiscal years refuse, except the
     year's closing journal posted on the year's end date; transaction legs
     match the account currency, fit their currency places and convert to
-    the base leg. A missing, deleted and foreign account fail alike.
+    the base leg.
     """
     rows = _posted_rows(event)
     if not rows or event.tenant_id is None:  # ledger tables are tenant tables
@@ -435,7 +406,7 @@ async def gl_posting_guards(event: WriteEvent) -> None:
     for row in rows:
         account = accounts.get(UUID(str(row["account"])))
         if account is None:
-            raise _ledger_refused("GL posting refused: the account does not exist in this tenant")
+            raise _ledger_refused("GL posting refused: the account is deleted")
         if row.get("is_reversal"):
             _check_reversal(row, originals)
         else:
@@ -649,7 +620,6 @@ _HOOKS: Final = (
     (ACCOUNT_TABLE, account_guards),
     (FISCAL_YEAR_TABLE, fiscal_year_frozen_dates),
     (FISCAL_YEAR_TABLE, fiscal_year_no_overlap),
-    (FISCAL_YEAR_TABLE, fiscal_year_delete_guard),
     (FISCAL_PERIOD_TABLE, period_guards),
     (FISCAL_PERIOD_TABLE, period_dates),
     (GL_ENTRY_TABLE, gl_posting_guards),

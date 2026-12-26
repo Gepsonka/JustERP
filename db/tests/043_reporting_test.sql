@@ -42,15 +42,16 @@ select throws_ok(
      values ('00000000-0000-0000-0000-000000000000', 'RPT-X', 'X', 'script', 't.Widget') $$,
   '23514'::char(5), null::text, 'report rejects unknown kinds');
 select throws_ok(
-  $$ insert into reporting.report_run (tenant_id, name, status)
-     values ('00000000-0000-0000-0000-000000000000', 'RPTR-X', 'sideways') $$,
+  $$ insert into reporting.report_run (tenant_id, name, entity_key, expires_at, status)
+     values ('00000000-0000-0000-0000-000000000000', 'RPTR-X', 't.Widget', now(), 'sideways') $$,
   '23514'::char(5), null::text, 'report_run rejects unknown statuses');
 
 -- Engine writes (constraints; tenant scoping is the engine's job).
 insert into reporting.report (tenant_id, name, title, kind, entity_key, definition)
   values ('43434343-4343-4343-4343-434343434343', 'RPT-T43', 'T43 widgets', 'builder', 't43.Widget', '{}');
-insert into reporting.report_run (tenant_id, name, entity_key, kind, format, report_id, definition)
-  select '43434343-4343-4343-4343-434343434343', 'RPTR-T43', 't43.Widget', 'run', 'csv', id, '{}'
+insert into reporting.report_run (tenant_id, name, entity_key, kind, format, report_id, definition,
+                                  expires_at)
+  select '43434343-4343-4343-4343-434343434343', 'RPTR-T43', 't43.Widget', 'run', 'csv', id, '{}', now()
     from reporting.report where tenant_id = '43434343-4343-4343-4343-434343434343';
 insert into reporting.dashboard (tenant_id, name, title, layout)
   values ('43434343-4343-4343-4343-434343434343', 'DSH-T43', 'T43 boards', '{"widgets": []}');
@@ -63,8 +64,9 @@ select throws_ok(
 -- A run never names both a saved report and a query report
 -- (ck_report_run_target).
 select throws_ok(
-  $$ insert into reporting.report_run (tenant_id, name, entity_key, report_id, query_name)
-     select '43434343-4343-4343-4343-434343434343', 'RPTR-X', 't.Widget', id, 'q'
+  $$ insert into reporting.report_run (tenant_id, name, entity_key, report_id, query_name,
+                                       expires_at)
+     select '43434343-4343-4343-4343-434343434343', 'RPTR-X', 't.Widget', id, 'q', now()
        from reporting.report where tenant_id = '43434343-4343-4343-4343-434343434343' $$,
   '23514'::char(5), null::text, 'report_run refuses a doubly-targeted run');
 

@@ -51,45 +51,38 @@ field list, so a patch that drops a dimension fails the compile):
   carry no lifecycle of their own — the source document that posted them
   does.
 
-## Wire the tables
+## The two tables
 
-Ledger tables are not generated from the metadata yet (planned, issue #365).
-Until they are, write the migrations of a module with a `ledger` entity by hand
-and add the module to `HAND_WRITTEN_MODULES` in
-`tools/erp-cli/src/erp_cli/schema.py`, so that `erp db check` does not compare
-it. The migration creates **two** tables. The entry table goes through
-the ledger helper (standard columns, unique `(tenant_id, id)`, engine grants, audit
-trigger and posting-link columns). Declaring `ledger` in the entity YAML
-makes the rows append-only: the kernel's ledger rule (a write hook,
-`erp_core.kernel.document_guards`) rejects every `UPDATE` and `DELETE`
-through the data layer:
+The `ledger` block is all a module writes. `erp db revision` generates both
+tables from it ([migrations](definition.md#migrations-migrationssql)):
 
-```sql
-select core.create_entity_table('inventory', 'stock_entry', false);
+- **The entry table** is the entity's table: its fields, plus the posting links
+  `source_entity`, `source_id`, `reversal_of` (a foreign key to the entry it
+  cancels) and `is_reversal`, with their indexes. The entity's `checks` and
+  `indexes` may use the posting links. Declaring `ledger` also makes the rows
+  append-only: the kernel's ledger rule (a write hook,
+  `erp_core.kernel.document_guards`) rejects every `UPDATE` and `DELETE`
+  through the data layer.
+- **The balance cache**, `<table>_balance`, has one row per combination of
+  dimensions: the dimensions (`NOT NULL`, with the same links), the amounts
+  (`NOT NULL DEFAULT 0`) and a unique index over the dimensions. The posting
+  service and the rebuild job write it.
 
-alter table inventory.stock_entry
-  add column warehouse uuid not null,
-  add column item uuid not null,
-  add column qty numeric not null;
+To show balances to users, add an entity on the cache table with read-only
+grants, as `inventory.Bin` does. It picks which columns to show and how; it
+cannot add or change one, because the ledger decides the shape. Keys that shape a
+table or a column (`unique`, `default`, `column`, `checks`, `singleton`, ...) are
+refused there. Take care that `table` names the ledger's own table plus
+`_balance`: with any other name it is an ordinary table that nothing fills.
 
-select core.apply_ledger_standards('inventory', 'stock_entry');
-```
-
-The generated `<table>_balance` cache is an ordinary entity table — the
-posting service and the rebuild job write it, so it is **not** a ledger
-entity — with one row per dimension combination plus the unique
-constraint the upsert needs:
-
-```sql
-select core.create_entity_table('inventory', 'stock_entry_balance', false);
-
-alter table inventory.stock_entry_balance
-  add column warehouse uuid not null,
-  add column item uuid not null,
-  add column qty numeric not null default 0;
-
-create unique index uq_stock_entry_balance_dims
-  on inventory.stock_entry_balance (tenant_id, warehouse, item);
+```yaml
+entity: Bin
+module: inventory
+table: inventory.stock_entry_balance # <table of the ledger above>_balance
+fields:
+  - { name: warehouse, type: link, target: inventory.Warehouse, read_only: true }
+  - { name: item, type: link, target: inventory.Item, read_only: true }
+  - { name: qty, type: quantity, read_only: true }
 ```
 
 ## Post entries
@@ -156,8 +149,7 @@ neither dimensions, amounts nor posting links (anything else is a 400);
 field types need a mappable column cast (`link`, `date`, `int`,
 `decimal` and the other stored scalar types — `table`/`computed`
 fields have no column to write, so they fail at spec time with the fix).
-The migration must create every declared field as a real column, or the
-post fails naming the migration (see the stock wiring above). Ledgers
+Ledgers
 without extra fields post exactly as before — `extra` defaults empty
 and the stock ledger resolves zero extra columns.
 
