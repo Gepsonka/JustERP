@@ -145,10 +145,9 @@ SDK's `ensure_document_right` all call it:
   needs `read`, and only its author changes it.
 - **Owner-only grants** are judged by uploads and removals of files, shares,
   the flow actions (`make-order`, `make-delivery`, `make-invoice`, ...) and
-  hooks of some modules. The generic `PATCH` and the document actions take
-  them owner-blind: who may read a document and holds an owner-only `write`
-  grant can edit it (#433). The permission inspector shows the owner-only
-  rule.
+  hooks of some modules. The generic `PATCH`, submit, delete and the other
+  document actions take them owner-blind: who may read a document and holds an
+  owner-only grant for the right can use it on that document (#433).
 
 **Rows of a child table** follow their document in all of this, and need a
 visible `table` field; see `ARCHITECTURE.md` §15.3. Who may edit the document
@@ -165,13 +164,17 @@ exports and by id. Opening the document still shows **all** its rows.
 it, that is all fields of permission level 0, in its rows too. Higher levels
 stay hidden.
 
-The permission inspector gives the same verdicts. `record_rules` and
+The permission inspector gives the same verdicts, except on owner-only grants:
+it counts them for own documents only, also for the operations that take them
+owner-blind today (#433). `record_rules` and
 `user_permissions` say `deny` when they exclude the document in question,
 `shares` says `allow` when a share carries the right, and that outweighs them.
 For a row these are the shares of its document.
 
-`apps/api/tests/test_access_table.py` builds every combination and compares
-documents, rows and the inspector with these tables.
+`apps/api/tests/access_world.py` states these tables as a small model.
+`test_access_model.py` checks the model without a database;
+`test_access_table.py` and `test_access_sharing.py` build every combination and
+compare documents, rows, shares and the inspector with it.
 
 ## Tests and contract
 
