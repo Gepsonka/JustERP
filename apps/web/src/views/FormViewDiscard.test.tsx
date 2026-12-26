@@ -4,9 +4,9 @@
  */
 import { useSessionStore, type CompiledView, type EntityMeta } from "@justerp/engine";
 import type { QueryClient } from "@tanstack/react-query";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
-import { http, HttpResponse } from "msw";
+import { delay, http, HttpResponse } from "msw";
 import { describe, expect, it, vi } from "vitest";
 import { server } from "../test/msw/server.js";
 import { renderWithProviders, testQueryClient } from "../test/render.js";
@@ -26,6 +26,7 @@ const META: EntityMeta = {
   caller_rights: { create: true, write: true, delete: true, submit: true, cancel: true },
   fields: [
     { name: "title", type: "data", label: "Title", default: "Untitled" },
+    { name: "qty", type: "int", label: "Qty" },
     { name: "note", type: "data", label: "Note", allow_on_submit: true },
     {
       name: "lines",
@@ -75,6 +76,7 @@ function useBackend(meta: EntityMeta = META, extra: Record<string, unknown> = {}
     record: {
       id: "doc-1",
       title: "Order",
+      qty: 2,
       note: "first",
       lines: [{ item: "Bolt" }],
       files: [FILE_ID],
@@ -180,6 +182,46 @@ async function changeAndDiscard(user: UserEvent, label: string, confirmed: strin
   expect(unsaved()).not.toBeInTheDocument();
 }
 
+/** Let the next save reach the server, and keep its answer back. */
+function holdAnswer(backend: Backend): () => void {
+  let release = (): void => undefined;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  async function write({ request }: { request: Request }): Promise<Response> {
+    const body = (await request.json()) as Record<string, unknown>;
+    backend.writes.push(body);
+    Object.assign(backend.record, body, { version: 2 });
+    const saved = { ...backend.record };
+    await held;
+    return HttpResponse.json(saved);
+  }
+  server.use(
+    http.patch(`/api/v1/resource/${ENTITY}/doc-1`, write),
+    http.patch(`/api/v1/settings/${ENTITY}`, write),
+  );
+  return () => release();
+}
+
+/** Refetch everything on screen, and wait until the form has drawn the outcome. */
+async function refetch(queryClient: QueryClient): Promise<void> {
+  await act(async () => {
+    await queryClient.invalidateQueries();
+    // The query cache tells its subscribers in a later task.
+    await delay(10);
+  });
+}
+
+/** Somebody else changes the document, and the form hears of it. */
+async function liveUpdate(
+  queryClient: QueryClient,
+  backend: Backend,
+  change: Record<string, unknown>,
+): Promise<void> {
+  Object.assign(backend.record, change);
+  await refetch(queryClient);
+}
+
 /** Save once more and return what that sent. */
 async function nextWrite(user: UserEvent, backend: Backend) {
   const before = backend.writes.length;
@@ -252,15 +294,15 @@ describe("<FormView> Discard", () => {
   });
 
   it.each([
-    ["a new version", 2],
+    ["a document", "a new version", 2, false],
     // A related document can move content without moving the version.
-    ["the same version", 1],
-  ])("takes a live update at %s that the edits held back", async (_, version) => {
-    const backend = useBackend();
-    const { user, queryClient } = await open();
+    ["a document", "the same version", 1, false],
+    ["a settings page", "a new version", 2, true],
+  ])("takes on %s a held back update at %s", async (_, __, version, settings) => {
+    const backend = useBackend(settings ? { ...META, singleton: true } : META);
+    const { user, queryClient } = await open(settings ? null : "doc-1", { settings });
     await type(user, "Title", "Mine");
-    Object.assign(backend.record, { title: "Theirs", version });
-    await queryClient.invalidateQueries();
+    await liveUpdate(queryClient, backend, { title: "Theirs", version });
     await waitFor(() => expect(banner()).toBeInTheDocument());
 
     await user.click(button("Discard"));
@@ -286,11 +328,174 @@ describe("<FormView> Discard", () => {
     expect(await nextWrite(user, backend)).toMatchObject({ title: "Theirs", version: 2 });
   });
 
+  it.each([
+    ["number", "Qty", { qty: 9 }, "25", "21", "9"],
+    ["text", "Title", { title: "Theirs" }, "Orders", "OrderX", "Theirs"],
+    ["row cell", "Item row 1", { lines: [{ item: "Nut" }] }, "Bolts", "BoltX", "Nut"],
+  ])(
+    "keeps a held back update out while a %s is retyped through the old value",
+    async (_, label, change, typed, result, theirs) => {
+      const backend = useBackend();
+      const { user, queryClient } = await open();
+      await type(user, label, typed);
+      await liveUpdate(queryClient, backend, { ...change, version: 2 });
+      await waitFor(() => expect(banner()).toBeInTheDocument());
+
+      // Back to the old value for a moment: the form looks clean.
+      await user.type(field(label), "{Backspace}");
+      expect(unsaved()).not.toBeInTheDocument();
+      expect(banner()).toBeInTheDocument();
+      await user.type(field(label), String(result).slice(-1));
+      expect(field(label)).toHaveValue(result);
+
+      expect(await nextWrite(user, backend)).toMatchObject({ version: 1 });
+      expect(banner()).toBeInTheDocument();
+      await user.click(button("Discard"));
+      await waitFor(() => expect(field(label)).toHaveValue(theirs));
+      expect(banner()).not.toBeInTheDocument();
+    },
+  );
+
+  it("waits for Discard through a second update to a form that looks clean", async () => {
+    const backend = useBackend();
+    const { user, queryClient } = await open();
+    await type(user, "Title", "Orders");
+    await liveUpdate(queryClient, backend, { title: "Theirs", version: 2 });
+    await user.type(field("Title"), "{Backspace}");
+    await liveUpdate(queryClient, backend, { title: "Newer", version: 3 });
+    expect(field("Title")).toHaveValue("Order");
+    expect(banner()).toBeInTheDocument();
+
+    await user.type(field("Title"), "!");
+    await user.click(button("Discard"));
+    await waitFor(() => expect(field("Title")).toHaveValue("Newer"));
+    expect(await nextWrite(user, backend)).toMatchObject({ version: 3 });
+  });
+
+  it.each([
+    ["a document", false],
+    ["a settings page", true],
+  ])("shows no banner on %s for the user's own save heard of early", async (_, settings) => {
+    const backend = useBackend(settings ? { ...META, singleton: true } : META);
+    const answer = holdAnswer(backend);
+    const { user, queryClient } = await open(settings ? null : "doc-1", { settings });
+    await type(user, "Title", "Saved");
+    await user.click(button("Save"));
+    await waitFor(() => expect(backend.writes).toHaveLength(1));
+    // What the running save writes cannot be discarded.
+    expect(button("Discard")).toBeDisabled();
+    await refetch(queryClient);
+    await waitFor(() => expect(banner()).toBeInTheDocument());
+
+    answer();
+    await waitFor(() => expect(unsaved()).not.toBeInTheDocument());
+    await waitFor(() => expect(banner()).not.toBeInTheDocument());
+    expect(field("Title")).toHaveValue("Saved");
+  });
+
+  it("drops the banner when an update arrives after the Discard", async () => {
+    const backend = useBackend();
+    const { user, queryClient } = await open();
+    await type(user, "Title", "Mine");
+    Object.assign(backend.record, { title: "Theirs", version: 2 });
+    await user.click(button("Save"));
+    await waitFor(() => expect(banner()).toBeInTheDocument());
+    await user.click(button("Discard"));
+
+    await refetch(queryClient);
+    await waitFor(() => expect(field("Title")).toHaveValue("Theirs"));
+    expect(banner()).not.toBeInTheDocument();
+  });
+
+  it("drops the banner when the other change is taken back", async () => {
+    const backend = useBackend();
+    const { user, queryClient } = await open();
+    await type(user, "Title", "Mine");
+    await liveUpdate(queryClient, backend, { title: "Theirs", version: 2 });
+    await waitFor(() => expect(banner()).toBeInTheDocument());
+
+    await liveUpdate(queryClient, backend, { title: "Order", version: 3 });
+    await waitFor(() => expect(banner()).not.toBeInTheDocument());
+    expect(field("Title")).toHaveValue("Mine");
+    expect(await nextWrite(user, backend)).toMatchObject({ title: "Mine", version: 3 });
+  });
+
+  it("keeps the edits and the banner when Reload fails", async () => {
+    const backend = useBackend();
+    const { user } = await open();
+    await type(user, "Title", "Mine");
+    Object.assign(backend.record, { title: "Theirs", version: 2 });
+    await user.click(button("Save"));
+    await waitFor(() => expect(banner()).toBeInTheDocument());
+
+    let failed = 0;
+    server.use(
+      http.get(`/api/v1/resource/${ENTITY}/doc-1`, () => {
+        failed += 1;
+        return HttpResponse.error();
+      }),
+    );
+    await user.click(button("Reload"));
+    await waitFor(() => expect(failed).toBeGreaterThan(0));
+    await act(() => delay(50));
+    expect(banner()).toBeInTheDocument();
+    expect(field("Title")).toHaveValue("Mine");
+    expect(unsaved()).toBeInTheDocument();
+  });
+
+  it.each([
+    ["the record", `/api/v1/resource/${ENTITY}/doc-1`, false],
+    ["the settings", `/api/v1/settings/${ENTITY}`, true],
+    ["the metadata", `/api/v1/meta/${ENTITY}`, false],
+  ])("keeps the edits when refetching %s fails", async (_, path, settings) => {
+    const backend = useBackend(settings ? { ...META, singleton: true } : META);
+    const { user, queryClient } = await open(settings ? null : "doc-1", { settings });
+    await type(user, "Title", "Mine");
+
+    let failed = 0;
+    server.use(
+      http.get(path, () => {
+        failed += 1;
+        return HttpResponse.json({ title: "down" }, { status: 503 });
+      }),
+    );
+    await refetch(queryClient);
+    expect(failed).toBeGreaterThan(0);
+    expect(screen.queryByText(/Could not load/)).not.toBeInTheDocument();
+    expect(field("Title")).toHaveValue("Mine");
+
+    // The server is back, with somebody else's change.
+    server.resetHandlers();
+    useBackend(settings ? { ...META, singleton: true } : META, { title: "Theirs", version: 2 });
+    await refetch(queryClient);
+    await waitFor(() => expect(banner()).toBeInTheDocument());
+    expect(field("Title")).toHaveValue("Mine");
+    expect(backend.writes).toHaveLength(0);
+  });
+
+  it("tries the file names again on Discard", async () => {
+    useBackend();
+    server.use(
+      http.get(
+        `/api/v1/resource/${ENTITY}/doc-1/attachments`,
+        () => HttpResponse.json({ title: "down" }, { status: 503 }),
+        { once: true },
+      ),
+    );
+    const { user } = await open();
+    await type(user, "Title", "Mine");
+    expect(screen.queryByRole("link", { name: "Download invoice.pdf" })).not.toBeInTheDocument();
+
+    await user.click(button("Discard"));
+    expect(await screen.findByRole("link", { name: "Download invoice.pdf" })).toBeInTheDocument();
+  });
+
   it("returns a new document to its defaults", async () => {
     const backend = useBackend();
     const { user } = await open(null);
     await type(user, "Note", "typed");
     await user.click(button("Add row"));
+    await user.type(field("Item row 1"), "Nut");
 
     await changeAndDiscard(user, "Title", "Untitled");
     expect(field("Note")).toHaveValue("");
@@ -300,7 +505,13 @@ describe("<FormView> Discard", () => {
 
   it.each([
     ["changed", (user: UserEvent) => user.type(field("Item row 1"), "!")],
-    ["added", (user: UserEvent) => user.click(button("Add row"))],
+    [
+      "added",
+      async (user: UserEvent) => {
+        await user.click(button("Add row"));
+        await user.type(field("Item row 2"), "Screw");
+      },
+    ],
     ["removed", (user: UserEvent) => user.click(button("Remove row 1"))],
   ])("puts the saved child rows back after a row was %s", async (_, edit) => {
     const backend = useBackend();

@@ -243,6 +243,10 @@ export function useDocumentActions({
   // Tracks the adopted cache document (identity) for the same-version
   // refresh below; the version effect above keeps it in sync on moves.
   const lastServerDoc = useRef<Document | undefined>(doc);
+  // May an update that the edits held back replace what is in the form? Only
+  // after the user said so: Discard, their own save or action, or Reload. A
+  // form that merely looks clean (typing through the old value) may not.
+  const takeHeld = useRef(false);
   // Content baseline of the last adopted server state (editable fields
   // serialized in metadata order). A refetch that only repeats what an
   // earlier adopt already applied — e.g. our own save landing again —
@@ -300,7 +304,7 @@ export function useDocumentActions({
       setRetryAction(null);
       return;
     }
-    if (!versionMoved && (settingsMode || documentId === null)) {
+    if (!versionMoved && !heldBack && (settingsMode || documentId === null)) {
       // Settings and new-document forms only follow version moves (every
       // settings write bumps the version); same-version refetches carry
       // nothing new for them.
@@ -315,7 +319,9 @@ export function useDocumentActions({
       // The cache lags behind an adopt we just performed (own save,
       // transition or Reload): the props still carry the pre-adopt
       // document at an older version. Leave the form alone — the fresh
-      // refetch echoes the baseline when it lands.
+      // refetch echoes the baseline when it lands. A held-back update that
+      // is older than what was just adopted has nothing left to warn about.
+      if (heldBack) setConflict(false);
       return;
     }
     const content = JSON.stringify(documentValues(meta, doc));
@@ -326,15 +332,18 @@ export function useDocumentActions({
       syncedVersion.current = version;
       setCurrentVersion(version);
       setRetryAction(null);
+      // The held-back change was taken back, or was the user's own save.
+      if (heldBack) setConflict(false);
       const nextStatus = docStatusOf(doc);
       if (nextStatus !== null) setLifecycleStatus(nextStatus);
       return;
     }
-    if (isDirty) {
+    if (isDirty || (heldBack && !takeHeld.current)) {
+      takeHeld.current = false;
       // Someone else moved the server state under a dirty form: banner,
       // keep the edits. `currentVersion` stays stale so the next save 409s
       // instead of silently overwriting their changes. The document counts
-      // as not taken yet: once the form is clean (Discard), it is adopted.
+      // as not taken yet, and waits for `takeHeld`.
       lastServerDoc.current = undefined;
       setConflict(true);
       return;
@@ -343,8 +352,8 @@ export function useDocumentActions({
     setCurrentVersion(version);
     setRetryAction(null);
     reset(documentValues(meta, doc));
-    // The banner asked to reload what is now on screen.
-    if (heldBack) setConflict(false);
+    // Their state is on screen now, also when it arrived after a Discard.
+    setConflict(false);
     serverBaseline.current = content;
     const nextStatus = docStatusOf(doc);
     if (nextStatus !== null) setLifecycleStatus(nextStatus);
@@ -425,6 +434,7 @@ export function useDocumentActions({
     const nextVersion: unknown = saved.version;
     const resolved = typeof nextVersion === "number" ? nextVersion : fallbackVersion;
     syncedVersion.current = resolved;
+    takeHeld.current = true;
     // NOTE: lastServerDoc intentionally still tracks the *cache* identity
     // (not `saved`): the query cache keeps the pre-save document until the
     // next refetch, and pointing the ref at `saved` would make this very
@@ -749,12 +759,20 @@ export function useDocumentActions({
     }
   }
 
+  function onDiscard(): void {
+    takeHeld.current = true;
+    // No argument: back to what the server last confirmed, which the form
+    // keeps as its defaults.
+    reset();
+  }
+
   async function onReload(): Promise<void> {
-    setConflict(false);
     setServerError(null);
     setRetryAction(null);
     const { data } = await reloadDocument();
+    // A failed reload keeps the edits and the banner.
     if (data !== undefined) {
+      setConflict(false);
       adoptSaved(data, data.version as number);
     }
   }
@@ -795,6 +813,7 @@ export function useDocumentActions({
     saveDocument,
     onSubmit,
     onReload,
+    onDiscard,
   };
 }
 

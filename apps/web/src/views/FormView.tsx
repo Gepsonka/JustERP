@@ -268,7 +268,8 @@ export function FormView({ entity, documentId, settings = false }: FormViewProps
 
   // NB: on query error `data` stays `undefined`, so the error branches must
   // come first — otherwise a 403 hangs on "Loading…" instead of rendering.
-  if (metaQuery.isError) {
+  // A failed refetch keeps the form and the edits in it.
+  if (metaQuery.isError && metaQuery.data === undefined) {
     return (
       <div role="alert">
         <p>Could not load {entity}.</p>
@@ -279,7 +280,7 @@ export function FormView({ entity, documentId, settings = false }: FormViewProps
       </div>
     );
   }
-  if (settings && settingsQuery.isError) {
+  if (settings && settingsQuery.isError && settingsQuery.data === undefined) {
     return (
       <div role="alert">
         <p>Could not load {entity} settings.</p>
@@ -290,7 +291,7 @@ export function FormView({ entity, documentId, settings = false }: FormViewProps
       </div>
     );
   }
-  if (!settings && documentId !== null && docQuery.isError) {
+  if (!settings && documentId !== null && docQuery.isError && docQuery.data === undefined) {
     return (
       <div role="alert">
         <p>Could not load this record.</p>
@@ -387,10 +388,11 @@ export function FormView({ entity, documentId, settings = false }: FormViewProps
       workflowState={settings ? null : workflowState}
       docstatus={docstatus}
       isSubmittable={isSubmittable}
-      reloadDocument={
-        settings
-          ? () => settingsQuery.refetch().then((result) => ({ data: result.data }))
-          : () => docQuery.refetch()
+      reloadDocument={() =>
+        (settings ? settingsQuery : docQuery)
+          .refetch()
+          // A failed refetch still carries the old copy: that is no reload.
+          .then((result) => ({ data: result.isError ? undefined : result.data }))
       }
     />
   );
@@ -610,7 +612,6 @@ function FormBody({
   const {
     form,
     handleSubmit,
-    reset,
     isDirty,
     isSubmitting,
     errors,
@@ -636,6 +637,7 @@ function FormBody({
     onLifecycleAction,
     onSubmit,
     onReload,
+    onDiscard,
   } = actions;
   // The activity rail shows the document timeline and comment composer
   // (issue 168). The collapsed state persists per user; storage failures
@@ -753,11 +755,10 @@ function FormBody({
       <Button
         type="button"
         variant="ghost"
-        disabled={!isDirty}
+        // A running save writes the values anyway: nothing to take back yet.
+        disabled={!isDirty || isSubmitting || transitioning}
         onClick={() => {
-          // No argument: back to what the server last confirmed, which the
-          // form keeps as its defaults. `initial` lags behind a save.
-          reset();
+          onDiscard();
           // Files whose names could not be loaded get another try.
           setHydrateNonce((nonce) => nonce + 1);
         }}
