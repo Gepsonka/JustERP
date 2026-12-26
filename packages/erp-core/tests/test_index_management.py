@@ -32,11 +32,14 @@ import asyncpg
 import pytest
 from erp_core.metadata.indexes import (
     IndexManagementError,
+    custom_field_index_name,
+    custom_field_stats_name,
     drop_custom_field_index,
     drop_field_index,
     drop_orphan_custom_field_indexes,
     ensure_custom_field_index,
     ensure_field_index,
+    list_custom_field_indexes,
     propose_custom_field_indexes,
 )
 from erp_core.testing.schema import create_entity_table
@@ -251,11 +254,11 @@ async def test_custom_index_is_partial_registered_and_has_statistics(
     await _register_entity(conn)
     await _flag(conn, tenant, "tier")
     name = await ensure_custom_field_index(conn, "tst", TABLE, "tier", "data", tenant)
-    assert name == f"{TABLE}_cf_tier_{tenant.hex[:8]}"
+    assert name == custom_field_index_name(TABLE, "tier", tenant)
     assert await ensure_custom_field_index(conn, "tst", TABLE, "tier", "data", tenant) == name
     definition = await conn.fetchval("select pg_get_indexdef(to_regclass($1))", f"tst.{name}")
     assert f"tenant_id = '{tenant}'::uuid" in definition
-    assert await _has_statistics(conn, f"{TABLE}_tier_cfstats")
+    assert await _has_statistics(conn, custom_field_stats_name(TABLE, "tier"))
     assert await _managed(conn) == [(name, "custom", tenant)]
 
 
@@ -269,15 +272,52 @@ async def test_custom_index_quota_holds(conn: asyncpg.Connection, tenant: UUID) 
     await ensure_custom_field_index(conn, "tst", TABLE, "tier", "data", tenant)
     with pytest.raises(IndexManagementError, match=r"quota exceeded .* \(1 indexes\)"):
         await ensure_custom_field_index(conn, "tst", TABLE, "region", "data", tenant)
-    assert not await _has_index(conn, f"{TABLE}_cf_region_{tenant.hex[:8]}")
+    assert not await _has_index(conn, custom_field_index_name(TABLE, "region", tenant))
 
 
-async def test_custom_index_refuses_over_long_names(conn: asyncpg.Connection, tenant: UUID) -> None:
+async def test_long_field_names_cut_to_the_same_text_get_their_own_indexes(
+    conn: asyncpg.Connection, tenant: UUID
+) -> None:
     await _register_entity(conn)
-    field = "a_very_long_custom_field_name_for_testing_extra_long"
-    await _flag(conn, tenant, field)
-    with pytest.raises(ValueError, match="exceeds 63 bytes"):
+    fields = [f"a_very_long_custom_field_name_for_testing_extra_long_{end}" for end in "ab"]
+    for field in fields:
+        await _flag(conn, tenant, field)
+    names = [
         await ensure_custom_field_index(conn, "tst", TABLE, field, "data", tenant)
+        for field in fields
+    ]
+    for field, name in zip(fields, names, strict=True):
+        # Postgres would cut a longer name silently, so the catalogue must hold it as is.
+        assert await _has_index(conn, name)
+        assert await _has_statistics(conn, custom_field_stats_name(TABLE, field))
+    for field, name in zip(fields, names, strict=True):
+        assert await drop_custom_field_index(conn, "tst", TABLE, field, tenant) == name
+        assert not await _has_index(conn, name)
+        assert not await _has_statistics(conn, custom_field_stats_name(TABLE, field))
+
+
+async def test_custom_index_is_found_by_tenant_and_field_not_by_name(
+    conn: asyncpg.Connection, tenant: UUID
+) -> None:
+    await _register_entity(conn)
+    await _flag(conn, tenant, "tier")
+    built = await ensure_custom_field_index(conn, "tst", TABLE, "tier", "data", tenant)
+    # An index named by another scheme, as databases made before #455 hold.
+    await conn.execute(f"alter index tst.{built} rename to mgidx_cf_tier_oldname")
+    await conn.execute(
+        "update core.managed_index set index_name = 'tst.mgidx_cf_tier_oldname',"
+        " short_name = 'mgidx_cf_tier_oldname' where index_name = $1",
+        f"tst.{built}",
+    )
+    assert (
+        await ensure_custom_field_index(conn, "tst", TABLE, "tier", "data", tenant)
+        == "mgidx_cf_tier_oldname"
+    )
+    assert await _managed(conn) == [("mgidx_cf_tier_oldname", "custom", tenant)]
+    assert (
+        await drop_custom_field_index(conn, "tst", TABLE, "tier", tenant) == "mgidx_cf_tier_oldname"
+    )
+    assert not await _has_index(conn, "mgidx_cf_tier_oldname")
 
 
 async def test_custom_index_drop_refuses_unmanaged_and_foreign_indexes(
@@ -311,13 +351,109 @@ async def test_statistics_go_with_the_last_custom_index(
         await ensure_custom_field_index(conn, "tst", TABLE, "tier", "data", other)
         assert await drop_custom_field_index(conn, "tst", TABLE, "tier", tenant) == first
         assert not await _has_index(conn, first)
-        assert await _has_statistics(conn, f"{TABLE}_tier_cfstats")
+        assert await _has_statistics(conn, custom_field_stats_name(TABLE, "tier"))
         await drop_custom_field_index(conn, "tst", TABLE, "tier", other)
-        assert not await _has_statistics(conn, f"{TABLE}_tier_cfstats")
+        assert not await _has_statistics(conn, custom_field_stats_name(TABLE, "tier"))
         assert await _managed(conn) == []
     finally:
         await conn.execute("delete from meta.customization where tenant_id = $1", other)
         await conn.execute("delete from core.tenant where id = $1", other)
+
+
+async def test_tenants_with_ids_that_start_alike_get_their_own_indexes(
+    conn: asyncpg.Connection,
+) -> None:
+    # UUIDv7 ids are time-ordered: tenants created within a minute start alike.
+    shared = uuid.uuid4().hex[:12]
+    first, second = (UUID(hex=shared + uuid.uuid4().hex[12:]) for _ in range(2))
+    try:
+        await _register_entity(conn)
+        for tenant_id in (first, second):
+            await conn.execute(
+                "insert into core.tenant (id, name, slug) values ($1, 'Alike', $2)",
+                tenant_id,
+                f"mgidx-{tenant_id.hex}",
+            )
+            await _flag(conn, tenant_id, "tier")
+        names = {
+            tenant_id: await ensure_custom_field_index(
+                conn, "tst", TABLE, "tier", "data", tenant_id
+            )
+            for tenant_id in (first, second)
+        }
+        assert names[first] != names[second]
+        for tenant_id, name in names.items():
+            assert await _has_index(conn, name)
+            listed = await list_custom_field_indexes(conn, tenant_id)
+            assert [row["name"] for row in listed] == [name]
+        assert await drop_custom_field_index(conn, "tst", TABLE, "tier", second) == names[second]
+        assert not await _has_index(conn, names[second])
+        assert await _has_index(conn, names[first])
+        assert await drop_custom_field_index(conn, "tst", TABLE, "tier", first) == names[first]
+        assert not await _has_index(conn, names[first])
+    finally:
+        for tenant_id in (first, second):
+            await conn.execute("delete from meta.customization where tenant_id = $1", tenant_id)
+            await conn.execute("delete from core.tenant where id = $1", tenant_id)
+
+
+async def test_the_same_field_on_two_tables_and_schemas_is_indexed_apart(
+    conn: asyncpg.Connection, tenant: UUID
+) -> None:
+    # The twin has the table name of the first, so its index and statistics
+    # names too; the other table shares the schema.
+    places = [("tst", TABLE), ("tst", f"{TABLE}_other"), (f"{TABLE}_twin", TABLE)]
+    entities = [ENTITY, f"{ENTITY}Other", f"{ENTITY}Twin"]
+    await conn.execute(f"create schema if not exists {TABLE}_twin")
+    try:
+        for (schema, table), entity in zip(places, entities, strict=True):
+            await create_entity_table(conn, schema, table)
+            await conn.execute(
+                "insert into meta.entity (key, module, table_name, label)"
+                " values ($1, 'tst', $2, 'Mgidx') on conflict (key) do nothing",
+                entity,
+                f"{schema}.{table}",
+            )
+            await conn.execute(
+                "insert into meta.customization (tenant_id, target, kind, payload)"
+                " values ($1, $2, 'custom_field',"
+                ' \'{"name": "tier", "type": "data", "in_filter": true}\')',
+                tenant,
+                entity,
+            )
+        names = [
+            await ensure_custom_field_index(conn, schema, table, "tier", "data", tenant)
+            for schema, table in places
+        ]
+
+        async def built() -> list[tuple[bool, bool]]:
+            """Whether each place has its index and its statistics."""
+            return [
+                (
+                    await conn.fetchval("select to_regclass($1) is not null", f"{schema}.{name}"),
+                    await conn.fetchval(
+                        "select exists (select 1 from pg_statistic_ext"
+                        " where stxnamespace = to_regnamespace($1) and stxname = $2)",
+                        schema,
+                        custom_field_stats_name(table, "tier"),
+                    ),
+                )
+                for (schema, table), name in zip(places, names, strict=True)
+            ]
+
+        assert await built() == [(True, True)] * 3
+        for dropped, (schema, table) in enumerate(places):
+            assert (
+                await drop_custom_field_index(conn, schema, table, "tier", tenant) == names[dropped]
+            )
+            assert await built() == [(False, False)] * (dropped + 1) + [(True, True)] * (
+                2 - dropped
+            )
+    finally:
+        await conn.execute("delete from core.managed_index where tenant_id = $1", tenant)
+        await conn.execute("delete from meta.entity where key = any($1::text[])", entities[1:])
+        await conn.execute(f"drop table if exists tst.{TABLE}_other cascade")
+        await conn.execute(f"drop schema if exists {TABLE}_twin cascade")
 
 
 # ---------------------------------------------------------------------------

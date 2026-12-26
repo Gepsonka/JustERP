@@ -100,12 +100,13 @@ Precedence for the default document currency is:
 
 1. the explicit request value,
 2. the tenant's explicit `InvoiceSettings.base_currency` value,
-3. the country pack's `currency`.
+3. the company's **Currency**,
+4. the country pack's `currency`.
 
 The lazy Invoice Settings row stores "no explicit base choice" as empty,
-so creating it does not change the effective base. The pack currency is
-also used as the ledger base when no explicit choice exists; it is not
-treated as a foreign currency against a phantom USD default.
+so creating it does not change the effective base. The company's or the pack's
+currency is also used as the ledger base when no explicit choice exists, and
+the first posting then fixes it; it is not treated as a foreign currency against a phantom USD default.
 
 So a HU company with a USD ledger gets USD documents (and no spurious
 missing-rate error); a HU company without Invoice Settings gets HUF.

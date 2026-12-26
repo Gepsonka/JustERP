@@ -931,6 +931,7 @@
   "core.Company.fields.country.label": "⟦Ćôũn̄t̅r̆ẏ~~⟧",
   "core.Company.fields.language.label": "⟦Ĺâñḡu̅ăġë~~⟧",
   "core.Company.fields.currency.label": "⟦Ćûr̃r̄e̅n̆ċÿ~~⟧",
+  "core.Company.fields.currency.help": "⟦D́êf̃āu̅l̆ṫ c̈ủr̊r̋ěn̏c̽ý ôf̃ d̄o̅c̆u̇m̈ẻn̊t̋š. Ȕn̽t́îl̃ t̄h̅ĕ ḟïr̉s̊t̋ p̌ȍs̽t́îñḡ i̅t̆ ȧl̈s̉o̊ d̋ěc̏i̽d́ês̃ t̄h̅ĕ ċür̉r̊e̋ňc̏y̽ óf̂ t̃h̄e̅ b̆ȯök̉s̊. I̋f̌ y̏o̽ú ôñl̄y̅ b̆i̇l̈l̉ i̊n̋ ǎn̏o̽t́ĥẽr̄ c̅ŭṙr̈ẻn̊c̋y̌, s̏e̽t́ t̂h̃ē b̅ăṡë c̉ůr̋řȅn̽ćŷ ĩn̄ I̅n̆v̇öỉc̊e̋ Šȅt̽t́îñḡs̅ f̆i̇r̈s̉t̊. E̋m̌p̏t̽ý f̂õl̄l̅ŏẇs̈ t̉h̊e̋ čȍu̽ńt̂r̃ȳ p̅ăċk̈.~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~⟧",
   "core.TaxSettings.label": "⟦T́âx̃ S̄e̅t̆ṫïn̉g̊s̋~~~~⟧",
   "core.TaxSettings.fields.provider.label": "⟦T́âx̃ p̄r̅ŏv̇ïd̉e̊r̋~~~~⟧",
   "core.UserViewSettings.label": "⟦Úŝẽr̄ V̅ĭėẅ S̉e̊t̋ťȉn̽ǵŝ~~~~~~⟧",

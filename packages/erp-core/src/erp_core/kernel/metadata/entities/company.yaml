@@ -26,7 +26,15 @@ fields:
   - name: currency
     type: text
     label: Currency
-    description: Default document currency; empty follows the country pack
+    description: >-
+      Default document currency, and the currency of the books until the first
+      posting; empty follows the country pack. A company that only bills in
+      another currency sets the base currency in Invoice Settings first
+    options:
+      help: >-
+        Default currency of documents. Until the first posting it also decides the
+        currency of the books. If you only bill in another currency, set the base
+        currency in Invoice Settings first. Empty follows the country pack.
 checks:
   - name: ck_company_language_shape
     expression: language IS NULL OR language ~ '^[A-Za-z]{2,3}(-[A-Za-z]{2,4})?$'

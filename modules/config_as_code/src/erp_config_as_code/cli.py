@@ -28,6 +28,7 @@ import typer
 from erp_core.config_kinds import ConfigFileError
 from erp_core.db import CheckedConnection, resolve_database_url
 from erp_core.modules.registration import Module
+from erp_core.sdk import build_engine_registries
 
 from erp_config_as_code.engine import (
     apply_plan,
@@ -248,6 +249,10 @@ def _module_instances() -> dict[str, Module]:
 async def _apply_flow(
     engine_url: str, plan: ConfigPlan, *, prune: bool, secrets: dict[str, str]
 ) -> ApplyReport:
+    # An apply writes like the API does: the modules' write guards and the
+    # services they ask are registered first (#443). A module that cannot
+    # register stops the apply rather than writing unguarded.
+    await build_engine_registries()
     # The tenant id was resolved from the slug during planning; the plan
     # is the authority here, so slugs cannot drift between plan and apply.
     engine = await asyncpg.connect(engine_url, connection_class=CheckedConnection)

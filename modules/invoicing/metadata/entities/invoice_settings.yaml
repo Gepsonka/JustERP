@@ -15,7 +15,9 @@ fields:
     type: data
     label: Base currency
     default: ""
-    description: Leave blank to use the country pack currency (or USD when no pack is enabled)
+    description: >-
+      Fixed once something is posted in it. Leave blank to use the currency of the company,
+      then of its country pack, then USD
 
   - name: receivable_account
     type: link
