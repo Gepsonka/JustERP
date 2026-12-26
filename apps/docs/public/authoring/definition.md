@@ -276,8 +276,9 @@ the linked record does: `restrict` (default: refused with a 409), `cascade` or
 `set_null`.
 
 A `data` field with a uuid column takes an id with capitals, braces, spaces
-around it or without dashes, and stores and returns one form. A blank value is
-stored as none. Anything else is refused at the field, and lists filter the
+around it or without dashes, and stores and returns one form. As with a link,
+`null` empties the field, and anything else is refused at the field, also a
+blank text. Lists filter the
 field like a link: the quick filter starts once the whole id is typed. Compare such ids as `uuid`, never as text.
 
 ### Line of another document

@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
-from erp_core.testing import ID_SPELLINGS, hold_rows
+from erp_core.modules.features import invalidate_feature_cache
+from erp_core.testing import ID_SPELLINGS, clear_module_enabled_cache, hold_rows
 from invoicing_helpers import (
     admin_dsn,
     api_request,
@@ -237,6 +238,85 @@ async def test_a_hidden_order_is_not_given_away(sales_tenant: dict[str, Any]) ->
     row = {name: draft["lines"][0][name] for name in ("id", "item", "rate", "sales_order_line")}
     edited = await patch_doc(restricted, SALES_INVOICE, draft, {"lines": [{**row, "qty": "5"}]})
     assert edited.status_code == 200, edited.text
+
+
+@pytest.fixture
+async def without_sales(sales_tenant: dict[str, Any]) -> Callable[[], Awaitable[None]]:
+    async def _disable() -> None:
+        tenant_id = sales_tenant["tenant_id"]
+        admin = await connect_admin()
+        try:
+            await admin.execute(
+                "UPDATE meta.tenant_module SET state = 'disabled'"
+                " WHERE tenant_id = $1 AND module = 'sales'",
+                tenant_id,
+            )
+        finally:
+            await admin.close()
+        invalidate_feature_cache(str(tenant_id))
+        clear_module_enabled_cache()
+
+    return _disable
+
+
+@pytest.mark.parametrize("level", ["order", "document"])
+async def test_a_cleared_link_frees_what_it_billed(
+    sales_tenant: dict[str, Any], level: str
+) -> None:
+    app = app_for(sales_tenant["users"]["admin"], ("Tenant Admin",))
+    masters = await _sales_masters(app)
+    order = await _sales_order(app, masters, qty="10")
+    note = await _delivery(app, masters, order)
+    route, source, header, line = (
+        ("sales-orders", order, "sales_order", "sales_order_line")
+        if level == "order"
+        else ("delivery-notes", note, "delivery_note", "delivery_note_line")
+    )
+    made = await _make(app, route, source["id"])
+    path = f"/api/v1/resource/{SALES_INVOICE}/{made.json()['invoice']['id']}"
+    draft = (await api_request(app, "GET", path)).json()
+    row = {name: draft["lines"][0][name] for name in ("id", "item", "qty", "rate")}
+    assert (await _make(app, route, source["id"])).status_code == 409
+
+    cleared = await patch_doc(
+        app,
+        SALES_INVOICE,
+        draft,
+        {
+            "sales_order": None,
+            "delivery_note": None,
+            "lines": [{**row, "sales_order_line": None, "delivery_note_line": None}],
+        },
+    )
+
+    assert cleared.status_code == 200, cleared.text
+    stored = (await api_request(app, "GET", path)).json()
+    assert (stored[header], stored["lines"][0][line]) == (None, None)
+    assert (await _make(app, route, source["id"])).status_code == 201
+    submitted = await submit_doc(app, SALES_INVOICE, stored)
+    assert submitted.status_code == 200, submitted.text
+
+
+async def test_a_draft_outlives_the_module_of_its_order(
+    sales_tenant: dict[str, Any], without_sales: Callable[[], Awaitable[None]]
+) -> None:
+    """Without Sales the links of a draft cannot be checked: clear them, then submit."""
+    app = app_for(sales_tenant["users"]["admin"], ("Tenant Admin",))
+    order = await _sales_order(app, await _sales_masters(app), qty="10")
+    draft = await create_doc(
+        app, SALES_INVOICE, _typed(order["lines"][0]["id"], sales_order=order["id"])
+    )
+    await without_sales()
+    refused = await submit_doc(app, SALES_INVOICE, draft)
+    assert refused.status_code == 400, refused.text
+    assert "clear the source links" in refused.text
+
+    row = {name: draft["lines"][0][name] for name in ("id", "item", "qty", "rate")}
+    change = {"sales_order": None, "lines": [{**row, "sales_order_line": None}]}
+    cleared = await patch_doc(app, SALES_INVOICE, draft, change)
+    assert cleared.status_code == 200, cleared.text
+    submitted = await submit_doc(app, SALES_INVOICE, cleared.json())
+    assert submitted.status_code == 200, submitted.text
 
 
 async def test_lists_find_the_invoices_of_an_order(sales_tenant: dict[str, Any]) -> None:

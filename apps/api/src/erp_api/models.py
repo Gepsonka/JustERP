@@ -80,8 +80,8 @@ _model_cache_lock = Lock()
 
 
 def _bare_id(value: Any) -> Any:
-    """An id without the spaces around it; a blank one is none."""
-    return value.strip() or None if isinstance(value, str) else value
+    """An id without the spaces around it. A blank one is refused; ``null`` empties the field."""
+    return value.strip() if isinstance(value, str) else value
 
 
 #: The id of a record in a ``data`` field. However it is written, it is stored

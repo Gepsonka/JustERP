@@ -72,7 +72,7 @@ async def link(order_seed: dict[str, Any]) -> AsyncIterator[Link]:
         await admin.close()
 
 
-def _copy(line: str = "", **header: Any) -> dict[str, Any]:
+def _copy(line: str | None = None, **header: Any) -> dict[str, Any]:
     lines = [{"item_code": "W", "qty": 1, "source_line": line}]
     return {"title": "Copy", "lines": lines, **header}
 
@@ -181,3 +181,47 @@ async def test_lines_of_a_module_that_is_not_installed(
 
     assert _problems(await _save(app, _copy(str(uuid.uuid4())))) == COPIED
     assert (await _save(app, _copy())).status_code == 201
+
+
+@pytest.mark.parametrize("place", ["header", "row"])
+async def test_null_empties_an_id_and_a_blank_is_refused(
+    order_seed: dict[str, Any], link: Link, place: str
+) -> None:
+    """The rule of every link (issue #449); what is not sent stays."""
+    await link(CHILD)
+    app = _app_for(order_seed["member"])
+    first = (await _save(app, _copy())).json()
+    line = first["lines"][0]["id"]
+    copy = (await _save(app, _copy(line, source=first["id"]))).json()
+    row = {"id": copy["lines"][0]["id"], "item_code": "W", "qty": 1}
+    path = f"/api/v1/resource/{PARENT}/{copy['id']}"
+
+    def _change(value: str | None) -> dict[str, Any]:
+        change = (
+            {"source": value} if place == "header" else {"lines": [{**row, "source_line": value}]}
+        )
+        return {**change, "version": copy["version"]}
+
+    async def _held() -> tuple[str | None, str | None]:
+        read = (await _request(app, "GET", path)).json()
+        return read["source"], read["lines"][0]["source_line"]
+
+    field = "source" if place == "header" else "lines[0].source_line"
+    for blank in ("", "  "):
+        refused = await _request(app, "PATCH", path, json=_change(blank))
+        assert refused.status_code == 400, refused.text
+        assert [problem["field"] for problem in refused.json()["errors"]] == [field]
+        values = _copy(blank) if place == "row" else _copy(source=blank)
+        created = await _save(app, values)
+        assert created.status_code == 400, created.text
+        assert [problem["field"] for problem in created.json()["errors"]] == [field]
+    assert await _held() == (first["id"], line)
+
+    emptied = await _request(app, "PATCH", path, json=_change(None))
+    assert emptied.status_code == 200, emptied.text
+    assert await _held() == ((None, line) if place == "header" else (first["id"], None))
+
+    copy = emptied.json()
+    unsent = {"title": "Other", "lines": [row], "version": copy["version"]}
+    assert (await _request(app, "PATCH", path, json=unsent)).status_code == 200
+    assert await _held() == ((None, line) if place == "header" else (first["id"], None))
