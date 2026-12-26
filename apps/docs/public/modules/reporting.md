@@ -26,17 +26,24 @@ who may run the report without ever widening the rows it returns.
 Pick an entity, then choose:
 
 - **Fields** — readable columns, including one-level link fields such
-  as `customer.customer_name`. Rows hidden on the linked side come back
-  empty, exactly as if you could not read them.
+  as `customer.customer_name`, also through a link field you added
+  yourself. Rows hidden on the linked side come back empty, exactly as
+  if you could not read them.
 - **Filters** — the same filter language as the list (including tree
   filters), compiled the same way: a filter on a field you cannot
   read is refused with a 400 exactly as in the list view, and hidden
-  values never render.
+  values never render. Filters and sorts reach fields of linked documents
+  over one or two links (on a delivery note, `sales_order.customer.customer_name`).
 - **Group by** plus **measures** — `count`, `sum`, `avg`, `min` and
   `max` over the visible rows (dates bucket by day, week, month or
   year).
 - **Sort** and **limit** — bounded server-side (at most 1000 rows and
   50 groups per run, 10 seconds per statement).
+
+Fields of a linked document can't be grouped by or measured: group by the
+link itself. A link that can point at different types of documents (a
+dynamic link) can't be followed. The builder refuses such a definition and
+names the field.
 
 **Preview** runs the definition live with your permissions; **Save**
 stores it as a `reporting.Report` row you can re-run and share.
