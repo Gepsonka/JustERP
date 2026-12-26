@@ -86,16 +86,24 @@ async def require_export(engine: EngineHandle, entity_key: str) -> dict[str, Any
     await reject_singleton_resource(engine, entity_key)
     bundle = await permission_bundle(engine, entity_key)
     await ensure_any_grant(bundle, engine=engine, entity_key=entity_key, right="export")
-    if can(
-        bundle,
-        roles=engine.roles,
-        user_id=str(engine.user_id),
-        entity_key=entity_key,
-        right="export",
-    ):
+
+    def on_all_records(right: str) -> bool:
+        return can(
+            bundle,
+            roles=engine.roles,
+            user_id=str(engine.user_id),
+            entity_key=entity_key,
+            right=right,
+        )
+
+    if on_all_records("export"):
         return None
-    if bundle.is_child:  # Rows have no owner of their own to filter by.
-        raise forbidden(entity_key, "export")
+    if bundle.is_child:
+        # Rows have no owner to filter by, their document has. Reading only
+        # one's own documents limits the list already; reading more cannot be cut down.
+        if on_all_records("read"):
+            raise forbidden(entity_key, "export")
+        return None
     return {"field": "owner_id", "op": "=", "value": str(engine.user_id)}
 
 
