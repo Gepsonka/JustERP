@@ -266,6 +266,35 @@ async def test_a_field_a_tenant_requires_may_still_be_empty_in_old_rows(
         assert await _walk(engine, order_by, limit=2) == _in_order(rows, order_by)
 
 
+@pytest.mark.parametrize("sign", ["", "-"])
+async def test_documents_without_a_link_come_last_in_a_sort_by_the_linked_document(
+    admin: asyncpg.Connection, widgets: tuple[UUID, list[dict[str, Any]]], sign: str
+) -> None:
+    """The linked name is never empty in its own table, but the link can be."""
+    tenant_id, rows = widgets
+    await admin.execute(
+        "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
+        " VALUES ($1, $2, 'custom_field', $3::jsonb)",
+        tenant_id,
+        WIDGET,
+        json.dumps({"name": "part_of", "type": "link", "label": "Part of", "target": WIDGET}),
+    )
+    unlinked, *linked = rows
+    for number, row in enumerate(linked):
+        target = rows[number % 3]
+        row["part_of.name"] = target["name"]
+        await admin.execute(
+            "UPDATE t99.widget SET custom = $2::jsonb WHERE id = $1",
+            row["id"],
+            json.dumps({"part_of": str(target["id"])}),
+        )
+    unlinked["part_of.name"] = None
+    order_by = f"{sign}part_of.name"
+    async with _engine(tenant_id) as engine:
+        for limit in (1, 5, 50):
+            assert await _walk(engine, order_by, limit=limit) == _in_order(rows, order_by), limit
+
+
 async def test_the_next_page_starts_at_the_cursor(
     widgets: tuple[UUID, list[dict[str, Any]]],
 ) -> None:
