@@ -705,6 +705,18 @@ def test_compose_runs_on_its_own_plain_postgres() -> None:
     assert "54322" not in text
 
 
+def test_compose_repeats_a_lost_name_lookup_quickly() -> None:
+    """Issue #510: the resolver's usual 5 seconds are as long as the services' patience."""
+    services = yaml.safe_load(
+        build_module.render_compose(_demo_distribution(), [], {}, "build", "..")
+    )["services"]
+    for name in ("api", "auth", "worker", "migrate"):
+        assert services[name]["dns_opt"] == ["timeout:1", "attempts:5"], name
+    # Alpine's resolver takes the timeout for the whole lookup, not for one attempt.
+    assert "FROM nginx:alpine AS runtime" in Path(build_module.__file__).read_text()
+    assert services["web"]["dns_opt"] == ["timeout:5", "attempts:5"]
+
+
 def test_migrate_role_applies_platform_then_module_migrations(tmp_path: Path) -> None:
     run_demo_build(tmp_path)
     out = tmp_path / "build"
