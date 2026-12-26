@@ -182,7 +182,7 @@ export {
 export type { SlotOutletProps } from "./slots.js";
 export { Slot, useSlotComponents, useWidget } from "./slots.js";
 export {
-  callModuleRoute,
+  
   problemMessage,
   recordDocField,
   recordDocLines,
@@ -256,6 +256,14 @@ export type {
   TimelineItem,
   TimelineResponse,
 } from "./api-client.js";
+export {
+  callModuleRoute,
+  connectModuleRequests,
+  fetchModuleRoute,
+  readModuleFile,
+  sendModuleRequest,
+} from "./module-request.js";
+export type { ModuleFile } from "./module-request.js";
 export { useIsTenantAdmin, useIsPlatformAdmin, useSessionStore } from "./store/session.js";
 export { useUiStore } from "./store/ui.js";
 export {
