@@ -85,7 +85,10 @@ async def test_two_schedules_at_once_store_one_set(office: Office) -> None:
     await asyncio.gather(office.schedule(WEDNESDAY), office.schedule(WEDNESDAY))
 
     assert len(await office.rates("EUR", "HUF")) == 5
-    assert len(await office.runs()) == 1
+    # The second one waited and found everything stored already.
+    (run,) = await office.runs()
+    assert (run["status"], run["attempts"]) == ("Succeeded", 2)
+    assert (run["rates_unchanged"], run["rates_kept"]) == (20, 0)
 
 
 async def test_other_base_currencies_get_inverted_and_cross_rates(office: Office) -> None:
