@@ -67,6 +67,12 @@ to rework; approving submits it and opens it for receiving. Tenants may
 tighten the flow (lower thresholds, extra steps) through workflow
 customizations — see [Workflows](../administration/workflows.md).
 
+These steps are the only way to approve or cancel an order; there is no
+plain Submit. A Purchase Manager cancels an approved order with **Cancel**.
+Amending a cancelled order creates a draft that needs approval again. A
+rejected order can be edited but has no step back to approval: create a new
+order instead.
+
 ## Receiving goods
 
 Open an approved order and call **Make receipt** (or POST
