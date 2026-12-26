@@ -54,11 +54,9 @@ __all__ = [
     "validate_identifier",
 ]
 
-#: Metadata field types that get a btree access-path index. Mirrors
-#: ``_FILTERABLE_TYPES`` in the API resource layer and
-#: :func:`custom_field_expression`: text-family types index the bare
-#: extraction, every other type indexes the same CAST the filter compiler
-#: emits, so the planner can match the index to the query.
+#: Metadata field types that get a btree access-path index on their column.
+#: Mirrors ``_FILTERABLE_TYPES`` in the API resource layer. Custom fields can
+#: have the types of :func:`custom_field_expression`, which are fewer.
 INDEXABLE_METADATA_TYPES: Final[frozenset[str]] = frozenset(
     {
         "data",
@@ -133,7 +131,7 @@ def custom_field_index_name(table: str, field: str, tenant_id: UUID) -> str:
 
 
 def custom_field_stats_name(table: str, field: str) -> str:
-    """Extended-statistics object name for one (table, field) expression."""
+    """Name of the statistics object on one custom field's text, shared by all tenants."""
     validate_identifier(table, "table")
     validate_identifier(field, "custom field")
     readable = f"{table}_{field}"[:44]
@@ -180,7 +178,9 @@ _TEXT_TYPES: Final[frozenset[str]] = frozenset(
     {"data", "text", "long_text", "rich_text", "select", "attachment", "image"}
 )
 
-#: The CAST the filter compiler emits for every other indexable type.
+#: The CAST the filter compiler emits for every other custom field type
+#: Postgres can index. Date, datetime and time are not among them: what a text
+#: means as a date depends on session settings, so Postgres refuses the index.
 _CASTS: Final[dict[str, str]] = {
     "int": "BIGINT",
     "decimal": "NUMERIC",
@@ -188,9 +188,6 @@ _CASTS: Final[dict[str, str]] = {
     "percent": "NUMERIC",
     "quantity": "NUMERIC",
     "check": "BOOLEAN",
-    "date": "DATE",
-    "datetime": "TIMESTAMPTZ",
-    "time": "TIME",
     "link": "UUID",
 }
 
@@ -221,6 +218,16 @@ def custom_field_expression(field: str, fieldtype: str) -> str:
 
 def _quoted(name: str) -> str:
     return f'"{name}"'
+
+
+async def _wait_for_other_index_requests(conn: Any) -> None:
+    """Let one custom-field index request run at a time, until the transaction ends.
+
+    The second of two requests then sees what the first one did: the index it
+    asked for as well, or the quota used up. Reading and writing the registry
+    stays possible meanwhile, so a module install does not wait for a build.
+    """
+    await conn.execute("LOCK TABLE core.managed_index IN SHARE UPDATE EXCLUSIVE MODE")
 
 
 async def _index_exists(conn: Any, schema: str, name: str) -> bool:
@@ -397,10 +404,10 @@ async def ensure_custom_field_index(
 ) -> str:
     """Create one per-tenant partial custom-field index (admin-only); returns its name.
 
-    Idempotent. The field must be flagged ``in_filter`` for the tenant (the
-    orphan sweep would drop anything else overnight), the table must be an
-    active entity table, and the tenant stays within its quota
-    (``core.custom_field_index_quota``, default
+    Idempotent, and one transaction: a failure leaves nothing behind. The field
+    must be flagged ``in_filter`` for the tenant (the orphan sweep would drop
+    anything else overnight), the table must be an active entity table, and the
+    tenant stays within its quota (``core.custom_field_index_quota``, default
     :data:`DEFAULT_CUSTOM_INDEX_QUOTA`).
     """
     validate_identifier(schema, "schema")
@@ -408,8 +415,24 @@ async def ensure_custom_field_index(
     validate_identifier(field, "custom field")
     if fieldtype not in INDEXABLE_METADATA_TYPES:
         raise ValueError(f"custom field type {fieldtype!r} is not indexable")
-    name = custom_field_index_name(table, field, tenant_id)
     expression = custom_field_expression(field, fieldtype)
+    async with conn.transaction():
+        await _wait_for_other_index_requests(conn)
+        return await _ensure_custom_field_index(
+            conn, schema, table, field, fieldtype, tenant_id, expression
+        )
+
+
+async def _ensure_custom_field_index(
+    conn: Any,
+    schema: str,
+    table: str,
+    field: str,
+    fieldtype: str,
+    tenant_id: UUID,
+    expression: str,
+) -> str:
+    """The checks and the build of :func:`ensure_custom_field_index`, in its transaction."""
     if await conn.fetchval("SELECT to_regclass($1)::oid", f"{schema}.{table}") is None:
         raise IndexManagementError(f"table {schema}.{table} does not exist")
     if not await conn.fetchval(
@@ -428,6 +451,7 @@ async def ensure_custom_field_index(
     row = await _managed_custom(conn, schema, table, field, tenant_id)
     if row is not None:
         return str(row["short_name"])
+    name = custom_field_index_name(table, field, tenant_id)
     qualified = f"{schema}.{name}"
     if await _index_exists(conn, schema, name):
         raise IndexManagementError(f"index {qualified} already exists and is not engine-managed")
@@ -444,17 +468,19 @@ async def ensure_custom_field_index(
             f"per-tenant custom-field index quota exceeded for tenant {tenant_id} ({limit} indexes)"
         )
     await conn.execute(
-        f"CREATE INDEX IF NOT EXISTS {_quoted(name)} ON {_quoted(schema)}.{_quoted(table)}"
+        f"CREATE INDEX {_quoted(name)} ON {_quoted(schema)}.{_quoted(table)}"
         f" ({expression}) WHERE tenant_id = '{tenant_id}'"
         f" AND (custom ->> '{field}') IS NOT NULL"
     )
-    # One extended-statistics object per (table, field) expression, shared by
-    # all tenants: teaches the planner the expression's value distribution.
-    stats = custom_field_stats_name(table, field)
-    await conn.execute(
-        f"CREATE STATISTICS IF NOT EXISTS {_quoted(schema)}.{_quoted(stats)}"
-        f" ON ({expression}) FROM {_quoted(schema)}.{_quoted(table)}"
-    )
+    # Postgres makes no row estimates from a partial index, so text fields get a
+    # statistics object. It covers every tenant's rows, where a cast would meet
+    # values of other types and fail ANALYZE for all: other types get none.
+    stats = custom_field_stats_name(table, field) if fieldtype in _TEXT_TYPES else None
+    if stats is not None:
+        await conn.execute(
+            f"CREATE STATISTICS IF NOT EXISTS {_quoted(schema)}.{_quoted(stats)}"
+            f" ON ({expression}) FROM {_quoted(schema)}.{_quoted(table)}"
+        )
     await upsert(
         conn,
         MANAGED_INDEX,
@@ -482,30 +508,31 @@ async def drop_custom_field_index(
     """Drop one engine-managed per-tenant custom-field index; returns its name.
 
     Refuses a field the registry lists no index of this tenant for. The shared
-    statistics object goes with the last index using it.
+    statistics object goes with the last text index of the field.
     """
     validate_identifier(schema, "schema")
     validate_identifier(table, "table")
     validate_identifier(field, "custom field")
-    row = await _managed_custom(conn, schema, table, field, tenant_id)
-    if row is None:
-        raise IndexManagementError(
-            f"the index on {schema}.{table} custom field {field} of tenant {tenant_id}"
-            " is not engine-managed; refusing to drop"
-        )
-    name, qualified = str(row["short_name"]), str(row["index_name"])
-    await conn.execute(f"DROP INDEX IF EXISTS {_quoted(schema)}.{_quoted(name)}")
-    await delete(conn, MANAGED_INDEX, qualified, tenant_id=tenant_id)
-    stats = row["stats_name"]
-    # A statistics name is unique per schema only, like the object itself.
-    if stats is not None and not await conn.fetchval(
-        "SELECT EXISTS (SELECT 1 FROM core.managed_index"
-        " WHERE stats_name = $1 AND schema_name = $2)",
-        stats,
-        schema,
-    ):
-        await conn.execute(f"DROP STATISTICS IF EXISTS {_quoted(schema)}.{_quoted(stats)}")
-    return name
+    async with conn.transaction():
+        row = await _managed_custom(conn, schema, table, field, tenant_id)
+        if row is None:
+            raise IndexManagementError(
+                f"the index on {schema}.{table} custom field {field} of tenant {tenant_id}"
+                " is not engine-managed; refusing to drop"
+            )
+        name, qualified = str(row["short_name"]), str(row["index_name"])
+        await conn.execute(f"DROP INDEX IF EXISTS {_quoted(schema)}.{_quoted(name)}")
+        await delete(conn, MANAGED_INDEX, qualified, tenant_id=tenant_id)
+        stats = row["stats_name"]
+        # A statistics name is unique per schema only, like the object itself.
+        if stats is not None and not await conn.fetchval(
+            "SELECT EXISTS (SELECT 1 FROM core.managed_index"
+            " WHERE stats_name = $1 AND schema_name = $2)",
+            stats,
+            schema,
+        ):
+            await conn.execute(f"DROP STATISTICS IF EXISTS {_quoted(schema)}.{_quoted(stats)}")
+        return name
 
 
 #: Flagged custom fields on big active entity tables that have no managed
@@ -576,7 +603,7 @@ async def propose_custom_field_indexes(
     """
     if row_threshold < 0:
         raise ValueError("row threshold must be a non-negative integer")
-    rows = await conn.fetch(_CANDIDATES_SQL, row_threshold, sorted(INDEXABLE_METADATA_TYPES))
+    rows = await conn.fetch(_CANDIDATES_SQL, row_threshold, sorted(_TEXT_TYPES | _CASTS.keys()))
     by_tenant: dict[UUID, list[dict[str, Any]]] = {}
     for row in rows:
         by_tenant.setdefault(row["tenant_id"], []).append(

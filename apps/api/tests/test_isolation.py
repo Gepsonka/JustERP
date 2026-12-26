@@ -1760,6 +1760,75 @@ async def test_filters_cannot_reach_other_tenant(seed: dict[str, Any]) -> None:
         await admin.close()
 
 
+async def test_typed_custom_filters_never_cast_other_tenants_values(seed: dict[str, Any]) -> None:
+    """A's number, flag, date and link filters run past B's text in the same field (#474)."""
+    values = {
+        "int": 7,
+        "decimal": "7.50",
+        "check": True,
+        "date": "2026-03-01",
+        "datetime": "2026-03-01T10:00:00+00:00",
+        "time": "10:00:00",
+        "link": str(uuid.uuid4()),
+    }
+    app_a = _app_for(seed["tenant_a"])
+    path = f"/api/v1/resource/{WIDGET}"
+    admin = await _admin()
+    ids = {}
+    try:
+        for tenant in ("tenant_a", "tenant_b"):
+            created = await _request(_app_for(seed[tenant]), "POST", path, json=_fresh_body(WIDGET))
+            assert created.status_code == 201, created.text
+            ids[tenant] = created.json()["id"]
+        schema, table = _TABLE_FOR[WIDGET]
+        for tenant, custom in (
+            ("tenant_a", {f"typed_{fieldtype}": value for fieldtype, value in values.items()}),
+            ("tenant_b", {f"typed_{fieldtype}": "gold" for fieldtype in values}),
+        ):
+            await admin.execute(
+                f"UPDATE {schema}.{table} SET custom = $2::jsonb WHERE tenant_id = $1",
+                seed[tenant]["tenant_id"],
+                json.dumps(custom),
+            )
+        for fieldtype in values:
+            await admin.execute(
+                "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
+                " VALUES ($1, $2, 'custom_field', $3::jsonb)",
+                seed["tenant_a"]["tenant_id"],
+                WIDGET,
+                json.dumps(
+                    {
+                        "name": f"typed_{fieldtype}",
+                        "type": fieldtype,
+                        "label": fieldtype,
+                        **({"target": WIDGET} if fieldtype == "link" else {}),
+                    }
+                ),
+            )
+        invalidate_all_cached()
+        for fieldtype, value in values.items():
+            field = f"typed_{fieldtype}"
+            for condition in (
+                {"field": field, "op": "=", "value": value},
+                {"field": field, "op": "is_null", "value": False},
+            ):
+                listed = await _request(
+                    app_a, "GET", path, params={"filters": json.dumps(condition)}
+                )
+                assert listed.status_code == 200, (condition, listed.text)
+                assert [item["id"] for item in listed.json()["items"]] == [ids["tenant_a"]]
+        for query in (
+            {"group_by": "status", "measure": "sum", "field": "typed_decimal"},
+            {"group_by": "typed_date", "bucket": "month"},
+        ):
+            grouped = await _request(app_a, "GET", f"{path}/aggregate", params=query)
+            assert grouped.status_code == 200, (query, grouped.text)
+            assert len(grouped.json()["groups"]) == 1
+    finally:
+        invalidate_all_cached()
+        await admin.close()
+
+
 async def test_cursor_from_other_tenant_cannot_leak(seed: dict[str, Any]) -> None:
     """A cursor minted for tenant A, used by tenant B, yields only B's rows (or 400)."""
     app_a = _app_for(seed["tenant_a"])

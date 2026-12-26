@@ -163,7 +163,7 @@ async def _insert_values(
 ) -> None:
     """Rows of one tenant holding ``value`` in the custom field ``field``."""
     await conn.execute(
-        f"insert into tst.{TABLE} (tenant_id, name, custom)"
+        f"insert into tst.{TABLE} (tenant_id, name, custom)"  # noqa: S608 fixed name
         " select $1, gen_random_uuid()::text, jsonb_build_object($2::text, $3::text)"
         " from generate_series(1, $4)",
         tenant_id,
@@ -578,7 +578,7 @@ async def test_text_fields_get_row_estimates_from_statistics(
 
     async def estimate(value: str) -> int:
         plan = await conn.fetchval(
-            f"explain (format json) select 1 from tst.{TABLE}"
+            f"explain (format json) select 1 from tst.{TABLE}"  # noqa: S608 fixed values
             f" where tenant_id = '{tenant}' and custom ->> 'tier' = '{value}'"
         )
         return int(json.loads(plan)[0]["Plan"]["Plan Rows"])
@@ -605,6 +605,27 @@ async def test_statistics_belong_to_the_text_indexes_only(
     assert not await _has_statistics(conn, statistics)
 
 
+async def test_a_failed_drop_keeps_the_index_and_its_registration(
+    conn: asyncpg.Connection, tenant: UUID, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _register_entity(conn)
+    await _flag(conn, tenant, "tier")
+    name = await ensure_custom_field_index(conn, "tst", TABLE, "tier", "data", tenant)
+    execute = asyncpg.Connection.execute
+
+    async def lost_at_the_last_step(self: Any, query: str, *args: Any, **options: Any) -> str:
+        if query.startswith("DROP STATISTICS"):
+            raise ConnectionError("lost")
+        return str(await execute(self, query, *args, **options))
+
+    with monkeypatch.context() as patched:
+        patched.setattr(asyncpg.Connection, "execute", lost_at_the_last_step)
+        with pytest.raises(ConnectionError):
+            await drop_custom_field_index(conn, "tst", TABLE, "tier", tenant)
+    assert await _managed(conn) == [(name, "custom", tenant)]
+    assert await _has_index(conn, name)
+
+
 async def test_custom_index_never_adopts_an_unmanaged_index(
     conn: asyncpg.Connection, tenant: UUID
 ) -> None:
@@ -618,20 +639,19 @@ async def test_custom_index_never_adopts_an_unmanaged_index(
     assert await _has_index(conn, name)
 
 
-async def _finish_after_blocking(
+async def _commit_once_blocked(
     conn: asyncpg.Connection,
     holder: asyncpg.transaction.Transaction,
     waiting: asyncpg.Connection,
     request: Coroutine[Any, Any, str],
 ) -> str:
-    """Start ``request`` on ``waiting``; commit ``holder`` once Postgres reports it blocked."""
+    """Start ``request`` on ``waiting`` and commit ``holder`` once Postgres reports it blocked."""
     task = asyncio.create_task(request)
     pid = waiting.get_server_pid()
+    blocked = "select cardinality(pg_blocking_pids($1)) > 0"
     async with asyncio.timeout(60):
-        while not task.done() and not await conn.fetchval(
-            "select cardinality(pg_blocking_pids($1)) > 0", pid
-        ):
-            await asyncio.sleep(0.01)
+        while not (task.done() or await conn.fetchval(blocked, pid)):
+            await asyncio.wait({task}, timeout=0.01)
     await holder.commit()
     return await task
 
@@ -647,7 +667,7 @@ async def test_simultaneous_requests_for_one_field_get_the_same_index(
         await first.start()
         name = await ensure_custom_field_index(conn, "tst", TABLE, "tier", "data", tenant)
         again = ensure_custom_field_index(second, "tst", TABLE, "tier", "data", tenant)
-        assert await _finish_after_blocking(conn, first, second, again) == name
+        assert await _commit_once_blocked(conn, first, second, again) == name
     finally:
         await second.close()
     assert await _managed(conn) == [(name, "custom", tenant)]
@@ -669,7 +689,7 @@ async def test_simultaneous_requests_cannot_exceed_the_quota(
         name = await ensure_custom_field_index(conn, "tst", TABLE, "tier", "data", tenant)
         other = ensure_custom_field_index(second, "tst", TABLE, "region", "data", tenant)
         with pytest.raises(IndexManagementError, match="quota exceeded"):
-            await _finish_after_blocking(conn, first, second, other)
+            await _commit_once_blocked(conn, first, second, other)
     finally:
         await second.close()
     assert await _managed(conn) == [(name, "custom", tenant)]
