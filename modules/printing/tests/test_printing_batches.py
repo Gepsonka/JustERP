@@ -11,6 +11,7 @@ bounded memory). Field levels apply in batches too.
 from __future__ import annotations
 
 import io
+import itertools
 import os
 import time
 import uuid
@@ -47,6 +48,7 @@ pytestmark = pytest.mark.db
 CUSTOMER = "crm.Customer"
 FORMATS = "/api/v1/m/printing/formats"
 BATCHES = "/api/v1/m/printing/batches/render"
+LIST_RENDER = "/api/v1/m/printing/lists/render"
 TEMPLATE = "<h1>{{ doc.customer_name }}</h1><p>phone={{ doc.phone|default('') }}</p>"
 
 
@@ -504,3 +506,36 @@ async def test_a_failing_batch_notification_does_not_abort_the_job() -> None:
             assert await connection.fetchval("SELECT 1") == 1
     finally:
         await connection.close()
+
+
+async def test_print_names_stay_unique_when_ids_start_alike(
+    tenant: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Job, batch and log names keep the whole random id, not its start (#425)."""
+    numbers = itertools.count(1)
+    base = uuid.uuid4().int >> 48 << 48
+
+    def _alike() -> UUID:
+        return UUID(int=base + next(numbers))
+
+    monkeypatch.setattr("erp_printing.api.uuid", SimpleNamespace(uuid4=_alike))
+    app = _app_for(tenant, "admin", ("Tenant Admin",))
+    format_id = (await _seed_format(app))["id"]
+    # Customers made together have ids that start alike too.
+    documents = await _seed_customers_api(app, 2)
+
+    for document_id in documents:
+        job = await _request(
+            app,
+            "POST",
+            f"{FORMATS}/{format_id}/render",
+            json={"entity": CUSTOMER, "document_id": document_id},
+        )
+        assert job.status_code == 202, job.text
+    for _ in range(2):
+        batch = await _request(
+            app, "POST", BATCHES, json={"entity": CUSTOMER, "document_ids": documents}
+        )
+        assert batch.status_code == 202, batch.text
+        listed = await _request(app, "POST", LIST_RENDER, json={"entity": CUSTOMER})
+        assert listed.status_code == 202, listed.text

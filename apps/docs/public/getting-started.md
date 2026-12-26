@@ -48,10 +48,10 @@ tenant you are not a member of is refused and never signs you out.
   result.
 - **Theme.** The sun/moon control in the top bar switches between light,
   dark, and system themes. Your choice is remembered on the device.
-- **Mobile.** On phones the sidebar becomes a bottom bar with Home, Apps,
-  Search, Alerts, and Me. On phones, **Alerts** answers “No new
-  notifications.” Lists become cards; wide tables stay usable
-  without overflowing a 375px screen.
+- **Mobile.** On phones the sidebar opens from the menu button, and a bar
+  at the bottom has Home, Apps, Search, Alerts and Me. Lists and document
+  rows become cards. You can also install JustERP like an app: see
+  [JustERP on a phone](installing-the-app.md).
 
 ## Where to get help
 

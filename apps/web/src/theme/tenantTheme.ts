@@ -1,6 +1,7 @@
 import { ApiError, useSessionStore, type TenantTheme } from "@justerp/engine";
 import { useEffect } from "react";
 import { getApi } from "../app/api.js";
+import { syncThemeColor } from "./themeColor.js";
 
 /**
  * Tenant theme loader (issue 109, `ARCHITECTURE.md` §17.7).
@@ -114,6 +115,7 @@ export function applyTenantTheme(css: string, brand: string | null): void {
   } else {
     document.documentElement.dataset.brand = brand;
   }
+  syncThemeColor();
 }
 
 /** Brand id for a theme response: the built-in theme carries no brand. */

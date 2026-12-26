@@ -10,6 +10,7 @@ const sidebars: SidebarsConfig = {
     { type: "doc", id: "getting-started" },
     { type: "doc", id: "working-with-documents" },
     { type: "doc", id: "profile" },
+    { type: "doc", id: "installing-the-app" },
     { type: "doc", id: "translations" },
     {
       type: "category",
@@ -110,7 +111,7 @@ const sidebars: SidebarsConfig = {
       type: "category",
       label: "Frontend",
       link: { type: "doc", id: "frontend/index" },
-      items: ["frontend/index"],
+      items: ["frontend/index", "frontend/phones"],
     },
     {
       type: "category",

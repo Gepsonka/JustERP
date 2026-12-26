@@ -50,7 +50,6 @@ from erp_core.sdk import (
     read_document,
     update,
     update_where,
-    upsert,
 )
 from erp_core.storage import s3_settings_from_env
 from fastapi import APIRouter, Depends, Query, Response
@@ -79,6 +78,7 @@ from erp_printing.service import (
     build_template_context,
     download_url_for_job,
     emit_render_requested,
+    format_version_name,
     load_format_for_render,
     load_theme_for_print,
     page_options_from_format,
@@ -476,32 +476,36 @@ async def _require_document_print(
 async def _write_format_version(connection: Any, *, tenant_id: UUID, format_row: Any) -> None:
     """Pin one immutable version row for the current format state.
 
-    An untargeted ``ON CONFLICT DO NOTHING`` skips both the unique name and
-    the partial ``(format_id, version_number)`` index.
+    Every save takes its own version number, so a row that already exists
+    is a conflict: the whole save rolls back instead of skipping the row.
     """
     version = int(format_row["template_version"] or 1)
-    await upsert(
-        connection,
-        PRINT_FORMAT_VERSION,
-        {
-            "name": f"PRINTFVER-{str(format_row['id'])[:8]}-v{version}",
-            "format_id": format_row["id"],
-            "version_number": version,
-            "entity_key": str(format_row["entity_key"]),
-            "title": str(format_row["title"]),
-            "template": str(format_row["template"] or ""),
-            "header_html": str(format_row["header_html"] or ""),
-            "footer_html": str(format_row["footer_html"] or ""),
-            "header_first_page_html": str(format_row.get("header_first_page_html") or ""),
-            "footer_first_page_html": str(format_row.get("footer_first_page_html") or ""),
-            "paper_size": str(format_row.get("paper_size") or "A4"),
-            "orientation": str(format_row.get("orientation") or "portrait"),
-            "show_page_numbers": bool(format_row.get("show_page_numbers", True)),
-            "show_watermark": bool(format_row.get("show_watermark", True)),
-        },
-        conflict=None,
-        tenant_id=tenant_id,
-    )
+    try:
+        await insert(
+            connection,
+            PRINT_FORMAT_VERSION,
+            {
+                "name": format_version_name(format_row["id"], version),
+                "format_id": format_row["id"],
+                "version_number": version,
+                "entity_key": str(format_row["entity_key"]),
+                "title": str(format_row["title"]),
+                "template": str(format_row["template"] or ""),
+                "header_html": str(format_row["header_html"] or ""),
+                "footer_html": str(format_row["footer_html"] or ""),
+                "header_first_page_html": str(format_row.get("header_first_page_html") or ""),
+                "footer_first_page_html": str(format_row.get("footer_first_page_html") or ""),
+                "paper_size": str(format_row.get("paper_size") or "A4"),
+                "orientation": str(format_row.get("orientation") or "portrait"),
+                "show_page_numbers": bool(format_row.get("show_page_numbers", True)),
+                "show_watermark": bool(format_row.get("show_watermark", True)),
+            },
+            tenant_id=tenant_id,
+        )
+    except asyncpg.UniqueViolationError as exc:
+        raise errors.ConflictError(
+            f"version {version} of this print format already exists; reload and save again"
+        ) from exc
 
 
 async def _write_print_log(
@@ -542,7 +546,7 @@ def _print_log_row(
 ) -> dict[str, Any]:
     """One ``printing.print_log`` row (a fresh name per render)."""
     return {
-        "name": f"PRINTLOG-{uuid.uuid4().hex[:12]}",
+        "name": f"PRINTLOG-{uuid.uuid4().hex}",
         "entity_key": entity_key,
         "document_id": document_id,
         "format_id": format_id,
@@ -1172,7 +1176,7 @@ async def render_document(
             tx.connection,
             PRINT_JOB,
             {
-                "name": f"PRINTJOB-{body.document_id.hex[:8]}-{uuid.uuid4().hex[:8]}",
+                "name": f"PRINTJOB-{body.document_id.hex[:8]}-{uuid.uuid4().hex}",
                 "format_id": format_id,
                 "entity_key": body.entity,
                 "document_id": body.document_id,
@@ -1446,7 +1450,7 @@ async def render_list(
         tx.connection,
         PRINT_BATCH,
         {
-            "name": f"PRINTBATCH-{uuid.uuid4().hex[:8]}",
+            "name": f"PRINTBATCH-{uuid.uuid4().hex}",
             "entity_key": body.entity,
             "format_id": None,
             "format_version": 1,
@@ -1549,7 +1553,7 @@ async def render_batch(
         tx.connection,
         PRINT_BATCH,
         {
-            "name": f"PRINTBATCH-{uuid.uuid4().hex[:8]}",
+            "name": f"PRINTBATCH-{uuid.uuid4().hex}",
             "entity_key": body.entity,
             "format_id": format_id,
             "format_version": format_version,

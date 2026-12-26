@@ -158,10 +158,10 @@ test("list, form, tenant dialog and palette fit a 375px viewport", async ({ page
   await signIn(page);
 
   // List: Import/Export wrap with the other actions (they work now, #52),
-  // New stays, nothing overflows.
+  // New is the "+" in the title bar, nothing overflows.
   await expect(page.getByRole("button", { name: "Import" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Export" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "New" }).first()).toBeVisible();
+  await expect(page.getByRole("link", { name: "New Customer" })).toBeVisible();
   await expectNoHorizontalOverflow(page);
 
   // The bottom tab bar is reachable without scrolling.
