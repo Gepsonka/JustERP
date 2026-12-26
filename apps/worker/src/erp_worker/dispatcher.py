@@ -21,7 +21,7 @@ from uuid import UUID
 import asyncpg
 from erp_core import queue as job_queue
 from erp_core.data import NOW, In, update_where
-from erp_core.db import DEFAULT_DATABASE_URL, EngineConnection
+from erp_core.db import DEFAULT_DATABASE_URL, CheckedConnection, EngineConnection
 from erp_core.outbox import OUTBOX_CHANNEL as PUBLISHED_OUTBOX_CHANNEL
 from erp_core.outbox import is_standard_event_type
 from erp_core.tables import OUTBOX
@@ -197,8 +197,11 @@ async def run_forever(
         max_size=resolved.pool_max_size,
         # Same pooler note as the engine (ARCHITECTURE.md §6.6).
         statement_cache_size=0,
+        connection_class=CheckedConnection,
     )
-    listener = await asyncpg.connect(resolved.database_url.get_secret_value())
+    listener = await asyncpg.connect(
+        resolved.database_url.get_secret_value(), connection_class=CheckedConnection
+    )
     wake = asyncio.Event()
     try:
         await listener.add_listener(OUTBOX_CHANNEL, lambda *args: wake.set())

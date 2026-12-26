@@ -19,6 +19,7 @@ from typing import Any, Final
 
 import asyncpg
 import yaml
+from erp_core.db import CheckedConnection
 from erp_core.modules.manifest import ModuleManifest
 from erp_core.modules.migrations import (
     apply_module_migrations,
@@ -97,7 +98,7 @@ async def migrated_scratch(
 ) -> AsyncIterator[tuple[str, asyncpg.Connection]]:
     """A throwaway database on the same server, holding the platform schema."""
     async with _scratch_database(database_url) as scratch_url:
-        connection = await asyncpg.connect(scratch_url)
+        connection = await asyncpg.connect(scratch_url, connection_class=CheckedConnection)
         try:
             await apply_platform_migrations(connection, root / "db" / "migrations")
             await ensure_migrations_table(connection)
@@ -130,7 +131,7 @@ async def _scratch_database(database_url: str) -> AsyncIterator[str]:
 
 
 async def _execute(database_url: str, statement: str) -> None:
-    connection = await asyncpg.connect(database_url)
+    connection = await asyncpg.connect(database_url, connection_class=CheckedConnection)
     try:
         await connection.execute(statement)
     finally:
