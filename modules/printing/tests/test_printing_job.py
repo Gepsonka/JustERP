@@ -276,7 +276,7 @@ async def test_hostile_template_fails_job_with_error(
     rendered = await _render_request(app, made.json()["id"], customer["id"])
     outcome = await _run_handler(tenant["tenant_id"], rendered["job_id"])
     assert outcome["status"] == "failed"
-    assert "blocked template" in outcome["error"]
+    assert outcome["error"] == "template_error"
     admin = await asyncpg.connect(ADMIN_DSN)
     try:
         row = await admin.fetchrow(
@@ -284,7 +284,7 @@ async def test_hostile_template_fails_job_with_error(
             UUID(rendered["job_id"]),
         )
         assert row["status"] == "failed"
-        assert "TemplateSecurityError" in (row["error"] or "")
+        assert row["error"] == "template_error"
         assert row["pdf_key"] is None
     finally:
         await admin.close()
