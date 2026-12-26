@@ -14,6 +14,7 @@ field permission levels and hidden fields apply exactly like the list.
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from datetime import UTC, date, datetime, time
 from typing import Any
 from uuid import UUID
@@ -23,6 +24,7 @@ from erp_core.permissions import can
 from erp_core.sdk import (
     EngineHandle,
     create_document,
+    ensure_any_grant,
     field_levels,
     list_documents,
     patch_document,
@@ -491,6 +493,21 @@ async def _find_by_key(
 # ---------------------------------------------------------------------------
 # Export (list-path paging → sanitized file on the job row)
 # ---------------------------------------------------------------------------
+async def require_account_export(engine: EngineHandle, job: Mapping[str, Any] | str) -> None:
+    """What a service account needs for an export: the ``export`` action, and its own job.
+
+    ``job`` is a stored job, or the entity key of a new one. Asked again for a
+    finished export, so the file goes with the scope.
+    """
+    if engine.account is None:
+        return
+    entity_key = job if isinstance(job, str) else str(job["entity_key"])
+    if not isinstance(job, str) and UUID(str(job["requested_by"])) != engine.user_id:
+        raise errors.NotFound(f"Unknown export {job['id']}")
+    grants = await permission_bundle(engine, entity_key)
+    await ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="export")
+
+
 async def start_export(
     engine: EngineHandle,
     entity_key: str,
@@ -513,6 +530,7 @@ async def start_export(
             field_errors=[{"field": "limit", "message": "limit out of range"}],
         )
     await reject_singleton_resource(engine, entity_key)
+    await require_account_export(engine, entity_key)
     job = await tables.create_job(
         engine.tx.connection,
         tenant_id=engine.tenant_id,
@@ -646,6 +664,7 @@ async def download_result(
     owner = UUID(str(full["requested_by"]))
     if owner != engine.user_id and _TENANT_ADMIN_ROLE not in engine.roles:
         raise errors.NotFound(f"Unknown download {job_id}")
+    await require_account_export(engine, full)
     expires = full.get("expires_at")
     now = datetime.now(UTC)
     if isinstance(expires, str):

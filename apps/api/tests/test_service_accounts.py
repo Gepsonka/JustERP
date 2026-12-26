@@ -1,0 +1,540 @@
+"""What a service account may do: its scopes, and nothing else (issue #412, ADR 0014).
+
+Every test signs in with a secret and calls the real API, so the token, the
+account's state and the permission checks are the ones a program meets.
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from collections.abc import AsyncIterator
+from typing import Any
+
+import pytest
+import pytest_asyncio
+from account_world import CUSTOMER, DRAFTING, ITEM, ORDER, Account, AccountWorld, account_world
+from pilot_fixture import api_request, create, patch, transition
+
+pytestmark = [pytest.mark.db, pytest.mark.asyncio(loop_scope="module")]
+
+RESOURCE = "/api/v1/resource"
+
+
+@pytest_asyncio.fixture(scope="module", loop_scope="module")
+async def world() -> AsyncIterator[AccountWorld]:
+    with pytest.MonkeyPatch.context() as patched:
+        async with account_world(patched) as made:
+            yield made
+
+
+def scopes(entity: str, *actions: str, levels: tuple[int, ...] = ()) -> list[dict[str, Any]]:
+    """The drafting scopes with another set of actions on one record type."""
+    rest = [scope for scope in DRAFTING if scope["entity"] != entity]
+    return [{"entity": entity, "actions": list(actions), "field_levels": list(levels)}, *rest]
+
+
+async def draft(world: AccountWorld, **values: Any) -> dict[str, Any]:
+    """A sales order that a person made."""
+    return await create(world.person(), ORDER, world.order_values(**values))
+
+
+# ---------------------------------------------------------------------------
+# Scopes
+# ---------------------------------------------------------------------------
+async def test_an_account_without_scopes_can_do_nothing(world: AccountWorld) -> None:
+    order = await draft(world)
+    account = await world.account([])
+    assert (await account.call("GET", f"{RESOURCE}/{ORDER}")).status_code == 403
+    assert (await account.call("GET", f"{RESOURCE}/{ORDER}/{order['id']}")).status_code == 403
+    assert (await account.call("GET", f"/api/v1/meta/{ORDER}")).status_code == 403
+    assert (await account.order()).status_code == 403
+
+
+async def test_an_account_drafts_an_order_and_can_not_submit_it(world: AccountWorld) -> None:
+    account = await world.account()
+    made = await account.order()
+    assert made.status_code == 201, made.text
+    order = made.json()
+    assert order["grand_total"] is not None
+    assert len(order["lines"]) == 1
+
+    path = f"{RESOURCE}/{ORDER}/{order['id']}"
+    version = {"version": order["version"]}
+    for action in ("submit", "cancel", "amend"):
+        refused = await account.call("POST", f"{path}/actions/{action}", json=version)
+        assert refused.status_code == 403, (action, refused.text)
+    changed = await account.call("PATCH", path, json={**version, "notes": "changed"})
+    assert changed.status_code == 403
+    assert (await account.call("DELETE", path, json=version)).status_code == 403
+    assert (await account.call("GET", path)).json()["docstatus"] == 0
+
+
+async def test_each_action_opens_itself_only(world: AccountWorld) -> None:
+    """An account with one action next to reading does that and none of the others."""
+
+    async def attempt(account: Account, action: str) -> int:
+        order = await draft(world)
+        path = f"{RESOURCE}/{ORDER}/{order['id']}"
+        if action in ("cancel", "amend"):
+            done = await transition(world.person(), ORDER, order["id"], "submit", order["version"])
+            order = done.json()
+        if action == "amend":
+            done = await transition(world.person(), ORDER, order["id"], "cancel", order["version"])
+            order = done.json()
+        version = {"version": order["version"]}
+        if action == "create":
+            return (await account.order()).status_code
+        if action == "write":
+            return (await account.call("PATCH", path, json={**version, "notes": "x"})).status_code
+        if action == "delete":
+            return (await account.call("DELETE", path, json=version)).status_code
+        return (await account.call("POST", f"{path}/actions/{action}", json=version)).status_code
+
+    actions = ("create", "write", "delete", "submit", "cancel", "amend")
+    for given in actions:
+        # Amending makes a new document, so it comes with creating.
+        named = ("create", "amend") if given == "amend" else (given,)
+        account = await world.account(scopes(ORDER, *named))
+        allowed = {action for action in actions if await attempt(account, action) < 300}
+        assert allowed == set(named), given
+
+
+async def test_a_scope_opens_its_record_type_only(world: AccountWorld) -> None:
+    account = await world.account([{"entity": CUSTOMER, "actions": ["read"]}])
+    customers = await account.call("GET", f"{RESOURCE}/{CUSTOMER}")
+    assert customers.status_code == 200
+    assert customers.json()["items"]
+    for other in (ITEM, ORDER, "sales.SalesOrderLine", "core.Company", "core.Comment"):
+        assert (await account.call("GET", f"{RESOURCE}/{other}")).status_code == 403, other
+        assert (await account.call("GET", f"/api/v1/meta/{other}")).status_code == 403, other
+
+
+async def test_a_link_needs_a_scope_on_its_target(world: AccountWorld) -> None:
+    """Naming a customer the account can't read would tell that it exists."""
+    account = await world.account([scope for scope in DRAFTING if scope["entity"] != CUSTOMER])
+    assert (await account.order()).status_code in {400, 403}
+
+
+async def test_metadata_shows_what_the_account_may_do(world: AccountWorld) -> None:
+    drafter = await world.account()
+    reader = await world.account(scopes(ORDER, "read"))
+    first = await drafter.call("GET", f"/api/v1/meta/{ORDER}")
+    second = await reader.call("GET", f"/api/v1/meta/{ORDER}")
+    assert first.json()["caller_rights"]["create"] is True
+    assert first.json()["caller_rights"]["submit"] is False
+    assert second.json()["caller_rights"]["create"] is False
+    # A cached answer of one account must not serve another.
+    assert first.headers["etag"] != second.headers["etag"]
+
+
+async def test_me_names_the_scopes_and_no_roles(world: AccountWorld) -> None:
+    account = await world.account(scopes(ORDER, "create"))
+    body = (await account.call("GET", "/api/v1/me")).json()
+    assert body["principal_type"] == "service"
+    assert body["roles"] == []
+    assert f"{ORDER}:create" in body["scopes"]
+    assert f"{ORDER}:submit" not in body["scopes"]
+
+
+async def test_bulk_creates_and_updates_ask_the_same(world: AccountWorld) -> None:
+    account = await world.account()
+    items = [world.order_values()]
+    path = f"{RESOURCE}/{ORDER}/bulk"
+    made = await account.call("POST", path, json={"mode": "create", "items": items})
+    assert made.status_code == 201, made.text
+    order = await draft(world)
+    change = {"id": order["id"], "version": order["version"], "notes": "x"}
+    refused = await account.call("POST", path, json={"mode": "update", "items": [change]})
+    assert refused.status_code == 403
+
+
+async def test_a_repeated_request_is_answered_once(world: AccountWorld) -> None:
+    account = await world.account()
+    headers = {"Idempotency-Key": uuid.uuid4().hex}
+    answers = [
+        await account.call(
+            "POST", f"{RESOURCE}/{ORDER}", json=world.order_values(), headers=headers
+        )
+        for _ in range(2)
+    ]
+    assert [answer.status_code for answer in answers] == [201, 201]
+    assert answers[0].json()["id"] == answers[1].json()["id"]
+
+
+# ---------------------------------------------------------------------------
+# Field levels
+# ---------------------------------------------------------------------------
+@pytest_asyncio.fixture(loop_scope="module")
+async def secret_note(world: AccountWorld) -> AsyncIterator[str]:
+    """The notes of a customer raised to level 1, which Tenant Admins read and write."""
+    name = "notes"
+    payload = {"field": name, "property": "permlevel", "value": 1}
+    await world.admin.execute(
+        "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
+        " VALUES ($1, $2, 'property_override', $3::jsonb)",
+        world.tenant_id,
+        CUSTOMER,
+        json.dumps(payload),
+    )
+    await world.admin.execute(
+        "INSERT INTO meta.permission (module, entity_key, role, permlevel, can_read, can_write)"
+        " VALUES ('crm', $1, 'Tenant Admin', 1, true, true)",
+        CUSTOMER,
+    )
+    _forget()
+    yield name
+    await world.admin.execute(
+        "DELETE FROM meta.permission WHERE entity_key = $1 AND permlevel = 1", CUSTOMER
+    )
+    await world.admin.execute(
+        "DELETE FROM meta.customization WHERE tenant_id = $1 AND kind = 'property_override'",
+        world.tenant_id,
+    )
+    _forget()
+
+
+def _forget() -> None:
+    from erp_core.metadata.compiler import invalidate_all_cached
+
+    invalidate_all_cached()
+
+
+async def test_a_higher_field_level_must_be_named(world: AccountWorld, secret_note: str) -> None:
+    person = world.person()
+    made = await create(person, CUSTOMER, {"customer_name": "Level Ltd", secret_note: "pays late"})
+    path = f"{RESOURCE}/{CUSTOMER}/{made['id']}"
+    plain = await world.account([{"entity": CUSTOMER, "actions": ["write"]}])
+    full = await world.account([{"entity": CUSTOMER, "actions": ["write"], "field_levels": [1]}])
+
+    assert secret_note not in (await plain.call("GET", path)).json()
+    assert (await full.call("GET", path)).json()[secret_note] == "pays late"
+    change = {"version": made["version"], secret_note: "changed"}
+    refused = await plain.call("PATCH", path, json=change)
+    assert refused.status_code in {400, 403}
+    assert (await full.call("PATCH", path, json=change)).status_code == 200
+
+
+# ---------------------------------------------------------------------------
+# Limits to certain records
+# ---------------------------------------------------------------------------
+async def test_a_limit_narrows_reading_and_writing(world: AccountWorld) -> None:
+    other = await create(world.person(), CUSTOMER, {"customer_name": "Elsewhere Ltd"})
+    foreign = await draft(world, customer=other["id"])
+    own = await draft(world)
+    mine = world.shop["masters"]["customer"]["id"]
+    account = await world.account(
+        scopes(ORDER, "create", "write"), limits=[{"entity": CUSTOMER, "values": [mine]}]
+    )
+
+    listed = (await account.call("GET", f"{RESOURCE}/{ORDER}")).json()["items"]
+    assert {order["customer"] for order in listed} == {mine}
+    customers = (await account.call("GET", f"{RESOURCE}/{CUSTOMER}")).json()["items"]
+    assert [customer["id"] for customer in customers] == [mine]
+    assert (await account.call("GET", f"{RESOURCE}/{ORDER}/{foreign['id']}")).status_code == 404
+
+    assert (await account.order()).status_code == 201
+    assert (await account.order(customer=other["id"])).status_code in {400, 403, 404}
+    moved = await account.call(
+        "PATCH",
+        f"{RESOURCE}/{ORDER}/{own['id']}",
+        json={"version": own["version"], "customer": other["id"]},
+    )
+    assert moved.status_code in {400, 403, 404}
+
+
+async def test_the_limits_of_the_person_hold_as_well(world: AccountWorld) -> None:
+    """An administrator who sees one customer can't open the others through an account."""
+    mine = world.shop["masters"]["customer"]["id"]
+    other = await create(world.person(), CUSTOMER, {"customer_name": "Unseen Ltd"})
+    account = await world.account(limits=[{"entity": CUSTOMER, "values": [mine, other["id"]]}])
+    await world.admin.execute(
+        "INSERT INTO core.user_permission (tenant_id, user_id, entity_key, value)"
+        " VALUES ($1, $2, $3, $4)",
+        world.tenant_id,
+        world.user_id(),
+        CUSTOMER,
+        uuid.UUID(other["id"]),
+    )
+    try:
+        seen = (await account.call("GET", f"{RESOURCE}/{CUSTOMER}")).json()["items"]
+        assert [customer["id"] for customer in seen] == [other["id"]]
+        only_mine = await world.create(limits=[{"entity": CUSTOMER, "values": [mine]}])
+        assert only_mine.status_code == 400  # a record the person can't see themselves
+    finally:
+        await world.admin.execute(
+            "DELETE FROM core.user_permission WHERE tenant_id = $1", world.tenant_id
+        )
+
+
+async def test_record_rules_of_the_person_bind_the_account(world: AccountWorld) -> None:
+    order = await draft(world, notes="hidden 412")
+    account = await world.account()
+    path = f"{RESOURCE}/{ORDER}/{order['id']}"
+    assert (await account.call("GET", path)).status_code == 200
+    await world.admin.execute(
+        "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
+        " VALUES ($1, $2, 'record_rule', $3::jsonb)",
+        world.tenant_id,
+        ORDER,
+        json.dumps(
+            {
+                "entity": ORDER,
+                "roles": ["Tenant Admin"],
+                "apply_to": ["read"],
+                "filter": {"field": "owner_id", "op": "=", "value": "$user.id"},
+            }
+        ),
+    )
+    _forget()
+    try:
+        hidden = await account.call("GET", path)
+        assert hidden.status_code == 404, hidden.text
+        # "Own" is what the account made, not what the person made.
+        made = await account.order()
+        assert made.status_code == 201, made.text
+        mine = f"{RESOURCE}/{ORDER}/{made.json()['id']}"
+        assert (await account.call("GET", mine)).status_code == 200
+    finally:
+        await world.admin.execute(
+            "DELETE FROM meta.customization WHERE tenant_id = $1 AND kind = 'record_rule'",
+            world.tenant_id,
+        )
+        _forget()
+
+
+# ---------------------------------------------------------------------------
+# The people behind an account
+# ---------------------------------------------------------------------------
+async def test_an_account_loses_what_its_person_loses(world: AccountWorld) -> None:
+    account = await world.account()
+    assert (await account.order()).status_code == 201
+    async with world.without_role("Tenant Admin", "Tenant Admin"):
+        assert (await account.order()).status_code == 403
+        assert (await account.call("GET", f"{RESOURCE}/{ORDER}")).status_code == 403
+    assert (await account.order()).status_code == 201
+
+
+async def test_a_deactivated_person_leaves_the_account_without_rights(world: AccountWorld) -> None:
+    account = await world.account()
+    member = (world.tenant_id, world.user_id())
+    await world.admin.execute(
+        "INSERT INTO core.tenant_member (tenant_id, user_id, is_active, deactivated_at)"
+        " VALUES ($1, $2, false, now()) ON CONFLICT (tenant_id, user_id)"
+        " DO UPDATE SET is_active = false, deactivated_at = now()",
+        *member,
+    )
+    try:
+        assert (await account.order()).status_code == 403
+    finally:
+        await world.admin.execute(
+            "UPDATE core.tenant_member SET is_active = true, deactivated_at = NULL"
+            " WHERE tenant_id = $1 AND user_id = $2",
+            *member,
+        )
+    assert (await account.order()).status_code == 201
+
+
+async def test_a_blocked_module_is_blocked_for_the_account(world: AccountWorld) -> None:
+    account = await world.account()
+    profile = await world.admin.fetchval(
+        "INSERT INTO core.module_profile (tenant_id, name, blocked_modules)"
+        " VALUES ($1, 'No sales 412', ARRAY['sales']) RETURNING id",
+        world.tenant_id,
+    )
+    await world.admin.execute(
+        "INSERT INTO core.user_module_profile (tenant_id, user_id, profile_id) VALUES ($1, $2, $3)",
+        world.tenant_id,
+        world.user_id(),
+        profile,
+    )
+    try:
+        assert (await account.order()).status_code == 403
+        assert (await account.call("GET", f"{RESOURCE}/{CUSTOMER}")).status_code == 200
+    finally:
+        await world.admin.execute("DELETE FROM core.module_profile WHERE id = $1", profile)
+
+
+# ---------------------------------------------------------------------------
+# Shares, files, comments, history
+# ---------------------------------------------------------------------------
+async def test_a_share_with_everyone_opens_nothing_for_an_account(world: AccountWorld) -> None:
+    order = await draft(world)
+    account = await world.account([{"entity": CUSTOMER, "actions": ["read"]}])
+    await world.admin.execute(
+        "INSERT INTO core.doc_share (tenant_id, entity_key, document_id, can_write, created_by)"
+        " VALUES ($1, $2, $3, true, $4)",
+        world.tenant_id,
+        ORDER,
+        uuid.UUID(order["id"]),
+        world.user_id(),
+    )
+    path = f"{RESOURCE}/{ORDER}/{order['id']}"
+    assert (await account.call("GET", path)).status_code == 403
+    change = {"version": order["version"], "notes": "x"}
+    assert (await account.call("PATCH", path, json=change)).status_code == 403
+
+
+async def test_files_follow_the_document(world: AccountWorld) -> None:
+    order = await draft(world)
+    path = f"{RESOURCE}/{ORDER}/{order['id']}/attachments"
+    reader = await world.account(scopes(ORDER, "read"))
+    stranger = await world.account([{"entity": CUSTOMER, "actions": ["read"]}])
+    file = {"filename": "a.pdf", "content_type": "application/pdf", "size": 10}
+    assert (await reader.call("GET", path)).status_code == 200
+    assert (await stranger.call("GET", path)).status_code == 403
+    assert (await reader.call("POST", f"{path}/uploads", json=file)).status_code == 403
+
+
+async def test_the_history_names_the_account(world: AccountWorld) -> None:
+    account = await world.account(scopes(ORDER, "create", "write"), name="Web shop 412")
+    order = (await account.order()).json()
+    path = f"{RESOURCE}/{ORDER}/{order['id']}"
+    change = {"version": order["version"], "notes": "from the shop"}
+    assert (await account.call("PATCH", path, json=change)).status_code == 200
+    said = await account.call("POST", f"{path}/comments", json={"body": "Drafted by the shop"})
+    assert said.status_code == 201, said.text
+
+    actor = await world.admin.fetchval(
+        "SELECT actor FROM audit.change_log WHERE tenant_id = $1 AND document_id = $2"
+        " ORDER BY id DESC LIMIT 1",
+        world.tenant_id,
+        uuid.UUID(order["id"]),
+    )
+    assert str(actor) == account.user_id
+    timeline = await api_request(world.person(), "GET", f"{path}/timeline")
+    assert "Web shop 412" in timeline.text
+    await api_request(world.person(), "DELETE", f"/api/v1/access/service-accounts/{account.id}")
+    timeline = await api_request(world.person(), "GET", f"{path}/timeline")
+    assert "Web shop 412" in timeline.text
+
+
+async def test_comments_need_the_document(world: AccountWorld) -> None:
+    order = await draft(world)
+    account = await world.account([{"entity": CUSTOMER, "actions": ["read"]}])
+    path = f"{RESOURCE}/{ORDER}/{order['id']}/comments"
+    assert (await account.call("GET", path)).status_code == 403
+    assert (await account.call("POST", path, json={"body": "hello"})).status_code == 403
+
+
+# ---------------------------------------------------------------------------
+# Workflow
+# ---------------------------------------------------------------------------
+async def test_a_workflow_step_needs_a_person(world: AccountWorld) -> None:
+    """With every scope on the record type, an account still approves nothing."""
+    workflow = {
+        "workflow": "Order approval 412",
+        "states": [
+            {"name": "Draft", "docstatus": 0, "edit_roles": ["Tenant Admin"]},
+            {"name": "Approved", "docstatus": 1},
+        ],
+        "transitions": [
+            {"name": "Approve", "from": "Draft", "to": "Approved", "roles": ["Tenant Admin"]}
+        ],
+    }
+    saved = await api_request(
+        world.person(), "PUT", f"/api/v1/meta/{ORDER}/workflow", json=workflow
+    )
+    if saved.status_code >= 400:
+        pytest.fail(saved.text)
+    _forget()
+    try:
+        account = await world.account(scopes(ORDER, "create", "write", "submit", "cancel"))
+        order = (await account.order()).json()
+        path = f"{RESOURCE}/{ORDER}/{order['id']}"
+        version = {"version": order["version"]}
+        for answer in (
+            await account.call("POST", f"{path}/actions/Approve", json=version),
+            await account.call("PATCH", path, json={**version, "notes": "x"}),
+        ):
+            assert answer.status_code == 403, answer.text
+            assert "service account" in answer.json()["detail"]
+            assert "person" in answer.json()["detail"]
+        submitted = await account.call("POST", f"{path}/actions/submit", json=version)
+        assert submitted.status_code in {400, 403}
+        assert (await account.call("GET", path)).json()["docstatus"] == 0
+        approved = await transition(world.person(), ORDER, order["id"], "Approve", order["version"])
+        assert approved.status_code == 200, approved.text
+    finally:
+        await world.admin.execute(
+            "DELETE FROM meta.customization WHERE tenant_id = $1 AND kind = 'workflow'",
+            world.tenant_id,
+        )
+        _forget()
+
+
+# ---------------------------------------------------------------------------
+# People are untouched
+# ---------------------------------------------------------------------------
+async def test_a_person_still_needs_write_to_fill_in_a_document(world: AccountWorld) -> None:
+    """`create` covers the fields for an account; for a role it does not."""
+    seller = world.person("Sales User")
+    order = await create(seller, ORDER, world.order_values())
+    changed = await patch(seller, ORDER, order["id"], order["version"], {"notes": "own"})
+    assert changed.status_code == 200
+
+
+# ---------------------------------------------------------------------------
+# Exports and reports
+# ---------------------------------------------------------------------------
+EXPORT = f"/api/v1/m/import_export/export/{ORDER}"
+REPORT = "/api/v1/m/reporting/run/builder"
+
+
+async def test_an_export_needs_its_own_action_and_stays_with_the_account(
+    world: AccountWorld,
+) -> None:
+    await draft(world)
+    reader = await world.account(scopes(ORDER, "read"))
+    assert (await reader.call("POST", EXPORT, json={"columns": ["name"]})).status_code == 403
+
+    exporter = await world.account(scopes(ORDER, "export"))
+    started = await exporter.call("POST", EXPORT, json={"columns": ["name"]})
+    assert started.status_code == 201, started.text
+    job = f"{EXPORT}/{started.json()['job_id']}"
+    assert (await exporter.call("GET", job)).status_code == 200
+    assert "SAL-ORD-" in (await exporter.call("GET", f"{job}/download")).text
+
+    other = await world.account(scopes(ORDER, "export"))
+    for path in (job, f"{job}/download"):
+        assert (await other.call("GET", path)).status_code == 404
+    # The file goes with the scope.
+    await world.patch(exporter.id, scopes=scopes(ORDER, "read"))
+    for path in (job, f"{job}/download"):
+        assert (await exporter.call("GET", path)).status_code == 403
+
+
+async def test_an_export_holds_the_limited_records_only(world: AccountWorld) -> None:
+    other = await create(world.person(), CUSTOMER, {"customer_name": "Not exported Ltd"})
+    foreign = await draft(world, customer=other["id"])
+    own = await draft(world)
+    account = await world.account(
+        scopes(ORDER, "export"),
+        limits=[{"entity": CUSTOMER, "values": [world.shop["masters"]["customer"]["id"]]}],
+    )
+    started = await account.call("POST", EXPORT, json={"columns": ["name"]})
+    text = (await account.call("GET", f"{EXPORT}/{started.json()['job_id']}/download")).text
+    assert own["name"] in text
+    assert foreign["name"] not in text
+
+
+async def test_a_report_needs_its_own_action(world: AccountWorld) -> None:
+    await draft(world)
+    grouped = {
+        "fields": ["currency_code"],
+        "group_by": "currency_code",
+        "measures": [{"measure": "count"}],
+    }
+    for definition in (
+        {"fields": ["name", "status"]},
+        grouped,
+    ):
+        body = {"entity": ORDER, "definition": definition}
+        reader = await world.account(scopes(ORDER, "read"))
+        assert (await reader.call("POST", REPORT, json=body)).status_code == 403, body
+        reporter = await world.account(scopes(ORDER, "report"))
+        answer = await reporter.call("POST", REPORT, json=body)
+        assert answer.status_code == 200, answer.text
+        assert answer.json()["rows"]
+        # People need the right to read, as before.
+        assert (await api_request(world.person(), "POST", REPORT, json=body)).status_code == 200

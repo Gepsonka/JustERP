@@ -17,7 +17,7 @@ from typing import Any
 from uuid import UUID
 
 from erp_core import errors
-from erp_core.deps import CurrentContext, TransactionContext
+from erp_core.deps import CurrentContext, TransactionContext, allow_service_accounts
 from erp_core.i18n.metadata_labels import label_catalogs, localize_compiled_entity
 from erp_core.metadata.compiler import CompiledEntity, CompiledView, get_compiled_entity
 from erp_core.permissions import (
@@ -44,7 +44,7 @@ async def _compiled_for_request(
     # field list is filtered to the caller's permlevels. A module profile
     # blocking the entity's module denies first (issue #92).
     document, etag = await get_compiled_entity(tx, tenant_id=UUID(ctx.tenant_id), entity_key=entity)
-    store = PermissionStore()
+    store = PermissionStore.for_context(ctx)
     await require_module_allowed(
         tx,
         store,
@@ -53,7 +53,8 @@ async def _compiled_for_request(
         entity_key=entity,
     )
     bundle = await store.for_entity(tx.connection, tenant_id=UUID(ctx.tenant_id), entity_key=entity)
-    if not any(row.role in set(ctx.roles) and "read" in row.rights for row in bundle.permissions):
+    grants = bundle.for_roles(ctx.roles)
+    if not any("read" in row.rights for row in grants):
         raise forbidden(entity, "read")
     allowed = set(
         readable_fields(
@@ -89,21 +90,21 @@ async def _compiled_for_request(
     # ``if_owner`` stay server-side (403 on the click), so entity meta
     # can never promise a row the query layer will hide. The role suffix
     # already in the ETag below invalidates the cache when roles change.
-    wanted = set(ctx.roles)
-    localized["caller_rights"] = {
-        right: any(row.role in wanted and right in row.rights for row in bundle.permissions)
+    rights = {
+        right: any(right in row.rights for row in grants)
         for right in ("create", "write", "delete", "submit", "cancel")
     }
-    roles_suffix = hashlib.sha256(",".join(sorted(ctx.roles)).encode()).hexdigest()[:8]
+    localized["caller_rights"] = rights
+    # A service account has no roles: what it may see and do tells the versions apart.
+    caller = sorted(ctx.roles) if ctx.account is None else [*sorted(allowed), str(rights)]
+    roles_suffix = hashlib.sha256(",".join(caller).encode()).hexdigest()[:8]
     return localized, f"{etag}.{roles_suffix}.{language}", language
 
 
 async def _bundle_for_request(
     ctx: CurrentContext, tx: TransactionContext, entity_key: str
 ) -> PermissionBundle:
-    from erp_core.permissions import PermissionStore
-
-    return await PermissionStore().for_entity(
+    return await PermissionStore.for_context(ctx).for_entity(
         tx.connection, tenant_id=UUID(ctx.tenant_id), entity_key=entity_key
     )
 
@@ -122,6 +123,7 @@ def _not_modified_response(request: Request, etag: str) -> Response | None:
         404: {"description": "Unknown entity"},
     },
 )
+@allow_service_accounts
 async def read_entity_metadata(
     entity: str, request: Request, ctx: CurrentContext, tx: TransactionContext
 ) -> CompiledEntity | Response:

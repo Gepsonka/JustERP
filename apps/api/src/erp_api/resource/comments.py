@@ -35,6 +35,7 @@ import base64
 import binascii
 import json
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -44,6 +45,7 @@ from erp_core.data import NOW, Increment, insert, update
 from erp_core.engine import EngineHandle
 from erp_core.kernel.schema.writes import kernel_table
 from erp_core.outbox import emit_event
+from erp_core.permissions import PermissionStore
 
 from erp_api.resource.common import (
     _check_entity_key,
@@ -138,9 +140,11 @@ async def _user_may_read(
     Same path as reads — a read grant plus tenant scope and record rules —
     evaluated for the mentioned user instead of the caller.
     """
+    if engine.account is not None:
+        # The caller's store answers from the scopes of the account; this is about a person.
+        engine = replace(engine, permissions=PermissionStore())
     grants = await _bundle_for(engine, entity_key)
-    wanted = set(roles)
-    if not any(row.role in wanted and "read" in row.rights for row in grants.permissions):
+    if not any("read" in row.rights for row in grants.for_roles(roles)):
         return False
     clause, extra = await _record_clause(
         engine, grants, bundle.spec, entity_key, "read", offset=2, roles=roles, user_id=user_id
@@ -255,11 +259,13 @@ async def _actor_labels(engine: EngineHandle, user_ids: Sequence[UUID]) -> dict[
     if not unique:
         return {}
     # Only members of this tenant are labelled: the user directory is
-    # shared by every tenant.
+    # shared by every tenant. A service account keeps its name when deleted.
     rows = await engine.tx.connection.fetch(
         'SELECT u.id, u.display_name FROM core."user" u'
         " WHERE u.id = ANY($1::uuid[]) AND EXISTS (SELECT 1 FROM core.user_role m"
-        " WHERE m.tenant_id = $2 AND m.user_id = u.id)",
+        " WHERE m.tenant_id = $2 AND m.user_id = u.id)"
+        " UNION ALL SELECT a.auth_user_id, a.name FROM core.service_account a"
+        " WHERE a.tenant_id = $2 AND a.auth_user_id = ANY($1::uuid[])",
         unique,
         engine.tenant_id,
     )

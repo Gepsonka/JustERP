@@ -19,7 +19,6 @@ and comments routes keep working on the singleton's document id.
 from __future__ import annotations
 
 from typing import Annotated
-from uuid import UUID
 
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.engine import EngineHandle
@@ -45,13 +44,7 @@ RegistriesContext = Annotated[EngineRegistries, Depends(get_engine_registries)]
 def _engine(
     ctx: CurrentContext, tx: TransactionContext, registries: EngineRegistries
 ) -> EngineHandle:
-    return EngineHandle(
-        tx=tx,
-        registries=registries,
-        tenant_id=UUID(ctx.tenant_id),
-        user_id=UUID(ctx.user_id),
-        roles=tuple(ctx.roles),
-    )
+    return EngineHandle.for_request(ctx, tx, registries)
 
 
 async def _with_effective_provider(

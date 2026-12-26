@@ -131,7 +131,7 @@ async def _ensure_any_grant(
     right: str,
     document_id: UUID | str | None = None,
 ) -> None:
-    """Raise 403 unless some caller role grants ``right`` (owner-blind).
+    """Raise 403 unless a role or scope of the caller grants ``right`` (owner-blind).
 
     A module profile blocking the entity's module denies first (issue #92),
     whatever the roles allow. A document share grants ``read``/``write`` /
@@ -156,8 +156,7 @@ async def _ensure_any_grant(
         if await rows_reachable(engine, bundle, right):
             return
         raise forbidden(entity_key, right)
-    wanted = set(engine.roles)
-    if any(row.role in wanted and right in row.rights for row in bundle.permissions):
+    if any(right in row.rights for row in bundle.for_roles(engine.roles)):
         return
     if await share_allows(
         engine.permissions,

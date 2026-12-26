@@ -43,7 +43,12 @@ from erp_core.data import (
     upsert,
 )
 from erp_core.db import CheckedConnection, CommitOutcomeUnknownError, settled_transaction
-from erp_core.deps import RequestContext, bearer_scheme, get_verifier
+from erp_core.deps import (
+    RequestContext,
+    bearer_scheme,
+    get_verifier,
+    service_account_refused,
+)
 from erp_core.kernel.schema.writes import kernel_table
 from erp_core.metadata.sync import INSTALLED_MODULE
 from erp_core.modules.activation import plan_disable
@@ -130,6 +135,8 @@ async def require_platform_admin(
             detail="Invalid or expired token",
             headers={"WWW-Authenticate": "Bearer"},
         ) from exc
+    if claims.get("principal_type") == "service":
+        raise service_account_refused()
     if claims.get("platform_admin") is not True:
         raise errors.PermissionDenied("Platform admin access required")
     subject = claims.get("sub")
@@ -155,7 +162,6 @@ async def require_platform_admin(
         roles=roles,
         platform_admin=True,
         principal_type="user",
-        scopes=(),
     )
 
 

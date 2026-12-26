@@ -178,6 +178,9 @@ async def _run_table(
     # endpoint): callers without any read grant read 403, never a 400
     # that leaks which fields exist.
     await ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
+    if engine.account is not None:
+        # People read reports with their right to read; a scope names it on its own.
+        await ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="report")
     readable = readable_names(
         grants, engine=engine, entity_key=entity_key, spec=spec, compiled=bundle.entity
     )
@@ -419,6 +422,9 @@ async def _run_grouped(
     spec = bundle.spec
     grants = await permission_bundle(engine, entity_key)
     await ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
+    if engine.account is not None:
+        # People read reports with their right to read; a scope names it on its own.
+        await ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="report")
     readable = readable_names(
         grants, engine=engine, entity_key=entity_key, spec=spec, compiled=bundle.entity
     )

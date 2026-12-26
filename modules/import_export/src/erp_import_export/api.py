@@ -22,7 +22,7 @@ from typing import Annotated
 from uuid import UUID
 
 from erp_core import errors
-from erp_core.deps import CurrentContext, TransactionContext
+from erp_core.deps import CurrentContext, TransactionContext, allow_service_accounts
 from erp_core.sdk import EngineHandle, EngineRegistries, get_engine_registries
 from erp_core.sdk.http import json_body
 from fastapi import Depends, File, Request, UploadFile
@@ -44,13 +44,7 @@ RegistriesContext = Annotated[EngineRegistries, Depends(get_engine_registries)]
 def _engine(
     ctx: CurrentContext, tx: TransactionContext, registries: EngineRegistries
 ) -> EngineHandle:
-    return EngineHandle(
-        tx=tx,
-        registries=registries,
-        tenant_id=UUID(ctx.tenant_id),
-        user_id=UUID(ctx.user_id),
-        roles=tuple(ctx.roles),
-    )
+    return EngineHandle.for_request(ctx, tx, registries)
 
 
 # ---------------------------------------------------------------------------
@@ -174,6 +168,7 @@ async def import_error_report(
         404: {"description": "Unknown entity"},
     },
 )
+@allow_service_accounts
 async def start_export_job(
     entity: str,
     request: Request,
@@ -222,6 +217,7 @@ async def start_export_job(
     "/export/{entity}/{job_id}",
     responses={404: {"description": "Unknown export"}},
 )
+@allow_service_accounts
 async def export_job_status(
     entity: str,
     job_id: UUID,
@@ -235,6 +231,7 @@ async def export_job_status(
     job = await tables.get_job(engine.tx.connection, tenant_id=engine.tenant_id, job_id=job_id)
     if job is None or job["kind"] != "export":
         raise errors.NotFound(f"Unknown export {job_id}")
+    await service.require_account_export(engine, job)
     return JSONResponse(content=job)
 
 
@@ -242,6 +239,7 @@ async def export_job_status(
     "/export/{entity}/{job_id}/download",
     responses={404: {"description": "Unknown export, not finished, or expired"}},
 )
+@allow_service_accounts
 async def export_download(
     entity: str,
     job_id: UUID,

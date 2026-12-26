@@ -6,7 +6,7 @@ from typing import Annotated
 from uuid import UUID
 
 from erp_core import errors
-from erp_core.deps import CurrentContext, TransactionContext
+from erp_core.deps import CurrentContext, TransactionContext, allow_service_accounts
 from erp_core.engine import EngineHandle
 from erp_core.registries import EngineRegistries, get_engine_registries
 from fastapi import Depends, Header, Request
@@ -80,13 +80,7 @@ RegistriesContext = Annotated[EngineRegistries, Depends(get_engine_registries)]
 def _engine(
     ctx: CurrentContext, tx: TransactionContext, registries: EngineRegistries
 ) -> EngineHandle:
-    return EngineHandle(
-        tx=tx,
-        registries=registries,
-        tenant_id=UUID(ctx.tenant_id),
-        user_id=UUID(ctx.user_id),
-        roles=tuple(ctx.roles),
-    )
+    return EngineHandle.for_request(ctx, tx, registries)
 
 
 @router.get(
@@ -96,6 +90,7 @@ def _engine(
         404: {"description": "Unknown entity"},
     },
 )
+@allow_service_accounts
 async def list_resources(
     entity: str,
     request: Request,
@@ -135,6 +130,7 @@ async def list_resources(
         422: {"description": "Idempotency key reused with a different body"},
     },
 )
+@allow_service_accounts
 async def create_resource(
     entity: str,
     request: Request,
@@ -171,6 +167,7 @@ async def create_resource(
         409: {"description": "An item is stale or conflicts (atomic)"},
     },
 )
+@allow_service_accounts
 async def bulk_resources(
     entity: str,
     request: Request,
@@ -218,6 +215,7 @@ async def bulk_resources(
         404: {"description": "Unknown entity"},
     },
 )
+@allow_service_accounts
 async def search_resources(
     entity: str,
     ctx: CurrentContext,
@@ -241,6 +239,7 @@ async def search_resources(
         404: {"description": "Unknown entity"},
     },
 )
+@allow_service_accounts
 async def aggregate_resources(
     entity: str,
     ctx: CurrentContext,
@@ -274,6 +273,7 @@ async def aggregate_resources(
         404: {"description": "Unknown entity or document"},
     },
 )
+@allow_service_accounts
 async def get_resource(
     entity: str,
     document_id: str,
@@ -307,6 +307,7 @@ async def get_resource(
         404: {"description": "Unknown entity or document"},
     },
 )
+@allow_service_accounts
 async def list_resource_children(
     entity: str,
     document_id: str,
@@ -342,6 +343,7 @@ async def list_resource_children(
         404: {"description": "Unknown entity or document"},
     },
 )
+@allow_service_accounts
 async def list_resource_ancestors(
     entity: str,
     document_id: str,
@@ -365,6 +367,7 @@ async def list_resource_ancestors(
         404: {"description": "Unknown entity or document"},
     },
 )
+@allow_service_accounts
 async def get_timeline(
     entity: str,
     document_id: str,
@@ -392,6 +395,7 @@ async def get_timeline(
         404: {"description": "Unknown entity or document"},
     },
 )
+@allow_service_accounts
 async def list_resource_comments(
     entity: str,
     document_id: str,
@@ -446,6 +450,7 @@ async def list_resource_mentionable(
         422: {"description": "Idempotency key reused with a different body"},
     },
 )
+@allow_service_accounts
 async def create_resource_comment(
     entity: str,
     document_id: str,
@@ -482,6 +487,7 @@ async def create_resource_comment(
         404: {"description": "Unknown entity, document or comment"},
     },
 )
+@allow_service_accounts
 async def patch_resource_comment(
     entity: str,
     document_id: str,
@@ -513,6 +519,7 @@ async def patch_resource_comment(
         404: {"description": "Unknown entity, document or comment"},
     },
 )
+@allow_service_accounts
 async def delete_resource_comment(
     entity: str,
     document_id: str,
@@ -543,6 +550,7 @@ async def delete_resource_comment(
         409: {"description": "Stale version or name clash on amend"},
     },
 )
+@allow_service_accounts
 async def run_lifecycle_action(
     entity: str,
     document_id: str,
@@ -594,6 +602,7 @@ async def run_lifecycle_action(
         409: {"description": "Stale version"},
     },
 )
+@allow_service_accounts
 async def delete_resource(
     entity: str,
     document_id: str,
@@ -624,6 +633,7 @@ async def delete_resource(
         409: {"description": "Stale version or non-editable document"},
     },
 )
+@allow_service_accounts
 async def patch_resource(
     entity: str,
     document_id: str,
@@ -665,6 +675,7 @@ def _attachment_id_or_404(entity: str, attachment_id: str) -> UUID:
         404: {"description": "Unknown entity"},
     },
 )
+@allow_service_accounts
 async def request_parentless_attachment_upload(
     entity: str,
     request: Request,
@@ -693,6 +704,7 @@ async def request_parentless_attachment_upload(
         404: {"description": "Unknown entity or document"},
     },
 )
+@allow_service_accounts
 async def request_document_attachment_upload(
     entity: str,
     document_id: str,
@@ -721,6 +733,7 @@ async def request_document_attachment_upload(
         404: {"description": "Unknown entity or attachment"},
     },
 )
+@allow_service_accounts
 async def finalize_document_attachment_upload(
     entity: str,
     attachment_id: str,
@@ -747,6 +760,7 @@ async def finalize_document_attachment_upload(
         404: {"description": "Unknown entity or document"},
     },
 )
+@allow_service_accounts
 async def list_document_attachments(
     entity: str,
     document_id: str,
@@ -779,6 +793,7 @@ async def list_document_attachments(
         404: {"description": "Unknown entity or attachment"},
     },
 )
+@allow_service_accounts
 async def read_document_attachment(
     entity: str,
     attachment_id: str,
@@ -799,6 +814,7 @@ async def read_document_attachment(
         404: {"description": "Unknown entity or attachment"},
     },
 )
+@allow_service_accounts
 async def remove_document_attachment(
     entity: str,
     attachment_id: str,

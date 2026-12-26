@@ -130,11 +130,7 @@ async def _ensure_create_or_write(engine: EngineHandle, entity_key: str) -> None
         user_id=engine.user_id,
         entity_key=entity_key,
     )
-    wanted = set(engine.roles)
-    if not any(
-        row.role in wanted and ("write" in row.rights or "create" in row.rights)
-        for row in grants.permissions
-    ):
+    if not any(row.rights & {"write", "create"} for row in grants.for_roles(engine.roles)):
         raise forbidden(entity_key, "write")
 
 
