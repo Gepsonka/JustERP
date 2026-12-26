@@ -303,6 +303,9 @@ test.describe("document lifecycle from the generic form", () => {
 
     const banner = page.getByRole("alertdialog", { name: /changed by someone else/i });
     await expect(banner).toBeVisible();
+    // The closed dialog leaves the focus on the problem.
+    await expect(dialog).toBeHidden();
+    await expect(page.locator(":focus")).toHaveAccessibleName(/changed by someone else/i);
     await expect(page.getByTitle("Document state: Draft")).toBeVisible();
     await banner.getByRole("button", { name: "Reload" }).click();
     await expect(banner).not.toBeVisible();

@@ -293,11 +293,11 @@ export function MatrixPage(): JSX.Element {
             <CardTitle>{t("access.matrix.title")}</CardTitle>
             <CardDescription>{t("access.matrix.description")}</CardDescription>
           </div>
-          <div className="flex min-h-[44px] items-center gap-2">
+          <div className="flex min-h-[44px] min-w-0 max-w-full items-center gap-2">
             <Label htmlFor="matrix-entity">{t("access.matrix.entity_label")}</Label>
             <select
               id="matrix-entity"
-              className="h-11 min-w-44 rounded-md border border-input bg-background px-3 text-sm"
+              className="h-11 min-w-44 max-md:min-w-0 max-md:flex-1 rounded-md border border-input bg-background px-3 text-sm"
               value={active}
               onChange={(event) => {
                 setEntity(event.target.value);

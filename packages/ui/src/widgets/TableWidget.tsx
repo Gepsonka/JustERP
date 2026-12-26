@@ -2,12 +2,13 @@ import {
   type FieldDef,
   type WidgetProps,
   choiceLabel,
+  choiceList,
+  decimalEditText,
   decimalStringFromValue,
   fieldLabel,
-  parseDecimalInput,
 } from "@justerp/engine";
 import { Plus, X } from "lucide-react";
-import { type JSX, useState } from "react";
+import { type JSX, useCallback, useId, useState } from "react";
 import { Button } from "../components/ui/button.js";
 import { Checkbox } from "../components/ui/checkbox.js";
 import { Input } from "../components/ui/input.js";
@@ -26,8 +27,15 @@ import {
   TableHeader,
   TableRow,
 } from "../components/ui/table.js";
-import { FieldShell, isLocked } from "./field.js";
-import { formatNumber, type NumberKind } from "./NumberWidget.js";
+import { useIsCompact } from "../use-media-query.js";
+import { decimalKind } from "./field-display.js";
+import { FieldShell, errorClass, isLocked } from "./field.js";
+import type { LinkWidgetExtra } from "./LinkWidget.js";
+import { NumberNotice } from "./NumberNotice.js";
+import { formatNumber, parseTypedDecimal } from "./NumberWidget.js";
+import { type RowErrors, TableCards } from "./TableCards.js";
+import { TableTotals } from "./TableTotals.js";
+import { useDecimalExplanation, useNumberDraft } from "./useNumberDraft.js";
 
 type Row = Record<string, unknown>;
 
@@ -43,15 +51,33 @@ function cellText(value: unknown): string {
   return JSON.stringify(value);
 }
 
+/** Extra props the form renderer passes; all optional, used by the phone layout. */
+export interface TableWidgetExtra {
+  /** Search and title callbacks for the link columns. */
+  columnExtras?: (column: FieldDef) => LinkWidgetExtra;
+  /** Amount fields of the parent document to show below the rows. */
+  totals?: FieldDef[];
+  /** Validation messages by row and column. */
+  rowErrors?: RowErrors;
+  /** Called when a row is opened for editing and when it is closed. */
+  onEditingChange?: (editing: boolean) => void;
+  /** True while the rows have edits the server has not totalled yet. */
+  totalsStale?: boolean;
+}
+
 /**
  * Editable child-table grid for `table` fields. Columns come from
  * `options.fields`; each cell renders a small editor matching the child
  * column type (checkbox, number, date, select, or text). Tab order follows the
- * grid, so keyboard entry needs no extra handling.
+ * grid, so keyboard entry needs no extra handling. On phones the rows are
+ * cards edited in a sheet, with the document's totals below them.
  */
-export function TableWidget(props: WidgetProps): JSX.Element {
+export function TableWidget(props: WidgetProps & TableWidgetExtra): JSX.Element {
   const { def, value, onChange, error } = props;
   const locked = isLocked(def, props);
+  const compact = useIsCompact();
+  // Turning the phone while a row is open must not take the row away.
+  const [editing, setEditing] = useState(false);
   const columns: FieldDef[] = Array.isArray(def.options?.fields) ? def.options.fields : [];
   const rows = asRows(value);
   const documentCurrency =
@@ -70,6 +96,48 @@ export function TableWidget(props: WidgetProps): JSX.Element {
   const removeRow = (rowIndex: number): void => {
     onChange(rows.filter((_, index) => index !== rowIndex));
   };
+
+  const { onEditingChange } = props;
+  const reportEditing = useCallback(
+    (open: boolean): void => {
+      setEditing(open);
+      onEditingChange?.(open);
+    },
+    [onEditingChange],
+  );
+
+  if ((compact || editing) && columns.length > 0) {
+    return (
+      <FieldShell def={def} error={error}>
+        {(controlId, describedBy) => (
+          <div className="flex w-full min-w-0 flex-col gap-3">
+            <TableCards
+              def={def}
+              controlId={controlId}
+              describedBy={describedBy}
+              columns={columns}
+              rows={rows}
+              locked={locked}
+              locale={props.locale}
+              currency={documentCurrency}
+              formValues={props.formValues}
+              columnExtras={props.columnExtras}
+              rowErrors={props.rowErrors}
+              onEditingChange={reportEditing}
+              onChange={onChange}
+            />
+            <TableTotals
+              totals={props.totals ?? []}
+              values={props.formValues ?? {}}
+              currency={documentCurrency}
+              locale={props.locale}
+              stale={props.totalsStale === true}
+            />
+          </div>
+        )}
+      </FieldShell>
+    );
+  }
 
   return (
     <FieldShell def={def} error={error}>
@@ -108,6 +176,7 @@ export function TableWidget(props: WidgetProps): JSX.Element {
                             label={`${column.label ?? column.name} row ${rowIndex + 1}`}
                             locale={props.locale}
                             documentCurrency={documentCurrency}
+                            error={props.rowErrors?.[rowIndex]?.[column.name]}
                             onChange={(cell) => setCell(rowIndex, column.name, cell)}
                           />
                         </TableCell>
@@ -148,13 +217,6 @@ export function TableWidget(props: WidgetProps): JSX.Element {
 const INT_COLUMN_TYPES = new Set(["int"]);
 const DECIMAL_COLUMN_TYPES = new Set(["decimal", "currency", "percent", "quantity"]);
 
-function decimalKind(type: string): NumberKind | null {
-  if (type === "decimal" || type === "currency" || type === "percent" || type === "quantity") {
-    return type;
-  }
-  return null;
-}
-
 function displayDecimal(
   column: FieldDef,
   value: unknown,
@@ -171,18 +233,40 @@ function displayDecimal(
   return formatNumber(value as string | number, kind, def, locale);
 }
 
-function CellEditor(props: {
+interface CellEditorProps {
   column: FieldDef;
   value: unknown;
   locked: boolean;
   label: string;
   locale?: string;
   documentCurrency?: string;
+  error?: string;
   onChange: (cell: unknown) => void;
-}): JSX.Element {
-  const { column, value, locked, label, locale, documentCurrency, onChange } = props;
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState<string | null>(null);
+}
+
+/** One cell of the grid, with its validation message below the control. */
+function CellEditor(props: CellEditorProps): JSX.Element {
+  const messageId = useId();
+  return (
+    // The wrapper is always there: adding it with the message would replace
+    // the control, and the user would lose the focus while typing.
+    <div>
+      <CellControl {...props} messageId={messageId} />
+      {props.error === undefined ? null : (
+        <p id={messageId} role="alert" className="mt-1 text-xs text-destructive">
+          {props.error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function CellControl(props: CellEditorProps & { messageId?: string }): JSX.Element {
+  const { column, value, locked, label, locale, documentCurrency, error, onChange } = props;
+  const invalid = {
+    className: errorClass(error),
+    ...(error === undefined ? {} : { "aria-invalid": true, "aria-describedby": props.messageId }),
+  };
   if (locked) {
     const text =
       column.type === "check"
@@ -212,6 +296,7 @@ function CellEditor(props: {
     const numeric = typeof value === "number" ? value : null;
     return (
       <Input
+        {...invalid}
         type="number"
         aria-label={label}
         value={numeric ?? ""}
@@ -224,41 +309,22 @@ function CellEditor(props: {
     );
   }
   if (DECIMAL_COLUMN_TYPES.has(column.type)) {
-    // Exact decimals (the API wire form for `numeric`, §20): text input
-    // with a numeric keyboard keeps `"19.99"` a string end to end —
-    // `type="number"` would coerce through float64 and blank string reads.
-    const raw = decimalStringFromValue(value) ?? "";
-    const text =
-      editing || draft !== null
-        ? (draft ?? "")
-        : displayDecimal(column, value, locale, documentCurrency);
     return (
-      <Input
-        type="text"
-        inputMode="decimal"
-        aria-label={label}
-        value={text}
+      <DecimalCell
+        {...invalid}
+        value={decimalStringFromValue(value) ?? (typeof value === "string" ? value : null)}
+        formatted={displayDecimal(column, value, locale, documentCurrency)}
+        label={label}
         required={column.required}
-        disabled={locked}
-        onFocus={() => {
-          setEditing(true);
-          setDraft(raw);
-        }}
-        onBlur={() => {
-          setEditing(false);
-          setDraft(null);
-        }}
-        onChange={(event) => {
-          const next = event.target.value;
-          setDraft(next);
-          onChange(next.trim() === "" ? null : (parseDecimalInput(next, locale) ?? next));
-        }}
+        locale={locale}
+        onChange={onChange}
       />
     );
   }
   if (column.type === "date") {
     return (
       <Input
+        {...invalid}
         type="date"
         aria-label={label}
         value={typeof value === "string" ? value : ""}
@@ -269,32 +335,28 @@ function CellEditor(props: {
     );
   }
   if (column.type === "select") {
-    const choices = Array.isArray(column.options?.choices) ? column.options.choices : [];
     return (
       <Select
         value={typeof value === "string" ? value : ""}
         disabled={locked}
         onValueChange={(next) => onChange(next.length > 0 ? next : null)}
       >
-        <SelectTrigger aria-label={label}>
+        <SelectTrigger {...invalid} aria-label={label}>
           <SelectValue placeholder="—" />
         </SelectTrigger>
         <SelectContent>
-          {choices.map((choice) => {
-            const option = typeof choice === "string" ? choice : choice.value;
-            const text = typeof choice === "string" ? choice : (choice.label ?? choice.value);
-            return (
-              <SelectItem key={option} value={option}>
-                {text}
-              </SelectItem>
-            );
-          })}
+          {choiceList(column).map((choice) => (
+            <SelectItem key={choice.value} value={choice.value}>
+              {choice.label}
+            </SelectItem>
+          ))}
         </SelectContent>
       </Select>
     );
   }
   return (
     <Input
+      {...invalid}
       type="text"
       aria-label={label}
       value={cellText(value)}
@@ -302,5 +364,52 @@ function CellEditor(props: {
       disabled={locked}
       onChange={(event) => onChange(event.target.value.length > 0 ? event.target.value : null)}
     />
+  );
+}
+
+/**
+ * Exact decimals (the API wire form for `numeric`, §20): text input with a
+ * numeric keyboard keeps `"19.99"` a string end to end — `type="number"`
+ * would coerce through float64 and blank string reads.
+ */
+function DecimalCell({
+  value,
+  formatted,
+  label,
+  locale,
+  onChange,
+  ...input
+}: {
+  value: string | null;
+  formatted: string;
+  label: string;
+  required?: boolean;
+  locale?: string;
+  className?: string;
+  onChange: (cell: string | null) => void;
+}): JSX.Element {
+  const draft = useNumberDraft({
+    value,
+    plain: value === null ? "" : decimalEditText(value, locale),
+    formatted,
+    parse: (text) => parseTypedDecimal(text, locale),
+    explain: useDecimalExplanation(locale),
+    onChange,
+  });
+  return (
+    <>
+      <Input
+        {...input}
+        type="text"
+        inputMode="decimal"
+        aria-label={label}
+        value={draft.text}
+        onFocus={draft.onFocus}
+        onBlur={draft.onBlur}
+        onPaste={draft.onPaste}
+        onChange={(event) => draft.onType(event.target.value)}
+      />
+      <NumberNotice text={draft.notice} />
+    </>
   );
 }

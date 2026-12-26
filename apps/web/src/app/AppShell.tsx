@@ -50,10 +50,14 @@ import { useNavigation } from "../engine/navigation.js";
 import { useRuntimeModules } from "../engine/runtime.js";
 import { useBranding } from "../theme/branding.js";
 import { useTenantTheme } from "../theme/tenantTheme.js";
+import { syncThemeColor } from "../theme/themeColor.js";
 import { getApi } from "./api.js";
 import { useAuth } from "./auth.js";
 import { CommandPalette } from "./CommandPalette.js";
+import { NavigationGuard } from "./NavigationGuard.js";
+import { SessionNotice } from "./SessionNotice.js";
 import { TenantSwitcher, TenantSwitcherDialog } from "./TenantSwitcher.js";
+import { leaveSafely } from "./unsavedChanges.js";
 import { useTenantMemberships } from "./useTenantMemberships.js";
 
 type ThemeMode = "light" | "dark" | "system";
@@ -78,7 +82,20 @@ function applyModeAttribute(next: ThemeMode): void {
     if (next === "system") delete document.documentElement.dataset.theme;
     else document.documentElement.dataset.theme = next;
   }
+  syncThemeColor();
 }
+
+/**
+ * Pages outside the navigation response, for the phone title bar: their
+ * breadcrumb is only "Home", which says nothing on its own.
+ */
+const PAGE_TITLES: readonly [path: string, key: string][] = [
+  ["/app/profile", "shell.nav.profile"],
+  ["/app/admin/users", "shell.nav.users"],
+  ["/app/admin/access", "shell.nav.access"],
+  ["/app/admin/theme", "shell.nav.theme"],
+  ["/app/admin/workflows", "shell.nav.workflows"],
+];
 
 /**
  * Shell theme mode (issue 109): the `localStorage` value paints
@@ -278,11 +295,14 @@ export function AppShell(): JSX.Element {
     return () => window.removeEventListener("keydown", onKey);
   }, [setPaletteOpen]);
 
-  async function onSignOut(): Promise<void> {
-    await signOut();
+  function onSignOut(): void {
     setMenuOpen(false);
-    // Keep the original path so sign-in can return to it.
-    void navigate("/login", { replace: true, state: { from: location.pathname } });
+    leaveSafely(() => {
+      void signOut().then(() =>
+        // Keep the original path so sign-in can return to it.
+        navigate("/login", { replace: true, state: { from: location.pathname } }),
+      );
+    });
   }
 
   const crumbs = useCrumbs();
@@ -294,7 +314,26 @@ export function AppShell(): JSX.Element {
       ? null
       : (/^\/app\/([^/]+)$/.exec(location.pathname)?.[1] ?? null);
 
-  const rail = (
+  const pageTitle = PAGE_TITLES.find(
+    ([path]) => location.pathname === path || location.pathname.startsWith(`${path}/`),
+  );
+  // A page neither list knows gets the app's name, never a wrong "Home".
+  const onlyHome = crumbs.length === 1 && location.pathname !== "/";
+  const isRecordPage = /^\/app\/(?!settings\/|admin\/)[^/]+\/[^/]+$/.test(location.pathname);
+  const mobileTitle =
+    pageTitle !== undefined
+      ? t(pageTitle[1])
+      : onlyHome
+        ? "JustERP"
+        : isRecordPage
+          ? // The record's own title is the heading right below.
+            (crumbs.at(-2)?.label ?? "JustERP")
+          : (crumbs.at(-1)?.label ?? "JustERP");
+  const themeLabel = t("shell.nav.theme_toggle_current", {
+    mode: t(`shell.nav.theme_mode_${mode}`),
+  });
+
+  const rail = (inDrawer: boolean): JSX.Element => (
     <RailBody
       status={navigation.isPending ? "loading" : navigation.isError ? "error" : "ready"}
       error={navigation.error instanceof Error ? navigation.error.message : null}
@@ -310,18 +349,29 @@ export function AppShell(): JSX.Element {
           email={email}
           isTenantAdmin={isTenantAdmin}
           onNavigate={() => setMenuOpen(false)}
-          onSignOut={() => void onSignOut()}
+          onSignOut={onSignOut}
           onSwitchTenant={() => {
             setMenuOpen(false);
             setTenantOpen(true);
           }}
+          drawerItems={
+            inDrawer ? (
+              <DrawerItems
+                isTenantAdmin={isTenantAdmin}
+                themeLabel={themeLabel}
+                dark={mode === "dark"}
+                onToggleTheme={cycle}
+                onNavigate={() => setMenuOpen(false)}
+              />
+            ) : null
+          }
         />
       }
     />
   );
 
   return (
-    <div className="flex min-h-screen flex-col bg-background text-foreground">
+    <div className="flex min-h-screen flex-col bg-background text-foreground [--shell-bottom:calc(3.5rem+env(safe-area-inset-bottom))] md:[--shell-bottom:0px]">
       {/* Desktop top bar: breadcrumb, palette trigger, controls. */}
       <header className="hidden h-14 items-center justify-between gap-4 border-b border-border bg-card px-4 md:flex">
         {/* `overflow-hidden` is the backstop: the current page never
@@ -390,9 +440,7 @@ export function AppShell(): JSX.Element {
           </button>
           <button
             type="button"
-            aria-label={t("shell.nav.theme_toggle_current", {
-              mode: t(`shell.nav.theme_mode_${mode}`),
-            })}
+            aria-label={themeLabel}
             title={t("shell.nav.theme_toggle_title")}
             onClick={cycle}
             className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
@@ -460,7 +508,7 @@ export function AppShell(): JSX.Element {
                   {t("shell.nav.workflows")}
                 </DropdownMenuItem>
               ) : null}
-              <DropdownMenuItem onSelect={() => void onSignOut()}>
+              <DropdownMenuItem onSelect={onSignOut}>
                 <LogOut className="size-4" aria-hidden="true" />
                 {t("shell.nav.sign_out")}
               </DropdownMenuItem>
@@ -470,7 +518,7 @@ export function AppShell(): JSX.Element {
       </header>
 
       {/* Mobile top bar: menu, title, search, New shortcut. */}
-      <header className="flex h-14 items-center gap-1 border-b border-border bg-card px-2 md:hidden">
+      <header className="sticky top-0 z-30 box-content [@media(max-height:30rem)]:static flex h-14 items-center gap-1 border-b border-border bg-card px-2 pt-[env(safe-area-inset-top)] md:hidden">
         <button
           type="button"
           aria-label={t("shell.nav.open_menu")}
@@ -479,9 +527,7 @@ export function AppShell(): JSX.Element {
         >
           <Menu className="size-5" aria-hidden="true" />
         </button>
-        <span className="min-w-0 flex-1 truncate text-base font-semibold">
-          {crumbs.at(-1)?.label ?? "JustERP"}
-        </span>
+        <span className="min-w-0 flex-1 truncate text-base font-semibold">{mobileTitle}</span>
         <button
           type="button"
           aria-label={t("shell.nav.search")}
@@ -503,13 +549,15 @@ export function AppShell(): JSX.Element {
         )}
       </header>
 
+      <SessionNotice />
+
       <div className="flex flex-1 flex-col md:flex-row">
         {/* Desktop rail: near-black in both themes via the sidebar tokens. */}
         <nav
           aria-label={t("shell.nav.primary")}
           className="hidden w-60 shrink-0 flex-col bg-sidebar text-sidebar-foreground md:flex"
         >
-          {rail}
+          {rail(false)}
         </nav>
         <main className="mx-auto w-full max-w-7xl min-w-0 flex-1 p-4 md:p-8">
           <Outlet />
@@ -521,30 +569,36 @@ export function AppShell(): JSX.Element {
         <SheetContent
           side={direction === "rtl" ? "right" : "left"}
           aria-label={t("shell.nav.header_menu")}
-          className="w-[322px] bg-sidebar text-sidebar-foreground"
+          className="flex w-[322px] max-w-[calc(100vw-3rem)] flex-col gap-0 overflow-y-auto overscroll-contain bg-sidebar pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(1.5rem,env(safe-area-inset-top))] text-sidebar-foreground"
         >
           <SheetHeader>
             <SheetTitle className="sr-only">{t("shell.nav.header_menu")}</SheetTitle>
           </SheetHeader>
           <button
             type="button"
-            aria-label={t("shell.nav.open_palette")}
+            // Speech input goes by the words on the button.
+            aria-label={`${t("shell.nav.search_placeholder")} (${t("shell.nav.open_palette")})`}
             onClick={() => {
               setMenuOpen(false);
               setPaletteOpen(true);
             }}
-            className="mb-2 flex min-h-[44px] w-full items-center gap-2 rounded-md bg-sidebar-accent px-3 text-sm text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="mb-2 mt-6 flex min-h-[44px] w-full shrink-0 items-center gap-2 rounded-md bg-sidebar-accent px-3 text-sm text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <Search className="size-4 shrink-0" aria-hidden="true" />
             <span className="flex-1 truncate text-start">{t("shell.nav.search_placeholder")}</span>
-            <kbd className="rounded-md border border-sidebar-border px-1 text-xs">⌘K</kbd>
+            <kbd
+              aria-hidden="true"
+              className="rounded-md border border-sidebar-border px-1 text-xs"
+            >
+              ⌘K
+            </kbd>
           </button>
-          {rail}
+          {rail(true)}
         </SheetContent>
       </Sheet>
       <nav
         aria-label={t("shell.nav.mobile")}
-        className="sticky bottom-0 flex border-t border-border bg-card md:hidden"
+        className="sticky bottom-0 z-30 flex h-[var(--shell-bottom)] border-t border-border bg-card pb-[env(safe-area-inset-bottom)] md:hidden"
       >
         <Link
           to="/"
@@ -587,7 +641,11 @@ export function AppShell(): JSX.Element {
 
       <TenantSwitcherDialog open={tenantOpen} onOpenChange={setTenantOpen} />
       <CommandPalette />
-      <Toaster position="bottom-right" />
+      <NavigationGuard />
+      <Toaster
+        position="bottom-right"
+        mobileOffset={{ bottom: "calc(var(--shell-bottom) + 1rem)" }}
+      />
     </div>
   );
 }
@@ -740,7 +798,7 @@ function RailBody({
     ),
   )?.name;
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-1 p-3">
+    <div className="flex min-h-0 flex-1 flex-col gap-1 p-3 max-md:flex-none max-md:px-0">
       {header}
       <NavLink
         to="/"
@@ -779,7 +837,7 @@ function RailBody({
       <p className="px-3 pb-1 pt-3 text-xs font-semibold uppercase tracking-wide text-sidebar-foreground opacity-70">
         {t("shell.nav.apps")}
       </p>
-      <ul className="flex min-h-0 flex-col gap-1 overflow-y-auto">
+      <ul className="flex min-h-0 flex-col gap-1 overflow-y-auto max-md:overflow-visible">
         {sections.map((section) => (
           <RailSectionGroup
             key={section.name}
@@ -817,15 +875,74 @@ interface RailFooterProps {
   onNavigate: () => void;
   onSignOut: () => void;
   onSwitchTenant: () => void;
+  /** Entries only the phone drawer shows (the desktop header has them). */
+  drawerItems: JSX.Element | null;
 }
 
-/** Rail bottom: Apps, Profile, Users (admins), divider, user row. */
-function RailFooter({ email, isTenantAdmin, onNavigate, onSignOut }: RailFooterProps): JSX.Element {
+const RAIL_ITEM_CLASSES =
+  "flex min-h-[44px] items-center gap-2 rounded-md px-3 text-sm text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+
+interface DrawerItemsProps {
+  isTenantAdmin: boolean;
+  themeLabel: string;
+  dark: boolean;
+  onToggleTheme: () => void;
+  onNavigate: () => void;
+}
+
+/** What wide screens keep in the header: administration pages and the theme toggle. */
+function DrawerItems({
+  isTenantAdmin,
+  themeLabel,
+  dark,
+  onToggleTheme,
+  onNavigate,
+}: DrawerItemsProps): JSX.Element {
+  const { t } = useI18n();
+  return (
+    <>
+      {isTenantAdmin ? (
+        <>
+          <NavLink to="/app/admin/access" onClick={onNavigate} className={RAIL_ITEM_CLASSES}>
+            <ShieldCheck className="size-4 shrink-0" aria-hidden="true" />
+            {t("shell.nav.access")}
+          </NavLink>
+          <NavLink to="/app/admin/theme" onClick={onNavigate} className={RAIL_ITEM_CLASSES}>
+            <Palette className="size-4 shrink-0" aria-hidden="true" />
+            {t("shell.nav.theme")}
+          </NavLink>
+          <NavLink to="/app/admin/workflows" onClick={onNavigate} className={RAIL_ITEM_CLASSES}>
+            <GitBranch className="size-4 shrink-0" aria-hidden="true" />
+            {t("shell.nav.workflows")}
+          </NavLink>
+        </>
+      ) : null}
+      <button type="button" onClick={onToggleTheme} className={RAIL_ITEM_CLASSES}>
+        {dark ? (
+          <Sun className="size-4 shrink-0" aria-hidden="true" />
+        ) : (
+          <Moon className="size-4 shrink-0" aria-hidden="true" />
+        )}
+        {themeLabel}
+      </button>
+    </>
+  );
+}
+
+/** Rail bottom: Apps, Profile, Users (admins), drawer extras, divider, user row. */
+function RailFooter({
+  email,
+  isTenantAdmin,
+  onNavigate,
+  onSignOut,
+  drawerItems,
+}: RailFooterProps): JSX.Element {
   const { t } = useI18n();
   return (
     <>
       <NavLink
         to="/"
+        onClick={onNavigate}
         className="flex min-h-[44px] items-center gap-2 rounded-md px-3 text-sm text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground md:min-h-0 md:py-2"
       >
         <LayoutGrid className="size-4 shrink-0" aria-hidden="true" />
@@ -849,6 +966,7 @@ function RailFooter({ email, isTenantAdmin, onNavigate, onSignOut }: RailFooterP
           {t("shell.nav.users")}
         </NavLink>
       ) : null}
+      {drawerItems}
       <div aria-hidden="true" className="my-1 border-t border-sidebar-border" />
       <div className="flex items-center gap-2 px-1 py-1">
         <span

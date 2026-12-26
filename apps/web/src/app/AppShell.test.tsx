@@ -1,8 +1,9 @@
+import { frontendRegistry } from "@justerp/engine";
 import { clearLinkLabelCache } from "@justerp/ui";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { AppRoutes } from "../App.js";
 import {
   customerFormView,
@@ -152,6 +153,88 @@ describe("AppShell", () => {
     expect(await screen.findByRole("heading", { name: "Sign in to JustERP" })).toBeVisible();
     // Session-scoped link labels must not survive sign-out.
     expect(clearLinkLabelCache).toHaveBeenCalled();
+  });
+
+  it("reaches from the phone drawer what wide screens keep in the header", async () => {
+    const user = userEvent.setup();
+    useShellBackend();
+    server.use(
+      http.get("/api/v1/me", () =>
+        HttpResponse.json({ user_id: "user-1", tenant_id: "tenant-1", roles: ["Tenant Admin"] }),
+      ),
+    );
+    renderShell("/app/test.Customer");
+    expect(await screen.findByRole("heading", { name: "Customer" })).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Open header menu" }));
+    const menu = await screen.findByRole("dialog", { name: "Header menu" });
+    for (const name of ["Profile", "Users", "Access control", "Theme", "Workflows"]) {
+      expect(within(menu).getByRole("link", { name })).toBeInTheDocument();
+    }
+    // The browser's own bars follow the switch.
+    const bar = document.createElement("meta");
+    bar.name = "theme-color";
+    document.head.append(bar);
+    document.documentElement.style.setProperty("--card", "white");
+    await user.click(within(menu).getByRole("button", { name: /Toggle theme/ }));
+    expect(document.documentElement.dataset.theme).toBe("light");
+    expect(bar.content).toBe("white");
+    bar.remove();
+    document.documentElement.removeAttribute("style");
+    await user.click(within(menu).getByRole("link", { name: "Apps" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Header menu" })).not.toBeInTheDocument(),
+    );
+  });
+
+  it.each([
+    ["/app/admin/access", "Access control"],
+    ["/app/admin/theme", "Theme"],
+    ["/app/admin/workflows", "Workflows"],
+  ])("closes the drawer on the way to %s and names the page", async (path, name) => {
+    const user = userEvent.setup();
+    useShellBackend();
+    server.use(
+      http.get("/api/v1/me", () =>
+        HttpResponse.json({ user_id: "user-1", tenant_id: "tenant-1", roles: ["Tenant Admin"] }),
+      ),
+    );
+    renderShell("/app/test.Customer");
+    expect(await screen.findByRole("heading", { name: "Customer" })).toBeVisible();
+    const titleBar = screen.getAllByRole("banner").at(-1) as HTMLElement;
+    expect(titleBar).toHaveTextContent("Customers");
+
+    await user.click(screen.getByRole("button", { name: "Open header menu" }));
+    const menu = await screen.findByRole("dialog", { name: "Header menu" });
+    const link = within(menu).getByRole("link", { name });
+    expect(link).toHaveAttribute("href", path);
+    await user.click(link);
+
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Header menu" })).not.toBeInTheDocument(),
+    );
+    expect(titleBar).toHaveTextContent(name);
+  });
+
+  it("names the list, not the record, in the title bar of a record", async () => {
+    useShellBackend();
+    renderShell("/app/test.Customer/rec-1");
+    expect(await screen.findByRole("heading", { name: "Acme" })).toBeVisible();
+    await waitFor(() =>
+      expect(screen.getAllByRole("banner").at(-1)).toHaveTextContent("Customers"),
+    );
+  });
+
+  it("shows the app's name in the title bar of a module page it does not know", async () => {
+    useShellBackend();
+    frontendRegistry.registerModule({
+      name: "warehouse",
+      routes: [{ path: "/warehouse/floor-plan", component: () => <h1>Floor plan</h1> }],
+    });
+    onTestFinished(() => void frontendRegistry.unregisterModule("warehouse"));
+    renderShell("/warehouse/floor-plan");
+    expect(await screen.findByRole("heading", { name: "Floor plan" })).toBeVisible();
+    expect(screen.getAllByRole("banner").at(-1)).toHaveTextContent("JustERP");
   });
 
   it("falls back to the entity list while navigation 404s", async () => {

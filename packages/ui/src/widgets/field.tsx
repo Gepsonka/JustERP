@@ -18,11 +18,18 @@ export function HideFieldLabels({ children }: { children: ReactNode }): JSX.Elem
   return <HiddenFieldLabelContext.Provider value>{children}</HiddenFieldLabelContext.Provider>;
 }
 
+/** Labels back on, for fields nested inside one whose own label is hidden. */
+export function ShowFieldLabels({ children }: { children: ReactNode }): JSX.Element {
+  return (
+    <HiddenFieldLabelContext.Provider value={false}>{children}</HiddenFieldLabelContext.Provider>
+  );
+}
+
 export type { WidgetProps };
 
 /** 36px control shared by every widget (matches the Input contract). */
 export const CONTROL_CLASSES =
-  "h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground tabular-nums";
+  "h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground tabular-nums max-md:min-h-[44px] max-md:text-base";
 
 /** Error state: the destructive border replaces the input border. */
 export const ERROR_CONTROL_CLASSES = "border-destructive";
