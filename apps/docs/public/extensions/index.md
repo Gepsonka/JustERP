@@ -31,10 +31,10 @@ Covered by `packages/erp-core/tests/test_hooks.py`,
 ## Lifecycle hooks
 
 Run code around every document transition of any entity — yours or
-another module's. Twelve events: `before_validate`, `validate`,
+another module's. Thirteen events: `before_validate`, `validate`,
 `before_insert`, `after_insert`, `before_update`, `after_update`,
-`before_delete`, `after_delete`, `before_submit`, `on_submit`,
-`before_cancel`, `on_cancel`. Lower `priority` runs first; hooks on the
+`before_delete`, `after_delete`, `before_transition`, `before_submit`,
+`on_submit`, `before_cancel`, `on_cancel`. Lower `priority` runs first; hooks on the
 same event chain until one raises, which blocks the transition. Hook functions are
 async — the platform calls them as `await fn(doc, ctx)`.
 

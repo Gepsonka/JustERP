@@ -1,0 +1,695 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "BarcodeElement": {
+      "additionalProperties": false,
+      "description": "A barcode of the value of an expression.",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "anchor_x": {
+          "default": "left",
+          "enum": ["left", "center", "right", "stretch"],
+          "title": "Anchor X",
+          "type": "string"
+        },
+        "anchor_y": {
+          "default": "top",
+          "enum": ["top", "middle", "bottom", "stretch"],
+          "title": "Anchor Y",
+          "type": "string"
+        },
+        "x": {
+          "default": 0,
+          "maximum": 500,
+          "minimum": -500,
+          "title": "X",
+          "type": "number"
+        },
+        "y": {
+          "default": 0,
+          "maximum": 500,
+          "minimum": -500,
+          "title": "Y",
+          "type": "number"
+        },
+        "width": {
+          "default": 0,
+          "maximum": 500,
+          "minimum": 0,
+          "title": "Width",
+          "type": "number"
+        },
+        "height": {
+          "default": 0,
+          "maximum": 500,
+          "minimum": 0,
+          "title": "Height",
+          "type": "number"
+        },
+        "margin_end_x": {
+          "default": 0,
+          "maximum": 500,
+          "minimum": -500,
+          "title": "Margin End X",
+          "type": "number"
+        },
+        "margin_end_y": {
+          "default": 0,
+          "maximum": 500,
+          "minimum": -500,
+          "title": "Margin End Y",
+          "type": "number"
+        },
+        "hidden": {
+          "default": false,
+          "title": "Hidden",
+          "type": "boolean"
+        },
+        "type": {
+          "const": "barcode",
+          "title": "Type",
+          "type": "string"
+        },
+        "symbology": {
+          "enum": ["code128", "ean13", "qr", "datamatrix"],
+          "title": "Symbology",
+          "type": "string"
+        },
+        "value": {
+          "maxLength": 500,
+          "minLength": 1,
+          "title": "Value",
+          "type": "string"
+        },
+        "show_text": {
+          "default": true,
+          "title": "Show Text",
+          "type": "boolean"
+        },
+        "align": {
+          "default": "center",
+          "enum": ["left", "center", "right"],
+          "title": "Align",
+          "type": "string"
+        }
+      },
+      "required": ["id", "type", "symbology", "value"],
+      "title": "BarcodeElement",
+      "type": "object"
+    },
+    "BoxElement": {
+      "additionalProperties": false,
+      "description": "A rectangle outline.",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "anchor_x": {
+          "default": "left",
+          "enum": ["left", "center", "right", "stretch"],
+          "title": "Anchor X",
+          "type": "string"
+        },
+        "anchor_y": {
+          "default": "top",
+          "enum": ["top", "middle", "bottom", "stretch"],
+          "title": "Anchor Y",
+          "type": "string"
+        },
+        "x": {
+          "default": 0,
+          "maximum": 500,
+          "minimum": -500,
+          "title": "X",
+          "type": "number"
+        },
+        "y": {
+          "default": 0,
+          "maximum": 500,
+          "minimum": -500,
+          "title": "Y",
+          "type": "number"
+        },
+        "width": {
+          "default": 0,
+          "maximum": 500,
+          "minimum": 0,
+          "title": "Width",
+          "type": "number"
+        },
+        "height": {
+          "default": 0,
+          "maximum": 500,
+          "minimum": 0,
+          "title": "Height",
+          "type": "number"
+        },
+        "margin_end_x": {
+          "default": 0,
+          "maximum": 500,
+          "minimum": -500,
+          "title": "Margin End X",
+          "type": "number"
+        },
+        "margin_end_y": {
+          "default": 0,
+          "maximum": 500,
+          "minimum": -500,
+          "title": "Margin End Y",
+          "type": "number"
+        },
+        "hidden": {
+          "default": false,
+          "title": "Hidden",
+          "type": "boolean"
+        },
+        "type": {
+          "const": "box",
+          "title": "Type",
+          "type": "string"
+        },
+        "thickness": {
+          "default": 0.3,
+          "maximum": 10,
+          "minimum": 0.1,
+          "title": "Thickness",
+          "type": "number"
+        }
+      },
+      "required": ["id", "type"],
+      "title": "BoxElement",
+      "type": "object"
+    },
+    "FieldElement": {
+      "additionalProperties": false,
+      "description": "The value of an expression, with optional text around it.",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "anchor_x": {
+          "default": "left",
+          "enum": ["left", "center", "right", "stretch"],
+          "title": "Anchor X",
+          "type": "string"
+        },
+        "anchor_y": {
+          "default": "top",
+          "enum": ["top", "middle", "bottom", "stretch"],
+          "title": "Anchor Y",
+          "type": "string"
+        },
+        "x": {
+          "default": 0,
+          "maximum": 500,
+          "minimum": -500,
+          "title": "X",
+          "type": "number"
+        },
+        "y": {
+          "default": 0,
+          "maximum": 500,
+          "minimum": -500,
+          "title": "Y",
+          "type": "number"
+        },
+        "width": {
+          "default": 0,
+          "maximum": 500,
+          "minimum": 0,
+          "title": "Width",
+          "type": "number"
+        },
+        "height": {
+          "default": 0,
+          "maximum": 500,
+          "minimum": 0,
+          "title": "Height",
+          "type": "number"
+        },
+        "margin_end_x": {
+          "default": 0,
+          "maximum": 500,
+          "minimum": -500,
+          "title": "Margin End X",
+          "type": "number"
+        },
+        "margin_end_y": {
+          "default": 0,
+          "maximum": 500,
+          "minimum": -500,
+          "title": "Margin End Y",
+          "type": "number"
+        },
+        "hidden": {
+          "default": false,
+          "title": "Hidden",
+          "type": "boolean"
+        },
+        "font_size": {
+          "default": 10,
+          "maximum": 200,
+          "minimum": 3,
+          "title": "Font Size",
+          "type": "number"
+        },
+        "bold": {
+          "default": false,
+          "title": "Bold",
+          "type": "boolean"
+        },
+        "align": {
+          "default": "left",
+          "enum": ["left", "center", "right"],
+          "title": "Align",
+          "type": "string"
+        },
+        "valign": {
+          "default": "top",
+          "enum": ["top", "middle", "bottom"],
+          "title": "Valign",
+          "type": "string"
+        },
+        "wrap": {
+          "default": false,
+          "title": "Wrap",
+          "type": "boolean"
+        },
+        "max_lines": {
+          "anyOf": [
+            {
+              "maximum": 50,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Lines"
+        },
+        "min_font_size": {
+          "anyOf": [
+            {
+              "maximum": 200,
+              "minimum": 3,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min Font Size"
+        },
+        "type": {
+          "const": "field",
+          "title": "Type",
+          "type": "string"
+        },
+        "value": {
+          "maxLength": 500,
+          "minLength": 1,
+          "title": "Value",
+          "type": "string"
+        },
+        "prefix": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            }
+          ],
+          "default": "",
+          "title": "Prefix"
+        },
+        "suffix": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            }
+          ],
+          "default": "",
+          "title": "Suffix"
+        }
+      },
+      "required": ["id", "type", "value"],
+      "title": "FieldElement",
+      "type": "object"
+    },
+    "LineElement": {
+      "additionalProperties": false,
+      "description": "A straight line: the longer side of the box is its direction.",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "anchor_x": {
+          "default": "left",
+          "enum": ["left", "center", "right", "stretch"],
+          "title": "Anchor X",
+          "type": "string"
+        },
+        "anchor_y": {
+          "default": "top",
+          "enum": ["top", "middle", "bottom", "stretch"],
+          "title": "Anchor Y",
+          "type": "string"
+        },
+        "x": {
+          "default": 0,
+          "maximum": 500,
+          "minimum": -500,
+          "title": "X",
+          "type": "number"
+        },
+        "y": {
+          "default": 0,
+          "maximum": 500,
+          "minimum": -500,
+          "title": "Y",
+          "type": "number"
+        },
+        "width": {
+          "default": 0,
+          "maximum": 500,
+          "minimum": 0,
+          "title": "Width",
+          "type": "number"
+        },
+        "height": {
+          "default": 0,
+          "maximum": 500,
+          "minimum": 0,
+          "title": "Height",
+          "type": "number"
+        },
+        "margin_end_x": {
+          "default": 0,
+          "maximum": 500,
+          "minimum": -500,
+          "title": "Margin End X",
+          "type": "number"
+        },
+        "margin_end_y": {
+          "default": 0,
+          "maximum": 500,
+          "minimum": -500,
+          "title": "Margin End Y",
+          "type": "number"
+        },
+        "hidden": {
+          "default": false,
+          "title": "Hidden",
+          "type": "boolean"
+        },
+        "type": {
+          "const": "line",
+          "title": "Type",
+          "type": "string"
+        },
+        "thickness": {
+          "default": 0.3,
+          "maximum": 10,
+          "minimum": 0.1,
+          "title": "Thickness",
+          "type": "number"
+        }
+      },
+      "required": ["id", "type"],
+      "title": "LineElement",
+      "type": "object"
+    },
+    "TextElement": {
+      "additionalProperties": false,
+      "description": "The same text on every label.",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "anchor_x": {
+          "default": "left",
+          "enum": ["left", "center", "right", "stretch"],
+          "title": "Anchor X",
+          "type": "string"
+        },
+        "anchor_y": {
+          "default": "top",
+          "enum": ["top", "middle", "bottom", "stretch"],
+          "title": "Anchor Y",
+          "type": "string"
+        },
+        "x": {
+          "default": 0,
+          "maximum": 500,
+          "minimum": -500,
+          "title": "X",
+          "type": "number"
+        },
+        "y": {
+          "default": 0,
+          "maximum": 500,
+          "minimum": -500,
+          "title": "Y",
+          "type": "number"
+        },
+        "width": {
+          "default": 0,
+          "maximum": 500,
+          "minimum": 0,
+          "title": "Width",
+          "type": "number"
+        },
+        "height": {
+          "default": 0,
+          "maximum": 500,
+          "minimum": 0,
+          "title": "Height",
+          "type": "number"
+        },
+        "margin_end_x": {
+          "default": 0,
+          "maximum": 500,
+          "minimum": -500,
+          "title": "Margin End X",
+          "type": "number"
+        },
+        "margin_end_y": {
+          "default": 0,
+          "maximum": 500,
+          "minimum": -500,
+          "title": "Margin End Y",
+          "type": "number"
+        },
+        "hidden": {
+          "default": false,
+          "title": "Hidden",
+          "type": "boolean"
+        },
+        "font_size": {
+          "default": 10,
+          "maximum": 200,
+          "minimum": 3,
+          "title": "Font Size",
+          "type": "number"
+        },
+        "bold": {
+          "default": false,
+          "title": "Bold",
+          "type": "boolean"
+        },
+        "align": {
+          "default": "left",
+          "enum": ["left", "center", "right"],
+          "title": "Align",
+          "type": "string"
+        },
+        "valign": {
+          "default": "top",
+          "enum": ["top", "middle", "bottom"],
+          "title": "Valign",
+          "type": "string"
+        },
+        "wrap": {
+          "default": false,
+          "title": "Wrap",
+          "type": "boolean"
+        },
+        "max_lines": {
+          "anyOf": [
+            {
+              "maximum": 50,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Lines"
+        },
+        "min_font_size": {
+          "anyOf": [
+            {
+              "maximum": 200,
+              "minimum": 3,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min Font Size"
+        },
+        "type": {
+          "const": "text",
+          "title": "Type",
+          "type": "string"
+        },
+        "text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            }
+          ],
+          "title": "Text"
+        }
+      },
+      "required": ["id", "type", "text"],
+      "title": "TextElement",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "A label shipped in modules/<name>/metadata/labels/*.yaml (issue #90).",
+  "properties": {
+    "rows": {
+      "anyOf": [
+        {
+          "pattern": "^[a-z][a-z0-9_]{0,62}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Rows"
+    },
+    "quantity": {
+      "anyOf": [
+        {
+          "maxLength": 500,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Quantity"
+    },
+    "elements": {
+      "items": {
+        "discriminator": {
+          "mapping": {
+            "barcode": "#/$defs/BarcodeElement",
+            "box": "#/$defs/BoxElement",
+            "field": "#/$defs/FieldElement",
+            "line": "#/$defs/LineElement",
+            "text": "#/$defs/TextElement"
+          },
+          "propertyName": "type"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/$defs/TextElement"
+          },
+          {
+            "$ref": "#/$defs/FieldElement"
+          },
+          {
+            "$ref": "#/$defs/BarcodeElement"
+          },
+          {
+            "$ref": "#/$defs/LineElement"
+          },
+          {
+            "$ref": "#/$defs/BoxElement"
+          }
+        ]
+      },
+      "maxItems": 60,
+      "minItems": 1,
+      "title": "Elements",
+      "type": "array"
+    },
+    "sizes": {
+      "additionalProperties": {
+        "additionalProperties": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "type": "object"
+      },
+      "maxProperties": 20,
+      "title": "Sizes",
+      "type": "object"
+    },
+    "name": {
+      "pattern": "^[a-z][a-z0-9_]{0,60}$",
+      "title": "Name",
+      "type": "string"
+    },
+    "title": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        }
+      ],
+      "title": "Title"
+    },
+    "entity": {
+      "pattern": "^[a-z][a-z0-9_]*\\.[A-Z][A-Za-z0-9]*$",
+      "title": "Entity",
+      "type": "string"
+    }
+  },
+  "required": ["elements", "name", "title", "entity"],
+  "title": "JustERP label template",
+  "type": "object"
+}

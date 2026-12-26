@@ -269,6 +269,28 @@ describe.each(["phone", "desktop"])("a failed save on a %s", (device) => {
   });
 });
 
+describe("a step refused because of a row", () => {
+  const REASON = "must not be negative";
+  it.each([
+    ["a cell", "lines[1]", `Invalid lines[1].qty: ${REASON}`, `Lines, row 2: Quantity: ${REASON}`],
+    ["a row", "lines[1]", REASON, `Lines, row 2: ${REASON}`],
+  ])("names %s once, without the server's path", async (_which, field, message, shown) => {
+    const user = userEvent.setup();
+    openOrder({ workflow });
+    act(() => useSessionStore.setState({ roles: ["Sales User"] }));
+    const errors = [{ field, message }];
+    server.use(
+      http.post(`${PATH}/actions/Approve`, () =>
+        HttpResponse.json({ title: "Invalid request", detail: message, errors }, { status: 400 }),
+      ),
+    );
+    await user.click(await screen.findByRole("button", { name: "Approve" }));
+
+    expect(await screen.findAllByText(shown)).toHaveLength(1);
+    expect(document.body).not.toHaveTextContent("lines[1]");
+  });
+});
+
 describe("problems that are not on screen", () => {
   it("names a problem in a field the layout does not show", async () => {
     const user = userEvent.setup();

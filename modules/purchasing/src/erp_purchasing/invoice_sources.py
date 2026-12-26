@@ -31,6 +31,8 @@ from uuid import UUID
 from erp_core import errors
 from erp_core.line_amounts import LineAmounts
 
+from erp_purchasing.approval import approved_states
+
 if TYPE_CHECKING:
     import asyncpg
 
@@ -140,10 +142,15 @@ class InvoiceSourcesService:
             return {}
         if level == "order":
             rows = await connection.fetch(
-                "SELECT id, docstatus, currency_code FROM purchasing.purchase_order"
+                # An order that never got its approval is not submitted to its readers.
+                "SELECT id, CASE WHEN docstatus = 1"
+                " AND COALESCE(workflow_state, '') <> ALL($3::text[])"
+                " THEN 0 ELSE docstatus END AS docstatus, currency_code"
+                " FROM purchasing.purchase_order"
                 " WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND deleted_at IS NULL",
                 tenant_id,
                 wanted,
+                sorted(await approved_states(connection, tenant_id=tenant_id)),
             )
             return {UUID(str(r["id"])): _header(r, order_column=None) for r in rows}
         rows = await connection.fetch(

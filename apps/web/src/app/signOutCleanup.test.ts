@@ -1,11 +1,10 @@
-import { I18nProvider, useUiStore } from "@justerp/engine";
+import { I18nProvider, hasUnsavedChanges, useUiStore, useUnsavedChanges } from "@justerp/engine";
 import { useLinkLabel } from "@justerp/ui";
 import { QueryClient } from "@tanstack/react-query";
 import { renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { applyTenantTheme } from "../theme/tenantTheme.js";
 import { clearUserTraces } from "./signOutCleanup.js";
-import { hasUnsavedChanges, useUnsavedChanges } from "./unsavedChanges.js";
 
 afterEach(() => {
   vi.unstubAllGlobals();

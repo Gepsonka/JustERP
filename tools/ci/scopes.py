@@ -125,6 +125,9 @@ def load(
         scopes["db"].deps.append(module.name)  # module migrations are tested by the db scope
         # Module metadata/migrations feed the upgrade suite (issue #42).
         scopes["upgrade"].deps.append(module.name)
+    for name, paths in data.get("module_paths", {}).items():
+        if f"module-{name}" in scopes:
+            scopes[f"module-{name}"].paths.extend(paths)
     kind_paths = {kind: spec.get("paths", []) for kind, spec in data.get("kinds", {}).items()}
     global_all = data.get("global", {}).get("all", [])
     unknown = {d for s in scopes.values() for d in s.deps if d not in scopes}

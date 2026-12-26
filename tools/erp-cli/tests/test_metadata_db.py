@@ -250,3 +250,115 @@ def test_orphans_lists_flagged_rows_and_filters_by_tenant(
         assert "no orphaned customizations" in (other.output or "")
     finally:
         asyncio.run(clear_orphan())
+
+
+def test_an_invalid_workflow_is_reported_by_upgrade_compile_and_states(
+    runner: CliRunner,
+    cli_env: dict[str, str],
+    installed: list[str],
+    seed_tenant: tuple[uuid.UUID, str],
+    admin_dsn: str,
+) -> None:
+    """Administrators of the installation hear that approvals are blocked (#424)."""
+    tenant_id, slug = seed_tenant
+    workflow = {
+        "workflow": "Company approval",
+        "states": [
+            {"name": "New", "docstatus": 0, "read_only": ["x_gone"]},
+            {"name": "Approved", "docstatus": 1},
+        ],
+        "transitions": [{"name": "Approve", "from": "New", "to": "Approved", "roles": ["Boss"]}],
+    }
+
+    async def run(statement: str, *args: object) -> None:
+        conn = await asyncpg.connect(admin_dsn)
+        try:
+            await conn.execute(statement, *args)
+        finally:
+            await conn.close()
+
+    asyncio.run(
+        run(
+            "insert into meta.customization (tenant_id, target, kind, payload)"
+            " values ($1, 'core.Company', 'workflow', $2::jsonb)",
+            tenant_id,
+            json.dumps(workflow),
+        )
+    )
+    try:
+        upgraded = runner.invoke(app, ["modules", "upgrade", "masterdata"], env=cli_env)
+        assert upgraded.exit_code == 0, upgraded.output
+        assert f"APPROVALS BLOCKED for tenant {str(tenant_id)[:8]}" in upgraded.output
+        assert "x_gone" in upgraded.output
+        compiled = runner.invoke(app, ["metadata", "compile", "--check"], env=cli_env)
+        assert compiled.exit_code == 1, compiled.output
+        assert f"FAIL {slug}: core.Company: approvals blocked" in compiled.output
+        states = runner.invoke(app, ["metadata", "workflow-states", "--tenant", slug], env=cli_env)
+        assert states.exit_code == 1, states.output
+        assert "approvals blocked" in states.output
+    finally:
+        asyncio.run(run("delete from meta.customization where tenant_id = $1", tenant_id))
+        asyncio.run(run("delete from events.outbox where tenant_id = $1", tenant_id))
+
+
+def test_an_upgrade_offers_a_step_the_module_gained(
+    runner: CliRunner,
+    cli_env: dict[str, str],
+    installed: list[str],
+    seed_tenant: tuple[uuid.UUID, str],
+    admin_dsn: str,
+) -> None:
+    """The shipped purchase workflow gains Revise; a tenant's older copy keeps working (#424)."""
+    tenant_id, slug = seed_tenant
+
+    async def before_revise() -> None:
+        """The database as the version without the step left it."""
+        conn = await asyncpg.connect(admin_dsn)
+        try:
+            older = json.loads(
+                await conn.fetchval(
+                    "select definition from meta.workflow"
+                    " where entity_key = 'purchasing.PurchaseOrder'"
+                )
+            )
+            older["transitions"] = [t for t in older["transitions"] if t["name"] != "Revise"]
+            await conn.execute(
+                "update meta.workflow set definition = $1::jsonb"
+                " where entity_key = 'purchasing.PurchaseOrder'",
+                json.dumps(older),
+            )
+            await conn.execute(
+                "insert into meta.customization (tenant_id, target, kind, payload)"
+                " values ($1, 'purchasing.PurchaseOrder', 'workflow', $2::jsonb)",
+                tenant_id,
+                json.dumps(older),
+            )
+        finally:
+            await conn.close()
+
+    async def clear() -> None:
+        conn = await asyncpg.connect(admin_dsn)
+        try:
+            await conn.execute("delete from meta.customization where tenant_id = $1", tenant_id)
+            await conn.execute("delete from events.outbox where tenant_id = $1", tenant_id)
+        finally:
+            await conn.close()
+
+    asyncio.run(before_revise())
+    try:
+        upgraded = runner.invoke(app, ["modules", "upgrade", "purchasing"], env=cli_env)
+        assert upgraded.exit_code == 0, upgraded.output
+        assert (
+            f"tenant {str(tenant_id)[:8]}: the module's workflow on purchasing.PurchaseOrder"
+            " now offers Revise: Rejected → Draft"
+        ) in upgraded.output
+        assert "APPROVALS BLOCKED" not in upgraded.output
+        again = runner.invoke(app, ["modules", "upgrade", "purchasing"], env=cli_env)
+        assert "now offers" not in again.output
+        compiled = runner.invoke(app, ["metadata", "compile", "--check"], env=cli_env)
+        assert compiled.exit_code == 0, compiled.output
+        note = f"NOTE {slug}: purchasing.PurchaseOrder: the module's workflow also offers Revise"
+        assert note in compiled.output
+    finally:
+        asyncio.run(clear())
+        runner.invoke(app, ["modules", "upgrade", "purchasing"], env=cli_env)

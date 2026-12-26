@@ -6,10 +6,12 @@
 # Money is server-side only: `subtotal`, `tax_total`, `grand_total` and
 # the per-line `amount` are recomputed from the lines by the module's
 # `after_insert`/`after_update` hooks on every write, so values the
-# client sends never survive. `approval_cents` is the grand total in
-# minor units for the workflow threshold (workflow conditions see
-# serialized documents where decimals arrive as strings, which the safe
-# expression language never coerces — see the workflow file). `status`
+# client sends never survive. `approval_cents` and `approval_limit_cents`
+# decide who approves (issue #426, `approval.py`): the positive lines at
+# the order's rate against the company's limit, both in base currency
+# cents (workflow conditions see serialized documents where decimals
+# arrive as strings, which the safe expression language never coerces —
+# see the workflow file). `status`
 # is the fulfillment state the receipt flow maintains (Draft, then
 # To Receive on approval, Completed once fully received).
 entity: PurchaseOrder
@@ -44,6 +46,12 @@ fields:
     type: data
     label: Currency
     default: USD
+    server_default: true
+
+  - name: exchange_rate
+    type: decimal
+    label: Exchange rate
+    description: Order currency to base currency; the latest Currency Rate when left empty
 
   - name: status
     type: select
@@ -76,6 +84,12 @@ fields:
   - name: approval_cents
     type: int
     label: Approval value (cents)
+    read_only: true
+
+  - name: approval_limit_cents
+    type: int
+    label: Approval limit (cents)
+    read_only: true
 
   - name: lines
     type: table

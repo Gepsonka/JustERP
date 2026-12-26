@@ -1,11 +1,10 @@
 /** A name typed into a link field is never left out of what is saved (#414). */
-import { useSessionStore, type WorkflowDefinition } from "@justerp/engine";
+import { hasUnsavedChanges, useSessionStore, type WorkflowDefinition } from "@justerp/engine";
 import { notifyManager } from "@tanstack/react-query";
 import { act, screen, waitFor } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { hasUnsavedChanges } from "../app/unsavedChanges.js";
 import { fakeBackend } from "../test/msw/handlers.js";
 import { server } from "../test/msw/server.js";
 import {

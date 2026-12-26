@@ -214,15 +214,16 @@ function freshState(roles: string[]): FakeState {
   };
 }
 
-async function signIn(page: Page): Promise<void> {
+async function signIn(
+  page: Page,
+  shown = page.getByRole("button", { name: "Submit for Approval", exact: true }),
+): Promise<void> {
   await page.goto("/login?next=%2Fapp%2Ftest.Customer%2Frec-1");
   await page.getByLabel(/email/i).fill("test@example.com");
   await page.getByLabel(/password/i).fill("secret");
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.waitForURL(/\/app\//);
-  await expect(
-    page.getByRole("button", { name: "Submit for Approval", exact: true }),
-  ).toBeVisible();
+  await expect(shown).toBeVisible();
 }
 
 /** Fail on any console error. */
@@ -287,6 +288,42 @@ test.describe("workflow transitions end to end (#44)", () => {
   test("submit then reject with a comment on mobile (dark)", async ({ page }) => {
     await runTransitionFlow(page, 375, "dark");
   });
+
+  // From the menu on a phone, and from the comment dialog on a wide screen.
+  for (const [step, width] of [
+    ["Approve", 375],
+    ["Reject", 1280],
+  ] as const) {
+    test(`a refused ${step} brings the reason into view (${width}px)`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 600 });
+      const state = freshState(["Sales Manager"]);
+      Object.assign(state.records[0] ?? {}, { workflow_state: "Pending Approval" });
+      await installBackend(page, state);
+      await page.route("**/actions/**", async (route) =>
+        json(route, 400, { title: "Invalid request", detail: "The limit is missing.", errors: [] }),
+      );
+      const button = page.getByRole("button", {
+        name: step === "Approve" ? "Workflow" : step,
+        exact: true,
+      });
+      await signIn(page, button);
+      // Down to the last field, away from where the reason will be.
+      await page.getByRole("textbox").last().scrollIntoViewIfNeeded();
+      await button.click();
+      if (step === "Approve") {
+        await page.getByRole("menuitem", { name: step, exact: true }).click();
+        await expect(page.getByRole("menu")).toBeHidden();
+      } else {
+        const dialog = page.getByRole("dialog", { name: step });
+        await dialog.getByLabel("Comment").fill("Too risky");
+        await dialog.getByRole("button", { name: "Confirm", exact: true }).click();
+        await expect(dialog).toBeHidden();
+      }
+      const reason = page.getByRole("alert").filter({ hasText: "The limit is missing." });
+      await expect(reason).toBeInViewport();
+      await expect(reason).toBeFocused();
+    });
+  }
 
   async function runDesignerFlow(page: Page, scheme: "light" | "dark"): Promise<void> {
     await page.setViewportSize({ width: 1280, height: 800 });

@@ -8,6 +8,7 @@ import {
   stateStyleTone,
   useI18n,
   useWidget,
+  useUnsavedChanges,
   type AttachmentItem,
   type Document,
   type EntityMeta,
@@ -80,7 +81,6 @@ import { ShareDialog } from "../access/ShareDialog.js";
 import { useShareRight } from "../access/useAccess.js";
 import { getApi } from "../app/api.js";
 import { reportError } from "../app/reportError.js";
-import { useUnsavedChanges } from "../app/unsavedChanges.js";
 import { CustomizeButton } from "../customization/CustomizeDialog.js";
 import {
   useDocument,
@@ -92,6 +92,7 @@ import { useRealtimeInvalidation } from "../engine/realtime.js";
 import { ActivityPanel, readActivityOpen, writeActivityOpen } from "./ActivityPanel.js";
 import { documentTotals, headlineTotal, shownFields } from "./documentTotals.js";
 import { FormActionBar } from "./FormActionBar.js";
+import { keepMovedFocus } from "./keepMovedFocus.js";
 import { DocStatusBadge, LifecycleButtons } from "./LifecycleActions.js";
 import { useLinkExtras } from "./linkExtras.js";
 import {
@@ -508,7 +509,11 @@ function TransitionBar({
               {t("form.workflow.actions_label")}
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="max-w-[calc(100vw-2rem)]">
+          <DropdownMenuContent
+            align="end"
+            className="max-w-[calc(100vw-2rem)]"
+            onCloseAutoFocus={keepMovedFocus}
+          >
             {transitions.map((transition) => (
               <DropdownMenuItem key={transition.name} onSelect={() => start(transition)}>
                 {transition.name}
@@ -636,6 +641,7 @@ function FormBody({
     retryAction,
     refreshNonce,
     userId,
+    workflowProblem,
     transitions,
     lock,
     stateEditable,
@@ -930,6 +936,14 @@ function FormBody({
           </div>
         </div>
       </div>
+      {workflowProblem !== null && (
+        <p
+          role="alert"
+          className="mb-3 rounded-lg border border-destructive bg-card p-4 text-sm text-destructive"
+        >
+          {t("error.code.workflow_invalid", { entity: meta.label, problem: workflowProblem })}
+        </p>
+      )}
       {conflict && (
         <div
           role="alertdialog"

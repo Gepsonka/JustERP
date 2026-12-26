@@ -52,7 +52,9 @@ occurrence fingerprint. Correct a statement by un-matching its lines
 first, then editing or deleting the unmatched rows. **Create payment**
 from a line submits the payment and matches the line in one step; the
 party can be supplied in the request and defaults to the line
-description.
+description. When payments need approval, it creates a draft: match it with
+the line after the approval. A line has one such payment at a time, amendments
+included; cancel it before you create another.
 
 ## Closed periods and accounts
 

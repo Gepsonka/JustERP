@@ -14,6 +14,7 @@ import {
   useI18n,
   useSessionStore,
   useUiStore,
+  forgetUnsavedChanges,
   type Document,
   type EntityMeta,
   type FieldDef,
@@ -35,7 +36,6 @@ import {
 import { useForm } from "react-hook-form";
 import { useNavigate } from "react-router-dom";
 import { getApi } from "../app/api.js";
-import { forgetUnsavedChanges } from "../app/unsavedChanges.js";
 
 /** Lifecycle states (§11): 0 Draft, 1 Submitted, 2 Cancelled. */
 export type DocLifecycleStatus = 0 | 1 | 2;
@@ -141,52 +141,92 @@ function storedIds(value: unknown): string[] {
 
 type SetServerError = (field: string, error: { type: "server"; message: string }) => void;
 
-/** Where a server field name points: a field, a cell of a row, or a whole row. */
-function serverPlace(
-  meta: EntityMeta,
-  name: string,
-): { path: string } | { table: FieldDef; row: number } | null {
+/** What a server field name points to: a field, a row of a table, or a cell of it. */
+interface ServerPlace {
+  field: FieldDef;
+  row?: number;
+  column?: FieldDef;
+}
+
+function serverPlace(meta: EntityMeta, name: string): ServerPlace | null {
   const field = meta.fields.find((item) => item.name === name);
-  if (field !== undefined) return { path: name };
+  if (field !== undefined) return { field };
   const match = /^([^[\].]+)\[(\d+)\](?:\.([^[\].]+))?$/.exec(name);
   const table = meta.fields.find((item) => item.name === match?.[1]);
   if (match === null || table === undefined) return null;
-  const row = Number(match[2]);
   const column = (table.options?.fields ?? []).find((item) => item.name === match[3]);
-  return column === undefined ? { table, row } : { path: `${table.name}.${row}.${column.name}` };
+  return { field: table, row: Number(match[2]), ...(column === undefined ? {} : { column }) };
+}
+
+/** The form field that can show the message; a row as a whole has none. */
+function formPath({ field, row, column }: ServerPlace): string | null {
+  if (row === undefined) return field.name;
+  return column === undefined ? null : `${field.name}.${row}.${column.name}`;
+}
+
+/**
+ * Some modules only say which row is wrong and name the cell in the message
+ * ("Invalid lines[1].rate: must not be negative"): the cell wins there, and
+ * the path is dropped, since nobody should read it.
+ */
+function readFieldError(
+  meta: EntityMeta,
+  item: FieldValidationError,
+): { place: ServerPlace | null; message: string } {
+  const named = /^Invalid (\S+): (.+)$/s.exec(item.message);
+  const inner = named?.[1] === undefined ? null : serverPlace(meta, named[1]);
+  if (inner === null) return { place: serverPlace(meta, item.field), message: item.message };
+  return { place: inner, message: named?.[2] ?? item.message };
+}
+
+/** A message with the labels of the place it is about. */
+function namePlace(
+  { field, row, column }: ServerPlace,
+  message: string,
+  t: I18nContextValue["t"],
+): string {
+  if (row === undefined) return `${fieldLabel(field)}: ${message}`;
+  const cell = column === undefined ? message : `${fieldLabel(column)}: ${message}`;
+  return t("form.problem.row", { table: fieldLabel(field), row: row + 1, message: cell });
 }
 
 /**
  * Put server field errors on the form, on the cell for a child row, and
  * return the ones that have no place there as text for the form's own error.
- *
- * Some modules only say which row is wrong and name the cell in the message
- * ("Invalid lines[1].rate: must not be negative"): the cell wins there, and
- * the path is dropped, since nobody should read it.
+ * One that `shown`, the text the caller shows anyway, already says is left
+ * out, unless several fields share it: then it needs their names.
  */
 export function applyFieldErrors(
   meta: EntityMeta,
   fieldErrors: FieldValidationError[],
-  setError: SetServerError,
+  setError: (field: string, error: { type: "server"; message: string }) => void,
   t: I18nContextValue["t"],
+  shown = "",
 ): string[] {
   const stray: string[] = [];
   for (const item of fieldErrors) {
-    const named = /^Invalid (\S+): (.+)$/s.exec(item.message);
-    const inner = named?.[1] === undefined ? null : serverPlace(meta, named[1]);
-    const place = inner ?? serverPlace(meta, item.field);
-    const message = inner === null ? item.message : (named?.[2] ?? item.message);
-    if (place === null) {
-      // "body" is the request, not a field.
-      stray.push(item.field === "body" ? message : `${item.field}: ${message}`);
-    } else if ("path" in place) {
-      setError(place.path, { type: "server", message });
-    } else {
-      const table = fieldLabel(place.table);
-      stray.push(t("form.problem.row", { table, row: place.row + 1, message }));
+    const { place, message } = readFieldError(meta, item);
+    const path = place === null ? null : formPath(place);
+    if (path !== null) {
+      setError(path, { type: "server", message });
+      continue;
     }
+    const shared = fieldErrors.some((other) => other !== item && other.message === item.message);
+    if (shown.includes(message) && !shared) continue;
+    if (place !== null) stray.push(namePlace(place, message, t));
+    // "body" is the request, not a field.
+    else stray.push(item.field === "body" ? message : `${item.field}: ${message}`);
   }
   return stray;
+}
+
+/** What the server says about a refused action, with the place if it says no more than that. */
+function refusalText(meta: EntityMeta, refused: ApiError, t: I18nContextValue["t"]): string {
+  if (refused.detail === null) return refused.message;
+  const only = refused.fieldErrors.length === 1 ? refused.fieldErrors[0] : undefined;
+  if (only?.message !== refused.detail) return refused.detail;
+  const { place, message } = readFieldError(meta, only);
+  return place === null ? message : namePlace(place, message, t);
 }
 
 /** Move keyboard focus to the document-status region after an action. */
@@ -403,16 +443,18 @@ export function useDocumentActions({
   // field locks of the current state. The server re-checks everything —
   // this only decides which buttons and locks the form shows.
   const workflow = settingsMode ? null : (meta.workflow ?? null);
+  // An invalid workflow blocks every move until an administrator fixes it.
+  const workflowProblem = settingsMode ? null : (meta.workflow_problem ?? null);
   const docForConditions = useMemo(
     () => ({ ...initial, workflow_state: workflowState, docstatus: lifecycleStatus }),
     [initial, workflowState, lifecycleStatus],
   );
   const transitions = useMemo(
     () =>
-      workflow === null || documentId === null
+      workflow === null || workflowProblem !== null || documentId === null
         ? []
         : availableTransitions(workflow, docForConditions, roles),
-    [workflow, documentId, docForConditions, roles],
+    [workflow, workflowProblem, documentId, docForConditions, roles],
   );
   const allowOnSubmit = useMemo(
     () =>
@@ -464,7 +506,9 @@ export function useDocumentActions({
   // Cancel when the workflow cancels: its transitions are the buttons then.
   const canSubmit = workflow === null && (callerRights?.submit ?? true);
   const canCancel =
-    (workflow === null || !cancelsByTransition(workflow)) && (callerRights?.cancel ?? true);
+    workflowProblem === null &&
+    (workflow === null || !cancelsByTransition(workflow)) &&
+    (callerRights?.cancel ?? true);
   const canAmend = callerRights?.create ?? true;
 
   function adoptSaved(saved: Document, fallbackVersion: number): void {
@@ -500,8 +544,9 @@ export function useDocumentActions({
 
   /**
    * The shared runner: one idempotency key per user-confirmed attempt,
-   * 409 reuses the conflict banner and changes nothing, 400 maps field
-   * errors onto the form, other API errors show the server message, and
+   * 409 reuses the conflict banner and changes nothing, 400 shows the
+   * server message and maps field errors onto the form, other API errors
+   * show the server message, and
    * only a real network failure offers a retry — replaying the whole
    * confirmed attempt (version, key, reason, post-step) with the SAME key.
    */
@@ -537,14 +582,15 @@ export function useDocumentActions({
           return null;
         }
         if (caught.status === 400 || (caught.status === 409 && hasFieldErrors)) {
-          const stray = applyFieldErrors(meta, caught.fieldErrors, setError, t);
-          if (stray.length > 0) setServerError(stray.join(" "));
-          else if (!hasFieldErrors) setServerError(caught.message);
+          const refusal = refusalText(meta, caught, t);
+          const stray = applyFieldErrors(meta, caught.fieldErrors, setError, t, refusal);
+          // Always, also for a field error: the layout may not show the field.
+          setServerError([refusal, ...stray].join(" "));
           return null;
         }
         // 403 without the right (record rules, shares), 404, 422, 5xx:
         // the server message stands, and there is nothing to retry.
-        setServerError(caught.message);
+        setServerError(refusalText(meta, caught, t));
         return null;
       }
       setServerError(t("form.lifecycle.network_failed"));
@@ -845,6 +891,7 @@ export function useDocumentActions({
     userId,
     roles,
     workflow,
+    workflowProblem,
     transitions,
     lock,
     stateEditable,

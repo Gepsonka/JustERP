@@ -1,0 +1,53 @@
+roll-50x30 (50x30)
+  text 2.00 5.93 12 pt bold: Hatlapfejű csavar,
+  text 2.00 10.89 12 pt bold: horganyzott M8x40 mm
+  code 40 marks, module 0.291, at 3.91 15.50 to 46.09 25.19
+  text 16.54 27.81 8 pt: CSAV-M8X40
+  text 44.82 14.62 8 pt: db
+roll-58x40 (58x40)
+  text 2.00 5.93 12 pt bold: Hatlapfejű csavar,
+  text 2.00 10.89 12 pt bold: horganyzott M8x40 mm
+  code 40 marks, module 0.339, at 4.39 25.50 to 53.61 35.19
+  text 20.54 37.81 8 pt: CSAV-M8X40
+  text 52.82 14.62 8 pt: db
+roll-100x50 (100x50)
+  text 2.00 8.55 20 pt bold: Hatlapfejű csavar,
+  text 2.00 16.81 20 pt bold: horganyzott M8x40 mm
+  code 40 marks, module 0.500, at 13.75 26.50 to 86.25 45.19
+  text 41.54 47.81 8 pt: CSAV-M8X40
+  text 93.24 23.93 12 pt: db
+roll-100x150 (100x150)
+  text 2.00 15.47 32 pt bold: Hatlapfejű csavar,
+  text 2.00 28.70 32 pt bold: horganyzott
+  text 2.00 41.93 32 pt bold: M8x40 mm
+  code 40 marks, module 0.500, at 13.75 100.00 to 86.25 139.60
+  text 36.19 143.88 13.062 pt: CSAV-M8X40
+  text 90.85 55.89 18 pt: db
+roll-32x25x3 (32x25)
+  text 1.00 3.78 8.5 pt bold: Hatlapfejű csavar,
+  text 1.00 7.30 8.5 pt bold: horganyzott M8x40
+  text 1.00 10.81 8.5 pt bold: mm
+  code 75 marks, module 0.550, at 2.10 14.10 to 10.90 22.90
+  text 14.00 19.46 8 pt: CSAV-M8X40
+a4-65 (38.1x21.2)
+  text 2.00 3.62 8 pt bold: Hatlapfejű csavar,
+  text 2.00 6.93 8 pt bold: horganyzott M8x40 mm
+  code 75 marks, module 0.550, at 2.10 10.30 to 10.90 19.10
+  text 14.00 15.79 9 pt: CSAV-M8X40
+a4-24 (70x37)
+  text 2.00 5.93 12 pt bold: Hatlapfejű csavar, horganyzott
+  text 2.00 10.89 12 pt bold: M8x40 mm
+  code 40 marks, module 0.412, at 5.12 22.50 to 64.88 32.19
+  text 26.54 34.81 8 pt: CSAV-M8X40
+  text 64.82 14.62 8 pt: db
+a4-21 (63.5x38.1)
+  text 2.00 5.93 12 pt bold: Hatlapfejű csavar, horganyzott
+  text 2.00 10.89 12 pt bold: M8x40 mm
+  code 40 marks, module 0.373, at 4.73 23.60 to 58.77 33.29
+  text 23.29 35.91 8 pt: CSAV-M8X40
+  text 58.32 14.62 8 pt: db
+letter-30 (66.7x25.4)
+  text 2.00 4.61 9.5 pt bold: Hatlapfejű csavar, horganyzott M8x40
+  text 2.00 8.54 9.5 pt bold: mm
+  code 40 marks, module 0.392, at 4.92 10.90 to 61.78 20.59
+  text 24.89 23.21 8 pt: CSAV-M8X40

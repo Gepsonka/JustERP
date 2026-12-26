@@ -107,7 +107,13 @@ def load_kernel_metadata(
     if workflows_dir.is_dir():
         for path in sorted(workflows_dir.glob("*.yaml")):
             workflows.append(
-                _normalize_workflow(KERNEL_NAME, _read_yaml(path), str(path), entity_keys, root)
+                _normalize_workflow(
+                    KERNEL_NAME,
+                    _read_yaml(path),
+                    str(path),
+                    {entity.key: entity.is_submittable for entity in entities},
+                    root,
+                )
             )
     # The kernel keeps ``permissions.yaml`` directly under its metadata
     # dir; point the module loader at the kernel dir's parent so its

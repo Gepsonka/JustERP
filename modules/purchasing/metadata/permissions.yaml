@@ -196,3 +196,21 @@ permissions:
     role: Director
     permlevel: 0
     read: true
+  # Whoever approves up to the limit must not be able to raise it.
+  - entity: purchasing.PurchasingSettings
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+  - entity: purchasing.PurchasingSettings
+    role: Purchase User
+    permlevel: 0
+    read: true
+  - entity: purchasing.PurchasingSettings
+    role: Purchase Manager
+    permlevel: 0
+    read: true
+  - entity: purchasing.PurchasingSettings
+    role: Director
+    permlevel: 0
+    read: true

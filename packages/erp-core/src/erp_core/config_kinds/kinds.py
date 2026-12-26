@@ -61,7 +61,11 @@ from erp_core.data.writes import (
 )
 from erp_core.db import EngineConnection, EngineTransaction
 from erp_core.kernel.access_guards import lock_admin_roles, set_profile_roles
-from erp_core.metadata.compiler import CompiledEntity, get_compiled_entity
+from erp_core.metadata.compiler import (
+    CompiledEntity,
+    enabled_patch_modules,
+    get_compiled_entity,
+)
 from erp_core.tables import CUSTOMIZATION, MODULE_PROFILE, ROLE, ROLE_PROFILE
 
 __all__ = [
@@ -131,6 +135,7 @@ class _Catalog:
     """Live deployment state an apply validates against (one query batch)."""
 
     entities: set[str] = field(default_factory=set)
+    #: Module fields, those of the enabled modules' patches included.
     fields_by_entity: dict[str, set[str]] = field(default_factory=dict)
     views: set[str] = field(default_factory=set)
     customization_rows: list[dict[str, Any]] = field(default_factory=list)
@@ -144,6 +149,8 @@ class _Catalog:
 
 async def _load_catalog(connection: EngineConnection, tenant_id: UUID) -> _Catalog:
     """Read the deployment catalog plus the tenant's customization rows."""
+    from erp_core.metadata.customizations import load_patch_fields
+
     catalog = _Catalog()
     for row in await connection.fetch("select key from meta.entity where is_active"):
         catalog.entities.add(str(row["key"]))
@@ -153,6 +160,10 @@ async def _load_catalog(connection: EngineConnection, tenant_id: UUID) -> _Catal
         catalog.fields_by_entity.setdefault(str(row["entity_key"]), set()).add(
             str(row["fieldname"])
         )
+    patch_fields = await load_patch_fields(connection)
+    for module in await enabled_patch_modules(connection, tenant_id=tenant_id):
+        for entity_key, names in patch_fields.get(module, {}).items():
+            catalog.fields_by_entity.setdefault(entity_key, set()).update(names)
     for row in await connection.fetch("select key from meta.view where is_active"):
         catalog.views.add(str(row["key"]))
     for row in await connection.fetch(
@@ -216,6 +227,26 @@ async def _base_document(ctx: ApplyContext, catalog: _Catalog, entity_key: str) 
     )
     catalog._base_docs[entity_key] = document
     return document
+
+
+async def _check_workflow(
+    ctx: ApplyContext, catalog: _Catalog, *, entity_key: str, payload: Any
+) -> None:
+    """Hold a workflow to the designer's rules, the tenant's custom fields included."""
+    from erp_core.metadata.workflows import check_tenant_workflow
+
+    module_workflow = (await _base_document(ctx, catalog, entity_key)).workflow
+    document, _etag = await get_compiled_entity(
+        EngineTransaction(ctx.connection), tenant_id=ctx.tenant_id, entity_key=entity_key
+    )
+    check_tenant_workflow(
+        payload,
+        entity_key=entity_key,
+        base=module_workflow,
+        field_names={item.name for item in document.fields},
+        submittable=document.is_submittable,
+        source=f"config apply (workflow on {entity_key!r})",
+    )
 
 
 def _wrap_patch_error(exc: Exception, *, field_name: str) -> errors.ValidationError:
@@ -374,6 +405,10 @@ async def _validate_customization(
             )
         except Exception as exc:
             raise _wrap_patch_error(exc, field_name="operations") from exc
+    elif kind == "workflow":
+        # Refused, not skipped: a file whose approvals cannot hold here must
+        # not apply as if it had none (#424).
+        await _check_workflow(ctx, catalog, entity_key=str(entity_key), payload=payload)
     elif kind == "naming_override":
         from erp_core.naming import validate_naming_rule
 

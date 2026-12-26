@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 from decimal import Decimal
 from typing import Any
+from uuid import UUID
 
 import pytest
 from payments_helpers import (
@@ -330,10 +331,10 @@ async def test_hu_tax_invoice_payment_reconciles_the_vat_account(
             await admin.close()
 
 
-async def test_register_payment_does_not_pass_an_approval_workflow(
+async def test_a_registered_payment_waits_for_its_approval_workflow(
     payments_tenants: dict[str, Any],
 ) -> None:
-    """A person asks for this payment, so its workflow applies (issue #410)."""
+    """A person asks for this payment, so its workflow submits it (#410, #424)."""
     tenants = payments_tenants
     tenant_id = tenants["tenant_id"]
     app = _apps(tenants)["admin"]
@@ -346,8 +347,8 @@ async def test_register_payment_does_not_pass_an_approval_workflow(
             {"name": "Reversed", "docstatus": 2},
         ],
         "transitions": [
-            {"name": "Post", "from": "New", "to": "Posted", "roles": ["Boss"]},
-            {"name": "Reverse", "from": "Posted", "to": "Reversed", "roles": ["Boss"]},
+            {"name": "Post", "from": "New", "to": "Posted", "roles": ["Tenant Admin"]},
+            {"name": "Reverse", "from": "Posted", "to": "Reversed", "roles": ["Tenant Admin"]},
         ],
     }
     admin = await connect_admin()
@@ -369,15 +370,24 @@ async def test_register_payment_does_not_pass_an_approval_workflow(
                 "payment_account": str(tenants["accounts"]["6700"]),
             },
         )
-        assert response.status_code == 400, response.text
-        # The new entry is rolled back: the answer must not name it or its actions.
-        assert "Create a payment entry" in response.json()["detail"]
-        assert "PAY" not in response.json()["detail"]
-        assert not response.json().get("details")
-        left = await admin.fetchval(
-            "SELECT count(*) FROM payments.payment_entry WHERE tenant_id = $1", tenant_id
+        assert response.status_code == 200, response.text
+        payment = response.json()["payment"]
+        assert (payment["docstatus"], payment["workflow_state"]) == (0, "New")
+        assert payment["allocations"][0]["allocated_amount"] == "60"
+        # Nothing is paid or posted before the approval.
+        assert Decimal(response.json()["invoice"]["outstanding_amount"]) == 100
+        posted = "SELECT count(*) FROM accounting.gl_entry WHERE tenant_id = $1 AND source_id = $2"
+        assert await admin.fetchval(posted, tenant_id, UUID(payment["id"])) == 0
+        path = f"/api/v1/resource/{PAYMENT}/{payment['id']}/actions"
+        plain = await api_request(app, "POST", f"{path}/submit", json={"version": 1})
+        assert plain.status_code == 400, plain.text
+        approved = await api_request(
+            app, "POST", f"{path}/Post", json={"version": payment["version"]}
         )
-        assert left == 0
+        assert approved.status_code == 200, approved.text
+        paid = await api_request(app, "GET", f"/api/v1/resource/{SALES}/{invoice['id']}")
+        assert Decimal(paid.json()["outstanding_amount"]) == 40
+        assert await admin.fetchval(posted, tenant_id, UUID(payment["id"])) > 0
     finally:
         await admin.execute("DELETE FROM meta.customization WHERE tenant_id = $1", tenant_id)
         await admin.close()
