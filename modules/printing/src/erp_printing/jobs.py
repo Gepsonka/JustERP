@@ -54,10 +54,12 @@ from erp_printing.prints import (
     PRINT_BATCH,
     PRINT_JOB,
     FailureReason,
+    PrintStoppedError,
     claim_print,
     end_overdue,
     end_print,
     forget_orphaned_input,
+    take_input,
 )
 from erp_printing.sandbox import PrintTemplateError, render_html_async
 from erp_printing.service import (
@@ -154,11 +156,14 @@ async def _finish(
     reason: FailureReason
     try:
         if claimed.content is None:
-            raise LookupError("the print has lost what it shows")
+            raise PrintStoppedError
         # A savepoint: a database error must not stop the failure from being
         # written down.
         async with asyncio.timeout(seconds), ctx.connection.transaction():
             finished = await produce(ctx, claimed)
+    except PrintStoppedError:
+        reason = "expired"
+        logger.info("print %s was stopped", claimed.id)
     except TimeoutError:
         reason = "too_heavy"
         logger.warning("print %s took longer than %d s", claimed.id, seconds)
@@ -201,7 +206,16 @@ async def _to_pdf(html: str, options: PageOptions) -> bytes:
         raise _PdfError from exc
 
 
-async def _store(upload: Callable[..., None], key: str, data: bytes, content_type: str) -> None:
+async def _store(
+    ctx: Any,
+    claimed: _Claimed,
+    upload: Callable[..., None],
+    key: str,
+    data: bytes,
+    *,
+    content_type: str,
+) -> None:
+    await take_input(ctx.connection, tenant_id=claimed.tenant_id, print_id=claimed.id)
     try:
         async with asyncio.timeout(_STORE_SECONDS):
             await asyncio.to_thread(
@@ -233,7 +247,7 @@ async def _render_claimed(ctx: Any, claimed: _Claimed) -> _Finished:
     )
     pdf = await _to_pdf(html, page_options_from_format(format_row))
     key = pdf_storage_key(tenant_id, claimed.id)
-    await _store(upload_pdf_bytes, key, pdf, "application/pdf")
+    await _store(ctx, claimed, upload_pdf_bytes, key, pdf, content_type="application/pdf")
     return _Finished({"pdf_key": key, "pdf_size": len(pdf)}, get_pdf_renderer().name)
 
 
@@ -296,7 +310,7 @@ async def _render_list_claimed(ctx: Any, claimed: _Claimed) -> _Finished:
         )
     pdf = await _to_pdf(wrap_list_html(rows, columns, title=title), PageOptions())
     key = batch_result_key(tenant_id, claimed.id, suffix="document.pdf")
-    await _store(upload_result_bytes, key, pdf, "application/pdf")
+    await _store(ctx, claimed, upload_result_bytes, key, pdf, content_type="application/pdf")
     return _stored_batch(key, pdf, "application/pdf", len(rows))
 
 
@@ -380,7 +394,7 @@ async def _render_batch_claimed(ctx: Any, claimed: _Claimed) -> _Finished:
         )
         pdf = await _to_pdf(html, options)
         key = batch_result_key(tenant_id, claimed.id, suffix="document.pdf")
-        await _store(upload_result_bytes, key, pdf, "application/pdf")
+        await _store(ctx, claimed, upload_result_bytes, key, pdf, content_type="application/pdf")
         return _stored_batch(key, pdf, "application/pdf", total)
     # mode == "zip": one PDF per document, packed as a ZIP.
     named: list[tuple[str, bytes]] = []
@@ -418,7 +432,7 @@ async def _render_batch_claimed(ctx: Any, claimed: _Claimed) -> _Finished:
         )
     data = build_zip_bytes(named)
     key = batch_result_key(tenant_id, claimed.id, suffix="documents.zip")
-    await _store(upload_result_bytes, key, data, "application/zip")
+    await _store(ctx, claimed, upload_result_bytes, key, data, content_type="application/zip")
     return _stored_batch(key, data, "application/zip", total)
 
 

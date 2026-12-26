@@ -21,6 +21,7 @@ from erp_printing import jobs as _jobs
 from erp_printing.api import router
 from erp_printing.fixtures import FORMATS_SERVICE, PrintFormatsService, ensure_default_formats
 from erp_printing.formats import PRINT_FORMAT_KEY, check_format_document
+from erp_printing.prints import end_waiting
 
 __all__ = ["PrintingModule", "ensure_default_formats", "module"]
 
@@ -58,6 +59,8 @@ class PrintingModule(Module):
         ctx.jobs.load(_jobs)
         ctx.hooks.register(PRINT_FORMAT_KEY, "validate", check_format_document)
         ctx.features.provide("printing.render", check=_rendering_prerequisite)
+        # Compliance calls it when it anonymizes a person.
+        ctx.features.provide("printing.end_waiting", end_waiting)
         # Feature + service behind one id: Sales and Purchasing seed their
         # default formats through it instead of writing printing tables.
         ctx.features.provide(FORMATS_SERVICE)

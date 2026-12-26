@@ -101,6 +101,11 @@ run, and every execution appends an `anonymization_log` row (who,
 when, scope, entity, counts, field names — never values) that the
 anonymization itself cannot touch.
 
+With the Print Formats module enabled, the run also ends every print of the
+tenant that has no file yet, because it would still show the old values; a
+print of another document can show the person too. Whoever asked for one reads
+that it was stopped, and prints again.
+
 Attachments are deleted only when the scope explicitly asks. Scopes
 must not filter on personal data (the preview refuses personal filter
 fields): select the subject or the entity, never `email = ...`.
@@ -117,8 +122,8 @@ personal data, review them by hand when a data subject asks:
 - comment and free-text bodies (no field flag can mark prose),
 - notification deliveries,
 - rendered PDFs in the file storage: a finished print shows the person as
-  they were. What a print shows is kept nowhere else, except while it waits
-  for the worker (40 minutes at most),
+  they were. What a print shows is kept nowhere else, and prints that wait are
+  ended by the run,
 - outbox event payloads and pending uploads,
 - soft-deleted rows: the scope only sees live documents, so personal
   data in soft-deleted rows is out of scope — hard-delete (or restore

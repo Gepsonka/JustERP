@@ -128,19 +128,7 @@ async def test_a_failed_print_leaves_no_values_either(
     assert SECRET not in caplog.text
 
 
-async def test_anonymization_reaches_what_was_printed(shop: Shop) -> None:
-    job, format_id, customer_id = await _queued(shop, name="Kovacs Anna", phone=SECRET)
-    # The customer's own event; no worker delivers it here.
-    await shop.db.execute(
-        "DELETE FROM events.outbox WHERE tenant_id = $1 AND document_id = $2::text::uuid"
-        " AND entity_key = $3",
-        shop.tenant_id,
-        customer_id,
-        CUSTOMER,
-    )
-    batch = await shop.render_batch(shop.admin, [customer_id])
-    await work(shop.tenant_id, job["job_id"])
-    await work(shop.tenant_id, batch["batch_id"], batch=True)
+async def _anonymize(shop: Shop, customer_id: str) -> None:
     run = await shop.call(
         shop.admin,
         "POST",
@@ -155,12 +143,89 @@ async def test_anonymization_reaches_what_was_printed(shop: Shop) -> None:
         status=200,
         json={"run_id": run["id"], "confirmation": run["confirmation"]},
     )
+
+
+async def test_anonymization_reaches_what_was_printed(shop: Shop) -> None:
+    job, format_id, customer_id = await _queued(shop, name="Kovacs Anna", phone=SECRET)
+    # The customer's own event; no worker delivers it here.
+    await shop.db.execute(
+        "DELETE FROM events.outbox WHERE tenant_id = $1 AND document_id = $2::text::uuid"
+        " AND entity_key = $3",
+        shop.tenant_id,
+        customer_id,
+        CUSTOMER,
+    )
+    batch = await shop.render_batch(shop.admin, [customer_id])
+    await work(shop.tenant_id, job["job_id"])
+    await work(shop.tenant_id, batch["batch_id"], batch=True)
+    await _anonymize(shop, customer_id)
     stored = await shop.everything_stored(("crm.customer", *EVERYWHERE))
     assert SECRET not in stored
     assert "Kovacs Anna" not in stored
     # A new print shows the person as they are now, not the file from before.
     again = await shop.print(shop.admin, format_id, customer_id)
     assert again["job_id"] != job["job_id"]
+
+
+async def test_anonymization_ends_the_prints_that_wait(shop: Shop) -> None:
+    """No file with the old values may appear afterwards."""
+    job, format_id, customer_id = await _queued(shop, phone=SECRET)
+    batch = await shop.render_batch(shop.admin, [customer_id])
+    # A list can show the person without naming the document.
+    listed = await shop.render_list(shop.admin)
+    await _anonymize(shop, customer_id)
+    assert await shop.waiting_input() == 0
+    await work(shop.tenant_id, job["job_id"])
+    ended = await shop.job(shop.admin, job["job_id"])
+    assert (ended["status"], ended["error"]) == ("failed", "expired")
+    for waiting in (batch, listed):
+        await work(shop.tenant_id, waiting["batch_id"], batch=True)
+        assert (await shop.batch(shop.admin, waiting["batch_id"]))["error"] == "expired"
+    # Printing goes on.
+    again = await shop.print(shop.admin, format_id, customer_id)
+    await work(shop.tenant_id, again["job_id"])
+    assert (await shop.job(shop.admin, again["job_id"]))["status"] == "done"
+
+
+@pytest.mark.parametrize("mode", ["single", "combined", "zip", "list"])
+async def test_anonymization_stops_a_print_the_worker_is_making(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    job, _format, customer_id = await _queued(shop, phone=SECRET)
+    print_id = job["job_id"]
+    if mode == "list":
+        print_id = (await shop.render_list(shop.admin))["batch_id"]
+    elif mode != "single":
+        print_id = (await shop.render_batch(shop.admin, [customer_id], mode=mode))["batch_id"]
+    make_pdf = jobs._to_pdf
+
+    async def _meanwhile(*args: Any) -> bytes:
+        await _anonymize(shop, customer_id)
+        return await make_pdf(*args)
+
+    stored: list[str] = []
+    monkeypatch.setattr(jobs, "_to_pdf", _meanwhile)
+    monkeypatch.setattr(jobs, "upload_pdf_bytes", lambda _s, key, *_a, **_k: stored.append(key))
+    monkeypatch.setattr(jobs, "upload_result_bytes", lambda _s, key, *_a, **_k: stored.append(key))
+    batch = mode != "single"
+    assert await work(shop.tenant_id, print_id, batch=batch) == 1
+    ended = await (shop.batch if batch else shop.job)(shop.admin, print_id)
+    assert (ended["status"], ended["error"], stored) == ("failed", "expired", [])
+
+
+async def test_a_stopped_print_ends_when_its_attempt_failed_too(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The failed attempt puts the job back; the next one finds nothing to show."""
+    job, _format, customer_id = await _queued(shop, phone=SECRET)
+
+    async def _meanwhile(*_args: Any) -> bytes:
+        await _anonymize(shop, customer_id)
+        raise ConnectionError
+
+    monkeypatch.setattr(jobs, "_to_pdf", _meanwhile)
+    assert await work(shop.tenant_id, job["job_id"]) == 2
+    assert (await shop.job(shop.admin, job["job_id"]))["error"] == "expired"
 
 
 # -- every print ends ------------------------------------------------------

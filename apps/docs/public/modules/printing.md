@@ -23,13 +23,13 @@ in the background, and **Check again** asks about the same print.
 
 Every print ends, one way or the other:
 
-| What you read                               | What happened, and what helps                                                                                           |
-| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| The print format does not fit this document | The template uses something the document does not have. Correct it in the editor.                                       |
-| The print took too long                     | Rendering passed its time limit. Print fewer documents at once, or simplify the format.                                 |
-| PDF printing is not set up                  | The server has no PDF backend or no file storage. See [Limits](#limits).                                                |
-| The file could not be made or stored        | Three attempts failed (two for a batch), usually because the file storage was out of reach. Try again in a few minutes. |
-| The print waited too long and was given up  | No worker took it for 30 minutes, or the worker died. Check that the worker runs, then print again.                     |
+| What you read                               | What happened, and what helps                                                                                                        |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| The print format does not fit this document | The template uses something the document does not have. Correct it in the editor.                                                    |
+| The print took too long                     | Rendering passed its time limit. Print fewer documents at once, or simplify the format.                                              |
+| PDF printing is not set up                  | The server has no PDF backend or no file storage. See [Limits](#limits).                                                             |
+| The file could not be made or stored        | Three attempts failed (two for a batch), usually because the file storage was out of reach. Try again in a few minutes.              |
+| The print waited too long or was stopped    | No worker took it for 30 minutes, or the worker died: check that the worker runs. Or a person was anonymized meanwhile. Print again. |
 
 A failed or stuck print never blocks the document: printing it again starts a
 new one.
@@ -55,7 +55,8 @@ template, optional header and footer HTML, the paper geometry, and two
 flags:
 
 - **Default for entity** — the format the Print button uses. Only one
-  format per entity is the default; marking a new one clears the old.
+  format per entity is the default; marking a new one clears the old, also
+  through the API.
 - **Disabled** — hidden from printing until re-enabled. Disabling never
   deletes history: queued jobs still finish.
 

@@ -12,7 +12,8 @@ The module provides the ``compliance.export`` and
 ``compliance.anonymization`` features and degrades through
 ``config.export`` with ``fallback="skip"``: tenant customizations join
 the full export as config-as-code when config_as_code is enabled, and
-are otherwise left out (section 9.12).
+are otherwise left out (section 9.12). Anonymization ends the prints that
+still wait through ``printing.end_waiting`` in the same way.
 """
 
 from __future__ import annotations

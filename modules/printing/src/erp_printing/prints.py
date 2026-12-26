@@ -35,11 +35,14 @@ __all__ = [
     "PRINT_JOB",
     "WAIT_MINUTES",
     "FailureReason",
+    "PrintStoppedError",
     "claim_print",
     "end_overdue",
     "end_print",
+    "end_waiting",
     "forget_orphaned_input",
     "keep_input",
+    "take_input",
 ]
 
 logger = logging.getLogger(__name__)
@@ -148,6 +151,20 @@ async def claim_print(
     return row, None if content is None else json.loads(content)
 
 
+class PrintStoppedError(Exception):
+    """What the print shows was taken away while it waited or was being made."""
+
+
+async def take_input(connection: Any, *, tenant_id: UUID, print_id: UUID) -> None:
+    """Delete the input of a print whose file is ready, right before storing it.
+
+    Whoever deletes the input decides: :func:`end_waiting` cannot change a row
+    the worker holds, but once it took the input, no file may appear any more.
+    """
+    if await delete(connection, PRINT_INPUT, print_id, tenant_id=tenant_id) is None:
+        raise PrintStoppedError
+
+
 async def end_print(
     connection: Any, table: Table, *, print_id: UUID, tenant_id: UUID, values: dict[str, Any]
 ) -> None:
@@ -169,29 +186,50 @@ async def end_overdue(
     """End the prints (or the one) that waited longer than :data:`WAIT_MINUTES`.
 
     An attempt that is cut off, by a timeout or because the worker died, is
-    rolled back and cannot write down that it failed. A print the worker is
-    busy with right now is locked and left alone.
+    rolled back and cannot write down that it failed.
     """
+    ended = await _give_up(
+        connection, table, tenant_id=tenant_id, minutes=WAIT_MINUTES, print_id=print_id
+    )
+    if ended:
+        logger.warning("%d print(s) in %s waited too long and failed", len(ended), table.name)
+    return ended
+
+
+async def end_waiting(connection: Any, *, tenant_id: UUID) -> None:
+    """End every print of the tenant that has no file yet, and forget what they show.
+
+    For anonymization (the ``printing.end_waiting`` feature): a print of
+    another document can show the person too, so all of them end. One that a
+    worker is making right now stops in :func:`take_input`.
+    """
+    for table in (PRINT_JOB, PRINT_BATCH):
+        await _give_up(connection, table, tenant_id=tenant_id, minutes=0)
+    await delete_where(connection, PRINT_INPUT, {}, tenant_id=tenant_id)
+
+
+async def _give_up(
+    connection: Any, table: Table, *, tenant_id: UUID, minutes: int, print_id: UUID | None = None
+) -> list[UUID]:
+    """End what waited for ``minutes``; what a worker is busy with is locked and left alone."""
     rows = await connection.fetch(
         f"SELECT id FROM {table.name}"  # noqa: S608 - one of the two tables above
         " WHERE tenant_id = $1 AND status IN ('queued', 'rendering') AND deleted_at IS NULL"
-        " AND created_at < now() - make_interval(mins => $2)"
+        " AND created_at <= now() - make_interval(mins => $2)"
         " AND ($3::uuid IS NULL OR id = $3) FOR UPDATE SKIP LOCKED",
         tenant_id,
-        WAIT_MINUTES,
+        minutes,
         print_id,
     )
     ended = [UUID(str(row["id"])) for row in rows]
-    for overdue in ended:
+    for waiting in ended:
         await end_print(
             connection,
             table,
-            print_id=overdue,
+            print_id=waiting,
             tenant_id=tenant_id,
             values={"status": "failed", "error": "expired"},
         )
-    if ended:
-        logger.warning("%d print(s) in %s waited too long and failed", len(ended), table.name)
     return ended
 
 
