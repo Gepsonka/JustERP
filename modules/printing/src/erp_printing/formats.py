@@ -18,6 +18,7 @@ from uuid import UUID, uuid4
 
 import asyncpg
 from erp_core import errors
+from erp_core.child_process import ChildBusyError
 from erp_core.metadata.compiler import get_compiled_entity
 from erp_core.sdk import (
     NOW,
@@ -29,15 +30,19 @@ from erp_core.sdk import (
     write_hooks,
 )
 
-from erp_printing.sandbox import PrintTemplateError, validate_templates_async
-from erp_printing.service import PRINT_FORMAT, PRINT_FORMAT_VERSION
+from erp_printing.rendering import stopped_problem, waiting_request
+from erp_printing.sandbox import (
+    PrintTemplateError,
+    TemplateStoppedError,
+    validate_templates_async,
+)
+from erp_printing.service import PRINT_FORMAT, PRINT_FORMAT_VERSION, TEMPLATE_PARTS
 
 __all__ = [
     "ONE_DEFAULT",
     "ORIENTATIONS",
     "PAPER_SIZES",
     "PRINT_FORMAT_KEY",
-    "TEMPLATE_PARTS",
     "VERSIONED",
     "check_format",
     "check_format_document",
@@ -53,13 +58,6 @@ ONE_DEFAULT: Final = "uq_print_format_one_default"
 PAPER_SIZES: Final = ("A3", "A4", "A5", "Letter", "Legal", "Custom")
 ORIENTATIONS: Final = ("portrait", "landscape")
 
-TEMPLATE_PARTS: Final = (
-    "template",
-    "header_html",
-    "footer_html",
-    "header_first_page_html",
-    "footer_first_page_html",
-)
 #: Everything that decides what a print looks like. A change to one of them is
 #: a new version, a version holds all of them, and restoring one sets them all.
 VERSIONED: Final = (
@@ -83,7 +81,7 @@ def new_format_name() -> str:
     return f"PRINTF-{uuid4().hex}"
 
 
-async def check_format(values: Mapping[str, Any]) -> None:
+async def check_format(values: Mapping[str, Any], *, tenant_id: UUID) -> None:
     """Refuse an impossible paper size and templates that do not compile.
 
     ``values`` may be a part of a format; only what it has is checked. The
@@ -109,7 +107,9 @@ async def check_format(values: Mapping[str, Any]) -> None:
         )
     templates = [str(values[part]) for part in TEMPLATE_PARTS if values.get(part)]
     try:
-        await validate_templates_async(*templates)
+        await validate_templates_async(*templates, caller=waiting_request(tenant_id))
+    except (TemplateStoppedError, ChildBusyError) as exc:
+        raise stopped_problem(exc) from exc
     except PrintTemplateError as exc:
         raise errors.ValidationError(f"invalid template: {exc}") from exc
 
@@ -124,7 +124,7 @@ async def check_format_document(doc: dict[str, Any], ctx: Any) -> None:
             f"unknown entity {entity_key!r}",
             field_errors=[{"field": "entity_key", "message": "unknown entity"}],
         ) from exc
-    await check_format(doc)
+    await check_format(doc, tenant_id=ctx.tenant_id)
 
 
 _VERSION_SQL: Final = (
