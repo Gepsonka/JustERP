@@ -26,6 +26,8 @@ from erp_core.hooks import (
     get_hooks,
     hook,
 )
+from erp_core.modules.features import FeaturesView
+from erp_core.services import ServiceRegistry
 
 
 class SaleDoc:
@@ -48,6 +50,22 @@ class FakeHookContext(HookContext):
         self.sudo_calls: list[str] = []
         self._store: dict[tuple[str, Any], Any] = {}
         self._settings_docs: dict[str, dict[str, Any]] = {}
+
+    @property
+    def provided_fields(self) -> frozenset[str]:
+        return frozenset()
+
+    @property
+    def amended_from(self) -> Mapping[str, Any] | None:
+        return None
+
+    @property
+    def features(self) -> FeaturesView:
+        raise NotImplementedError
+
+    @property
+    def services(self) -> ServiceRegistry:
+        return ServiceRegistry()
 
     def seed(self, entity: str, document_id: Any, doc: Any) -> None:
         self._store[(entity, document_id)] = doc
