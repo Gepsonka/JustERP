@@ -42,6 +42,7 @@ import typer
 from erp_core.data import insert
 from erp_core.data.publish import publishing_transaction
 from erp_core.db import CheckedConnection, resolve_database_url
+from erp_core.error_text import error_message
 from erp_core.identity import IDENTITY_DATABASE_SUFFIX, identity_database_url
 from erp_core.kernel.schema.writes import write_table
 from erp_core.schema import DIALECT
@@ -289,7 +290,7 @@ async def apply_platform_migrations(
                     )
             except asyncpg.PostgresError as exc:
                 raise PlatformMigrationError(
-                    f"migration {migration.path.name!r} failed: {exc}"
+                    f"migration {migration.path.name!r} failed: {error_message(exc)}"
                 ) from exc
             result.applied.append(migration.path.name)
             if progress is not None:

@@ -133,7 +133,7 @@
       "minimum": 0,
       "maximum": 3600
     },
-    "workerLogLevel": {
+    "logLevel": {
       "type": "string",
       "enum": ["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
     },

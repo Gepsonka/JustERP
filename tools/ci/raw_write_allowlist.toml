@@ -62,6 +62,12 @@ findings = 1
 
 [[allow]]
 path = "packages/erp-core/src/erp_core/queue.py"
+scope = "extend"
+reason = "Renewing a claim is one UPDATE that matches the message against its own claim count and pushes the visibility on the wall clock, which the typed write API cannot express."
+findings = 1
+
+[[allow]]
+path = "packages/erp-core/src/erp_core/queue.py"
 scope = "release"
 reason = "Releasing claims is one UPDATE that matches each message against its own claim count and sets the visibility on the wall clock, which the typed write API cannot express."
 findings = 1

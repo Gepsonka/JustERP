@@ -14,6 +14,7 @@ from erp_core.identity import close_sidecar_client
 from erp_core.jobs import get_jobs, get_schedules
 from erp_core.kernel.access_guards import register_kernel_guards
 from erp_core.kernel.audit import register_kernel_audit
+from erp_core.logs import configure_logging
 from erp_core.metadata.compiler import start_meta_invalidation_listener
 from erp_core.modules.discovery import discover_modules
 from erp_core.modules.registration import register_modules
@@ -26,7 +27,6 @@ import erp_worker.ledger  # registers the ledger rebuild schedule
 import erp_worker.maintenance  # registers the audit schedule
 import erp_worker.workflow_sla  # noqa: F401  (registers the workflow SLA schedule)
 from erp_worker.dispatcher import DispatcherSettings, run_forever
-from erp_worker.logs import configure_logging
 from erp_worker.runner import RunnerSettings, run_forever_runner
 from erp_worker.scheduler import SchedulerSettings, run_forever_scheduler
 from erp_worker.shutdown import Shutdown, ShutdownSettings

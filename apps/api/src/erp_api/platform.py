@@ -44,6 +44,7 @@ from erp_core.data import (
 )
 from erp_core.db import CheckedConnection, CommitOutcomeUnknownError, settled_transaction
 from erp_core.deps import RequestContext, bearer_scheme, get_verifier
+from erp_core.error_text import error_text
 from erp_core.kernel.schema.writes import kernel_table
 from erp_core.metadata.sync import INSTALLED_MODULE
 from erp_core.modules.activation import plan_disable
@@ -1161,7 +1162,7 @@ async def _run_module_job(
         finally:
             await conn.execute("select pg_advisory_unlock($1)", PLATFORM_MODULE_LOCK_KEY)
     except Exception as exc:
-        safe = f"{type(exc).__name__}: {exc}"
+        safe = error_text(exc)
         logger.warning("platform job %s (%s %s) failed: %s", job_id, operation, module, safe)
         try:
             await _set_job(conn, job_id, state="failed", error=safe[:2000], finish=True)
