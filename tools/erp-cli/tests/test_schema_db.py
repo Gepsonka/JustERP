@@ -1065,11 +1065,18 @@ def test_a_revision_of_the_kernel_restores_what_was_dropped(repo: Repo) -> None:
 def test_regenerating_the_kernel_migration_gives_the_committed_file(repo: Repo) -> None:
     migrations = repo.root / "db" / "migrations"
     committed = (migrations / "0002_kernel_tables.sql").read_bytes()
+    # What later migrations changed since; the rest must match byte for byte.
+    dropped_by_0006 = (
+        b",\n    CONSTRAINT ck_dead_letters_queue"
+        b" CHECK (queue IN ('default', 'long', 'events', 'webhooks'))"
+    )
+    assert committed.count(dropped_by_0006) == 1
+    expected = committed.replace(dropped_by_0006, b"")
     for path in migrations.glob("*.sql"):
         if not path.name.startswith("0001_"):
             path.unlink()
     result = repo.run("revision", "core", "-m", "kernel_tables")
-    assert (migrations / "0002_kernel_tables.sql").read_bytes() == committed
+    assert (migrations / "0002_kernel_tables.sql").read_bytes() == expected
     # Only the default partition is left: partitions are written by hand.
     assert result.exit_code == 1
     left = result.output.partition("'+' metadata):")[2]
