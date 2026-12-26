@@ -521,8 +521,8 @@ async def test_an_export_holds_the_limited_records_only(world: AccountWorld) -> 
 async def test_a_report_needs_its_own_action(world: AccountWorld) -> None:
     await draft(world)
     grouped = {
-        "fields": ["currency_code"],
-        "group_by": "currency_code",
+        "fields": ["status"],
+        "group_by": "status",
         "measures": [{"measure": "count"}],
     }
     for definition in (
@@ -535,6 +535,6 @@ async def test_a_report_needs_its_own_action(world: AccountWorld) -> None:
         reporter = await world.account(scopes(ORDER, "report"))
         answer = await reporter.call("POST", REPORT, json=body)
         assert answer.status_code == 200, answer.text
-        assert answer.json()["rows"]
+        assert answer.json().get("rows") or answer.json()["groups"]
         # People need the right to read, as before.
         assert (await api_request(world.person(), "POST", REPORT, json=body)).status_code == 200

@@ -1655,6 +1655,45 @@
         "title": "InviteIn",
         "type": "object"
       },
+      "IssuedSecretOut": {
+        "description": "The one answer that holds the secret.",
+        "properties": {
+          "client_id": {
+            "format": "uuid",
+            "title": "Client Id",
+            "type": "string"
+          },
+          "client_secret": {
+            "title": "Client Secret",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "client_id",
+          "client_secret",
+          "expires_at"
+        ],
+        "title": "IssuedSecretOut",
+        "type": "object"
+      },
       "JobOut": {
         "properties": {
           "created_at": {
@@ -1881,6 +1920,32 @@
           "amounts"
         ],
         "title": "LedgerConfig",
+        "type": "object"
+      },
+      "LimitModel": {
+        "additionalProperties": false,
+        "description": "The only records of one type the account works with, such as one company.",
+        "properties": {
+          "entity": {
+            "title": "Entity",
+            "type": "string"
+          },
+          "values": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Values",
+            "type": "array"
+          }
+        },
+        "required": [
+          "entity",
+          "values"
+        ],
+        "title": "LimitModel",
         "type": "object"
       },
       "MatrixCellSave": {
@@ -2789,6 +2854,46 @@
         "title": "ProvidedEntityOut",
         "type": "object"
       },
+      "RecordTypeOut": {
+        "description": "A record type and what the caller may give an account on it.",
+        "properties": {
+          "actions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
+          "entity": {
+            "title": "Entity",
+            "type": "string"
+          },
+          "field_levels": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Field Levels",
+            "type": "array"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "module": {
+            "title": "Module",
+            "type": "string"
+          }
+        },
+        "required": [
+          "entity",
+          "module",
+          "label",
+          "actions",
+          "field_levels"
+        ],
+        "title": "RecordTypeOut",
+        "type": "object"
+      },
       "RepointRequest": {
         "additionalProperties": false,
         "description": "Re-point an orphaned customization at a live target.\n\n``view_patch`` rows take ``target`` (a view short name or full key);\n``property_override`` rows take ``field`` (a live module-defined field).",
@@ -2988,6 +3093,416 @@
           "filter"
         ],
         "title": "SavedFilter",
+        "type": "object"
+      },
+      "ScopeModel": {
+        "additionalProperties": false,
+        "description": "What the account may do with one record type.",
+        "properties": {
+          "actions": {
+            "description": "Any of read, create, write, delete, submit, cancel, amend, report, export. `read` is always included.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
+          "entity": {
+            "description": "Record type, such as `sales.SalesOrder`.",
+            "title": "Entity",
+            "type": "string"
+          },
+          "field_levels": {
+            "default": [],
+            "description": "Field levels above 0 the account may use as well.",
+            "items": {
+              "type": "integer"
+            },
+            "title": "Field Levels",
+            "type": "array"
+          }
+        },
+        "required": [
+          "entity",
+          "actions"
+        ],
+        "title": "ScopeModel",
+        "type": "object"
+      },
+      "ScopeOptionsOut": {
+        "description": "What the caller may put into scopes.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RecordTypeOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "ScopeOptionsOut",
+        "type": "object"
+      },
+      "SecretIssue": {
+        "additionalProperties": false,
+        "description": "How a new secret takes over from the one before.",
+        "properties": {
+          "expires_in_days": {
+            "anyOf": [
+              {
+                "maximum": 3650.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the new secret ends. Never by default.",
+            "title": "Expires In Days"
+          },
+          "overlap_hours": {
+            "default": 24,
+            "description": "How long the secret before this one still works. 0 ends it at once.",
+            "maximum": 720.0,
+            "minimum": 0.0,
+            "title": "Overlap Hours",
+            "type": "integer"
+          }
+        },
+        "title": "SecretIssue",
+        "type": "object"
+      },
+      "SecretOut": {
+        "description": "A secret that works now. Only its last characters are known.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "created_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Name"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "hint": {
+            "title": "Hint",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          }
+        },
+        "required": [
+          "id",
+          "hint",
+          "created_at",
+          "created_by",
+          "created_by_name",
+          "expires_at",
+          "last_used_at"
+        ],
+        "title": "SecretOut",
+        "type": "object"
+      },
+      "ServiceAccountCreate": {
+        "additionalProperties": false,
+        "description": "A new account. Without scopes it can sign in and do nothing.",
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "limits": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/LimitModel"
+            },
+            "title": "Limits",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "scopes": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ScopeModel"
+            },
+            "title": "Scopes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "ServiceAccountCreate",
+        "type": "object"
+      },
+      "ServiceAccountListOut": {
+        "description": "Every account of the tenant.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ServiceAccountOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "ServiceAccountListOut",
+        "type": "object"
+      },
+      "ServiceAccountOut": {
+        "description": "An account as administrators see it.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "granted_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Granted By"
+          },
+          "granted_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Granted By Name"
+          },
+          "id": {
+            "description": "Also the `client_id` to sign in with.",
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "limits": {
+            "items": {
+              "$ref": "#/components/schemas/LimitModel"
+            },
+            "title": "Limits",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "not_in_effect": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "description": "Per record type, what the scopes name but the account can't do now, because somebody who answers for it may not do it (any more).",
+            "title": "Not In Effect",
+            "type": "object"
+          },
+          "scopes": {
+            "items": {
+              "$ref": "#/components/schemas/ScopeModel"
+            },
+            "title": "Scopes",
+            "type": "array"
+          },
+          "secrets": {
+            "items": {
+              "$ref": "#/components/schemas/SecretOut"
+            },
+            "title": "Secrets",
+            "type": "array"
+          },
+          "user_id": {
+            "description": "Who the history names for the account's changes.",
+            "format": "uuid",
+            "title": "User Id",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "user_id",
+          "name",
+          "description",
+          "enabled",
+          "scopes",
+          "limits",
+          "granted_by",
+          "granted_by_name",
+          "not_in_effect",
+          "secrets",
+          "created_at",
+          "version"
+        ],
+        "title": "ServiceAccountOut",
+        "type": "object"
+      },
+      "ServiceAccountPatch": {
+        "additionalProperties": false,
+        "description": "What is left out stays. `version` is the one you read.",
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled"
+          },
+          "limits": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LimitModel"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limits"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "scopes": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ScopeModel"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scopes"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "title": "ServiceAccountPatch",
         "type": "object"
       },
       "SessionOut": {
@@ -5680,6 +6195,362 @@
         "summary": "Update Role",
         "tags": [
           "access"
+        ]
+      }
+    },
+    "/api/v1/access/service-accounts": {
+      "get": {
+        "description": "Every account that is not deleted, by name. Secrets are never shown again.",
+        "operationId": "list_service_accounts_api_v1_access_service_accounts_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceAccountListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List the service accounts",
+        "tags": [
+          "service accounts"
+        ]
+      },
+      "post": {
+        "description": "Create an account. It can't sign in until you issue a secret for it.",
+        "operationId": "create_service_account_api_v1_access_service_accounts_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServiceAccountCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceAccountOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create a service account",
+        "tags": [
+          "service accounts"
+        ]
+      }
+    },
+    "/api/v1/access/service-accounts/record-types": {
+      "get": {
+        "description": "The record types a scope can name, each with the actions you hold yourself.",
+        "operationId": "list_record_types_api_v1_access_service_accounts_record_types_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScopeOptionsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List what you can give an account",
+        "tags": [
+          "service accounts"
+        ]
+      }
+    },
+    "/api/v1/access/service-accounts/{account_id}": {
+      "delete": {
+        "description": "Delete an account and its secrets for good. The history keeps its name.",
+        "operationId": "delete_service_account_api_v1_access_service_accounts__account_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Account Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete a service account",
+        "tags": [
+          "service accounts"
+        ]
+      },
+      "get": {
+        "description": "One account with its scopes, limits and live secrets.",
+        "operationId": "read_service_account_api_v1_access_service_accounts__account_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Account Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceAccountOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Read a service account",
+        "tags": [
+          "service accounts"
+        ]
+      },
+      "patch": {
+        "description": "Change an account; it holds from the account's next request.\n\nSaving scopes or limits, or enabling the account, needs every right its\nscopes give, not only the new ones.",
+        "operationId": "change_service_account_api_v1_access_service_accounts__account_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Account Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServiceAccountPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceAccountOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Change a service account",
+        "tags": [
+          "service accounts"
+        ]
+      }
+    },
+    "/api/v1/access/service-accounts/{account_id}/secrets": {
+      "post": {
+        "description": "Issue a secret; it is shown only in this answer.\n\nThe secret before it works for `overlap_hours` more, so that you can change\nthe program over. An account has at most two at a time.",
+        "operationId": "issue_service_account_secret_api_v1_access_service_accounts__account_id__secrets_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Account Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SecretIssue"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuedSecretOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Issue a secret",
+        "tags": [
+          "service accounts"
+        ]
+      }
+    },
+    "/api/v1/access/service-accounts/{account_id}/secrets/{secret_id}": {
+      "delete": {
+        "description": "End a secret and every token made with it, at once.",
+        "operationId": "revoke_service_account_secret_api_v1_access_service_accounts__account_id__secrets__secret_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Account Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "secret_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Secret Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Revoke a secret",
+        "tags": [
+          "service accounts"
         ]
       }
     },
