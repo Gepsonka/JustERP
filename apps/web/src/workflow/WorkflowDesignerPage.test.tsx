@@ -91,12 +91,17 @@ describe("<WorkflowDesignerPage>", () => {
       }),
     );
     openDesigner();
+    expect(await screen.findByRole("note")).toHaveTextContent("Your workflow works without it.");
     await userEvent.click(
       await screen.findByRole("button", { name: "Add Reject: Pending → Rejected" }),
     );
     expect(screen.queryByRole("note")).not.toBeInTheDocument();
     const [draftLock] = screen.getAllByRole("checkbox", { name: "Nobody edits in this state" });
+    const [draftRoles] = screen.getAllByLabelText("Edit roles (comma-separated)");
+    expect(draftRoles).toHaveAttribute("placeholder", "e.g. Purchase User, Purchase Manager");
     await userEvent.click(draftLock!);
+    expect(draftRoles).toBeDisabled();
+    expect(draftRoles).not.toHaveAttribute("placeholder");
     await userEvent.click(screen.getByRole("button", { name: "Save workflow" }));
     expect(await screen.findByText("Workflow saved.")).toBeInTheDocument();
     expect(saved!.transitions.at(-1)).toMatchObject({
@@ -106,5 +111,25 @@ describe("<WorkflowDesignerPage>", () => {
     });
     expect(saved!.states.at(-1)).toMatchObject({ name: "Rejected", edit_roles: ["Clerk"] });
     expect(saved!.states[0]).toMatchObject({ name: "Draft", edit_roles: [] });
+  });
+
+  it("does not call a blocked workflow working beside the steps it offers", async () => {
+    const base: WorkflowDefinition = {
+      ...WORKFLOW,
+      transitions: [
+        ...WORKFLOW.transitions,
+        { name: "Revise", from: "Pending", to: "Draft", roles: ["Clerk"] },
+      ],
+    };
+    server.use(
+      http.get(`/api/v1/meta/${ENTITY}/workflow`, () =>
+        HttpResponse.json(answer("locks x_gone", base)),
+      ),
+    );
+    openDesigner();
+    const note = await screen.findByRole("note");
+    expect(note).toHaveTextContent("The module also offers a step");
+    expect(note).not.toHaveTextContent("works without it");
+    expect(screen.getByRole("alert")).toHaveTextContent("locks x_gone");
   });
 });

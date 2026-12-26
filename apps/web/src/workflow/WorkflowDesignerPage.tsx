@@ -391,7 +391,10 @@ export function WorkflowDesignerPage(): JSX.Element {
           )}
           {offered.length > 0 && (
             <div role="note" className="rounded-md border border-border bg-card p-3 text-sm">
-              <p>{t("workflow.offers.hint")}</p>
+              <p>
+                {t("workflow.offers.hint")}
+                {response?.orphan_reason == null && <> {t("workflow.offers.optional")}</>}
+              </p>
               <div className="mt-2 flex flex-wrap gap-2">
                 {offered.map((step) => (
                   <Button
@@ -505,7 +508,9 @@ export function WorkflowDesignerPage(): JSX.Element {
                         id={`state-edit-${index}`}
                         value={state.edit_roles_text}
                         disabled={state.edit_locked}
-                        placeholder={t("workflow.roles_placeholder")}
+                        placeholder={
+                          state.edit_locked ? undefined : t("workflow.roles_placeholder")
+                        }
                         onChange={(event) =>
                           setStates((prev) =>
                             prev.map((item, at) =>

@@ -31,6 +31,7 @@ import { CustomFieldForm, type CustomFieldSubmit } from "./CustomFieldForm.js";
 import { FieldManager } from "./FieldManager.js";
 import { FormLayoutEditor } from "./FormLayoutEditor.js";
 import { OrphanPanel } from "./OrphanPanel.js";
+import { WorkflowNotice } from "./WorkflowNotice.js";
 
 export interface CustomizeDialogProps {
   entity: string;
@@ -199,6 +200,7 @@ export function CustomizeDialog({
             </TabsContent>
             <TabsContent value="overrides">
               <div className="flex flex-col gap-6">
+                <WorkflowNotice entity={entity} />
                 <section aria-label={t("custom.dialog.overrides_label")}>
                   <h3 className="mb-2 text-sm font-semibold">
                     {t("custom.dialog.overrides_title")}
