@@ -364,6 +364,22 @@ async def test_the_value_is_compared_in_the_base_currency(shop: dict[str, Any]) 
     assert await _who_approves(shop, forint) == "manager"
 
 
+async def test_an_emptied_rate_and_currency_are_looked_up_again(shop: dict[str, Any]) -> None:
+    """The hooks fill what the person emptied on purpose; a date stays empty (#449)."""
+    await _quote(shop, "EUR", "1.2")
+    line = _line(shop, "1", "90000")
+    order = await _order(
+        shop, line, currency_code="EUR", exchange_rate="1.19", required_by_date="2026-03-01"
+    )
+    changed = await _patch(shop, order, exchange_rate=None, required_by_date=None)
+    assert changed.status_code == 200, changed.text
+    order = changed.json()
+    assert (order["exchange_rate"], order["required_by_date"]) == ("1.200000", None)
+    changed = await _patch(shop, order, currency_code=None)
+    assert changed.status_code == 200, changed.text
+    assert (changed.json()["currency_code"], changed.json()["exchange_rate"]) == ("USD", None)
+
+
 async def test_an_order_names_the_base_currency_unless_it_says_otherwise(
     shop: dict[str, Any],
 ) -> None:
