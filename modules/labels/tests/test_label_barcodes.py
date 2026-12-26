@@ -58,7 +58,11 @@ def test_bad_ean13_is_refused(value: str, reason: str) -> None:
 
 
 def test_code128_refuses_what_it_cannot_hold() -> None:
-    for value, reason in (("Tűző", "code128_characters"), ("A" * 81, "barcode_too_long")):
+    for value, reason in (
+        ("Tűző", "code128_characters"),
+        ("A\x01", "code128_characters"),
+        ("A" * 81, "barcode_too_long"),
+    ):
         with pytest.raises(BarcodeError) as caught:
             encode("code128", value)
         assert caught.value.code == reason

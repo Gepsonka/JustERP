@@ -57,6 +57,23 @@ def test_too_many_marks_are_refused(monkeypatch: pytest.MonkeyPatch) -> None:
         make(POSTER, "pdf", rows=2)
 
 
+def test_long_values_and_large_text_count_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    template = definition(
+        {"id": "t", "type": "field", "value": "doc.x", "width": 100, "height": 50, "font_size": 60}
+    )
+    label = layout_label(template, stock(100, 50), {"t": "Csavar"})
+    Budget(seconds=60, dots_per_mm=8.0).add(label, {"t": "Csavar"})
+    with monkeypatch.context() as patched:
+        patched.setattr("erp_labels.limits._MAX_MARKS", 1000)
+        Budget(seconds=60, dots_per_mm=None).add(label, {"t": "x" * 900})
+        with pytest.raises(TooHeavyError):
+            Budget(seconds=60, dots_per_mm=None).add(label, {"t": "x" * 1001})
+    # About 70 x 25 mm of letters are more than 50 000 dots.
+    monkeypatch.setattr("erp_labels.limits._MAX_DOTS", 50_000)
+    with pytest.raises(TooHeavyError):
+        Budget(seconds=60, dots_per_mm=8.0).add(label, {})
+
+
 @pytest.mark.parametrize("output", ["zpl", "pdf"])
 def test_file_size_is_limited(output: str, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("erp_labels.limits.MAX_BYTES", 5_000)

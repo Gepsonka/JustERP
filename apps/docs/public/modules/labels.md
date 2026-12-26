@@ -45,8 +45,10 @@ rows you do not need to `0`.
 
 ### A partly used sheet
 
-For label sheets the dialog shows a small drawing of the sheet. Click the
-first label that is still there: printing starts at that place, row by row.
+For label sheets the dialog asks for the **First free label** and shows a small
+drawing of the sheet. Type the number of the first label that is still there,
+counted row by row, or click it in the drawing. On a phone the drawing only
+shows which label the number means.
 
 Print sheets at 100 % size. "Fit to page" in the print dialog of the PDF
 viewer moves every label.
@@ -167,15 +169,18 @@ still does not fit is cut off, with a warning.
 
 ## Who may do what
 
-| To                             | A role needs                                                                      |
-| ------------------------------ | --------------------------------------------------------------------------------- |
-| Print labels                   | **Print** on Label Template, and **Read** and **Print** on the document           |
-| Change templates               | **Write** on Label Template (**Create** and **Delete** for new and unwanted ones) |
-| Change label sizes             | **Write**, **Create** and **Delete** on Label Stock                               |
-| See the print log of everybody | **Write** on Label Template                                                       |
+| To                             | A role needs                                                                          |
+| ------------------------------ | ------------------------------------------------------------------------------------- |
+| Print labels                   | **Read** and **Print** on Label Template and on the document, **Read** on Label Stock |
+| Change templates               | **Write** on Label Template (**Create** and **Delete** for new and unwanted ones)     |
+| Change label sizes             | **Write**, **Create** and **Delete** on Label Stock                                   |
+| See the print log of everybody | **Write** on Label Template                                                           |
 
-Tenant Admin and Stock Manager manage templates and sizes. The user roles of
-stock, purchasing and sales can print.
+Tenant Admin and Stock Manager manage templates and sizes. The manager and user
+roles of stock, purchasing and sales may print with every template, so for them
+the document decides: whoever may read and print an item can print its label.
+Any other role, for example one you made yourself, first needs **Read** and
+**Print** on Label Template and **Read** on Label Stock.
 
 A label never shows more than the person who prints it may see. A field that is
 hidden from them stays empty, also when it comes from a linked document, and

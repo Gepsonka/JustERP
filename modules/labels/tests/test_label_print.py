@@ -86,6 +86,19 @@ async def test_stock_entry_gives_its_lines_with_the_quantity_rounded_up(shop: Sh
     assert found["rows"][1]["title"].endswith(" / 2: Őszi űrszelvény shop")
 
 
+async def test_suggested_copies_stay_within_the_limit(shop: Shop) -> None:
+    await shop.admin_connection.execute(
+        "UPDATE inventory.stock_entry_line SET qty = 1000.5 WHERE id = $1", uuid.UUID(shop.lines[0])
+    )
+    body = {
+        "entity": "inventory.StockEntry",
+        "template": "inventory.stock_entry",
+        "document_ids": [shop.entry],
+    }
+    found = await call(shop.worker, "POST", f"{API}/rows", status=200, json=body)
+    assert [row["copies"] for row in found["rows"]] == [found["max_copies"], 3] == [1000, 3]
+
+
 # -- Preview and file -----------------------------------------------------------
 
 
@@ -135,6 +148,14 @@ async def test_preview_checks_every_row_not_only_the_shown_one(shop: Shop) -> No
     assert issues(preview) == [("overflow", "name", 0), ("overflow", "name", 1)]
 
 
+async def test_preview_shows_the_row_that_was_asked_for(shop: Shop) -> None:
+    rows = [{"document_id": item} for item in shop.items]
+    for show, code in enumerate(("CSAV-1", "ANYA-2")):
+        request = shop.request(rows=rows, show=show)
+        preview = await call(shop.worker, "POST", f"{API}/preview", status=200, json=request)
+        assert scan(picture(preview)) == [("Code128", code)]
+
+
 async def test_print_language_follows_the_tenant(shop: Shop) -> None:
     await shop.admin_connection.execute(
         "UPDATE core.tenant SET default_language = 'hu' WHERE id = $1", shop.tenant_id
@@ -177,6 +198,8 @@ async def test_label_does_not_depend_on_who_prints(shop: Shop) -> None:
     )
     data = await print_file(shop, shop.worker, template=key)
     assert "To: db" in pdf_text(data)
+    [logged] = await call(shop.worker, "GET", f"{API}/jobs", status=200)
+    assert logged["template"] == "Own"
 
 
 async def test_barcode_value_is_for_machines(shop: Shop) -> None:
@@ -196,6 +219,29 @@ async def test_barcode_value_is_for_machines(shop: Shop) -> None:
     )
     preview = await call(shop.worker, "POST", f"{API}/preview", status=200, json=request)
     assert scan(picture(preview)) == [("QRCode", "2.5")]
+
+
+async def test_barcode_value_is_never_shortened(shop: Shop) -> None:
+    key = await add_template(
+        shop, {**QR, "id": "note", "value": "doc.description", "width": 48, "height": 48, "y": 1}
+    )
+    request = shop.request(template=key, stock_id=shop.stocks["roll-100x50"])
+
+    async def preview(note: str) -> dict[str, Any]:
+        await shop.admin_connection.execute(
+            "UPDATE inventory.item SET description = $1 WHERE id = $2",
+            note,
+            uuid.UUID(shop.items[0]),
+        )
+        shown: dict[str, Any] = await call(
+            shop.worker, "POST", f"{API}/preview", status=200, json=request
+        )
+        return shown
+
+    longest = "".join(f"{number:05}" for number in range(100))
+    shown = await preview(longest)
+    assert (issues(shown), scan(picture(shown))) == ([], [("QRCode", longest)])
+    assert issues(await preview(f"{longest}1")) == [("barcode_too_long", "note", 0)]
 
 
 async def test_partly_used_sheet(shop: Shop) -> None:
@@ -324,6 +370,49 @@ async def test_deleted_field_is_reported(shop: Shop) -> None:
     assert preview["issues"][0]["params"] == {"field": "shelf"}
 
 
+async def test_deleted_field_of_the_document_of_a_line_is_reported(shop: Shop) -> None:
+    await shop.customize(
+        "inventory.StockEntry", "custom_field", {"name": "dock", "type": "data", "label": "Dock"}
+    )
+    key = await add_template(
+        shop,
+        {**FIELD, "id": "kind", "value": "doc.parent.entry_type"},
+        {**FIELD, "id": "dock", "value": "doc.parent.dock", "y": 8},
+        entity="inventory.StockEntry",
+        rows="lines",
+    )
+    request = shop.request(
+        entity="inventory.StockEntry",
+        template=key,
+        rows=[{"document_id": shop.entry, "row_id": shop.lines[0]}],
+    )
+    assert issues(await call(shop.worker, "POST", f"{API}/preview", status=200, json=request)) == []
+    await shop.admin_connection.execute(
+        "DELETE FROM meta.customization WHERE tenant_id = $1 AND kind = 'custom_field'",
+        shop.tenant_id,
+    )
+    invalidate_all_cached()
+    preview = await call(shop.worker, "POST", f"{API}/preview", status=200, json=request)
+    assert issues(preview) == [("field_missing", "dock", 0)]
+
+
+async def test_removed_line_stops_the_print(shop: Shop) -> None:
+    """Fewer labels than asked for would be noticed only at the shelf."""
+    await shop.admin_connection.execute(
+        "DELETE FROM inventory.stock_entry_line WHERE id = $1", uuid.UUID(shop.lines[1])
+    )
+    request = shop.request(
+        entity="inventory.StockEntry",
+        template="inventory.stock_entry",
+        rows=[{"document_id": shop.entry, "row_id": line} for line in shop.lines],
+    )
+    for route in ("preview", "jobs"):
+        refused = await call(shop.worker, "POST", f"{API}/{route}", status=404, json=request)
+        assert "no longer in its document" in refused["detail"]
+    count = "SELECT count(*) FROM labels.print_job WHERE tenant_id = $1"
+    assert await shop.admin_connection.fetchval(count, shop.tenant_id) == 0
+
+
 async def test_hopeless_print_is_refused_at_once(
     shop: Shop, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -375,7 +464,9 @@ async def test_job_is_the_log_of_who_printed_what(shop: Shop) -> None:
     await run_job(shop.tenant_id, job["id"])
     done = await call(shop.worker, "GET", f"{API}/jobs/{job['id']}", status=200)
     assert (done["status"], done["labels"], done["document_count"]) == ("done", 4, 2)
-    assert (done["template"], done["stock"]) == ("Item label", "50 x 30 mm")
+    # Shipped templates are named in the language of whoever reads the log.
+    assert done["template"] == {"en": "Item label", "hu": "Cikkcímke"}
+    assert done["stock"] == "50 x 30 mm"
     assert done["requested_by"] == "Labels Stock User"
     assert {doc["id"] for doc in done["documents"]} == set(shop.items)
     assert done["size"] > 0
@@ -411,6 +502,19 @@ async def test_second_delivery_does_nothing(shop: Shop) -> None:
     job = await call(shop.worker, "POST", f"{API}/jobs", status=202, json=shop.request())
     assert (await run_job(shop.tenant_id, job["id"]))["status"] == "done"
     assert await run_job(shop.tenant_id, job["id"]) == {"skipped": "already_claimed"}
+
+
+async def test_deleted_job_prints_nothing(shop: Shop, monkeypatch: pytest.MonkeyPatch) -> None:
+    job = await call(shop.worker, "POST", f"{API}/jobs", status=202, json=shop.request())
+    await shop.admin_connection.execute(
+        "UPDATE labels.print_job SET deleted_at = now() WHERE id = $1", uuid.UUID(job["id"])
+    )
+    stored: list[str] = []
+    monkeypatch.setattr(jobs, "_store", lambda key, *_: stored.append(key))
+    assert await run_job(shop.tenant_id, job["id"]) == {"skipped": "already_claimed"}
+    assert stored == []
+    status = "SELECT status FROM labels.print_job WHERE id = $1"
+    assert await shop.admin_connection.fetchval(status, uuid.UUID(job["id"])) == "queued"
 
 
 async def test_label_that_cannot_print_fails_the_job(shop: Shop) -> None:

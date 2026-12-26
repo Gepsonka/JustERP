@@ -45,6 +45,30 @@ def test_labels_on_a_sheet_must_not_overlap() -> None:
         a4_grid(pitch_y_mm=37)
 
 
+HEIGHT = "stock_sheet_height"
+
+
+@pytest.mark.parametrize(
+    ("make", "problem"),
+    [
+        (lambda: a4_grid(columns=4), ("columns", "stock_sheet_width")),
+        (lambda: a4_grid(columns=1, margin_left_mm=150), ("width_mm", "stock_sheet_width")),
+        (lambda: a4_grid(rows=8), ("rows", HEIGHT)),
+        (lambda: stock(63, 99, kind="sheet", margin_top_mm=199), ("height_mm", HEIGHT)),
+        (lambda: a4_grid(pitch_x_mm=60), ("pitch_x_mm", "stock_pitch_x")),
+        (lambda: a4_grid(pitch_y_mm=37), ("pitch_y_mm", "stock_pitch_y")),
+        (lambda: stock(100, 25, columns=3), ("columns", "stock_roll_width")),
+        (lambda: stock(301, 25), ("width_mm", "at_most")),
+        (lambda: stock(50, 4), ("height_mm", "at_least")),
+    ],
+)  # fmt: skip
+def test_wrong_measure_is_reported_at_its_field(make: Any, problem: tuple[str, str]) -> None:
+    with pytest.raises(errors.ValidationError) as caught:
+        make()
+    [found] = caught.value.field_errors
+    assert (found["field"], found["code"]) == (problem[0], f"labels.error.{problem[1]}")
+
+
 def test_roll_width_counts_columns_and_gaps() -> None:
     assert stock(32, 25, columns=3, gap_mm=2).roll_width == 100
     with pytest.raises(errors.ValidationError, match="300 mm wide"):
@@ -72,6 +96,9 @@ def test_bad_definition_is_refused() -> None:
         definition(NAME, sizes={"50x30": {"other": {"x": 1}}})
     with pytest.raises(errors.ValidationError, match="must look like 50x30"):
         definition(NAME, sizes={"small": {"name": {"x": 1}}})
+    for fixed in ({"id": "other"}, {"type": "text"}):
+        with pytest.raises(errors.ValidationError, match="id and type of 'name' are fixed"):
+            definition(NAME, sizes={"50x30": {"name": fixed}})
     # An override is checked like the element itself.
     with pytest.raises(errors.ValidationError, match="font_size"):
         definition(NAME, sizes={"50x30": {"name": {"font_size": "big"}}})

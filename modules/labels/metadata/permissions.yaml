@@ -3,10 +3,11 @@
 #
 # Printing needs `print` on LabelTemplate *and* `read` and `print` on the
 # document itself: the grant here opens the feature, it never widens access to
-# documents. That is why the user roles of the other areas are listed: without
-# them only managers could print. Tenant Admin and Stock Manager manage
-# templates and stock; `write` on LabelTemplate also shows the print log of
-# everybody.
+# documents. The user roles of the other areas are listed because `All` does
+# not include them: it is a role like any other, and a grant for it does
+# nothing until a tenant has the role and gives it to somebody. Tenant Admin
+# and Stock Manager manage templates and stock; `write` on LabelTemplate also
+# shows the print log of everybody.
 permissions:
   - entity: labels.LabelStock
     role: Tenant Admin

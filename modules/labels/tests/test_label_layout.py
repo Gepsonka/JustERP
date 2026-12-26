@@ -131,6 +131,16 @@ def test_text_wraps_at_words() -> None:
     assert second.baseline > first.baseline
 
 
+def test_line_breaks_of_the_value_are_kept() -> None:
+    element = {**FIELD, "wrap": True, "height": 25}
+    assert lines(lay_out(element, "egy\nkettő három")) == ["egy", "kettő három"]
+
+
+def test_words_go_on_behind_the_rest_of_a_broken_one() -> None:
+    label = lay_out({**FIELD, "wrap": True, "height": 25}, "M" * 10 + " alma")
+    assert lines(label) == ["M" * 8, "MM alma"]
+
+
 def test_max_lines_limits_and_reports() -> None:
     element = {**FIELD, "wrap": True, "height": 25}
     value = "egy kettő három négy öt hat hét nyolc kilenc tíz"
@@ -188,8 +198,10 @@ def test_control_characters_never_reach_the_label() -> None:
     assert lines(lay_out(FIELD, "a\x00b\x1bc\u202ed\te")) == ["abcd e"]
 
 
-def test_element_beyond_the_edge_is_reported() -> None:
-    assert codes(lay_out({**BOX, "x": 45})) == [("outside_label", "warning")]
+@pytest.mark.parametrize("place", [{"x": 45}, {"x": -1}, {"y": 25}, {"y": -1}])
+def test_element_beyond_the_edge_is_reported(place: dict[str, float]) -> None:
+    assert codes(lay_out({**BOX, "x": 40, "y": 24})) == []
+    assert codes(lay_out({**BOX, **place})) == [("outside_label", "warning")]
 
 
 CODE = {"type": "barcode", "symbology": "code128", "value": "doc.name", "height": 10}

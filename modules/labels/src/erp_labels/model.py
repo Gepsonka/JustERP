@@ -30,6 +30,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from pydantic_core import PydanticCustomError
 
 __all__ = [
     "MAX_ELEMENTS",
@@ -252,6 +253,12 @@ class Layer(_Strict):
     )
 
 
+def _misfit(code: str, field: str, message: str, **params: float) -> PydanticCustomError:
+    """Measures that contradict each other, reported at the ``field`` to correct."""
+    rounded = {name: round(value, 2) for name, value in params.items()}
+    return PydanticCustomError(f"labels.error.{code}", message, {"field": field, **rounded})
+
+
 class Stock(_Strict):
     """The physical label: a roll of labels or a sheet with a grid."""
 
@@ -276,19 +283,48 @@ class Stock(_Strict):
     def _fits(self) -> Stock:
         if self.kind == "roll":
             if self.roll_width > MAX_ROLL_MM:
-                raise ValueError(f"a roll can be at most {MAX_ROLL_MM} mm wide")
+                raise _misfit(
+                    "stock_roll_width",
+                    "columns",
+                    f"the labels need {self.roll_width:g} mm, a roll can be at most"
+                    f" {MAX_ROLL_MM} mm wide",
+                    needed=self.roll_width,
+                    limit=MAX_ROLL_MM,
+                )
             return self
         page_width, page_height = PAGE_SIZES[self.page_size]
         if self.columns > 1 and self.pitch_x_mm < self.width_mm - EPSILON:
-            raise ValueError("the horizontal pitch must be at least the label width")
+            raise _misfit(
+                "stock_pitch_x",
+                "pitch_x_mm",
+                "the horizontal pitch must be at least the label width",
+                width=self.width_mm,
+            )
         if self.rows > 1 and self.pitch_y_mm < self.height_mm - EPSILON:
-            raise ValueError("the vertical pitch must be at least the label height")
+            raise _misfit(
+                "stock_pitch_y",
+                "pitch_y_mm",
+                "the vertical pitch must be at least the label height",
+                height=self.height_mm,
+            )
         right = self.margin_left_mm + (self.columns - 1) * self.pitch_x_mm + self.width_mm
         bottom = self.margin_top_mm + (self.rows - 1) * self.pitch_y_mm + self.height_mm
         if right > page_width + EPSILON:
-            raise ValueError(f"the columns need {right:g} mm, the sheet is {page_width:g} mm wide")
+            raise _misfit(
+                "stock_sheet_width",
+                "columns" if self.columns > 1 else "width_mm",
+                f"the labels need {right:g} mm, the sheet is {page_width:g} mm wide",
+                needed=right,
+                available=page_width,
+            )
         if bottom > page_height + EPSILON:
-            raise ValueError(f"the rows need {bottom:g} mm, the sheet is {page_height:g} mm high")
+            raise _misfit(
+                "stock_sheet_height",
+                "rows" if self.rows > 1 else "height_mm",
+                f"the labels need {bottom:g} mm, the sheet is {page_height:g} mm high",
+                needed=bottom,
+                available=page_height,
+            )
         return self
 
     @property
@@ -309,15 +345,36 @@ class Stock(_Strict):
         return self.rows * self.columns
 
 
+#: Range errors of pydantic: the limit in their context, and our text for them.
+_RANGES: Final = {
+    "greater_than_equal": ("ge", "labels.error.at_least"),
+    "less_than_equal": ("le", "labels.error.at_most"),
+}
+
+
 def _raise(exc: ValidationError, what: str) -> errors.ValidationError:
     problems = []
-    for item in exc.errors(include_url=False, include_context=False, include_input=False):
+    code, params = None, {}
+    for item in exc.errors(include_url=False, include_input=False):
         # pydantic names the union member too ("elements.0.text.width").
         path = ".".join(str(part) for part in item["loc"])
-        problems.append({"field": path or what, "message": item["msg"]})
+        problem = {"field": path or what, "message": item["msg"]}
+        context = item.get("ctx", {})
+        if item["type"].startswith("labels."):
+            # The check of the whole stock: always the only problem.
+            code = item["type"]
+            params = {name: value for name, value in context.items() if name != "field"}
+            problem.update(field=context["field"], code=code)
+        elif item["type"] in _RANGES:
+            limit, problem["code"] = _RANGES[item["type"]]
+            problem["limit"] = f"{context[limit]:g}"
+        problems.append(problem)
     first = problems[0]
     return errors.ValidationError(
-        f"invalid {what}: {first['field']}: {first['message']}", field_errors=problems
+        f"invalid {what}: {first['field']}: {first['message']}",
+        code=code,
+        params=params,
+        field_errors=problems,
     )
 
 

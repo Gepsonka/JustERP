@@ -56,6 +56,26 @@ The schema `schemas/label.schema.json` completes and checks the file in your
 editor. A file with a mistake is not skipped: reading the templates fails with
 the file and the field in the message, as do the tests of the `labels` module.
 
+## Who can print it
+
+Printing a label needs `read` and `print` on the entity of the template.
+Without the grant the **Print labels** button does not appear. The `labels`
+module cannot give it, so your module must, in its `metadata/permissions.yaml`:
+
+```yaml
+permissions:
+  - entity: inventory.Item
+    role: Stock User
+    permlevel: 0
+    read: true
+    print: true
+```
+
+The role also needs `read` and `print` on `labels.LabelTemplate` and `read` on
+`labels.LabelStock`. The manager and user roles of stock, purchasing and sales
+have them. For another role an administrator adds them on the permissions page;
+your module cannot, because it does not depend on `labels`.
+
 ## One label per document or per line
 
 Without `rows` a document gives one label, and `doc` is the document. With

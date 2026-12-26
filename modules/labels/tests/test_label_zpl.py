@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import re
+from typing import Any
 
 import pytest
 from erp_labels.layout import DOTS_PER_MM, Label, layout_label
 from erp_labels.model import Stock
 from erp_labels.raster import preview_image
-from erp_labels.zpl import render_zpl
-from labels_helpers import definition, read_zpl, scan, stock
+from erp_labels.zpl import _compress_row, render_zpl
+from labels_helpers import _unpack_rows, definition, read_zpl, scan, stock
 from PIL import Image, ImageChops
 
 TEMPLATE = definition(
@@ -131,11 +132,27 @@ def test_number_of_labels_is_exact() -> None:
         assert printed == copies
 
 
-def test_part_beyond_the_label_is_cut_off() -> None:
-    template = definition(
-        {"id": "l", "type": "box", "x": -2, "y": -2, "width": 80, "height": 10, "thickness": 5}
-    )
+CODE = {"id": "l", "type": "barcode", "symbology": "qr", "value": "doc.x", "width": 20}
+
+
+@pytest.mark.parametrize(
+    "element",
+    [
+        {"id": "l", "type": "box", "x": -2, "y": -2, "width": 80, "height": 10, "thickness": 5},
+        {**CODE, "height": 20, "x": -6, "y": -7},
+        {**CODE, "height": 20, "x": 38, "y": 17},
+    ],
+    ids=["box", "code, top left", "code, bottom right"],
+)
+def test_part_beyond_the_label_is_cut_off(element: dict[str, Any]) -> None:
     roll = stock(50, 30)
-    label = layout_label(template, roll, {}, dots_per_mm=8.0)
+    label = layout_label(definition(element), roll, {"l": "ITEM-1"}, dots_per_mm=8.0)
     [(printed, _)] = read_zpl(render_zpl([(label, 1)], roll, 203))
     assert same(printed, preview_image(label, 8.0))
+
+
+@pytest.mark.parametrize("run", [1, 2, 19, 20, 21, 399, 400, 401, 820])
+def test_runs_of_any_length_are_unpacked_again(run: int) -> None:
+    """Rows on the widest labels hold more than 400 equal digits."""
+    row = f"8{'0' * run}1{'F' * run}3"
+    assert _unpack_rows(_compress_row(row), len(row)) == [row]

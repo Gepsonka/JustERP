@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import uuid
 from typing import Any
 
 import pytest
@@ -112,6 +113,23 @@ async def test_module_update_reaches_a_changed_template(
     assert (first["font_size"], first["height"]) == (14, 9)
 
 
+async def test_changes_that_no_longer_fit_leave_the_shipped_template(shop: Shop) -> None:
+    """After a module update the tenant still prints, and learns what is wrong."""
+    saved = await save_item(shop, font_size=14)
+    await shop.admin_connection.execute(
+        "UPDATE labels.label_template SET content ="
+        " jsonb_set(content, '{elements,item_name,font_size}', '\"big\"') WHERE id = $1",
+        uuid.UUID(saved["row_id"]),
+    )
+    found = await call(shop.worker, "GET", f"{API}/templates", status=200)
+    problems = {template["key"]: template["problem"] for template in found}
+    assert "font_size" in problems["inventory.item"]
+    assert problems["inventory.stock_entry"] is None
+    detail = await call(shop.boss, "GET", ITEM, status=200)
+    assert detail["definition"]["elements"][0]["font_size"] == 12
+    await call(shop.worker, "POST", f"{API}/preview", status=200, json=shop.request())
+
+
 async def test_outdated_save_is_refused(shop: Shop) -> None:
     saved = await save_item(shop, font_size=14)
     await save_item(shop, version=saved["version"], font_size=15)
@@ -179,6 +197,24 @@ async def test_template_for_lines_needs_the_document_as_entity(shop: Shop) -> No
     no_rows["definition"]["rows"] = "remarks"
     refused = await call(shop.boss, "POST", f"{API}/templates", status=400, json=no_rows)
     assert "no rows called" in refused["detail"]
+
+
+async def test_field_without_a_text_is_refused_when_saving(shop: Shop) -> None:
+    wrong = body({**NAME, "value": "doc.lines"}, entity="inventory.StockEntry")
+    refused = await call(shop.boss, "POST", f"{API}/templates", status=400, json=wrong)
+    assert "'lines' cannot be printed" in refused["detail"]
+
+
+async def test_changes_belong_to_the_document_of_their_template(shop: Shop) -> None:
+    values = {
+        "title": "Raw",
+        "entity_key": "inventory.StockEntry",
+        "base_key": "inventory.item",
+        "content": {},
+    }
+    path = f"{RESOURCE}.LabelTemplate"
+    refused = await call(shop.boss, "POST", path, status=400, json=values)
+    assert "inventory.item is a label for inventory.Item" in refused["detail"]
 
 
 async def test_generic_write_path_checks_the_content_too(shop: Shop) -> None:
@@ -291,6 +327,23 @@ async def test_impossible_stock_is_refused_on_create_and_change(shop: Shop) -> N
     current = await call(shop.boss, "GET", a4, status=200)
     change = {"columns": 4, "version": current["version"]}
     await call(shop.boss, "PATCH", a4, status=400, json=change)
+
+
+async def test_stock_problem_is_told_at_its_field_in_the_readers_language(shop: Shop) -> None:
+    path = f"{RESOURCE}.LabelStock/{shop.stocks['a4-65']}"
+    current = await call(shop.boss, "GET", path, status=200)
+    hungarian = {"Accept-Language": "hu"}
+    change = {"columns": 6, "page_size": "Letter", "version": current["version"]}
+    refused = await call(shop.boss, "PATCH", path, status=400, json=change, headers=hungarian)
+    text = "A címkékhez 245,85 mm kell, de az ív csak 215,9 mm széles."
+    assert refused["detail"] == text
+    assert [(e["field"], e["message"]) for e in refused["errors"]] == [("columns", text)]
+    change = {"width_mm": "301", "height_mm": "2", "version": current["version"]}
+    refused = await call(shop.boss, "PATCH", path, status=400, json=change, headers=hungarian)
+    assert [(e["field"], e["message"]) for e in refused["errors"]] == [
+        ("width_mm", "Legfeljebb 300."),
+        ("height_mm", "Legalább 5."),
+    ]
 
 
 async def test_deleted_size_does_not_come_back_with_the_next_install(shop: Shop) -> None:

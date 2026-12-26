@@ -54,6 +54,7 @@ from erp_labels.service import (
     preview_png,
     sample_values,
 )
+from erp_labels.shipped import shipped_templates
 from erp_labels.store import (
     LABEL_TEMPLATE,
     Template,
@@ -266,7 +267,7 @@ class JobOut(BaseModel):
     id: UUID
     status: Literal["queued", "rendering", "done", "failed"]
     entity: str
-    template: str
+    template: LocalText
     stock: str
     format: Literal["pdf", "zpl"]
     dpi: int | None = None
@@ -600,9 +601,9 @@ async def print_labels(
 
 #: Every log query starts here; the first parameter is the tenant.
 _JOBS = (
-    "SELECT j.id, j.status, j.entity_key, j.template_title, j.stock_title, j.format, j.dpi,"
-    " j.label_count, j.document_ids, j.requested_by, j.created_at, j.finished_at, j.error,"
-    " j.result_size, u.display_name"
+    "SELECT j.id, j.status, j.entity_key, j.template_key, j.template_title, j.stock_title,"
+    " j.format, j.dpi, j.label_count, j.document_ids, j.requested_by, j.created_at,"
+    " j.finished_at, j.error, j.result_size, u.display_name"
     ' FROM labels.print_job AS j LEFT JOIN core."user" AS u ON u.id = j.requested_by'
     " WHERE j.tenant_id = $1 AND j.deleted_at IS NULL"
 )
@@ -627,12 +628,15 @@ async def _job_out(engine: EngineHandle, rows: Sequence[Any]) -> list[JobOut]:
         ids = [str(item) for item in row["document_ids"][:_DOCUMENTS_SHOWN]]
         wanted.setdefault(row["entity_key"], []).extend(ids)
     titles = {key: await reader.titles(key, ids) for key, ids in wanted.items()}
+    shipped = shipped_templates()
     return [
         JobOut(
             id=row["id"],
             status=row["status"],
             entity=row["entity_key"],
-            template=row["template_title"],
+            template=shipped[row["template_key"]].title
+            if row["template_key"] in shipped
+            else row["template_title"],
             stock=row["stock_title"],
             format=row["format"],
             dpi=row["dpi"],

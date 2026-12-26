@@ -157,6 +157,19 @@ async def test_hidden_table_hides_its_lines(shop: Shop) -> None:
     assert all(path.startswith("doc.parent.") for path in paths)
 
 
+async def test_user_roles_can_print_and_only_managers_edit(shop: Shop) -> None:
+    """`All` stands for nobody by itself, so every role needs its own grant."""
+    rights = await shop.admin_connection.fetch(
+        "SELECT t.role, t.can_print, t.can_write FROM meta.permission AS t"
+        " JOIN meta.permission AS s ON s.role = t.role AND s.entity_key = 'labels.LabelStock'"
+        " WHERE t.entity_key = 'labels.LabelTemplate' AND t.can_read AND s.can_read"
+    )
+    users = {"Stock User", "Purchase Manager", "Purchase User", "Sales Manager", "Sales User"}
+    managers = {"Tenant Admin", "Stock Manager"}
+    assert {row["role"] for row in rights if row["can_print"]} == {*users, *managers, "All"}
+    assert {row["role"] for row in rights if row["can_write"]} == managers
+
+
 async def test_reading_is_not_enough_to_print(shop: Shop) -> None:
     await shop.set_rights("inventory.Item", "Stock User", "read")
     for route in ("preview", "jobs"):
@@ -167,6 +180,27 @@ async def test_reading_is_not_enough_to_print(shop: Shop) -> None:
         "document_ids": [shop.items[0]],
     }
     await call(shop.worker, "POST", f"{API}/rows", status=403, json=body)
+
+
+async def test_offer_follows_the_print_right_of_the_document(shop: Shop) -> None:
+    await shop.set_rights("inventory.Item", "Stock User", "read")
+    offered = await call(shop.worker, "GET", f"{API}/templates", status=200)
+    assert {template["key"]: template["can_print"] for template in offered} == {
+        "inventory.item": False,
+        "inventory.stock_entry": True,
+    }
+
+
+async def test_editor_shows_no_document_its_author_may_not_print(shop: Shop) -> None:
+    request = {
+        "entity": "inventory.Item",
+        "definition": {"elements": [{"id": "n", "type": "field", "value": "doc.name", "width": 9}]},
+        "stock_id": shop.stocks["roll-50x30"],
+    }
+    path = f"{API}/templates/preview"
+    assert (await call(shop.boss, "POST", path, status=200, json=request))["sample"] is False
+    await shop.set_rights("inventory.Item", "Tenant Admin", "read")
+    assert (await call(shop.boss, "POST", path, status=200, json=request))["sample"] is True
 
 
 async def test_print_right_for_own_documents_only(shop: Shop) -> None:
