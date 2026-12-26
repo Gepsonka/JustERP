@@ -16,6 +16,18 @@
 # findings = <how many findings the guard reports in that function>
 
 [[allow]]
+path = "apps/api/src/erp_api/inspector.py"
+scope = "_narrowed_away"
+reason = "The permission inspector explains each layer to an admin; the record clause gives the verdict, for rows as well."
+findings = 1
+
+[[allow]]
+path = "apps/api/src/erp_api/inspector.py"
+scope = "_matches"
+reason = "Runs the condition the permission inspector was asked about, the record clause among them, and returns only whether it holds."
+findings = 1
+
+[[allow]]
 path = "apps/api/src/erp_api/resource/children.py"
 scope = "_load_child_rows"
 reason = "Embeds or compares the rows of a parent its callers already loaded through the read path, skipping table fields the caller cannot see."

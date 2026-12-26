@@ -10,6 +10,7 @@ another tenant's users.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -18,7 +19,13 @@ from erp_core.db import current_roles_for
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.engine import EngineHandle
 from erp_core.metadata.compiler import CompiledEntity, get_compiled_entity
-from erp_core.permissions import RIGHTS, granted_permlevels
+from erp_core.permissions import (
+    RIGHTS,
+    PermissionBundle,
+    granted_permlevels,
+    record_filter,
+    share_grants,
+)
 from erp_core.registries import EngineRegistries, get_engine_registries
 from fastapi import Depends, Query
 from fastapi.responses import JSONResponse
@@ -27,7 +34,17 @@ from pydantic import BaseModel
 
 from erp_api.ratelimit import require_rate_limit
 from erp_api.resource.common import _check_entity_key
-from erp_api.resource.compiled import _bundle_for, _read_spec, _record_clause, level0_field_names
+from erp_api.resource.compiled import (
+    CompiledRequest,
+    _bundle_for,
+    _compile_rule_node,
+    _qualified,
+    _read_spec,
+    _record_clause,
+    _user_permission_clause,
+    action_allowed,
+    level0_field_names,
+)
 from erp_api.resource.row_access import rows_reachable
 
 router = APIRouter(
@@ -103,17 +120,17 @@ async def _inspect(
         )
     )
 
+    probe = EngineHandle(
+        tx=engine.tx,
+        registries=engine.registries,
+        tenant_id=engine.tenant_id,
+        user_id=target_user_id,
+        roles=target_roles,
+    )
     bundle = await _bundle_for(engine, entity_key)
-    granting = sorted(
-        {row.role for row in bundle.permissions if right in row.rights} & set(target_roles)
-    )
-    owner_only = sorted(
-        {
-            row.role
-            for row in bundle.permissions
-            if right in row.rights and row.if_owner and row.role in target_roles
-        }
-    )
+    roles_rows = bundle.for_roles(target_roles)
+    granting = sorted({row.role for row in roles_rows if right in row.rights})
+    owner_only = sorted({row.role for row in roles_rows if right in row.rights and row.if_owner})
     layers.append(
         InspectorLayer(
             layer="role_rights",
@@ -121,8 +138,10 @@ async def _inspect(
             detail={"granting_roles": granting, "caller_roles": sorted(target_roles)},
         )
     )
+    # An owner-only grant decides only where no role grants the right outright.
+    outright = any(right in row.rights and not row.if_owner for row in roles_rows)
     is_owner: bool | None = None
-    if document_id is not None and owner_only:
+    if document_id is not None and owner_only and not outright and not compiled.is_child:
         owner_row = await engine.tx.connection.fetchval(
             'SELECT owner_id FROM "{}"."{}" WHERE id = $1 AND tenant_id = $2'.format(
                 compiled.table.split(".", 1)[0], compiled.table.split(".", 1)[1]
@@ -138,7 +157,19 @@ async def _inspect(
             detail={"owner_only_roles": owner_only, "is_owner": is_owner},
         )
     )
+    share_rows = await store.for_document_shares(
+        engine.tx.connection,
+        tenant_id=engine.tenant_id,
+        user_id=target_user_id,
+        entity_key=entity_key,
+    )
+    share_grant = any(
+        share_grants(row, right) and (document_id is None or UUID(row.document_id) == document_id)
+        for row in share_rows
+    )
     levels = granted_permlevels(bundle, roles=target_roles, entity_key=entity_key, right=right)
+    if share_grant:
+        levels.add(0)  # A share shows the base fields.
     layers.append(
         InspectorLayer(
             layer="permlevel",
@@ -149,15 +180,21 @@ async def _inspect(
             },
         )
     )
+    request, _ = await _read_spec(probe.tx, probe.tenant_id, entity_key)
+    # Rules without roles apply to everybody; reading comes before every right.
     applicable_rules = [
         {"roles": sorted(rule.roles), "filter": dict(rule.filter)}
         for rule in bundle.record_rules
-        if right in rule.apply_to and set(rule.roles) & set(target_roles)
+        if {"read", right} & rule.apply_to
+        and (not rule.roles or set(rule.roles) & set(target_roles))
     ]
+    rules_hide = document_id is not None and await _narrowed_away(
+        probe, replace(bundle, permissions=()), request, document_id, right, user_permissions=False
+    )
     layers.append(
         InspectorLayer(
             layer="record_rules",
-            effect="neutral",
+            effect="deny" if rules_hide else "neutral",
             detail={"applicable_rules": applicable_rules},
         )
     )
@@ -180,28 +217,19 @@ async def _inspect(
     affected = sorted(
         {field["field"] for field in link_fields if field["target"] in restricted_targets}
     )
+    if document_id is None:
+        restricted = bool(affected) and bool(granting)
+    else:
+        restricted = await _narrowed_away(
+            probe, bundle, request, document_id, right, user_permissions=True
+        )
     layers.append(
         InspectorLayer(
             layer="user_permissions",
-            effect="deny" if affected else "neutral",
+            effect="deny" if restricted else "neutral",
             detail={"restrictions": matched, "affected_link_fields": affected},
         )
     )
-
-    share_rows = await store.for_document_shares(
-        engine.tx.connection,
-        tenant_id=engine.tenant_id,
-        user_id=target_user_id,
-        entity_key=entity_key,
-    )
-    flag = {"write": "can_write", "submit": "can_submit", "share": "can_share"}.get(right)
-    share_grant = False
-    for row in share_rows:
-        if document_id is not None and row.document_id != str(document_id):
-            continue
-        if right == "read" or (flag is not None and getattr(row, flag)):
-            share_grant = True
-            break
     layers.append(
         InspectorLayer(
             layer="shares",
@@ -221,40 +249,13 @@ async def _inspect(
         )
     )
 
-    allowed = (
-        not module_denied
-        and (bool(granting) or share_grant)
-        and (not owner_only or granting != owner_only or is_owner is True or document_id is None)
-    )
-    probe = EngineHandle(
-        tx=engine.tx,
-        registries=engine.registries,
-        tenant_id=engine.tenant_id,
-        user_id=target_user_id,
-        roles=target_roles,
-    )
     if compiled.is_child:
         # Rows follow their parent document: a row's owner and shares decide nothing.
         allowed = not module_denied and await rows_reachable(probe, bundle, right)
-    if allowed and document_id is not None:
-        read_bundle, _ = await _read_spec(probe.tx, probe.tenant_id, entity_key)
-        clause, extra = await _record_clause(
-            probe,
-            bundle,
-            read_bundle.spec,
-            entity_key,
-            right,
-            offset=2,
-        )
-        row = await engine.tx.connection.fetchrow(
-            f"SELECT id FROM {_qualified_for(compiled)}"
-            " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL"
-            + (f" AND {clause}" if clause is not None else ""),
-            document_id,
-            engine.tenant_id,
-            *extra,
-        )
-        visible = row is not None
+    else:
+        allowed = not module_denied and (bool(granting) or share_grant)
+    if document_id is not None:
+        visible = not module_denied and await _visible(probe, bundle, request, document_id, "read")
         layers.append(
             InspectorLayer(
                 layer="document_visibility",
@@ -262,7 +263,10 @@ async def _inspect(
                 detail={"visible": visible},
             )
         )
-        allowed = visible
+        by_role = is_owner is not False and await _reaches(
+            probe, bundle, request, document_id, right
+        )
+        allowed = allowed and visible and (by_role or (share_grant and not compiled.is_child))
     return InspectorResult(
         user_id=str(target_user_id),
         entity_key=entity_key,
@@ -273,9 +277,81 @@ async def _inspect(
     )
 
 
-def _qualified_for(compiled: CompiledEntity) -> str:
-    schema, table = compiled.table.split(".", 1)
-    return f'"{schema}"."{table}"'
+async def _reaches(
+    probe: EngineHandle,
+    bundle: PermissionBundle,
+    request: CompiledRequest,
+    document_id: UUID,
+    right: str,
+) -> bool:
+    """Whether ``right`` extends to a document the user can read."""
+    if bundle.is_child:
+        return await _visible(probe, bundle, request, document_id, right)
+    return await action_allowed(probe, bundle, request, document_id, right)
+
+
+async def _visible(
+    probe: EngineHandle,
+    bundle: PermissionBundle,
+    request: CompiledRequest,
+    document_id: UUID,
+    right: str,
+) -> bool:
+    """Whether the document passes the filter every query gets for ``right``."""
+    clause, values = await _record_clause(
+        probe, bundle, request.spec, request.entity.key, right, offset=2
+    )
+    return await _matches(probe, request, document_id, clause, values)
+
+
+async def _narrowed_away(
+    probe: EngineHandle,
+    bundle: PermissionBundle,
+    request: CompiledRequest,
+    document_id: UUID,
+    right: str,
+    *,
+    user_permissions: bool,
+) -> bool:
+    """Whether User Permissions, or else record rules, exclude the document."""
+    for judged in dict.fromkeys(("read", right)):
+        if user_permissions:
+            node = await _user_permission_clause(probe, entity_key=bundle.entity_key, right=judged)
+        else:
+            node = record_filter(
+                bundle,
+                roles=probe.roles,
+                user_id=str(probe.user_id),
+                tenant_id=str(probe.tenant_id),
+                entity_key=bundle.entity_key,
+                right=judged,
+            )
+        if node is None:
+            continue
+        clause, values = _compile_rule_node(
+            node, request.spec, tenant_id=probe.tenant_id, offset=2, table_alias=None
+        )
+        if not await _matches(probe, request, document_id, clause, values):
+            return True
+    return False
+
+
+async def _matches(
+    probe: EngineHandle,
+    request: CompiledRequest,
+    document_id: UUID,
+    clause: str | None,
+    values: list[Any],
+) -> bool:
+    found = await probe.tx.connection.fetchval(
+        f"SELECT 1 FROM {_qualified(request)}"
+        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL"
+        + (f" AND {clause}" if clause is not None else ""),
+        document_id,
+        probe.tenant_id,
+        *values,
+    )
+    return found is not None
 
 
 @router.get(
