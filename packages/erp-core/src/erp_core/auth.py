@@ -133,7 +133,7 @@ class JwksKeyCache:
                 await self._refresh_locked()
             jwk = self._keys.get(kid)
             if jwk is None:
-                raise TokenVerificationError(f"unknown signing key: {kid!r}")
+                raise TokenVerificationError("unknown signing key")
             return _signing_key_from_jwk(kid, jwk)
 
 
@@ -173,7 +173,7 @@ class JwtVerifier:
             raise TokenVerificationError(f"malformed token: {exc}") from exc
         alg = header.get("alg")
         if alg not in ALLOWED_ALGORITHMS:
-            raise TokenVerificationError(f"unsupported signing algorithm: {alg!r}")
+            raise TokenVerificationError("unsupported signing algorithm")
         kid = header.get("kid")
         if not isinstance(kid, str) or not kid:
             raise TokenVerificationError("token header is missing a key id")
