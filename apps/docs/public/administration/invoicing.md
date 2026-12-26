@@ -66,7 +66,7 @@ decimals in it; a document's own currency drives the document's amounts.
   currency applies (chosen by the company's country), then `USD`;
 - a draft invoice or payment in a foreign currency takes a new rate against the
   new base when you submit it. A rate typed against the old one is not used:
-  without a stored rate, enter it again;
+  if there is no Currency Rate for the new pair, enter the rate again;
 - a **draft journal entry** keeps its amounts and rates as you typed them, so
   check it before you submit it.
 
