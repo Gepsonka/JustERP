@@ -88,6 +88,14 @@ fields:
     in_list_view: true
     in_filter: true
 
+  - name: statement_line
+    type: link
+    target: payments.BankStatementLine
+    label: Created from statement line
+    description: The bank statement line this payment was created from
+    read_only: true
+    on_delete: set_null
+
   - name: status
     type: select
     label: Status

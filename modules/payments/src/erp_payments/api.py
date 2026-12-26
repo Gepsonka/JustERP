@@ -32,6 +32,7 @@ from erp_core.sdk import (
     get_engine_registries,
     read_document,
     submit_document,
+    update,
 )
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, Field
@@ -41,6 +42,7 @@ from erp_payments.documents import (
     BANK_ACCOUNT,
     BANK_STATEMENT,
     BANK_STATEMENT_LINE,
+    ENTRY_TABLE,
     INVOICE_ENTITIES,
     INVOICE_LABELS,
     PAY,
@@ -167,30 +169,38 @@ async def _submit_payment(engine: EngineHandle, created: dict[str, Any]) -> dict
     )
 
 
-async def _refuse_second_draft(engine: EngineHandle, values: dict[str, Any]) -> None:
-    """Refuse a statement line whose payment already waits for approval.
+async def _refuse_second_payment(engine: EngineHandle, line_id: UUID) -> None:
+    """Refuse a statement line that a payment was already created from.
 
-    A draft cannot be matched, so the line stays open until it is approved,
-    and a second click would pay twice.
+    Under an approval workflow the line stays open until someone matches the
+    approved payment, and a second click would pay twice. A payment that
+    another line took, or that was cancelled, does not count.
     """
-    waiting = await engine.tx.connection.fetchval(
-        "SELECT name FROM payments.payment_entry"
-        " WHERE tenant_id = $1 AND docstatus = 0 AND deleted_at IS NULL AND bank_account = $2"
-        " AND payment_type = $3 AND amount = $4 AND posting_date = $5 AND reference = $6 LIMIT 1",
+    payment = await engine.tx.connection.fetchrow(
+        "SELECT p.name, p.docstatus FROM payments.payment_entry p"
+        " WHERE p.tenant_id = $1 AND p.statement_line = $2 AND p.docstatus IN (0, 1)"
+        " AND p.deleted_at IS NULL AND NOT EXISTS ("
+        " SELECT 1 FROM payments.bank_statement_line l WHERE l.tenant_id = p.tenant_id"
+        " AND l.payment_entry = p.id AND l.deleted_at IS NULL)"
+        " ORDER BY p.docstatus DESC, p.name LIMIT 1",
         engine.tenant_id,
-        UUID(str(values["bank_account"])),
-        values["payment_type"],
-        to_decimal(values["amount"]),
-        date.fromisoformat(values["posting_date"]),
-        values["reference"],
+        line_id,
     )
-    if waiting is not None:
+    if payment is None:
+        return
+    name = str(payment["name"])
+    if int(payment["docstatus"]) == 1:
         raise errors.ConflictError(
-            f"Payment {waiting} for this statement line is still a draft:"
-            " have it approved or delete it",
-            code="payments.error.draft_exists",
-            params={"payment": str(waiting)},
+            f"Payment {name} was already created from this statement line: match it with the"
+            " line, or cancel it",
+            code="payments.error.payment_exists",
+            params={"payment": name},
         )
+    raise errors.ConflictError(
+        f"Payment {name} for this statement line is still a draft: have it approved or delete it",
+        code="payments.error.draft_exists",
+        params={"payment": name},
+    )
 
 
 @router.post(
@@ -414,7 +424,7 @@ async def unmatch_statement_line(
     operation_id="payments_create_payment_from_line",
     responses={
         400: {"description": "Line already matched or invalid payment values"},
-        409: {"description": "A draft payment for this line already waits for approval"},
+        409: {"description": "A payment was already created from this line"},
         403: {"description": "No payment create grant"},
         404: {"description": "Unknown line in this tenant"},
     },
@@ -467,8 +477,17 @@ async def create_payment_from_line(
         "currency_code": str(line["currency_code"]),
         "reference": line["reference"] or str(line["description"]),
     }
-    await _refuse_second_draft(engine, values)
+    await _refuse_second_payment(engine, line_id)
     created = await create_document(engine, PAYMENT_ENTRY, values)
+    payment_id = UUID(str(created["id"]))
+    await update(
+        tx.connection,
+        ENTRY_TABLE,
+        payment_id,
+        {"statement_line": line_id},
+        tenant_id=engine.tenant_id,
+    )
+    created = await read_document(engine, PAYMENT_ENTRY, payment_id)
     payment = await _submit_payment(engine, created)
     if payment["docstatus"] != 1:
         return {"payment": payment, "line": dict(line)}

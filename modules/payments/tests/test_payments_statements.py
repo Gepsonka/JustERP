@@ -1385,6 +1385,29 @@ async def test_a_payment_from_a_line_waits_for_its_approval_workflow(
             json={"version": payment["version"]},
         )
         assert approved.status_code == 200, approved.text
+        # The approved payment is matched, not created again.
+        again = await api_request(app, "POST", f"{path}/create-payment", json={"party": "ACME"})
+        assert again.status_code == 409, again.text
+        assert f"{payment['name']} was already created" in again.json()["detail"]
+        # An identical line of the statement has a payment of its own.
+        twin = await admin.fetchval(
+            "INSERT INTO payments.bank_statement_line (tenant_id, name, bank_account, statement,"
+            " line_date, description, amount, currency_code, reference, fingerprint)"
+            " SELECT tenant_id, 'BSL-TWIN', bank_account, statement, line_date, description,"
+            " amount, currency_code, reference, 'twin' FROM payments.bank_statement_line"
+            " WHERE id = $1 RETURNING id",
+            UUID(line["id"]),
+        )
+        twin_path = f"/api/v1/payments/statement-lines/{twin}"
+        own = await api_request(app, "POST", f"{twin_path}/create-payment", json={"party": "ACME"})
+        assert own.status_code == 200, own.text
+        # Once another line took the payment, this one is free for a new one.
+        taken = await api_request(app, "POST", f"{twin_path}/match", json=match)
+        assert taken.json()["line"]["status"] == "Matched", taken.text
+        free = await api_request(app, "POST", f"{path}/create-payment", json={"party": "ACME"})
+        assert free.status_code == 200, free.text
+        undone = await api_request(app, "POST", f"{twin_path}/unmatch")
+        assert undone.status_code == 200, undone.text
         matched = await api_request(app, "POST", f"{path}/match", json=match)
         assert matched.json()["line"]["status"] == "Matched", matched.text
     finally:
