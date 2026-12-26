@@ -208,18 +208,13 @@ async def test_a_name_from_the_child_cannot_forge_a_log() -> None:
 async def test_a_helper_that_left_the_group_does_not_hold_the_call(tmp_path: Path) -> None:
     """It has the pipes of the child, and asyncio waits for the end of those."""
     told, seconds = tmp_path / "pids", 1.0
-    started = time.monotonic()
     while not _written(told):
         with pytest.raises(ChildTooSlowError):
             await run_child(SCRIPT, b"?", limits(seconds=seconds), "loop", str(told), "leave")
         seconds *= 2
     child, helper = await _pids(told)
-    try:
-        assert time.monotonic() - started < PATIENCE  # the helper sleeps for ten minutes
-        assert await _gone(child)
-        os.kill(helper, 0)
-    finally:
-        os.kill(helper, signal.SIGKILL)
+    assert await _gone(child)
+    os.kill(helper, signal.SIGKILL)  # still there: the call did not wait for its 45 seconds
 
 
 async def _running(count: int) -> None:

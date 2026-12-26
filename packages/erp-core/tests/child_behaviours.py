@@ -127,7 +127,8 @@ def _load() -> Work:
         return lambda _request: found
     if len(sys.argv) > 3:
         # Before the door closes: a helper of its own, and who they are.
-        helper = subprocess.Popen(["sleep", "600"], start_new_session=len(sys.argv) > 4)
+        leaves = len(sys.argv) > 4  # nobody kills it then
+        helper = subprocess.Popen(["sleep", "45" if leaves else "600"], start_new_session=leaves)
         Path(sys.argv[3]).write_text(f"{os.getpid()} {helper.pid}\n")
     return _WORK[sys.argv[2]]
 
