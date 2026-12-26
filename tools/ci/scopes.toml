@@ -34,7 +34,8 @@ paths = ["tools/vitest-env/**"]
 
 [scopes.erp-core]
 kind = "python"
-paths = ["packages/erp-core/**"]
+# The engine loads the metadata and expression schemas when it runs.
+paths = ["packages/erp-core/**", "schemas/*.schema.json", "schemas/expressions/**"]
 src = "packages/erp-core"
 tests = "packages/erp-core/tests"
 
@@ -89,6 +90,10 @@ paths = [
   "schemas/module.schema.json",
   "distributions/**",
   "examples/notes-distribution/**",
+  # test_build.py compares the built distribution with these. They also define the Postgres
+  # and RustFS of the database and upgrade jobs, which depend on this scope.
+  "docker-compose.yml",
+  ".env.example",
 ]
 deps = ["erp-core"]
 src = "tools/erp-cli"
@@ -134,7 +139,17 @@ src = "tools/license-check"
 
 [scopes.ci-tools]
 kind = "python"
-paths = ["tools/ci/**"]
+# Any test file or conftest.py, wherever it is, can add a `db` test that no job runs: selecting
+# this scope runs the shard check (the tenant SQL guard job). test_compose.py reads the
+# compose file and .env.example.
+paths = [
+  "tools/ci/**",
+  "**/test_*.py",
+  "**/*_test.py",
+  "**/conftest.py",
+  "docker-compose.yml",
+  ".env.example",
+]
 src = "tools/ci"
 tests = "tools/ci/tests"
 
@@ -173,7 +188,12 @@ paths = [
 
 [scopes.engine]
 kind = "node"
-paths = ["packages/engine-web/**"]
+# Its tests run the same vectors as the Python evaluator and message formatter.
+paths = [
+  "packages/engine-web/**",
+  "schemas/expressions/**",
+  "packages/erp-core/src/erp_core/i18n/vectors.json",
+]
 package = "@justerp/engine"
 
 [scopes.ui]
@@ -238,7 +258,7 @@ paths = ["apps/docs/**", "ARCHITECTURE.md", "README.md", "skills/**", "pnpm-lock
 kind = "db"
 # Platform migrations and pgTAP tests; module migrations are added by discovery.
 paths = ["db/**"]
-# The db job also runs the Python database tests (pytest -m db), so engine
+# The scope also runs the Python database tests (`[db_tests]` below), so engine
 # and API changes retest it; erp-cli owns `erp modules install` used there,
 # and the MCP server's document tools are tested against the real API.
 deps = ["erp-cli", "erp-core", "api", "worker", "mcp"]
@@ -263,7 +283,12 @@ kind = "openapi"
 # dedicated `openapi` CI job (snapshot --check plus the version-bump gate);
 # API changes re-run it via `deps` so a route change without a regenerated
 # snapshot fails fast (regenerating is one command, see the scope docs).
+# Modules mount routes into the snapshot, so their code and manifests count.
 paths = [
+  "modules/*/src/**",
+  "modules/*/backend/**",
+  "modules/*/module.yaml",
+  "modules/*/pyproject.toml",
   "apps/api/openapi/**",
   "apps/api/scripts/**",
   "apps/api/tests/test_openapi_snapshot.py",
@@ -327,3 +352,46 @@ paths = [
   "modules/**/*.py",
 ]
 deps = ["license-check"]
+
+# --- Python database tests ----------------------------------------------------------------
+#
+# `pytest -m db` runs as parallel jobs, one per shard, each with its own fresh database
+# (issue #422). Shards are balanced by their CI time (--durations in the job logs).
+# tools/ci/check_db_test_shards.py fails CI when a `db` test is in no job or in two.
+#
+# Which directories run (scopes.py, `db_test_dirs`): a module change runs every directory
+# outside modules/ plus the modules it can affect; an MCP server change runs its own tests;
+# anything else that selects the db scope runs everything.
+
+[db_tests]
+# The metadata upgrade suite runs in the `upgrade` job instead.
+upgrade = "packages/erp-core/tests/test_module_upgrade.py"
+# Module suites that work on whatever is installed (export, anonymization, configuration
+# kinds, query reports), so any module change can break them.
+walkers = ["compliance", "config_as_code", "reporting"]
+
+# `modules/*/tests` stands for every module no shard names, so a new module lands there.
+# A shard may also name one test file of another shard's directory, to balance them: the
+# directory's job then leaves that file out.
+[db_tests.shards]
+api = ["apps/api/tests"]
+kernel = [
+  "packages/erp-core/tests",
+  "apps/worker/tests",
+  "tools/erp-cli/tests",
+  "modules/inventory/tests",
+]
+commerce = [
+  "modules/accounting/tests",
+  "modules/invoicing/tests",
+  "modules/payments/tests",
+  "modules/purchasing/tests",
+  "modules/sales/tests",
+  "modules/tax_hu/tests",
+]
+modules = [
+  # From the api and kernel suites, to keep the jobs of similar length.
+  "apps/api/tests/test_isolation.py",
+  "apps/mcp/tests",
+  "modules/*/tests",
+]

@@ -42,12 +42,13 @@ _C_RUNTIME = "msvcrt" if sys.platform == "win32" else "c"
 
 @pytest.fixture(autouse=True)
 def _fresh_process_state() -> Any:
+    previous = (get_feature_registry(), get_feature_manifests())
     set_feature_registry(FeatureRegistry())
     set_feature_manifests({})
     invalidate_feature_cache()
     yield
-    set_feature_registry(None)
-    set_feature_manifests(None)
+    set_feature_registry(previous[0])
+    set_feature_manifests(previous[1])
     invalidate_feature_cache()
 
 
