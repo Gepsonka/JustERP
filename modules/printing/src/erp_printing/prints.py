@@ -11,6 +11,7 @@ a column out: the metadata sync renews it without asking the module.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 from collections.abc import AsyncIterator, Collection
@@ -41,6 +42,7 @@ __all__ = [
     "PRINT_INPUT",
     "PRINT_JOB",
     "WAIT_MINUTES",
+    "AnonymizingError",
     "FailedPrint",
     "FailureReason",
     "PrintStoppedError",
@@ -61,7 +63,15 @@ logger = logging.getLogger(__name__)
 #: Why a print failed, as stored and as the API returns it. The client has the
 #: words (``printing.jobs.error.*``); the text of an exception can quote the
 #: document, so it is never stored.
-type FailureReason = Literal["template_error", "too_heavy", "unavailable", "no_file", "expired"]
+type FailureReason = Literal[
+    "template_error",
+    "too_heavy",
+    "out_of_memory",
+    "crashed",
+    "unavailable",
+    "no_file",
+    "expired",
+]
 #: The same as values. The choices in the metadata and the texts must match (tested).
 FAILURE_REASONS: Final[tuple[str, ...]] = get_args(FailureReason.__value__)
 
@@ -140,17 +150,25 @@ _GATE_SQL: Final = "SELECT 1 FROM meta.tenant_module WHERE tenant_id = $1 AND mo
 _LOCK_WAIT: Final = "2s"
 
 
+class AnonymizingError(Exception):
+    """An anonymization holds what is needed, and takes longer than :data:`_LOCK_WAIT`."""
+
+
 @asynccontextmanager
 async def _short_lock_wait(connection: Any) -> AsyncIterator[None]:
-    """Inside, a statement that waits too long raises ``LockNotAvailableError``.
+    """Inside, a statement that waits too long raises :class:`AnonymizingError`.
 
-    That ends the transaction, and with it the setting.
+    That undoes what happened inside, and the setting with it.
     """
-    before = await connection.fetchval("SELECT current_setting('lock_timeout')")
-    set_wait = "SELECT set_config('lock_timeout', $1, true)"
-    await connection.execute(set_wait, _LOCK_WAIT)
-    yield
-    await connection.execute(set_wait, before)
+    try:
+        async with connection.transaction():
+            before = await connection.fetchval("SELECT current_setting('lock_timeout')")
+            set_wait = "SELECT set_config('lock_timeout', $1, true)"
+            await connection.execute(set_wait, _LOCK_WAIT)
+            yield
+            await connection.execute(set_wait, before)
+    except asyncpg.LockNotAvailableError as exc:
+        raise AnonymizingError from exc
 
 
 async def hold_off_anonymization(connection: Any, *, tenant_id: UUID) -> None:
@@ -164,7 +182,7 @@ async def hold_off_anonymization(connection: Any, *, tenant_id: UUID) -> None:
     try:
         async with _short_lock_wait(connection):
             await connection.execute(f"{_GATE_SQL} FOR SHARE", tenant_id)
-    except asyncpg.LockNotAvailableError as exc:
+    except AnonymizingError as exc:
         busy = errors.ConflictError(
             "Personal data is being anonymized. Try again shortly.",
             code="printing.error.anonymizing",
@@ -190,8 +208,8 @@ async def claim_print(
     """Take a queued print: its row and what it shows; ``None`` when it is taken or ended.
 
     The claim is part of the worker's transaction: an attempt that fails or is
-    cut off leaves the print ``queued``. An anonymization may hold the row: the
-    attempt then fails after :data:`_LOCK_WAIT` instead of keeping the worker busy.
+    cut off leaves the print ``queued``. An anonymization may hold the row:
+    :class:`AnonymizingError` then, instead of keeping the worker busy.
     """
     async with _short_lock_wait(connection):
         row = await update(
@@ -221,15 +239,22 @@ async def take_input(connection: Any, *, tenant_id: UUID, print_id: UUID) -> Non
 
     Whoever deletes the input decides: :func:`end_waiting` cannot change a row
     the worker holds, but once it took the input, no file may appear any more.
+    Until its run has ended nobody knows whether it did: :class:`AnonymizingError`.
     """
-    if await delete(connection, PRINT_INPUT, print_id, tenant_id=tenant_id) is None:
+    async with _short_lock_wait(connection):
+        taken = await delete(connection, PRINT_INPUT, print_id, tenant_id=tenant_id)
+    if taken is None:
         raise PrintStoppedError
 
 
 async def end_print(
     connection: Any, table: Table, *, print_id: UUID, tenant_id: UUID, values: dict[str, Any]
 ) -> None:
-    """End a waiting print with ``values`` and forget what it showed."""
+    """End a waiting print with ``values`` and forget what it showed.
+
+    An anonymization may be deleting the input right now. The print ends all the
+    same: the run deletes it, or fails, and :func:`forget_orphaned_input` does.
+    """
     await update(
         connection,
         table,
@@ -238,7 +263,9 @@ async def end_print(
         where={"status": In(_WAITING), "deleted_at": None},
         tenant_id=tenant_id,
     )
-    await delete(connection, PRINT_INPUT, print_id, tenant_id=tenant_id)
+    with contextlib.suppress(AnonymizingError):
+        async with _short_lock_wait(connection):
+            await delete(connection, PRINT_INPUT, print_id, tenant_id=tenant_id)
 
 
 async def end_overdue(

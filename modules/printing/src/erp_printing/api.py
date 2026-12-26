@@ -32,6 +32,7 @@ from uuid import UUID
 
 import asyncpg
 from erp_core import errors
+from erp_core.child_process import ChildBusyError, ChildError
 from erp_core.deps import CurrentContext, RequestContext, TransactionContext
 from erp_core.metadata.compiler import get_compiled_entity
 from erp_core.permissions import require_permission
@@ -75,8 +76,9 @@ from erp_printing.prints import (
     hold_off_anonymization,
     keep_input,
 )
-from erp_printing.sandbox import MAX_TEMPLATE_SIZE, PrintTemplateError, render_html_async
-from erp_printing.sanitize import PREVIEW_CSP, sanitize_preview_html
+from erp_printing.rendering import clean_preview, stopped_problem
+from erp_printing.sandbox import MAX_TEMPLATE_SIZE, PrintTemplateError, TemplateStoppedError
+from erp_printing.sanitize import PREVIEW_CSP
 from erp_printing.service import (
     MAX_SNAPSHOT_BYTES,
     PRINT_FORMAT,
@@ -85,12 +87,10 @@ from erp_printing.service import (
     emit_render_requested,
     load_format_for_render,
     load_theme_for_print,
-    page_options_from_format,
+    render_format_page,
     resolve_print_language,
     snapshot_company_id,
     snapshot_size_ok,
-    watermark_for_snapshot,
-    wrap_document_html,
 )
 
 __all__ = ["router"]
@@ -108,34 +108,22 @@ ReadJob = Annotated[RequestContext, Depends(require_permission(JOB, "read"))]
 
 
 async def _require_render_available(tx: TransactionContext) -> None:
-    """Raise 503 with the computed reason when ``printing.render`` is off.
+    """Raise 503 when ``printing.render`` is off.
 
-    The feature probe imports the configured backend: without Pango or
-    WeasyPrint it returns the backend's actionable message, without S3 it
-    reports the missing storage. Surfacing ``status.reason`` names the
-    actual cause so a bare-metal install degrades with a clear message.
-    A final ``get_pdf_renderer()`` call guards the render itself in case
-    the backend broke after the status was computed.
+    The person reads that PDF printing is not set up. The actual cause, such as
+    a missing Pango or storage, is in ``details.reason`` for the administrator.
     """
-    from erp_printing.pdf import PdfUnavailableError, get_pdf_renderer
-
     status = await tx.features.status("printing.render")
-    if not status.available:
-        raise errors.FeatureUnavailable(
-            f"PDF rendering is unavailable: {status.reason}",
-            feature="printing.render",
-            provider="printing",
-            reason=status.reason,
-        )
-    try:
-        get_pdf_renderer()
-    except PdfUnavailableError as exc:
-        raise errors.FeatureUnavailable(
-            f"PDF rendering is unavailable: {exc}",
-            feature="printing.render",
-            provider="printing",
-            reason=str(exc),
-        ) from exc
+    if status.available:
+        return
+    unavailable = errors.FeatureUnavailable(
+        "PDF printing is not set up on this system. Ask an administrator.",
+        feature="printing.render",
+        provider="printing",
+        reason=status.reason,
+    )
+    unavailable.code = "printing.jobs.error.unavailable"
+    raise unavailable
 
 
 router = APIRouter()
@@ -720,35 +708,14 @@ async def _render_preview_html(
     entity_key: str,
     document: Mapping[str, Any],
 ) -> str:
+    """The cleaned page a person sees on the screen."""
     context = await _template_context(engine, format_row, entity_key, document)
     try:
-        body = await render_html_async(str(format_row.get("template") or ""), context)
-        header_source = str(format_row.get("header_html") or "")
-        footer_source = str(format_row.get("footer_html") or "")
-        header_first_source = str(format_row.get("header_first_page_html") or "")
-        footer_first_source = str(format_row.get("footer_first_page_html") or "")
-        header = await render_html_async(header_source, context) if header_source else ""
-        footer = await render_html_async(footer_source, context) if footer_source else ""
-        header_first = (
-            await render_html_async(header_first_source, context) if header_first_source else ""
-        )
-        footer_first = (
-            await render_html_async(footer_first_source, context) if footer_first_source else ""
-        )
+        return await clean_preview(await render_format_page(format_row, context))
+    except (TemplateStoppedError, ChildError, ChildBusyError) as exc:
+        raise stopped_problem(exc) from exc
     except PrintTemplateError as exc:
         raise errors.ValidationError(f"template error: {exc}") from exc
-    page = page_options_from_format(format_row)
-    watermark = watermark_for_snapshot(document, show=bool(format_row.get("show_watermark", True)))
-    return wrap_document_html(
-        body,
-        header_html=header,
-        footer_html=footer,
-        header_first_html=header_first,
-        footer_first_html=footer_first,
-        watermark=watermark,
-        options=page,
-        title=str(format_row.get("title") or ""),
-    )
 
 
 def _job_out(row: Any) -> JobOut:
@@ -987,7 +954,7 @@ async def preview_format(
     else:
         raise errors.ValidationError("preview needs document_id or sample: true")
     html = await _render_preview_html(engine, format_row, body.entity, document)
-    return PreviewResponse(html=sanitize_preview_html(html))
+    return PreviewResponse(html=html)
 
 
 @router.post(
@@ -1221,7 +1188,7 @@ async def format_html(
         output_kind="html",
         requested_by=UUID(ctx.user_id),
     )
-    return HtmlResponse(html=sanitize_preview_html(html))
+    return HtmlResponse(html=html)
 
 
 @router.get(

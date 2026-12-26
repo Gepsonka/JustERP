@@ -8,19 +8,28 @@ import logging
 import threading
 import time
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
 import asyncpg
 import pytest
+from erp_core.child_process import (
+    ChildBusyError,
+    ChildCrashedError,
+    ChildError,
+    ChildOutOfMemoryError,
+    ChildTooSlowError,
+    live_children,
+)
 from erp_core.data import TenantConnection
 from erp_core.storage import get_s3_client, s3_settings_from_env
-from erp_printing import api, jobs, prints
+from erp_printing import api, jobs, prints, rendering
 from erp_printing.files import batch_zip_key, pdf_key, store_file
-from erp_printing.pdf import PdfUnavailableError
 from erp_printing.prints import WAIT_MINUTES, end_waiting, hold_off_anonymization
+from erp_printing.rendering import PdfLayoutError
+from erp_printing.sandbox import TemplateStoppedError
 from printing_helpers import (
     ADMIN_DSN,
     API,
@@ -29,6 +38,7 @@ from printing_helpers import (
     Shop,
     attempt,
     close_shop,
+    misbehave,
     open_shop,
     waits_for_a_lock,
     work,
@@ -206,14 +216,14 @@ async def test_anonymization_stops_a_print_the_worker_is_making(
         print_id = (await shop.render_list(shop.admin))["batch_id"]
     elif mode != "single":
         print_id = (await shop.render_batch(shop.admin, [customer_id], mode=mode))["batch_id"]
-    make_pdf = jobs._to_pdf
+    make_pdfs = jobs.render_pdfs
 
-    async def _meanwhile(*args: Any) -> bytes:
+    async def _meanwhile(*args: Any, **values: Any) -> list[bytes]:
         await _anonymize(shop, customer_id)
-        return await make_pdf(*args)
+        return await make_pdfs(*args, **values)
 
     stored: list[str] = []
-    monkeypatch.setattr(jobs, "_to_pdf", _meanwhile)
+    monkeypatch.setattr(jobs, "render_pdfs", _meanwhile)
     monkeypatch.setattr(jobs, "store_file", lambda _s, key, *_a, **_k: stored.append(key))
     batch = mode != "single"
     assert await work(shop.tenant_id, print_id, batch=batch) == 1
@@ -227,11 +237,11 @@ async def test_a_stopped_print_ends_when_its_attempt_failed_too(
     """The failed attempt puts the job back; the next one finds nothing to show."""
     job, _format, customer_id = await _queued(shop, phone=SECRET)
 
-    async def _meanwhile(*_args: Any) -> bytes:
+    async def _meanwhile(*_args: Any, **_values: Any) -> list[bytes]:
         await _anonymize(shop, customer_id)
         raise ConnectionError
 
-    monkeypatch.setattr(jobs, "_to_pdf", _meanwhile)
+    monkeypatch.setattr(jobs, "render_pdfs", _meanwhile)
     assert await work(shop.tenant_id, job["job_id"]) == 2
     assert (await shop.job(shop.admin, job["job_id"]))["error"] == "expired"
 
@@ -347,13 +357,93 @@ async def test_an_anonymization_holds_up_nothing_but_prints(shop: Shop) -> None:
         await other.close()
 
 
-async def test_a_worker_does_not_wait_long_for_an_anonymization(shop: Shop) -> None:
+@asynccontextmanager
+async def _failing_anonymization(shop: Shop) -> AsyncIterator[None]:
+    """A run that does its work, and is rolled back in the end."""
+    run = shop.db.transaction()
+    await run.start()
+    try:
+        await end_waiting(TenantConnection(shop.db, shop.tenant_id), tenant_id=shop.tenant_id)
+        yield
+    finally:
+        await run.rollback()
+
+
+async def test_a_worker_does_not_wait_long_for_an_anonymization(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Every waiting print would otherwise keep one of its slots until the run ends."""
+    monkeypatch.setattr(prints, "_LOCK_WAIT", "50ms")
     job, _format, _customer = await _queued(shop)
-    async with _anonymizing(shop), asyncio.timeout(30):
-        assert await attempt(shop.tenant_id, job["job_id"]) == "retry"
+    async with _anonymizing(shop), asyncio.timeout(60):
+        assert await attempt(shop.tenant_id, job["job_id"]) == "later"
     ended = await shop.job(shop.admin, job["job_id"])
     assert (ended["status"], ended["error"]) == ("failed", "expired")
+
+
+async def test_waiting_for_an_anonymization_is_no_attempt(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After a long run that failed, the print is made as if nothing had happened."""
+    monkeypatch.setattr(prints, "_LOCK_WAIT", "50ms")
+    job, _format, _customer = await _queued(shop)
+    async with _failing_anonymization(shop):
+        for _ in range(5):  # the runner itself does not count: see its own tests
+            assert await attempt(shop.tenant_id, job["job_id"], attempts=2) == "later"
+    assert (await shop.job(shop.admin, job["job_id"]))["status"] == "queued"
+    assert await attempt(shop.tenant_id, job["job_id"], attempts=2) == "ok"
+    assert (await shop.job(shop.admin, job["job_id"]))["status"] == "done"
+
+
+@pytest.mark.parametrize("batch", [False, True])
+async def test_a_print_being_made_does_not_wait_long_for_an_anonymization(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch, batch: bool
+) -> None:
+    """The run has taken what the print shows, and nobody knows yet whether it will succeed."""
+    monkeypatch.setattr(prints, "_LOCK_WAIT", "50ms")
+    job, _format, customer_id = await _queued(shop)
+    print_id = job["job_id"]
+    if batch:
+        print_id = (await shop.render_batch(shop.admin, [customer_id], mode="zip"))["batch_id"]
+    async with AsyncExitStack() as runs:
+        make_pdfs = jobs.render_pdfs
+
+        async def _meanwhile(*args: Any, **values: Any) -> list[bytes]:
+            await runs.enter_async_context(_failing_anonymization(shop))
+            return await make_pdfs(*args, **values)
+
+        with monkeypatch.context() as during:
+            during.setattr(jobs, "render_pdfs", _meanwhile)
+            during.setattr(jobs, "store_file", lambda *_a, **_k: pytest.fail("stored"))
+            async with asyncio.timeout(60):
+                assert await attempt(shop.tenant_id, print_id, batch=batch) == "later"
+    asked = shop.batch if batch else shop.job
+    assert (await asked(shop.admin, print_id))["status"] == "queued"
+    assert await attempt(shop.tenant_id, print_id, batch=batch) == "ok"
+    assert (await asked(shop.admin, print_id))["status"] == "done"
+
+
+async def test_a_failed_print_ends_also_during_an_anonymization(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Making it again only to fail again would help nobody."""
+    monkeypatch.setattr(prints, "_LOCK_WAIT", "50ms")
+    job, _format, _customer = await _queued(shop)
+    async with AsyncExitStack() as runs:
+
+        async def _meanwhile(*_args: Any, **_values: Any) -> list[bytes]:
+            await runs.enter_async_context(_failing_anonymization(shop))
+            raise PdfLayoutError("ValueError")
+
+        monkeypatch.setattr(jobs, "render_pdfs", _meanwhile)
+        async with asyncio.timeout(60):
+            assert await attempt(shop.tenant_id, job["job_id"]) == "ok"
+    assert (await shop.job(shop.admin, job["job_id"]))["error"] == "template_error"
+    # The run failed, so what the print showed is still there: the clean-up takes it.
+    assert await shop.waiting_input() == 1
+    await _age(shop, minutes=WAIT_MINUTES + 1)
+    await _clean_up(shop)
+    assert await shop.waiting_input() == 0
 
 
 @pytest.mark.parametrize("batch", [False, True])
@@ -499,6 +589,40 @@ async def test_a_print_is_marked_only_when_its_file_is_surely_gone(
     assert asked == []
 
 
+async def test_the_clean_up_starts_with_the_oldest_failed_prints(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """More of them than one run takes, or the newest would keep the others waiting."""
+    print_id, _table = await _failed_with_file(shop, batch=False)
+    copied = ", ".join(
+        str(row["name"])
+        for row in await shop.db.fetch(
+            "SELECT quote_ident(column_name) AS name FROM information_schema.columns"
+            " WHERE table_schema = 'printing' AND table_name = 'print_job'"
+            " AND is_generated = 'NEVER'"
+            " AND column_name NOT IN ('id', 'name', 'document_id', 'finished_at')"
+        )
+    )
+    # Number 1 failed last, number 400 first.
+    await shop.db.execute(
+        f"INSERT INTO printing.print_job (id, name, document_id, finished_at, {copied})"  # noqa: S608
+        " SELECT gen_random_uuid(), 'OLD-' || n, gen_random_uuid(),"
+        f" now() - make_interval(hours => 2 + n), {copied}"
+        " FROM printing.print_job, generate_series(1, 400) AS n WHERE id = $1::text::uuid",
+        print_id,
+    )
+    monkeypatch.setattr(jobs, "delete_files", lambda _settings, _keys: None)
+    await _clean_up(shop)
+    left = await shop.db.fetch(
+        "SELECT name FROM printing.print_job"
+        " WHERE tenant_id = $1 AND name LIKE 'OLD-%' AND files_gone_at IS NULL",
+        shop.tenant_id,
+    )
+    numbers = sorted(int(row["name"].removeprefix("OLD-")) for row in left)
+    assert 0 < len(numbers) < 400
+    assert numbers == list(range(1, len(numbers) + 1))
+
+
 async def test_the_log_does_not_quote_a_value_the_database_refused(
     shop: Shop, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -536,17 +660,12 @@ async def test_a_document_that_cannot_be_laid_out_ends_the_print_at_once(
     batch: bool,
 ) -> None:
     """The format is at fault, not the installation; and the log says no more than that."""
-    job, _format, customer_id = await _queued(shop)
+    job, _format, customer_id = await _queued(shop, name=SECRET)
     print_id = job["job_id"]
     if batch:
         print_id = (await shop.render_batch(shop.admin, [customer_id]))["batch_id"]
 
-    def _fails(*_: Any) -> bytes:
-        raise ValueError(f"cannot place {SECRET}")
-
-    monkeypatch.setattr(
-        jobs, "get_pdf_renderer", lambda: SimpleNamespace(name="strict", render_pdf=_fails)
-    )
+    misbehave(monkeypatch, "refuses")
     with caplog.at_level(logging.DEBUG):
         assert await work(shop.tenant_id, print_id, batch=batch) == 1
     ended = await (shop.batch if batch else shop.job)(shop.admin, print_id)
@@ -555,36 +674,32 @@ async def test_a_document_that_cannot_be_laid_out_ends_the_print_at_once(
     assert SECRET not in caplog.text
 
 
-async def test_typesetting_does_not_hold_up_the_worker(
+async def test_a_worker_that_stops_takes_the_typesetter_with_it(
     shop: Shop, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A heartbeat that stops makes the queue give the job to somebody else."""
+    """Until then the worker goes on: a heartbeat that stops gives the job to somebody else."""
     job, _format, _customer = await _queued(shop)
-    typesetting = threading.Event()
-    beats: list[int] = []
+    misbehave(monkeypatch, "loops")
+    typesetting = asyncio.Event()
+    make_pdfs = jobs.render_pdfs
 
-    def _slow(*_: Any) -> bytes:
+    async def _noted(*args: Any, **values: Any) -> list[bytes]:
         typesetting.set()
-        time.sleep(0.5)
-        typesetting.clear()
-        return b"%PDF"
+        return await make_pdfs(*args, **values)
 
-    async def _heartbeat() -> None:
-        while True:
-            if typesetting.is_set():
-                beats.append(1)
+    monkeypatch.setattr(jobs, "render_pdfs", _noted)
+    printing = asyncio.create_task(attempt(shop.tenant_id, job["job_id"]))
+    await asyncio.wait_for(typesetting.wait(), 60)
+    beats = 0
+    async with asyncio.timeout(60):
+        while beats < 5:
             await asyncio.sleep(0.01)
-
-    monkeypatch.setattr(
-        jobs, "get_pdf_renderer", lambda: SimpleNamespace(name="slow", render_pdf=_slow)
-    )
-    heartbeat = asyncio.create_task(_heartbeat())
-    try:
-        await work(shop.tenant_id, job["job_id"])
-    finally:
-        heartbeat.cancel()
-    assert (await shop.job(shop.admin, job["job_id"]))["status"] == "done"
-    assert len(beats) >= 3
+            beats += bool(live_children)
+    printing.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await printing
+    assert not live_children
+    assert (await shop.job(shop.admin, job["job_id"]))["status"] == "queued"
 
 
 async def test_unreachable_storage_ends_the_print(
@@ -629,26 +744,70 @@ async def test_storage_that_never_answers_is_tried_again(
     assert (await shop.job(shop.admin, job["job_id"]))["error"] == "no_file"
 
 
-async def test_a_print_that_takes_too_long_ends_at_once(
+@pytest.mark.parametrize(
+    ("how", "error"),
+    [("loops", "too_heavy"), ("hoards", "out_of_memory"), ("crashes", "crashed")],
+)
+async def test_a_layout_that_is_too_much_ends_the_print_at_once(
+    shop: Shop,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    how: str,
+    error: str,
+) -> None:
+    job, _format, _customer = await _queued(shop, name=SECRET)
+    misbehave(monkeypatch, how)
+    monkeypatch.setattr(rendering, "_PDF_MEMORY_BYTES", 256 * 1024 * 1024)
+    if how == "loops":
+        monkeypatch.setattr(jobs, "_PRINT_SECONDS", 2.0)
+    with caplog.at_level(logging.DEBUG):
+        assert await work(shop.tenant_id, job["job_id"]) == 1
+    assert (await shop.job(shop.admin, job["job_id"]))["error"] == error
+    assert not live_children
+    assert SECRET not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("cause", "error"),
+    [
+        (ChildTooSlowError(), "too_heavy"),
+        (ChildOutOfMemoryError(), "out_of_memory"),
+        (ChildCrashedError(), "crashed"),
+    ],
+)
+async def test_a_template_that_is_too_much_ends_the_same_way(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch, cause: ChildError, error: str
+) -> None:
+    job, _format, _customer = await _queued(shop)
+
+    async def _stopped(*_args: Any, **_values: Any) -> str:
+        raise TemplateStoppedError("stopped", cause)
+
+    monkeypatch.setattr(jobs, "render_job_html", _stopped)
+    assert await work(shop.tenant_id, job["job_id"]) == 1
+    assert (await shop.job(shop.admin, job["job_id"]))["error"] == error
+
+
+async def test_a_print_without_a_place_is_tried_again(
     shop: Shop, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     job, _format, _customer = await _queued(shop)
-    slow = SimpleNamespace(name="slow", render_pdf=lambda *_: time.sleep(0.5))
-    monkeypatch.setattr(jobs, "get_pdf_renderer", lambda: slow)
-    monkeypatch.setattr(jobs, "_PRINT_SECONDS", 0.1)
-    assert await work(shop.tenant_id, job["job_id"]) == 1
-    assert (await shop.job(shop.admin, job["job_id"]))["error"] == "too_heavy"
+
+    async def _busy(*_args: Any, **_values: Any) -> list[bytes]:
+        raise ChildBusyError
+
+    with monkeypatch.context() as busy:
+        busy.setattr(jobs, "render_pdfs", _busy)
+        assert await attempt(shop.tenant_id, job["job_id"]) == "retry"
+    assert await attempt(shop.tenant_id, job["job_id"], attempts=1) == "ok"
 
 
 async def test_a_missing_pdf_backend_ends_the_print_at_once(
     shop: Shop, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     job, _format, _customer = await _queued(shop)
-
-    def _missing() -> None:
-        raise PdfUnavailableError("Pango is missing")
-
-    monkeypatch.setattr(jobs, "get_pdf_renderer", _missing)
+    # Gone since the API looked: the child finds out.
+    monkeypatch.setenv("PRINTING_PDF_BACKEND", "gone")
     assert await work(shop.tenant_id, job["job_id"]) == 1
     assert (await shop.job(shop.admin, job["job_id"]))["error"] == "unavailable"
 

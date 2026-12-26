@@ -23,7 +23,7 @@ columns:
   - { name: result_mime, type: data }
   - name: error # as on a print job
     type: select
-    options: { choices: [template_error, too_heavy, unavailable, no_file, expired] }
+    options: { choices: [template_error, too_heavy, out_of_memory, crashed, unavailable, no_file, expired] }
   - { name: finished_at, type: datetime }
   - { name: files_gone_at, type: datetime } # as on a print job
   - { name: requested_by, type: uuid }

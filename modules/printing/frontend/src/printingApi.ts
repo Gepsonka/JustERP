@@ -131,6 +131,8 @@ export interface PreviewResult {
 export const FAILURE_REASONS = [
   "template_error",
   "too_heavy",
+  "out_of_memory",
+  "crashed",
   "unavailable",
   "no_file",
   "expired",
