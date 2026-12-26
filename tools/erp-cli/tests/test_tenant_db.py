@@ -21,12 +21,13 @@ from typing import Any
 import asyncpg
 import pytest
 import typer
-from erp_cli import tenant
+from erp_cli import service_accounts, tenant
 from erp_cli.cli import app
 from erp_cli.common import repo_root
 from erp_cli.tenant import _load_sample_data
 from erp_core import naming
 from erp_core.identity import set_identity_directory
+from erp_core.kernel.account_admin import hash_secret
 from erp_core.kernel.audit import unaudit_table
 from erp_core.kernel.catalog_hooks import mark_catalog_hooks_stale
 from erp_core.testing.identity import DatabaseIdentityDirectory
@@ -91,6 +92,12 @@ async def _cleanup(slugs: list[str], owner_dsn: str, base_url: str, key: str) ->
                 tenant_id,
             )
             auth_ids = [str(record["user_id"]) for record in users]
+            accounts = await conn.fetch(
+                "delete from core.service_account where tenant_id = $1 returning auth_user_id",
+                tenant_id,
+            )
+            for account in accounts:
+                await asyncio.to_thread(_auth_delete, base_url, key, str(account["auth_user_id"]))
             await conn.execute('delete from core."user" where id = any($1::uuid[])', auth_ids)
             await conn.execute("delete from crm.customer where tenant_id = $1", tenant_id)
             await conn.execute("delete from core.naming_counter where tenant_id = $1", tenant_id)
@@ -685,3 +692,115 @@ def test_create_asks_the_sidecar_the_option_names(
     assert result.exit_code == 0, (result.output, result.exception)
     assert list(users.values()) == [f"{slug}@example.com"]
     asyncio.run(_tenant_id(admin_dsn, slug))
+
+
+# --- Service accounts (issue #412) -------------------------------------------
+
+
+def _service_account(
+    runner: CliRunner, cli_env: dict[str, str], command: str, *args: str
+) -> Result:
+    return runner.invoke(app, ["service-account", command, *args], env=cli_env)
+
+
+async def _secrets(owner_dsn: str, slug: str) -> list[asyncpg.Record]:
+    conn = await asyncpg.connect(owner_dsn)
+    try:
+        rows: list[asyncpg.Record] = await conn.fetch(
+            "select a.id, a.name, a.scopes, a.granted_by, s.secret_hash, s.expires_at"
+            " from core.service_account a join core.tenant t on t.id = a.tenant_id"
+            " join core.service_account_secret s on s.account_id = a.id"
+            " where t.slug = $1 order by s.created_at",
+            slug,
+        )
+        return rows
+    finally:
+        await conn.close()
+
+
+def _printed(output: str, label: str) -> str:
+    match = re.search(rf"^{label}.*: (\S+)$", output, re.MULTILINE)
+    assert match is not None, output
+    return match.group(1)
+
+
+def test_service_account_gets_scopes_and_secrets_shown_once(
+    runner: CliRunner,
+    cli_env: dict[str, str],
+    janitor: list[str],
+    installed: list[str],
+    needs_auth: None,
+    admin_dsn: str,
+) -> None:
+    slug, email = _slug(), f"{_slug()}@example.com"
+    janitor.append(slug)
+    _create(runner, cli_env, slug, email)
+    who = ("--granted-by", email)
+    scope = ("--scope", "crm.Customer=create,write")
+
+    first = _service_account(runner, cli_env, "create", slug, "Web shop", *who, *scope)
+    assert first.exit_code == 0, first.output
+    second = _service_account(runner, cli_env, "issue-secret", slug, "Web shop", *who)
+    assert second.exit_code == 0, second.output
+
+    before, after = asyncio.run(_secrets(admin_dsn, slug))
+    assert _printed(first.output, "client_id") == str(before["id"])
+    assert before["secret_hash"] == hash_secret(_printed(first.output, "client_secret"))
+    assert after["secret_hash"] == hash_secret(_printed(second.output, "client_secret"))
+    assert json.loads(before["scopes"]) == [
+        {"entity": "crm.Customer", "actions": ["read", "create", "write"], "field_levels": []}
+    ]
+    # The earlier secret ends after the overlap, the new one stays.
+    assert before["expires_at"] is not None
+    assert after["expires_at"] is None
+
+
+@pytest.mark.parametrize(
+    ("args", "reason"),
+    [
+        (("--granted-by", "nobody@example.com"), "not an active member"),
+        (("--scope", "crm.Customer"), "write it as"),
+        (("--scope", "crm.Customer=fly"), "unknown action"),
+        (("--scope", "crm.Nothing=read"), "what you may do yourself"),
+    ],
+)
+def test_service_account_refusals_leave_nothing(
+    runner: CliRunner,
+    cli_env: dict[str, str],
+    janitor: list[str],
+    installed: list[str],
+    needs_auth: None,
+    admin_dsn: str,
+    monkeypatch: pytest.MonkeyPatch,
+    clean: Any,
+    args: tuple[str, ...],
+    reason: str,
+) -> None:
+    slug, email = _slug(), f"{_slug()}@example.com"
+    janitor.append(slug)
+    _create(runner, cli_env, slug, email)
+    made: list[str] = []
+    dropped: list[str] = []
+    create_user, delete_user = (
+        service_accounts._create_auth_user,
+        service_accounts._delete_auth_user,
+    )
+
+    def creating(*call: Any) -> str:
+        made.append(create_user(*call))
+        return made[-1]
+
+    def deleting(base_url: str, key: str, user_id: str) -> None:
+        delete_user(base_url, key, user_id)
+        dropped.append(user_id)
+
+    monkeypatch.setattr(service_accounts, "_create_auth_user", creating)
+    monkeypatch.setattr(service_accounts, "_delete_auth_user", deleting)
+
+    result = _service_account(
+        runner, cli_env, "create", slug, "Web shop", "--granted-by", email, *args
+    )
+    assert result.exit_code != 0
+    assert reason in clean(result.output)
+    assert asyncio.run(_secrets(admin_dsn, slug)) == []
+    assert dropped == made

@@ -126,14 +126,10 @@ def _auth_request(
     return parsed
 
 
-def _create_auth_user(base_url: str, key: str, email: str, password: str) -> str:
-    response = _auth_request(
-        base_url,
-        key,
-        "POST",
-        "/users",
-        {"email": email, "password": password, "email_verified": True},
-    )
+def _create_auth_user(base_url: str, key: str, email: str, password: str | None) -> str:
+    """Create an identity user; without a password nobody can sign in with it."""
+    credential = {} if password is None else {"password": password, "email_verified": True}
+    response = _auth_request(base_url, key, "POST", "/users", {"email": email, **credential})
     user_id = response.get("id")
     if not isinstance(user_id, str) or not user_id:
         raise typer.BadParameter(f"auth admin API did not return a user id: {response!r}")

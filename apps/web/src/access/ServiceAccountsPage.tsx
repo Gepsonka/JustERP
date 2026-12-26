@@ -145,7 +145,7 @@ function AccountCard({
 }
 
 /**
- * Service accounts for administrators (issue #412): identities for programs,
+ * Service accounts for administrators (issue 412): identities for programs,
  * authorised by scopes on record types instead of roles.
  */
 export function ServiceAccountsPage(): JSX.Element {
