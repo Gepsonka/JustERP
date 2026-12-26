@@ -153,6 +153,14 @@ describe("entering rows with the keyboard", () => {
     expect(cell("Rate", 1)).toHaveFocus();
   });
 
+  it("empties a cell to null, whatever its type", async () => {
+    const { user, rows } = setup([{ ...DESK, remark: "x" }], { viewColumns: [] });
+    await screen.findByText("Oak desk");
+    await user.clear(cell("Rate", 1));
+    await user.clear(cell("Remark", 1));
+    expect(rows()).toEqual([{ ...DESK, rate: null, remark: null }]);
+  });
+
   it("skips computed columns with Tab", async () => {
     const { user } = setup([DESK, CHAIR]);
     await user.click(cell("Rate", 1));
@@ -275,6 +283,14 @@ describe("what a row shows", () => {
     expect(screen.queryByText("i-desk")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Amount row 1")).not.toBeInTheDocument();
     expect(screen.getByText("200")).toBeInTheDocument();
+  });
+
+  it("marks computed cells as read-only, by shade and for screen readers", () => {
+    setup([DESK]);
+    const computed = screen.getByText("200").closest("td");
+    expect(computed).toHaveAttribute("aria-readonly", "true");
+    expect(computed).toHaveClass("bg-muted");
+    expect(cell("Rate", 1).closest("td")).not.toHaveClass("bg-muted");
   });
 
   it("says so, neutrally, when the linked record may not be read", async () => {

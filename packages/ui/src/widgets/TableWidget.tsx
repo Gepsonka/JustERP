@@ -97,6 +97,7 @@ export function TableWidget(props: WidgetProps & TableWidgetExtra): JSX.Element 
             {compact ? (
               <TableCards
                 {...shared}
+                shown={shown}
                 locked={locked}
                 rowErrors={props.rowErrors}
                 onGone={restoreFocus}

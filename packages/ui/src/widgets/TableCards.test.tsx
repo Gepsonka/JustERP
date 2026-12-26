@@ -83,6 +83,18 @@ describe("TableWidget on a phone", () => {
     expect(cards()[1]).toHaveTextContent("Discount 10%");
   });
 
+  it("describes a row by the columns the view chose", async () => {
+    const viewColumns = ["qty", "amount"].map((field) => ({ column: { id: `c_${field}`, field } }));
+    const user = userEvent.setup();
+    render(<Harness initial={[NUT]} viewColumns={viewColumns} />);
+
+    expect(cards()[0]).toHaveTextContent("Amount $5.00");
+    expect(cards()[0]).not.toHaveTextContent("Discount");
+    // The sheet still has every column.
+    await user.click(screen.getByRole("button", { name: /Edit row 1/ }));
+    expect(await screen.findByRole("textbox", { name: /Discount/ })).toHaveValue("10%");
+  });
+
   it("edits a row in a sheet with labelled fields, the row's title first", async () => {
     const onRows = vi.fn();
     const user = userEvent.setup();

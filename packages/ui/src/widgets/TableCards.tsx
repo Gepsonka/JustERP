@@ -4,6 +4,7 @@ import type { JSX, RefObject } from "react";
 import { Button } from "../components/ui/button.js";
 import { useUiText } from "../text.js";
 import type { LinkWidgetExtra } from "./LinkWidget.js";
+import type { GridColumn } from "./table-columns.js";
 import { TableRowCard } from "./TableRowCard.js";
 import type { ChildRow, TableRows } from "./useTableRows.js";
 
@@ -20,6 +21,8 @@ export interface RowViewProps {
 
 export interface TableCardsProps extends RowViewProps {
   def: FieldDef;
+  /** The columns the view chose, for the cards; the sheet has them all. */
+  shown: GridColumn[];
   controlId: string;
   describedBy: string | undefined;
   rows: ChildRow[];
@@ -44,7 +47,7 @@ export function TableCards(props: TableCardsProps): JSX.Element {
   const { actions } = table;
   const { t } = useUiText();
   const view: RowViewProps = {
-    columns: props.columns,
+    columns: props.shown.map((column) => column.def),
     locked,
     ...(props.locale === undefined ? {} : { locale: props.locale }),
     ...(props.currency === undefined ? {} : { currency: props.currency }),

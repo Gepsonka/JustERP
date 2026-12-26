@@ -45,6 +45,9 @@ over `in_grid`, and it can also change the order and the label:
 You rarely need one: numbers, amounts and dates are always wide enough for their
 value, and the other columns share the space that is left.
 
+A `read_only` column shows its value as text on a shaded cell, and Tab skips
+it.
+
 Amounts of money should have the type `currency`, not `decimal`. Only
 `currency` fields of the parent appear in the totals below the rows.
 
