@@ -28,6 +28,9 @@ Guards (checks that raise, undoing the write through the layer's savepoint):
   UPDATE``, in id order) before they count, so two concurrent changes that
   each leave one administrator serialize, and the second one sees the first
   and fails.
+- **Service accounts.** A service account signs in as an identity user of its
+  own (ADR 0014): one the sign-in service knows, that no person has. The other
+  way round, nobody becomes a member with the identity of an account.
 - **Kernel.** ``core`` is the kernel, never a module: no
   ``meta.tenant_module`` row may name it.
 
@@ -80,6 +83,7 @@ from erp_core.tables import (
     ROLE,
     ROLE_PROFILE,
     ROLE_PROFILE_ROLE,
+    SERVICE_ACCOUNT,
     TENANT,
     TENANT_MEMBER,
     TENANT_MODULE,
@@ -442,12 +446,47 @@ async def require_identity_user(event: WriteEvent) -> None:
     }
     if not wanted:
         return
+    await _require_known_identities(wanted)
+    if await _across_tenants(event.connection).fetchval(
+        "SELECT 1 FROM core.service_account WHERE auth_user_id = ANY($1::uuid[]) LIMIT 1",
+        sorted(wanted),
+    ):
+        raise errors.ValidationError("a service account can't be a user as well")
+
+
+def _across_tenants(connection: Connection) -> asyncpg.Connection:
+    """An identity belongs to no tenant, so its other uses are looked up in all of them."""
+    return connection.unscoped if isinstance(connection, TenantConnection) else connection
+
+
+async def _require_known_identities(wanted: AbstractSet[UUID]) -> None:
     known = await get_identity_directory().users(wanted)
     unknown = sorted(str(user_id) for user_id in wanted - set(known))
     if unknown:
         raise errors.ValidationError(
             f"unknown sign-in user {', '.join(unknown)}: create the identity user first"
         )
+
+
+async def require_account_identity(event: WriteEvent) -> None:
+    """Refuse a service account without an identity user of its own.
+
+    A person's identity would let the account's secret act under their name, and
+    one the sign-in service does not know could never sign in.
+    """
+    wanted = {
+        UUID(str(change.new["auth_user_id"]))
+        for change in event.changes
+        if change.new is not None
+        and (change.old is None or change.old["auth_user_id"] != change.new["auth_user_id"])
+    }
+    if not wanted:
+        return
+    await _require_known_identities(wanted)
+    if await _across_tenants(event.connection).fetchval(
+        'SELECT 1 FROM core."user" WHERE id = ANY($1::uuid[]) LIMIT 1', sorted(wanted)
+    ):
+        raise errors.ValidationError("a service account needs a sign-in user of its own")
 
 
 async def ensure_tenant_member(event: WriteEvent) -> None:
@@ -708,6 +747,7 @@ KERNEL_GUARDS: Final[tuple[tuple[Table, WriteWhen, WriteHook], ...]] = (
     (ROLE_PROFILE, "before", protect_admin_grants_of_profile),
     (USER, "before", protect_admin_grants_of_user),
     (USER, "before", require_identity_user),
+    (SERVICE_ACCOUNT, "before", require_account_identity),
     (USER_ROLE, "after", ensure_tenant_member),
     (TENANT_MEMBER, "after", protect_last_active_administrator),
     (ROLE_PROFILE_ROLE, "after", check_role_profile_role),

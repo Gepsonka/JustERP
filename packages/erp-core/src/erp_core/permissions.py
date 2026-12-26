@@ -24,18 +24,25 @@ customizations only narrow further because every rule is ANDed.
 Platform admins get no implicit tenant data access: every check below
 reads role grants only, so a platform admin without a tenant role is
 denied like anyone else.
+
+**Service accounts** (ADR 0014) have no roles. A :class:`PermissionStore` made
+for one (:meth:`PermissionStore.for_context`) answers the same questions from
+its scopes and limits, bounded by what the people who answer for it may do
+themselves. So the callers of the store need no code of their own for accounts,
+and a store that does not know about the account grants it nothing.
 """
 
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Final
 from uuid import UUID
 
 from erp_core import errors
 from erp_core.db import EngineConnection
-from erp_core.deps import CurrentContext, TransactionContext
+from erp_core.deps import CurrentContext, RequestContext, TransactionContext
+from erp_core.service_accounts import AccountAccess, Guarantor, Scope
 
 __all__ = [
     "RIGHTS",
@@ -48,9 +55,11 @@ __all__ = [
     "UserPermissionRow",
     "apply_tenant_permission_rules",
     "can",
+    "fillable_fields",
     "forbidden",
     "forbidden_document",
     "granted_permlevels",
+    "permitted_values",
     "readable_fields",
     "record_filter",
     "require_permission",
@@ -137,6 +146,10 @@ class UserPermissionRow:
     ``entity_key`` is the restricted linked entity, ``value`` one allowed
     document id of it. ``entities`` names the queried entities the
     restriction applies to and is empty exactly when ``apply_to_all``.
+
+    Rows of one ``layer`` list alternatives. A service account has several
+    layers, its own limits and the restrictions of the people who answer for
+    it, and a record must fit every layer that restricts its type.
     """
 
     entity_key: str
@@ -144,6 +157,11 @@ class UserPermissionRow:
     apply_to_all: bool = True
     entities: tuple[str, ...] = ()
     is_default: bool = False
+    layer: int = 0
+
+    def applies_to(self, entity_key: str) -> bool:
+        """Whether the restriction counts for documents of ``entity_key``."""
+        return self.apply_to_all or entity_key in self.entities
 
 
 @dataclass(frozen=True, slots=True)
@@ -171,6 +189,12 @@ class PermissionBundle:
     module rows plus tenant ``record_rule`` customizations (all ANDed).
     A child type (``is_child``) also names its ``parents``: the entities
     with a ``table`` field for it, whose documents decide who sees its rows.
+
+    ``people_only``: no scope opens the entity, because its records configure the
+    system (settings, webhooks, templates) or belong to one person.
+
+    ``for_account``: the grants are those of one service account. They belong
+    to a caller without roles, so nobody else is judged by them.
     """
 
     entity_key: str
@@ -178,9 +202,14 @@ class PermissionBundle:
     record_rules: tuple[RecordRule, ...] = ()
     is_child: bool = False
     parents: tuple[str, ...] = ()
+    module: str | None = None
+    people_only: bool = False
+    for_account: bool = False
 
     def for_roles(self, roles: Sequence[str]) -> tuple[PermissionRow, ...]:
         """Grants on this entity for any of ``roles`` (union semantics)."""
+        if self.for_account:
+            return () if roles else self.permissions
         wanted = set(roles)
         return tuple(row for row in self.permissions if row.role in wanted)
 
@@ -208,15 +237,14 @@ def forbidden_document(entity_key: str, right: str) -> errors.PermissionDenied:
 
 
 def _matching(
-    rows: Sequence[PermissionRow], *, entity_key: str, roles: Sequence[str], right: str
+    bundle: PermissionBundle, *, entity_key: str, roles: Sequence[str], right: str
 ) -> list[PermissionRow]:
     if right not in _VALID_RIGHTS:
         raise ValueError(f"unknown right {right!r}; expected one of {sorted(_VALID_RIGHTS)}")
-    wanted = set(roles)
     return [
         row
-        for row in rows
-        if row.entity_key == entity_key and row.role in wanted and right in row.rights
+        for row in bundle.for_roles(roles)
+        if row.entity_key == entity_key and right in row.rights
     ]
 
 
@@ -237,7 +265,7 @@ def can(
     caller owns the row. ``for_create`` ignores ``if_owner`` because the
     caller becomes the owner. Anything without a matching grant is denied.
     """
-    grants = _matching(bundle.permissions, entity_key=entity_key, roles=roles, right=right)
+    grants = _matching(bundle, entity_key=entity_key, roles=roles, right=right)
     if not grants:
         return False
     if any(not row.if_owner for row in grants):
@@ -255,8 +283,7 @@ def granted_permlevels(
 ) -> set[int]:
     """Permlevels where ``roles`` hold ``right`` on ``entity_key``."""
     return {
-        row.permlevel
-        for row in _matching(bundle.permissions, entity_key=entity_key, roles=roles, right=right)
+        row.permlevel for row in _matching(bundle, entity_key=entity_key, roles=roles, right=right)
     }
 
 
@@ -298,6 +325,26 @@ def writable_fields(
         fields,
         granted_permlevels(bundle, roles=roles, entity_key=entity_key, right="write"),
         right="write",
+    )
+
+
+def fillable_fields(
+    bundle: PermissionBundle,
+    *,
+    roles: Sequence[str],
+    entity_key: str,
+    fields: Sequence[tuple[str, int]],
+) -> list[str]:
+    """Field names the caller may set on a new document.
+
+    A role needs ``write`` on the level of the field. For a service account the
+    ``create`` action covers the fields the new document is filled with.
+    """
+    right = "create" if bundle.for_account else "write"
+    return _fields_at_levels(
+        fields,
+        granted_permlevels(bundle, roles=roles, entity_key=entity_key, right=right),
+        right=right,
     )
 
 
@@ -363,7 +410,7 @@ def record_filter(
         clauses.append(
             resolve_user_variables(rule.filter, user_id=user_id, tenant_id=tenant_id, roles=roles)
         )
-    grants = _matching(bundle.permissions, entity_key=entity_key, roles=roles, right=right)
+    grants = _matching(bundle, entity_key=entity_key, roles=roles, right=right)
     if grants and all(row.if_owner for row in grants):
         clauses.append({"field": "owner_id", "op": "=", "value": user_id})
     if not clauses:
@@ -372,6 +419,25 @@ def record_filter(
         single = clauses[0]
         return dict(single) if isinstance(single, Mapping) else {"and": [single]}
     return {"and": list(clauses)}
+
+
+#: Stands for "none of them" in an ``in`` filter: no document has this id.
+_NO_RECORD: Final = "00000000-0000-0000-0000-000000000000"
+
+
+def permitted_values(
+    rows: Sequence[UserPermissionRow], *, target: str, entity_key: str
+) -> frozenset[str] | None:
+    """The records of ``target`` that documents of ``entity_key`` may name.
+
+    ``None`` without a restriction. Empty when the layers of a service account
+    have no record in common: then no document fits.
+    """
+    layers: dict[int, set[str]] = {}
+    for row in rows:
+        if row.entity_key == target and row.applies_to(entity_key):
+            layers.setdefault(row.layer, set()).add(row.value)
+    return frozenset.intersection(*map(frozenset, layers.values())) if layers else None
 
 
 def user_permission_filter(
@@ -402,21 +468,13 @@ def user_permission_filter(
     for fieldname, target, ignore in link_fields:
         if ignore:
             continue
-        values = [
-            row.value
-            for row in rows
-            if row.entity_key == target and (row.apply_to_all or entity_key in row.entities)
-        ]
-        if not values:
+        values = permitted_values(rows, target=target, entity_key=entity_key)
+        if values is None:
             continue
-        clauses.append({"field": fieldname, "op": "in", "value": sorted(set(values))})
-    own_values = [
-        row.value
-        for row in rows
-        if row.entity_key == entity_key and (row.apply_to_all or entity_key in row.entities)
-    ]
-    if own_values:
-        clauses.append({"field": "id", "op": "in", "value": sorted(set(own_values))})
+        clauses.append({"field": fieldname, "op": "in", "value": sorted(values or {_NO_RECORD})})
+    own_values = permitted_values(rows, target=entity_key, entity_key=entity_key)
+    if own_values is not None:
+        clauses.append({"field": "id", "op": "in", "value": sorted(own_values or {_NO_RECORD})})
     if not clauses:
         return None
     if len(clauses) == 1:
@@ -435,6 +493,9 @@ def user_permission_defaults(
     defaults: dict[str, str] = {}
     fallback: dict[str, str] = {}
     for row in rows:
+        allowed = permitted_values(rows, target=row.entity_key, entity_key=row.entity_key)
+        if allowed is not None and row.value not in allowed:
+            continue  # Another layer rules this record out.
         fallback.setdefault(row.entity_key, row.value)
         if row.is_default:
             defaults[row.entity_key] = row.value
@@ -584,8 +645,12 @@ class PermissionStore:
     Instances are cheap and hold a per-request cache keyed by
     ``(tenant_id, entity_key)``: create one per request (or per
     dependency call) and reuse it for every entity that request touches.
+
+    ``account`` makes it the store of a service account: see the module
+    documentation. Use :meth:`for_context` to get the right one for a request.
     """
 
+    account: AccountAccess | None = None
     _cache: dict[tuple[str, str], PermissionBundle] = field(default_factory=dict)
     _user_permissions: dict[tuple[str, str], tuple[UserPermissionRow, ...]] = field(
         default_factory=dict
@@ -597,6 +662,15 @@ class PermissionStore:
     #: Answers the engine derived from the rows above, kept for the request
     #: under a key of its own (what a user reaches of a child type's parents).
     derived: dict[tuple[object, ...], Any] = field(default_factory=dict)
+    _role_bundles: dict[tuple[str, str], PermissionBundle] = field(default_factory=dict)
+
+    @classmethod
+    def for_context(cls, ctx: RequestContext) -> PermissionStore:
+        """The store that answers for the caller of a request, person or account."""
+        return cls(account=ctx.account)
+
+    def _is_account(self, user_id: UUID) -> bool:
+        return self.account is not None and self.account.user_id == user_id
 
     async def for_entity(
         self, connection: EngineConnection, *, tenant_id: UUID, entity_key: str
@@ -604,6 +678,69 @@ class PermissionStore:
         """Load (and cache) the effective bundle for one tenant and entity."""
         cache_key = (str(tenant_id), entity_key)
         cached = self._cache.get(cache_key)
+        if cached is not None:
+            return cached
+        bundle = await self._role_bundle(connection, tenant_id=tenant_id, entity_key=entity_key)
+        if self.account is not None:
+            bundle = await self._account_bundle(
+                connection, self.account, tenant_id=tenant_id, bundle=bundle
+            )
+        self._cache[cache_key] = bundle
+        return bundle
+
+    async def _account_bundle(
+        self,
+        connection: EngineConnection,
+        account: AccountAccess,
+        *,
+        tenant_id: UUID,
+        bundle: PermissionBundle,
+    ) -> PermissionBundle:
+        """What the scopes of ``account`` open on one entity, in place of role grants."""
+        scopes = await self._scopes_on(connection, account, tenant_id=tenant_id, bundle=bundle)
+        blocked = await self.for_blocked_modules(
+            connection, tenant_id=tenant_id, user_id=account.user_id
+        )
+        granted: tuple[PermissionRow, ...] = ()
+        if scopes and account.guarantors and bundle.module not in blocked:
+            granted = tuple(_scope_grants(bundle, scopes, account.guarantors))
+        return replace(
+            bundle,
+            permissions=granted,
+            record_rules=tuple(_guarantor_rules(bundle, account.guarantors)),
+            for_account=True,
+        )
+
+    async def _scopes_on(
+        self,
+        connection: EngineConnection,
+        account: AccountAccess,
+        *,
+        tenant_id: UUID,
+        bundle: PermissionBundle,
+        path: tuple[str, ...] = (),
+    ) -> list[Scope]:
+        """The scopes that count for an entity: rows have those of their documents."""
+        if not bundle.is_child:
+            scope = account.scope_for(bundle.entity_key)
+            return [] if scope is None or bundle.people_only else [scope]
+        path = (*path, bundle.entity_key)
+        found: list[Scope] = []
+        for parent_key in bundle.parents:
+            if parent_key in path:
+                continue
+            parent = await self._role_bundle(connection, tenant_id=tenant_id, entity_key=parent_key)
+            found += await self._scopes_on(
+                connection, account, tenant_id=tenant_id, bundle=parent, path=path
+            )
+        return found
+
+    async def _role_bundle(
+        self, connection: EngineConnection, *, tenant_id: UUID, entity_key: str
+    ) -> PermissionBundle:
+        """The grants of every role on one entity, tenant rules folded in."""
+        cache_key = (str(tenant_id), entity_key)
+        cached = self._role_bundles.get(cache_key)
         if cached is not None:
             return cached
         module_rows = [
@@ -656,6 +793,8 @@ class PermissionStore:
             entity_key=entity_key,
             is_child=entity is not None and bool(entity["is_child"]),
             parents=tuple(entity["parents"] or ()) if entity is not None else (),
+            module=str(entity["module"]) if entity is not None else None,
+            people_only=bool(entity["people_only"]) if entity is not None else False,
             permissions=tuple(apply_tenant_permission_rules(module_rows, tenant_permission_rules)),
             record_rules=(
                 *module_rules,
@@ -670,17 +809,36 @@ class PermissionStore:
                 ),
             ),
         )
-        self._cache[cache_key] = bundle
+        self._role_bundles[cache_key] = bundle
         return bundle
 
     async def for_user_permissions(
         self, connection: EngineConnection, *, tenant_id: UUID, user_id: UUID
     ) -> tuple[UserPermissionRow, ...]:
-        """Load (and cache) one user's link-value restrictions (issue #92)."""
+        """Load (and cache) one user's link-value restrictions (issue #92).
+
+        For a service account: its limits, and the restrictions of each person
+        who answers for it as further layers.
+        """
         cache_key = (f"user-permissions:{tenant_id}", str(user_id))
         cached = self._user_permissions.get(cache_key)
         if cached is not None:
             return cached
+        if self.account is not None and self._is_account(user_id):
+            limits = [
+                UserPermissionRow(entity_key=limit.entity, value=value)
+                for limit in self.account.limits
+                for value in limit.values
+            ]
+            for layer, guarantor in enumerate(self.account.guarantors, start=1):
+                limits += [
+                    replace(row, layer=layer)
+                    for row in await self.for_user_permissions(
+                        connection, tenant_id=tenant_id, user_id=guarantor.user_id
+                    )
+                ]
+            self._user_permissions[cache_key] = tuple(limits)
+            return tuple(limits)
         rows = tuple(
             UserPermissionRow(
                 entity_key=str(record["entity_key"]),
@@ -702,11 +860,25 @@ class PermissionStore:
     async def for_blocked_modules(
         self, connection: EngineConnection, *, tenant_id: UUID, user_id: UUID
     ) -> frozenset[str]:
-        """Load (and cache) the module names blocked for one user (issue #92)."""
+        """Load (and cache) the module names blocked for one user (issue #92).
+
+        For a service account: those blocked for anybody who answers for it.
+        """
         cache_key = (f"blocked-modules:{tenant_id}", str(user_id))
         cached = self._blocked_modules.get(cache_key)
         if cached is not None:
             return cached
+        if self.account is not None and self._is_account(user_id):
+            blocked = frozenset[str]().union(
+                *[
+                    await self.for_blocked_modules(
+                        connection, tenant_id=tenant_id, user_id=guarantor.user_id
+                    )
+                    for guarantor in self.account.guarantors
+                ]
+            )
+            self._blocked_modules[cache_key] = blocked
+            return blocked
         blocked = frozenset(
             str(item)
             for record in await connection.fetch(
@@ -725,7 +897,13 @@ class PermissionStore:
     async def for_document_shares(
         self, connection: EngineConnection, *, tenant_id: UUID, user_id: UUID, entity_key: str
     ) -> tuple[DocumentShareRow, ...]:
-        """Load (and cache) one user's shares of one entity (issue #92)."""
+        """Load (and cache) one user's shares of one entity (issue #92).
+
+        Shares are made for people. A service account has none, not even those
+        with everybody: they would open documents without any scope.
+        """
+        if self._is_account(user_id):
+            return ()
         cache_key = (f"shares:{tenant_id}", str(user_id), entity_key)
         cached = self._document_shares.get(cache_key)
         if cached is not None:
@@ -751,12 +929,102 @@ class PermissionStore:
         return rows
 
 
+def _scope_grants(
+    bundle: PermissionBundle, scopes: Sequence[Scope], guarantors: Sequence[Guarantor]
+) -> list[PermissionRow]:
+    """The grants that ``scopes`` give, as far as every guarantor holds them.
+
+    Rows of a child type can belong to several scopes: then a level counts only
+    when each of them opens it. Their fields are filled in with the document, so
+    ``create`` there includes ``write``.
+    """
+    actions = frozenset[str]().union(*(scope.actions for scope in scopes))
+    if bundle.is_child and "create" in actions:
+        actions |= {"write"}
+    levels = frozenset.intersection(*(scope.field_levels for scope in scopes))
+    grants: list[PermissionRow] = []
+    for level in sorted({0} | levels):
+        held = [_held_at(bundle, guarantor.roles, level) for guarantor in guarantors]
+        everywhere = actions & frozenset.intersection(*(full for full, _ in held))
+        somewhere = actions & frozenset.intersection(*(full | own for full, own in held))
+        grants += [
+            PermissionRow(bundle.entity_key, _ACCOUNT_GRANT, level, rights, if_owner=if_owner)
+            for rights, if_owner in ((everywhere, False), (somewhere - everywhere, True))
+            if rights
+        ]
+    return grants
+
+
+#: Stands where a role would in the grants of a service account.
+_ACCOUNT_GRANT: Final = "service account"
+
+
+def _held_at(
+    bundle: PermissionBundle, roles: Sequence[str], level: int
+) -> tuple[frozenset[str], frozenset[str]]:
+    """What ``roles`` may do at a level: on every document, and on owned ones.
+
+    Said in the actions of a scope, which differ from the rights of a role:
+
+    - filling in a new document takes ``write`` at the level of the field, be it
+      only on owned documents, so ``create`` counts together with it. Higher
+      levels and rows are filled in with their document: there ``write`` alone
+      is enough;
+    - whoever may create may amend, and whoever may read may build reports.
+    """
+    everywhere: set[str] = set()
+    owned: set[str] = set()
+    for row in bundle.for_roles(roles):
+        if row.permlevel == level:
+            (owned if row.if_owner else everywhere).update(row.rights)
+    fills_in = "write" in everywhere | owned
+    if fills_in and (level > 0 or bundle.is_child):
+        everywhere.add("create")
+    for rights in (everywhere, owned):
+        if not fills_in:
+            rights.discard("create")
+        if "create" in rights:
+            rights.add("amend")
+        if "read" in rights:
+            rights.add("report")
+    return frozenset(everywhere), frozenset(owned)
+
+
+def _guarantor_rules(bundle: PermissionBundle, guarantors: Sequence[Guarantor]) -> list[RecordRule]:
+    """The record rules that bind the people behind an account, for the account.
+
+    ``$user.roles`` becomes their roles. ``$user.id`` stays, so "own" means what
+    belongs to the account.
+    """
+    rules: list[RecordRule] = []
+    for guarantor in guarantors:
+        for rule in bundle.record_rules:
+            if rule.roles and set(guarantor.roles).isdisjoint(rule.roles):
+                continue
+            bound = replace(rule, roles=(), filter=_with_roles(rule.filter, guarantor.roles))
+            if bound not in rules:
+                rules.append(bound)
+    return rules
+
+
+def _with_roles(node: Any, roles: Sequence[str]) -> Any:
+    """``node`` with every ``$user.roles`` replaced by ``roles``."""
+    if node == "$user.roles":
+        return list(roles)
+    if isinstance(node, Mapping):
+        return {key: _with_roles(value, roles) for key, value in node.items()}
+    if isinstance(node, (list, tuple)):
+        return [_with_roles(item, roles) for item in node]
+    return node
+
+
 #: An entity's module record rules, whether it is a child type, and which
 #: entities may hold its rows: a ``table`` field in their definition, a module
 #: patch or a tenant custom field. Those are candidates only: the compiled
 #: parent decides (it applies the layers).
 _ENTITY_ACCESS_SQL: Final = """
-SELECT e.is_child,
+SELECT e.is_child, e.module,
+       e.is_singleton OR coalesce((e.definition ->> 'people_only')::boolean, false) AS people_only,
        coalesce((SELECT jsonb_agg(jsonb_build_object(
                     'roles', r.roles, 'apply_to', r.apply_to, 'filter', r.filter))
                    FROM meta.record_rule r
@@ -898,7 +1166,7 @@ def require_permission(entity_key: str, right: str) -> Callable[..., Awaitable[C
     async def _dependency(ctx: CurrentContext, tx: TransactionContext) -> CurrentContext:
         from uuid import UUID as _UUID
 
-        store = PermissionStore()
+        store = PermissionStore.for_context(ctx)
         await require_module_allowed(
             tx,
             store,

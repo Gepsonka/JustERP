@@ -6,6 +6,7 @@ entity: LabelStock
 module: labels
 table: labels.label_stock
 label: Label Stock
+people_only: true
 submittable: false
 naming:
   series: "LST-.#####"

@@ -6,6 +6,7 @@ entity: RateSettings
 module: exchange_rates
 table: exchange_rates.rate_settings
 label: Automatic Rates
+people_only: true
 submittable: false
 naming:
   series: FXA-.#####

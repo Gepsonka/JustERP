@@ -95,8 +95,8 @@ class SeedState:
         auth_id = uuid.uuid4()
         await create_identity_user(self.admin, auth_id, f"svc5-{auth_id.hex}@test.example")
         await self.admin.execute(
-            "INSERT INTO core.service_account (tenant_id, auth_user_id, enabled, purpose)"
-            " VALUES ($1, $2, $3, 'issue-5 test account')",
+            "INSERT INTO core.service_account (tenant_id, auth_user_id, enabled, name)"
+            " VALUES ($1, $2, $3, 'issue-5 ' || gen_random_uuid())",
             tenant_id,
             auth_id,
             enabled,

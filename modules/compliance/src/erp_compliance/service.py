@@ -83,6 +83,7 @@ EXTRA_TABLES: tuple[tuple[str, str], ...] = (
 #: operator docs and a test.
 EXCLUDED_TABLES: tuple[tuple[str, str, str], ...] = (
     ("identity", "user", "credential store: the auth sidecar owns identities and secrets"),
+    ("core", "service_account_secret", "sign-in secrets of service accounts (hashes)"),
     (
         "webhooks",
         "webhook_subscription",
