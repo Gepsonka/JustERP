@@ -70,6 +70,22 @@ AttachmentStore = Annotated[tuple[Any, S3Settings], Depends(attachment_store)]
 # ---------------------------------------------------------------------------
 # Parent-document visibility (mirrors reads)
 # ---------------------------------------------------------------------------
+async def _assert_file_target(
+    engine: EngineHandle, entity_key: str, parent_id: Any, attachment_id: UUID, *, right: str
+) -> CompiledRequest:
+    """:func:`_assert_attachment_target` for a caller who named only the file.
+
+    A file of a document they cannot read answers like one that does not
+    exist, so an id never tells that something hidden is there.
+    """
+    target = UUID(str(parent_id))
+    try:
+        await _assert_attachment_target(engine, entity_key, target, right="read")
+    except (errors.NotFound, errors.PermissionDenied):
+        raise errors.NotFound(f"Unknown attachment {attachment_id}") from None
+    return await _assert_attachment_target(engine, entity_key, target, right=right)
+
+
 async def _assert_attachment_target(
     engine: EngineHandle, entity_key: str, document_id: UUID, *, right: str
 ) -> CompiledRequest:
@@ -245,11 +261,14 @@ async def finalize_attachment_upload(
         raise errors.NotFound(f"Unknown attachment {attachment_id}")
     parent_id = stored["parent_id"]
     if parent_id is None:
-        await _ensure_create_or_write(engine, entity_key)
+        try:
+            await _ensure_create_or_write(engine, entity_key)
+        except errors.PermissionDenied:
+            raise errors.NotFound(f"Unknown attachment {attachment_id}") from None
         bundle, _ = await _read_spec(engine.tx, engine.tenant_id, entity_key)
     else:
-        bundle = await _assert_attachment_target(
-            engine, entity_key, UUID(str(parent_id)), right="write"
+        bundle = await _assert_file_target(
+            engine, entity_key, parent_id, attachment_id, right="write"
         )
     s3, s3_settings = store
     field_type = _attachment_field_type(
@@ -371,9 +390,7 @@ async def download_attachment(
     if str(stored["parent_entity"]) != entity_key:
         raise errors.NotFound(f"Unknown attachment {attachment_id}")
     entity_key = str(stored["parent_entity"])
-    await _assert_attachment_target(
-        engine, entity_key, UUID(str(stored["parent_id"])), right="read"
-    )
+    await _assert_file_target(engine, entity_key, stored["parent_id"], attachment_id, right="read")
     s3, s3_settings = store
     attachment = await attachments.download_attachment(
         engine.tx.connection,
@@ -403,9 +420,7 @@ async def delete_attachment(engine: EngineHandle, entity_key: str, attachment_id
     if str(stored["parent_entity"]) != entity_key:
         raise errors.NotFound(f"Unknown attachment {attachment_id}")
     entity_key = str(stored["parent_entity"])
-    await _assert_attachment_target(
-        engine, entity_key, UUID(str(stored["parent_id"])), right="write"
-    )
+    await _assert_file_target(engine, entity_key, stored["parent_id"], attachment_id, right="write")
     await attachments.delete_attachment(
         engine.tx.connection, tenant_id=engine.tenant_id, attachment_id=attachment_id
     )
