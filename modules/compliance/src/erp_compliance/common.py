@@ -28,7 +28,7 @@ from uuid import UUID
 import asyncpg
 from erp_core import errors
 from erp_core.data.connection import TenantConnection
-from erp_core.db import EngineConnection
+from erp_core.db import CheckedConnection, EngineConnection
 from erp_core.sdk import EngineHandle
 from erp_core.storage import attachment_key
 
@@ -284,6 +284,7 @@ async def _side_pool() -> Any:
             max_size=limits.SIDE_POOL_MAX_SIZE,
             # Same PgBouncer caveat as the engine pool (see erp_core.db).
             statement_cache_size=0,
+            connection_class=CheckedConnection,
         )
         with _side_pool_lock:
             pool = _SIDE_POOLS.get(loop_key)

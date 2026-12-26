@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any
 
 import asyncpg
+from erp_core.db import CheckedConnection
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.frontend import (
     SHARED_DEPENDENCIES,
@@ -284,7 +285,7 @@ async def _bundle_index() -> _BundleIndex:
         cached = _bundle_index_cache
         if cached is not None and cached[0] > time.monotonic():
             return cached[1]
-        conn = await asyncpg.connect(owner_dsn())
+        conn = await asyncpg.connect(owner_dsn(), connection_class=CheckedConnection)
         try:
             rows = await conn.fetch(
                 "select b.module, b.version, b.files from meta.frontend_bundle b"

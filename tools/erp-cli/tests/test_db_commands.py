@@ -346,7 +346,7 @@ def test_an_unreadable_system_identifier_is_unknown_not_a_failure(
         async def close(self) -> None:
             return None
 
-    async def _connect(url: str) -> _Connection:
+    async def _connect(url: str, **_: object) -> _Connection:
         return _Connection()
 
     monkeypatch.setattr(asyncpg, "connect", _connect)

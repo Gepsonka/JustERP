@@ -18,6 +18,7 @@ from pathlib import Path
 
 import asyncpg
 
+from erp_core.data.checked import CheckedConnection
 from erp_core.data.publish import publishing_transaction
 from erp_core.kernel import KERNEL_NAME
 from erp_core.metadata.sync import (
@@ -156,7 +157,7 @@ async def sync_kernel_metadata(
     url = database_url or os.environ.get("DATABASE_URL", "")
     if not url:
         raise MetadataError("set DATABASE_URL or pass database_url / conn")
-    owned = await asyncpg.connect(url)
+    owned = await asyncpg.connect(url, connection_class=CheckedConnection)
     try:
         async with publishing_transaction(owned):
             return await _sync_in_transaction(owned, metadata, update_installed=False)
