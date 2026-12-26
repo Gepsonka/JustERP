@@ -56,6 +56,9 @@ _ROW_SYSTEM_COLUMNS: Final = frozenset(
     }
 )
 
+#: Columns that every table row has together, unlike an entry of a JSON value.
+_ROW_MARKS: Final = frozenset({"parent_id", "parent_field", "idx", "tenant_id"})
+
 #: Not workflow actions: they have tools of their own (amend has none), which a
 #: client allows or refuses separately.
 _LIFECYCLE_ACTIONS: Final = frozenset({"submit", "cancel", "amend"})
@@ -262,7 +265,13 @@ async def submit_or_cancel(
 
     A workflow decides who may take these steps, so they go through its actions.
     """
-    workflow = (await _metadata(api, entity)).get("workflow")
+    meta = await _metadata(api, entity)
+    if "workflow" not in meta:
+        raise ErpApiError(
+            f"The API does not say whether {entity} has a workflow, so {action} is refused."
+            " Nothing was changed. Tell the user."
+        )
+    workflow = meta["workflow"]
     if workflow:
         steps = ", ".join(
             f"{step['name']!r} (from {step['from']!r})" for step in workflow.get("transitions", [])
@@ -355,7 +364,7 @@ def _without_system_columns(value: Any) -> Any:
         return value
     return [
         {name: cell for name, cell in row.items() if name not in _ROW_SYSTEM_COLUMNS}
-        if isinstance(row, dict) and "parent_id" in row
+        if isinstance(row, dict) and row.keys() >= _ROW_MARKS
         else row
         for row in value
     ]

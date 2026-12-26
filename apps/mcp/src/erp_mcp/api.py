@@ -41,6 +41,8 @@ MAX_FIELD_PROBLEMS: Final = 25
 #: Longest piece of API text repeated in an error message.
 MAX_MESSAGE_CHARS: Final = 500
 
+_UNSENDABLE: Final = "The call contains text that is not valid Unicode. Nothing was sent."
+
 #: Three base64url parts. Anything else never becomes a header: the HTTP
 #: library quotes illegal header values in its errors, token included.
 _JWT: Final = re.compile(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+")
@@ -204,9 +206,6 @@ def api_path(*segments: str) -> str:
         return "/api/v1/" + "/".join(quote(segment, safe="") for segment in segments)
     except UnicodeError:
         raise ErpApiError(_UNSENDABLE) from None
-
-
-_UNSENDABLE: Final = "The call contains text that is not valid Unicode. Nothing was sent."
 
 
 class ErpApi:

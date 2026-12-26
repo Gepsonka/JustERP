@@ -113,6 +113,7 @@ def test_a_renewed_token_file_is_picked_up(tmp_path: Path) -> None:
         ({"ERP_API_URL": "https://erp test"}, "ERP_API_URL must be"),
         ({"ERP_API_URL": "http://erp.test"}, "unencrypted"),
         ({"ERP_API_URL": "http://localhost.evil.test"}, "unencrypted"),
+        ({"ERP_API_URL": "http://erp.test", "ERP_API_ALLOW_HTTP": "false"}, "unencrypted"),
         ({"ERP_API_ALLOW_HTTP": "yes"}, "ERP_API_ALLOW_HTTP must be"),
         ({"ERP_API_TOKEN": ""}, "No access token"),
         ({"ERP_API_TOKEN": "hunter2\r\nX-Evil: 1"}, "malformed"),
@@ -440,6 +441,13 @@ async def test_rows_come_without_system_columns_so_long_orders_fit() -> None:
     }
 
 
+async def test_a_json_value_is_not_taken_for_table_rows() -> None:
+    entry = {"parent_id": "x", "parent_field": "y", "idx": 1, "name": "Widget", "version": 3}
+    api = answering(200, {"id": "1", "payload": [entry]})
+    result = await documents.get_document(api.client(), ENTITY, DOCUMENT_ID)
+    assert result["document"]["payload"] == [entry]
+
+
 async def test_a_table_too_long_to_return_says_how_to_read_it() -> None:
     result = await documents.get_document(
         answering(200, order(lines=1_000)).client(), ENTITY, DOCUMENT_ID
@@ -548,6 +556,17 @@ async def test_a_type_with_a_workflow_is_not_submitted_or_cancelled_directly(
     api = answering(200, {"workflow": {"transitions": transitions}})
     connect(environment, api)
     with pytest.raises(ToolError, match=r"'Submit for Approval' \(from 'Draft'\)"):
+        await call(tool, **TARGET)
+    assert [request.method for request in api.requests] == ["GET"]
+
+
+@pytest.mark.parametrize("tool", ["doc_submit", "doc_cancel"])
+async def test_an_unknown_workflow_stops_submit_and_cancel(
+    environment: pytest.MonkeyPatch, tool: str
+) -> None:
+    api = answering(200, {"id": "1"})
+    connect(environment, api)
+    with pytest.raises(ToolError, match="does not say whether"):
         await call(tool, **TARGET)
     assert [request.method for request in api.requests] == ["GET"]
 
