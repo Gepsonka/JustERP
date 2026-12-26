@@ -29,6 +29,7 @@ from typing import Any
 
 import asyncpg
 from erp_core.data import Component, acting_as
+from erp_core.db import CheckedConnection
 from erp_core.jobs import scheduled
 
 from erp_worker.runner import HandlerContext, RunnerSettings
@@ -58,7 +59,9 @@ _DEFAULT = "change_log_default"
 async def _worker_connection() -> asyncpg.Connection:
     """One short-lived worker-role connection for the partition DDL."""
     settings = RunnerSettings()
-    return await asyncpg.connect(settings.database_url.get_secret_value())
+    return await asyncpg.connect(
+        settings.database_url.get_secret_value(), connection_class=CheckedConnection
+    )
 
 
 def _literal(value: str) -> str:

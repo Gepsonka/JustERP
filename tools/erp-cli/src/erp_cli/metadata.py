@@ -17,7 +17,7 @@ from uuid import UUID
 import asyncpg
 import typer
 from erp_core import errors
-from erp_core.db import EngineTransaction, resolve_database_url
+from erp_core.db import CheckedConnection, EngineTransaction, resolve_database_url
 from erp_core.metadata.compiler import get_compiled_entity
 from erp_core.metadata.patches import PatchError
 
@@ -89,7 +89,7 @@ async def _fetch_orphans(
     url: str, tenant_slug: str | None
 ) -> list[tuple[str, str, str, str | None]]:
     """Return (tenant slug, target, kind, reason) for flagged orphans."""
-    conn = await asyncpg.connect(url)
+    conn = await asyncpg.connect(url, connection_class=CheckedConnection)
     try:
         if tenant_slug:
             records = await conn.fetch(
@@ -113,7 +113,7 @@ async def _compile_all(
     url: str, engine_url: str
 ) -> tuple[list[tuple[str, str, str]], list[tuple[str, str, str, str | None]]]:
     """Return failures (tenant slug, entity key, error) plus orphan warnings."""
-    owner = await asyncpg.connect(url)
+    owner = await asyncpg.connect(url, connection_class=CheckedConnection)
     try:
         tenants = await owner.fetch("select id, slug from core.tenant order by slug")
         entities = await owner.fetch(
@@ -161,7 +161,7 @@ async def _compile_tenant(
     engine_url: str, tenant: asyncpg.Record, keys: list[str]
 ) -> list[tuple[str, str, str]]:
     failures: list[tuple[str, str, str]] = []
-    conn = await asyncpg.connect(engine_url)
+    conn = await asyncpg.connect(engine_url, connection_class=CheckedConnection)
     try:
         async with conn.transaction():
             tenant_id = UUID(str(tenant["id"]))
