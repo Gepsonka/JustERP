@@ -80,6 +80,54 @@ describe("<KanbanView>", () => {
     });
   });
 
+  it("groups by the workflow state, which no field lists, and moves nothing", async () => {
+    server.use(
+      ...fakeBackend(ENTITY, {
+        meta: {
+          ...customerMeta,
+          workflow: {
+            workflow: "Approval",
+            entity: ENTITY,
+            state_field: "workflow_state",
+            initial_state: "Draft",
+            states: [
+              { name: "Draft", docstatus: 0 },
+              { name: "Approved", docstatus: 1 },
+              { name: "On Hold", docstatus: 1 },
+            ],
+            transitions: [],
+          },
+        },
+        listView: customerListView,
+        kanbanView: {
+          ...customerKanbanView,
+          layout: [
+            {
+              kanban: {
+                id: "kb",
+                group_by: "workflow_state",
+                title_field: "customer_name",
+                column_order: ["Approved", "Draft"],
+              },
+            },
+          ],
+        },
+        records: customerRecords.map((record, index) => ({
+          ...record,
+          workflow_state: index === 0 ? "Approved" : "Draft",
+        })),
+      }),
+    );
+    renderWithProviders(<KanbanView entity={ENTITY} />);
+
+    const approved = await screen.findByRole("region", { name: /Approved/ });
+    expect(await within(approved).findByText("Acme")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    const headings = screen.getAllByRole("heading", { level: 2 }).map((node) => node.textContent);
+    expect(headings.slice(0, 3)).toEqual(["Approved", "Draft", "On Hold"]);
+    expect(screen.queryByRole("button", { name: /to another column/ })).not.toBeInTheDocument();
+  });
+
   it("shows an alert when the board is misconfigured", async () => {
     server.use(
       ...fakeBackend(ENTITY, {
