@@ -745,8 +745,11 @@ async def _template_context(
     )
 
 
-async def _require_preview(engine: EngineHandle, body: PreviewRequest) -> None:
-    """Require ``read`` on print formats, or ``print`` on the document to preview."""
+async def _require_preview(engine: EngineHandle, body: PreviewRequest) -> bool:
+    """Require ``read`` on print formats, or ``print`` on the document to preview.
+
+    Returns whether the caller reads formats, so may see a disabled one.
+    """
     try:
         await ensure_any_grant(
             await permission_bundle(engine, FORMAT), engine=engine, entity_key=FORMAT, right="read"
@@ -755,6 +758,8 @@ async def _require_preview(engine: EngineHandle, body: PreviewRequest) -> None:
         if body.document_id is None:
             raise
         await require_print(engine, body.entity, document_id=body.document_id)
+        return False
+    return True
 
 
 async def _page_on_screen(
@@ -1025,14 +1030,16 @@ async def preview_format(
 
     Pass ``document_id`` for real data (the document's ``read`` grant
     applies; hidden rows read as 404) or ``sample: true`` for generated
-    placeholder data. Disabled formats still preview: the editor edits
-    them before re-enabling. Who may read formats may preview; so may who
-    may print the document, for they see the same page on paper. Rendering
-    stops when the caller hangs up.
+    placeholder data. Who may read formats may preview, disabled ones too: the
+    editor edits them before re-enabling. So may who may print the document,
+    for they see the same page on paper, but not with a disabled format.
+    Rendering stops when the caller hangs up.
     """
     engine = _engine(ctx, tx, registries)
-    await _require_preview(engine, body)
+    reads_formats = await _require_preview(engine, body)
     format_row = await _load_format_or_404(tx, ctx, format_id)
+    if format_row["disabled"] and not reads_formats:
+        raise errors.ConflictError("this print format is disabled")
     if body.entity != str(format_row["entity_key"]):
         raise errors.ValidationError(f"format is for {format_row['entity_key']}, not {body.entity}")
     if body.document_id is not None:

@@ -693,7 +693,7 @@
     },
     "/api/v1/m/printing/formats/{format_id}/preview": {
       "post": {
-        "description": "Render HTML for the editor preview (sanitised, with a strict CSP).\n\nPass ``document_id`` for real data (the document's ``read`` grant\napplies; hidden rows read as 404) or ``sample: true`` for generated\nplaceholder data. Disabled formats still preview: the editor edits\nthem before re-enabling. Who may read formats may preview; so may who\nmay print the document, for they see the same page on paper. Rendering\nstops when the caller hangs up.",
+        "description": "Render HTML for the editor preview (sanitised, with a strict CSP).\n\nPass ``document_id`` for real data (the document's ``read`` grant\napplies; hidden rows read as 404) or ``sample: true`` for generated\nplaceholder data. Who may read formats may preview, disabled ones too: the\neditor edits them before re-enabling. So may who may print the document,\nfor they see the same page on paper, but not with a disabled format.\nRendering stops when the caller hangs up.",
         "operationId": "printing_preview_format",
         "parameters": [
           {

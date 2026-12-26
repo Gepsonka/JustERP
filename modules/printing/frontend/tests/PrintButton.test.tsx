@@ -136,6 +136,34 @@ describe("PrintButton", () => {
     await waitFor(() => expect(previews[0]?.aborted).toBe(true));
   });
 
+  it("previews the document as it is now each time the window opens", async () => {
+    let page = "<p>Acme</p>";
+    const asked = printing({ preview: () => json({ html: page }) });
+    show(button);
+    await userEvent.click(await screen.findByRole("button", { name: "Print" }));
+    expect(await screen.findByTitle("Print preview")).toHaveAttribute("srcdoc", "<p>Acme</p>");
+    await userEvent.keyboard("{Escape}");
+    page = "<p>Acme renamed</p>";
+    await userEvent.click(screen.getByRole("button", { name: "Print" }));
+    expect(await screen.findByTitle("Print preview")).toHaveAttribute("srcdoc", page);
+    expect(to(asked, "/fmt-1/preview")).toHaveLength(2);
+  });
+
+  it("drops what the last print said when another format is chosen", async () => {
+    printing({
+      formats: [STANDARD, SHORT],
+      job: () => ({ ...QUEUED, status: "failed", error: "template_error" }),
+    });
+    await print();
+    await pass(1);
+    expect(screen.getByRole("alert")).toHaveTextContent("does not fit this document");
+    vi.useRealTimers();
+    await userEvent.click(screen.getByRole("combobox", { name: "Format" }));
+    await userEvent.click(await screen.findByRole("option", { name: "Short" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("button", { name: "Download PDF" })).toBeInTheDocument();
+  });
+
   it("offers no format to choose when there is one", async () => {
     printing();
     show(button);
@@ -316,6 +344,7 @@ describe("PrintButton without PDF printing", () => {
     show(button);
     await userEvent.click(await screen.findByRole("button", { name: "Print" }));
     expect(screen.getByRole("dialog")).toHaveTextContent("Your browser prints the page.");
+    expect(screen.getByRole("dialog")).toHaveTextContent("changes you have not saved yet");
     await userEvent.click(screen.getByRole("button", { name: "Print in the browser" }));
 
     await waitFor(() => expect(printedFrames()).toHaveLength(1));

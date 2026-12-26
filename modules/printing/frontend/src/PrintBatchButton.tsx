@@ -18,7 +18,11 @@ export function PrintBatchButton({ entity, documentIds }: RowActionSlotProps): J
   const { available } = useFeature("printing.render");
   if (!available || typeof entity !== "string") return null;
   if (documentIds === undefined || documentIds.length === 0) return null;
-  return <PrintDocuments entity={entity} documentIds={documentIds} />;
+  // Another selection starts over: its print is not the one before.
+  const selection = [...documentIds].sort().join(" ");
+  return (
+    <PrintDocuments key={`${entity} ${selection}`} entity={entity} documentIds={documentIds} />
+  );
 }
 
 function PrintDocuments({
@@ -30,7 +34,10 @@ function PrintDocuments({
 }): JSX.Element | null {
   const { t } = useI18n();
   const choices = useFormatChoices(entity);
-  const print = usePrint<PrintBatch>((batch) => createPrintingClient().getBatch(batch.batch_id));
+  // The button goes away with the selection, and with the page of the list.
+  const print = usePrint<PrintBatch>((batch) => createPrintingClient().getBatch(batch.batch_id), {
+    outlives: true,
+  });
   const [mode, setMode] = useState<BatchMode>("combined");
   const [open, setOpen] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);

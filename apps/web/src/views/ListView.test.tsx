@@ -322,6 +322,12 @@ describe("<ListView> actions for the selected rows (issue #490)", () => {
     expect(
       await screen.findByRole("button", { name: `Stamp ${ENTITY} rec-1 rec-2` }),
     ).toBeInTheDocument();
+    // Only the selected rows, not all of the page.
+    const [, first] = screen.getAllByRole("checkbox");
+    if (first === undefined) throw new Error("no row to clear");
+    await user.click(first);
+    expect(screen.getByRole("button", { name: `Stamp ${ENTITY} rec-2` })).toBeInTheDocument();
+    await user.click(first);
     // Only the number is read out, not the buttons beside it.
     expect(screen.getByText("2 selected")).toHaveAttribute("role", "status");
 

@@ -100,7 +100,9 @@ members can read and, with read access to the record, print.
 
 Select rows in a list and choose **Print** in the bar that appears. The window
 previews the first of them. Choose the format and what to download: one PDF
-with all documents, or a ZIP file with one PDF each. A PDF in the ZIP looks like
+with all documents, or a ZIP file with one PDF each. The print goes on when you
+clear the selection or open another page: the file downloads when it is ready,
+and a message says so, or why it failed. A PDF in the ZIP looks like
 the print of that document alone, in the same language and with its own header
 and footer; a combined PDF has the header and footer of its first document. The
 window counts the

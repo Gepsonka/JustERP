@@ -1,4 +1,5 @@
-import { ApiError, useI18n } from "@justerp/engine";
+import { ApiError, useI18n, useSessionStore } from "@justerp/engine";
+import { toast } from "@justerp/ui";
 import { useEffect, useRef, useState } from "react";
 import { type FailureReason, FAILURE_REASONS } from "./printingApi.js";
 
@@ -49,13 +50,40 @@ export interface Print<T extends Progress> {
   forget: () => void;
 }
 
-/** Follow a queued print until it ends, for a limited time, and download it. */
-export function usePrint<T extends Progress>(refresh: (print: T) => Promise<T>): Print<T> {
+/** Tell the person about a print whose button is gone. */
+function announce(
+  phase: "idle" | "waiting" | "failed",
+  message: string,
+  t: (key: string) => string,
+  checkAgain: () => void,
+): void {
+  if (phase === "failed") {
+    toast.error(t("printing.jobs.failed"), { description: message });
+  } else if (phase === "waiting") {
+    const action = { label: t("printing.jobs.check_again"), onClick: checkAgain };
+    toast(message, { action, duration: Infinity });
+  } else {
+    toast(message);
+  }
+}
+
+/**
+ * Follow a queued print until it ends, for a limited time, and download it.
+ *
+ * With `outlives`, a print goes on when its button disappears, and a toast says
+ * how it ended; without, there is nobody to tell and it is no longer followed.
+ */
+export function usePrint<T extends Progress>(
+  refresh: (print: T) => Promise<T>,
+  { outlives = false }: { outlives?: boolean } = {},
+): Print<T> {
   const { t } = useI18n();
   const [phase, setPhase] = useState<Print<T>["phase"]>("idle");
   const [current, setCurrent] = useState<T | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const mounted = useRef(true);
+  /** The tenant the print belongs to. */
+  const tenant = useRef<string | null>(null);
 
   useEffect(() => {
     mounted.current = true;
@@ -64,12 +92,18 @@ export function usePrint<T extends Progress>(refresh: (print: T) => Promise<T>):
     };
   }, []);
 
-  /** The page was left while waiting: there is nobody to tell. */
-  const left = (): boolean => !mounted.current;
+  /** Signed out, or in another tenant: the print is no longer this person's to see. */
+  const elsewhere = (): boolean => useSessionStore.getState().tenantId !== tenant.current;
+  /** Nobody to tell, or nothing to tell them. */
+  const left = (): boolean => (!mounted.current && !outlives) || elsewhere();
 
-  function end(phase: Print<T>["phase"], message: string | null): void {
+  function end(phase: "idle" | "waiting" | "failed", message: string | null, last?: T): void {
     setPhase(phase);
     setMessage(message);
+    if (mounted.current || !outlives || message === null) return;
+    announce(phase, message, t, () => {
+      if (last !== undefined) void run(() => followFrom(() => refresh(last)));
+    });
   }
 
   async function follow(first: T): Promise<void> {
@@ -87,21 +121,29 @@ export function usePrint<T extends Progress>(refresh: (print: T) => Promise<T>):
         return;
       }
       await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-      if (left()) return;
+      if (left()) {
+        end("idle", null);
+        return;
+      }
       print = await refresh(print);
-      if (left()) return;
+      if (left()) {
+        end("idle", null);
+        return;
+      }
       setCurrent(print);
     }
-    end("waiting", t("printing.jobs.still_waiting"));
+    end("waiting", t("printing.jobs.still_waiting"), print);
   }
 
   async function run(work: () => Promise<void>): Promise<void> {
+    tenant.current = useSessionStore.getState().tenantId;
     setPhase("working");
     setMessage(null);
     try {
       await work();
     } catch (caught) {
-      end("failed", refusalText(caught, t));
+      if (elsewhere()) end("idle", null);
+      else end("failed", refusalText(caught, t));
     }
   }
 

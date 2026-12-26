@@ -198,6 +198,28 @@ for (const { width, scheme } of [
   });
 }
 
+test("brings the file although the selection was cleared", async ({ page }) => {
+  await installBackend(page);
+  let status = "rendering";
+  await page.route(`${PRINTING}/batches/batch-1`, (route) =>
+    json(route, { batch_id: "batch-1", status, total: 2, done: 1, download_url: FILE }),
+  );
+  await open(page, `/app/${ENTITY}`);
+  await page.getByRole("checkbox", { name: "Select all rows" }).click();
+  await page.getByRole("button", { name: "Print", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Download PDF" }).click();
+  await expect(dialog.getByText("Printing… (1/2)")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Clear", exact: true }).click();
+  await expect(page.getByText("2 selected")).toHaveCount(0);
+
+  const downloaded = page.waitForEvent("download");
+  status = "done";
+  await downloaded;
+  await expect(page.getByText("The file is ready.")).toBeVisible();
+});
+
 test("says why a print failed and tries again", async ({ page }) => {
   await installBackend(page, {
     job: [

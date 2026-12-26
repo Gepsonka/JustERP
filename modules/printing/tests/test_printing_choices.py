@@ -117,6 +117,34 @@ async def test_the_print_right_opens_no_format(shop: Shop, clerk: Person) -> Non
     await shop.call(clerk, "POST", f"{path}/preview", status=403, json=sample)
 
 
+async def test_the_print_right_previews_no_disabled_format(shop: Shop, clerk: Person) -> None:
+    customer = await shop.customer()
+    form = await shop.format("Old", disabled=True)
+    body = {"entity": CUSTOMER, "document_id": customer["id"]}
+    path = f"{API}/formats/{form['id']}/preview"
+    await shop.call(clerk, "POST", path, status=409, json=body)
+    page = await shop.call(shop.admin, "POST", path, status=200, json=body)
+    assert "Acme Corp" in page["html"]
+
+
+async def test_many_documents_need_the_print_right_too(shop: Shop, clerk: Person) -> None:
+    """Reading the customers is not enough to print them, selected or as a list."""
+    customer = await shop.customer()
+    await shop.format()
+    asked = {
+        "batches": {"entity": CUSTOMER, "document_ids": [customer["id"]]},
+        "lists": {"entity": CUSTOMER},
+    }
+    for path, body in asked.items():
+        await shop.call(clerk, "POST", f"{API}/{path}/render", status=202, json=body)
+    await shop.db.execute(
+        "UPDATE meta.permission SET can_print = false WHERE role = $1", clerk.role
+    )
+    invalidate_all_cached()
+    for path, body in asked.items():
+        await shop.call(clerk, "POST", f"{API}/{path}/render", status=403, json=body)
+
+
 async def test_somebody_who_may_do_neither_previews_no_document(shop: Shop, clerk: Person) -> None:
     customer = await shop.customer()
     form = await shop.format()
