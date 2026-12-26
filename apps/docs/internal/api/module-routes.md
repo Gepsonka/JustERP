@@ -191,5 +191,5 @@ collisions) is covered in
 The module's own route gets its own tests inside the module
 (`modules/crm/tests/test_crm_api.py` exercises the real installed
 package end to end). Mark database tests `pytest.mark.db`: the module CI
-job runs `pytest -m "not db"` (no database there) and the db job runs
-them.
+job runs `pytest -m "not db"` (no database there) and the database test
+jobs run them.

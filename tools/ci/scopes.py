@@ -4,9 +4,12 @@
     python3 tools/ci/scopes.py --all                       # every scope (releases)
     python3 tools/ci/scopes.py --files a.py b.ts           # scopes affected by these paths
 
-Prints `key=value` lines for $GITHUB_OUTPUT: JSON matrices `python`, `node`, `modules`, and
-`db`, `e2e`, `licenses`, `lint`, `minimal`, `upgrade` as true/false, plus a human-readable
-`summary`.
+Prints `key=value` lines for $GITHUB_OUTPUT: JSON matrices `python`, `node`, `modules` and
+`db_shards`, and `db`, `e2e`, `licenses`, `lint`, `minimal`, `upgrade` as true/false, plus a
+human-readable `summary`.
+
+`db_shards` splits the Python database tests into jobs (`[db_tests]` in scopes.toml) and,
+for a module or MCP server change, leaves out the suites the change cannot affect.
 Standard library only, so it runs before any dependency is installed.
 """
 
@@ -61,6 +64,20 @@ def module_depends(manifest: Path) -> list[str]:
         block = re.search(r"^depends:\s*\n((?:[ \t]+-.*\n?)*)", text, re.MULTILINE)
         items = [line.strip()[1:].strip() for line in block.group(1).splitlines()] if block else []
     return [re.split(r"[\s<>=!~]", item, maxsplit=1)[0] for item in items if item]
+
+
+def module_features(manifest: Path) -> tuple[set[str], set[str]]:
+    """The features a module.yaml provides, and the ones it `uses` when they are there."""
+    text = manifest.read_text()
+
+    def section(key: str) -> str:
+        found = re.search(rf"^{key}:[^\n]*\n((?:(?:[ \t#].*)?\n)*)", text + "\n", re.MULTILINE)
+        return found.group(1) if found else ""
+
+    used = set(re.findall(r"^\s*-\s*feature:\s*([\w.]+)", section("uses"), re.MULTILINE))
+    listed = re.search(r"features:\s*\[(.*?)\]", section("provides"), re.DOTALL)
+    provided = set(re.findall(r"[\w.]+", listed.group(1))) if listed else set()
+    return provided, used
 
 
 def discover_modules(root: Path) -> list[Scope]:
@@ -136,6 +153,128 @@ def affected(
     return hit
 
 
+@dataclass
+class DbTests:
+    """The `[db_tests]` table: the jobs of the Python database tests."""
+
+    shards: dict[str, list[str]]
+    walkers: list[str]
+    upgrade: str
+
+
+#: Stands for the test directory of every module no shard names.
+OTHER_MODULES = "modules/*/tests"
+
+
+def load_db_tests(config: Path = CONFIG) -> DbTests:
+    """Read ``[db_tests]`` from ``scopes.toml``."""
+    return DbTests(**tomllib.loads(config.read_text())["db_tests"])
+
+
+def module_references(root: Path, names: set[str]) -> dict[str, set[str]]:
+    """For each module, the other modules its tests name.
+
+    A module only acts for a tenant that enabled it, and tests enable modules (and import
+    their packages or query their tables) by name, so a test suite that never names a module
+    cannot run its code. Suites that loop over whatever is installed are the `walkers`.
+    """
+    alternatives = "|".join(sorted(names))
+    pattern = re.compile(
+        rf"\berp_({alternatives})\b"  # erp_crm
+        rf"|\b({alternatives})\.(?=[A-Za-z_])"  # crm.Customer, crm.customer
+        rf"|['\"/]({alternatives})['\"/]"  # "crm", /m/crm/
+    )
+    found: dict[str, set[str]] = {}
+    for name in names:
+        found[name] = set()
+        for path in (root / "modules" / name / "tests").rglob("*.py"):
+            for match in pattern.finditer(path.read_text()):
+                found[name].update(group for group in match.groups() if group)
+        found[name].discard(name)
+    return found
+
+
+def affected_module_tests(changed: set[str], root: Path, db_tests: DbTests) -> set[str]:
+    """Modules whose database tests a change to the ``changed`` modules can affect.
+
+    The changed modules and everything that depends on them; then every module that `uses`
+    one of their features or names one of them in its tests; then the walkers.
+    """
+    manifests = {m.parent.name: m for m in root.glob("modules/*/module.yaml")}
+    depends = {name: set(module_depends(m)) for name, m in manifests.items()}
+    features = {name: module_features(m) for name, m in manifests.items()}
+
+    impacted = set(changed)
+    while grown := {n for n, d in depends.items() if d & impacted} - impacted:
+        impacted |= grown
+    offered = {feature for name in impacted for feature in features[name][0]}
+    references = module_references(root, set(manifests))
+    users = {
+        name for name in manifests if features[name][1] & offered or references[name] & impacted
+    }
+    return impacted | users | (set(db_tests.walkers) & set(manifests))
+
+
+def db_test_dirs(
+    changed: list[str] | None,
+    scopes: dict[str, Scope],
+    kind_paths: dict[str, list[str]],
+    global_all: list[str],
+    *,
+    db_tests: DbTests,
+) -> set[str]:
+    """Test directories the change needs ``pytest -m db`` for (``None``: all of them).
+
+    Only files that select the `db` scope count. A module's own files select the platform
+    suites (every one runs against a database with every module installed) and the module
+    suites the module can affect; the MCP server's own files select its tests, since nothing
+    else imports it; any other file selects everything.
+    """
+    modules = {s.src: s for s in scopes.values() if s.kind == "module" and s.src}
+    named = [d for dirs in db_tests.shards.values() for d in dirs if d != OTHER_MODULES]
+    platform = {d for d in named if not d.startswith("modules/")}
+    every = platform | {s.tests for s in modules.values() if s.tests}
+    if changed is None:
+        return every
+
+    selected: set[str] = set()
+    changed_modules: set[str] = set()
+    for path in changed:
+        if "db" not in affected([path], scopes, kind_paths, global_all):
+            continue
+        module = "/".join(path.split("/")[:2])
+        if module in modules:
+            changed_modules.add(module.removeprefix("modules/"))
+        elif matches(path, "apps/mcp/**"):
+            selected.add("apps/mcp/tests")
+        else:
+            return every
+    if changed_modules:
+        tests = affected_module_tests(changed_modules, ROOT, db_tests)
+        selected |= platform | ({f"modules/{name}/tests" for name in tests} & every)
+    return selected
+
+
+def db_shards(selected: set[str], db_tests: DbTests) -> list[dict[str, str]]:
+    """The job matrix: each shard with a selected test directory and its pytest arguments."""
+    named = {d for dirs in db_tests.shards.values() for d in dirs}
+    others = sorted(d for d in selected if d.startswith("modules/") and d not in named)
+    matrix = []
+    for name, dirs in db_tests.shards.items():
+        chosen = [
+            path
+            for entry in dirs
+            for path in (others if entry == OTHER_MODULES else [entry])
+            if path in selected
+        ]
+        if not chosen:
+            continue
+        if any(db_tests.upgrade.startswith(f"{path}/") for path in chosen):
+            chosen.append(f"--ignore={db_tests.upgrade}")
+        matrix.append({"name": name, "args": " ".join(chosen)})
+    return matrix
+
+
 def outputs(selected: set[str], scopes: dict[str, Scope]) -> dict[str, str]:
     """The workflow outputs (JSON matrices and flags) for the selected scopes."""
     chosen = [scopes[n] for n in sorted(selected)]
@@ -183,7 +322,8 @@ def outputs(selected: set[str], scopes: dict[str, Scope]) -> dict[str, str]:
 def changed_files(base: str, head: str) -> list[str]:
     """Files changed between ``base`` and ``head``."""
     out = subprocess.run(  # noqa: S603 fixed argv built from trusted settings, no shell
-        ["git", "diff", "--name-only", f"{base}...{head}"],  # noqa: S607 developer tool resolved from PATH like every other CI step
+        # --no-renames: a moved file counts where it came from too.
+        ["git", "diff", "--name-only", "--no-renames", f"{base}...{head}"],  # noqa: S607 developer tool resolved from PATH like every other CI step
         cwd=ROOT,
         capture_output=True,
         text=True,
@@ -205,13 +345,17 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     scopes, kind_paths, global_all = load()
+    files: list[str] | None = None
     if args.all:
         selected = set(scopes)
     else:
         files = args.files if args.files is not None else changed_files(args.base, args.head)
         selected = affected(files, scopes, kind_paths, global_all)
+    db_tests = load_db_tests()
+    dirs = db_test_dirs(files, scopes, kind_paths, global_all, db_tests=db_tests)
     for key, value in outputs(selected, scopes).items():
         print(f"{key}={value}")
+    print(f"db_shards={json.dumps(db_shards(dirs, db_tests))}")
     return 0
 
 

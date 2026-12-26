@@ -16,6 +16,8 @@ the throwaway CI runner seed.
 from __future__ import annotations
 
 import re
+import subprocess
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -173,3 +175,77 @@ def test_selfhost_smoke_test_is_wired_end_to_end() -> None:
 
     release = _workflow("release.yml")
     assert release["jobs"]["tests"]["with"]["selfhost"] is True
+
+
+def test_database_test_shards_are_wired_end_to_end() -> None:
+    """Issue #422: the split database tests run what scopes.py selects.
+
+    Both callers forward the matrix, the job runs each shard's arguments, and
+    the `db` job fails when the matrix is empty (a skipped matrix would pass).
+    """
+    ci = _workflow("ci.yml")
+    assert ci["jobs"]["scope"]["outputs"]["db_shards"] == "${{ steps.scopes.outputs.db_shards }}"
+    assert ci["jobs"]["tests"]["with"]["db_shards"] == "${{ needs.scope.outputs.db_shards }}"
+    release = _workflow("release.yml")
+    assert release["jobs"]["scope"]["outputs"]["db_shards"] == (
+        "${{ steps.scopes.outputs.db_shards }}"
+    )
+    assert release["jobs"]["tests"]["with"]["db"] is True
+    assert release["jobs"]["tests"]["with"]["db_shards"] == "${{ needs.scope.outputs.db_shards }}"
+
+    tests = _workflow("tests.yml")
+    shards = tests["jobs"]["db-tests"]
+    assert shards["if"] == "inputs.db_shards != '[]'"
+    assert shards["strategy"]["matrix"]["shard"] == "${{ fromJSON(inputs.db_shards) }}"
+    assert shards["strategy"]["fail-fast"] is False
+    pytest_step = shards["steps"][-1]
+    assert pytest_step["env"]["PYTEST_ARGS"] == "${{ matrix.shard.args }}"
+    assert 'uv run pytest -c pyproject.toml -m db "${args[@]}"' in pytest_step["run"]
+
+    guard = tests["jobs"]["db"]["steps"][0]
+    assert guard["if"] == "inputs.db_shards == '[]'"
+    assert "exit 1" in guard["run"]
+
+    runs = [step.get("run", "") for job in tests["jobs"].values() for step in job["steps"]]
+    assert any("tools/ci/check_db_test_shards.py" in run for run in runs)
+    upgrade = tomllib.loads((_workflows_root().parents[1] / "tools/ci/scopes.toml").read_text())
+    assert any(
+        upgrade["db_tests"]["upgrade"] in step.get("run", "")
+        for step in tests["jobs"]["upgrade"]["steps"]
+    )
+
+
+def test_no_test_job_can_fail_quietly() -> None:
+    for job_name, job in _workflow("tests.yml")["jobs"].items():
+        assert "continue-on-error" not in job, job_name
+        for step in job["steps"]:
+            assert "continue-on-error" not in step, job_name
+
+
+@pytest.mark.parametrize(
+    ("results", "passes"),
+    [
+        ("success success", True),
+        ("success skipped", True),
+        ("success failure", False),
+        ("success cancelled", False),
+        ("failure skipped", False),
+    ],
+)
+def test_ci_result_script(results: str, passes: bool) -> None:
+    """The required "CI result" step, run as the runner runs it.
+
+    A reusable workflow (`tests`) ends `failure` when any of its jobs or matrix
+    legs fails and `cancelled` when one is cancelled.
+    """
+    job = _workflow("ci.yml")["jobs"]["result"]
+    assert job["if"] == "always()"
+    assert job["needs"] == ["scope", "tests"]
+    script = job["steps"][0]["run"]
+    run = subprocess.run(
+        ["bash", "-eo", "pipefail", "-c", script],
+        env={"RESULTS": results},
+        capture_output=True,
+        check=False,
+    )
+    assert (run.returncode == 0) is passes

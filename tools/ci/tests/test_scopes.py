@@ -4,6 +4,8 @@ import sys
 from pathlib import Path
 from types import ModuleType
 
+import pytest
+
 
 def _load_script(name: str) -> ModuleType:
     """Load a stdlib-only script from tools/ci by file path (no install needed)."""
@@ -401,3 +403,119 @@ def test_lint_scope_selection() -> None:
     assert "lint" not in run("apps/api/src/erp_api/main.py")
     assert ci.outputs(run(".sqlfluff"), SCOPES)["lint"] == "true"
     assert ci.outputs(run("apps/api/src/erp_api/main.py"), SCOPES)["lint"] == "false"
+
+
+# --- Database test shards (issue #422) ------------------------------------------------------
+
+DB_TESTS = ci.load_db_tests()
+PLATFORM_DB_TESTS = {
+    "packages/erp-core/tests",
+    "apps/api/tests",
+    "apps/worker/tests",
+    "apps/mcp/tests",
+    "tools/erp-cli/tests",
+}
+MODULE_DB_TESTS = {s.tests for s in SCOPES.values() if s.kind == "module" and s.tests}
+
+
+def db_dirs(*files: str) -> set[str]:
+    selected: set[str] = ci.db_test_dirs(
+        list(files), SCOPES, KIND_PATHS, GLOBAL_ALL, db_tests=DB_TESTS
+    )
+    return selected
+
+
+def modules_of(dirs: set[str]) -> set[str]:
+    return {d.split("/")[1] for d in dirs if d.startswith("modules/")}
+
+
+def test_a_full_run_puts_every_test_directory_in_one_shard() -> None:
+    every = ci.db_test_dirs(None, SCOPES, KIND_PATHS, GLOBAL_ALL, db_tests=DB_TESTS)
+    assert every == PLATFORM_DB_TESTS | MODULE_DB_TESTS
+    shards = ci.db_shards(every, DB_TESTS)
+    assert [s["name"] for s in shards] == list(DB_TESTS.shards)
+    dirs = [a for s in shards for a in s["args"].split() if not a.startswith("--")]
+    assert sorted(dirs) == sorted(every)
+    # The upgrade suite has its own job: the shard holding its directory leaves it out.
+    ignoring = [s for s in shards if f"--ignore={DB_TESTS.upgrade}" in s["args"]]
+    assert [("packages/erp-core/tests" in s["args"]) for s in ignoring] == [True]
+
+
+def test_platform_changes_run_every_database_test() -> None:
+    for path in (
+        "packages/erp-core/src/erp_core/hooks.py",
+        "apps/api/src/erp_api/main.py",
+        "apps/worker/src/erp_worker/dispatcher.py",
+        "tools/erp-cli/src/erp_cli/modules.py",
+        "db/migrations/0004_x.sql",
+        "pyproject.toml",
+        "uv.lock",
+        ".github/workflows/tests.yml",
+        "tools/ci/scopes.toml",
+        "schemas/module.schema.json",
+        "apps/api/tests/scratch.py",
+    ):
+        assert db_dirs(path) == PLATFORM_DB_TESTS | MODULE_DB_TESTS, path
+        # ...also next to a module change.
+        assert db_dirs(path, "modules/webhooks/x.py") == PLATFORM_DB_TESTS | MODULE_DB_TESTS
+
+
+def test_changes_outside_the_database_run_no_shard() -> None:
+    assert db_dirs("README.md", "apps/docs/internal/contributing/index.md") == set()
+    assert db_dirs("packages/ui/src/theme/css.ts") == set()
+    assert db_dirs() == set()
+    assert ci.db_shards(set(), DB_TESTS) == []
+
+
+def test_an_mcp_change_runs_only_the_mcp_tests() -> None:
+    assert db_dirs("apps/mcp/src/erp_mcp/api.py", "README.md") == {"apps/mcp/tests"}
+
+
+def test_a_module_change_runs_the_platform_suites_and_the_modules_it_affects() -> None:
+    dirs = db_dirs("modules/webhooks/src/erp_webhooks/api.py")
+    assert dirs >= PLATFORM_DB_TESTS
+    assert modules_of(dirs) == {"webhooks", *DB_TESTS.walkers}
+
+    # Declared dependents (sales depends on crm) and `uses` of their features
+    # (invoicing reads sales.invoice_sources) are retested.
+    crm = modules_of(db_dirs("modules/crm/metadata/entities/customer.yaml"))
+    assert {"crm", "sales", "invoicing", *DB_TESTS.walkers} <= crm
+    assert not crm & {"masterdata", "tax_hu", "import_export"}
+
+    # `uses` without any reference in the tests: inventory validates against masterdata.uom.
+    assert "inventory" in modules_of(db_dirs("modules/masterdata/module.yaml"))
+    # A reference in the tests without a declaration: invoicing prices with the tax_hu pack.
+    assert "invoicing" in modules_of(db_dirs("modules/tax_hu/src/erp_tax_hu/x.py"))
+
+    both = modules_of(db_dirs("modules/webhooks/x.py", "modules/tax_hu/x.py"))
+    assert {"webhooks", "tax_hu", "invoicing"} <= both
+
+
+def test_module_features_match_the_manifests() -> None:
+    # scopes.py reads module.yaml without a YAML library (it runs before any install).
+    yaml = pytest.importorskip("yaml")
+    for manifest in sorted(ci.ROOT.glob("modules/*/module.yaml")):
+        data = yaml.safe_load(manifest.read_text())
+        provided = set(data.get("provides", {}).get("features", []))
+        used = {entry["feature"] for entry in data.get("uses", [])}
+        assert ci.module_features(manifest) == (provided, used), manifest
+
+
+def test_a_new_module_lands_in_the_shard_for_the_rest(tmp_path: Path) -> None:
+    named = {d for dirs in DB_TESTS.shards.values() for d in dirs}
+    assert ci.OTHER_MODULES in named
+    shards = ci.db_shards({"modules/brand_new/tests"}, DB_TESTS)
+    assert [s["args"] for s in shards] == ["modules/brand_new/tests"]
+
+
+def test_walkers_are_modules_with_tests() -> None:
+    assert {f"modules/{name}/tests" for name in DB_TESTS.walkers} <= MODULE_DB_TESTS
+
+
+def test_main_prints_the_shard_matrix(capsys: pytest.CaptureFixture[str]) -> None:
+    assert ci.main(["--files", "apps/mcp/src/erp_mcp/api.py"]) == 0
+    lines = dict(line.split("=", 1) for line in capsys.readouterr().out.splitlines())
+    assert lines["db"] == "true"
+    assert [s["args"] for s in json.loads(lines["db_shards"])] == ["apps/mcp/tests"]
+    assert ci.main(["--files", "README.md"]) == 0
+    assert "db_shards=[]" in capsys.readouterr().out

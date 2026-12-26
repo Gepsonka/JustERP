@@ -238,7 +238,7 @@ paths = ["apps/docs/**", "ARCHITECTURE.md", "README.md", "skills/**", "pnpm-lock
 kind = "db"
 # Platform migrations and pgTAP tests; module migrations are added by discovery.
 paths = ["db/**"]
-# The db job also runs the Python database tests (pytest -m db), so engine
+# The scope also runs the Python database tests (`[db_tests]` below), so engine
 # and API changes retest it; erp-cli owns `erp modules install` used there,
 # and the MCP server's document tools are tested against the real API.
 deps = ["erp-cli", "erp-core", "api", "worker", "mcp"]
@@ -327,3 +327,41 @@ paths = [
   "modules/**/*.py",
 ]
 deps = ["license-check"]
+
+# --- Python database tests ----------------------------------------------------------------
+#
+# `pytest -m db` runs as parallel jobs, one per shard, each with its own fresh database
+# (issue #422). Shards are balanced by their CI time (--durations in the job logs).
+# tools/ci/check_db_test_shards.py fails CI when a `db` test is in no job or in two.
+#
+# Which directories run (scopes.py, `db_test_dirs`): a module change runs every directory
+# outside modules/ plus the modules it can affect; an MCP server change runs its own tests;
+# anything else that selects the db scope runs everything.
+
+[db_tests]
+# The metadata upgrade suite runs in the `upgrade` job instead.
+upgrade = "packages/erp-core/tests/test_module_upgrade.py"
+# Module suites that work on whatever is installed (export, anonymization, configuration
+# kinds, query reports), so any module change can break them.
+walkers = ["compliance", "config_as_code", "reporting"]
+
+# `modules/*/tests` stands for every module no shard names, so a new module lands there.
+[db_tests.shards]
+api = ["apps/api/tests"]
+kernel = [
+  "packages/erp-core/tests",
+  "apps/worker/tests",
+  "apps/mcp/tests",
+  "tools/erp-cli/tests",
+  "modules/crm/tests",
+  "modules/inventory/tests",
+]
+commerce = [
+  "modules/accounting/tests",
+  "modules/invoicing/tests",
+  "modules/payments/tests",
+  "modules/purchasing/tests",
+  "modules/sales/tests",
+  "modules/tax_hu/tests",
+]
+modules = ["modules/*/tests"]

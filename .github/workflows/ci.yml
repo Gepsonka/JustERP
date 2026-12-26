@@ -29,6 +29,7 @@ jobs:
       node: ${{ steps.scopes.outputs.node }}
       modules: ${{ steps.scopes.outputs.modules }}
       db: ${{ steps.scopes.outputs.db }}
+      db_shards: ${{ steps.scopes.outputs.db_shards }}
       e2e: ${{ steps.scopes.outputs.e2e }}
       pilot: ${{ steps.scopes.outputs.pilot }}
       openapi: ${{ steps.scopes.outputs.openapi }}
@@ -68,6 +69,7 @@ jobs:
       node: ${{ needs.scope.outputs.node }}
       modules: ${{ needs.scope.outputs.modules }}
       db: ${{ needs.scope.outputs.db == 'true' }}
+      db_shards: ${{ needs.scope.outputs.db_shards }}
       e2e: ${{ needs.scope.outputs.e2e == 'true' }}
       pilot: ${{ needs.scope.outputs.pilot == 'true' }}
       openapi: ${{ needs.scope.outputs.openapi == 'true' }}

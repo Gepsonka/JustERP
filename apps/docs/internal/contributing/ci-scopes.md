@@ -20,6 +20,60 @@ python3 tools/ci/scopes.py --base origin/master
 python3 tools/ci/scopes.py --files apps/docs/internal/contributing/index.md
 ```
 
+## Database tests
+
+The `db` scope runs two kinds of jobs in `tests.yml`:
+
+- **database (migrations + pgTAP)**: applies the platform migrations, runs the
+  schema drift check, installs every module and runs `erp db test`.
+- **database tests (`<shard>`)**: `pytest -m db`, split into parallel jobs so
+  that a pull request does not wait for one long run. Each job starts its own
+  Postgres and RustFS, installs every module and runs its test directories. The
+  metadata [upgrade suite](upgrade-tests.md) keeps its own `upgrade` job.
+
+The split is `[db_tests]` in `tools/ci/scopes.toml`. `modules/*/tests` there
+stands for every module that no shard names, so a new module needs no entry.
+`scopes.py` picks the directories for a pull request:
+
+| What changed                                       | Database tests that run                                                            |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Nothing in the `db` scope (docs, frontend package) | none                                                                               |
+| `apps/mcp/**` only                                 | `apps/mcp/tests`                                                                   |
+| Files of one or more modules                       | every directory outside `modules/`, plus the modules the change can affect (below) |
+| Anything else (engine, API, CLI, `db/**`, locks)   | everything                                                                         |
+
+A push to `master` and a release run everything, whatever changed.
+
+A module change can affect:
+
+1. the module itself and every module that depends on it (`depends` in
+   `module.yaml`);
+2. every module that `uses` one of their features, or whose tests name one of
+   them (an import of `erp_<name>`, an entity or table such as
+   `crm.Customer`, or the quoted module name). A module only acts for a tenant
+   that enabled it, and tests enable modules by name;
+3. the `walkers` in `[db_tests]`: module suites that work on whatever is
+   installed (export, anonymization, configuration kinds, query reports).
+
+The platform suites (`apps/api`, `packages/erp-core`, `apps/worker`,
+`apps/mcp`, `tools/erp-cli`) always run with a module change: they run against
+a database with every module installed, and include the checks that walk over
+all of them, such as tenant isolation of every entity, the schema tests and the
+module dependency guards. When a module suite starts to loop over every
+installed module, add it to `walkers`.
+
+`tools/ci/check_db_test_shards.py` (a step of the tenant SQL guard job) collects
+every `db` test of the repository and fails when one is in no job or in two. Run
+it locally; it needs no database:
+
+```bash
+uv run python tools/ci/check_db_test_shards.py
+```
+
+To keep the jobs of similar length, compare their durations in the job logs
+(each prints its slowest tests) and move directories between shards. A new
+shard is one line in `[db_tests.shards]`.
+
 ## Runners and pinned tools
 
 CI runs on [Ubicloud](https://www.ubicloud.com/docs/github-actions-integration)
@@ -38,8 +92,8 @@ variable moves CI back to Ubicloud. Ubicloud's transparent cache serves
 `actions/cache` and the setup actions' caches without a workflow change.
 
 Containers in CI run on rootless podman, not Docker. Jobs that start
-containers (`db`, `upgrade`, `pilot`, `selfhost` and the Helm `kind` job)
-first run the local `.github/actions/setup-podman` action. It starts
+containers (`db`, `db-tests`, `upgrade`, `pilot`, `selfhost` and the Helm
+`kind` job) first run the local `.github/actions/setup-podman` action. It starts
 podman's API socket, makes `podman compose` use the runner image's Compose
 v2 (so `up --wait` behaves as it does on Docker), and stops Docker so a step
 that still calls it fails loudly. The kind job uses kind's podman provider
