@@ -1,6 +1,52 @@
 {
   "components": {
     "schemas": {
+      "BaseCurrencyResponse": {
+        "additionalProperties": false,
+        "description": "The base currency in force, and what decides it.",
+        "properties": {
+          "company": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The company that decides, when one does",
+            "title": "Company"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "ledger_has_entries": {
+            "description": "With entries a chosen currency is final; after the default, one choice is left, and the existing amounts then count as being in it",
+            "title": "Ledger Has Entries",
+            "type": "boolean"
+          },
+          "source": {
+            "description": "Invoice Settings, the company's Currency, the pack of its country, or the USD default, which nobody chose",
+            "enum": [
+              "settings",
+              "company",
+              "country_pack",
+              "default"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "currency",
+          "source",
+          "company",
+          "ledger_has_entries"
+        ],
+        "title": "BaseCurrencyResponse",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -213,6 +259,36 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/invoicing/base-currency": {
+      "get": {
+        "description": "The currency the next posting uses, also while Invoice Settings names none.",
+        "operationId": "invoicing_base_currency",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BaseCurrencyResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "No read grant on Invoice Settings"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "The base currency in force and what decides it",
+        "tags": [
+          "invoicing"
+        ]
+      }
+    },
     "/api/v1/invoicing/delivery-notes/{note_id}/make-invoice": {
       "post": {
         "description": "Draft one sales invoice for the unbilled quantities of a delivery note.",
