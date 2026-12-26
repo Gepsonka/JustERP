@@ -110,6 +110,23 @@ describe("TableWidget", () => {
     expect(screen.queryByText("Active")).not.toBeInTheDocument();
   });
 
+  it("shows read-only columns as text beside editable ones", () => {
+    const columns: FieldDef[] = [
+      { name: "qty", type: "quantity", label: "Qty" },
+      { name: "amount", type: "currency", label: "Amount", read_only: true },
+    ];
+    render(
+      <TableWidget
+        def={def({ options: { fields: columns } })}
+        value={[{ qty: "2", amount: "108.00" }]}
+        onChange={vi.fn()}
+      />,
+    );
+    expect(screen.getByLabelText("Qty row 1")).toBeEnabled();
+    expect(screen.queryByLabelText("Amount row 1")).not.toBeInTheDocument();
+    expect(screen.getByText(/108/)).toBeInTheDocument();
+  });
+
   it("announces errors", () => {
     const onChange = vi.fn();
     render(<TableWidget def={def()} value={[]} onChange={onChange} error="Need one row" />);
