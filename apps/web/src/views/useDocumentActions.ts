@@ -119,19 +119,25 @@ function formPath(meta: EntityMeta, name: string): string | null {
 /**
  * Map server field errors onto the form, cells of child rows included.
  * Returns messages for fields that do not exist in the metadata so the
- * caller can surface them as a form error.
+ * caller can surface them as a form error. One that `shown`, the text the
+ * caller shows anyway, already says is left out, unless several fields share
+ * it: then it needs their names.
  */
 export function applyFieldErrors(
   meta: EntityMeta,
   fieldErrors: FieldValidationError[],
   setError: (field: string, error: { type: "server"; message: string }) => void,
+  shown = "",
 ): string[] {
   const stray: string[] = [];
   for (const item of fieldErrors) {
     const path = formPath(meta, item.field);
     if (path !== null) {
       setError(path, { type: "server", message: item.message });
-    } else {
+    } else if (
+      !shown.includes(item.message) ||
+      fieldErrors.some((other) => other !== item && other.message === item.message)
+    ) {
       stray.push(`${item.field}: ${item.message}`);
     }
   }
@@ -480,9 +486,10 @@ export function useDocumentActions({
           return null;
         }
         if (caught.status === 400 || (caught.status === 409 && hasFieldErrors)) {
-          const stray = applyFieldErrors(meta, caught.fieldErrors, setError);
+          const refusal = refusalText(meta, caught);
+          const stray = applyFieldErrors(meta, caught.fieldErrors, setError, refusal);
           // Always, also for a field error: the layout may not show the field.
-          setServerError([refusalText(meta, caught), ...stray].join(" "));
+          setServerError([refusal, ...stray].join(" "));
           return null;
         }
         // 403 without the right (record rules, shares), 404, 422, 5xx:
