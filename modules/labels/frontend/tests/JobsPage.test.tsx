@@ -33,6 +33,8 @@ it("logs who printed what and offers only one's own finished files", async () =>
     ],
   });
   show(<JobsPage />);
+  // The texts of the module load on their own; the rows can be there first.
+  await screen.findByRole("heading", { name: "Label print log" });
   const mine = (await screen.findByText("Eszter")).closest("tr") as HTMLElement;
   expect(mine).toHaveTextContent("Screw, 2 more");
   expect(mine).toHaveTextContent("ZPL, 300 dpi");
@@ -51,6 +53,7 @@ it("shows a card per print on a phone, in the reader's language", async () => {
   phone();
   serve({ "GET /api/v1/m/labels/jobs": [JOB, { ...JOB, id: "2", template: "Polc", own: false }] });
   show(<JobsPage />, "/", "*", "hu");
+  await screen.findByRole("heading", { name: "Címkenyomtatási napló" });
   const [mine, other] = await screen.findAllByRole("listitem");
   expect(screen.queryByRole("table")).not.toBeInTheDocument();
   expect(mine).toHaveTextContent("Cikkcímke");
