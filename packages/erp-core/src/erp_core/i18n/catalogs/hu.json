@@ -1036,6 +1036,7 @@
   "ui.table.cell_problem": "{row}. sor, {column}: {message}",
   "list.filters": "Szűrők",
   "list.filters_active": "Szűrők ({count})",
+  "list.filter_whole_id": "A szűréshez adja meg a teljes azonosítót.",
   "list.sort_by": "Rendezés",
   "list.sort_default": "Alapértelmezett sorrend",
   "list.sort_ascending": "Növekvő, váltás csökkenőre",

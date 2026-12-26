@@ -40,3 +40,8 @@ fields:
 checks:
   - name: ck_purchase_receipt_line_qty_positive
     expression: qty > 0
+
+indexes:
+  - name: ix_purchase_receipt_line_order_line
+    columns: [purchase_order_line]
+    where: deleted_at IS NULL

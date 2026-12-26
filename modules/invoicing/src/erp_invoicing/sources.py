@@ -123,6 +123,8 @@ class SourceSpec:
     party_id_field: str
     date_field: str
     level: SourceLevel
+    order_key: str
+    order_line_key: str
     order_label: str
     order_header_field: str
     order_line_field: str
@@ -172,6 +174,8 @@ _SALES_ORDER: Final = SourceSpec(
     party_id_field="customer_id",
     date_field="order_date",
     level="order",
+    order_key=SALES_ORDER,
+    order_line_key="sales.SalesOrderLine",
     order_label="sales order",
     order_header_field="sales_order",
     order_line_field="sales_order_line",
@@ -187,6 +191,8 @@ _PURCHASE_ORDER: Final = SourceSpec(
     party_id_field="supplier_id",
     date_field="order_date",
     level="order",
+    order_key=PURCHASE_ORDER,
+    order_line_key="purchasing.PurchaseOrderLine",
     order_label="purchase order",
     order_header_field="purchase_order",
     order_line_field="purchase_order_line",

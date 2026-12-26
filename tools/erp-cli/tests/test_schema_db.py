@@ -937,6 +937,66 @@ def test_a_bad_patch_is_named(repo: Repo, patch: str, message: str) -> None:
         assert f"error: modules/shop/metadata/patches/x.yaml: {message}" in result.output
 
 
+ENTRY = """\
+entity: Entry
+module: books
+table: books.entry
+label: Entry
+fields:
+  - { name: lines, type: table, target: books.EntryLine }
+"""
+ENTRY_LINE = """\
+entity: EntryLine
+module: books
+table: books.entry_line
+label: Entry line
+is_child: true
+fields:
+  - { name: note, type: data }
+"""
+SOURCE = "target: books.Entry\nadd_fields:\n  - { name: source, type: link, target: shop.Order }\n"
+SOURCE_LINE = """\
+target: books.EntryLine
+add_fields:
+  - name: source_line
+    type: data
+    column: { type: uuid }
+    line_of: { document: source, entity: shop.OrderLine }
+"""
+
+
+@pytest.mark.parametrize(
+    ("patches", "problem"),
+    [
+        ({"entry": SOURCE, "line": SOURCE_LINE}, None),
+        ({"line": SOURCE_LINE}, "'line_of.document' names 'source'"),
+        (
+            {"entry": SOURCE, "line": SOURCE_LINE.replace("    column: { type: uuid }\n", "")},
+            "'line_of' needs a 'data' field with 'column: { type: uuid }'",
+        ),
+        (
+            {"entry": SOURCE, "line": SOURCE_LINE.replace("document: source, ", "")},
+            "'line_of' needs a 'document' and an 'entity'",
+        ),
+    ],
+)
+def test_a_patch_may_name_the_line_of_another_document(
+    repo: Repo, patches: dict[str, str], problem: str | None
+) -> None:
+    """The rules of an owner's field, with what the module's other patches add (issue #501)."""
+    repo.write(
+        "books",
+        {"metadata/entities/entry.yaml": ENTRY, "metadata/entities/entry_line.yaml": ENTRY_LINE},
+    )
+    repo.write("shop", {f"metadata/patches/{name}.yaml": text for name, text in patches.items()})
+    output = repo.run("check").output
+    where = "error: modules/shop/metadata/patches: books.EntryLine: field 'source_line': "
+    if problem is None:
+        assert "its patch declares books.entry_line.source_line, but no migration" in output
+    else:
+        assert where + problem in output
+
+
 def test_a_patch_needs_the_module_it_patches(repo: Repo) -> None:
     """The table of a module that is only used may not exist when the migration runs."""
     manifest = SHOP["module.yaml"].replace(

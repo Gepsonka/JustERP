@@ -253,8 +253,9 @@ describe("<ListView> tree filters (issue #263)", () => {
 });
 
 describe("<ListView> filter on an id (issue #501)", () => {
-  it("finds the exact id instead of a part of it", async () => {
-    const id = "01a2b3f6-aacb-72ea-8a06-b47ec7c62c57";
+  const id = "01a2b3f6-aacb-72ea-8a06-b47ec7c62c57";
+
+  function useSourceIds(): void {
     server.use(
       ...fakeBackend(ENTITY, {
         meta: {
@@ -271,6 +272,40 @@ describe("<ListView> filter on an id (issue #501)", () => {
         })),
       }),
     );
+  }
+
+  it("asks for the whole id and filters by none until then", async () => {
+    useSourceIds();
+    const sent: string[] = [];
+    server.events.on("request:start", ({ request }) => {
+      const filters = new URL(request.url).searchParams.get("filters");
+      if (filters !== null) sent.push(filters);
+    });
+    const user = userEvent.setup();
+    renderWithProviders(<ListView entity={ENTITY} />);
+    await screen.findByText("Acme");
+    const input = screen.getByLabelText("Source");
+    expect(input).not.toHaveAccessibleDescription();
+
+    await user.type(input, id.slice(0, -1));
+
+    expect(input).toHaveAccessibleDescription("Enter the whole ID to filter.");
+    expect(screen.getByText("globex@example.com")).toBeInTheDocument();
+    expect(sent).toEqual([]);
+
+    await user.type(input, id.slice(-1));
+
+    await waitFor(() => {
+      expect(screen.queryByText("globex@example.com")).not.toBeInTheDocument();
+    });
+    expect(input).not.toHaveAccessibleDescription();
+    expect(sent.map((filters): unknown => JSON.parse(filters))).toEqual([
+      { field: "source_id", op: "=", value: id },
+    ]);
+  });
+
+  it("finds the exact id instead of a part of it", async () => {
+    useSourceIds();
     const user = userEvent.setup();
     renderWithProviders(<ListView entity={ENTITY} />);
     await screen.findByText("Acme");

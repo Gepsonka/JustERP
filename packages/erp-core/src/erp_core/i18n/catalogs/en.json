@@ -1036,6 +1036,7 @@
   "ui.table.cell_problem": "Row {row}, {column}: {message}",
   "list.filters": "Filters",
   "list.filters_active": "Filters ({count})",
+  "list.filter_whole_id": "Enter the whole ID to filter.",
   "list.sort_by": "Sort by",
   "list.sort_default": "Default order",
   "list.sort_ascending": "Ascending, switch to descending",

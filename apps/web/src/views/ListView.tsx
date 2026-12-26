@@ -49,6 +49,13 @@ function queryErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "Unknown error";
 }
 
+const RECORD_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+/** The server refuses a part of an id, so an id filters only once it is complete. */
+function isPartialId(field: EntityMeta["fields"][number], value: string): boolean {
+  return field.holds_id === true && value !== "" && !RECORD_ID.test(value);
+}
+
 /** Quick filters (`in_filter`): selects and ids match exactly, everything else contains. */
 function buildFilters(
   meta: EntityMeta,
@@ -59,7 +66,7 @@ function buildFilters(
   for (const field of meta.fields) {
     if (field.in_filter !== true) continue;
     const raw = (inputs[field.name] ?? "").trim();
-    if (raw === "") continue;
+    if (raw === "" || isPartialId(field, raw)) continue;
     if (field.type === "select" || field.holds_id === true) {
       conditions.push({ field: field.name, op: "=", value: raw });
     } else {
@@ -189,8 +196,10 @@ export function ListView({ entity, registry }: ListViewProps): JSX.Element {
     ? filterFields.filter((field) => field === mainFilter)
     : filterFields;
   const activeFolded =
-    foldedFilters.filter((field) => (inputs[field.name] ?? "").trim() !== "").length +
-    (subtreeOf.trim() === "" ? 0 : 1);
+    foldedFilters.filter((field) => {
+      const value = (inputs[field.name] ?? "").trim();
+      return value !== "" && !isPartialId(field, value);
+    }).length + (subtreeOf.trim() === "" ? 0 : 1);
   const resetKey = JSON.stringify({ f: filters ?? null, o: orderBy ?? null });
 
   return (
@@ -251,8 +260,10 @@ export function ListView({ entity, registry }: ListViewProps): JSX.Element {
           className="mb-3 flex flex-wrap items-end gap-2"
           onSubmit={(event) => event.preventDefault()}
         >
-          {visibleFilters.map((field) =>
-            field.type === "select" ? (
+          {visibleFilters.map((field) => {
+            const partialId = isPartialId(field, (inputs[field.name] ?? "").trim());
+            const hintId = `filter-${field.name}-hint`;
+            return field.type === "select" ? (
               <div key={field.name} className="flex w-80 max-w-full flex-col gap-1.5 max-md:w-full">
                 <Label htmlFor={`filter-${field.name}`}>{fieldLabel(field)}</Label>
                 <Select
@@ -283,14 +294,20 @@ export function ListView({ entity, registry }: ListViewProps): JSX.Element {
                   type="search"
                   value={inputs[field.name] ?? ""}
                   placeholder={`Search ${fieldLabel(field)}`}
+                  aria-describedby={partialId ? hintId : undefined}
                   onChange={(event) => {
                     const value = event.target.value;
                     setInputs((prev) => ({ ...prev, [field.name]: value }));
                   }}
                 />
+                {partialId && (
+                  <p id={hintId} className="text-sm text-muted-foreground">
+                    {t("list.filter_whole_id")}
+                  </p>
+                )}
               </div>
-            ),
-          )}
+            );
+          })}
           {meta.tree != null && !foldNow && (
             <div className="flex w-80 max-w-full flex-col gap-1.5 max-md:w-full">
               <Label htmlFor="filter-subtree">Descendant of</Label>

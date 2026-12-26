@@ -1036,6 +1036,7 @@
   "ui.table.cell_problem": "⟦Ŕôw̃ ~~{row}, ~~{column}: ~~{message}⟧",
   "list.filters": "⟦F́îl̃t̄e̅r̆ṡ~~⟧",
   "list.filters_active": "⟦F́îl̃t̄e̅r̆ṡ (~~~{count})~~⟧",
+  "list.filter_whole_id": "⟦Én̂t̃ēr̅ t̆ḣë w̉h̊őľȅ I̽D́ t̂õ f̄i̅l̆ṫër̉.~~~~~~~~~⟧",
   "list.sort_by": "⟦Śôr̃t̄ b̅y̆~~⟧",
   "list.sort_default": "⟦D́êf̃āu̅l̆ṫ ör̉d̊e̋ř~~~~⟧",
   "list.sort_ascending": "⟦Áŝc̃ēn̅d̆i̇n̈g̉, s̊w̋ǐt̏c̽h́ t̂õ d̄e̅s̆ċën̉d̊i̋ňg̏~~~~~~~~~~⟧",

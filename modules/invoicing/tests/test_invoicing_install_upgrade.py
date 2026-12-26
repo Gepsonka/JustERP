@@ -87,10 +87,6 @@ async def test_invoicing_install_and_resync_are_idempotent() -> None:
                 " ORDER BY filename"
             )
         ]
-        assert files == [
-            "0001_init.sql",
-            "0002_line_discount.sql",
-            "0003_source_ids_are_uuids.sql",
-        ]
+        assert files == ["0001_init.sql", "0002_line_discount.sql"]
     finally:
         await admin.close()

@@ -118,7 +118,7 @@ CREATE TABLE purchasing.purchase_receipt_line (
     idx INTEGER DEFAULT 0 NOT NULL,
     item UUID NOT NULL,
     qty NUMERIC NOT NULL,
-    purchase_order_line TEXT NOT NULL,
+    purchase_order_line UUID NOT NULL,
     rate NUMERIC,
     CONSTRAINT purchase_receipt_line_pkey PRIMARY KEY (id),
     CONSTRAINT ck_purchase_receipt_line_qty_finite CHECK (qty > '-Infinity' AND qty < 'Infinity'),
@@ -188,6 +188,8 @@ CREATE INDEX ix_purchase_receipt_tenant_id_modified ON purchasing.purchase_recei
 CREATE INDEX ix_purchase_receipt_warehouse_fk ON purchasing.purchase_receipt (tenant_id, warehouse, id);
 
 CREATE INDEX ix_purchase_receipt_line_item_fk ON purchasing.purchase_receipt_line (tenant_id, item, id);
+
+CREATE INDEX ix_purchase_receipt_line_order_line ON purchasing.purchase_receipt_line (tenant_id, purchase_order_line) WHERE deleted_at IS NULL;
 
 CREATE INDEX ix_purchase_receipt_line_parent ON purchasing.purchase_receipt_line (parent_id, parent_field, idx);
 

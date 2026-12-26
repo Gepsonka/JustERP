@@ -48,7 +48,6 @@ from erp_core.errors import ValidationError
 from erp_core.kernel.audit import audit_table
 from erp_core.kernel.catalog_hooks import reload_catalog_hooks
 from erp_core.kernel.meta_changed import publish_meta_changed
-from erp_core.kernel.schema.field_types import holds_record_id
 from erp_core.kernel.schema.writes import kernel_table
 from erp_core.metadata.grid_columns import grid_column_problems
 from erp_core.metadata.indexes import (
@@ -56,6 +55,7 @@ from erp_core.metadata.indexes import (
     field_needs_index,
     release_field_index,
 )
+from erp_core.metadata.line_fields import line_field_problems
 from erp_core.naming import is_fixed_series, validate_naming_rule
 from erp_core.permissions import RIGHTS
 
@@ -623,39 +623,6 @@ def _validate_views(views: Iterable[ViewRow], entities: Iterable[EntityRow]) -> 
             raise MetadataValidationError(f"view {view.key!r}: {problem}")
 
 
-def _validate_line_fields(entities: Iterable[EntityRow]) -> None:
-    """Check the ``line_of`` fields of one module (issue #501).
-
-    The field needs a uuid column, or two spellings of one id would be two
-    lines, and every document that holds the rows needs the field that names
-    the other document. The line's own entity may belong to a module that is
-    not installed, so only the write checks it.
-    """
-    definitions = {entity.key: json.loads(entity.definition) for entity in entities}
-    for key, definition in definitions.items():
-        for item in definition.get("fields", []):
-            if item.get("line_of") is None:
-                continue
-            where = f"{key}: field {item['name']!r}"
-            if not definition.get("is_child", False):
-                raise MetadataValidationError(f"{where}: 'line_of' is for child entities")
-            if not holds_record_id(item):
-                raise MetadataValidationError(
-                    f"{where}: 'line_of' needs a 'data' field with 'column: {{ type: uuid }}'"
-                )
-            linking = item["line_of"]["document"]
-            for parent_key, parent in definitions.items():
-                fields = parent.get("fields", [])
-                if not any(row.get("target") == key for row in fields if row["type"] == "table"):
-                    continue
-                named = next((row for row in fields if row["name"] == linking), None)
-                if named is None or not (named["type"] == "link" or holds_record_id(named)):
-                    raise MetadataValidationError(
-                        f"{where}: 'line_of.document' names {linking!r}, which is no link and no"
-                        f" 'data' field with a uuid column in {parent_key}"
-                    )
-
-
 def _normalize_workflow(
     module: str,
     data: dict[str, Any],
@@ -848,7 +815,10 @@ def load_module_metadata(module: str, repo_root: Path | None = None) -> ModuleMe
 
     entity_keys = {entity.key for entity in entities}
     _validate_views(views, entities)
-    _validate_line_fields(entities)
+    for problem in line_field_problems(
+        {entity.key: json.loads(entity.definition) for entity in entities}
+    ):
+        raise MetadataValidationError(problem)
     workflows: list[WorkflowRow] = []
     workflows_dir = module_dir / "metadata" / "workflows"
     if workflows_dir.is_dir():

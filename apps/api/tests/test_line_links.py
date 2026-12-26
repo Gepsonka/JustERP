@@ -111,6 +111,35 @@ async def test_a_line_of_the_named_document(
     assert _problems(await _save(app, _copy(str(uuid.uuid4())))) == COPIED
 
 
+async def test_every_wrong_row_is_named(order_seed: dict[str, Any], link: Link) -> None:
+    await link(CHILD)
+    app = _app_for(order_seed["member"])
+    line = (await _save(app, _copy())).json()["lines"][0]["id"]
+    values = _copy()
+    row = values["lines"][0]
+    values["lines"] = [{**row, "source_line": name} for name in (str(uuid.uuid4()), line, None)]
+    values["lines"].append({**row, "source_line": str(uuid.uuid4())})
+
+    assert [problem["field"] for problem in _problems(await _save(app, values))] == [
+        "lines[0].source_line",
+        "lines[3].source_line",
+    ]
+
+
+async def test_a_deleted_line_is_no_line(order_seed: dict[str, Any], link: Link) -> None:
+    """Rows are deleted softly, so the line is still in the table."""
+    await link(CHILD)
+    app = _app_for(order_seed["member"])
+    first = (await _save(app, _copy())).json()
+    path = f"/api/v1/resource/{PARENT}/{first['id']}"
+    deleted = await _request(app, "PATCH", path, json={"version": first["version"], "lines": []})
+    assert deleted.status_code == 200, deleted.text
+
+    line = first["lines"][0]["id"]
+    assert _problems(await _save(app, _copy(line))) == COPIED
+    assert _problems(await _save(app, _copy(line, source=first["id"]))) == COPIED
+
+
 async def test_naming_another_document_checks_the_rows_that_stay(
     order_seed: dict[str, Any],
     link: Link,

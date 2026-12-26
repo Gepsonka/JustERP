@@ -106,7 +106,10 @@ Invoice lines may name the source order/delivery (sales) or
 order/receipt (purchasing) line they bill. Every save checks that such a
 line belongs to the order, delivery or receipt of the invoice, or that the
 user may read it if the invoice names none
-([`line_of`](./definition.md#line-of-another-document)). A line that names only a delivery/receipt line still counts against the order
+([`line_of`](./definition.md#line-of-another-document)). Invoicing a
+delivery or receipt names the order and its lines only if the user may read
+them; otherwise the invoice names the delivery or receipt alone. A line that
+names only a delivery/receipt line still counts against the order
 line that document line fulfils: the submit path derives the effective
 order line server-side (its own order link when present, else the
 delivery/receipt line's link) and never trusts the stored shape. It
