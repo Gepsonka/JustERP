@@ -8,7 +8,13 @@ import { describe, expect, it, vi } from "vitest";
 import { usePhoneViewport as phoneViewport } from "../../tests/viewport.js";
 import { registerDefaultWidgets } from "./defaults.js";
 import { IntWidget } from "./IntWidget.js";
-import { CurrencyWidget, DecimalWidget, PercentWidget, QuantityWidget } from "./NumberWidget.js";
+import {
+  CurrencyWidget,
+  DecimalWidget,
+  NumberWidget,
+  PercentWidget,
+  QuantityWidget,
+} from "./NumberWidget.js";
 import { TableWidget } from "./TableWidget.js";
 
 function def(overrides: Partial<FieldDef> = {}): FieldDef {
@@ -269,6 +275,16 @@ describe("typing into a number field", () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
+  it("does not make one whole number of two pasted cells", async () => {
+    const onChange = vi.fn();
+    const user = userEvent.setup();
+    render(<IntWidget def={def({ type: "int" })} value={5} onChange={onChange} />);
+    await user.click(screen.getByLabelText("Amount"));
+    await user.paste("1\t2");
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.getByRole("status")).toHaveTextContent(/Several cells were copied/);
+  });
+
   it("follows a value that changes from outside while the field has the focus", async () => {
     const user = userEvent.setup();
     const field = (value: string) => (
@@ -354,6 +370,23 @@ describe.each(SUPPORTED_LANGUAGES.map(({ code }) => code))("numbers in %s", (lan
       expect(screen.queryByText(/was read as/)).not.toBeInTheDocument();
     });
 
+    it("does not make one number of two pasted cells", async () => {
+      const user = userEvent.setup();
+      const { input, sent } = await places[place]!();
+      await user.click(input);
+      const before = (input as HTMLInputElement).value;
+      await user.paste("1\t2");
+      expect(sent()).toBeUndefined();
+      expect(input).toHaveValue(before);
+      expect(screen.getByText(/Several cells were copied/)).toBeInTheDocument();
+
+      // One cell comes with a line break at its end.
+      await user.clear(input);
+      await user.paste("12\r\n");
+      expect(sent()).toBe("12");
+      expect(screen.queryByText(/Several cells were copied/)).not.toBeInTheDocument();
+    });
+
     it("explains nothing while a number is typed", async () => {
       const user = userEvent.setup();
       const { input } = await places[place]!();
@@ -399,4 +432,24 @@ describe("integers", () => {
     await user.paste(text);
     expect(onChange).toHaveBeenLastCalledWith(value);
   });
+});
+
+describe("a number that is not finished yet", () => {
+  it.each(["currency", "percent", "quantity", "decimal"] as const)(
+    "keeps a %s on the page while its decimal sign is the last thing typed",
+    async (kind) => {
+      const user = userEvent.setup();
+      function Form() {
+        const [value, setValue] = useState<unknown>(null);
+        const def = { name: "n", type: kind, label: "Number", options: { currency: "USD" } };
+        return <NumberWidget def={def} kind={kind} value={value} onChange={setValue} locale="en" />;
+      }
+      render(<Form />);
+      const input = screen.getByRole("textbox", { name: "Number" });
+      await user.type(input, "19.");
+      expect(input).toHaveValue("19.");
+      await user.type(input, "5");
+      expect(input).toHaveValue("19.5");
+    },
+  );
 });

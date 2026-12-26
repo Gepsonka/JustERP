@@ -33,6 +33,7 @@ import {
   type ColumnSpec,
   type ListRecord,
 } from "./listColumns.js";
+import { useTitledRecords } from "./useTitledRecords.js";
 
 export interface RecordTableProps {
   specs: ColumnSpec[];
@@ -80,7 +81,9 @@ export function RecordTable({
       })),
     [specs, workflow],
   );
-  const data = useMemo(() => records.map(({ record }) => record), [records]);
+  const fields = useMemo(() => specs.flatMap(({ def }) => def ?? []), [specs]);
+  const stored = useMemo(() => records.map(({ record }) => record), [records]);
+  const data = useTitledRecords(fields, stored);
   const table = useReactTable({
     data,
     columns,

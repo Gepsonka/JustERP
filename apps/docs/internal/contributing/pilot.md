@@ -67,7 +67,7 @@ PILOT_ALLOW_SHARED_STACK=1 uv run python apps/api/tests/pilot_seed.py --slug pil
 PILOT_ALLOW_SHARED_STACK=1 uv run python apps/api/tests/pilot_seed.py --slug pilot-live-xyz --cleanup
 ```
 
-The summary JSON carries only non-secret ids (slug, tenant id, user
+The summary JSON carries nothing secret (slug, tenant id, item names, user
 emails, master and warehouse ids). Flow users hold the stock-role
 composition the permission matrix needs (Sales Manager and Purchase
 Manager carry Stock Manager, so they can cancel a posted delivery or

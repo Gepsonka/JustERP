@@ -100,6 +100,8 @@ function matchesCondition(
   switch (condition.op) {
     case "=":
       return actual === condition.value;
+    case "in":
+      return Array.isArray(condition.value) && condition.value.includes(actual);
     case "is_null":
       return actual === null || actual === undefined || actual === "";
     case "like": {
