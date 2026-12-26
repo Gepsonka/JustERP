@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 from uuid import UUID
 
 from erp_core import errors
@@ -19,6 +19,7 @@ from erp_core.outbox import publish_outbox
 from erp_core.permissions import (
     PermissionBundle,
     UserPermissionRow,
+    can,
     forbidden,
     readable_fields,
     record_filter,
@@ -261,6 +262,32 @@ async def _role_rules(
     return {"and": [node, user_node]}
 
 
+async def document_matches(
+    engine: EngineHandle,
+    bundle: PermissionBundle,
+    request: CompiledRequest,
+    document_id: UUID,
+    right: str,
+) -> bool:
+    """Whether a live document or row passes the filter every query gets for ``right``."""
+    clause, values = await _record_clause(
+        engine, bundle, request.spec, bundle.entity_key, right, offset=2
+    )
+    found = await engine.tx.connection.fetchval(
+        f"SELECT 1 FROM {_qualified(request)}"  # noqa: S608 identifiers from metadata, values bound
+        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL"
+        + (f" AND {clause}" if clause is not None else ""),
+        document_id,
+        engine.tenant_id,
+        *values,
+    )
+    return found is not None
+
+
+#: Rights that show a readable document in another form and change nothing.
+_VIEWING_RIGHTS: Final = frozenset({"print", "export", "report", "email"})
+
+
 async def action_allowed(
     engine: EngineHandle,
     bundle: PermissionBundle,
@@ -275,7 +302,13 @@ async def action_allowed(
     the share, so a read share never turns into a change. ``write`` also
     keeps to the record rules set for it. Owner-only grants are not judged
     here: the generic writes take them owner-blind (``internal/api/access.md``).
+    Printing and exporting only show what is read already, so the grant is
+    enough. For a row the question goes to its document.
     """
+    if bundle.is_child:
+        from erp_api.resource.row_access import row_action_allowed
+
+        return await row_action_allowed(engine, bundle, request, document_id, right)
     entity_key = bundle.entity_key
     if await share_allows(
         engine.permissions,
@@ -288,6 +321,8 @@ async def action_allowed(
     ):
         return True
     granted = {name for row in bundle.for_roles(engine.roles) for name in row.rights}
+    if right in _VIEWING_RIGHTS:
+        return right in granted
     if not {"read", right} <= granted:
         return False
     rules = [await _role_rules(engine, bundle, entity_key, "read", roles=engine.roles)]
@@ -322,6 +357,39 @@ async def _ensure_action_allowed(
     """403 when the caller only sees the document but may not use ``right`` on it."""
     if not await action_allowed(engine, bundle, request, document_id, right):
         raise forbidden(bundle.entity_key, right)
+
+
+async def right_held(
+    engine: EngineHandle,
+    bundle: PermissionBundle,
+    request: CompiledRequest,
+    document: Mapping[str, Any],
+    right: str,
+) -> bool:
+    """:func:`action_allowed` with owner-only grants judged by the stored document.
+
+    For flow actions and for passing a right on: both ask whether the
+    caller really holds ``right`` on this very document.
+    """
+    document_id = UUID(str(document["id"]))
+    if await share_allows(
+        engine.permissions,
+        engine.tx.connection,
+        tenant_id=engine.tenant_id,
+        user_id=engine.user_id,
+        entity_key=bundle.entity_key,
+        right=right,
+        document_id=document_id,
+    ):
+        return True
+    return can(
+        bundle,
+        roles=engine.roles,
+        user_id=str(engine.user_id),
+        entity_key=bundle.entity_key,
+        right=right,
+        doc=document,
+    ) and await action_allowed(engine, bundle, request, document_id, right)
 
 
 def _compile_rule_node(

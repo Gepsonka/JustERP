@@ -3,15 +3,15 @@
 ``POST /api/v1/shares`` shares one document with a user (or with every
 tenant member) outside the recipient's roles; ``GET`` lists a document's
 shares and ``DELETE`` revokes one. Sharing needs the ``share`` right on
-the entity, the shared document must be visible to the sharer, and (unless
-the sharer is a System Manager) only rights the sharer holds themselves
-can be granted. Every change is audited by the ``core.doc_share`` trigger
+the document, which must be visible to the sharer, and (unless the sharer
+is a System Manager) only rights the sharer holds on that document can be
+granted. Every change is audited by the ``core.doc_share`` trigger
 (§19) and applies on the next request. Notifications ride issue #54.
 """
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import UUID
 
 from erp_core import errors
@@ -19,7 +19,7 @@ from erp_core.data import delete, insert
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.engine import EngineHandle
 from erp_core.metadata.compiler import get_compiled_entity
-from erp_core.permissions import can
+from erp_core.permissions import PermissionBundle, forbidden
 from erp_core.registries import EngineRegistries, get_engine_registries
 from erp_core.tables import DOC_SHARE
 from fastapi import Depends, Query
@@ -30,10 +30,11 @@ from pydantic import BaseModel
 from erp_api.ratelimit import require_rate_limit
 from erp_api.resource.common import _check_entity_key
 from erp_api.resource.compiled import (
+    CompiledRequest,
     _bundle_for,
-    _ensure_action_allowed,
     _ensure_any_grant,
     _read_spec,
+    right_held,
 )
 from erp_api.resource.read import read_document
 
@@ -89,6 +90,20 @@ def _engine(
     )
 
 
+async def _require_sharer(
+    engine: EngineHandle, grants: PermissionBundle, entity_key: str, document_id: UUID
+) -> tuple[dict[str, Any], CompiledRequest]:
+    """The document, for a caller who may read it (404) and pass it on (403)."""
+    await _ensure_any_grant(
+        grants, engine=engine, entity_key=entity_key, right="share", document_id=document_id
+    )
+    document = await read_document(engine, entity_key, document_id)
+    request, _ = await _read_spec(engine.tx, engine.tenant_id, entity_key)
+    if not await right_held(engine, grants, request, document, "share"):
+        raise forbidden(entity_key, "share")
+    return document, request
+
+
 def _row_to_out(row: dict[str, object]) -> dict[str, object]:
     return {
         "id": str(row["id"]),
@@ -133,32 +148,15 @@ async def create_share(
             f"Cannot share {body.entity_key} directly: rows follow their parent document",
             field_errors=[{"field": "entity_key", "message": "share the parent document instead"}],
         )
-    # The sharer can only share a document they can read themselves.
-    await read_document(engine, body.entity_key, body.document_id)
-    request, _ = await _read_spec(tx, engine.tenant_id, body.entity_key)
-    await _ensure_action_allowed(engine, grants, request, body.document_id, "share")
-    # Grant-above-own guardrail: only rights the sharer holds (via roles)
-    # may be granted, unless they are a System Manager.
+    document, request = await _require_sharer(engine, grants, body.entity_key, body.document_id)
+    # Nobody passes on more than they hold on this very document, unless
+    # they are a System Manager.
     if _SYSTEM_MANAGER not in engine.roles:
-        for flag, right in _GRANTABLE:
-            if getattr(body, flag) and not can(
-                grants,
-                roles=engine.roles,
-                user_id=str(engine.user_id),
-                entity_key=body.entity_key,
-                right=right,
-                for_create=False,
+        for flag, right in (*_GRANTABLE, ("can_share", "share")):
+            if getattr(body, flag) and not await right_held(
+                engine, grants, request, document, right
             ):
-                raise errors.PermissionDenied(body.entity_key, right)
-        if body.can_share and not can(
-            grants,
-            roles=engine.roles,
-            user_id=str(engine.user_id),
-            entity_key=body.entity_key,
-            right="share",
-            for_create=False,
-        ):
-            raise errors.PermissionDenied(body.entity_key, "share")
+                raise forbidden(body.entity_key, right)
     if body.shared_with_user_id is not None:
         member = await tx.connection.fetchval(
             'SELECT id FROM core."user" WHERE id = $1 AND active_tenant_id = $2',
@@ -201,7 +199,7 @@ async def create_share(
     responses={
         400: {"description": "Bad entity key."},
         403: {"description": "Missing the share right."},
-        404: {"description": "Unknown entity."},
+        404: {"description": "Unknown entity or document."},
     },
 )
 async def list_shares(
@@ -211,14 +209,12 @@ async def list_shares(
     tx: TransactionContext,
     registries: RegistriesContext,
 ) -> JSONResponse:
-    """List one document's shares; needs the ``share`` right on its entity."""
+    """List one document's shares; needs the ``share`` right on that document."""
     _check_entity_key(entity_key)
     engine = _engine(ctx, tx, registries)
     await get_compiled_entity(tx, tenant_id=engine.tenant_id, entity_key=entity_key)
     grants = await _bundle_for(engine, entity_key)
-    await _ensure_any_grant(
-        grants, engine=engine, entity_key=entity_key, right="share", document_id=document_id
-    )
+    await _require_sharer(engine, grants, entity_key, document_id)
     rows = await tx.connection.fetch(
         "SELECT id, entity_key, document_id, shared_with_user_id,"
         " can_write, can_submit, can_share, created_by, created_at"
@@ -236,7 +232,7 @@ async def list_shares(
     responses={
         204: {"description": "Share revoked."},
         403: {"description": "Missing the share right."},
-        404: {"description": "Unknown share."},
+        404: {"description": "Unknown share or document."},
     },
 )
 async def delete_share(
@@ -245,7 +241,7 @@ async def delete_share(
     tx: TransactionContext,
     registries: RegistriesContext,
 ) -> Response:
-    """Revoke one share; needs the ``share`` right on its entity."""
+    """Revoke one share; needs the ``share`` right on its document."""
     engine = _engine(ctx, tx, registries)
     row = await tx.connection.fetchrow(
         "SELECT id, entity_key, document_id FROM core.doc_share WHERE id = $1 AND tenant_id = $2",
@@ -257,12 +253,9 @@ async def delete_share(
     entity_key = str(row["entity_key"])
     await get_compiled_entity(tx, tenant_id=engine.tenant_id, entity_key=entity_key)
     grants = await _bundle_for(engine, entity_key)
-    await _ensure_any_grant(
-        grants,
-        engine=engine,
-        entity_key=entity_key,
-        right="share",
-        document_id=row["document_id"],
-    )
+    try:
+        await _require_sharer(engine, grants, entity_key, row["document_id"])
+    except errors.NotFound:  # Never name the hidden document.
+        raise errors.NotFound(f"Unknown share {share_id}") from None
     await delete(tx.connection, DOC_SHARE, share_id)
     return Response(status_code=204)

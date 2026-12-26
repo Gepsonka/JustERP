@@ -48,6 +48,7 @@ from erp_api.resource.compiled import (
     _read_spec,
     _record_clause,
     _user_permission_clause,
+    action_allowed,
 )
 
 
@@ -169,6 +170,41 @@ async def _load_parent_access(
             )
         )
     return tuple(found)
+
+
+async def row_action_allowed(
+    engine: EngineHandle,
+    bundle: PermissionBundle,
+    request: CompiledRequest,
+    row_id: UUID,
+    right: str,
+) -> bool:
+    """:func:`compiled.action_allowed` for a row: may the caller do this to its document?"""
+    connection, tenant_id = engine.tx.connection, engine.tenant_id
+    row = await connection.fetchrow(
+        f"SELECT parent_id, parent_field FROM {_qualified(request)}"  # noqa: S608 identifiers from metadata, values bound
+        " WHERE id = $1 AND tenant_id = $2",
+        row_id,
+        tenant_id,
+    )
+    if row is None:
+        return False
+    for access in await _parent_access(
+        engine, bundle, right, roles=engine.roles, user_id=engine.user_id
+    ):
+        if row["parent_field"] not in (*access.role_fields, *access.share_fields):
+            continue
+        # Several parent types may use the same field name: only one holds the id.
+        held = await connection.fetchval(
+            f"SELECT 1 FROM {_qualified(access.parent)} WHERE id = $1 AND tenant_id = $2",  # noqa: S608 identifiers from metadata, values bound
+            row["parent_id"],
+            tenant_id,
+        )
+        if held is not None:
+            return await action_allowed(
+                engine, access.grants, access.parent, row["parent_id"], right
+            )
+    return False
 
 
 async def shared_parent_ids(engine: EngineHandle, bundle: PermissionBundle) -> set[str]:

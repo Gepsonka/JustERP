@@ -182,13 +182,15 @@ async def _prepare_child_rows(
     parent_spec: WriteSpec,
     raw: dict[str, Any],
     partial: bool,
+    shared: bool = False,
 ) -> dict[str, tuple[CompiledRequest, list[tuple[UUID | None, dict[str, Any]]]]]:
     """Validate incoming ``table`` payloads against each child entity (§7.2).
 
     Returns ``field name -> (child bundle, validated rows)`` for every
     table field present in the payload. Row columns keep the child
     entity's own permlevels: a row column the caller cannot write is 400,
-    same as writing it through the parent field.
+    same as writing it through the parent field. ``shared`` says that a share
+    lets the caller write this document: its rows' base fields come with it.
     """
     prepared: dict[str, tuple[CompiledRequest, list[tuple[UUID | None, dict[str, Any]]]]] = {}
     for field_name, child_key in parent_spec.child_targets.items():
@@ -202,6 +204,8 @@ async def _prepare_child_rows(
                 child_grants, roles=engine.roles, entity_key=child_key, fields=child_levels
             )
         )
+        if shared:
+            child_writable |= level0_field_names(child_bundle.entity)
         rows = _validate_child_rows(
             entity_key,
             field_name,

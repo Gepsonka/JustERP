@@ -21,6 +21,7 @@ from erp_core.engine import EngineHandle
 from erp_core.metadata.compiler import CompiledEntity, get_compiled_entity
 from erp_core.permissions import (
     RIGHTS,
+    DocumentShareRow,
     PermissionBundle,
     granted_permlevels,
     record_filter,
@@ -40,9 +41,9 @@ from erp_api.resource.compiled import (
     _compile_rule_node,
     _qualified,
     _read_spec,
-    _record_clause,
     _user_permission_clause,
     action_allowed,
+    document_matches,
     level0_field_names,
 )
 from erp_api.resource.row_access import rows_reachable
@@ -128,6 +129,7 @@ async def _inspect(
         roles=target_roles,
     )
     bundle = await _bundle_for(engine, entity_key)
+    request, _ = await _read_spec(probe.tx, probe.tenant_id, entity_key)
     roles_rows = bundle.for_roles(target_roles)
     granting = sorted({row.role for row in roles_rows if right in row.rights})
     owner_only = sorted({row.role for row in roles_rows if right in row.rights and row.if_owner})
@@ -157,14 +159,9 @@ async def _inspect(
             detail={"owner_only_roles": owner_only, "is_owner": is_owner},
         )
     )
-    share_rows = await store.for_document_shares(
-        engine.tx.connection,
-        tenant_id=engine.tenant_id,
-        user_id=target_user_id,
-        entity_key=entity_key,
-    )
+    shared_id, share_rows = await _shares(probe, bundle, request, document_id)
     share_grant = any(
-        share_grants(row, right) and (document_id is None or UUID(row.document_id) == document_id)
+        share_grants(row, right) and (document_id is None or UUID(row.document_id) == shared_id)
         for row in share_rows
     )
     levels = granted_permlevels(bundle, roles=target_roles, entity_key=entity_key, right=right)
@@ -180,7 +177,6 @@ async def _inspect(
             },
         )
     )
-    request, _ = await _read_spec(probe.tx, probe.tenant_id, entity_key)
     # Rules without roles apply to everybody; reading comes before every right.
     applicable_rules = [
         {"roles": sorted(rule.roles), "filter": dict(rule.filter)}
@@ -255,7 +251,9 @@ async def _inspect(
     else:
         allowed = not module_denied and (bool(granting) or share_grant)
     if document_id is not None:
-        visible = not module_denied and await _visible(probe, bundle, request, document_id, "read")
+        visible = not module_denied and await document_matches(
+            probe, bundle, request, document_id, "read"
+        )
         layers.append(
             InspectorLayer(
                 layer="document_visibility",
@@ -285,23 +283,37 @@ async def _reaches(
     right: str,
 ) -> bool:
     """Whether ``right`` extends to a document the user can read."""
-    if bundle.is_child:
-        return await _visible(probe, bundle, request, document_id, right)
+    if bundle.is_child and not await document_matches(probe, bundle, request, document_id, right):
+        return False
     return await action_allowed(probe, bundle, request, document_id, right)
 
 
-async def _visible(
+async def _shares(
     probe: EngineHandle,
     bundle: PermissionBundle,
     request: CompiledRequest,
-    document_id: UUID,
-    right: str,
-) -> bool:
-    """Whether the document passes the filter every query gets for ``right``."""
-    clause, values = await _record_clause(
-        probe, bundle, request.spec, request.entity.key, right, offset=2
-    )
-    return await _matches(probe, request, document_id, clause, values)
+    document_id: UUID | None,
+) -> tuple[UUID | None, list[DocumentShareRow]]:
+    """The user's shares that matter, and the document they must name.
+
+    A row comes with its document, so for a child type both are the parent's.
+    """
+    connection = probe.tx.connection
+    entity_keys: tuple[str, ...] = (bundle.entity_key,)
+    shared_id = document_id
+    if bundle.is_child:
+        entity_keys = bundle.parents
+        shared_id = await connection.fetchval(
+            f"SELECT parent_id FROM {_qualified(request)} WHERE id = $1 AND tenant_id = $2",
+            document_id,
+            probe.tenant_id,
+        )
+    shares: list[DocumentShareRow] = []
+    for entity_key in entity_keys:
+        shares += await probe.permissions.for_document_shares(
+            connection, tenant_id=probe.tenant_id, user_id=probe.user_id, entity_key=entity_key
+        )
+    return shared_id, shares
 
 
 async def _narrowed_away(

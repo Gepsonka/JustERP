@@ -24,7 +24,7 @@ from erp_core.engine import EngineHandle
 from erp_core.filters import FilterField
 from erp_core.metadata.compiler import CompiledEntity, get_compiled_entity
 from erp_core.modules.registration import RouterRegistration
-from erp_core.permissions import PermissionBundle, can, forbidden, share_allows
+from erp_core.permissions import PermissionBundle, forbidden
 from erp_core.sdk.backend import EngineBackend, ReadSpec, SortPlan, WriteSpec
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
@@ -50,7 +50,6 @@ from erp_api.resource.common import (
 from erp_api.resource.compiled import (
     CompiledRequest,
     _bundle_for,
-    _ensure_action_allowed,
     _ensure_any_grant,
     _field_levels,
     _qualified,
@@ -58,6 +57,7 @@ from erp_api.resource.compiled import (
     _readable_names,
     _record_clause,
     _strip_unreadable,
+    right_held,
 )
 from erp_api.resource.errors import validate_write_values
 from erp_api.resource.filters import _compile_list_filter, _resolve_sort
@@ -157,28 +157,9 @@ class ApiEngineBackend(EngineBackend):
         self, engine: EngineHandle, entity_key: str, right: str, document: Mapping[str, Any]
     ) -> None:
         bundle = await _bundle_for(engine, entity_key)
-        document_id = UUID(str(document["id"]))
-        if await share_allows(
-            engine.permissions,
-            engine.tx.connection,
-            tenant_id=engine.tenant_id,
-            user_id=engine.user_id,
-            entity_key=entity_key,
-            right=right,
-            document_id=document_id,
-        ):
-            return
-        if not can(
-            bundle,
-            roles=engine.roles,
-            user_id=str(engine.user_id),
-            entity_key=entity_key,
-            right=right,
-            doc=document,
-        ):
-            raise forbidden(entity_key, right)
         request, _ = await _read_spec(engine.tx, engine.tenant_id, entity_key)
-        await _ensure_action_allowed(engine, bundle, request, document_id, right)
+        if not await right_held(engine, bundle, request, document, right):
+            raise forbidden(entity_key, right)
 
     @override
     async def validate_document(

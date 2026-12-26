@@ -40,9 +40,9 @@ from erp_api.resource.compiled import (
     CompiledRequest,
     _bundle_for,
     _ensure_any_grant,
-    _qualified,
     _read_spec,
-    _record_clause,
+    action_allowed,
+    document_matches,
 )
 
 _ATTACHMENT_LIMIT_DEFAULT = 100
@@ -73,11 +73,12 @@ AttachmentStore = Annotated[tuple[Any, S3Settings], Depends(attachment_store)]
 async def _assert_attachment_target(
     engine: EngineHandle, entity_key: str, document_id: UUID, *, right: str
 ) -> CompiledRequest:
-    """Check the parent document is visible under ``right``; 404 when hidden.
+    """Check the caller may read the parent document, and change it for ``"write"``.
 
-    The caller needs a grant for ``right`` on the entity (403 otherwise)
-    and the row must pass tenant scope plus record rules, so other tenants'
-    files are impossible. ``right`` is ``"read"`` or ``"write"``.
+    A hidden document is a 404, whatever the caller may do with others. To
+    change the files of a visible one they need ``write`` on this document
+    (403): the rules set for it, owner-only grants included, and not merely
+    a share for reading. A row of a child type is judged by its document.
     """
     _check_entity_key(entity_key)
     bundle, _ = await _read_spec(engine.tx, engine.tenant_id, entity_key)
@@ -86,16 +87,13 @@ async def _assert_attachment_target(
     await _ensure_any_grant(
         grants, engine=engine, entity_key=entity_key, right=right, document_id=document_id
     )
-    clause, extra = await _record_clause(engine, grants, bundle.spec, entity_key, right, offset=2)
-    visibility = (
-        f"SELECT 1 FROM {_qualified(bundle)}"
-        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL"
-    )
-    params: list[Any] = [document_id, engine.tenant_id, *extra]
-    if clause is not None:
-        visibility += f" AND {clause}"
-    if await engine.tx.connection.fetchval(visibility, *params) is None:
+    if not await document_matches(engine, grants, bundle, document_id, "read"):
         raise errors.NotFound(f"Unknown {entity_key} document {document_id}")
+    if right != "read" and not (
+        await document_matches(engine, grants, bundle, document_id, right)
+        and await action_allowed(engine, grants, bundle, document_id, right)
+    ):
+        raise forbidden(entity_key, right)
     return bundle
 
 
