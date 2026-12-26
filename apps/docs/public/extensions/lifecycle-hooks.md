@@ -102,6 +102,27 @@ entered one, and read it for what is not copied: server-managed fields.
 Reset a writable field that must start over, such as a status your hooks
 maintain, on every new document.
 
+## Locks before a new document
+
+A new document takes its number right before the insert, after
+`before_insert`: earlier hooks see no `name` on a create. A
+[gap-free](../authoring/definition.md) number locks its series until the
+commit. If an `after_insert` hook then waits for a row that another create
+holds, while that create waits for the number, neither can go on, and
+Postgres cancels one of them.
+
+So lock the rows a new document depends on in `before_insert`. Its own rows
+are not stored yet at that point, but on a create `ctx.new_rows` (since SDK
+1.10.0) has them by table field. An amendment needs no number from the
+series: its name is the original's with a suffix, and `ctx.new_rows` is
+empty.
+
+```python
+async def lock_orders(doc, ctx):
+    lines = [row["order_line"] for row in ctx.new_rows.get("lines", ())]
+    await lock_order_lines(ctx, sorted(set(lines)))
+```
+
 ## Rules
 
 - Raise `DomainError` (usually `ValidationError`) to reject a document.

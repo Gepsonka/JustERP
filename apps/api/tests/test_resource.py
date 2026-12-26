@@ -32,6 +32,7 @@ from erp_api.resource import (
     unique_conflict_error,
 )
 from erp_api.resource.filters import indexed_sort_fields
+from erp_core import errors
 from erp_core.controllers import Controller, ControllerRegistry
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
@@ -657,6 +658,36 @@ async def test_duplicate_email_returns_409_with_documented_series_gap(
     retry = await _create(app, _widget_body("C Corp", "other@example.com"), entity=WIDGET)
     assert retry.status_code == 201, retry.text
     assert retry.json()["name"] == "WDG-00003"
+
+
+async def test_a_new_document_takes_its_number_after_before_insert(
+    seed: dict[str, Any],
+) -> None:
+    """Whatever the hook locks is locked before the number, which can be a lock too (#456)."""
+    seen: list[bool] = []
+
+    async def refuse_the_first(doc: Any, ctx: Any) -> None:
+        assert ctx.new_rows == {}
+        seen.append("name" in doc)
+        if len(seen) == 1:
+            raise errors.ValidationError("not this one")
+
+    hooks = HookRegistry()
+    hooks.register(WIDGET, "before_insert", refuse_the_first)
+    hooks.freeze(module_order=["core"])
+    registries = EngineRegistries(
+        controllers=ControllerRegistry(), hooks=hooks, order=("core",), dependencies={"core": ()}
+    )
+    app = _app_for(seed["tenant_a"], registries)
+
+    refused = await _create(app, _widget_body("A Corp"), entity=WIDGET)
+    assert refused.status_code == 400, refused.text
+    created = await _create(app, _widget_body("A Corp"), entity=WIDGET)
+
+    assert created.status_code == 201, created.text
+    assert seen == [False, False]
+    # The refused one took no number.
+    assert created.json()["name"] == "WDG-00001"
 
 
 async def test_concurrent_creates_never_duplicate_names(seed: dict[str, Any]) -> None:

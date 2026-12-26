@@ -8,7 +8,7 @@ parallel (issue #5): the hooks module only depends on the
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -58,6 +58,10 @@ class FakeHookContext(HookContext):
     @property
     def amended_from(self) -> Mapping[str, Any] | None:
         return None
+
+    @property
+    def new_rows(self) -> Mapping[str, Sequence[Mapping[str, Any]]]:
+        return {}
 
     @property
     def features(self) -> FeaturesView:
