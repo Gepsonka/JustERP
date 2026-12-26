@@ -241,6 +241,9 @@ async def test_the_values_of_an_existing_field_cannot_be_cleared(app: FastAPI) -
     refused = await _clear(app, 1)
     assert refused.status_code == 400, refused.text
     assert await _stored(document) == {"grade": "tall"}
+    # A name that belongs to the module's own field is not to be cleared either.
+    own = await _request(app, "POST", f"{FIELDS}/widget_name/clear-values", json={"records": 1})
+    assert own.status_code == 400, own.text
 
 
 async def test_only_a_tenant_admin_counts_and_clears(app: FastAPI, seed: dict[str, Any]) -> None:

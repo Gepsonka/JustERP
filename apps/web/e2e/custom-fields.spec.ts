@@ -84,6 +84,9 @@ async function installBackend(page: Page, state: FakeState): Promise<void> {
     }));
     const etag = state.customFields.length > 0 ? '"2:custom"' : '"1:abc"';
     if (viewType === null) {
+      if (/\/custom-fields\/[^/]+\/values$/.test(url.pathname)) {
+        return json(route, 200, { records: 0, deleted_type: null, clearing: false });
+      }
       if (url.pathname.endsWith("/custom-fields")) {
         if (route.request().method() === "POST") {
           const body = route.request().postDataJSON() as CustomFieldState;

@@ -19,6 +19,7 @@ export.
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import uuid
 from collections.abc import AsyncIterator
@@ -708,3 +709,43 @@ async def test_an_apply_changes_a_type_only_when_no_record_has_a_value(
     assert (report.ok, stored) == (False, None)
     report, stored = await _apply_grade(env, tenant_id, "int")
     assert (report.ok, stored) == (True, "int"), report.errors
+
+
+async def test_values_of_deleted_fields_are_no_settings(env: SimpleNamespace) -> None:
+    """An export leaves them out, and an apply does not throw them away."""
+    tenant_id = await env.make_tenant("gone")
+    await env.owner.execute(
+        "INSERT INTO cfg.settings (tenant_id, name, site_name, custom)"
+        ' VALUES ($1, \'CFG\', \'Old\', \'{"x_gone": "kept", "x_live": "a"}\')',
+        tenant_id,
+    )
+    await env.owner.execute(
+        "INSERT INTO meta.deleted_custom_field (tenant_id, target, name, fieldtype)"
+        " VALUES ($1, 'cfg.Settings', 'x_gone', 'data')",
+        tenant_id,
+    )
+    await env.owner.execute(
+        "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
+        " VALUES ($1, 'cfg.Settings', 'custom_field',"
+        ' \'{"name": "x_live", "type": "data", "label": "Live"}\')',
+        tenant_id,
+    )
+    exported = await export_tenant(env.engine, tenant_id=tenant_id)
+    values = next(
+        item.data["values"]
+        for item in exported.kinds["settings"]
+        if item.data["entity"] == "cfg.Settings"
+    )
+    assert values["custom"] == {"x_live": "a"}
+
+    item = {"entity": "cfg.Settings", "values": {"site_name": "New", "custom": {"x_live": "b"}}}
+    desired = parse_desired({"format_version": 1, "kinds": {"settings": [item]}})
+    plan = await plan_for_apply(env.engine, tenant_id=tenant_id, desired=desired)
+    report = await apply_plan(env.engine, tenant_id=tenant_id, plan=plan)
+    assert report.ok, report.errors
+    stored = await env.owner.fetchrow(
+        "SELECT site_name, custom::text AS custom FROM cfg.settings WHERE tenant_id = $1",
+        tenant_id,
+    )
+    assert stored["site_name"] == "New"
+    assert json.loads(stored["custom"]) == {"x_gone": "kept", "x_live": "b"}

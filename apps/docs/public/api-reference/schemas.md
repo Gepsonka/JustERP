@@ -96,6 +96,16 @@ Type: `object`
 | `favicon` | `AssetMeta \| null` |
 | `logo` | `AssetMeta \| null` |
 
+## `ClearCustomFieldValues`
+
+Type: `object`
+
+Required: `records`
+
+| Property | Type |
+| --- | --- |
+| `records` | `integer` |
+
 ## `CompanyBrandingResponse`
 
 Type: `object`
@@ -275,6 +285,18 @@ Required: `name`, `type`, `label`
 | `orphaned` | `boolean` |
 | `required` | `boolean` |
 | `type` | `string` |
+
+## `CustomFieldValuesResponse`
+
+Type: `object`
+
+Required: `records`
+
+| Property | Type |
+| --- | --- |
+| `clearing` | `boolean` |
+| `deleted_type` | `string \| null` |
+| `records` | `integer` |
 
 ## `CustomizationItem`
 

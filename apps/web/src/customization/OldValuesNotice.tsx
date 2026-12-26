@@ -42,7 +42,7 @@ export interface OldValuesNoticeProps {
 }
 
 /**
- * Tells what a new custom field finds in the records (#482). The values of a
+ * Tells what a new custom field finds in the records. The values of a
  * deactivated field of the same name come back if the type is the same; with
  * another type they are in the way until the user clears them here.
  */

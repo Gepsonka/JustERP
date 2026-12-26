@@ -16,6 +16,7 @@ from uuid import UUID
 import asyncpg
 import pytest
 import pytest_asyncio
+from erp_core import errors
 from erp_core.db import engine_transaction_for_job
 from erp_core.jobs import get_jobs
 from erp_core.kernel.catalog_hooks import mark_catalog_hooks_stale
@@ -210,4 +211,20 @@ async def test_clearing_stops_when_nobody_asks_for_it_any_more(
     await _items(admin, ctx.tenant_id, 2)
     await _delete_field(ctx)
     await jobs.clear_custom_field_values(ctx, ENTITY, "grade", str(UUID(int=0)))
+    assert await _with_value(admin, ctx.tenant_id) == 2
+
+
+async def test_a_field_created_again_meanwhile_keeps_its_values(
+    admin: asyncpg.Connection, ctx: DetachedContext
+) -> None:
+    """The request to clear can have waited for the one that brought the field back."""
+    await _items(admin, ctx.tenant_id, 2)
+    await admin.execute(
+        "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
+        ' VALUES ($1, $2, \'custom_field\', \'{"name": "grade", "type": "data"}\')',
+        ctx.tenant_id,
+        ENTITY,
+    )
+    with pytest.raises(errors.ValidationError, match="delete it first"):
+        await _start(ctx, 2)
     assert await _with_value(admin, ctx.tenant_id) == 2
