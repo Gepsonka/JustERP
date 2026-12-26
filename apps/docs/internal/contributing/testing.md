@@ -18,7 +18,7 @@ uv run --all-packages --all-groups pytest packages/erp-core/tests packages/erp-r
 
 ```bash
 # Python database tests (what the CI `db` job runs; needs DATABASE_URL):
-uv run pytest -m db packages/erp-core/tests apps/api/tests apps/worker/tests tools/erp-cli/tests -q
+uv run pytest -m db packages/erp-core/tests apps/api/tests apps/worker/tests apps/mcp/tests tools/erp-cli/tests -q
 ```
 
 ```bash
