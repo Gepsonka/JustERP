@@ -25,13 +25,14 @@ def test_files() -> list[str]:
     """Every test file of the checkout, tracked or not yet committed."""
     patterns = [f":(glob)**/{name}" for name in TEST_FILES]
     out = subprocess.run(  # noqa: S603 fixed argv, no shell
-        ["git", "ls-files", "--cached", "--others", "--exclude-standard", "--", *patterns],  # noqa: S607 developer tool resolved from PATH
+        # -z: without it git quotes and escapes non-ASCII names.
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *patterns],  # noqa: S607 developer tool resolved from PATH
         cwd=scopes.ROOT,
         capture_output=True,
-        text=True,
+        encoding="utf-8",
         check=True,
     ).stdout
-    return sorted(path for path in out.splitlines() if (scopes.ROOT / path).is_file())
+    return sorted(path for path in out.split("\0") if path and (scopes.ROOT / path).is_file())
 
 
 #: The root configuration, as in the workflow: with one directory, pytest would

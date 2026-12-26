@@ -35,12 +35,12 @@ The split is `[db_tests]` in `tools/ci/scopes.toml`. `modules/*/tests` there
 stands for every module that no shard names, so a new module needs no entry.
 `scopes.py` picks the directories for a pull request:
 
-| What changed                                       | Database tests that run                                                            |
-| -------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| Nothing in the `db` scope (docs, frontend package) | none                                                                               |
-| `apps/mcp/**` only                                 | `apps/mcp/tests`                                                                   |
-| Files of one or more modules                       | every directory outside `modules/`, plus the modules the change can affect (below) |
-| Anything else (engine, API, CLI, `db/**`, locks)   | everything                                                                         |
+| What changed                                                                                                                          | Database tests that run                                                            |
+| ------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Nothing in the `db` scope (docs, frontend package)                                                                                    | none                                                                               |
+| `apps/mcp/**` only                                                                                                                    | `apps/mcp/tests`                                                                   |
+| Files of one or more modules                                                                                                          | every directory outside `modules/`, plus the modules the change can affect (below) |
+| Anything else in the `db` scope: engine, API, CLI, `db/**`, locks, the schemas the engine loads, `docker-compose.yml`, `.env.example` | everything                                                                         |
 
 A push to `master` and a release run everything, whatever changed.
 
@@ -65,9 +65,20 @@ all of them, such as tenant isolation of every entity, the schema tests and the
 module dependency guards. When a module suite starts to loop over every
 installed module, add it to `walkers`.
 
+The `depends`, `uses`, `provides` and `ledger` entries are read twice: from the
+pull request and from its base commit. A change that removes one still runs the
+suites it connected.
+
+A module's code, `module.yaml` or `pyproject.toml` also runs the OpenAPI contract
+check (`openapi` job), because modules mount routes into the committed snapshot.
+The tenant SQL guard job runs the commit guards and the one-definition-per-table
+check for every module change.
+
 `tools/ci/check_db_test_shards.py` (a step of the tenant SQL guard job) collects
-every `db` test of the repository and fails when one is in no job or in two. Run
-it locally; it needs no database:
+every `db` test of the repository and fails when one is in no job or in two. A
+test file or `conftest.py` anywhere selects the `ci-tools` scope, so the check
+runs for every pull request that can add a test. Run it locally; it needs no
+database:
 
 ```bash
 uv run python tools/ci/check_db_test_shards.py
@@ -76,7 +87,7 @@ uv run python tools/ci/check_db_test_shards.py
 To keep the jobs of similar length, compare their durations in the job logs
 (each prints its slowest tests) and move directories between shards. A shard may
 also name a single test file of a directory another shard runs; that job then
-leaves the file out (`apps/api/tests/test_isolation.py` runs in the `modules`
+leaves the file out (`apps/api/tests/test_isolation.py` runs in the `kernel`
 job this way). A new shard is one entry in `[db_tests.shards]`.
 
 ## Runners and pinned tools

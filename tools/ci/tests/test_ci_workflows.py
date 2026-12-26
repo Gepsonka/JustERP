@@ -15,6 +15,7 @@ the throwaway CI runner seed.
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import tomllib
@@ -203,7 +204,7 @@ def test_database_test_shards_are_wired_end_to_end() -> None:
     assert 'uv run pytest -c pyproject.toml -m db "${args[@]}"' in pytest_step["run"]
 
     guard = tests["jobs"]["db"]["steps"][0]
-    assert guard["if"] == "inputs.db_shards == '[]'"
+    assert guard["if"] == "inputs.db_shards == '[]' || inputs.db_shards == ''"
     assert "exit 1" in guard["run"]
 
     runs = [step.get("run", "") for job in tests["jobs"].values() for step in job["steps"]]
@@ -249,3 +250,35 @@ def test_ci_result_script(results: str, passes: bool) -> None:
         check=False,
     )
     assert (run.returncode == 0) is passes
+
+
+CALLERS = ["ci.yml", "release.yml"]
+
+
+@pytest.mark.parametrize("name", CALLERS)
+def test_the_result_job_needs_every_job(name: str) -> None:
+    jobs = _workflow(name)["jobs"]
+    assert set(jobs["result"]["needs"]) == set(jobs) - {"result"}
+
+
+@pytest.mark.parametrize("name", CALLERS)
+def test_callers_pass_every_input(name: str) -> None:
+    """An input a caller leaves out keeps its default, which skips the job."""
+    tests = _workflow("tests.yml")
+    trigger = tests.get("on") or tests[True]
+    passed = _workflow(name)["jobs"]["tests"]["with"]
+    assert set(passed) == set(trigger["workflow_call"]["inputs"])
+
+
+@pytest.mark.parametrize("name", CALLERS)
+def test_a_crash_of_the_scope_script_fails_its_step(name: str, tmp_path: Path) -> None:
+    steps = _workflow(name)["jobs"]["scope"]["steps"]
+    step = next(step for step in steps if step.get("id") == "scopes")
+    broken = tmp_path / "python3"
+    broken.write_text("#!/bin/sh\nexit 1\n")
+    broken.chmod(0o755)
+    # GitHub runs `shell: bash` with pipefail, and a step without a `shell` with `bash -e`.
+    shell = ["bash", "-eo", "pipefail"] if step.get("shell") == "bash" else ["bash", "-e"]
+    env = {"PATH": f"{tmp_path}:{os.environ['PATH']}", "GITHUB_OUTPUT": str(tmp_path / "out")}
+    run = subprocess.run([*shell, "-c", step["run"]], env=env, capture_output=True, check=False)
+    assert run.returncode != 0

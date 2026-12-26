@@ -34,7 +34,8 @@ paths = ["tools/vitest-env/**"]
 
 [scopes.erp-core]
 kind = "python"
-paths = ["packages/erp-core/**"]
+# The engine loads the metadata and expression schemas when it runs.
+paths = ["packages/erp-core/**", "schemas/*.schema.json", "schemas/expressions/**"]
 src = "packages/erp-core"
 tests = "packages/erp-core/tests"
 
@@ -89,6 +90,10 @@ paths = [
   "schemas/module.schema.json",
   "distributions/**",
   "examples/notes-distribution/**",
+  # test_build.py compares the built distribution with these. They also define the Postgres
+  # and RustFS of the database and upgrade jobs, which depend on this scope.
+  "docker-compose.yml",
+  ".env.example",
 ]
 deps = ["erp-core"]
 src = "tools/erp-cli"
@@ -134,7 +139,17 @@ src = "tools/license-check"
 
 [scopes.ci-tools]
 kind = "python"
-paths = ["tools/ci/**"]
+# Any test file or conftest.py, wherever it is, can add a `db` test that no job runs: selecting
+# this scope runs the shard check (the tenant SQL guard job). test_compose.py reads the
+# compose file and .env.example.
+paths = [
+  "tools/ci/**",
+  "**/test_*.py",
+  "**/*_test.py",
+  "**/conftest.py",
+  "docker-compose.yml",
+  ".env.example",
+]
 src = "tools/ci"
 tests = "tools/ci/tests"
 
@@ -173,7 +188,12 @@ paths = [
 
 [scopes.engine]
 kind = "node"
-paths = ["packages/engine-web/**"]
+# Its tests run the same vectors as the Python evaluator and message formatter.
+paths = [
+  "packages/engine-web/**",
+  "schemas/expressions/**",
+  "packages/erp-core/src/erp_core/i18n/vectors.json",
+]
 package = "@justerp/engine"
 
 [scopes.ui]
@@ -263,7 +283,11 @@ kind = "openapi"
 # dedicated `openapi` CI job (snapshot --check plus the version-bump gate);
 # API changes re-run it via `deps` so a route change without a regenerated
 # snapshot fails fast (regenerating is one command, see the scope docs).
+# Modules mount routes into the snapshot, so their code and manifests count.
 paths = [
+  "modules/*/src/**",
+  "modules/*/module.yaml",
+  "modules/*/pyproject.toml",
   "apps/api/openapi/**",
   "apps/api/scripts/**",
   "apps/api/tests/test_openapi_snapshot.py",
@@ -351,6 +375,8 @@ walkers = ["compliance", "config_as_code", "reporting"]
 [db_tests.shards]
 api = ["apps/api/tests"]
 kernel = [
+  # From the api suite, to keep the api job from being the longest by far.
+  "apps/api/tests/test_isolation.py",
   "packages/erp-core/tests",
   "apps/worker/tests",
   "apps/mcp/tests",
@@ -365,8 +391,4 @@ commerce = [
   "modules/sales/tests",
   "modules/tax_hu/tests",
 ]
-modules = [
-  # From the api suite, to keep the api job from being the longest by far.
-  "apps/api/tests/test_isolation.py",
-  "modules/*/tests",
-]
+modules = ["modules/*/tests"]

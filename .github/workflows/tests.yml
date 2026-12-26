@@ -133,12 +133,14 @@ jobs:
       # Issue #343: tenant isolation is the engine's job, so every SQL literal
       # touching a tenant table must be provably scoped (or allow-listed).
       # Issues #409 and #418: no endpoint, in any module, may answer before its
-      # transaction committed, and every connection checks its commits. Here
-      # because module-only changes do not select the api or erp-core suites.
+      # transaction committed, and every connection checks its commits. Each
+      # table has one definition, the modules' included. Here because
+      # module-only changes do not select the api or erp-core suites.
       - name: commit guards (routes of the app with every module, connections)
         run: >
           uv run pytest -q apps/api/tests/test_dependency_scope.py
           packages/erp-core/tests/test_connection_class.py
+          packages/erp-core/tests/test_table_definitions.py
       - name: static tenant-scope proof of every SQL literal
         run: uv run python tools/ci/check_tenant_sql.py
       - name: guard self-tests
@@ -170,8 +172,9 @@ jobs:
         run: uv run python tools/ci/check_component_tables.py
       - name: component table guard self-tests
         run: uv run pytest tools/ci/tests/test_check_component_tables.py -q
-      # Issue #422: the database tests are split over several jobs; here
-      # because this job runs for every Python change.
+      # Issue #422: the database tests are split over several jobs. Every
+      # change of a test file or conftest.py selects the ci-tools scope
+      # (scopes.toml), so this job runs for any PR that can add a test.
       - name: every database test is in exactly one job
         run: uv run python tools/ci/check_db_test_shards.py
       - name: shard check self-tests
@@ -312,7 +315,7 @@ jobs:
     steps:
       # A skipped matrix passes "CI result": fail here instead.
       - name: the database test jobs were selected
-        if: inputs.db_shards == '[]'
+        if: inputs.db_shards == '[]' || inputs.db_shards == ''
         run: |
           echo "::error::db is on but db_shards is empty"
           exit 1

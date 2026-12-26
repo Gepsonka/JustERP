@@ -30,6 +30,8 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - id: scopes
+        # bash with pipefail: a crash of scopes.py must fail the job, not leave empty outputs.
+        shell: bash
         run: python3 tools/ci/scopes.py --all | tee -a "$GITHUB_OUTPUT"
 
   tests:
@@ -46,6 +48,7 @@ jobs:
       licenses: true
       docs: true
       lint: true
+      i18n: true
       minimal: true
       standard: true
       upgrade: true

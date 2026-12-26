@@ -16,11 +16,16 @@ Standard library only, so it runs before any dependency is installed.
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import re
 import subprocess
 import sys
+import tarfile
+import tempfile
 import tomllib
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -214,7 +219,7 @@ def affected_module_tests(changed: set[str], root: Path, db_tests: DbTests) -> s
     depends = {name: set(module_depends(m)) for name, m in manifests.items()}
     features = {name: module_features(m) for name, m in manifests.items()}
 
-    impacted = set(changed)
+    impacted = set(changed) & set(manifests)  # a new module is not in the base yet
     while grown := {n for n, d in depends.items() if d & impacted} - impacted:
         impacted |= grown
     offered = {feature for name in impacted for feature in features[name][0]}
@@ -228,6 +233,21 @@ def affected_module_tests(changed: set[str], root: Path, db_tests: DbTests) -> s
     return impacted | users | (set(db_tests.walkers) & set(manifests))
 
 
+@contextmanager
+def modules_at(commit: str) -> Iterator[Path]:
+    """A directory holding ``modules/`` as ``commit`` has it."""
+    archive = subprocess.run(  # noqa: S603 fixed argv built from trusted settings, no shell
+        ["git", "archive", commit, "--", "modules"],  # noqa: S607 developer tool resolved from PATH
+        cwd=ROOT,
+        capture_output=True,
+        check=True,
+    ).stdout
+    with tempfile.TemporaryDirectory() as directory:
+        with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+            tar.extractall(directory, filter="data")
+        yield Path(directory)
+
+
 def db_test_dirs(
     changed: list[str] | None,
     scopes: dict[str, Scope],
@@ -235,6 +255,7 @@ def db_test_dirs(
     global_all: list[str],
     *,
     db_tests: DbTests,
+    base: str | None = None,
 ) -> set[str]:
     """Test directories the change needs ``pytest -m db`` for (``None``: all of them).
 
@@ -242,6 +263,9 @@ def db_test_dirs(
     suites (every one runs against a database with every module installed) and the module
     suites the module can affect; the MCP server's own files select its tests, since nothing
     else imports it; any other file selects everything.
+    ``base`` is the commit the change is made on: a change can remove the `depends`,
+    `provides` or `ledger` entry that ties a suite to a module, so what was affected with
+    the base's module files counts too.
     """
     modules = {s.src: s for s in scopes.values() if s.kind == "module" and s.src}
     named = [d for dirs in db_tests.shards.values() for d in dirs if d != OTHER_MODULES]
@@ -264,6 +288,9 @@ def db_test_dirs(
             return every
     if changed_modules:
         tests = affected_module_tests(changed_modules, ROOT, db_tests)
+        if base is not None:
+            with modules_at(base) as before:
+                tests |= affected_module_tests(changed_modules, before, db_tests)
         selected |= platform | ({f"modules/{name}/tests" for name in tests} & every)
     return selected
 
@@ -340,13 +367,14 @@ def changed_files(base: str, head: str) -> list[str]:
     """Files changed between ``base`` and ``head``."""
     out = subprocess.run(  # noqa: S603 fixed argv built from trusted settings, no shell
         # --no-renames: a moved file counts where it came from too.
-        ["git", "diff", "--name-only", "--no-renames", f"{base}...{head}"],  # noqa: S607 developer tool resolved from PATH like every other CI step
+        # -z: without it git quotes and escapes non-ASCII names, which then match nothing.
+        ["git", "diff", "--name-only", "--no-renames", "-z", f"{base}...{head}"],  # noqa: S607 developer tool resolved from PATH like every other CI step
         cwd=ROOT,
         capture_output=True,
-        text=True,
+        encoding="utf-8",
         check=True,
     ).stdout
-    return [line for line in out.splitlines() if line]
+    return [path for path in out.split("\0") if path]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -369,7 +397,7 @@ def main(argv: list[str] | None = None) -> int:
         files = args.files if args.files is not None else changed_files(args.base, args.head)
         selected = affected(files, scopes, kind_paths, global_all)
     db_tests = load_db_tests()
-    dirs = db_test_dirs(files, scopes, kind_paths, global_all, db_tests=db_tests)
+    dirs = db_test_dirs(files, scopes, kind_paths, global_all, db_tests=db_tests, base=args.base)
     for key, value in outputs(selected, scopes).items():
         print(f"{key}={value}")
     print(f"db_shards={json.dumps(db_shards(dirs, db_tests))}")

@@ -49,6 +49,16 @@ def test_a_test_file_outside_every_shard_fails(
     assert "no job runs b/tests/new_test.py::test_new" in capsys.readouterr().out
 
 
+def test_a_test_file_with_a_non_ascii_name_is_not_skipped(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # git's default, whatever this machine is configured with.
+    subprocess.run(["git", "-C", str(repo), "config", "core.quotepath", "true"], check=True)
+    _write(repo, "b/tests/test_sz\u00e1mla.py", DB_TEST.format(name="invoice"))
+    assert check.main() == 1
+    assert "no job runs b/tests/test_sz\u00e1mla.py::test_invoice" in capsys.readouterr().out
+
+
 def test_a_test_in_two_jobs_or_none_is_reported() -> None:
     found = check.problems({"x", "y"}, {"a": {"x", "z"}, "b": {"x"}})
     assert found == [

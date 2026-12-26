@@ -46,6 +46,8 @@ jobs:
         with:
           fetch-depth: 0
       - id: scopes
+        # bash with pipefail: a crash of scopes.py must fail the job, not leave empty outputs.
+        shell: bash
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
