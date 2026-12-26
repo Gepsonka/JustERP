@@ -111,6 +111,9 @@
           "400": {
             "description": "Bad columns, filters, format or limit"
           },
+          "403": {
+            "description": "The caller may not export these records"
+          },
           "404": {
             "description": "Unknown entity"
           },
@@ -197,7 +200,7 @@
     },
     "/api/v1/import_export/export/{entity}/{job_id}/download": {
       "get": {
-        "description": "Download a finished export (the requester or a Tenant Admin only).",
+        "description": "Download a finished export (the requester or a Tenant Admin only).\n\nWhoever may not export or read everything in it any more gets a 404.",
         "operationId": "export_download_api_v1_import_export_export__entity___job_id__download_get",
         "parameters": [
           {
@@ -230,7 +233,7 @@
             "description": "Successful Response"
           },
           "404": {
-            "description": "Unknown export, not finished, or expired"
+            "description": "Unknown export, not finished, expired, or rights lost since"
           },
           "422": {
             "content": {
@@ -290,6 +293,9 @@
           },
           "400": {
             "description": "Unreadable file, too large, or unknown entity"
+          },
+          "403": {
+            "description": "The caller may not create these records"
           },
           "404": {
             "description": "Unknown entity"
@@ -410,7 +416,7 @@
             "description": "Successful Response"
           },
           "404": {
-            "description": "Unknown import or no error report"
+            "description": "Unknown import, no error report, or rights lost since"
           },
           "422": {
             "content": {
@@ -470,6 +476,9 @@
           },
           "400": {
             "description": "Bad mapping, options, or the import already ran"
+          },
+          "403": {
+            "description": "The caller may no longer create or change these records"
           },
           "404": {
             "description": "Unknown import"

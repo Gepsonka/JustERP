@@ -1437,6 +1437,27 @@ async def test_statements_need_ledger_read_not_just_balance_read(
         await admin.close()
 
 
+@pytest.mark.parametrize(
+    ("role", "may_export"),
+    [("Tenant Admin", True), ("Accounts Manager", True), ("Accounts User", False)],
+)
+async def test_a_statement_file_needs_the_export_right(
+    accounting_tenants: dict[str, Any], role: str, may_export: bool
+) -> None:
+    """Whoever reads the ledger reads the statements; the CSV is an export (issue #492)."""
+    app = app_for(accounting_tenants["users"]["visitor"], (role,))
+    for kind, query in (
+        ("trial_balance", "from_date=2026-01-01&to_date=2026-01-31"),
+        ("profit_loss", "from_date=2026-01-01&to_date=2026-01-31"),
+        ("balance_sheet", "as_of=2026-01-31"),
+    ):
+        shown = await api_request(app, "GET", f"{STATEMENTS}/{kind}?{query}")
+        assert shown.status_code == 200, shown.text
+        assert shown.json()["can_export"] is may_export
+        file = await api_request(app, "GET", f"{STATEMENTS}/{kind}/export?{query}")
+        assert file.status_code == (200 if may_export else 403), (kind, file.text)
+
+
 async def test_balance_sheet_flags_an_unbalanced_ledger(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

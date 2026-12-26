@@ -71,6 +71,7 @@ __all__ = [
     "QueryReportError",
     "discover_query_reports",
     "load_query_report",
+    "require_runnable",
     "run_query_report",
     "validate_query_report",
 ]
@@ -936,6 +937,34 @@ async def _assert_tables_match(engine: EngineHandle, report: QueryReport) -> Non
             )
 
 
+async def require_runnable(engine: EngineHandle, report: QueryReport) -> None:
+    """Refuse callers the report is not for (role list, read grants, hidden rows)."""
+    entity_grants = await permission_bundle(engine, report.entity)
+    await ensure_any_grant(entity_grants, engine=engine, entity_key=report.entity, right="read")
+    # NOTE: field permission levels are NOT applied to query reports —
+    # columns are the author's responsibility — so the runnable-roles
+    # list is the access gate (unknown roles read 404, never 403).
+    if set(engine.roles).isdisjoint(report.allowed_roles):
+        raise errors.NotFound(
+            f"Unknown query report {report.key!r}",
+            code="not_found",
+            params={"report": report.key},
+        )
+    await _assert_tables_match(engine, report)
+    if report.scope != "aggregate":
+        return
+    for entity_key in report.reads:
+        grants = await permission_bundle(engine, entity_key)
+        await ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
+        if not await sees_every_row(engine, entity_key):
+            raise errors.PermissionDenied(
+                f"Query report {report.key!r} needs row-level access:"
+                f" you cannot see every {entity_key} document",
+                code="forbidden",
+                params={"report": report.key, "entity": entity_key},
+            )
+
+
 async def run_query_report(
     engine: EngineHandle, report: QueryReport, params: Any
 ) -> dict[str, Any]:
@@ -950,18 +979,7 @@ async def run_query_report(
         sql, bound = _bind_parameters(report, params)
         bound[0] = engine.tenant_id
         entity_bundle, _ = await read_spec(engine.tx, engine.tenant_id, report.entity)
-        entity_grants = await permission_bundle(engine, report.entity)
-        await ensure_any_grant(entity_grants, engine=engine, entity_key=report.entity, right="read")
-        # NOTE: field permission levels are NOT applied to query reports —
-        # columns are the author's responsibility — so the runnable-roles
-        # list is the access gate (unknown roles read 404, never 403).
-        if set(engine.roles).isdisjoint(report.allowed_roles):
-            raise errors.NotFound(
-                f"Unknown query report {report.key!r}",
-                code="not_found",
-                params={"report": report.key},
-            )
-        await _assert_tables_match(engine, report)
+        await require_runnable(engine, report)
         if report.scope == "aggregate":
             return await _run_aggregate_scope(engine, report, sql, bound)
         return await _run_rows_scope(engine, report, sql, bound, entity_bundle=entity_bundle)
@@ -1015,17 +1033,7 @@ async def _run_rows_scope(
 async def _run_aggregate_scope(
     engine: EngineHandle, report: QueryReport, sql: str, bound: list[Any]
 ) -> dict[str, Any]:
-    """Run a pure-aggregate report: read grants everywhere, no hidden documents."""
-    for entity_key in report.reads:
-        grants = await permission_bundle(engine, entity_key)
-        await ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
-        if not await sees_every_row(engine, entity_key):
-            raise errors.PermissionDenied(
-                f"Query report {report.key!r} needs row-level access:"
-                f" you cannot see every {entity_key} document",
-                code="forbidden",
-                params={"report": report.key, "entity": entity_key},
-            )
+    """Run a pure-aggregate report (:func:`require_runnable` saw to the hidden documents)."""
     rows = await engine.tx.connection.fetch(
         f"SELECT * FROM ({sql}) r LIMIT ${len(bound) + 1}", *bound, QUERY_MAX_ROWS + 1
     )

@@ -105,6 +105,7 @@ customer via `customer_id`.
   they own (records created by someone else are read-only for them).
   Converting someone else's lead is refused.
 
-Export and print grants exist but the toolbar's **Import** and **Export**
-buttons are disabled in this build (“Import is not available in this
-build”) — see [What is not available yet](../not-available-yet.md).
+With the import and export module, Sales Managers and Tenant Admins see the
+list toolbar's **Export** button. A Sales User sees **Import** only, because
+the role may create records but not export them. See
+[Importing and exporting](import-export.md).

@@ -154,6 +154,7 @@ const FISCAL_PERIODS = [
 
 const TB = {
   kind: "trial_balance",
+  can_export: true,
   currency: "USD",
   columns: COLUMNS,
   rows: [
@@ -196,6 +197,99 @@ const TB = {
   total_period_credit: ["100.00", "50.00"],
   total_closing_debit: ["100.00", "150.00"],
   total_closing_credit: ["100.00", "150.00"],
+};
+
+const PNL = {
+  kind: "profit_loss",
+  can_export: true,
+  currency: "USD",
+  columns: COLUMNS,
+  rows: [
+    plRow({
+      account: "income",
+      account_code: "4000",
+      account_name: "Income",
+      is_group: true,
+      amounts: ["70.00", "50.00"],
+      changes: [null, { absolute: "-20.00", percent: "-28.57" }],
+    }),
+    plRow({
+      account: "sales",
+      account_code: "4100",
+      account_name: "Sales",
+      parent_account: "income",
+      depth: 1,
+      amounts: ["70.00", "50.00"],
+      changes: [null, { absolute: "-20.00", percent: "-28.57" }],
+    }),
+    plRow({
+      account: "expense",
+      account_code: "5000",
+      account_name: "Expense",
+      root_type: "Expense",
+      is_group: true,
+      amounts: ["20.00", "5.00"],
+      changes: [null, { absolute: "-15.00", percent: "-75.00" }],
+    }),
+    plRow({
+      account: "office",
+      account_code: "5100",
+      account_name: "Office",
+      root_type: "Expense",
+      parent_account: "expense",
+      depth: 1,
+      amounts: ["20.00", "5.00"],
+      changes: [null, { absolute: "-15.00", percent: "-75.00" }],
+    }),
+  ],
+  income_total: ["70.00", "50.00"],
+  expense_total: ["20.00", "5.00"],
+  net_profit: ["50.00", "45.00"],
+  net_profit_changes: [null, { absolute: "-5.00", percent: "-10.00" }],
+};
+
+const BS = {
+  kind: "balance_sheet",
+  can_export: true,
+  currency: "USD",
+  columns: [
+    { label: "As of 2026-01-31", start_date: null, end_date: "2026-01-31" },
+    { label: "As of 2026-02-28", start_date: null, end_date: "2026-02-28" },
+  ],
+  rows: [
+    bsRow({ account: "assets", account_code: "1000", account_name: "Assets", is_group: true }),
+    bsRow({
+      account: "cash",
+      account_code: "1100",
+      account_name: "Cash",
+      parent_account: "assets",
+      depth: 1,
+    }),
+    bsRow({
+      account: "equity",
+      account_code: "3000",
+      account_name: "Equity",
+      root_type: "Equity",
+      is_group: true,
+      amounts: ["100.00", "120.00"],
+    }),
+    bsRow({
+      account: null,
+      account_code: null,
+      account_name: "Current year earnings",
+      root_type: "Equity",
+      amounts: ["0.00", "20.00"],
+      changes: [null, { absolute: "20.00", percent: null }],
+      synthetic: "current_earnings",
+    }),
+  ],
+  total_assets: ["100.00", "120.00"],
+  total_liabilities: ["0.00", "0.00"],
+  total_equity: ["100.00", "120.00"],
+  current_earnings: ["0.00", "20.00"],
+  prior_unclosed_earnings: ["0.00", "0.00"],
+  difference: ["0.00", "0.00"],
+  balanced: true,
 };
 
 const DRILL = {
@@ -312,58 +406,10 @@ describe("TrialBalancePage", () => {
 });
 
 describe("ProfitLossPage", () => {
-  const data = {
-    kind: "profit_loss",
-    currency: "USD",
-    columns: COLUMNS,
-    rows: [
-      plRow({
-        account: "income",
-        account_code: "4000",
-        account_name: "Income",
-        is_group: true,
-        amounts: ["70.00", "50.00"],
-        changes: [null, { absolute: "-20.00", percent: "-28.57" }],
-      }),
-      plRow({
-        account: "sales",
-        account_code: "4100",
-        account_name: "Sales",
-        parent_account: "income",
-        depth: 1,
-        amounts: ["70.00", "50.00"],
-        changes: [null, { absolute: "-20.00", percent: "-28.57" }],
-      }),
-      plRow({
-        account: "expense",
-        account_code: "5000",
-        account_name: "Expense",
-        root_type: "Expense",
-        is_group: true,
-        amounts: ["20.00", "5.00"],
-        changes: [null, { absolute: "-15.00", percent: "-75.00" }],
-      }),
-      plRow({
-        account: "office",
-        account_code: "5100",
-        account_name: "Office",
-        root_type: "Expense",
-        parent_account: "expense",
-        depth: 1,
-        amounts: ["20.00", "5.00"],
-        changes: [null, { absolute: "-15.00", percent: "-75.00" }],
-      }),
-    ],
-    income_total: ["70.00", "50.00"],
-    expense_total: ["20.00", "5.00"],
-    net_profit: ["50.00", "45.00"],
-    net_profit_changes: [null, { absolute: "-5.00", percent: "-10.00" }],
-  };
-
   it("separates income and expense, totals the net result and drills into a line", async () => {
     const user = userEvent.setup();
     const fetchMock = stubFetch((url) =>
-      url.includes("/drilldown") ? { body: DRILL } : { body: data },
+      url.includes("/drilldown") ? { body: DRILL } : { body: PNL },
     );
     render(shell(<ProfitLossPage />));
     expect(
@@ -387,53 +433,10 @@ describe("ProfitLossPage", () => {
 });
 
 describe("BalanceSheetPage", () => {
-  const data = {
-    kind: "balance_sheet",
-    currency: "USD",
-    columns: [
-      { label: "As of 2026-01-31", start_date: null, end_date: "2026-01-31" },
-      { label: "As of 2026-02-28", start_date: null, end_date: "2026-02-28" },
-    ],
-    rows: [
-      bsRow({ account: "assets", account_code: "1000", account_name: "Assets", is_group: true }),
-      bsRow({
-        account: "cash",
-        account_code: "1100",
-        account_name: "Cash",
-        parent_account: "assets",
-        depth: 1,
-      }),
-      bsRow({
-        account: "equity",
-        account_code: "3000",
-        account_name: "Equity",
-        root_type: "Equity",
-        is_group: true,
-        amounts: ["100.00", "120.00"],
-      }),
-      bsRow({
-        account: null,
-        account_code: null,
-        account_name: "Current year earnings",
-        root_type: "Equity",
-        amounts: ["0.00", "20.00"],
-        changes: [null, { absolute: "20.00", percent: null }],
-        synthetic: "current_earnings",
-      }),
-    ],
-    total_assets: ["100.00", "120.00"],
-    total_liabilities: ["0.00", "0.00"],
-    total_equity: ["100.00", "120.00"],
-    current_earnings: ["0.00", "20.00"],
-    prior_unclosed_earnings: ["0.00", "0.00"],
-    difference: ["0.00", "0.00"],
-    balanced: true,
-  };
-
   it("shows the sections, current-year earnings and the balance check", async () => {
     const user = userEvent.setup();
     const fetchMock = stubFetch((url) =>
-      url.includes("/drilldown") ? { body: DRILL } : { body: data },
+      url.includes("/drilldown") ? { body: DRILL } : { body: BS },
     );
     render(shell(<BalanceSheetPage />));
     expect(
@@ -465,7 +468,7 @@ describe("BalanceSheetPage", () => {
   it("surfaces an out-of-balance sheet with the difference", async () => {
     stubFetch(() => ({
       body: {
-        ...data,
+        ...BS,
         balanced: false,
         difference: ["0.00", "5.00"],
       },
@@ -571,6 +574,24 @@ describe("StatementTreeGrid accessibility", () => {
   });
 });
 
+describe("the CSV download", () => {
+  const EXPORT = "accounting.statements.export_csv";
+
+  it.each([
+    { page: "trial balance", element: <TrialBalancePage />, statement: TB },
+    { page: "profit and loss", element: <ProfitLossPage />, statement: PNL },
+    { page: "balance sheet", element: <BalanceSheetPage />, statement: BS },
+  ])("is offered on the $page when the server allows it", async ({ element, statement }) => {
+    for (const allowed of [true, false]) {
+      stubFetch(() => ({ body: { ...statement, can_export: allowed } }));
+      const { unmount } = render(shell(element));
+      await screen.findAllByRole("row");
+      expect(screen.queryAllByRole("button", { name: EXPORT })).toHaveLength(allowed ? 1 : 0);
+      unmount();
+    }
+  });
+});
+
 describe("statement controls", () => {
   function statementUrls(mock: ReturnType<typeof vi.fn>): string[] {
     return mock.mock.calls
@@ -641,6 +662,7 @@ describe("statement controls", () => {
   it("formats amounts without a currency symbol when the tenant has no invoicing", async () => {
     const data = {
       kind: "profit_loss",
+      can_export: true,
       currency: null,
       columns: [PERIOD],
       rows: [
@@ -678,6 +700,7 @@ describe("statement controls", () => {
   it("labels both unclosed-earnings lines through the catalog", async () => {
     const data = {
       kind: "balance_sheet",
+      can_export: true,
       currency: "USD",
       columns: [{ label: "As of 2026-06-30", start_date: null, end_date: "2026-06-30" }],
       rows: [

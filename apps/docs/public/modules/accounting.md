@@ -108,7 +108,8 @@ subtree for a group, over the same dates. The dialog pages through the
 entries and links each voucher back to its source document; its debit,
 credit and net totals cover the whole filtered set, not just the
 visible page. **Print** renders the statement without the controls,
-and **Export CSV** downloads the same columns and totals.
+and **Export CSV**, shown to people who may export ledger entries,
+downloads the same columns and totals.
 
 Amounts are always in the ledger's base currency with the fixed ledger
 scale of two decimals. The currency symbol appears when Invoicing is

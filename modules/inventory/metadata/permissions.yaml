@@ -130,10 +130,12 @@ permissions:
     role: Tenant Admin
     permlevel: 0
     read: true
+    export: true
   - entity: inventory.Bin
     role: Stock Manager
     permlevel: 0
     read: true
+    export: true
   - entity: inventory.Bin
     role: Stock User
     permlevel: 0
@@ -142,10 +144,12 @@ permissions:
     role: Tenant Admin
     permlevel: 0
     read: true
+    export: true
   - entity: inventory.StockLedgerEntry
     role: Stock Manager
     permlevel: 0
     read: true
+    export: true
   - entity: inventory.StockLedgerEntry
     role: Stock User
     permlevel: 0
