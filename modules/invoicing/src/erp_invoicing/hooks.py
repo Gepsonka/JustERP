@@ -129,15 +129,15 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
             services=ctx.services,
             features=ctx.features,
         )
-        filled: frozenset[str] = getattr(ctx, "filled_fields", frozenset())
-        if "currency_code" not in filled:
+        provided = set(getattr(ctx, "provided_fields", frozenset()))
+        if "currency_code" not in provided:
             doc["currency_code"] = await base_currency(
                 engine.tx.connection,
                 tenant_id=tenant_id,
                 services=ctx.services,
                 features=ctx.features,
             )
-        if pack is not None and "tax_country" not in filled and not doc.get("tax_country"):
+        if pack is not None and "tax_country" not in provided and not doc.get("tax_country"):
             doc["tax_country"] = pack.code
 
     async def guard_status(doc: Any, ctx: Any) -> None:
@@ -248,7 +248,11 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
         engine, tenant_id, _ = _request_state(ctx, entity)
         connection = engine.tx.connection
         document_id = await _document_id(ctx, doc, kind, tenant_id, connection)
-        original = getattr(ctx, "amended_from", None)
+        original = ctx.amended_from
+        entered = ctx.provided_fields
+        if original is not None:
+            # A copied rate holds only against the original's base currency.
+            entered = entered - {"exchange_rate"}
         await recalculate(
             connection,
             tenant_id=tenant_id,
@@ -256,8 +260,7 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
             invoice_id=document_id,
             features=ctx.features,
             services=ctx.services,
-            provided_fields=getattr(ctx, "provided_fields", frozenset()),
-            # A copied rate is stated against the original's base currency.
+            provided_fields=entered,
             stated_base=original.get("base_currency") if original else None,
         )
 

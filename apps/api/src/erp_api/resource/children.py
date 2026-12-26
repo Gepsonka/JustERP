@@ -423,6 +423,25 @@ async def _save_child_diff(
         )
 
 
+async def _has_child_rows(
+    engine: EngineHandle,
+    *,
+    child_bundle: CompiledRequest,
+    parent_id: UUID,
+    parent_field: str,
+) -> bool:
+    """Whether :func:`_copy_child_rows` has any row to copy."""
+    found = await engine.tx.connection.fetchval(
+        f"SELECT 1 FROM {_qualified(child_bundle)}"
+        " WHERE tenant_id = $1 AND parent_id = $2 AND parent_field = $3"
+        " AND deleted_at IS NULL LIMIT 1",
+        engine.tenant_id,
+        parent_id,
+        parent_field,
+    )
+    return found is not None
+
+
 async def _copy_child_rows(
     engine: EngineHandle,
     *,

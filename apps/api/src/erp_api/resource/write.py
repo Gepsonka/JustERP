@@ -162,25 +162,15 @@ class RequestHookContext:
     user_id: UUID | None
     engine: EngineHandle
     document_id: UUID | None = None
-    #: Field names the client sent explicitly on a create (issue #64): what
-    #: this request entered. An amendment enters nothing.
+    #: Field names the new document already has a value for: what the client
+    #: sent on a create (issue #64), or what an amendment copied, tables with
+    #: rows included (issue #436). A default may only fill the others.
     provided_fields: frozenset[str] = frozenset()
-    #: On an amendment, the cancelled original as stored (issue #436), and
-    #: the names of the values copied from it.
+    #: On an amendment, the header of the cancelled original as stored.
     amended_from: Mapping[str, Any] | None = None
-    copied_fields: frozenset[str] = frozenset()
     staged_events: list[dict[str, Any]] = field(default_factory=list)
     escalations: list[str] = field(default_factory=list)
     settings_cache: dict[str, Any] = field(default_factory=dict)
-
-    @property
-    def filled_fields(self) -> frozenset[str]:
-        """Fields the new document already has a value for (entered or copied).
-
-        A default must leave these alone. Any other field is absent or holds
-        only its metadata default.
-        """
-        return self.provided_fields | self.copied_fields
 
     @property
     def features(self) -> FeaturesView:

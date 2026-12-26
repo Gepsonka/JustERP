@@ -77,20 +77,22 @@ an import and an **amendment**. `doc` is the document as it will be stored,
 without its server-managed (`read_only`) fields, and may already hold a
 field's metadata default.
 
-A default may fill only a field that is not in `ctx.filled_fields`: what the
-request entered (`ctx.provided_fields`) or an amendment copied
-(`ctx.copied_fields`). Testing `ctx.provided_fields` alone replaces the values
-of every amendment, which enters nothing.
+A default may fill only a field that is not in `ctx.provided_fields`: the
+fields the new document already has a value for. On a create these are the
+ones the request sent; on an amendment, the ones copied from the original,
+child tables with rows included.
 
 ```python
 async def default_cost_center(doc, ctx):
-    if "cost_center" not in ctx.filled_fields:
+    if "cost_center" not in ctx.provided_fields:
         doc["cost_center"] = "HQ"
 ```
 
-On an amendment `ctx.amended_from` is the cancelled original, for what is not
-copied: server-managed fields. Reset a writable field that must start over,
-such as a status your hooks maintain, on every new document.
+On an amendment `ctx.amended_from` is the header of the cancelled original
+(`None` otherwise). Test it when a copied value must be treated unlike an
+entered one, and read it for what is not copied: server-managed fields.
+Reset a writable field that must start over, such as a status your hooks
+maintain, on every new document.
 
 ## Rules
 

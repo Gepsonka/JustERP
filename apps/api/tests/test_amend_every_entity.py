@@ -22,6 +22,7 @@ import pytest
 import pytest_asyncio
 import yaml
 from erp_core.db import close_pool
+from erp_core.hooks import HookRegistry
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.modules.activation import plan_enable
 from erp_core.modules.discovery import discover_modules, load_repo_manifests
@@ -545,18 +546,47 @@ def _without(row: dict[str, Any], ignored: frozenset[str]) -> dict[str, Any]:
     return {key: _value(value) for key, value in row.items() if key not in ignored}
 
 
+def _spy_on_new_documents(monkeypatch: pytest.MonkeyPatch, wanted: str) -> list[frozenset[str]]:
+    """``ctx.provided_fields`` of every new ``wanted`` document from here on."""
+    seen: list[frozenset[str]] = []
+    dispatch = HookRegistry.dispatch
+
+    async def spy(
+        self: HookRegistry, entity: str, event: Any, doc: Any, ctx: Any, **options: Any
+    ) -> None:
+        if (entity, event) == (wanted, "before_insert"):
+            seen.append(ctx.provided_fields)
+        await dispatch(self, entity, event, doc, ctx, **options)
+
+    monkeypatch.setattr(HookRegistry, "dispatch", spy)
+    return seen
+
+
 def test_every_submittable_entity_has_a_recipe() -> None:
     assert set(SUBMITTABLE) == set(RECIPES)
 
 
 @pytest.mark.parametrize("entity", SUBMITTABLE)
-async def test_amendment_matches_its_original(world: World, entity: str) -> None:
+async def test_amendment_matches_its_original(
+    world: World, entity: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     recipe = RECIPES[entity]
     fields = {field["name"]: field for field in ENTITIES[entity]["fields"]}
     cancelled = await world.cancel(entity, await recipe.submitted(world))
 
+    provided = _spy_on_new_documents(monkeypatch, entity)
+
     amended = await world.act(entity, cancelled, "amend")
 
+    # Hooks are told everything that is copied, rows too, so none defaults it.
+    assert provided == [
+        {
+            name
+            for name, field in fields.items()
+            if cancelled[name] not in (None, "", [])
+            and (field["type"] == "table" or not field.get("read_only"))
+        }
+    ]
     assert amended["name"] == f"{cancelled['name']}-1"
     assert amended["docstatus"] == 0
     assert set(amended) - STANDARD_COLUMNS == set(fields)
