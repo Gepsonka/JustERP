@@ -61,6 +61,7 @@ from erp_api.resource.compiled import (
 from erp_api.resource.errors import validate_write_values
 from erp_api.resource.filters import _compile_list_filter, _resolve_sort
 from erp_api.resource.links import _validate_link_values
+from erp_api.resource.row_access import sees_every_row
 
 __all__ = ["ApiEngineBackend", "ApiIntegrationHost", "engine", "host"]
 
@@ -259,6 +260,10 @@ class ApiEngineBackend(EngineBackend):
             roles=roles,
             user_id=user_id,
         )
+
+    @override
+    async def sees_every_row(self, engine: EngineHandle, entity_key: str) -> bool:
+        return await sees_every_row(engine, entity_key)
 
     @override
     def readable_names(

@@ -24,6 +24,7 @@ from erp_core.permissions import (
     record_filter,
     require_module_allowed,
     share_allows,
+    share_grants,
     user_permission_defaults,
     user_permission_filter,
 )
@@ -137,7 +138,8 @@ async def _ensure_any_grant(
     and the query layer narrows rows to the shared documents). Row
     visibility (record rules, ``if_owner``) is enforced by the query
     layer, which reads hidden rows as 404: this gate only checks that the
-    caller holds the right at all.
+    caller holds the right at all. For a child type the right must reach
+    its rows through a parent type (:mod:`erp_api.resource.row_access`).
     """
     await require_module_allowed(
         engine.tx,
@@ -146,6 +148,12 @@ async def _ensure_any_grant(
         user_id=engine.user_id,
         entity_key=entity_key,
     )
+    if bundle.is_child:
+        from erp_api.resource.row_access import rows_reachable
+
+        if await rows_reachable(engine, bundle, right):
+            return
+        raise forbidden(entity_key, right)
     wanted = set(engine.roles)
     if any(row.role in wanted and right in row.rights for row in bundle.permissions):
         return
@@ -181,7 +189,23 @@ async def _record_clause(
     ``table_alias`` renders the clause against a joined table (issue #25).
     User Permission restrictions (issue #92) are ANDed in; compiled metadata
     is process-cached so the extra lookup costs no query.
+
+    Rows of a child type follow their parent document instead
+    (:mod:`erp_api.resource.row_access`, issue #415).
     """
+    if spec.is_child:
+        from erp_api.resource.row_access import row_clause
+
+        return await row_clause(
+            engine,
+            bundle,
+            spec,
+            right,
+            offset=offset,
+            table_alias=table_alias,
+            roles=roles,
+            user_id=user_id,
+        )
     node = record_filter(
         bundle,
         roles=engine.roles if roles is None else roles,
@@ -204,10 +228,22 @@ async def _record_clause(
         node = {"or": [node, share_node]} if node is not None else share_node
     if node is None:
         return None, []
+    return _compile_rule_node(
+        node, spec, tenant_id=engine.tenant_id, offset=offset, table_alias=table_alias
+    )
+
+
+def _compile_rule_node(
+    node: Mapping[str, Any],
+    spec: WriteSpec,
+    *,
+    tenant_id: UUID,
+    offset: int,
+    table_alias: str | None,
+) -> tuple[str | None, list[Any]]:
+    """Compile an access-rule filter to SQL with placeholders after ``offset``."""
     predicate = compile_filter(
-        node,
-        fields=_filter_fields(spec, table_alias=table_alias),
-        tenant_id=engine.tenant_id,
+        node, fields=_filter_fields(spec, table_alias=table_alias), tenant_id=tenant_id
     )
     if predicate is None:
         return None, []
@@ -262,14 +298,10 @@ async def _document_share_clause(
         user_id=resolved_user,
         entity_key=entity_key,
     )
-    if not rows:
+    shared = sorted({row.document_id for row in rows if share_grants(row, right)})
+    if not shared:
         return None
-    if right != "read" and not any(
-        getattr(row, {"write": "can_write", "submit": "can_submit", "share": "can_share"}[right])
-        for row in rows
-    ):
-        return None
-    return {"field": "id", "op": "in", "value": sorted({row.document_id for row in rows})}
+    return {"field": "id", "op": "in", "value": shared}
 
 
 def user_permission_link_defaults(

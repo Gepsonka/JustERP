@@ -817,7 +817,9 @@ async def run_subject_export(
             raise ExportCancelled(str(job_id))
         document = await read_document(engine, entity_key, document_id)
         compiled = await _subject_compiled(engine, entity_key)
-        children = await _subject_children(engine, compiled, document_id)
+        # The document carries the table fields the caller may see: rows of a
+        # hidden one stay out, like the field itself.
+        children = await _subject_children(engine, compiled, document_id, visible=set(document))
         linked, skipped_entities = await _subject_linked(engine, entity_key, document_id)
         row_counts = {entity_key: 1}
         for key, items in children.items():
@@ -871,15 +873,17 @@ async def _subject_compiled(engine: common.EngineHandle, entity_key: str) -> Any
 
 
 async def _subject_children(
-    engine: common.EngineHandle, compiled: Any, document_id: UUID
+    engine: common.EngineHandle, compiled: Any, document_id: UUID, *, visible: set[str]
 ) -> dict[str, Any]:
-    """Child rows of the subject, keyed by child entity."""
+    """Child rows of the subject's ``visible`` table fields, keyed by child entity."""
     from erp_core.metadata.compiler import get_compiled_entity, sql_column_map
 
     connection = engine.tx.connection
     tenant_id = engine.tenant_id
     children: dict[str, Any] = {}
     for field_name, child_key in sql_column_map(compiled)["children"].items():
+        if field_name not in visible:
+            continue
         child_compiled, _ = await get_compiled_entity(
             engine.tx, tenant_id=tenant_id, entity_key=str(child_key)
         )

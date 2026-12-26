@@ -123,6 +123,11 @@ async def create_share(
     await get_compiled_entity(tx, tenant_id=engine.tenant_id, entity_key=body.entity_key)
     grants = await _bundle_for(engine, body.entity_key)
     await _ensure_any_grant(grants, engine=engine, entity_key=body.entity_key, right="share")
+    if grants.is_child:
+        raise errors.ValidationError(
+            f"Cannot share {body.entity_key} directly: rows follow their parent document",
+            field_errors=[{"field": "entity_key", "message": "share the parent document instead"}],
+        )
     # The sharer can only share a document they can read themselves.
     await read_document(engine, body.entity_key, body.document_id)
     # Grant-above-own guardrail: only rights the sharer holds (via roles)

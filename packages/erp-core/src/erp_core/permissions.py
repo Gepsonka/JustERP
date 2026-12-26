@@ -55,6 +55,7 @@ __all__ = [
     "require_permission",
     "resolve_user_variables",
     "share_allows",
+    "share_grants",
     "user_permission_defaults",
     "user_permission_filter",
     "writable_fields",
@@ -167,11 +168,15 @@ class PermissionBundle:
     ``permissions`` already folds tenant ``permission_rule``
     customizations in (tighten-only intersection); ``record_rules`` holds
     module rows plus tenant ``record_rule`` customizations (all ANDed).
+    A child type (``is_child``) also names its ``parents``: the entities
+    with a ``table`` field for it, whose documents decide who sees its rows.
     """
 
     entity_key: str
     permissions: tuple[PermissionRow, ...] = ()
     record_rules: tuple[RecordRule, ...] = ()
+    is_child: bool = False
+    parents: tuple[str, ...] = ()
 
     def for_roles(self, roles: Sequence[str]) -> tuple[PermissionRow, ...]:
         """Grants on this entity for any of ``roles`` (union semantics)."""
@@ -575,6 +580,9 @@ class PermissionStore:
     _document_shares: dict[tuple[str, str, str], tuple[DocumentShareRow, ...]] = field(
         default_factory=dict
     )
+    #: Answers the engine derived from the rows above, kept for the request
+    #: under a key of its own (what a user reaches of a child type's parents).
+    derived: dict[tuple[object, ...], Any] = field(default_factory=dict)
 
     async def for_entity(
         self, connection: EngineConnection, *, tenant_id: UUID, entity_key: str
@@ -602,18 +610,15 @@ class PermissionStore:
                 entity_key,
             )
         ]
+        entity = await connection.fetchrow(_ENTITY_ACCESS_SQL, entity_key, tenant_id)
         module_rules = [
             RecordRule(
-                entity_key=str(record["entity_key"]),
-                roles=tuple(str(item) for item in (record["roles"] or [])),
-                apply_to=frozenset(str(item) for item in (record["apply_to"] or [])),
-                filter=_coerce_json(record["filter"]),
+                entity_key=entity_key,
+                roles=tuple(str(item) for item in (rule["roles"] or [])),
+                apply_to=frozenset(str(item) for item in (rule["apply_to"] or [])),
+                filter=rule["filter"],
             )
-            for record in await connection.fetch(
-                "SELECT entity_key, roles, apply_to, filter"
-                " FROM meta.record_rule WHERE entity_key = $1 AND is_active",
-                entity_key,
-            )
+            for rule in (_coerce_json(entity["rules"]) if entity is not None else [])
         ]
         customizations = await connection.fetch(
             "SELECT id, target, kind, payload FROM meta.customization"
@@ -635,6 +640,8 @@ class PermissionStore:
                 tenant_record_rules.append(_parse_tenant_record_rule(payload, source=source))
         bundle = PermissionBundle(
             entity_key=entity_key,
+            is_child=entity is not None and bool(entity["is_child"]),
+            parents=tuple(entity["parents"] or ()) if entity is not None else (),
             permissions=tuple(apply_tenant_permission_rules(module_rows, tenant_permission_rules)),
             record_rules=(
                 *module_rules,
@@ -730,6 +737,37 @@ class PermissionStore:
         return rows
 
 
+#: An entity's module record rules, whether it is a child type, and which
+#: entities may hold its rows: a ``table`` field in their definition, a module
+#: patch or a tenant custom field. Those are candidates only: the compiled
+#: parent decides (it applies the layers).
+_ENTITY_ACCESS_SQL: Final = """
+SELECT e.is_child,
+       coalesce((SELECT jsonb_agg(jsonb_build_object(
+                    'roles', r.roles, 'apply_to', r.apply_to, 'filter', r.filter))
+                   FROM meta.record_rule r
+                  WHERE r.entity_key = e.key AND r.is_active), '[]'::jsonb) AS rules,
+       CASE WHEN e.is_child THEN ARRAY(
+           SELECT p.key FROM meta.entity p
+            WHERE p.is_active AND (
+               p.definition @? wanted.definition
+               OR EXISTS (SELECT 1 FROM meta.patch m
+                           WHERE m.target = p.key AND m.is_active AND m.payload @? wanted.patch)
+               OR EXISTS (SELECT 1 FROM meta.customization c
+                           WHERE c.tenant_id = $2 AND c.kind = 'custom_field'
+                             AND (c.target = p.key OR starts_with(c.target, p.key || '.'))
+                             AND c.payload ->> 'type' = 'table'
+                             AND c.payload ->> 'target' = e.key))
+            ORDER BY p.key) END AS parents
+  FROM meta.entity e
+ CROSS JOIN LATERAL (SELECT
+    format('$.fields[*] ? (@.type == "table" && @.target == %s)', to_json(e.key))::jsonpath
+        AS definition,
+    format('$.add_fields[*] ? (@.type == "table" && @.target == %s)', to_json(e.key))::jsonpath
+        AS patch) wanted
+ WHERE e.key = $1
+"""
+
 _RIGHT_COLUMNS: Final = (
     ("read", "can_read"),
     ("write", "can_write"),
@@ -769,6 +807,14 @@ _SHARE_RIGHT_COLUMNS: Final = {
 }
 
 
+def share_grants(row: DocumentShareRow, right: str) -> bool:
+    """Whether one share carries ``right`` (read is implied by any share)."""
+    if right == "read":
+        return True
+    column = _SHARE_RIGHT_COLUMNS.get(right)
+    return column is not None and bool(getattr(row, column))
+
+
 async def share_allows(
     store: PermissionStore,
     connection: EngineConnection,
@@ -786,12 +832,8 @@ async def share_allows(
     without it, any share of the entity with the right opens the gate
     (the query layer still narrows rows to the shared documents).
     """
-    if right == "read":
-        wanted_column: str | None = None
-    else:
-        wanted_column = _SHARE_RIGHT_COLUMNS.get(right)
-        if wanted_column is None:
-            return False
+    if right != "read" and right not in _SHARE_RIGHT_COLUMNS:
+        return False
     rows = await store.for_document_shares(
         connection, tenant_id=tenant_id, user_id=user_id, entity_key=entity_key
     )
@@ -799,7 +841,7 @@ async def share_allows(
     for row in rows:
         if wanted_document is not None and row.document_id != wanted_document:
             continue
-        if wanted_column is None or getattr(row, wanted_column):
+        if share_grants(row, right):
             return True
     return False
 

@@ -294,6 +294,10 @@ class EngineBackend(DocumentBackend, Protocol):
         """Record-rule ``WHERE`` fragment and its values (``None`` when unrestricted)."""
         ...
 
+    async def sees_every_row(self, engine: EngineHandle, entity_key: str) -> bool:
+        """Whether no access rule can hide a document of the entity from the caller."""
+        ...
+
     def readable_names(
         self,
         bundle: PermissionBundle,

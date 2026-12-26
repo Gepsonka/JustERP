@@ -28,6 +28,7 @@ from pydantic import BaseModel
 from erp_api.ratelimit import require_rate_limit
 from erp_api.resource.common import _check_entity_key
 from erp_api.resource.compiled import _bundle_for, _read_spec, _record_clause, level0_field_names
+from erp_api.resource.row_access import rows_reachable
 
 router = APIRouter(
     prefix="/api/v1/permissions",
@@ -225,14 +226,17 @@ async def _inspect(
         and (bool(granting) or share_grant)
         and (not owner_only or granting != owner_only or is_owner is True or document_id is None)
     )
+    probe = EngineHandle(
+        tx=engine.tx,
+        registries=engine.registries,
+        tenant_id=engine.tenant_id,
+        user_id=target_user_id,
+        roles=target_roles,
+    )
+    if compiled.is_child:
+        # Rows follow their parent document: a row's owner and shares decide nothing.
+        allowed = not module_denied and await rows_reachable(probe, bundle, right)
     if allowed and document_id is not None:
-        probe = EngineHandle(
-            tx=engine.tx,
-            registries=engine.registries,
-            tenant_id=engine.tenant_id,
-            user_id=target_user_id,
-            roles=target_roles,
-        )
         read_bundle, _ = await _read_spec(probe.tx, probe.tenant_id, entity_key)
         clause, extra = await _record_clause(
             probe,
