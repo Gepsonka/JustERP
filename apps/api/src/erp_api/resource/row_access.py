@@ -23,7 +23,7 @@ row does not count: that is only whoever added the line.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 from uuid import UUID
@@ -39,6 +39,7 @@ from erp_core.permissions import (
 )
 
 from erp_api.models import WriteSpec
+from erp_api.resource.common import _offset_placeholders
 from erp_api.resource.compiled import (
     CompiledRequest,
     _bundle_for,
@@ -63,6 +64,34 @@ class _ParentAccess:
     #: Those only a share opens, on the shared documents alone.
     share_fields: tuple[str, ...]
     shared_ids: tuple[UUID, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _Reached:
+    """A parent the caller reaches, with the filter its documents pass (``None``: all)."""
+
+    access: _ParentAccess
+    clause: str | None
+    values: list[Any]
+
+
+class _Binds:
+    """Bound values of one fragment, numbered after the ``offset`` the caller bound."""
+
+    def __init__(self, offset: int) -> None:
+        self.offset = offset
+        self.values: list[Any] = []
+
+    def add(self, value: Any) -> str:
+        """Bind one value and return its placeholder."""
+        self.values.append(value)
+        return f"${self.offset + len(self.values)}"
+
+    def splice(self, clause: str, values: list[Any]) -> str:
+        """Take over a fragment numbered from ``$1``, behind the values so far."""
+        shifted = _offset_placeholders(clause, self.offset + len(self.values))
+        self.values.extend(values)
+        return shifted
 
 
 async def _parent_access(
@@ -181,139 +210,106 @@ async def row_clause(
     acting_user = engine.user_id if user_id is None else UUID(str(user_id))
     path = (*_path, entity_key)
     parents = await _parent_access(engine, bundle, right, roles=acting_roles, user_id=acting_user)
-    params: list[Any] = []
-
-    def bind(value: Any) -> str:
-        params.append(value)
-        return f"${offset + len(params)}"
-
     alias = f"__parent{len(_path)}"
-    column = f'"{table_alias}".' if table_alias is not None else ""
-    selects: list[str] = []
-    open_to_all = await _fully_open(
-        engine, bundle, parents, right, roles=acting_roles, user_id=acting_user
-    )
-    for access in () if open_to_all else parents:
-        parent_key = access.grants.entity_key
-        if parent_key in path or not (access.role_fields or access.share_fields):
-            # Nothing opens this parent, or the type nests in itself: that has
-            # no fixed depth to follow, so its deeper rows stay hidden.
-            continue
-        source = (
-            f'FROM {_qualified(access.parent)} AS "{alias}"'
-            f' WHERE "{alias}"."tenant_id" = {bind(engine.tenant_id)}'
-            f' AND "{alias}"."deleted_at" IS NULL'
-        )
-        if access.role_fields:
-            clause, extra = await _visible_parents(
+    # A type nested in itself has no fixed depth to follow: its deeper rows
+    # stay hidden, like those of a parent nothing opens.
+    reached = [
+        _Reached(
+            access,
+            *await _parent_filter(
                 engine,
                 access,
                 right,
-                offset=offset + len(params),
                 alias=alias,
                 roles=acting_roles,
                 user_id=acting_user,
                 path=path,
-            )
-            params.extend(extra)
-            allowed = f" AND {clause}" if clause is not None else ""
-            selects += [
-                f'SELECT "{alias}"."id", {bind(name)}::text {source}{allowed}'
-                for name in access.role_fields
-            ]
-        if access.share_fields:
-            shared = f' AND "{alias}"."id" = ANY({bind(list(access.shared_ids))}::uuid[])'
-            selects += [
-                f'SELECT "{alias}"."id", {bind(name)}::text {source}{shared}'
-                for name in access.share_fields
-            ]
-    if open_to_all:
-        sql = _rows_of_live_parents(
-            parents, bind=bind, tenant_id=engine.tenant_id, alias=alias, column=column
+            ),
         )
-    elif selects:
-        sql = f'({column}"parent_id", {column}"parent_field") IN ({" UNION ALL ".join(selects)})'
-    else:
+        for access in parents
+        if access.grants.entity_key not in path and (access.role_fields or access.share_fields)
+    ]
+    if not reached:
         return "FALSE", []
+    binds = _Binds(offset)
+    column = f'"{table_alias}".' if table_alias is not None else ""
+    everything = len(reached) == len(bundle.parents) and all(
+        item.clause is None and item.access.role_fields == item.access.fields for item in reached
+    )
+    build = _rows_of_live_parents if everything else _rows_of_visible_parents
+    sql = build(reached, binds=binds, tenant_id=engine.tenant_id, alias=alias, column=column)
     own, extra = await _own_rules(
         engine,
         bundle,
         spec,
         right,
-        offset=offset + len(params),
+        offset=offset + len(binds.values),
         table_alias=table_alias,
         roles=acting_roles,
         user_id=acting_user,
     )
     if own is not None:
-        params.extend(extra)
+        binds.values.extend(extra)
         shared_ids = [document_id for access in parents for document_id in access.shared_ids]
         if shared_ids:
-            own = f'({own} OR {column}"parent_id" = ANY({bind(shared_ids)}::uuid[]))'
+            own = f'({own} OR {column}"parent_id" = ANY({binds.add(shared_ids)}::uuid[]))'
         sql += f" AND {own}"
-    return f"({sql})", params
+    return f"({sql})", binds.values
 
 
-async def _fully_open(
-    engine: EngineHandle,
-    bundle: PermissionBundle,
-    parents: Sequence[_ParentAccess],
-    right: str,
-    *,
-    roles: Sequence[str],
-    user_id: UUID,
-) -> bool:
-    """Whether the caller reaches every table field of every document of every parent."""
-    if not parents or len(parents) != len(bundle.parents):
-        return False
-    for access in parents:
-        if access.grants.is_child or access.role_fields != access.fields:
-            return False
-        clause, _ = await _record_clause(
-            engine,
-            access.grants,
-            access.parent.spec,
-            access.grants.entity_key,
-            right,
-            offset=0,
-            roles=roles,
-            user_id=user_id,
+def _rows_of_visible_parents(
+    reached: Sequence[_Reached], *, binds: _Binds, tenant_id: UUID, alias: str, column: str
+) -> str:
+    """Rows whose parent passes its own filter, each in a table field the caller may see."""
+    selects: list[str] = []
+    for item in reached:
+        access = item.access
+        source = (
+            f'FROM {_qualified(access.parent)} AS "{alias}"'
+            f' WHERE "{alias}"."tenant_id" = {binds.add(tenant_id)}'
+            f' AND "{alias}"."deleted_at" IS NULL'
         )
-        if clause is not None:
-            return False
-    return True
+        if access.role_fields:
+            allowed = ""
+            if item.clause is not None:
+                allowed = f" AND {binds.splice(item.clause, item.values)}"
+            selects += [
+                f'SELECT "{alias}"."id", {binds.add(name)}::text {source}{allowed}'
+                for name in access.role_fields
+            ]
+        if access.share_fields:
+            shared = f' AND "{alias}"."id" = ANY({binds.add(list(access.shared_ids))}::uuid[])'
+            selects += [
+                f'SELECT "{alias}"."id", {binds.add(name)}::text {source}{shared}'
+                for name in access.share_fields
+            ]
+    return f'({column}"parent_id", {column}"parent_field") IN ({" UNION ALL ".join(selects)})'
 
 
 def _rows_of_live_parents(
-    parents: Sequence[_ParentAccess],
-    *,
-    bind: Callable[[Any], str],
-    tenant_id: UUID,
-    alias: str,
-    column: str,
+    reached: Sequence[_Reached], *, binds: _Binds, tenant_id: UUID, alias: str, column: str
 ) -> str:
     """Rows in a known table field whose document is not deleted.
 
     The inner select shows only ``gone``, so an unqualified ``parent_id`` is
     the row's own whatever the caller named its table.
     """
-    names = sorted({name for access in parents for name in access.fields})
-    conditions = [f'{column}"parent_field" = ANY({bind(names)}::text[])']
+    names = sorted({name for item in reached for name in item.access.fields})
+    conditions = [f'{column}"parent_field" = ANY({binds.add(names)}::text[])']
     conditions += [
-        f'NOT EXISTS (SELECT 1 FROM (SELECT "id" AS "gone" FROM {_qualified(access.parent)}'  # noqa: S608 identifiers from metadata, values bound
-        f' WHERE "tenant_id" = {bind(tenant_id)} AND "deleted_at" IS NOT NULL) AS "{alias}"'
+        f'NOT EXISTS (SELECT 1 FROM (SELECT "id" AS "gone" FROM {_qualified(item.access.parent)}'  # noqa: S608 identifiers from metadata, values bound
+        f' WHERE "tenant_id" = {binds.add(tenant_id)} AND "deleted_at" IS NOT NULL) AS "{alias}"'
         f' WHERE "{alias}"."gone" = {column}"parent_id")'
-        for access in parents
+        for item in reached
     ]
     return " AND ".join(conditions)
 
 
-async def _visible_parents(
+async def _parent_filter(
     engine: EngineHandle,
     access: _ParentAccess,
     right: str,
     *,
-    offset: int,
     alias: str,
     roles: Sequence[str],
     user_id: UUID,
@@ -326,7 +322,7 @@ async def _visible_parents(
             access.grants,
             access.parent.spec,
             right,
-            offset=offset,
+            offset=0,
             table_alias=alias,
             roles=roles,
             user_id=user_id,
@@ -338,7 +334,7 @@ async def _visible_parents(
         access.parent.spec,
         access.grants.entity_key,
         right,
-        offset=offset,
+        offset=0,
         table_alias=alias,
         roles=roles,
         user_id=user_id,
