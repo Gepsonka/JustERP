@@ -48,6 +48,7 @@ export function PrintFormatEditor(): JSX.Element {
   const { formatId } = useParams();
   const clientRef = useRef(createPrintingClient());
   const templateRef = useRef<HTMLTextAreaElement | null>(null);
+  const previewRef = useRef<AbortController | null>(null);
   const [format, setFormat] = useState<PrintFormat | null>(null);
   const [fields, setFields] = useState<FormatField[]>([]);
   const [versions, setVersions] = useState<FormatVersion[]>([]);
@@ -105,14 +106,20 @@ export function PrintFormatEditor(): JSX.Element {
 
   const refreshPreview = useCallback(async () => {
     if (!format) return;
+    // The server stops a preview nobody waits for; a tenant has one place for them.
+    previewRef.current?.abort();
+    const asked = new AbortController();
+    previewRef.current = asked;
     setPreviewError(null);
     try {
-      const result = await clientRef.current.previewFormat(format.id, {
-        entity: format.entity,
-        sample: true,
-      });
-      setPreviewHtml(result.html);
+      const result = await clientRef.current.previewFormat(
+        format.id,
+        { entity: format.entity, sample: true },
+        asked.signal,
+      );
+      if (!asked.signal.aborted) setPreviewHtml(result.html);
     } catch (caught) {
+      if (asked.signal.aborted) return;
       setPreviewError(`Preview failed: ${errorMessage(caught)}`);
     }
   }, [format]);
@@ -122,6 +129,8 @@ export function PrintFormatEditor(): JSX.Element {
     const timer = window.setTimeout(() => void refreshPreview(), 600);
     return () => window.clearTimeout(timer);
   }, [format, refreshPreview]);
+
+  useEffect(() => () => previewRef.current?.abort(), []);
 
   function patch(patch: Partial<PrintFormat>): void {
     setFormat((current) => (current === null ? current : { ...current, ...patch }));

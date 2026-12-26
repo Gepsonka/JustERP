@@ -141,6 +141,38 @@ describe("PrintFormatEditor", () => {
     expect(await screen.findByText(/Saved at/)).toBeInTheDocument();
   });
 
+  it("gives up a preview when it asks for another, and when the page closes", async () => {
+    installFetch();
+    const answered = globalThis.fetch;
+    const previews: AbortSignal[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) => {
+        const signal = init?.signal;
+        if (!url.endsWith("/preview") || !signal) return answered(url, init);
+        previews.push(signal);
+        return new Promise<Response>((_answer, refuse) => {
+          signal.addEventListener("abort", () => {
+            refuse(new DOMException("Aborted", "AbortError"));
+          });
+        });
+      }),
+    );
+    const user = userEvent.setup();
+    renderEditor();
+    await screen.findByRole("heading", { name: /Standard Customer/ });
+
+    await user.click(screen.getByRole("button", { name: /Refresh/ }));
+    await user.click(screen.getByRole("button", { name: /Refresh/ }));
+    expect(previews.length).toBeGreaterThanOrEqual(2);
+    expect(previews.at(-2)?.aborted).toBe(true);
+    expect(previews.at(-1)?.aborted).toBe(false);
+    expect(screen.queryByText(/Preview failed/)).not.toBeInTheDocument();
+
+    cleanup();
+    expect(previews.at(-1)?.aborted).toBe(true);
+  });
+
   it("shows a forbidden save instead of failing silently", async () => {
     installFetch();
     vi.stubGlobal(
