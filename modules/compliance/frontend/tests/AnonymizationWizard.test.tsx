@@ -6,25 +6,7 @@ import { AnonymizationWizard } from "../src/AnonymizationWizard.js";
 // Side-effect import: registers the module catalog loaders (issue 254 §5),
 // so these tests prove the real load path, not a stubbed one.
 import "../src/index.js";
-
-function mockFetch(handler: (url: string, init?: RequestInit) => unknown): string[] {
-  const calls: string[] = [];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn().mockImplementation((url: string, init?: RequestInit) => {
-      calls.push(`${init?.method ?? "GET"} ${url}`);
-      const payload = handler(url, init);
-      const status = typeof payload === "number" ? payload : 200;
-      const body = typeof payload === "number" ? {} : payload;
-      return Promise.resolve({
-        ok: status >= 200 && status < 300,
-        status,
-        json: () => Promise.resolve(body),
-      });
-    }),
-  );
-  return calls;
-}
+import { mockApi } from "./server.js";
 
 function renderWizard(element: ReactElement): ReturnType<typeof render> {
   return render(<I18nProvider initialLanguage="en">{element}</I18nProvider>);
@@ -48,7 +30,7 @@ beforeEach(() => {
 
 describe("AnonymizationWizard", () => {
   it("previews, confirms with the typed phrase and executes", async () => {
-    const calls = mockFetch((url, init) => {
+    const calls = mockApi((url, init) => {
       if (url === "/api/v1/m/compliance/anonymizations/preview") return PREVIEW;
       if (url === "/api/v1/m/compliance/anonymizations/execute") {
         expect(init?.body).toContain("ANONYMIZE 1 ROW");
@@ -77,14 +59,14 @@ describe("AnonymizationWizard", () => {
   });
 
   it("surfaces preview errors without executing", async () => {
-    mockFetch(() => 400);
+    mockApi(() => 400);
     renderWizard(<AnonymizationWizard />);
     fireEvent.click(await screen.findByRole("button", { name: "Preview" }));
     expect(await screen.findByRole("alert")).toBeInTheDocument();
   });
 
   it("rejects a wrong confirmation phrase without executing", async () => {
-    const calls = mockFetch((url) => {
+    const calls = mockApi((url) => {
       if (url === "/api/v1/m/compliance/anonymizations/preview") return PREVIEW;
       return 400;
     });
@@ -98,7 +80,7 @@ describe("AnonymizationWizard", () => {
   });
 
   it("surfaces a stale preview conflict", async () => {
-    mockFetch((url) => {
+    mockApi((url) => {
       if (url === "/api/v1/m/compliance/anonymizations/preview") return PREVIEW;
       return 409;
     });

@@ -1,18 +1,10 @@
-import { useI18n } from "@justerp/engine";
+import { useI18n, useSessionStore } from "@justerp/engine";
 import { Button, Card, CardContent, CardHeader, CardTitle } from "@justerp/ui";
 import { Download, Play, Plus, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState, type JSX } from "react";
 import { createComplianceClient, saveDownload, type ExportJob } from "./complianceApi.js";
 
-/**
- * Export list for Administration / Compliance (issue #71).
- *
- * Tenant Admins stage full-tenant and data-subject exports, run them,
- * poll their progress, download the finished files and delete them.
- * Downloads mint short-lived links on demand; one-time links refuse
- * replays with a 409 that surfaces here as "already used".
- */
-export function ExportList(): JSX.Element {
+function TenantExportList(): JSX.Element {
   const { t } = useI18n();
   const [jobs, setJobs] = useState<ExportJob[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -140,4 +132,17 @@ export function ExportList(): JSX.Element {
       </CardContent>
     </Card>
   );
+}
+
+/**
+ * Export list for Administration / Compliance (issue #71).
+ *
+ * Tenant Admins stage full-tenant and data-subject exports, run them,
+ * poll their progress, download the finished files and delete them.
+ * Downloads mint short-lived links on demand; one-time links refuse
+ * replays with a 409 that surfaces here as "already used".
+ */
+export function ExportList(): JSX.Element {
+  // What the page loaded belongs to one tenant: a switch starts it over.
+  return <TenantExportList key={useSessionStore((state) => state.tenantId)} />;
 }

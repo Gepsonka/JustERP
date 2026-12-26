@@ -1,20 +1,13 @@
+import { callModuleRoute, fetchModuleRoute, readModuleFile } from "@justerp/engine";
+
 /**
  * Compliance API client (issue #71): tenant exports and anonymization.
  *
  * Every route is Tenant Admin only and lives under the module prefix
- * (`/api/v1/m/compliance`, stable alias `/api/v1/compliance`). Like the
- * other module clients the fetch implementation is injectable, so tests
- * prove the exact request shapes without a server.
+ * (`/api/v1/m/compliance`, stable alias `/api/v1/compliance`). Requests go
+ * through the engine's helper, which sends the session's token and throws
+ * `ApiError` for a refusal.
  */
-export class ComplianceApiError extends Error {
-  readonly status: number;
-  constructor(status: number, message: string) {
-    super(message);
-    this.name = "ComplianceApiError";
-    this.status = status;
-  }
-}
-
 export interface ExportJob {
   id: string;
   kind: "full" | "subject";
@@ -85,27 +78,13 @@ export interface AnonymizationLogEntry {
   created_at: string;
 }
 
-type FetchImpl = (url: string, init?: RequestInit) => Promise<Response>;
-
-async function readError(response: Response): Promise<string> {
-  try {
-    const body = (await response.json()) as { detail?: unknown; title?: unknown };
-    if (typeof body.detail === "string" && body.detail.length > 0) return body.detail;
-    if (typeof body.title === "string" && body.title.length > 0) return body.title;
-  } catch {
-    /* fall through to the status text */
-  }
-  return `request failed with status ${response.status}`;
-}
-
 /** Fetch a download, branching on ``Content-Disposition`` (link vs file). */
-async function downloadResult(fetchImpl: FetchImpl, path: string): Promise<ExportDownloadResult> {
-  const response = await fetchImpl(path);
-  if (!response.ok) throw new ComplianceApiError(response.status, await readError(response));
+async function downloadResult(path: string): Promise<ExportDownloadResult> {
+  const response = await fetchModuleRoute(path);
   const disposition = response.headers.get("content-disposition") ?? "";
   if (disposition.toLowerCase().startsWith("attachment")) {
-    const filename = /filename="([^"]+)"/.exec(disposition)?.[1] ?? "export.json";
-    return { kind: "file", blob: await response.blob(), filename };
+    const { blob, filename } = await readModuleFile(response);
+    return { kind: "file", blob, filename };
   }
   const body = (await response.json()) as { url: string; expires_in: number };
   return { kind: "link", url: body.url, expires_in: body.expires_in };
@@ -137,20 +116,10 @@ export function saveDownload(result: ExportDownloadResult): void {
   anchor.remove();
 }
 
-export function createComplianceClient(fetchImpl?: FetchImpl, token?: string) {
-  const impl: FetchImpl = fetchImpl ?? ((url, init) => fetch(url, init));
-  async function call<T>(path: string, init?: RequestInit): Promise<T> {
-    const headers: Record<string, string> = {
-      "content-type": "application/json",
-      ...(token ? { authorization: `Bearer ${token}` } : {}),
-    };
-    const response = await impl(path, { ...init, headers });
-    if (!response.ok) throw new ComplianceApiError(response.status, await readError(response));
-    return (await response.json()) as T;
-  }
+export function createComplianceClient() {
   const base = "/api/v1/m/compliance";
   return {
-    listExports: () => call<ExportJob[]>(`${base}/exports`),
+    listExports: () => callModuleRoute<ExportJob[]>(`${base}/exports`),
     createExport: (body: {
       kind: "full" | "subject";
       entity?: string;
@@ -158,30 +127,33 @@ export function createComplianceClient(fetchImpl?: FetchImpl, token?: string) {
       include_attachments?: boolean;
       one_time_use?: boolean;
       retention_days?: number;
-    }) => call<ExportJob>(`${base}/exports`, { method: "POST", body: JSON.stringify(body) }),
+    }) =>
+      callModuleRoute<ExportJob>(`${base}/exports`, { method: "POST", body: JSON.stringify(body) }),
     runExport: (jobId: string) =>
-      call<ExportJob>(`${base}/exports/${jobId}/run`, { method: "POST" }),
-    downloadExport: (jobId: string) => downloadResult(impl, `${base}/exports/${jobId}/download`),
+      callModuleRoute<ExportJob>(`${base}/exports/${jobId}/run`, { method: "POST" }),
+    downloadExport: (jobId: string) => downloadResult(`${base}/exports/${jobId}/download`),
     cancelExport: (jobId: string) =>
-      call<ExportJob>(`${base}/exports/${jobId}/cancel`, { method: "POST" }),
-    getExport: (jobId: string) => call<ExportJob>(`${base}/exports/${jobId}`),
+      callModuleRoute<ExportJob>(`${base}/exports/${jobId}/cancel`, { method: "POST" }),
+    getExport: (jobId: string) => callModuleRoute<ExportJob>(`${base}/exports/${jobId}`),
     deleteExport: (jobId: string) =>
-      call<ExportJob>(`${base}/exports/${jobId}`, { method: "DELETE" }),
+      callModuleRoute<ExportJob>(`${base}/exports/${jobId}`, { method: "DELETE" }),
     previewAnonymization: (scope: AnonymizationScope) =>
-      call<AnonymizationRun>(`${base}/anonymizations/preview`, {
+      callModuleRoute<AnonymizationRun>(`${base}/anonymizations/preview`, {
         method: "POST",
         body: JSON.stringify(scope),
       }),
     executeAnonymization: (runId: string, confirmation: string) =>
-      call<AnonymizationRun>(`${base}/anonymizations/execute`, {
+      callModuleRoute<AnonymizationRun>(`${base}/anonymizations/execute`, {
         method: "POST",
         body: JSON.stringify({ run_id: runId, confirmation }),
       }),
-    listRuns: () => call<AnonymizationRun[]>(`${base}/anonymizations`),
-    getRun: (runId: string) => call<AnonymizationRun>(`${base}/anonymizations/${runId}`),
+    listRuns: () => callModuleRoute<AnonymizationRun[]>(`${base}/anonymizations`),
+    getRun: (runId: string) => callModuleRoute<AnonymizationRun>(`${base}/anonymizations/${runId}`),
     cancelRun: (runId: string) =>
-      call<AnonymizationRun>(`${base}/anonymizations/${runId}/cancel`, { method: "POST" }),
-    listLog: () => call<AnonymizationLogEntry[]>(`${base}/anonymizations/log/entries`),
+      callModuleRoute<AnonymizationRun>(`${base}/anonymizations/${runId}/cancel`, {
+        method: "POST",
+      }),
+    listLog: () => callModuleRoute<AnonymizationLogEntry[]>(`${base}/anonymizations/log/entries`),
   };
 }
 

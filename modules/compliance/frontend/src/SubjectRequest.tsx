@@ -1,15 +1,10 @@
-import { useI18n } from "@justerp/engine";
+import { useI18n, useSessionStore } from "@justerp/engine";
 import { Button, Card, CardContent, CardHeader, CardTitle, Input, Label } from "@justerp/ui";
 import { FileJson } from "lucide-react";
 import { useState, type JSX } from "react";
 import { createComplianceClient, saveDownload } from "./complianceApi.js";
 
-/**
- * Data-subject request screen (issue #71): one record, its child rows and
- * the rows that link to it, permission-checked as the caller, downloaded
- * as JSON. Larger histories belong to a full tenant export.
- */
-export function SubjectRequest(): JSX.Element {
+function TenantSubjectRequest(): JSX.Element {
   const { t } = useI18n();
   const [entity, setEntity] = useState("");
   const [documentId, setDocumentId] = useState("");
@@ -106,4 +101,14 @@ export function SubjectRequest(): JSX.Element {
       </CardContent>
     </Card>
   );
+}
+
+/**
+ * Data-subject request screen (issue #71): one record, its child rows and
+ * the rows that link to it, permission-checked as the caller, downloaded
+ * as JSON. Larger histories belong to a full tenant export.
+ */
+export function SubjectRequest(): JSX.Element {
+  // What the page loaded belongs to one tenant: a switch starts it over.
+  return <TenantSubjectRequest key={useSessionStore((state) => state.tenantId)} />;
 }

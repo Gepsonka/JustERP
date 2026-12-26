@@ -6,32 +6,7 @@ import { SubjectRequest } from "../src/SubjectRequest.js";
 // Side-effect import: registers the module catalog loaders (issue 254 §5),
 // so these tests prove the real load path, not a stubbed one.
 import "../src/index.js";
-
-function mockFetch(handler: (url: string, init?: RequestInit) => unknown): string[] {
-  const calls: string[] = [];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn().mockImplementation((url: string, init?: RequestInit) => {
-      calls.push(`${init?.method ?? "GET"} ${url}`);
-      const payload = handler(url, init);
-      // A real Response already carries ok/status/headers/blob for the
-      // download branch; plain payloads become JSON link bodies.
-      if (typeof payload === "object" && payload !== null && "__response" in payload) {
-        return Promise.resolve((payload as { __response: Response }).__response);
-      }
-      const status = typeof payload === "number" ? payload : 200;
-      const body = typeof payload === "number" ? {} : payload;
-      return Promise.resolve({
-        ok: status >= 200 && status < 300,
-        status,
-        headers: { get: () => null },
-        blob: () => Promise.resolve(new Blob([JSON.stringify(body)])),
-        json: () => Promise.resolve(body),
-      });
-    }),
-  );
-  return calls;
-}
+import { mockApi } from "./server.js";
 
 function renderSubject(element: ReactElement): ReturnType<typeof render> {
   return render(<I18nProvider initialLanguage="en">{element}</I18nProvider>);
@@ -48,7 +23,7 @@ beforeEach(() => {
 
 describe("SubjectRequest", () => {
   it("exports one record and reports the finished job", async () => {
-    const calls = mockFetch((url) => {
+    const calls = mockApi((url) => {
       if (url === "/api/v1/m/compliance/exports") return { id: "job-9", status: "queued" };
       if (url === "/api/v1/m/compliance/exports/job-9/run") {
         return { id: "job-9", status: "done" };
@@ -71,7 +46,7 @@ describe("SubjectRequest", () => {
   });
 
   it("surfaces a forbidden backend as an error", async () => {
-    mockFetch(() => 403);
+    mockApi(() => 403);
     renderSubject(<SubjectRequest />);
     fireEvent.change(await screen.findByLabelText("Entity"), {
       target: { value: "t71.Person" },
@@ -84,28 +59,30 @@ describe("SubjectRequest", () => {
   });
 
   it("offers the finished subject file as a download", async () => {
-    const calls = mockFetch((url) => {
+    const calls = mockApi((url) => {
       if (url === "/api/v1/m/compliance/exports") return { id: "job-9", status: "queued" };
       if (url === "/api/v1/m/compliance/exports/job-9/run") {
         return { id: "job-9", status: "done" };
       }
       if (url === "/api/v1/m/compliance/exports/job-9/download") {
-        return {
-          __response: new Response('{"format":"justerp-subject-export"}', {
-            status: 200,
-            headers: {
-              "content-type": "application/json",
-              "content-disposition": 'attachment; filename="subject-x.json"',
-            },
-          }),
-        };
+        return new Response('{"format":"justerp-subject-export"}', {
+          status: 200,
+          headers: {
+            "content-type": "application/json",
+            "content-disposition": 'attachment; filename="subject-x.json"',
+          },
+        });
       }
       return 404;
     });
-    vi.stubGlobal("URL", {
-      createObjectURL: vi.fn(() => "blob:subject"),
-      revokeObjectURL: vi.fn(),
-    });
+    // Only the two object-URL calls jsdom lacks: `URL` itself stays real.
+    vi.stubGlobal(
+      "URL",
+      class extends URL {
+        static override createObjectURL = vi.fn(() => "blob:subject");
+        static override revokeObjectURL = vi.fn();
+      },
+    );
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     try {
       renderSubject(<SubjectRequest />);

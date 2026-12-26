@@ -1,4 +1,4 @@
-import { useI18n } from "@justerp/engine";
+import { useI18n, useSessionStore } from "@justerp/engine";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -31,17 +31,7 @@ import {
   type AnonymizationScope,
 } from "./complianceApi.js";
 
-/**
- * Anonymization wizard for Administration / Compliance (issue #71).
- *
- * Three steps — scope, dry-run preview (counts per entity and field),
- * execute behind the typed confirmation shown with the preview. Execute
- * is irreversible: the service replaces every previewed value with a
- * fixed marker and scrubs the audit diffs, and every run is audited.
- * The preview step moves focus to itself and a live region announces
- * progress from the start, so assistive technology follows along.
- */
-export function AnonymizationWizard(): JSX.Element {
+function TenantAnonymizationWizard(): JSX.Element {
   const { t } = useI18n();
   const [kind, setKind] = useState<AnonymizationScope["kind"]>("document");
   const [entity, setEntity] = useState("");
@@ -273,4 +263,19 @@ export function AnonymizationWizard(): JSX.Element {
       </CardContent>
     </Card>
   );
+}
+
+/**
+ * Anonymization wizard for Administration / Compliance (issue #71).
+ *
+ * Three steps — scope, dry-run preview (counts per entity and field),
+ * execute behind the typed confirmation shown with the preview. Execute
+ * is irreversible: the service replaces every previewed value with a
+ * fixed marker and scrubs the audit diffs, and every run is audited.
+ * The preview step moves focus to itself and a live region announces
+ * progress from the start, so assistive technology follows along.
+ */
+export function AnonymizationWizard(): JSX.Element {
+  // What the page loaded belongs to one tenant: a switch starts it over.
+  return <TenantAnonymizationWizard key={useSessionStore((state) => state.tenantId)} />;
 }
