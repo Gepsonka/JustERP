@@ -308,11 +308,11 @@ async def test_own_page_replaces_the_automatic_row_of_its_entity(
     from erp_api import navigation as nav
     from erp_core.modules.manifest import ModuleManifest, NavigationEntry
 
-    async def paths(user: str, role: str, **entry: str) -> list[str]:
+    async def paths(user: str, role: str, entity: str | None = None) -> list[str]:
         fake = ModuleManifest(
             name="t99",
             version="1.0.0",
-            navigation=(NavigationEntry(label="Board", path="/t99/board", **entry),),
+            navigation=(NavigationEntry(label="Board", path="/t99/board", entity=entity),),
         )
         monkeypatch.setattr(nav, "_manifest_for", lambda name: fake if name == "t99" else None)
         body = (await _get(_app_for(members["users"][user], (role,)))).json()
