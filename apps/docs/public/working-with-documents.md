@@ -24,10 +24,11 @@ Open a record type from the sidebar or the Home tiles to see its list:
   `Enter` on it) opens that record.
 - **Empty lists.** A list with no records says **No … records found** and
   offers a **New** button to create the first one.
-- **Import and Export.** The toolbar also shows **Import** and
-  **Export** buttons — see [Importing and exporting](modules/import-export.md).
-  Exports contain exactly what the list shows; imports run the same
-  validation and hooks as manual edits.
+- **Import and Export.** The toolbar shows **Import** if you may create
+  these records and **Export** if you hold the export right on them; see
+  [Importing and exporting](modules/import-export.md). Exports contain only
+  what the list shows you; imports run the same validation and hooks as
+  manual edits.
 
 Record names are assigned automatically (for example `CUST-00001`) — see
 [Record names and history](administration/naming-and-audit.md).

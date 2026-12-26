@@ -163,8 +163,9 @@ arrived can always be received, even if somebody left a draft behind.
 - **Director** — read everything, approve orders of any size above the
   limit through **Approve (Director)**.
 
-Export and print grants exist but the toolbar's **Import** and **Export**
-buttons are disabled in this build (“Import is not available in this
-build”) — see [What is not available yet](../not-available-yet.md).
+With the import and export module, Purchase Managers and Tenant Admins see the
+list toolbar's **Export** button. A Purchase User sees **Import** only, and a
+Director neither: exporting has its own right. See
+[Importing and exporting](import-export.md).
 Standard print formats ship with the module: **Standard Purchase
 Order** and **Standard Purchase Receipt**.

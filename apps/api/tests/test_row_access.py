@@ -58,6 +58,8 @@ from pilot_fixture import (
 pytestmark = pytest.mark.db
 
 OWNER_ROLE = "Row Owner 415"
+#: Exports the rows its holder reads by another role (the shipped users may not, #492).
+EXPORT_ROLE = "Row Exporter 492"
 RULES = ("user_permission", "record_rule", "owner_rule", "share")
 
 
@@ -210,10 +212,25 @@ async def pilot() -> AsyncIterator[dict[str, Any]]:
                     module,
                     module != "inventory",
                 )
+            for entity, module in (
+                (SALES.parent, "sales"),
+                (SALES.child, "sales"),
+                (PURCHASING.parent, "purchasing"),
+                (PURCHASING.child, "purchasing"),
+            ):
+                await admin.execute(
+                    "INSERT INTO meta.permission (entity_key, role, permlevel, module, can_export)"
+                    " VALUES ($1, $2, 0, $3, TRUE)",
+                    entity,
+                    EXPORT_ROLE,
+                    module,
+                )
             _forget_catalog()
             yield {**data, "admin": admin}
         finally:
-            await admin.execute("DELETE FROM meta.permission WHERE role = $1", OWNER_ROLE)
+            await admin.execute(
+                "DELETE FROM meta.permission WHERE role = ANY($1)", [OWNER_ROLE, EXPORT_ROLE]
+            )
             for table in (
                 "core.user_permission",
                 "core.doc_share",
@@ -286,7 +303,7 @@ async def _seed(data: dict[str, Any], kind: ChildType) -> Case:
         json={"entity": kind.child, "title": f"Row {tag}", "template": "<p>{{ doc.id }}</p>"},
     )
     assert made.status_code == 201, made.text
-    roles = (kind.role, "Stock User", "All")
+    roles = (kind.role, "Stock User", "All", EXPORT_ROLE)
     user = data["users"][kind.role]
     return Case(
         kind=kind,
@@ -615,6 +632,17 @@ async def test_rows_are_visible_exactly_when_the_document_is(
     _expect(await _seen(case), {"A"})
     if rule == "owner_rule":
         assert await _print_list(case) == {"A"}
+
+
+@CHILD_TYPES
+async def test_an_export_right_on_own_documents_does_not_open_the_rows_of_others(
+    pilot: dict[str, Any], kind: ChildType
+) -> None:
+    """Reads every row by one role, exports its own documents' by another: no file."""
+    case = await _seed(pilot, kind)
+    both = case.as_user(case.user, (kind.role, OWNER_ROLE))
+    assert await _list(both) == {"A", "B"}
+    assert await _export(both) == set()
 
 
 @CHILD_TYPES

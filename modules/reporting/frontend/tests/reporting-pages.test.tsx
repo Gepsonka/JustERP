@@ -140,6 +140,25 @@ describe("ReportViewerPage", () => {
   });
 });
 
+describe("a report as a file", () => {
+  it.each([true, false])("is offered when the server allows it (%s)", async (allowed) => {
+    stubFetch((url) =>
+      url.includes("/run/query/") ? { ...PAYLOAD, can_export: allowed } : { reports: [] },
+    );
+    render(
+      <I18nProvider initialLanguage="en">
+        <MemoryRouter initialEntries={["/reporting/query/t99.widgets"]}>
+          <Routes>
+            <Route path="/reporting/query/:key" element={<ReportViewerPage />} />
+          </Routes>
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    expect(await screen.findByText("Acme")).toBeInTheDocument();
+    expect(screen.queryAllByRole("button", { name: /export/i })).toHaveLength(allowed ? 2 : 0);
+  });
+});
+
 describe("DashboardsPage", () => {
   it("creates a dashboard through the generic API", async () => {
     const user = userEvent.setup();

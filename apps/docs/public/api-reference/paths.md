@@ -669,6 +669,7 @@ Tags: `import_export`
 | --- | --- |
 | `201` | Successful Response |
 | `400` | Bad columns, filters, format or limit |
+| `403` | The caller may not export these records |
 | `404` | Unknown entity |
 | `422` | Validation Error |
 
@@ -711,7 +712,7 @@ Tags: `import_export`
 | Status | Description |
 | --- | --- |
 | `200` | Successful Response |
-| `404` | Unknown export, not finished, or expired |
+| `404` | Unknown export, not finished, expired, or rights lost since |
 | `422` | Validation Error |
 
 ## `/api/v1/import_export/import/{entity}`
@@ -732,6 +733,7 @@ Tags: `import_export`
 | --- | --- |
 | `201` | Successful Response |
 | `400` | Unreadable file, too large, or unknown entity |
+| `403` | The caller may not create these records |
 | `404` | Unknown entity |
 | `422` | Validation Error |
 
@@ -774,7 +776,7 @@ Tags: `import_export`
 | Status | Description |
 | --- | --- |
 | `200` | Successful Response |
-| `404` | Unknown import or no error report |
+| `404` | Unknown import, no error report, or rights lost since |
 | `422` | Validation Error |
 
 ## `/api/v1/import_export/import/{entity}/{job_id}/run`
@@ -796,6 +798,7 @@ Tags: `import_export`
 | --- | --- |
 | `200` | Successful Response |
 | `400` | Bad mapping, options, or the import already ran |
+| `403` | The caller may no longer create or change these records |
 | `404` | Unknown import |
 | `409` | A row conflicts (atomic import) |
 | `422` | Validation Error |

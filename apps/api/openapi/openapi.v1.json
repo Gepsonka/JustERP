@@ -338,6 +338,12 @@
             "title": "Balanced",
             "type": "boolean"
           },
+          "can_export": {
+            "default": false,
+            "description": "Whether the caller may download it as CSV",
+            "title": "Can Export",
+            "type": "boolean"
+          },
           "columns": {
             "description": "As-of columns in order",
             "items": {
@@ -4251,6 +4257,12 @@
       "ProfitAndLossStatementResponse": {
         "description": "Profit and loss with income, expense and net totals per column.",
         "properties": {
+          "can_export": {
+            "default": false,
+            "description": "Whether the caller may download it as CSV",
+            "title": "Can Export",
+            "type": "boolean"
+          },
           "columns": {
             "description": "Statement columns in order",
             "items": {
@@ -6001,6 +6013,12 @@
       "TrialBalanceStatementResponse": {
         "description": "Trial balance with opening, movement and closing totals per column.",
         "properties": {
+          "can_export": {
+            "default": false,
+            "description": "Whether the caller may download it as CSV",
+            "title": "Can Export",
+            "type": "boolean"
+          },
           "columns": {
             "description": "Statement columns in order",
             "items": {
@@ -9006,7 +9024,7 @@
             "description": "Successful Response"
           },
           "403": {
-            "description": "No read grant on general-ledger entries"
+            "description": "No read and export grant on general-ledger entries"
           },
           "422": {
             "content": {
@@ -9488,7 +9506,7 @@
             "description": "Successful Response"
           },
           "403": {
-            "description": "No read grant on general-ledger entries"
+            "description": "No read and export grant on general-ledger entries"
           },
           "422": {
             "content": {
@@ -9836,7 +9854,7 @@
             "description": "Successful Response"
           },
           "403": {
-            "description": "No read grant on general-ledger entries"
+            "description": "No read and export grant on general-ledger entries"
           },
           "422": {
             "content": {
@@ -11131,6 +11149,9 @@
           "400": {
             "description": "Bad columns, filters, format or limit"
           },
+          "403": {
+            "description": "The caller may not export these records"
+          },
           "404": {
             "description": "Unknown entity"
           },
@@ -11217,7 +11238,7 @@
     },
     "/api/v1/import_export/export/{entity}/{job_id}/download": {
       "get": {
-        "description": "Download a finished export (the requester or a Tenant Admin only).",
+        "description": "Download a finished export (the requester or a Tenant Admin only).\n\nWhoever may not export or read everything in it any more gets a 404.",
         "operationId": "export_download_api_v1_import_export_export__entity___job_id__download_get",
         "parameters": [
           {
@@ -11250,7 +11271,7 @@
             "description": "Successful Response"
           },
           "404": {
-            "description": "Unknown export, not finished, or expired"
+            "description": "Unknown export, not finished, expired, or rights lost since"
           },
           "422": {
             "content": {
@@ -11310,6 +11331,9 @@
           },
           "400": {
             "description": "Unreadable file, too large, or unknown entity"
+          },
+          "403": {
+            "description": "The caller may not create these records"
           },
           "404": {
             "description": "Unknown entity"
@@ -11430,7 +11454,7 @@
             "description": "Successful Response"
           },
           "404": {
-            "description": "Unknown import or no error report"
+            "description": "Unknown import, no error report, or rights lost since"
           },
           "422": {
             "content": {
@@ -11490,6 +11514,9 @@
           },
           "400": {
             "description": "Bad mapping, options, or the import already ran"
+          },
+          "403": {
+            "description": "The caller may no longer create or change these records"
           },
           "404": {
             "description": "Unknown import"
@@ -16935,7 +16962,7 @@
     },
     "/api/v1/reporting/runs/{run_id}/download": {
       "get": {
-        "description": "Hand out the short-lived S3 link for a finished run (requester only).",
+        "description": "Hand out the short-lived S3 link for a finished run.\n\nOnly to its requester or a Tenant Admin, and only while they may still\nexport what it shows; everything else is a 404.",
         "operationId": "download_report_run_api_v1_reporting_runs__run_id__download_get",
         "parameters": [
           {

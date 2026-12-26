@@ -4,6 +4,7 @@
  * merges user overrides on top and flags what still needs attention.
  * Pure functions, covered by `mapping.test.ts`.
  */
+import type { I18nContextValue } from "@justerp/engine";
 import type { ImportPreview, ImportPreviewField } from "./transferApi.js";
 
 export type ColumnMapping = Record<string, string | null>;
@@ -44,17 +45,11 @@ export function isFullyMapped(mapping: ColumnMapping): boolean {
   return unmappedColumns(mapping).length === 0;
 }
 
-/**
- * Human summary of the dry-run validation for the wizard's review step:
- * `"3 of 10 sample rows have problems"`, or `"10 sample rows look valid"`.
- */
-export function validationSummary(preview: ImportPreview): string {
+/** Outcome of the dry run for the wizard, e.g. "10 sample rows look valid". */
+export function validationSummary(preview: ImportPreview, t: I18nContextValue["t"]): string {
   const { valid, invalid } = preview.validation;
   const total = valid + invalid;
-  if (total === 0) return "No sample rows to validate";
-  if (invalid === 0) {
-    return total === 1 ? "1 sample row looks valid" : `${total} sample rows look valid`;
-  }
-  const bad = invalid === 1 ? "1 sample row has problems" : `${invalid} sample rows have problems`;
-  return `${bad} (${valid} of ${total} valid)`;
+  if (total === 0) return t("import_export.import.sample.none");
+  if (invalid === 0) return t("import_export.import.sample.valid", { total });
+  return t("import_export.import.sample.invalid", { invalid, valid, total });
 }
