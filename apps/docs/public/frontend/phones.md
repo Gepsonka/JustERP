@@ -20,15 +20,20 @@ what to watch for in your own components.
 | Behind Filters  | the remaining filter fields                                                                 |
 | Sorting options | the columns that can be sorted on a wide screen                                             |
 
-So put the most important columns first in the list view. Linked records
+New records start from the **+** in the title bar; the **New** button is
+hidden. So put the most important columns first in the list view. Linked records
 show their title, fetched with one request per linked entity.
 
 ## Forms
 
 Sections have one column. **Save**, the lifecycle buttons and the
 workflow transitions move into a bar at the bottom, together with the
-grand total. The `{Entity}.form.actions` slot stays at the top of the
-form.
+grand total. Two or more transitions share one **Workflow** menu there.
+The `{Entity}.form.actions` slot stays at the top of the form.
+
+When a save fails, the form moves to the first problem and focuses it. It
+finds your widget's field by `aria-invalid="true"`, so set that whenever
+you receive an `error`.
 
 ## Child tables become cards and a sheet
 
@@ -39,6 +44,9 @@ form.
 - **Sheet:** tapping a card opens all columns, each with the widget a form
   would use. A widget you registered for `ChildEntity.field` is used here
   too, although the grid on wide screens does not use it.
+- **Problems:** a card shows the messages for its row, and the sheet shows
+  them at the field. A server error for `lines[1].qty` lands there too.
+- **Live updates:** while a row is open, changes by other users wait.
 - **Totals:** the `currency` fields of the parent that its form shows, in
   form order. The bar at the bottom shows `grand_total`, or the last one
   when there is no field of that name.
@@ -60,6 +68,9 @@ form.
   }
   ```
 
+- Call `onChange` while the user types, not only when the field is left.
+  The form then knows about the edit, asks before it is lost and does not
+  replace it with a live update.
 - A wide table belongs in `Table` from `@justerp/ui`, which scrolls
   inside its own box. The page itself must never scroll sideways.
 - Something you pin to the bottom of the screen must stay above the tab
@@ -70,7 +81,6 @@ form.
 ## What the service worker does
 
 The production build has a service worker, so that the app can be
-installed. It stores only build files whose name contains a hash of their
-content (`/assets/…`) and one static page for "you are offline". API
+installed. It stores only the files on the build's own list (`/assets/…`) and one static page for "you are offline". API
 answers, sign-in requests, attachments and module bundles loaded at
 runtime never pass through it, so you do not need to opt out of anything.

@@ -31,6 +31,8 @@ server and stay there.
   checkboxes select records.
 - **Forms** keep **Save**, the document's actions and its grand total at
   the bottom of the screen.
+- **Back** closes an open row, menu or dialog first. If you leave a form
+  with changes that are not saved, JustERP asks before they are lost.
 - **Rows** of a document, such as order lines, are cards too. Tap one to
   edit it. The **⋯** button moves or removes it. Totals are calculated
   when you save.
@@ -50,5 +52,7 @@ It does not keep records on the phone.
 ## Shared phones
 
 Sign out when you hand the phone to somebody else. Signing out removes
-everything of yours that JustERP kept on the device. Only the language
-and the light or dark setting stay, for the sign-in page.
+everything of yours that JustERP kept on the device, and it also signs
+out JustERP's other open tabs in the same browser. Only the language and
+the light or dark setting stay, for the sign-in page. Sign out while you
+have a connection: without one, your session on the server does not end.

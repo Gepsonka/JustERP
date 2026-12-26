@@ -251,6 +251,22 @@ per tenant on the same `DATABASE_URL`.
 
 See [Upgrading](upgrading.md) for module upgrades and metadata checks.
 
+## Switching off the service worker
+
+The web app installs a small service worker so that it can be added to a
+phone's home screen. If a release ever ships a broken one, removing
+`sw.js` is not enough, because browsers keep the worker they have.
+Replace the file in the web image instead and release again:
+
+```bash
+cp apps/web/scripts/retired-sw.js dist/sw.js   # dist is the web root
+```
+
+The next time somebody opens the app, this worker deletes the stored app
+files and unregisters itself. The app works without it. Your web server
+must answer 404 for a missing `/sw.js`, not the app's page; the bundled
+nginx configuration does.
+
 ## Runtime frontend modules
 
 Self-hosted images keep the build-time path: `erp build` bakes every
