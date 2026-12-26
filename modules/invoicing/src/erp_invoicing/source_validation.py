@@ -27,9 +27,12 @@ from erp_invoicing.kinds import InvoiceKind
 from erp_invoicing.money import to_decimal
 from erp_invoicing.sources import (
     SOURCES,
+    Billed,
+    OverBilledError,
     SourceLevel,
     SourceSpec,
     billed_quantities,
+    lock_source_lines,
     parse_id,
     source_service,
 )
@@ -58,8 +61,7 @@ class _SourceState:
     document_quantities: dict[UUID, Decimal]
     order_lines: Mapping[UUID, Any]
     document_lines: Mapping[UUID, Any]
-    billed_order: dict[UUID, Decimal]
-    billed_document: dict[UUID, Decimal]
+    billed: Billed
 
 
 def _where(index: int, field: str) -> str:
@@ -250,17 +252,18 @@ async def _load_source_state(
         else {}
     )
     order_quantities = _derive_order_quantities(spec, lines=lines, document_lines=document_lines)
-    await service.lock_lines(
-        connection, tenant_id=tenant_id, level="order", ids=list(order_quantities)
+    await lock_source_lines(
+        connection,
+        tenant_id=tenant_id,
+        spec=spec,
+        order_ids=list(order_quantities),
+        document_ids=list(document_quantities),
+        services=services,
     )
-    if document is not None:
-        await service.lock_lines(
-            connection, tenant_id=tenant_id, level="document", ids=list(document_quantities)
-        )
     order_lines = await service.lines(
         connection, tenant_id=tenant_id, level="order", ids=list(order_quantities)
     )
-    billed_order, billed_document = await billed_quantities(
+    billed = await billed_quantities(
         connection,
         tenant_id=tenant_id,
         spec=spec,
@@ -277,8 +280,7 @@ async def _load_source_state(
         document_quantities=document_quantities,
         order_lines=order_lines,
         document_lines=document_lines,
-        billed_order=billed_order,
-        billed_document=billed_document,
+        billed=billed,
     )
 
 
@@ -315,13 +317,13 @@ def _check_document_line(
             field="item_id",
             reason="must match the source line item",
         )
-    others = state.billed_document.get(document_ref, Decimal(0))
+    others = state.billed.document.get(document_ref, Decimal(0))
     if state.document_quantities.get(document_ref, Decimal(0)) + others > to_decimal(source.qty):
-        raise _refuse(
-            f"Invalid invoice: the quantity over-bills the {document.label} line",
-            index=index,
-            field="qty",
-            reason=f"only {to_decimal(source.qty) - others} left to invoice",
+        raise OverBilledError(
+            document.label,
+            field=_where(index, "qty"),
+            left=to_decimal(source.qty) - others,
+            drafts=state.billed.drafts.get(document_ref, ()),
         )
     linked: UUID | None = source.order_line
     return linked
@@ -369,14 +371,33 @@ def _check_order_line(
             field="item_id",
             reason="must match the source line item",
         )
-    others = state.billed_order.get(target, Decimal(0))
+    others = state.billed.order.get(target, Decimal(0))
     if state.order_quantities.get(target, Decimal(0)) + others > to_decimal(source.qty):
-        raise _refuse(
-            f"Invalid invoice: the quantity over-bills the {spec.order_label} line",
-            index=index,
-            field="qty",
-            reason=f"only {to_decimal(source.qty) - others} left to invoice",
+        raise OverBilledError(
+            spec.order_label,
+            field=_where(index, "qty"),
+            left=to_decimal(source.qty) - others,
+            drafts=state.billed.drafts.get(target, ()),
         )
+
+
+def _at_source_price(state: _SourceState, *, line: Mapping[str, Any], derived: UUID | None) -> bool:
+    """Whether ``line`` has the rate and discount of a source line it bills."""
+    document = state.spec.document
+    order_ref = parse_id(line.get(state.spec.order_line_field), field=state.spec.order_line_field)
+    document_ref = (
+        parse_id(line.get(document.line_field), field=document.line_field) if document else None
+    )
+    price = (to_decimal(line.get("rate")), to_decimal(line.get("discount_percent")))
+    sources = (
+        state.document_lines.get(document_ref) if document_ref is not None else None,
+        state.order_lines.get(order_ref or derived) if order_ref or derived else None,
+    )
+    return any(
+        price == (to_decimal(source.rate), to_decimal(source.discount_percent))
+        for source in sources
+        if source is not None and source.rate is not None
+    )
 
 
 async def validate_sources(
@@ -388,7 +409,7 @@ async def validate_sources(
     header: Mapping[str, Any],
     lines: Sequence[Mapping[str, Any]],
     services: Any = None,
-) -> None:
+) -> bool:
     """Validate source links and over-billing on one invoice (submit path).
 
     Derives every line's effective order line (its own link, else the
@@ -397,11 +418,14 @@ async def validate_sources(
     allows across every non-cancelled invoice. A delivery-only or
     receipt-only line is therefore capped by its order line too. Manual
     lines (no source ids) pass untouched.
+
+    Returns whether every line bills a source line at that line's price: only
+    then may the invoice be worth zero.
     """
     if not _references_sources(spec, header=header, lines=lines):
         # A manual invoice touches no source module: no service lookup, so
         # it posts in a build without Sales/Purchasing (§9.12).
-        return
+        return False
     state = await _load_source_state(
         connection,
         tenant_id=tenant_id,
@@ -411,6 +435,9 @@ async def validate_sources(
         lines=lines,
         services=services,
     )
+    at_source_price = True
     for index, line in enumerate(lines):
         derived = _check_document_line(state, index=index, line=line)
         _check_order_line(state, index=index, line=line, derived=derived)
+        at_source_price = at_source_price and _at_source_price(state, line=line, derived=derived)
+    return at_source_price

@@ -172,7 +172,10 @@
   "invoicing.error.outstanding_exceeds_total": "The invoice outstanding amount cannot exceed its total.",
   "invoicing.error.allocation_exceeds_outstanding": "Allocated more than the invoice outstanding amount.",
   "invoicing.error.invalid_exchange_rate": "The exchange rate must be greater than zero.",
-  "invoicing.error.total_not_positive": "The document total must be greater than zero.",
+  "invoicing.error.total_not_positive": "The document total must be greater than zero. Only an invoice that bills an order, a delivery or a receipt at its own price can be worth zero.",
+  "invoicing.error.nothing_to_invoice": "{document} has nothing left to invoice.{taken_by, select, drafts { Taken up by drafts: {drafts}.} some { Taken up by drafts: {drafts}, and others.} others { Taken up by other documents.} other {}}",
+  "invoicing.error.over_billed": "The quantity over-bills the {source, select, sales_order {sales order} delivery_note {delivery note} purchase_order {purchase order} other {purchase receipt}} line: only {left} left to invoice.{taken_by, select, drafts { Taken up by drafts: {drafts}.} some { Taken up by drafts: {drafts}, and others.} others { Taken up by other documents.} other {}}",
+  "invoicing.error.only_left": "Only {left} left to invoice.",
   "invoicing.nav.section.accounting": "Accounting",
   "invoicing.nav.section.invoicing": "Invoicing"
 }

@@ -109,3 +109,33 @@ async def test_a_draft_is_not_offered_again_but_stops_no_receipt(
     assert typed.status_code == 201, typed.text
     submitted = await _transition(app, RECEIPT, typed.json()["id"], "submit", 1)
     assert submitted.status_code == 200, submitted.text
+
+
+async def test_receiving_next_to_submit_cancel_and_amend(
+    purchasing_tenants: dict[str, Any],
+) -> None:
+    """Every action on the receipts of one order at once: all go through."""
+    app = app_for(purchasing_tenants["users"]["manager"], ROLES)
+    order, warehouse = await _order(app)
+    made = [(await _receive(app, order, warehouse, "1")).json()["receipt"] for _ in range(3)]
+    draft, submitted, cancelled = made
+    submitted = (await _transition(app, RECEIPT, submitted["id"], "submit", 1)).json()
+    cancelled = (await _transition(app, RECEIPT, cancelled["id"], "submit", 1)).json()
+    cancelled = (
+        await _transition(app, RECEIPT, cancelled["id"], "cancel", cancelled["version"])
+    ).json()
+
+    async with hold_rows(ADMIN_DSN, HOLD_ORDER, UUID(order["id"])) as queue:
+        sent = asyncio.gather(
+            _receive(app, order, warehouse, "1"),
+            _receive(app, order, warehouse, "1"),
+            _transition(app, RECEIPT, draft["id"], "submit", 1),
+            _transition(app, RECEIPT, submitted["id"], "cancel", submitted["version"]),
+            _transition(app, RECEIPT, cancelled["id"], "amend", cancelled["version"]),
+        )
+        await queue.waiting(4)
+    responses = await asyncio.wait_for(sent, timeout=60)
+
+    assert [response.status_code for response in responses] == [201, 201, 200, 200, 200], [
+        response.text for response in responses
+    ]

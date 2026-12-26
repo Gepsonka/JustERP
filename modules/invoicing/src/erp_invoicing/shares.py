@@ -33,6 +33,7 @@ from erp_invoicing.sources import (
     SourceSpec,
     billed_lines,
     document_source,
+    lock_source_lines,
     parse_id,
     source_service,
 )
@@ -217,9 +218,13 @@ class SourceShares:
         }
         linked = cls(spec, currency, order_of=order_of)
         order_ids = sorted({order for line in lines if (order := linked._links(line)[0])})
-        await service.lock_lines(connection, tenant_id=tenant_id, level="order", ids=order_ids)
-        await service.lock_lines(
-            connection, tenant_id=tenant_id, level="document", ids=document_ids
+        await lock_source_lines(
+            connection,
+            tenant_id=tenant_id,
+            spec=spec,
+            order_ids=order_ids,
+            document_ids=document_ids,
+            services=services,
         )
         orders = await sources("order", await read("order", order_ids))
         # A receipt has no amounts of its own: its lines take from the order's.

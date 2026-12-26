@@ -81,12 +81,16 @@ Open an approved order and call **Make receipt** (or POST
 `POST /api/v1/purchasing/orders/{id}/make-receipt`, see the
 [API reference](../api-reference/paths.md)): it drafts a receipt for
 everything still open, or for the lines and quantities you pass for a
-partial receipt. Requesting more than is open is refused, and a fully
-received order answers with a conflict instead of an empty receipt.
+partial receipt. What earlier drafts hold is not offered again, so two
+people who press the button at the same moment do not draft the same goods
+twice. Requesting more than is open is refused, and an order with nothing
+left answers with a conflict instead of an empty receipt. The message names
+the drafts that are in the way, if you may see them.
 
 Submit the receipt to post stock. Two receipts racing for the last
 units serialize: the second submit is refused with what is still open,
-so stock is never received twice.
+so stock is never received twice. Drafts do not count here: goods that have
+arrived can always be received, even if somebody left a draft behind.
 
 ## What you can do
 

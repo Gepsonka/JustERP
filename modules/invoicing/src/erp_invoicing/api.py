@@ -28,8 +28,9 @@ behave exactly like the generic API. The route requires the source
 loaded source, like the CRM/sales conversions; the invoice ``create``
 grant applies in the write path. The quantities only count as billed
 once the invoice line exists (a draft allocates, a cancelled invoice
-frees); the submit hook re-checks the remainder under a row lock, so
-nothing is ever invoiced twice.
+frees). The route locks the source lines before it reads the remainder, so
+simultaneous requests see each other's drafts (issue #456), and the submit
+hook re-checks it under the same lock, so nothing is ever invoiced twice.
 """
 
 from __future__ import annotations
@@ -41,6 +42,7 @@ from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from erp_core import errors
+from erp_core.competing_drafts import competing_drafts
 from erp_core.deps import RequestContext, TransactionContext
 from erp_core.permissions import require_permission
 from erp_core.sdk import (
@@ -62,8 +64,10 @@ from erp_invoicing.sources import (
     PURCHASE_RECEIPT,
     SALES_DELIVERY_NOTE,
     SALES_ORDER,
+    OverBilledError,
     SourceSpec,
     item_names,
+    lock_source,
     open_lines,
     party_name,
     select_open_lines,
@@ -215,6 +219,13 @@ async def _make_invoice(
     """Create one invoice draft for the selected lines of one source document."""
     spec = source_for(source_name)
     await _require_feature(engine, spec=spec)
+    await lock_source(
+        tx.connection,
+        tenant_id=engine.tenant_id,
+        spec=spec,
+        source_id=source_id,
+        services=engine.services,
+    )
     source = await read_document(engine, spec.source_key, source_id)
     await ensure_document_right(engine, spec.source_key, "write", source)
     if int(source.get("docstatus", 0)) != 1:
@@ -222,25 +233,38 @@ async def _make_invoice(
             f"{spec.source_key} {source['name']} is not submitted",
             field_errors=[{"field": "docstatus", "message": "submit the source before invoicing"}],
         )
-    remaining = await open_lines(
+    still_open = await open_lines(
         tx.connection,
         tenant_id=engine.tenant_id,
         spec=spec,
         source_id=source_id,
         services=engine.services,
     )
-    if not remaining:
+    if not still_open.lines:
         conflict = errors.ConflictError(
-            f"{spec.source_key} {source_id} has nothing left to invoice"
+            f"{spec.source_key} {source['name']} has nothing left to invoice",
+            code="invoicing.error.nothing_to_invoice",
+            params={
+                "document": source["name"],
+                **await competing_drafts(
+                    engine, spec.invoice_kind.entity, set().union(*still_open.drafts.values())
+                ),
+            },
         )
         conflict.details["source"] = {"id": str(source_id)}
         raise conflict
-    chosen = select_open_lines(
-        remaining,
-        None
-        if body.lines is None
-        else [{"line": str(line.line), "qty": line.qty} for line in body.lines],
-    )
+    try:
+        chosen = select_open_lines(
+            spec,
+            still_open.lines,
+            None
+            if body.lines is None
+            else [{"line": str(line.line), "qty": line.qty} for line in body.lines],
+        )
+    except OverBilledError as exc:
+        drafts = still_open.drafts.get(exc.line, set()) if exc.line is not None else set()
+        exc.params.update(await competing_drafts(engine, spec.invoice_kind.entity, drafts))
+        raise
     document = spec.document
     if document is not None:
         order_id = UUID(str(source[document.order_column]))

@@ -57,8 +57,23 @@ counts against that line's quantity (drafts allocate too; a cancelled
 invoice gives its quantities back). A source line that is fully billed
 is skipped, a fully billed document answers **409**, and submitting a
 draft that would bill more than the source allows is refused with a
-clear error — the submit path locks the source lines, so two billing
-clerks cannot both overshoot from two screens.
+clear error. When drafts take up the quantity, the message names them, so
+you can submit or delete them; a draft you may not see is only counted as
+another document. This also holds when several people press the button at the
+same moment: one of them gets the draft, the others get the message.
+
+### Free items and amounts below a cent
+
+A free item (a 100 % discount or a price of zero) is billed like any other
+line. The last piece of a line can be worth nothing too: two pieces for one
+cent are 0.01 and 0.00. An invoice made of such lines alone has a total of
+zero. You can submit it when every line bills an order, a delivery or a
+receipt at that document's own price. It posts nothing to the ledger, is
+`Paid` at once, and closes the quantity it bills. Cancelling it opens the
+quantity again.
+
+Any other invoice with a total of zero is refused, because a price is
+probably missing.
 
 A purchase invoice works the same way, with a supplier and **Create
 Purchase Invoice** on a submitted Purchase Order or Purchase Receipt.
@@ -73,7 +88,7 @@ Drafts are editable and deletable by their owner (or an Invoicing
 Manager). **Submit** posts one balanced general-ledger voucher and
 freezes the invoice; **Cancel** appends reversing entries and never
 edits history. The status moves with the lifecycle: `Draft` on create,
-`Unpaid` on submit, then `Partially Paid` and `Paid` as the
+`Unpaid` on submit (`Paid` when the total is zero), then `Partially Paid` and `Paid` as the
 [Payments](../modules/payments.md) module settles the outstanding
 amount, and `Cancelled` on cancel. An invoice with allocated payments
 cannot be cancelled until those payments are cancelled.
@@ -81,8 +96,9 @@ cannot be cancelled until those payments are cancelled.
 Submitting refuses with a clear error when the books are not ready:
 a missing posting account, an unknown currency, a foreign invoice with
 no exchange rate, a date in a closed fiscal period, an over-billed
-source line, or an invoice whose total rounds to zero in the base
-currency. Nothing posts when the submit fails. Cancelling an invoice
+source line, a total of zero [without a source that says
+so](#free-items-and-amounts-below-a-cent), or a total that rounds to zero
+only in the base currency. Nothing posts when the submit fails. Cancelling an invoice
 of a closed period is refused — reopen the period first — like the
 manual Journal Entry.
 

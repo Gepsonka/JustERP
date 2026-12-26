@@ -64,7 +64,7 @@ async def _drafts(tenant_id: UUID, table: str) -> list[Decimal]:
     admin = await connect_admin()
     try:
         rows = await admin.fetch(
-            f"SELECT l.qty FROM invoicing.{table}_line l"
+            f"SELECT l.qty FROM invoicing.{table}_line l"  # noqa: S608 fixed names
             f" JOIN invoicing.{table} i ON i.id = l.parent_id AND i.tenant_id = l.tenant_id"
             " WHERE l.tenant_id = $1 AND i.docstatus = 0 AND i.deleted_at IS NULL",
             tenant_id,
@@ -269,9 +269,7 @@ async def test_a_source_cancelled_while_waiting_is_not_billed(
     app = app_for(sales_tenant["users"]["admin"], ("Tenant Admin",))
     order = await _sales_order(app, await _sales_masters(app), qty="10")
 
-    async with hold_rows(
-        admin_dsn(), HOLD_SALES_LINES, [UUID(order["lines"][0]["id"])]
-    ) as queue:
+    async with hold_rows(admin_dsn(), HOLD_SALES_LINES, [UUID(order["lines"][0]["id"])]) as queue:
         made = asyncio.create_task(_make(app, "sales-orders", order["id"]))
         await queue.waiting(1)
         cancelled = await cancel_doc(app, SALES_ORDER, order)
@@ -280,5 +278,3 @@ async def test_a_source_cancelled_while_waiting_is_not_billed(
     response = await asyncio.wait_for(made, timeout=30)
     assert response.status_code == 400, response.text
     assert await _drafts(sales_tenant["tenant_id"], "sales_invoice") == []
-
-
