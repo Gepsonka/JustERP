@@ -114,9 +114,10 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
     async def reset_status(doc: Any, ctx: Any) -> None:
         """New invoices start Draft and take the country pack defaults.
 
-        An explicit request value always wins; only omitted fields are
-        filled, so a Hungarian company creates HUF invoices by default
-        while a clerk can still bill in EUR (issue #64).
+        An explicit request value always wins, and so does a value an
+        amendment copied (issue #436); only the rest is filled, so a
+        Hungarian company creates HUF invoices by default while a clerk
+        can still bill in EUR (issue #64).
         """
         if not isinstance(doc, dict):
             return
@@ -247,6 +248,11 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
         engine, tenant_id, _ = _request_state(ctx, entity)
         connection = engine.tx.connection
         document_id = await _document_id(ctx, doc, kind, tenant_id, connection)
+        original = ctx.amended_from
+        entered = ctx.provided_fields
+        if original is not None:
+            # A copied rate holds only against the original's base currency.
+            entered = entered - {"exchange_rate"}
         await recalculate(
             connection,
             tenant_id=tenant_id,
@@ -254,7 +260,8 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
             invoice_id=document_id,
             features=ctx.features,
             services=ctx.services,
-            provided_fields=getattr(ctx, "provided_fields", frozenset()),
+            provided_fields=entered,
+            stated_base=original.get("base_currency") if original else None,
         )
 
     async def after_update(doc: Any, ctx: Any) -> None:

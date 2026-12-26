@@ -46,6 +46,8 @@ __all__ = [
     "RECEIPT_LINE",
     "STOCK_ENTRY",
     "cancel_order_on_cancel",
+    "draft_order_status_before_insert",
+    "drop_receipt_stock_link_before_insert",
     "guard_order_status_before_update",
     "lock_order",
     "recompute_order_totals_after_insert",
@@ -370,6 +372,20 @@ def _items_service(services: Any) -> Any:
     if service is None:
         raise errors.IntegrationError(f"{ITEMS_SERVICE} is not registered; is Inventory installed?")
     return service
+
+
+async def draft_order_status_before_insert(doc: Any, ctx: Any) -> None:
+    """A new order is Draft; an amendment would copy the Cancelled status (#436)."""
+    del ctx
+    if isinstance(doc, dict):
+        doc["status"] = "Draft"
+
+
+async def drop_receipt_stock_link_before_insert(doc: Any, ctx: Any) -> None:
+    """A new receipt has posted no stock; an amendment would copy the link (#436)."""
+    del ctx
+    if isinstance(doc, dict):
+        doc["stock_entry"] = None
 
 
 async def guard_order_status_before_update(doc: Any, ctx: Any) -> None:

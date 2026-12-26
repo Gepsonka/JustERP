@@ -1,0 +1,35 @@
+# yaml-language-server: $schema=../../schemas/module.schema.json
+name: exchange_rates
+title: Exchange Rates
+version: 0.1.0
+python_package: erp_exchange_rates
+application: false
+category: Master data
+summary: "Brings in currency rates from a central bank every business day: provider and rate type per company, a log of every fetch, and where each rate came from."
+icon: RefreshCw
+# Rates are stored in Master data, which every other module already reads.
+# This module only fills that table, so nothing depends on it.
+depends:
+  - masterdata >=0.1
+provides:
+  entities: [RateSettings, RateFetch, FetchedRate]
+  features: [exchange_rates.automatic]
+uses:
+  - feature: notifications.send
+    fallback: skip
+    reason: Tell the administrators when rates are missing; without the module the settings and the fetch log still show it
+i18n:
+  languages: [hu]
+navigation:
+  - label: Automatic Rates
+    icon: RefreshCw
+    entity: exchange_rates.RateSettings
+    section: Master data
+  - label: Rate Fetches
+    icon: History
+    entity: exchange_rates.RateFetch
+    section: Master data
+  - label: Rate Origins
+    icon: Landmark
+    entity: exchange_rates.FetchedRate
+    section: Master data

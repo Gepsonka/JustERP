@@ -1,0 +1,18 @@
+# RateFetch list view (ARCHITECTURE.md §7.4).
+view: RateFetch.list
+entity: exchange_rates.RateFetch
+type: list
+layout:
+  - table:
+      id: tbl_rate_fetch
+      default_sort_field: modified_at
+      default_sort_direction: desc
+    children:
+      - column: { id: c_company, field: company }
+      - column: { id: c_status, field: status }
+      - column: { id: c_problem, field: problem }
+      - column: { id: c_provider, field: provider }
+      - column: { id: c_expected_date, field: expected_date }
+      - column: { id: c_latest_date, field: latest_date }
+      - column: { id: c_started_by, field: started_by }
+      - column: { id: c_finished_at, field: finished_at }

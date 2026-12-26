@@ -394,6 +394,7 @@ async def recalculate(
     features: Any = None,
     services: Any = None,
     provided_fields: set[str] | frozenset[str] | None = None,
+    stated_base: str | None = None,
 ) -> None:
     """Recompute one draft invoice's rates, line amounts and totals.
 
@@ -405,6 +406,10 @@ async def recalculate(
     order or a delivery takes its share of that line
     (:mod:`erp_invoicing.shares`). At least one line is required: an
     invoice with nothing on it is never valid.
+
+    ``stated_base`` is the base currency the row's rate was stated
+    against, for a new row that does not say it: an amendment copies the
+    rate, not the server-managed ``base_currency``.
     """
     header = await load_invoice(connection, tenant_id=tenant_id, kind=kind, invoice_id=invoice_id)
     lines = await load_lines(connection, tenant_id=tenant_id, kind=kind, invoice_id=invoice_id)
@@ -416,7 +421,7 @@ async def recalculate(
     effective_base = await base_currency(
         connection, tenant_id=tenant_id, services=services, features=features
     )
-    stored_base = valid_currency_code(header.get("base_currency"))
+    stored_base = valid_currency_code(stated_base or header.get("base_currency"))
     provided = set(provided_fields or ())
     # Drafts keep the base snapshot they were created with. Only a missing
     # snapshot or a change to the tenant's effective base triggers a

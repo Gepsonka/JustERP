@@ -1,0 +1,81 @@
+# yaml-language-server: $schema=../../../schemas/permissions.schema.json
+# Role permissions for automatic exchange rates (ARCHITECTURE.md §15.2).
+# Creating a RateFetch is "fetch now"; the engine asks for `write` to fill in
+# its company, and a hook refuses every later change. Nobody edits or deletes
+# the fetch log or the origins: they are the record of what happened. Everyone
+# who reads currency rates may see where a rate came from. Choosing a company
+# needs the right to read companies, which is why accountants only look on.
+permissions:
+  - entity: exchange_rates.RateSettings
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    export: true
+  - entity: exchange_rates.RateSettings
+    role: Administrator
+    permlevel: 0
+    read: true
+    write: true
+    export: true
+  - entity: exchange_rates.RateSettings
+    role: System Manager
+    permlevel: 0
+    read: true
+    write: true
+    export: true
+  - entity: exchange_rates.RateSettings
+    role: Accounts Manager
+    permlevel: 0
+    read: true
+    export: true
+  - entity: exchange_rates.RateFetch
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    export: true
+  - entity: exchange_rates.RateFetch
+    role: Administrator
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    export: true
+  - entity: exchange_rates.RateFetch
+    role: System Manager
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    export: true
+  - entity: exchange_rates.RateFetch
+    role: Accounts Manager
+    permlevel: 0
+    read: true
+    export: true
+  - entity: exchange_rates.FetchedRate
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    export: true
+  - entity: exchange_rates.FetchedRate
+    role: Administrator
+    permlevel: 0
+    read: true
+    export: true
+  - entity: exchange_rates.FetchedRate
+    role: System Manager
+    permlevel: 0
+    read: true
+    export: true
+  - entity: exchange_rates.FetchedRate
+    role: Accounts Manager
+    permlevel: 0
+    read: true
+    export: true
+  - entity: exchange_rates.FetchedRate
+    role: All
+    permlevel: 0
+    read: true

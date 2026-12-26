@@ -86,9 +86,12 @@ currency. Nothing posts when the submit fails. Cancelling an invoice
 of a closed period is refused — reopen the period first — like the
 manual Journal Entry.
 
-Cancelled invoices can be **amended**: the new draft copies the rows,
-starts as `Draft`, recomputes its totals and posts its own voucher when
-submitted.
+Cancelled invoices can be **amended**: the new draft copies the fields and
+rows, starts as `Draft`, recomputes its totals and posts its own voucher when
+submitted. It keeps the currency and exchange rate. If the tenant's base
+currency has changed since, the old rate no longer applies: the rate comes
+from **Currency Rate** again, and without one the amendment is refused until
+you add it.
 
 ## Multi-currency
 
