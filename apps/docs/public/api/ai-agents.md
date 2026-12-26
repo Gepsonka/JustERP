@@ -32,6 +32,7 @@ EMAIL="$EMAIL" PASSWORD="$PASSWORD" jq -n '{email: env.EMAIL, password: env.PASS
 umask 077
 ERP=https://erp.example.com
 curl -sSf -b ~/.justerp/session "$ERP/auth/token" | jq -er .token > ~/.justerp/token.new &&
+  test -s ~/.justerp/token.new &&
   mv ~/.justerp/token.new ~/.justerp/token
 ```
 
@@ -77,6 +78,9 @@ installed:
 For an address on your own machine, proxy variables such as `HTTP_PROXY` are
 ignored. For any other address they are followed: with `https` the proxy
 only passes the encrypted connection on, with `http` it can read the token.
+`SSL_CERT_FILE` and `SSL_CERT_DIR` are treated the same way, so `https` on
+your own machine needs a certificate from a public authority; use `http`
+there otherwise.
 
 Then tell the agent which tenant to work in. Every tool takes a `tenant_id`,
 and one that is not the token's own tenant is refused before anything is
@@ -126,7 +130,9 @@ orders that a person submits, one of these has to stop it:
   `doc_workflow_action`. They are separate tools so that you can treat them
   differently. This only helps if the agent has no other way to use the
   token: an assistant that can also run commands or read your files can read
-  the token file and call the API without these tools.
+  the token file and call the API without these tools. It can also read the
+  session file and fetch new tokens with it, so the token's expiry does not
+  stop it.
 - **The permission matrix, for everyone with the role.** In
   [Access control](../administration/permissions.md#managing-access-admin-ui)
   a Tenant Admin can take the submit right on a record type away from a role
@@ -146,8 +152,13 @@ What you can limit for the agent's user alone:
   entries). The history then also shows which changes were the agent's.
 - **Whole modules.** A module profile blocks all record types of the modules
   it lists.
-- **Certain records.** A User Permission limits the user to certain
-  records, such as one customer, and to documents linked to them.
+- **Certain records, with gaps.** A User Permission limits the user to
+  certain records, such as one customer. It hides the other customers and
+  the documents that link to them, but **not yet the table rows of those
+  documents**: the user can still read the lines of a hidden order, with
+  item, quantity and price
+  ([#415](https://github.com/Gepsonka/JustERP/issues/415)). It also does not
+  restrict types without such a link, such as items.
 
 These are described in [Permissions](../administration/permissions.md).
 

@@ -1385,7 +1385,9 @@ permissions, record rules, workflows, versions and hooks apply exactly as for a 
   role has no rights (tenant rules only tighten module grants, §15.2), so today no single user can
   be allowed to create but not submit an entity whose shipped roles grant both. Taking `submit`
   away in the permission matrix works, but for everyone with the role. Per user, the only limits are
-  the choice among shipped roles, module profiles and User Permissions.
+  the choice among shipped roles, module profiles and User Permissions. A User Permission does not
+  yet hide the table rows of the documents it hides (#415), and it does not restrict entities
+  without a link to the restricted one.
 - **Retries.** `doc_create` requires an `idempotency_key` chosen by the agent, so a repeated call
   returns the first document. Actions send a key derived from the request, which is safe because
   an action moves the version. An update is guarded by its `version` alone.
