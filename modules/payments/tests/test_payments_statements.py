@@ -9,6 +9,7 @@ summary compares the GL bank balance with the statement closing balance.
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -1334,6 +1335,48 @@ async def test_statement_import_writes_its_lines_in_one_statement(
             assert [(event.op, len(event.changes)) for event in events] == [("upsert", count)]
     finally:
         registration.remove()
+
+
+async def test_a_payment_from_a_line_does_not_pass_an_approval_workflow(
+    payments_tenants: dict[str, Any],
+) -> None:
+    """Refused like a registered payment, and nothing is left behind (issue #410)."""
+    tenants = payments_tenants
+    tenant_id = tenants["tenant_id"]
+    app = app_for(tenants["users"]["admin"], ("Tenant Admin",))
+    bank = await create_bank_account(app, account=tenants["accounts"]["6700"])
+    await configure_advance(app, tenants["accounts"]["6800"])
+    await _import(app, bank["id"])
+    listed = await api_request(app, "GET", f"/api/v1/resource/{LINE}?limit=100")
+    line = next(row for row in listed.json()["items"] if Decimal(row["amount"]) > 0)
+    workflow = {
+        "workflow": "Payment approval",
+        "states": [{"name": "New", "docstatus": 0}, {"name": "Posted", "docstatus": 1}],
+        "transitions": [{"name": "Post", "from": "New", "to": "Posted", "roles": ["Boss"]}],
+    }
+    admin = await connect_admin()
+    try:
+        await admin.execute(
+            "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
+            " VALUES ($1, 'payments.PaymentEntry', 'workflow', $2::jsonb)",
+            tenant_id,
+            json.dumps(workflow),
+        )
+        refused = await api_request(
+            app,
+            "POST",
+            f"/api/v1/payments/statement-lines/{line['id']}/create-payment",
+            json={"party": "ACME"},
+        )
+        assert refused.status_code == 400, refused.text
+        assert "Create a payment entry" in refused.json()["detail"]
+        left = await admin.fetchval(
+            "SELECT count(*) FROM payments.payment_entry WHERE tenant_id = $1", tenant_id
+        )
+        assert left == 0
+    finally:
+        await admin.execute("DELETE FROM meta.customization WHERE tenant_id = $1", tenant_id)
+        await admin.close()
 
 
 async def test_matching_does_not_wait_for_a_foreign_key(payments_tenants: dict[str, Any]) -> None:

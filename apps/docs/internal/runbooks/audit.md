@@ -204,7 +204,7 @@ a `child` marker (`{"entity", "field", "id"}`). Visibility rules:
 - `changes` only contains fields readable at the caller's permlevel
   (`custom` is expanded to its own keys); system columns are never shown,
   and an update whose changes are all hidden is omitted, not emptied.
-- `system` (sudo) entries are visible only to the Tenant Admin role.
+- `system` entries (actions `sudo` and `workflow_skip`) are visible only to the Tenant Admin role.
 - Other tenants' rows are never visible (every audit query binds the caller's `tenant_id`).
 
 Comments appear interleaved as `kind: "comment"` items carrying `body`,

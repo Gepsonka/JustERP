@@ -822,7 +822,11 @@ async def close_fiscal_year(
         )
         assert marked is not None
         submitted = await submit_document(
-            engine, _JE, draft_id, {"version": int(marked["version"])}
+            engine,
+            _JE,
+            draft_id,
+            {"version": int(marked["version"])},
+            skip_workflow="closing entry computed by the fiscal year close",
         )
         closing_id = UUID(str(submitted["id"]))
     await update(
@@ -880,7 +884,11 @@ async def reopen_fiscal_year(
         )
         if row is not None:
             await cancel_document(
-                engine, _JE, UUID(str(row["id"])), {"version": int(row["version"])}
+                engine,
+                _JE,
+                UUID(str(row["id"])),
+                {"version": int(row["version"])},
+                skip_workflow="closing entry reversed by the fiscal year reopen",
             )
     return YearCloseResult(fiscal_year=year_id, closing_entry=None)
 

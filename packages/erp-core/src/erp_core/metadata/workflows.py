@@ -26,11 +26,18 @@ from erp_core import errors
 __all__ = [
     "ALLOWED_DOCSTATUS_MOVES",
     "RESERVED_EVENT_NAMES",
+    "RESERVED_TRANSITION_NAMES",
+    "cancels_by_transition",
+    "check_skip_reason",
     "check_workflow_ceiling",
     "evaluate_transition_condition",
     "find_available_transitions",
+    "first_state_with",
     "normalize_workflow",
+    "place_in_workflow",
+    "transitions_from",
     "validate_workflow",
+    "workflow_refusal",
 ]
 
 #: System event kinds a tenant ``on_success`` name may never reuse: faking
@@ -41,6 +48,10 @@ RESERVED_EVENT_NAMES: Final = frozenset({"created", "updated", "submitted", "can
 #: cancel is 1 -> 2; anything else (0 -> 2, backwards, out of cancelled)
 #: would bypass the submit/cancel code path the hooks rely on.
 ALLOWED_DOCSTATUS_MOVES: Final = frozenset({(0, 0), (0, 1), (1, 1), (1, 2)})
+
+#: Document actions that share the transitions' URL
+#: (``POST .../actions/{action}``): a transition of that name could never run.
+RESERVED_TRANSITION_NAMES: Final = frozenset({"submit", "cancel", "amend"})
 
 _STYLE_TOKENS: Final = frozenset({"neutral", "info", "success", "warning", "danger"})
 
@@ -207,6 +218,19 @@ def normalize_workflow(payload: Mapping[str, Any], *, source: str) -> dict[str, 
         if not isinstance(action, str) or not action.strip():
             raise _fail(
                 source, f"transitions[{index}] needs a non-empty 'name'", field_name="transitions"
+            )
+        if action in RESERVED_TRANSITION_NAMES:
+            raise _fail(
+                source,
+                f"transition name {action!r} is reserved for the document action:"
+                f" use another one, such as {action.capitalize()!r}",
+                field_name="transitions",
+            )
+        if "/" in action:
+            raise _fail(
+                source,
+                f"transition name {action!r} must not contain '/': the name is part of a URL",
+                field_name="transitions",
             )
         from_state = raw.get("from")
         to_state = raw.get("to")
@@ -395,37 +419,117 @@ def evaluate_transition_condition(
         return False
 
 
+def place_in_workflow(
+    workflow: Mapping[str, Any], *, docstatus: int, stored: str | None
+) -> str | None:
+    """The workflow state a document is in, or ``None`` when it has none.
+
+    The stored ``workflow_state`` counts only while the workflow has that
+    state with the document's own ``docstatus``. Otherwise (the document is
+    older than the workflow, or the state was renamed or removed) a draft is
+    in the initial state, so its approval starts over; a submitted or
+    cancelled document has no place.
+    """
+    for state in workflow.get("states") or []:
+        if state.get("name") == stored and int(state.get("docstatus") or 0) == docstatus:
+            return stored
+    return str(workflow["initial_state"]) if docstatus == 0 else None
+
+
+def first_state_with(workflow: Mapping[str, Any], docstatus: int) -> str | None:
+    """The first listed state with ``docstatus`` (``None``: the workflow has none)."""
+    for state in workflow.get("states") or []:
+        if int(state.get("docstatus") or 0) == docstatus:
+            return str(state["name"])
+    return None
+
+
+def cancels_by_transition(workflow: Mapping[str, Any]) -> bool:
+    """Whether the workflow itself cancels documents.
+
+    Every state is reachable, so a cancelled state has a transition into it.
+    """
+    return first_state_with(workflow, 2) is not None
+
+
+def transitions_from(
+    workflow: Mapping[str, Any], *, docstatus: int, stored: str | None
+) -> list[dict[str, Any]]:
+    """The transitions a document's place allows, before roles and conditions.
+
+    A submitted document without a place (:func:`place_in_workflow`) may
+    take any transition into a cancelled state, whatever its ``from``: it
+    could never leave otherwise, and roles and conditions still apply.
+    """
+    transitions = [dict(item) for item in workflow.get("transitions") or []]
+    place = place_in_workflow(workflow, docstatus=docstatus, stored=stored)
+    if place is not None:
+        return [item for item in transitions if item.get("from") == place]
+    if docstatus != 1:
+        return []
+    cancelled = {
+        state["name"] for state in workflow.get("states") or [] if state.get("docstatus") == 2
+    }
+    return [item for item in transitions if item.get("to") in cancelled]
+
+
 def find_available_transitions(
     workflow: Mapping[str, Any],
-    current_state: str | None,
     *,
     doc: Mapping[str, Any],
     roles: Sequence[str],
     user: Mapping[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
-    """List the transitions the caller may take from ``current_state`` now."""
-    transitions = workflow.get("transitions")
-    if not isinstance(transitions, list):
-        return []
+    """The transitions the caller may take on ``doc`` now (roles and conditions)."""
     role_set = set(roles)
-    available: list[dict[str, Any]] = []
-    for transition in transitions:
-        if not isinstance(transition, Mapping):
-            continue
-        if transition.get("from") != current_state:
-            continue
-        allowed = transition.get("roles") or []
-        if role_set.isdisjoint(set(allowed)):
-            continue
-        condition = transition.get("condition")
-        if (
-            isinstance(condition, str)
-            and condition.strip()
-            and not evaluate_transition_condition(condition, doc=doc, user=user)
-        ):
-            continue
-        available.append(dict(transition))
-    return available
+    candidates = transitions_from(
+        workflow, docstatus=int(doc.get("docstatus") or 0), stored=doc.get("workflow_state")
+    )
+    return [
+        item
+        for item in candidates
+        if not role_set.isdisjoint(item.get("roles") or [])
+        and evaluate_transition_condition(item.get("condition") or None, doc=doc, user=user)
+    ]
+
+
+def check_skip_reason(reason: str | None) -> None:
+    """Refuse a ``skip_workflow`` that names no reason (``None``: not used)."""
+    if reason is not None and (not isinstance(reason, str) or not reason.strip()):
+        raise errors.ValidationError(
+            "skip_workflow needs a non-blank reason: the audit trail records it",
+            field_errors=[{"field": "skip_workflow", "message": "a reason is required"}],
+        )
+
+
+def workflow_refusal(
+    workflow: Mapping[str, Any],
+    *,
+    entity_key: str,
+    name: str,
+    available: Sequence[Mapping[str, Any]],
+) -> errors.ValidationError:
+    """The refusal of a plain submit or cancel, naming the caller's workflow actions."""
+    actions = list(dict.fromkeys(str(item["name"]) for item in available))
+    advice = (
+        f"use {', '.join(repr(action) for action in actions)}"
+        if actions
+        else "none of its actions is open to you now"
+    )
+    refused = errors.ValidationError(
+        f"{entity_key} {name} moves only through its approval workflow"
+        f" {workflow.get('workflow')!r}: {advice}",
+        field_errors=[{"field": "action", "message": "use a workflow action"}],
+        code="workflow_action_required" if actions else "workflow_no_action",
+        params={
+            "entity": entity_key,
+            "name": name,
+            "workflow": str(workflow.get("workflow")),
+            "actions": ", ".join(actions),
+        },
+    )
+    refused.details["workflow_actions"] = actions
+    return refused
 
 
 def check_workflow_ceiling(
