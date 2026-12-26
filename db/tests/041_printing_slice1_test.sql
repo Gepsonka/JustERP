@@ -1,6 +1,6 @@
 -- pgTAP: printing slice 1 (issue #91) — page setup, versions, log, batches.
 --
--- Proves migration 0003/0004 created tenant-scoped tables with the new
+-- Proves that the tables are tenant-scoped, with the page-setup
 -- columns, no RLS or policy, no client grants,
 -- the expanded paper sizes, custom-dimension guard, version uniqueness,
 -- log/batch modes and statuses, cascade-on-format-delete, and composite

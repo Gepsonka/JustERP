@@ -18,7 +18,7 @@ fields:
     label: Entity
     in_list_view: true
     in_filter: true
-    column: { nullable: false }
+    column: { nullable: false } # no form: the reporting API always writes it
   - name: kind
     type: select
     label: Kind

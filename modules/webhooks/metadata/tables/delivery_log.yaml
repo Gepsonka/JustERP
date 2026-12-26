@@ -6,8 +6,8 @@ columns:
   # No link: the log outlives its subscription, and deleting one parks its
   # pending rows as dead (erp_webhooks.cleanup).
   - { name: subscription_id, type: uuid, required: true }
-  - { name: event_id, type: uuid, required: true }
-  - { name: delivery_id, type: uuid, required: true }
+  - { name: event_id, type: uuid, required: true } # no link: the outbox drops old events
+  - { name: delivery_id, type: uuid, required: true } # its own id, sent to the receiver
   - { name: event_type, type: data, required: true }
   - { name: payload, type: json, default: {} }
   - name: status

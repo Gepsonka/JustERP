@@ -15,7 +15,7 @@ columns:
     default: queued
   - { name: total, type: int, default: 0 }
   - { name: done_count, type: int, default: 0 }
-  - { name: document_ids, type: uuid_list, required: true }
+  - { name: document_ids, type: uuid_list, required: true } # of `entity_key`
   - { name: list_params, type: json, default: {} }
   - { name: document_snapshots, type: json, default: [] }
   - { name: list_columns, type: json, default: [] }

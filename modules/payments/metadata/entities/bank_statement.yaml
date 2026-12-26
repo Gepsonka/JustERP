@@ -65,7 +65,7 @@ fields:
     type: datetime
     label: Imported at
     read_only: true
-    column: { nullable: false }
+    column: { nullable: false } # read-only, so not `required`: a write hook sets it
 
 checks:
   - name: ck_bank_statement_opening

@@ -3,7 +3,7 @@
 -- Read from the catalogue, so a new table or column is covered without a new
 -- test. The schemas are those of the installed modules, metadata synced.
 begin;
-select plan(6);
+select plan(7);
 
 create temporary view module_table as
   select c.oid, n.nspname, c.relname
@@ -42,10 +42,25 @@ select is_empty(
        and i.indpred is null and j.indpred is null$$,
   'no two indexes of a table have the same keys');
 
+-- The parent link of a tree has the index of its foreign key, so the sync adds
+-- no (tenant_id, parent) one.
+create temporary view tree_index as
+  select e.key, count(i.indexrelid)::int as own,
+         count(i.indexrelid) filter (where k.keys = array['tenant_id', e.parent])::int as extra
+    from (select key, table_name, definition #>> '{tree,parent}' as parent
+            from meta.entity where is_active and definition ? 'tree') e
+    join module_table t on t.nspname || '.' || t.relname = e.table_name
+    left join pg_index i on i.indrelid = t.oid and i.indpred is null
+    left join lateral (
+      select array_agg(a.attname::text order by o.n) as keys
+        from unnest(i.indkey::int2[]) with ordinality o(attnum, n)
+        join pg_attribute a on a.attrelid = i.indrelid and a.attnum = o.attnum) k on true
+   where i.indexrelid is null
+      or k.keys in (array['tenant_id', e.parent], array['tenant_id', e.parent, 'id'])
+   group by e.key;
+select isnt_empty($$select 1 from tree_index$$, 'there are module trees to check');
 select is_empty(
-  $$select 'accounting.account' where to_regclass('accounting.ix_account_parent') is not null
-    union all
-    select 'inventory.warehouse' where to_regclass('inventory.ix_warehouse_parent') is not null$$,
+  $$select key, own, extra from tree_index where own <> 1 or extra <> 0$$,
   'a tree reuses the index of its parent link');
 
 select is_empty(

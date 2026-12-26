@@ -18,6 +18,7 @@ fields:
     type: data
     label: Title
     required: true
+    unique: true
     in_list_view: true
     in_filter: true
   - name: layout
@@ -37,9 +38,3 @@ checks:
     expression: jsonb_typeof(layout) = 'object'
   - name: ck_dashboard_allowed_roles_array
     expression: jsonb_typeof(allowed_roles) = 'array'
-
-indexes:
-  - name: uq_dashboard_tenant_id_title
-    columns: [title]
-    unique: true
-    where: deleted_at IS NULL

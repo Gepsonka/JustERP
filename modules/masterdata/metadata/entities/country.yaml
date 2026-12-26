@@ -21,6 +21,7 @@ fields:
     type: data
     label: Alpha-3 code
     required: true
+    unique: true
     in_list_view: true
     in_filter: true
 
@@ -62,9 +63,3 @@ checks:
     expression: alpha3 ~ '^[A-Z]{3}$'
   - name: ck_country_numeric_format
     expression: numeric_code IS NULL OR numeric_code ~ '^[0-9]{3}$'
-
-indexes:
-  - name: uq_country_tenant_id_alpha3
-    columns: [alpha3]
-    unique: true
-    where: deleted_at IS NULL

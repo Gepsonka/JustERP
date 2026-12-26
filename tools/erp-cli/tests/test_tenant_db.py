@@ -16,10 +16,12 @@ import uuid
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 
 import asyncpg
 import pytest
 import typer
+from erp_cli import tenant
 from erp_cli.cli import app
 from erp_cli.common import repo_root
 from erp_cli.tenant import _load_sample_data
@@ -397,19 +399,54 @@ def test_sample_links_name_their_record_by_title(installed: list[str], admin_dsn
     assert [row["party"] for row in rows] == ["Acme Manufacturing", "Acme Steel Supply"]
 
 
-def test_a_sample_link_without_its_record_is_named(
+def _write_demo(root: Path, suppliers: str) -> None:
+    demo = root / "modules" / "purchasing" / "demo"
+    demo.mkdir(parents=True)
+    (demo / "01_suppliers.yaml").write_text(f"entity: purchasing.Supplier\nrows: {suppliers}\n")
+    (demo / "02_orders.yaml").write_text(
+        "entity: purchasing.PurchaseOrder\nrows:\n  - { supplier: Twin, order_date: 2026-01-15 }\n"
+    )
+
+
+def test_a_sample_link_ignores_deleted_records(
     tmp_path: Path, installed: list[str], admin_dsn: str
 ) -> None:
-    demo = tmp_path / "modules" / "purchasing" / "demo"
-    demo.mkdir(parents=True)
-    (demo / "orders.yaml").write_text(
-        "entity: purchasing.PurchaseOrder\nrows:\n"
-        "  - { supplier: Nobody, order_date: 2026-01-15 }\n"
+    gone = "{ supplier_name: Twin, deleted_at: 2026-01-01T00:00:00Z }"
+    _write_demo(tmp_path, f"[{gone}, {{ supplier_name: Twin, tax_id: live }}]")
+    rows = _load_and_undo(
+        admin_dsn,
+        tmp_path,
+        "select s.tax_id from purchasing.purchase_order o join purchasing.supplier s"
+        " on s.tenant_id = o.tenant_id and s.id = o.supplier where o.tenant_id = $1",
     )
-    with pytest.raises(
-        typer.BadParameter,
-        match=r"orders\.yaml: rows\[0\]: supplier: no purchasing\.Supplier is titled 'Nobody'",
-    ):
+    assert rows == [{"tax_id": "live"}]
+
+
+@pytest.mark.parametrize(
+    ("target", "found"),
+    [("[]", "no purchasing.Supplier"), ("twice", "more than one purchasing.Supplier")],
+)
+def test_a_sample_link_needs_exactly_one_record(
+    tmp_path: Path,
+    installed: list[str],
+    admin_dsn: str,
+    monkeypatch: pytest.MonkeyPatch,
+    target: str,
+    found: str,
+) -> None:
+    rows = target
+    if target == "twice":
+        # Supplier names are unique; two suppliers may share an email.
+        rows = "[{ supplier_name: A, email: Twin }, { supplier_name: B, email: Twin }]"
+        original = tenant._compiled_demo_entity
+
+        async def titled_by_email(*args: Any) -> Any:
+            return (await original(*args)).model_copy(update={"title_field": "email"})
+
+        monkeypatch.setattr(tenant, "_compiled_demo_entity", titled_by_email)
+    _write_demo(tmp_path, rows)
+    message = rf"02_orders\.yaml: rows\[0\]: supplier: {re.escape(found)} is titled 'Twin'"
+    with pytest.raises(typer.BadParameter, match=message):
         _load_and_undo(admin_dsn, tmp_path, "select $1::uuid")
 
 

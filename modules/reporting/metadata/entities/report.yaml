@@ -19,6 +19,7 @@ fields:
     type: data
     label: Title
     required: true
+    unique: true
     in_list_view: true
     in_filter: true
   - name: kind
@@ -66,9 +67,3 @@ checks:
     expression: |
       (kind = 'query' AND query_name IS NOT NULL)
       OR (kind = 'builder' AND query_name IS NULL)
-
-indexes:
-  - name: uq_report_tenant_id_title
-    columns: [title]
-    unique: true
-    where: deleted_at IS NULL
