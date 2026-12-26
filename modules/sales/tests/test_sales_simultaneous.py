@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from typing import Any
 from uuid import UUID
 
 import asyncpg
 import pytest
+from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.testing import hold_rows
 from sales_helpers import ADMIN_DSN, api_request, app_for
 from test_sales_delivery import (
@@ -158,3 +160,92 @@ async def test_an_order_cancelled_while_waiting_is_not_delivered(
         )
     finally:
         await admin.close()
+
+
+async def test_only_the_drafts_of_that_line_are_named(sales_tenants: dict[str, Any]) -> None:
+    app = app_for(sales_tenants["users"]["admin"], ("Tenant Admin",))
+    customer = await _seed_customer(app)
+    items = [await _seed_item(app, code) for code in ("SIM-A", "SIM-B")]
+    warehouse = (await _seed_warehouse(app, "SIM Two"))["id"]
+    order = await _create(
+        app,
+        "sales.SalesOrder",
+        {
+            "customer": customer["id"],
+            "order_date": "2026-04-01",
+            "lines": [{"item": item["id"], "qty": "10", "rate": "10"} for item in items],
+        },
+    )
+    order = (await _submit(app, "sales.SalesOrder", order["id"], order["version"])).json()
+
+    async def deliver(line: int, qty: str) -> Any:
+        return await api_request(
+            app,
+            "POST",
+            MAKE_DELIVERY.format(id=order["id"]),
+            json={
+                "warehouse": warehouse,
+                "lines": [{"sales_order_line": order["lines"][line]["id"], "qty": qty}],
+            },
+        )
+
+    first, second = (await deliver(0, "7")).json(), (await deliver(1, "7")).json()
+
+    refused = await deliver(0, "4")
+
+    assert refused.status_code == 400, refused.text
+    assert refused.json()["detail"].endswith(f"Taken up by drafts: {first['name']}.")
+    assert second["name"] not in refused.text
+
+
+async def test_gap_free_delivery_notes_do_not_deadlock(sales_tenants: dict[str, Any]) -> None:
+    """``make-delivery`` queues for the line first, then a note typed by hand.
+
+    If that one had its number by then, ``make-delivery`` would get the line
+    and wait for the number.
+    """
+    app = app_for(sales_tenants["users"]["admin"], ("Tenant Admin",))
+    order, warehouse = await _order(app)
+    typed = {
+        "customer": order["customer"],
+        "sales_order": order["id"],
+        "posting_date": "2026-04-02",
+        "warehouse": warehouse,
+        "lines": [
+            {
+                "item": order["lines"][0]["item"],
+                "qty": "1",
+                "rate": "10",
+                "sales_order_line": order["lines"][0]["id"],
+            }
+        ],
+    }
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        await admin.execute(
+            "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
+            " VALUES ($1, $2, 'naming_override', $3::jsonb)",
+            sales_tenants["tenant_id"],
+            DELIVERY,
+            json.dumps({"series": "GF-.YYYY.-.#####", "gap_free": True}),
+        )
+        invalidate_all_cached()
+        async with hold_rows(ADMIN_DSN, HOLD_LINES, [UUID(order["lines"][0]["id"])]) as queue:
+            made = asyncio.create_task(_deliver(app, order, warehouse, "1"))
+            await queue.waiting(1)
+            by_hand = asyncio.create_task(
+                api_request(app, "POST", f"/api/v1/resource/{DELIVERY}", json=typed)
+            )
+            await queue.waiting(2)
+        responses = await asyncio.wait_for(asyncio.gather(made, by_hand), timeout=30)
+    finally:
+        await admin.execute(
+            "DELETE FROM meta.customization WHERE tenant_id = $1", sales_tenants["tenant_id"]
+        )
+        invalidate_all_cached()
+        await admin.close()
+
+    assert [response.status_code for response in responses] == [201, 201], [
+        response.text for response in responses
+    ]
+    assert sorted(response.json()["name"][-6:] for response in responses) == ["-00001", "-00002"]

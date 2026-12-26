@@ -101,8 +101,10 @@ suite pins provide-then-override through a fresh registry.
   warehouse through the generic read (404 cross-tenant), defaults to
   every undelivered quantity, and 409s when nothing is left. Partial
   `lines` are validated against the undelivered rest (400 over-delivers).
-  It locks the order's lines in id order before it reads the order, so
-  simultaneous requests see each other's drafts. Both refusals name the
+  It checks the order, locks its lines in id order and checks it again, so
+  simultaneous requests see each other's drafts. A new note, also one
+  written by hand, locks the order lines it names in `before_insert`, before
+  it takes its number. Both refusals name the
   drafts in the way (`erp_core.competing_drafts`).
 
 ## Delivery stock posting

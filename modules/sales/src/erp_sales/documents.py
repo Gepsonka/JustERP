@@ -476,7 +476,7 @@ async def lock_order_lines(connection: asyncpg.Connection, tenant_id: UUID, orde
     """Hold the lines of an order, in id order, until the transaction ends.
 
     Every new delivery note locks the order lines it takes from
-    (:class:`_OrderShares`). Call this before reading what is left, so that
+    (:class:`_OrderShares`). Call this before counting what is left, so that
     simultaneous requests see each other's notes (issue #456).
     """
     await connection.fetch(

@@ -220,6 +220,20 @@ async def make_order(
     return JSONResponse(status_code=201, content=order)
 
 
+async def _read_order(engine: EngineHandle, order_id: UUID) -> dict[str, Any]:
+    """The order, submitted and one the caller may write; refused otherwise."""
+    order = await read_document(engine, ORDER_KEY, order_id)
+    await ensure_document_right(engine, ORDER_KEY, "write", order)
+    if int(order.get("docstatus", 0)) != 1:
+        raise errors.ValidationError(
+            f"{ORDER_KEY} {order['name']} is not submitted",
+            field_errors=[
+                {"field": "docstatus", "message": "submit the sales order before delivering"}
+            ],
+        )
+    return order
+
+
 @router.post(
     "/orders/{order_id}/make-delivery",
     status_code=201,
@@ -247,19 +261,12 @@ async def make_delivery(
     """
     engine = _engine(ctx, tx, registries)
     connection = engine.tx.connection
-    # A draft counts as delivered here, so simultaneous requests must see each
-    # other's: whatever is read after the lock includes them (issue #456).
+    # Only an order this caller can deliver is locked. A draft counts as
+    # delivered here, so simultaneous requests must see each other's: whatever
+    # is read after the lock includes them (issue #456).
+    await _read_order(engine, order_id)
     await lock_order_lines(connection, engine.tenant_id, order_id)
-    order = await read_document(engine, ORDER_KEY, order_id)
-    await ensure_document_right(engine, ORDER_KEY, "write", order)
-
-    if int(order.get("docstatus", 0)) != 1:
-        raise errors.ValidationError(
-            f"{ORDER_KEY} {order['name']} is not submitted",
-            field_errors=[
-                {"field": "docstatus", "message": "submit the sales order before delivering"}
-            ],
-        )
+    order = await _read_order(engine, order_id)
     # The warehouse loads through the generic read: another tenant's
     # warehouse reads as 404, like every other lookup.
     await read_document(engine, WAREHOUSE_KEY, body.warehouse)
