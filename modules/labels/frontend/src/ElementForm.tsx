@@ -73,7 +73,10 @@ export function ElementForm({
       value={element[name]}
       locale={language}
       onChange={(value) => {
-        const parsed = value === null ? (optional ? null : 0) : Number(value);
+        // An emptied box stays empty while it is edited; the label keeps the
+        // last number, which comes back when the box is left like that.
+        if (value === null && !optional) return;
+        const parsed = value === null ? null : Number(value);
         if (parsed === null || Number.isFinite(parsed)) set(name, parsed);
       }}
     />

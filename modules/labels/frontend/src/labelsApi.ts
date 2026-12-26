@@ -105,7 +105,8 @@ export interface PrintJob {
   id: string;
   status: "queued" | "rendering" | "done" | "failed";
   entity: string;
-  template: string;
+  /** A shipped template has a title per language. */
+  template: LocalText;
   stock: string;
   format: "pdf" | "zpl";
   dpi: number | null;

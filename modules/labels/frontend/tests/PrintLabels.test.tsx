@@ -9,6 +9,7 @@ import {
   SHEET,
   TEMPLATE,
   features,
+  phone,
   serve,
   show,
   type Api,
@@ -59,6 +60,14 @@ async function openList(): Promise<ReturnType<typeof userEvent.setup>> {
   await user.click(await screen.findByRole("button", { name: "Print labels" }));
   await screen.findByRole("img", { name: /Preview of the label/ });
   return user;
+}
+
+/** It says so, and pressing it asks the server nothing. */
+function expectUnusable(button: HTMLElement): void {
+  expect(button).toHaveAttribute("aria-disabled", "true");
+  const before = vi.mocked(fetch).mock.calls.length;
+  fireEvent.click(button);
+  expect(vi.mocked(fetch).mock.calls).toHaveLength(before);
 }
 
 async function choose(
@@ -130,6 +139,86 @@ describe("print labels", () => {
     );
   });
 
+  it("takes the first free label as a number, within the sheet", async () => {
+    phone();
+    const calls = serve(api());
+    const user = await openList();
+    await choose(user, "Label size", "A4, 6 labels");
+    // Nothing to hit with a finger in the drawing.
+    expect(screen.queryByRole("button", { name: /Start at label/ })).not.toBeInTheDocument();
+    const start = screen.getByRole("textbox", { name: "First free label" });
+    await user.clear(start);
+    expect(start).toHaveValue("");
+    await user.type(start, "5");
+    await user.click(screen.getByRole("button", { name: "Print" }));
+    await waitFor(() =>
+      expect(calls.find((call) => call.path === `${API}/jobs`)?.body.start).toBe(5),
+    );
+    await user.clear(start);
+    await user.type(start, "9");
+    expect(start).toHaveValue("6");
+  });
+
+  it("starts at the first label again on another size", async () => {
+    const other = { ...SHEET, id: "other", title: "A4, 8 labels", rows: 4 };
+    const calls = serve(
+      api({ "GET /api/v1/resource/labels.LabelStock": { items: [SHEET, other] } }),
+    );
+    const user = await openList();
+    await user.click(screen.getByRole("button", { name: "Start at label 4" }));
+    await choose(user, "Label size", "A4, 8 labels");
+    await user.click(screen.getByRole("button", { name: "Print" }));
+    await waitFor(() =>
+      expect(calls.find((call) => call.path === `${API}/jobs`)?.body).toMatchObject({
+        stock_id: "other",
+        start: 1,
+      }),
+    );
+  });
+
+  it("keeps the copies of a row within the limit, and its box empty for none", async () => {
+    serve(api({ [`POST ${API}/rows`]: { rows: ROWS, max_copies: 20, max_labels: 5000 } }));
+    const user = await openList();
+    const screw = screen.getByRole("spinbutton", { name: "Copies of Screw" });
+    await user.clear(screw);
+    expect(screw).toHaveValue(null);
+    await user.type(screw, "21");
+    expect(screw).toHaveValue(20);
+    const all = screen.getByRole("textbox", { name: "Copies of each" });
+    await user.type(all, "50");
+    expect(screen.getByText("40 labels")).toBeInTheDocument();
+  });
+
+  it("downloads the finished file again on demand", async () => {
+    const calls = serve(api());
+    const user = await openList();
+    await user.click(screen.getByRole("button", { name: "Print" }));
+    await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
+    await user.click(await screen.findByRole("button", { name: "Download" }));
+    await waitFor(() => expect(click).toHaveBeenCalledTimes(2));
+    expect(calls.filter((call) => call.path === `${API}/jobs`)).toHaveLength(1);
+  });
+
+  it("keeps the focus on Print, and gives it back when it closes", async () => {
+    let answer: () => void = () => undefined;
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const calls = serve(api({ [`POST ${API}/jobs`]: () => answered.then(() => JOB) }));
+    const user = await openList();
+    const print = screen.getByRole("button", { name: "Print" });
+    await user.click(print);
+    expect(print).toHaveAttribute("aria-disabled", "true");
+    expect(print).toHaveFocus();
+    await user.keyboard("{Enter}");
+    answer();
+    await waitFor(() => expect(click).toHaveBeenCalled());
+    expect(calls.filter((call) => call.path === `${API}/jobs`)).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Print again" })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Print labels" })).toHaveFocus());
+  });
+
   it("does not print while a label has an error", async () => {
     const issue = { level: "error", element: "ean", row: 1 };
     serve(
@@ -144,14 +233,14 @@ describe("print labels", () => {
     const problems = screen.getByRole("list", { name: "Problems" });
     expect(within(problems).getByText(/An EAN-13 code has 13 digits, not “12”/)).toBeVisible();
     expect(within(problems).getByRole("button", { name: "Nail:" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Print" })).toBeDisabled();
+    expectUnusable(screen.getByRole("button", { name: "Print" }));
   });
 
   it("does not print more labels than allowed", async () => {
     serve(api({ [`POST ${API}/rows`]: { rows: ROWS, max_copies: 1000, max_labels: 3 } }));
     await openList();
     expect(screen.getByText(/4 labels are too many: at most 3/)).toBeVisible();
-    expect(screen.getByRole("button", { name: "Print" })).toBeDisabled();
+    expectUnusable(screen.getByRole("button", { name: "Print" }));
   });
 
   it("says when the job failed and downloads nothing", async () => {

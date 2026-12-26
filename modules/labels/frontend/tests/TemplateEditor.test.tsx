@@ -88,14 +88,21 @@ describe("label template editor", () => {
     const calls = serve(api());
     const user = await openEditor();
     const save = screen.getByRole("button", { name: "Save" });
-    expect(save).toBeDisabled();
+    expect(save).toHaveAttribute("aria-disabled", "true");
     const bold = screen.getByRole("checkbox", { name: "Bold" });
     await user.click(bold);
-    expect(save).toBeEnabled();
+    expect(save).toHaveAttribute("aria-disabled", "false");
     await user.click(save);
     expect(await screen.findByText("Saved")).toBeVisible();
-    expect(save).toBeDisabled();
+    expect(save).toHaveAttribute("aria-disabled", "true");
+    expect(save).toHaveFocus();
+    await user.click(save);
     expect(calls.filter((call) => call.method === "PUT")).toHaveLength(1);
+    // The next save changes what this one stored.
+    await user.click(bold);
+    await user.click(save);
+    await waitFor(() => expect(calls.filter((call) => call.method === "PUT")).toHaveLength(2));
+    expect(lastBody(calls, "PUT", `${API}/templates/stock.item`).version).toBe(1);
   });
 
   it("changes one label size only when asked to", async () => {
@@ -116,6 +123,50 @@ describe("label template editor", () => {
         },
       }),
     );
+  });
+
+  it("leaves an emptied number box empty, and the label as it was", async () => {
+    const calls = serve(api());
+    const user = await openEditor();
+    const size = screen.getByRole("textbox", { name: "Font size (pt)" });
+    await user.clear(size);
+    expect(size).toHaveValue("");
+    expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument();
+    await user.tab();
+    expect(size).toHaveValue("10");
+    // A number that may be missing is really taken away.
+    const smallest = screen.getByRole("textbox", { name: "Shrink down to (pt)" });
+    await user.clear(smallest);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(lastBody(calls, "PUT", `${API}/templates/stock.item`)).toMatchObject({
+        definition: { elements: [{ font_size: 10, min_font_size: null }] },
+      }),
+    );
+  });
+
+  it("needs a title and at least one element", async () => {
+    const calls = serve(api());
+    const user = userEvent.setup();
+    show(
+      <TemplateEditorPage />,
+      "/labels/templates/new?from=stock.item",
+      "/labels/templates/:templateKey",
+    );
+    const title = await screen.findByRole("textbox", { name: "Title" });
+    expect(await screen.findByRole("button", { name: "Remove Number" })).toBeDisabled();
+    await user.clear(title);
+    await user.type(title, "  ");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(calls.some((call) => call.path === `${API}/templates` && call.method === "POST")).toBe(
+      false,
+    );
+  });
+
+  it("does not rename a shipped template", async () => {
+    serve(api());
+    await openEditor();
+    expect(screen.getByRole("textbox", { name: "Title" })).toHaveAttribute("readonly");
   });
 
   it("adds a barcode of a field chosen by its name", async () => {
@@ -193,7 +244,7 @@ describe("label template editor", () => {
     await user.type(title, "C");
     answer();
     const save = screen.getByRole("button", { name: "Save" });
-    await waitFor(() => expect(save).toBeEnabled());
+    await waitFor(() => expect(save).toHaveAttribute("aria-disabled", "false"));
     expect(title).toHaveValue("BC");
     await user.click(save);
     await waitFor(() =>
@@ -250,6 +301,20 @@ describe("label templates", () => {
     await waitFor(() =>
       expect(calls.find((call) => call.method === "DELETE")?.body).toEqual({ version: 4 }),
     );
+    // The button is gone with the changes: the focus is on the page's heading.
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: "Címkesablonok" })).toHaveFocus(),
+    );
+  });
+
+  it("gives the focus back when the question is declined", async () => {
+    serve(api({ [`GET ${API}/templates`]: [{ ...TEMPLATE, changed: true }] }));
+    const user = userEvent.setup();
+    show(<TemplatesPage />);
+    const reset = await screen.findByRole("button", { name: "Reset Item label" });
+    await user.click(reset);
+    await user.click(await screen.findByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(reset).toHaveFocus());
   });
 
   it("offers no reset for an unchanged one", async () => {

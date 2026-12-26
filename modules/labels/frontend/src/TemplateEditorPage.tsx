@@ -32,6 +32,7 @@ import {
 } from "./definition.js";
 import { ElementForm } from "./ElementForm.js";
 import { FieldPicker } from "./FieldPicker.js";
+import { KeepFocusButton } from "./KeepFocusButton.js";
 import { HiddenFields, IssueLine, LabelPicture, useIssueText } from "./LabelPreview.js";
 import {
   defaultStock,
@@ -197,14 +198,13 @@ function TemplateForm({
           <span className="text-sm text-muted-foreground" aria-live="polite">
             {dirty ? t("labels.editor.unsaved") : save.isSuccess ? t("labels.editor.saved") : null}
           </span>
-          <Button
-            type="button"
+          <KeepFocusButton
             disabled={!dirty || save.isPending || draft.title.trim() === "" || entity === ""}
             onClick={() => save.mutate(draft)}
           >
             <Save className="size-4" aria-hidden="true" />
             {t("labels.editor.save")}
-          </Button>
+          </KeepFocusButton>
         </div>
       </div>
       {save.error !== null ? (

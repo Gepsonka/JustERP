@@ -19,8 +19,9 @@ import {
 } from "@justerp/ui";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, Printer } from "lucide-react";
-import { useMemo, useState, type JSX } from "react";
+import { useMemo, useState, type JSX, type RefObject } from "react";
 import { localText } from "./definition.js";
+import { KeepFocusButton } from "./KeepFocusButton.js";
 import { HiddenFields, IssueLine, LabelPicture, useIssueText } from "./LabelPreview.js";
 import {
   defaultStock,
@@ -80,13 +81,21 @@ export interface PrintLabelsDialogProps {
   source: PrintSource;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Gets the focus back when the dialog closes. */
+  opener: RefObject<HTMLElement | null>;
 }
 
 export function PrintLabelsDialog(props: PrintLabelsDialogProps): JSX.Element {
   const { t } = useI18n();
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-      <DialogContent className="max-h-[calc(100vh-2rem)] max-w-4xl overflow-y-auto">
+      <DialogContent
+        className="max-h-[calc(100vh-2rem)] max-w-4xl overflow-y-auto"
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          props.opener.current?.focus();
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{t("labels.print.title")}</DialogTitle>
           <DialogDescription>
@@ -372,7 +381,9 @@ function CopiesTable({
                     min={0}
                     max={maxCopies}
                     aria-label={t("labels.print.copies_of", { title: row.title })}
-                    value={String(copies[index] ?? 0)}
+                    // No copies is an empty box: it can be cleared and typed into.
+                    value={copies[index] === 0 ? "" : copies[index]}
+                    placeholder="0"
                     onChange={(event) =>
                       onChange(
                         copies.map((count, at) =>
@@ -514,10 +525,10 @@ function PrintJobButton({
   });
   return (
     <div className="flex flex-col items-end gap-1">
-      <Button type="button" disabled={disabled || print.isPending} onClick={() => print.mutate()}>
+      <KeepFocusButton disabled={disabled || print.isPending} onClick={() => print.mutate()}>
         <Printer className="size-4" aria-hidden="true" />
         {jobId === null ? t("labels.print.submit") : t("labels.print.again")}
-      </Button>
+      </KeepFocusButton>
       {print.error !== null ? (
         <p role="alert" className="text-sm text-destructive">
           {print.error.message}

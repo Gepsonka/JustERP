@@ -1,5 +1,6 @@
 /** A fake label API and a page to render in. */
 import { I18nProvider, hasUnsavedChanges, useFeatureStore } from "@justerp/engine";
+import { COMPACT_QUERY } from "@justerp/ui";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -60,6 +61,16 @@ export function serve(api: Api): Call[] {
 
 export function features(...ids: string[]): void {
   useFeatureStore.setState({ availableIds: ids });
+}
+
+/** A phone for the parts that pick their layout in JavaScript; undone by `unstubAllGlobals`. */
+export function phone(): void {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query === COMPACT_QUERY,
+    media: query,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  }));
 }
 
 /** The app around a page: it holds a navigation back while input is unsaved. */

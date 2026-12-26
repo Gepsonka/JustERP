@@ -3,7 +3,7 @@ import { useI18n } from "@justerp/engine";
 import { Badge, Button, ConfirmDialog, Skeleton } from "@justerp/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Copy, Plus, RotateCcw, Tag, Trash2 } from "lucide-react";
-import { useState, type JSX } from "react";
+import { useRef, useState, type JSX } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { localText } from "./definition.js";
 import {
@@ -20,6 +20,10 @@ export function TemplatesPage(): JSX.Element {
   const navigate = useNavigate();
   const client = useQueryClient();
   const [removing, setRemoving] = useState<TemplateSummary | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  // Where the focus goes after the question: back to the button, or to the
+  // heading when the answer makes the button disappear.
+  const focusNext = useRef<HTMLElement | null>(null);
   const templates = useQuery({
     queryKey: labelKeys.templates(),
     queryFn: () => listTemplates(),
@@ -47,7 +51,11 @@ export function TemplatesPage(): JSX.Element {
   return (
     <div className="flex flex-col gap-4 p-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <h1 className="flex items-center gap-2 text-2xl font-semibold">
+        <h1
+          ref={heading}
+          tabIndex={-1}
+          className="flex items-center gap-2 text-2xl font-semibold focus:outline-none"
+        >
           <Tag className="size-5" aria-hidden="true" />
           {t("labels.templates.title")}
         </h1>
@@ -115,7 +123,10 @@ export function TemplatesPage(): JSX.Element {
                       template.shipped ? "labels.templates.reset" : "labels.templates.delete",
                       { title },
                     )}
-                    onClick={() => setRemoving(template)}
+                    onClick={(event) => {
+                      focusNext.current = event.currentTarget;
+                      setRemoving(template);
+                    }}
                   >
                     {template.shipped ? (
                       <RotateCcw className="size-4" aria-hidden="true" />
@@ -150,7 +161,12 @@ export function TemplatesPage(): JSX.Element {
         )}
         cancelLabel={t("labels.templates.cancel")}
         onConfirm={() => {
+          focusNext.current = heading.current;
           if (removing !== null) remove.mutate(removing.key);
+        }}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          focusNext.current?.focus();
         }}
       />
     </div>

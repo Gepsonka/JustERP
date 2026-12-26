@@ -1,7 +1,8 @@
 import { screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { JobsPage } from "../src/JobsPage.js";
-import { serve, show } from "./testkit.js";
+import { phone, serve, show, type Call } from "./testkit.js";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -9,7 +10,7 @@ const JOB = {
   id: "1",
   status: "done",
   entity: "stock.Item",
-  template: "Item label",
+  template: { en: "Item label", hu: "Cikkcímke" },
   stock: "50 x 30 mm",
   format: "zpl",
   dpi: 300,
@@ -44,4 +45,37 @@ it("logs who printed what and offers only one's own finished files", async () =>
     expect(row).toHaveTextContent(text);
     expect(within(row).queryByRole("button")).not.toBeInTheDocument();
   }
+});
+
+it("shows a card per print on a phone, in the reader's language", async () => {
+  phone();
+  serve({ "GET /api/v1/m/labels/jobs": [JOB, { ...JOB, id: "2", template: "Polc", own: false }] });
+  show(<JobsPage />, "/", "*", "hu");
+  const [mine, other] = await screen.findAllByRole("listitem");
+  expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  expect(mine).toHaveTextContent("Cikkcímke");
+  expect(mine).toHaveTextContent("ZPL, 300 dpi");
+  expect(
+    await within(mine as HTMLElement).findByRole("button", { name: /Cikkcímke/ }),
+  ).toBeVisible();
+  expect(other).toHaveTextContent("Polc");
+  expect(within(other as HTMLElement).queryByRole("button")).not.toBeInTheDocument();
+});
+
+it("continues a long log where the last page ended", async () => {
+  const page = Array.from({ length: 50 }, (_, index) => ({
+    ...JOB,
+    id: String(index),
+    created_at: `2026-12-24T10:00:${String(59 - index).padStart(2, "0")}Z`,
+  }));
+  const calls = serve({
+    "GET /api/v1/m/labels/jobs": (call: Call) =>
+      call.path.includes("before=") ? [{ ...JOB, id: "last", requested_by: "Zoé" }] : page,
+  });
+  const user = userEvent.setup();
+  show(<JobsPage />);
+  await user.click(await screen.findByRole("button", { name: "Show older" }));
+  expect(await screen.findByText("Zoé")).toBeVisible();
+  expect(decodeURIComponent(calls.at(-1)?.path ?? "")).toContain("before=2026-12-24T10:00:10Z");
+  expect(screen.queryByRole("button", { name: "Show older" })).not.toBeInTheDocument();
 });

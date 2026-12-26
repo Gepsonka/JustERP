@@ -7,7 +7,7 @@ import { useFeature, useI18n, type RecordActionSlotProps, type SlotProps } from 
 import { Button } from "@justerp/ui";
 import { useQuery } from "@tanstack/react-query";
 import { Tag } from "lucide-react";
-import { useState, type JSX } from "react";
+import { useRef, useState, type JSX } from "react";
 import { labelKeys, listTemplates, type PrintSource } from "./labelsApi.js";
 import { PrintLabelsDialog } from "./PrintLabelsDialog.js";
 
@@ -45,6 +45,7 @@ function PrintLabelsButton({
   const { t } = useI18n();
   const feature = useFeature("labels.print");
   const [open, setOpen] = useState(false);
+  const opener = useRef<HTMLButtonElement>(null);
   const templates = useQuery({
     queryKey: labelKeys.templates(entity),
     queryFn: () => listTemplates(entity),
@@ -56,7 +57,7 @@ function PrintLabelsButton({
   if (!feature.available || usable.length === 0) return null;
   return (
     <>
-      <Button type="button" variant="outline" onClick={() => setOpen(true)}>
+      <Button ref={opener} type="button" variant="outline" onClick={() => setOpen(true)}>
         <Tag className="size-4" aria-hidden="true" />
         {t("labels.print.title")}
       </Button>
@@ -67,6 +68,7 @@ function PrintLabelsButton({
           source={source}
           open={open}
           onOpenChange={setOpen}
+          opener={opener}
         />
       ) : null}
     </>
