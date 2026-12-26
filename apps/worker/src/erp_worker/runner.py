@@ -91,6 +91,8 @@ VISIBILITY_TIMEOUT_SECONDS: Final[int] = 60
 
 #: How long a handler may take to clean up once its timeout cancelled it.
 CANCEL_SECONDS: Final = 10.0
+#: How long the connection of a handler that did not may take to close.
+CLOSE_SECONDS: Final = 5.0
 
 #: Advisory lock key for scheduler leadership (``pg_try_advisory_lock``).
 SCHEDULER_LOCK_KEY: Final[int] = 939472
@@ -333,9 +335,11 @@ async def _run_handler(
     if task.done():
         cause = None if task.cancelled() else task.exception()
         raise HandlerTimeoutError(f"timed out after {timeout_seconds}s") from cause
-    if connection is not None:
-        connection.terminate()
     _abandon(task, name)
+    if connection is not None:
+        # Unlike terminate(), this also ends the statement the handler waits for.
+        with contextlib.suppress(asyncpg.InterfaceError, asyncpg.PostgresError, OSError):
+            await connection.close(timeout=CLOSE_SECONDS)
     raise HandlerTimeoutError(f"timed out after {timeout_seconds}s and ignored its cancellation")
 
 

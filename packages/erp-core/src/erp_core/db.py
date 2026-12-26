@@ -22,7 +22,7 @@ import logging
 import os
 import threading
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from typing import TYPE_CHECKING, Any, Final, Literal
 from uuid import UUID
 
@@ -518,9 +518,9 @@ async def engine_transaction_for_job(
                 yield tx
         except BaseException:
             publishes.rolled_back()
-            # The worker closes the connection of a handler that will not stop
-            # (issue #403), which rolls back as well.
-            if not connection.is_closed():
+            # On a closed connection there is nothing left to roll back. The
+            # worker closes that of a handler that will not stop (issue #403).
+            with suppress(asyncpg.InterfaceError):
                 await transaction.rollback()
             raise
         await _commit(tx, transaction, publishes)

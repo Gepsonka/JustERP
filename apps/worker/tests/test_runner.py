@@ -1256,6 +1256,35 @@ async def test_a_failure_does_not_bring_back_a_message_another_worker_finished(
     assert await seed.dead_letters(tenant_id) == []
 
 
+async def test_a_message_whose_next_attempt_cannot_be_queued_stays_queued(
+    worker: asyncpg.Connection,
+    engine_pool: asyncpg.Pool,
+    seed: RunnerSeed,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Archiving it and queueing the next attempt happen together or not at all."""
+    tenant_id = seed.new_tenant()
+    jobs = JobRegistry()
+
+    @job(name="t403.retried", retries=1, registry=jobs)
+    async def retried(ctx: HandlerContext) -> None:
+        raise RuntimeError("boom")
+
+    msg_id = await enqueue_job(worker, queue="default", handler="t403.retried", tenant_id=tenant_id)
+    body = (await _only_msg(seed, "default"))[1]
+
+    async def unreachable(*args: Any, **kwargs: Any) -> int:
+        raise OSError("connection lost")
+
+    monkeypatch.setattr(job_queue, "send", unreachable)
+    with pytest.raises(OSError, match="connection lost"):
+        await _process_msg(
+            worker, engine_pool, "default", msg_id, body, EventHandlerRegistry(), jobs
+        )
+
+    assert await seed.table_msgs("default") == [(msg_id, body)]
+
+
 @pytest.mark.parametrize("kind", ["job", "detached job", "event"])
 async def test_a_handler_that_ignores_its_timeout_does_not_hold_the_queue(
     admin: asyncpg.Connection,
@@ -1341,6 +1370,51 @@ async def test_a_handler_that_ignores_its_timeout_does_not_hold_the_queue(
     # Its connection is gone, so nothing it does later is saved.
     assert len(refused) == (0 if kind == "detached job" else 1)
     assert await seed.traces(tenant_id) == 0
+
+
+async def test_a_handler_left_behind_during_a_query_is_reported_as_timed_out(
+    admin: asyncpg.Connection,
+    worker: asyncpg.Connection,
+    engine_pool: asyncpg.Pool,
+    seed: RunnerSeed,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Its transaction cannot be rolled back over a connection it is using."""
+    monkeypatch.setattr(runner, "CANCEL_SECONDS", 0.2)
+    tenant_id = seed.new_tenant()
+    jobs = JobRegistry()
+    lost = asyncio.Event()
+    statement = f"SELECT pg_sleep(600) /* {tenant_id} */"
+
+    @job(name="t403.querying", timeout=0.2, retries=0, registry=jobs)
+    async def querying(ctx: HandlerContext) -> None:
+        try:
+            while True:
+                # The savepoint keeps the transaction usable after the cancellation.
+                with contextlib.suppress(asyncio.CancelledError):
+                    async with ctx.connection.transaction():
+                        await ctx.connection.fetchval(statement)
+        finally:
+            lost.set()
+
+    msg_id = await enqueue_job(
+        worker, queue="default", handler="t403.querying", tenant_id=tenant_id
+    )
+    body = (await _only_msg(seed, "default"))[1]
+    async with asyncio.timeout(10):
+        await _process_msg(
+            worker, engine_pool, "default", msg_id, body, EventHandlerRegistry(), jobs
+        )
+        await lost.wait()
+
+    (letter,) = await seed.dead_letters(tenant_id)
+    assert letter["last_error"] == "timed out after 0.2s and ignored its cancellation"
+    # Postgres would otherwise finish the statement first, and keep its locks.
+    async with asyncio.timeout(10):
+        while await admin.fetchval(
+            "SELECT count(*) FROM pg_stat_activity WHERE query = $1 AND state = 'active'", statement
+        ):
+            await asyncio.sleep(0.02)
 
 
 @pytest.mark.parametrize("on_timeout", ["return", "raise"])
