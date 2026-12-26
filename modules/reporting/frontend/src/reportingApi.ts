@@ -4,7 +4,7 @@
  * every other module client; errors surface as `ReportingApiError` with
  * the HTTP status so pages can render 403/404 states.
  */
-import { sendModuleRequest } from "@justerp/engine";
+import { problemMessage, sendModuleRequest } from "@justerp/engine";
 
 /** Headers as a plain object. */
 type ApiRequestInit = Omit<RequestInit, "headers"> & { headers?: Record<string, string> };
@@ -34,10 +34,10 @@ export function apiFetch(path: string, init?: ApiRequestInit): Promise<Response>
 
 async function readJson<T>(response: Response, what: string): Promise<T> {
   if (!response.ok) {
-    const detail = await response.text().catch(() => "");
+    const problem = (await response.json().catch(() => ({}))) as Record<string, unknown>;
     throw new ReportingApiError(
       response.status,
-      `${what}: HTTP ${response.status}${detail !== "" ? ` — ${detail.slice(0, 200)}` : ""}`,
+      problemMessage(problem, `${what}: HTTP ${response.status}`),
     );
   }
   return (await response.json()) as T;
