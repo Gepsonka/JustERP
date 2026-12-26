@@ -237,6 +237,18 @@ def test_the_cli_applies_a_change_only_before_posting(books: _Books, tmp_path: P
     assert asyncio.run(books.base_currency()) == "EUR"
 
 
+def test_a_file_without_a_base_currency_applies_after_posting(
+    books: _Books, tmp_path: Path
+) -> None:
+    """As exported before the first posting stored one."""
+    asyncio.run(books.post())
+
+    applied = _cli_apply(books, tmp_path, "")
+
+    assert applied.returncode == 0, applied.stdout + applied.stderr
+    assert asyncio.run(books.base_currency()) == "HUF"
+
+
 def test_a_new_api_process_refuses_the_change(books: _Books) -> None:
     asyncio.run(books.add_admin())
     asyncio.run(books.post())

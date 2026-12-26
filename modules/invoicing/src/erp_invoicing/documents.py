@@ -401,7 +401,13 @@ async def recalculate(
     elif rebase and not rate_explicit:
         # Never keep a rate that was calculated against the previous base.
         rate = None
-    old_rate = stored_rate(header.get("exchange_rate")) if rate is None else None
+    # A rate the reader sees on a saved draft; the 1 of a draft in the old base
+    # itself is not one they entered.
+    old_rate = (
+        stored_rate(header.get("exchange_rate"))
+        if rate is None and stated_base is None and currency != stored_base
+        else None
+    )
     if rate is None:
         rate = await quote_rate(
             connection,

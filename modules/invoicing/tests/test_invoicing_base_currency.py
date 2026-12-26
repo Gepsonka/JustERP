@@ -11,6 +11,8 @@ change. The USD default is nobody's choice: a journal entry leaves it open.
 from __future__ import annotations
 
 import asyncio
+import os
+import sys
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -546,6 +548,56 @@ async def test_without_accounting_the_currency_stays_free(
     assert await _stored(tenant_id) == "HUF"
 
 
+#: Enabling Invoicing as the first request of a new API process.
+_ENABLE = """
+import asyncio, json, sys
+import httpx
+from erp_core.deps import RequestContext, get_request_context
+from erp_core.testing import create_app
+
+tenant_id, user_id = sys.argv[1:]
+app = create_app()
+app.dependency_overrides[get_request_context] = lambda: RequestContext(
+    user_id=user_id, tenant_id=tenant_id, roles=("Tenant Admin",),
+    platform_admin=False, principal_type="user", scopes=(),
+)
+
+async def main():
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.post("/api/v1/modules/invoicing/enable", json={})
+    print(response.status_code, response.text)
+
+asyncio.run(main())
+"""
+
+
+async def test_enabling_invoicing_in_a_new_process_fixes_the_currency(
+    invoicing_tenants: dict[str, Any], add_company: AddCompany
+) -> None:
+    tenants = invoicing_tenants
+    tenant_id = tenants["tenant_id"]
+    await add_company(currency="HUF")
+    await _switch(tenant_id, "invoicing", "disabled")
+    await _post_journal_entry(tenants)
+
+    process = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-c",
+        _ENABLE,
+        str(tenant_id),
+        str(tenants["users"]["admin"]["user_id"]),
+        env={**os.environ, "DATABASE_URL": admin_dsn()},
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    output, problems = await asyncio.wait_for(process.communicate(), timeout=180)
+
+    assert process.returncode == 0, problems.decode()
+    assert output.decode().strip().splitlines()[-1].startswith("200 "), output.decode()
+    assert await _stored(tenant_id) == "HUF"
+
+
 async def test_the_guard_counts_entries_without_a_stored_currency(
     invoicing_tenants: dict[str, Any], add_company: AddCompany
 ) -> None:
@@ -608,16 +660,20 @@ async def test_a_write_that_names_no_currency_leaves_the_fixed_one(
     [
         (
             "en",
-            "The base currency cannot be changed from USD yet. Draft journal entries with"
-            " foreign-currency lines: 1. Their amounts were converted to USD. Delete these"
-            " drafts, change the base currency, then enter them again.",
+            (
+                "The base currency cannot be changed from USD yet. Draft journal entries with"
+                " foreign-currency lines: 1. Their amounts were converted to USD. Delete these"
+                " drafts, change the base currency, then enter them again."
+            ),
         ),
         (
             "hu",
-            "Az alappénznem egyelőre nem módosítható erről: USD. Devizás sort tartalmazó"
-            " naplótétel-piszkozatok száma: 1. Az összegeiket USD pénznemre számították át."
-            " Törölje ezeket a piszkozatokat, módosítsa az alappénznemet, majd rögzítse őket"
-            " újra.",
+            (
+                "Az alappénznem egyelőre nem módosítható erről: USD. Devizás sort tartalmazó"
+                " naplótétel-piszkozatok száma: 1. Az összegeiket USD pénznemre számították át."
+                " Törölje ezeket a piszkozatokat, módosítsa az alappénznemet, majd rögzítse őket"
+                " újra."
+            ),
         ),
     ],
 )

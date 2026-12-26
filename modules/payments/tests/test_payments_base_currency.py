@@ -1,10 +1,9 @@
 """Payments and the base currency (issue #443).
 
-A payment posting fixes the base currency. An invoice booked in another
-one, by a tenant that changed it before that was refused, is not settled:
-its receivable would be cleared with amounts in a different currency. A
-draft payment's rate holds only against the base currency it was stated
-against.
+A payment posting fixes the base currency. An invoice booked in another one
+is not settled: its receivable would be cleared with amounts in a different
+currency. A draft payment's rate holds only against the base currency it was
+stated against.
 """
 
 from __future__ import annotations

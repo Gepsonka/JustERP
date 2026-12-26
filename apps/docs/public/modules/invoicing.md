@@ -83,7 +83,7 @@ you add it.
 ## Multi-currency
 
 Choose the invoice currency with the **Currency** field. When it is
-the tenant's base currency (Invoice Settings, default USD) the rate is
+the tenant's base currency (Invoice Settings, else the company's) the rate is
 `1`. For a foreign currency the rate is taken from the **Currency
 Rate** history at the posting date (with Master data enabled), stored
 on the document to six decimals, and can be overridden on the invoice.

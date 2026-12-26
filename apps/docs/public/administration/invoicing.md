@@ -16,7 +16,7 @@ to pick accounts, fills the posting defaults:
 
 | Setting                | Used by           | Fallback when empty                            |
 | ---------------------- | ----------------- | ---------------------------------------------- |
-| Base currency          | Both              | Country pack currency, then `USD`              |
+| Base currency          | Both              | Company currency, country pack, then `USD`     |
 | Receivable account     | Sales invoices    | First enabled leaf with type `receivable`      |
 | Income account         | Sales lines       | First enabled leaf with root type `Income`     |
 | Tax payable account    | Sales tax         | First enabled leaf, type `tax`, root Liability |
@@ -59,41 +59,82 @@ on Invoice Settings, as an ISO-4217 code (three letters, stored uppercase) that
 with Master data enabled must be an active currency. The ledger keeps two
 decimals in it; a document's own currency drives the document's amounts.
 
-**Choose it before the first posting.** Until then:
+**While the field is blank**, the page says which currency is in force and why.
+The first of these that is set decides:
 
-- you can change it as often as you like;
-- an empty value means "no explicit choice": the enabled country pack's
-  currency applies (chosen by the company's country), then `USD`;
-- a draft invoice or payment in a foreign currency takes a new rate against the
-  new base when you submit it. A rate typed against the old one is not used:
-  if there is no Currency Rate for the new pair, enter the rate again;
-- a **draft journal entry** keeps its amounts and rates as you typed them, so
-  check it before you submit it.
+1. the **Currency** of the company (with several companies: of the oldest one);
+2. the currency of the enabled country pack for that company's country;
+3. `USD`. This is only a default: nobody chose it.
 
-**The first posting fixes it** (an invoice, a payment, a journal entry or any
-other general ledger entry). The currency in force is written into Invoice
-Settings, so changing the company's country or enabling a country pack no
-longer moves it. From then on no change is accepted, from the form, the API, a
-configuration apply or module code, also after the postings were cancelled.
-Stock movements alone do not fix it: they carry quantities, not money. If
-Accounting was used without Invoicing, enabling Invoicing fixes the currency
-that was in force, so set the company's country (with its country pack) first.
+With Master data enabled, a company currency that is not active there is
+skipped.
 
-**When a company really changes its currency**, the old books stay as they are
-and the new currency starts new books:
+**Choose it before the first posting.** Until then you can change it as often as
+you like, with two things to know about drafts in a foreign currency:
 
-1. Finish the old books: post what belongs to the period, close it and close
-   the fiscal year. Keep this tenant for reporting and audits.
-2. Set up a new tenant and choose the new base currency before anything is
-   posted.
-3. Enter the closing balances as an opening journal entry, converted at the
-   rate your accountant or the law prescribes for the changeover.
-4. Enter the open invoices again, so that they can be paid there.
+- **Invoices and payments** take a new rate from Currency Rates when you submit
+  them. Without one the submit is refused: save the draft, which clears the old
+  rate, and enter the rate against the new base.
+- **Journal entries** keep the amounts you converted yourself. The change is
+  therefore refused while there are such drafts, and the message says how many.
+  Delete them, change the currency and enter them again. A change that comes
+  from the company or a country pack while the field is blank is not checked
+  this way: look at these drafts yourself.
 
-**Invoices booked in another base currency** can exist in a tenant whose base
-currency was changed before this was refused. They cannot be settled: clearing
-them would mix two currencies in one account. Cancel such an invoice (cancel
-its payments first) and enter it again; it is then booked in the current base.
+**A posting fixes it.** The currency in force is written into Invoice Settings,
+and changing the company or a country pack no longer moves it:
+
+| Posting                                        | Fixes                                                                                     |
+| ---------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| An invoice or a payment                        | The currency in force, also the `USD` default: the document shows it as its base currency |
+| A journal entry or any other ledger entry      | The currency in force if somebody chose it, not the `USD` default                         |
+| Enabling Invoicing when the ledger has entries | The same as a journal entry                                                               |
+
+From then on no change is accepted, from the form, the API, a configuration
+apply or module code. That includes books in which every posting was cancelled:
+the cancelled entries stay in the ledger. If you only tried the system out in
+the wrong currency, start again with a new tenant. A configuration file that
+leaves the base currency blank still applies and does not change it. Stock
+movements do not fix it: they carry quantities, not money.
+
+**If the ledger has entries and nobody chose a currency**, for example because
+Accounting was used first, you can still choose one. The page says so. The
+existing amounts then count as being in the chosen currency, without
+conversion, and the choice is final. The same happens when you fill in the
+currency of the company instead: the next posting fixes it.
+
+### When a company really changes its currency
+
+The old books stay as they are, and the new currency starts new books in a new
+tenant. Open invoices are entered there again against an account for opening
+balances, so that they can be paid without counting the sale, the cost or the
+tax twice.
+
+1. **Finish the old books:** post what belongs to the period, close it and close
+   the fiscal year. Keep this tenant for reporting and audits, and record no
+   more payments in it.
+2. **Set up a new tenant** and choose the new base currency before anything is
+   posted. Add an account **Opening balances** (root type Equity).
+3. **Enter the closing balances** as one journal entry, converted at the rate
+   your accountant or the law prescribes. Leave out what customers and
+   suppliers owe on the open invoices, and put the difference on **Opening
+   balances**.
+4. **Enter each open invoice again**, dated on the day of the changeover:
+   - the same customer or supplier and due date, and the old invoice number in
+     **Source reference**;
+   - one line with the amount still open, tax included, and **Opening balances**
+     as its income or expense account;
+   - no tax: it belongs to the old books. With a country pack, choose a tax
+     category that adds none;
+   - in the new currency at the converted amount, or, if it stays payable in
+     another currency, in that one with the rate that gives the converted amount.
+5. **Check that Opening balances is zero** now. Post a rounding difference to
+   Exchange Gain/Loss.
+6. **Record payments** on these invoices as usual, with **Register payment**.
+
+Do not send the re-entered invoices to anybody: the original with its number
+stays the valid one. A journal entry cannot replace step 4, because its lines
+name a party but no invoice, so nothing could be paid against them.
 
 ## Exchange rates
 

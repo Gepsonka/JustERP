@@ -183,31 +183,35 @@ async def guard_base_currency(event: WriteEvent) -> None:
         row = await connection.fetchrow(f"{_SELECT} FOR NO KEY UPDATE", tenant_id)
         if event.op == "upsert" and inserting and row is not None:
             continue  # the row stays as it is
-        stored, proposed = _stored(row), _stored(new)
-        if stored == proposed:
-            continue
-        fallback = await fallback_base_currency(
-            connection,
-            tenant_id=tenant_id,
-            services=get_service_registry(),
-            features=await stored_features(connection, tenant_id=tenant_id),
-        )
-        current = stored or fallback.code
-        # Writing down the currency already in force is no change, but
-        # blanking a stored one is: the company could move it then.
-        if proposed == current:
-            continue
-        if (stored or fallback.chosen) and await ledger_has_entries(
-            connection, tenant_id=tenant_id
-        ):
-            if event.op == "upsert" and not str(new["base_currency"] or "").strip():
-                # A configuration file exported before the first posting names
-                # no currency, so applying it leaves the stored one alone.
-                event.assignments["base_currency"] = stored
-                continue
-            raise _fixed(current)
-        if (proposed or fallback.code) != current:
-            await _refuse_foreign_drafts(connection, tenant_id=tenant_id, current=current)
+        await _judge_change(event, stored=_stored(row), new=new)
+
+
+async def _judge_change(event: WriteEvent, *, stored: str, new: Mapping[str, Any] | None) -> None:
+    """Refuse the write of ``new`` over a row that states ``stored``, or let it pass."""
+    connection, tenant_id, proposed = event.connection, event.tenant_id, _stored(new)
+    if tenant_id is None or stored == proposed:
+        return
+    fallback = await fallback_base_currency(
+        connection,
+        tenant_id=tenant_id,
+        services=get_service_registry(),
+        features=await stored_features(connection, tenant_id=tenant_id),
+    )
+    current = stored or fallback.code
+    # Writing down the currency already in force is no change, but blanking
+    # a stored one is: the company could move it then.
+    if proposed == current:
+        return
+    chosen = bool(stored) or fallback.chosen
+    if chosen and await ledger_has_entries(connection, tenant_id=tenant_id):
+        if event.op == "upsert" and new is not None and not str(new["base_currency"] or "").strip():
+            # A configuration file exported before the first posting names no
+            # currency, so applying it leaves the stored one alone.
+            event.assignments["base_currency"] = stored
+            return
+        raise _fixed(current)
+    if (proposed or fallback.code) != current:
+        await _refuse_foreign_drafts(connection, tenant_id=tenant_id, current=current)
 
 
 def _fixed(current: str) -> errors.ValidationError:

@@ -104,9 +104,8 @@ async def test_amendment_drops_a_rate_stated_against_another_base(
 ) -> None:
     """390.5 is forints per euro: in a dollar ledger it is not a rate at all.
 
-    A tenant can have changed its base before that was refused (#443). Without
-    a Currency Rate to replace the old rate the amendment is refused rather
-    than drafted with it.
+    Without a Currency Rate to replace it the amendment is refused rather
+    than drafted with the old one.
     """
     app = app_for(invoicing_tenants["users"]["admin"], ("Tenant Admin",))
     await _set_base(app, "HUF")

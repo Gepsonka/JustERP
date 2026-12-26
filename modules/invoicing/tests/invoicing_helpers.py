@@ -327,7 +327,7 @@ async def cleanup_tenant(admin: asyncpg.Connection, tenant_id: UUID, user_ids: l
 
 
 async def change_base_behind_the_guard(tenant_id: UUID, code: str) -> None:
-    """What a tenant could do before #443: change the base under posted books."""
+    """Change the base currency under posted books, as only SQL can."""
     admin = await connect_admin()
     try:
         await admin.execute(

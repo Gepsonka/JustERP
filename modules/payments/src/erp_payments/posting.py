@@ -297,7 +297,7 @@ async def _resolve_rate(
         on_date=posting_date,
         services=services,
     )
-    if quote is None and rate is not None:
+    if quote is None and rate is not None and stated != currency:
         raise errors.ValidationError(
             f"Invalid {PAYMENT_ENTRY} document: the exchange rate {rate.normalize():f} was entered"
             f" while the base currency was {stated}, and it is {base} now",
