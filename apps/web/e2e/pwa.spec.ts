@@ -22,6 +22,7 @@ import { stubEmptyActivity } from "./activity-stubs.js";
 import { stubAuth } from "./auth-stubs.js";
 import { stubShellBoot, stubThemeMode } from "./fixtures.js";
 import { expect, test } from "./hermetic.js";
+import { expectAccessible } from "./order-backend.js";
 
 const webDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const TYPES: Record<string, string> = {
@@ -171,8 +172,12 @@ test("stores build files only, and nothing after signing out", async ({ page }) 
 
   await page.getByRole("button", { name: /sign out/i }).click();
   await expect(page.getByRole("heading", { name: "Sign in to JustERP" })).toBeVisible();
-  await expect.poll(() => cachedPaths(page)).toEqual([]);
+  // The offline page is the same for everybody and is only stored once.
+  await expect.poll(() => cachedPaths(page)).toEqual(["/offline.html"]);
   expect(await page.evaluate(() => Object.keys(localStorage))).not.toContain("justerp-last-tenant");
+  await stopServing();
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "You are offline" })).toBeVisible();
 });
 
 test("an open page offers the new version, a fresh one simply is it", async ({ page }) => {
@@ -182,6 +187,7 @@ test("an open page offers the new version, a fresh one simply is it", async ({ p
   // Coming back to the app is when it looks for a release.
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await expect(page.getByText("A new version is available")).toBeVisible();
+  await expectAccessible(page, { part: '[role="status"]' });
   expect(await buildId(page)).toBe(currentBuild);
 
   await page.getByRole("button", { name: "Reload", exact: true }).click();
@@ -210,19 +216,32 @@ test("without a connection it says so instead of showing stored data", async ({ 
 
   await expect(page.getByRole("heading", { name: "You are offline" })).toBeVisible();
   await expect(page.locator("body")).not.toContainText("Acme");
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await expectAccessible(page);
+  }
 
   await serve();
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(page.getByText("Acme", { exact: true }).first()).toBeVisible();
 });
 
-test("the browser accepts the manifest and its icons", async ({ page }) => {
-  await page.goto(`${origin}/login`);
-  const devtools = await page.context().newCDPSession(page);
-  const { errors, data } = await devtools.send("Page.getAppManifest");
-  expect(errors).toEqual([]);
-  expect(JSON.parse(data ?? "{}")).toMatchObject({ name: "JustERP", display: "standalone" });
-  const { installabilityErrors } = await devtools.send("Page.getInstallabilityErrors");
-  // Playwright's contexts are incognito, which is the only thing in the way.
-  expect(installabilityErrors.map((error) => error.errorId)).toEqual(["in-incognito"]);
+test("the retired worker switches the service worker off", async ({ page }) => {
+  await openApp(page);
+  served = join(workDir, "retired");
+  cpSync(join(workDir, "next"), served, { recursive: true });
+  cpSync(join(webDir, "scripts", "retired-sw.js"), join(served, "sw.js"));
+
+  await page.reload();
+  await expect
+    .poll(
+      () =>
+        page.evaluate(async () => [
+          (await navigator.serviceWorker.getRegistrations()).length,
+          (await caches.keys()).length,
+        ]),
+      { timeout: 15_000 },
+    )
+    .toEqual([0, 0]);
+  await expect(page.getByText("Acme", { exact: true }).first()).toBeVisible();
 });
