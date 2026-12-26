@@ -23,6 +23,7 @@ import {
 } from "./invitation.ts";
 import { MailUnavailableError, templates, type Mailer } from "./mailer.ts";
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "./passwords.ts";
+import { fetchWithRetry, type RetryLimits } from "./retry.ts";
 import {
   accountFields,
   jwksFields,
@@ -48,8 +49,8 @@ export const SIGN_IN_RATE_LIMIT_WINDOW = 60;
 /** Resolves the kernel claims for one identity user. */
 export type ClaimsResolver = (userId: string) => Promise<Record<string, unknown>>;
 
-/** How long a token request waits for the engine's claims before failing. */
-export const CLAIMS_TIMEOUT_MS = 5000;
+/** How long one question to the engine may take, and a token request in all. */
+export const CLAIMS_LIMITS: RetryLimits = { attemptMs: 5000, totalMs: 12_000, pauseMs: 250 };
 
 /** The engine refused or failed to resolve the claims: no token is minted. */
 export class ClaimsUnavailableError extends Error {
@@ -121,23 +122,27 @@ export function parseClaims(body: unknown): Record<string, unknown> {
  * shape (a refusal, an engine error, an unreachable engine, a malformed or
  * unexpected body; see `parseClaims`) throws, so the token request fails
  * instead of minting a token without claims or with claims the engine did
- * not build.
+ * not build. An engine that does not answer is asked again within `limits`.
  */
 export function engineClaims(
   url: string,
   secret: string,
   fetchImpl: typeof fetch = fetch,
-  timeoutMs: number = CLAIMS_TIMEOUT_MS,
+  limits: RetryLimits = CLAIMS_LIMITS,
 ): ClaimsResolver {
   const base = url.replace(/\/+$/, "");
   return async (userId) => {
     let response: Response;
     try {
-      response = await fetchImpl(`${base}/internal/v1/token-claims/${encodeURIComponent(userId)}`, {
-        method: "GET",
-        headers: { Authorization: `Bearer ${secret}`, Accept: "application/json" },
-        signal: AbortSignal.timeout(timeoutMs),
-      });
+      response = await fetchWithRetry(
+        fetchImpl,
+        `${base}/internal/v1/token-claims/${encodeURIComponent(userId)}`,
+        {
+          method: "GET",
+          headers: { Authorization: `Bearer ${secret}`, Accept: "application/json" },
+        },
+        limits,
+      );
     } catch (error) {
       throw new ClaimsUnavailableError(
         `engine unreachable (${error instanceof Error ? error.message : String(error)})`,
