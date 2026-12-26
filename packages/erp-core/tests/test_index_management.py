@@ -1192,3 +1192,20 @@ async def test_two_clean_ups_at_once_both_succeed(
         await observer.close()
     assert dropped.count(name) == 1
     assert await _managed(conn) == []
+
+
+async def test_the_clean_up_drops_a_module_fields_index_of_a_deleted_tenant(
+    conn: asyncpg.Connection, tenant: UUID
+) -> None:
+    """The module's field is still there; only the tenant is gone."""
+    await _register_entity(conn)
+    await conn.execute(
+        "insert into meta.field"
+        " (entity_key, module, fieldname, fieldtype, label, storage, in_filter)"
+        " values ($1, 'tst', 'tier', 'data', 'Tier', 'custom', true)",
+        ENTITY,
+    )
+    name = await ensure_custom_field_index(conn, "tst", TABLE, "tier", "data", tenant)
+    assert name not in await drop_orphan_custom_field_indexes(conn)
+    await conn.execute("delete from core.tenant where id = $1", tenant)
+    assert name in await drop_orphan_custom_field_indexes(conn)
