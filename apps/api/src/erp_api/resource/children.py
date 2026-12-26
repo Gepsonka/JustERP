@@ -103,10 +103,16 @@ def _validate_cells(
 ) -> dict[str, Any]:
     """The values of the row ``where``; rows have no hooks that could fill an emptied cell."""
     try:
-        values = validate_write_values(child_key, child_spec, body, partial=partial)
         emptied = emptied_fields(child_spec, body)
-        values |= empty_values(child_spec, emptied, not_null)
-        refuse_empty(child_spec, still_empty(values, emptied, not_null))
+        empty = empty_values(child_spec, emptied, not_null)
+        values = validate_write_values(
+            child_key,
+            child_spec,
+            body,
+            partial=partial,
+            needs_value=frozenset(still_empty(empty, emptied, not_null)),
+        )
+        values |= empty
     except errors.UnprocessableError as exc:
         for problem in exc.field_errors:
             problem["field"] = f"{where}.{problem['field']}"

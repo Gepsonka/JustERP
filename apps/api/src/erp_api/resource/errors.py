@@ -211,6 +211,7 @@ def validate_write_values(
     *,
     exclude: set[str] | frozenset[str] = frozenset(),
     partial: bool = False,
+    needs_value: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
     """Validate a write body against the generated model (§7, §11 step 5).
 
@@ -222,7 +223,8 @@ def validate_write_values(
     changed fields without resending required ones.
 
     A field sent as ``null`` comes back as ``None``, without its default; a
-    required one is refused (:mod:`erp_api.resource.emptying`).
+    required one is refused, and so is one of ``needs_value``
+    (:mod:`erp_api.resource.emptying`).
     """
     model = spec.partial_model if partial else spec.model
     unknown = sorted(k for k in body if k not in spec.writable and k not in spec.read_only)
@@ -239,7 +241,7 @@ def validate_write_values(
             params={"entity": entity_key},
         )
     emptied = emptied_fields(spec, body)
-    refuse_empty(spec, emptied & spec.required)
+    refuse_empty(spec, emptied & (spec.required | needs_value))
     candidate = {k: v for k, v in body.items() if k in spec.writable and k not in emptied}
     try:
         validated = model.model_validate(candidate)
