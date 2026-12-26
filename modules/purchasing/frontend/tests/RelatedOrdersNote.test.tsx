@@ -13,6 +13,8 @@ const WAITING = {
   workflowState: "Pending Approval",
 };
 
+const FOUND = { count: 1, more: false, total: "5", currency: "HUF", days: 30 };
+
 function answer(body: unknown, ok = true): ReturnType<typeof vi.fn> {
   const fetcher = vi
     .fn()
@@ -35,29 +37,30 @@ beforeEach(() => {
 
 describe("RelatedOrdersNote", () => {
   it("tells the approver what else goes to the supplier", async () => {
-    const fetcher = answer({
-      items: [{ approval_cents: 9_000_000 }, { approval_cents: 9_500_000 }],
-      next_cursor: null,
-    });
+    const fetcher = answer({ ...FOUND, count: 2, total: "185000" });
     show(WAITING);
-    const note = await screen.findByText(/2 other orders from this supplier/);
-    expect(note).toHaveTextContent("in the last 30 days, together 185,000.00");
-    const url = new URL(String(fetcher.mock.calls[0]?.[0]), "http://test");
-    const filters = JSON.parse(url.searchParams.get("filters") ?? "{}") as {
-      and: { field: string; op: string; value: unknown }[];
-    };
-    expect(filters.and).toContainEqual({ field: "supplier", op: "=", value: "s1" });
-    expect(filters.and).toContainEqual({ field: "id", op: "!=", value: "o1" });
+    const note = await screen.findByText(/2 other orders to this supplier/);
+    expect(note).toHaveTextContent("in the last 30 days, together HUF 185,000");
+    expect(String(fetcher.mock.calls[0]?.[0])).toMatch(
+      /\/api\/v1\/purchasing\/orders\/o1\/related$/,
+    );
+  });
+
+  it("says that there are more than it counted", async () => {
+    answer({ ...FOUND, count: 100, more: true });
+    show(WAITING);
+    const note = await screen.findByText(/100\+ other orders/);
+    expect(note).toHaveTextContent("together HUF 5+");
   });
 
   it("stays away without other orders, without the right, and in other states", async () => {
-    const none = answer({ items: [], next_cursor: null });
+    const none = answer({ ...FOUND, count: 0 });
     show(WAITING);
     await waitFor(() => expect(none).toHaveBeenCalled());
     const refused = answer({}, false);
     show(WAITING);
     await waitFor(() => expect(refused).toHaveBeenCalled());
-    const idle = answer({ items: [{ approval_cents: 1 }], next_cursor: null });
+    const idle = answer(FOUND);
     show({ ...WAITING, workflowState: "Draft" });
     show({ ...WAITING, workflowState: "Approved", docstatus: 1 });
     expect(idle).not.toHaveBeenCalled();

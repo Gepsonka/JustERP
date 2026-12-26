@@ -10,7 +10,10 @@ from __future__ import annotations
 
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
+from uuid import uuid4
 
+import pytest
+from erp_purchasing import approval
 from erp_purchasing.approval import DIRECTOR_ONLY, OrderRate, order_approval, positive_total
 from erp_purchasing.totals import (
     OrderLineInput,
@@ -112,6 +115,28 @@ def test_the_approval_value_ignores_negative_lines_and_rounds_up() -> None:
             Decimal(10), rate=OrderRate(Decimal(rate), Decimal(quote)), limit=5000
         )
         assert (valued.exchange_rate, valued.approval_cents) == (Decimal(rate), 2000)
+
+
+def test_the_approval_value_rounds_each_line_like_the_order() -> None:
+    lines = [{"qty": "1", "rate": "0.005", "tax_rate": None}] * 3
+    assert positive_total(lines, resolve_rounder(None)) == Decimal("0.03")
+
+
+async def test_a_quote_too_small_to_round_is_still_a_rate(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def quoted(*_args: Any, **_kwargs: Any) -> Decimal:
+        return Decimal("0.0000004")
+
+    monkeypatch.setattr(approval, "_latest_quote", quoted)
+    rate = await approval.order_rate(
+        None,
+        None,
+        tenant_id=uuid4(),
+        currency="VND",
+        base="KWD",
+        entered=None,
+        tolerance=Decimal(10),
+    )
+    assert rate == OrderRate(Decimal("0.0000004"), Decimal("0.0000004"))
 
 
 def test_resolve_rounder_falls_back_without_masterdata() -> None:

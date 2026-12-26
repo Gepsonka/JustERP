@@ -55,47 +55,22 @@ export async function makeReceipt(
   );
 }
 
-/** Other open orders to one supplier, so an approver notices a split purchase. */
+/** The supplier's other recent orders, so an approver notices a split purchase. */
 export interface RelatedOrders {
   count: number;
-  /** More orders exist than were read. */
+  /** More orders exist than were counted. */
   more: boolean;
-  /** Their approval values together, in cents of the base currency. */
-  cents: number;
+  /** Their approval values together, in `currency` (the base currency). */
+  total: string;
+  currency: string;
+  days: number;
 }
 
-/**
- * The supplier's other orders created since `since`, cancelled and rejected
- * ones left out. By creation, not by the order date, which the buyer chooses.
- */
-export async function relatedOrders(
-  orderId: string,
-  supplier: string,
-  since: Date,
-): Promise<RelatedOrders> {
-  const filters = {
-    and: [
-      { field: "supplier", op: "=", value: supplier },
-      { field: "id", op: "!=", value: orderId },
-      { field: "docstatus", op: "!=", value: 2 },
-      { field: "workflow_state", op: "!=", value: "Rejected" },
-      { field: "created_at", op: ">=", value: since.toISOString() },
-    ],
-  };
-  const query = new URLSearchParams({
-    filters: JSON.stringify(filters),
-    fields: "approval_cents",
-    limit: "100",
-  });
-  const page = await callModuleRoute<{
-    items: { approval_cents: number | null }[];
-    next_cursor: string | null;
-  }>(`/api/v1/resource/purchasing.PurchaseOrder?${query.toString()}`);
-  return {
-    count: page.items.length,
-    more: page.next_cursor !== null,
-    cents: page.items.reduce((sum, item) => sum + (item.approval_cents ?? 0), 0),
-  };
+/** `GET /api/v1/purchasing/orders/{id}/related`. */
+export async function relatedOrders(orderId: string): Promise<RelatedOrders> {
+  return callModuleRoute<RelatedOrders>(
+    `/api/v1/purchasing/orders/${encodeURIComponent(orderId)}/related`,
+  );
 }
 
 /** Warehouses the receipt may land in (generic resource list). */

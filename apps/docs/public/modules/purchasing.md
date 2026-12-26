@@ -97,8 +97,9 @@ The base currency is the one in Invoice Settings, else that of your country
 pack, else USD.
 
 Several smaller orders are not blocked. While an order waits for approval, its
-form shows how many other orders went to the same supplier in the last 30 days
-and what they add up to.
+form shows how many other orders to the same supplier wait for approval or are
+approved, created in the last 30 days, and what they add up to in the base
+currency. Drafts, rejected and cancelled orders do not count.
 
 These steps are the only way to approve or cancel an order; there is no
 plain Submit. A Purchase Manager cancels an approved order with **Cancel**.
@@ -125,7 +126,8 @@ so stock is never received twice.
 - **List** every record type: search by name, filter by status and
   dates, sort any standard column, page through 20 at a time. The
   default sort is most recently modified.
-- **Board** purchase orders by workflow state on their Kanban view. Cards
+- **Board** purchase orders by workflow state: open the **Kanban** tab above
+  the list. Cards
   move when you take a step on the order's form, not by dragging.
 - **Create** any record with the list's **New** button — only the
   supplier and dates (plus lines on orders and receipts) are required.

@@ -4467,6 +4467,45 @@
         "title": "RegisterPaymentRequest",
         "type": "object"
       },
+      "RelatedOrdersResponse": {
+        "description": "What else goes to an order's supplier (issue #426).",
+        "properties": {
+          "count": {
+            "description": "Other orders to the supplier",
+            "title": "Count",
+            "type": "integer"
+          },
+          "currency": {
+            "description": "The company's base currency",
+            "title": "Currency",
+            "type": "string"
+          },
+          "days": {
+            "description": "How many days back orders are counted, by creation",
+            "title": "Days",
+            "type": "integer"
+          },
+          "more": {
+            "description": "More orders exist than were counted",
+            "title": "More",
+            "type": "boolean"
+          },
+          "total": {
+            "description": "Their approval values together, in the base currency",
+            "title": "Total",
+            "type": "string"
+          }
+        },
+        "required": [
+          "count",
+          "more",
+          "total",
+          "currency",
+          "days"
+        ],
+        "title": "RelatedOrdersResponse",
+        "type": "object"
+      },
       "RepointRequest": {
         "additionalProperties": false,
         "description": "Re-point an orphaned customization at a live target.\n\n``view_patch`` rows take ``target`` (a view short name or full key);\n``property_override`` rows take ``field`` (a live module-defined field).",
@@ -16335,6 +16374,61 @@
           }
         ],
         "summary": "Draft a receipt for an approved order",
+        "tags": [
+          "purchasing"
+        ]
+      }
+    },
+    "/api/v1/purchasing/orders/{order_id}/related": {
+      "get": {
+        "description": "Let an approver notice a purchase split into orders below the limit.\n\nCounted are the orders the caller may read that wait for approval or are\napproved: drafts, rejected and cancelled ones do not go to the supplier.\nBy creation, not by the order date, which the buyer chooses.",
+        "operationId": "purchasing_order_related",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Order Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RelatedOrdersResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "No read grant on orders"
+          },
+          "404": {
+            "description": "Unknown order in this tenant"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Sum up the supplier's other recent orders",
         "tags": [
           "purchasing"
         ]

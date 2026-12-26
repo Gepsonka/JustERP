@@ -231,6 +231,26 @@ async def test_the_company_sets_the_limit(shop: dict[str, Any]) -> None:
     assert await _who_approves(shop, await _order(shop, _line(shop, "1", "500.01"))) == "director"
 
 
+async def test_a_new_limit_leaves_approved_and_deleted_orders_alone(
+    shop: dict[str, Any],
+) -> None:
+    approved = await _approve(shop["manager"], await _order(shop, _line(shop, "1", "900")))
+    deleted = await _order(shop, _line(shop, "1", "900"))
+    await shop["admin"].execute(
+        "UPDATE purchasing.purchase_order SET deleted_at = now() WHERE id = $1",
+        UUID(deleted["id"]),
+    )
+    query = (
+        "SELECT id, approval_limit_cents, version, modified_at FROM purchasing.purchase_order"
+        " WHERE id = ANY($1::uuid[]) ORDER BY id"
+    )
+    ids = [UUID(approved["id"]), UUID(deleted["id"])]
+    before = await shop["admin"].fetch(query, ids)
+    await _set_limit(shop, "500")
+    assert len(before) == 2
+    assert await shop["admin"].fetch(query, ids) == before
+
+
 async def test_a_lower_limit_applies_to_orders_already_waiting(shop: dict[str, Any]) -> None:
     order = await _order(shop, _line(shop, "1", "900"))
     sent = await _transition(
@@ -753,35 +773,57 @@ async def test_an_unapproved_order_reads_as_not_submitted_to_invoicing(
 # ---------------------------------------------------------------------------
 # Split purchases, and the way back from Rejected
 # ---------------------------------------------------------------------------
-async def test_the_approver_can_list_the_suppliers_other_orders(shop: dict[str, Any]) -> None:
-    """The query behind the note on the form (RelatedOrdersNote)."""
-    waiting, other, dropped = [await _order(shop, _line(shop, "1", "90000")) for _ in range(3)]
-    sent = await _transition(
-        shop["manager"], ORDER, dropped["id"], "Submit for Approval", dropped["version"]
-    )
+async def _related(app: Any, order: dict[str, Any]) -> Any:
+    return await api_request(app, "GET", f"/api/v1/purchasing/orders/{order['id']}/related")
+
+
+async def test_the_approver_sees_what_else_goes_to_the_supplier(shop: dict[str, Any]) -> None:
+    """Waiting and approved orders count; drafts, rejected and cancelled ones do not go out."""
+    manager = shop["manager"]
+    judged, waiting, approved, rejected, cancelled, _draft, old = [
+        await _order(shop, _line(shop, "1", rate))
+        for rate in ("1", "90000.5", "20", "300", "4000", "50000", "600000")
+    ]
+    for order in (judged, waiting):
+        await _send(shop, order)
+    for order in (approved, cancelled, old):
+        assert await _who_approves(shop, order) == ("director" if order is old else "manager")
+    sent = await _send(shop, rejected)
     await _transition(
-        shop["manager"], ORDER, dropped["id"], "Reject", sent.json()["version"], comment="no"
+        manager, ORDER, rejected["id"], "Reject", sent.json()["version"], comment="no"
     )
-    filters = {
-        "and": [
-            {"field": "supplier", "op": "=", "value": shop["masters"]["supplier"]["id"]},
-            {"field": "id", "op": "!=", "value": waiting["id"]},
-            {"field": "docstatus", "op": "!=", "value": 2},
-            {"field": "workflow_state", "op": "!=", "value": "Rejected"},
-            {"field": "created_at", "op": ">=", "value": "2020-01-01T00:00:00.000Z"},
-        ]
-    }
-    for app in (shop["manager"], shop["director"]):
-        listed = await api_request(
-            app,
-            "GET",
-            f"/api/v1/resource/{ORDER}",
-            params={"filters": json.dumps(filters), "fields": "approval_cents", "limit": "100"},
-        )
-        assert listed.status_code == 200, listed.text
-        assert [(item["id"], item["approval_cents"]) for item in listed.json()["items"]] == [
-            (other["id"], 9_000_000)
-        ]
+    path = f"/api/v1/resource/{ORDER}/{cancelled['id']}"
+    version = (await api_request(manager, "GET", path)).json()["version"]
+    assert (await _transition(manager, ORDER, cancelled["id"], "Cancel", version)).is_success
+    await shop["admin"].execute(
+        "UPDATE purchasing.purchase_order SET created_at = now() - interval '31 days'"
+        " WHERE id = $1",
+        UUID(old["id"]),
+    )
+    for app in (manager, shop["director"]):
+        related = await _related(app, judged)
+        assert related.status_code == 200, related.text
+        assert related.json() == {
+            "count": 2,
+            "more": False,
+            "total": "90020.5",
+            "currency": "USD",
+            "days": 30,
+        }
+    await _set_base(shop, "HUF")
+    assert (await _related(manager, judged)).json()["currency"] == "HUF"
+
+
+async def test_the_related_orders_say_when_there_are_more(
+    shop: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("erp_purchasing.api.RELATED_LIMIT", 1)
+    judged, first, second = [await _order(shop, _line(shop, "1", "7")) for _ in range(3)]
+    await _send(shop, first)
+    assert (await _related(shop["manager"], judged)).json()["more"] is False
+    await _send(shop, second)
+    related = (await _related(shop["manager"], judged)).json()
+    assert (related["count"], related["more"]) == (1, True)
 
 
 async def test_the_buyer_revises_a_rejected_order(shop: dict[str, Any]) -> None:

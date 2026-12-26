@@ -28,7 +28,7 @@
   "purchasing.error.approval_outdated": "A rendelés értéke, az árfolyam vagy a jóváhagyási határ megváltozott a mentés óta. A beszerző mentse újra az aktuális árfolyammal, és küldje be ismét jóváhagyásra. A már jóváhagyásra váró rendelést utasítsa el, hogy a beszerző átdolgozhassa.",
   "purchasing.error.approval_limit_missing": "Ezt a rendelést még a jóváhagyási határ bevezetése előtt mentették. A beszerző mentse újra, és küldje be jóváhagyásra. A már jóváhagyásra váró rendelést utasítsa el, hogy a beszerző átdolgozhassa. Vagy egy bérlői adminisztrátor mentse a Beszerzési beállításokat: ez minden nyitott rendelésen beállítja a határt.",
   "purchasing.error.receipt_price": "A(z) {line}. sor ára eltér a rendeléstől. Hagyja üresen, vagy adja meg a rendelés árát: {price}.",
-  "purchasing.related.summary": "{count, plural, one {{shown} további rendelés} other {{shown} további rendelés}} ettől a szállítótól az elmúlt {days} napban, összesen {total}",
+  "purchasing.related.summary": "{count, plural, one {{shown} további rendelés} other {{shown} további rendelés}} ennek a szállítónak az elmúlt {days} napban, összesen {total}",
   "purchasing.PurchaseOrder.label": "Beszerzési rendelés",
   "purchasing.PurchaseOrder.fields.supplier.label": "Szállító",
   "purchasing.PurchaseOrder.fields.order_date.label": "Rendelés dátuma",

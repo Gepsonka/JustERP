@@ -18,7 +18,8 @@ empty receipt.
 
 from __future__ import annotations
 
-from datetime import date
+import json
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Annotated, Any
 from uuid import UUID
@@ -31,17 +32,27 @@ from erp_core.sdk import (
     EngineRegistries,
     create_document,
     get_engine_registries,
+    list_documents,
     read_document,
 )
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
 
-from erp_purchasing.approval import approved_states
+from erp_purchasing.approval import approved_states, base_currency
 from erp_purchasing.hooks import remaining_for_order
 from erp_purchasing.totals import to_decimal
 
 ORDER = "purchasing.PurchaseOrder"
 RECEIPT = "purchasing.PurchaseReceipt"
+
+#: How far back an approver sees the supplier's other orders.
+RELATED_DAYS = 30
+
+#: How many of them are read at most.
+RELATED_LIMIT = 100
+
+#: States of an order that is not on its way to the supplier.
+NOT_SENT = ["Draft", "Rejected"]
 
 RegistriesContext = Annotated[EngineRegistries, Depends(get_engine_registries)]
 
@@ -238,4 +249,60 @@ async def make_receipt(
     return MakeReceiptResponse(
         receipt=MadeRef(id=receipt["id"], name=receipt["name"], version=receipt["version"]),
         order=MadeRef(id=order["id"], name=order["name"], version=order["version"]),
+    )
+
+
+class RelatedOrdersResponse(BaseModel):
+    """What else goes to an order's supplier (issue #426)."""
+
+    count: int = Field(description="Other orders to the supplier")
+    more: bool = Field(description="More orders exist than were counted")
+    total: Decimal = Field(description="Their approval values together, in the base currency")
+    currency: str = Field(description="The company's base currency")
+    days: int = Field(description="How many days back orders are counted, by creation")
+
+
+@router.get(
+    "/orders/{order_id}/related",
+    response_model=RelatedOrdersResponse,
+    summary="Sum up the supplier's other recent orders",
+    operation_id="purchasing_order_related",
+    responses={
+        403: {"description": "No read grant on orders"},
+        404: {"description": "Unknown order in this tenant"},
+    },
+)
+async def related_orders(
+    order_id: UUID,
+    ctx: Annotated[RequestContext, Depends(require_permission(ORDER, "read"))],
+    tx: TransactionContext,
+    registries: RegistriesContext,
+) -> RelatedOrdersResponse:
+    """Let an approver notice a purchase split into orders below the limit.
+
+    Counted are the orders the caller may read that wait for approval or are
+    approved: drafts, rejected and cancelled ones do not go to the supplier.
+    By creation, not by the order date, which the buyer chooses.
+    """
+    engine = _engine(ctx, tx, registries)
+    order = await read_document(engine, ORDER, order_id)
+    since = datetime.now(UTC) - timedelta(days=RELATED_DAYS)
+    filters = {
+        "and": [
+            {"field": "supplier", "op": "=", "value": str(order["supplier"])},
+            {"field": "id", "op": "!=", "value": str(order_id)},
+            {"field": "docstatus", "op": "!=", "value": 2},
+            {"field": "workflow_state", "op": "not_in", "value": NOT_SENT},
+            {"field": "created_at", "op": ">=", "value": since.isoformat()},
+        ]
+    }
+    page = await list_documents(
+        engine, ORDER, filters=json.dumps(filters), fields="approval_cents", limit=RELATED_LIMIT
+    )
+    return RelatedOrdersResponse(
+        count=len(page["items"]),
+        more=page["next_cursor"] is not None,
+        total=Decimal(sum(item["approval_cents"] or 0 for item in page["items"])) / 100,
+        currency=await base_currency(engine, tx.connection, tenant_id=engine.tenant_id),
+        days=RELATED_DAYS,
     )
