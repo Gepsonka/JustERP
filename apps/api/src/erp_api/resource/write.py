@@ -66,7 +66,7 @@ from erp_api.resource.errors import (
     reraise_db_error,
     validate_write_values,
 )
-from erp_api.resource.links import _child_link_existing, _validate_link_values
+from erp_api.resource.links import _child_link_existing, _naming_row, _validate_link_values
 from erp_api.resource.read import read_document
 
 
@@ -484,15 +484,16 @@ async def create_document(
         spec=spec,
         values=validated,
     )
-    for child_bundle, rows in prepared_children.values():
-        for _, row_values in rows:
-            await _validate_link_values(
-                engine,
-                entity_key=child_bundle.entity.key,
-                compiled=child_bundle.entity,
-                spec=child_bundle.spec,
-                values=row_values,
-            )
+    for field_name, (child_bundle, rows) in prepared_children.items():
+        for index, (_, row_values) in enumerate(rows):
+            with _naming_row(field_name, index):
+                await _validate_link_values(
+                    engine,
+                    entity_key=child_bundle.entity.key,
+                    compiled=child_bundle.entity,
+                    spec=child_bundle.spec,
+                    values=row_values,
+                )
     columns, custom = spec.split_storage(validated)
 
     naming_rule = compiled.naming.get("series") if isinstance(compiled.naming, dict) else None
@@ -758,18 +759,19 @@ async def patch_document(
         child_existing = await _child_link_existing(
             engine, child_bundle=child_bundle, parent_id=document_id, parent_field=field_name
         )
-        for row_id, row_values in rows:
+        for index, (row_id, row_values) in enumerate(rows):
             stored = child_existing.get(row_id) if row_id is not None else None
-            await _validate_link_values(
-                engine,
-                entity_key=child_bundle.entity.key,
-                compiled=child_bundle.entity,
-                spec=child_bundle.spec,
-                # Somebody given the document may send its rows back, though
-                # the items they name are not open to them: only new links count.
-                values=_changed_values(row_values, stored or {}) if shared else row_values,
-                existing=stored,
-            )
+            with _naming_row(field_name, index):
+                await _validate_link_values(
+                    engine,
+                    entity_key=child_bundle.entity.key,
+                    compiled=child_bundle.entity,
+                    spec=child_bundle.spec,
+                    # Somebody given the document may send its rows back, though
+                    # the items they name are not open to them: only new links count.
+                    values=_changed_values(row_values, stored or {}) if shared else row_values,
+                    existing=stored,
+                )
     columns, custom = spec.split_storage(validated)
     doc = {**current, **columns, **custom}
     await validate_kernel_document(
