@@ -523,7 +523,7 @@ describe("<FormView> Discard", () => {
     await edit(user);
     await user.click(button("Discard"));
     expect(field("Item row 1")).toHaveValue("Nut");
-    expect(screen.queryByLabelText("Item row 2")).not.toBeInTheDocument();
+    expect(screen.queryByDisplayValue("Screw")).not.toBeInTheDocument();
     expect(unsaved()).not.toBeInTheDocument();
     expect(await nextWrite(user, backend)).toMatchObject({ lines: [{ item: "Nut" }], version: 2 });
   });
