@@ -1,0 +1,32 @@
+# yaml-language-server: $schema=../../../../schemas/table.schema.json
+# First a preview with a content hash and the confirmation to type, then an
+# irreversible run.
+table: compliance.anonymization_run
+description: One anonymization, from preview to result; only Tenant Admins reach it
+columns:
+  - { name: requested_by, type: uuid, required: true }
+  - { name: scope, type: json, default: {} }
+  - { name: preview, type: json }
+  - { name: preview_hash, type: data }
+  - { name: confirmation, type: data }
+  - name: status
+    type: select
+    options: { choices: [preview, running, done, failed, cancelled] }
+    default: preview
+  - { name: cancel_requested, type: check }
+  - { name: result, type: json }
+  - { name: error, type: text }
+  - { name: created_at, type: datetime, required: true }
+  - { name: updated_at, type: datetime, required: true }
+  - { name: expires_at, type: datetime, required: true }
+  - { name: finished_at, type: datetime }
+checks:
+  - name: ck_anonymization_run_scope_object
+    expression: jsonb_typeof(scope) = 'object'
+  - name: ck_anonymization_run_preview_object
+    expression: preview IS NULL OR jsonb_typeof(preview) = 'object'
+  - name: ck_anonymization_run_result_object
+    expression: result IS NULL OR jsonb_typeof(result) = 'object'
+indexes:
+  - name: ix_anonymization_run_tenant_status
+    columns: [status, { column: created_at, descending: true }]

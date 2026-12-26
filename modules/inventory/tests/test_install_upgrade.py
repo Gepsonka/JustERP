@@ -60,9 +60,8 @@ async def install_tenant() -> AsyncIterator[dict[str, Any]]:
         )
         yield {"tenant_id": tenant_id, "user_id": user_id}
     finally:
-        for table in ("stock_entry_line", "stock_entry", "item", "warehouse"):
+        for table in ("reorder_state", "stock_entry_line", "stock_entry", "item", "warehouse"):
             await admin.execute(f"DELETE FROM inventory.{table} WHERE tenant_id = $1", tenant_id)
-        await admin.execute("DELETE FROM inventory.reorder_state WHERE tenant_id = $1", tenant_id)
         await admin.execute("DELETE FROM events.outbox WHERE tenant_id = $1", tenant_id)
         await admin.execute("DELETE FROM meta.tenant_module WHERE tenant_id = $1", tenant_id)
         await admin.execute('DELETE FROM core."user" WHERE id = $1', user_id)

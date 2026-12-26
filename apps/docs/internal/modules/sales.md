@@ -38,13 +38,11 @@ masterdata.currency` and `printing.formats` (both `skip`), the stable `api_prefi
   The loader rejects cross-module rows, so the sales roles reach the
   CRM and inventory masters through role composition (Sales User +
   Stock User), never through widened grants.
-- `migrations/` — `0001_init.sql` (seven tables through
-  `core.create_entity_table`, status and range checks, lookup
-  indexes). New tables are never touched by platform migrations.
-- `demo/` — `quotations.yaml`: one header-only draft. The raw demo
-  loader cannot express link UUIDs or child rows (like the inventory
-  lineless stock entry), so the quote ships without customer and lines;
-  the API requires both on every write.
+- `migrations/` — `0001_init.sql`, generated from the entity metadata by
+  `erp db revision`. The order's customer, the note's warehouse and every other
+  link are foreign keys: what a document names cannot be deleted (409).
+- `demo/` — `quotations.yaml`: one draft for a demo CRM customer. The loader
+  inserts no child rows, so its lines are added in the app.
 - `src/erp_sales/` — `pricing.py` (`sales.pricing` default),
   `totals.py` (Decimal math), `controllers.py` (owner controllers),
   `documents.py` (post-write recalculation plus delivery tracking),

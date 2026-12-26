@@ -505,8 +505,10 @@ async def test_atomic_one_time_download(seed: dict[str, Any]) -> None:
         # Row level: three racing claims admit exactly one winner.
         job2 = await admin.fetchrow(
             "INSERT INTO compliance.export_job"
-            " (tenant_id, kind, status, requested_by, expires_at, max_downloads)"
-            " VALUES ($1, 'full', 'done', $2, now() + interval '1 hour', 1) RETURNING id",
+            " (tenant_id, kind, status, requested_by, expires_at, max_downloads,"
+            "  created_at, updated_at)"
+            " VALUES ($1, 'full', 'done', $2, now() + interval '1 hour', 1, now(), now())"
+            " RETURNING id",
             tenant_a["tenant_id"],
             tenant_a["user_id"],
         )

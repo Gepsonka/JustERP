@@ -51,23 +51,24 @@ Validated by `schemas/entity.schema.json`, which refuses unknown keys, then
 normalized by the sync (`_normalize_field`). The entity key is always `Module.Entity`
 (`quality.QualityCheck`).
 
-| Field           | Type     | What it does                                                                                                                                                |
-| --------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `entity`        | string   | Document type name (PascalCase by convention)                                                                                                               |
-| `module`        | string   | Owning module (must match the manifest)                                                                                                                     |
-| `table`         | string   | Physical table as `schema.table` (schema ≈ module name)                                                                                                     |
-| `label`         | string   | Human-readable label                                                                                                                                        |
-| `submittable`   | boolean  | Enables draft → submitted lifecycle (`submit`/`cancel`)                                                                                                     |
-| `singleton`     | boolean  | At most one row; edited via the settings endpoints                                                                                                          |
-| `attachments`   | boolean  | Show the plain **Attachments** section on the document form (§20); files live in `core.attachment`, never on the document row                               |
-| `ledger`        | object   | Append-only ledger declaration (see [Ledgers](ledgers.md)): `{dimensions, amounts, allow_negative?}`; the table holds entries, never balances               |
-| `tree`          | object   | Hierarchical declaration (see [Tree entities](trees.md)): `{parent, max_depth?}`; the table is a guarded tree, queried with `descendant_of` / `ancestor_of` |
-| `naming`        | object   | `{series, gap_free?}`: series with exactly one `#...#` counter run, optional `.YYYY.` / `.MM.` date tokens, `{field}` interpolation                         |
-| `title_field`   | string   | Field shown as the document title                                                                                                                           |
-| `search_fields` | string[] | Fields the search endpoint matches                                                                                                                          |
-| `fields`        | object[] | Field definitions (below)                                                                                                                                   |
-| `checks`        | object[] | `{name, expression}`: conditions over the row's own columns (see [Database schema](#database-schema))                                                       |
-| `indexes`       | object[] | `{name, columns, unique?, where?}`: extra indexes (see [Database schema](#database-schema))                                                                 |
+| Field              | Type     | What it does                                                                                                                                                |
+| ------------------ | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `entity`           | string   | Document type name (PascalCase by convention)                                                                                                               |
+| `module`           | string   | Owning module (must match the manifest)                                                                                                                     |
+| `table`            | string   | Physical table as `schema.table` (schema ≈ module name)                                                                                                     |
+| `label`            | string   | Human-readable label                                                                                                                                        |
+| `submittable`      | boolean  | Enables draft → submitted lifecycle (`submit`/`cancel`)                                                                                                     |
+| `singleton`        | boolean  | At most one row; edited via the settings endpoints                                                                                                          |
+| `attachments`      | boolean  | Show the plain **Attachments** section on the document form (§20); files live in `core.attachment`, never on the document row                               |
+| `ledger`           | object   | Append-only ledger declaration (see [Ledgers](ledgers.md)): `{dimensions, amounts, allow_negative?}`; the table holds entries, never balances               |
+| `tree`             | object   | Hierarchical declaration (see [Tree entities](trees.md)): `{parent, max_depth?}`; the table is a guarded tree, queried with `descendant_of` / `ancestor_of` |
+| `naming`           | object   | `{series, gap_free?}`: series with exactly one `#...#` counter run, optional `.YYYY.` / `.MM.` date tokens, `{field}` interpolation                         |
+| `title_field`      | string   | Field shown as the document title                                                                                                                           |
+| `search_fields`    | string[] | Fields the search endpoint matches                                                                                                                          |
+| `fields`           | object[] | Field definitions (below)                                                                                                                                   |
+| `checks`           | object[] | `{name, expression}`: conditions over the row's own columns (see [Database schema](#database-schema))                                                       |
+| `internal_columns` | object[] | Columns no user sees (see [Columns and tables without a field](#columns-and-tables-without-a-field))                                                        |
+| `indexes`          | object[] | `{name, columns, unique?, where?}`: extra indexes (see [Database schema](#database-schema))                                                                 |
 
 Field flags (`_normalize_field`):
 
@@ -87,7 +88,7 @@ Field flags (`_normalize_field`):
 | `in_list_view` / `in_filter`    | boolean | `false`                                            | Shown in lists / offered as a filter                                              |
 | `ignore_user_permissions`       | boolean | `false`                                            | _(link)_ exempt from User Permission scoping                                      |
 | `on_delete`                     | string  | `restrict`                                         | _(link)_ `restrict`, `cascade` or `set_null` when the linked record is deleted    |
-| `column`                        | mapping | —                                                  | `{default, nullable}` where the database column differs from the field            |
+| `column`                        | mapping | —                                                  | `{default, nullable, type}` where the database column differs from the field      |
 
 Field types: `data`, `text`, `long_text`, `rich_text`, `int`, `decimal`,
 `currency`, `percent`, `quantity`, `check`, `date`, `datetime`, `time`,
@@ -248,25 +249,27 @@ Every table gets the platform columns (`id`, `tenant_id`, `name`, `docstatus`,
 default indexes; a child table (`is_child: true`) adds its parent linkage and
 is deleted with its parent. A field becomes:
 
-| In the YAML                                            | In the database                                                              |
-| ------------------------------------------------------ | ---------------------------------------------------------------------------- |
-| `data`, `text`, `long_text`, `rich_text`, `select`     | `text`                                                                       |
-| `multi_select`                                         | `text[]`                                                                     |
-| `int`                                                  | `bigint`                                                                     |
-| `decimal`, `currency`, `percent`, `quantity`           | `numeric`                                                                    |
-| `check`                                                | `boolean not null`, `false` unless `default` says otherwise                  |
-| `date`, `datetime`, `time`                             | `date`, `timestamptz`, `time`                                                |
-| `link`, `dynamic_link`                                 | `uuid`                                                                       |
-| `json`                                                 | `jsonb`                                                                      |
-| `table`, `attachment`, `image`, `computed`             | no column                                                                    |
-| `required: true`                                       | `NOT NULL`                                                                   |
-| `default` (not for dates, times and links)             | `DEFAULT ... NOT NULL`                                                       |
-| `options.choices`                                      | a `CHECK`                                                                    |
-| `unique: true`                                         | a unique index per tenant that ignores deleted rows                          |
-| `link` to this module, the kernel, or one in `depends` | a foreign key that includes the tenant, with an index                        |
-| `link` to a module behind a `uses` feature             | no foreign key: the module may be absent, so only the engine checks the link |
+| In the YAML                                            | In the database                                                               |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------- |
+| `data`, `text`, `long_text`, `rich_text`, `select`     | `text`                                                                        |
+| `multi_select`                                         | `text[]`                                                                      |
+| `int`                                                  | `bigint`                                                                      |
+| `decimal`, `currency`, `percent`, `quantity`           | `numeric`                                                                     |
+| `check`                                                | `boolean not null`, `false` unless `default` says otherwise                   |
+| `date`, `datetime`, `time`                             | `date`, `timestamptz`, `time`                                                 |
+| `link`, `dynamic_link`                                 | `uuid`                                                                        |
+| `json`                                                 | `jsonb`                                                                       |
+| `table`, `attachment`, `image`, `computed`             | no column                                                                     |
+| `required: true`                                       | `NOT NULL`                                                                    |
+| `default` (not for dates, times and links)             | `DEFAULT ... NOT NULL`                                                        |
+| `options.choices`                                      | a `CHECK`                                                                     |
+| `decimal`, `currency`, `percent`, `quantity`           | also a `CHECK` that refuses NaN and Infinity                                  |
+| `unique: true`                                         | a unique index per tenant that ignores deleted rows                           |
+| `link` to this module, the kernel, or one in `depends` | a foreign key that includes the tenant, with an index `(tenant_id, link, id)` |
+| `link` to a module behind a `uses` feature             | no foreign key: the module may be absent, so only the engine checks the link  |
 
-A link to any other module fails the build. `on_delete` says what deleting the
+A link to any other module fails the build, and so does a link to a child table:
+store the row's id in a `data` field with `column: { type: uuid }` instead. `on_delete` says what deleting the
 linked record does: `restrict` (default: refused with a 409), `cascade` or
 `set_null`.
 
@@ -290,6 +293,10 @@ fields:
     default: Business
     column: { default: null } # the form suggests it, the column may stay empty
 
+  - name: source_id
+    type: data
+    column: { type: uuid } # holds the id of a record that `link` cannot name
+
 checks:
   - name: ck_order_due_date
     expression: due_date IS NULL OR due_date >= order_date
@@ -310,7 +317,67 @@ copied into the migration, which the SQL linter checks. Options, defaults and ex
 or other control characters inside a text. A `table` field needs a child entity
 of the same module. The single-field indexes behind lists and filters are not listed
 here: the platform creates them for `in_list_view`, `in_filter` and
-`search_fields`.
+`search_fields`. A link with a foreign key needs none of its own either way: the
+index of the foreign key serves the filter too.
+
+A column that must be set but is not `required` in the form says
+`column: { nullable: false }`. A time the server sets, such as `imported_at`,
+takes no database default: set it in Python (`NOW`, or a before-write hook for a `read_only` field).
+
+### Columns and tables without a field
+
+Make a column a field whenever a user may see it; one that only the server
+fills is a `read_only` field. What no user may see is declared for the
+database alone, in one of two places.
+
+**A column of an entity's table** goes under `internal_columns`. The engine
+never shows, filters, exports or writes it; the module's own code does:
+
+```yaml
+internal_columns:
+  - { name: format_id, type: link, target: printing.PrintFormat, required: true }
+  - { name: document_snapshot, type: json, default: {} }
+  - { name: requested_by, type: uuid }
+```
+
+**A table that is no entity** (a job record, a log, a secret) gets a file of its
+own, `metadata/tables/<name>.yaml`, validated by `schemas/table.schema.json`:
+
+```yaml
+# metadata/tables/webhook_secret.yaml
+table: webhooks.webhook_secret
+description: Encrypted signing secrets, apart from the subscription so that no read API returns them
+primary_key: [subscription_id]
+columns:
+  - name: subscription_id
+    type: link
+    target: webhooks.WebhookSubscription
+    required: true
+    on_delete: cascade
+  - { name: secret_cipher, type: text, required: true }
+  - { name: created_at, type: datetime, required: true }
+```
+
+| Key                 | What it does                                                                                                 |
+| ------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `table`             | `schema.table`; the schema is the module                                                                     |
+| `description`       | What it holds and why it is not an entity                                                                    |
+| `columns`           | The columns, as under `internal_columns`                                                                     |
+| `primary_key`       | Key columns after `tenant_id`; without it the table gets a generated `id`                                    |
+| `document`          | `true` gives the standard columns, keys and indexes of an entity table (`name`, `docstatus`, `version`, ...) |
+| `checks`, `indexes` | As on an entity                                                                                              |
+
+A column takes `name`, `type`, `required`, `default`, `options.choices`,
+`target`, `on_delete` and `description`. `default` is the database's default, and
+makes the column `NOT NULL`. Besides the field types with a column there are
+`uuid` (an id without a foreign key), `uuid_list` and `binary`. Say in a comment
+why such an id is no `link`; the id of a user needs none, because no link can
+name a user. `date`, `datetime`, `time`, `link` and `uuid` columns take no
+`default`: set them in Python. A key that means nothing for the type is refused:
+`target` and `on_delete` belong to `link`, `options` to selects, and a `select`
+needs `options.choices`. A `link` may name an entity, or a table the same module declares
+(`target: notifications.notification`). A plain table has `tenant_id` and its key,
+nothing else: its key is `(tenant_id, id)`, or `(tenant_id, <primary_key>)`.
 
 ## Migrations (`migrations/*.sql`)
 
@@ -328,7 +395,14 @@ The commands compare the two on a temporary database on the server
 `DATABASE_URL` names. Review the file before you commit it: the generator
 cannot tell a renamed field from a dropped and an added one, nor fill a new
 required column, and marks such steps with a `REVIEW` comment. Finish them by hand, remove the comment and run `erp db check` again. Migrations hold plain DDL and data
-statements: tables, constraints and indexes, no functions or triggers.
+statements: tables, constraints and indexes, no functions or triggers. A module
+without tables has no `migrations/` directory.
+
+Do not drop or rename a table that another module links to in one step: on a new
+installation your migrations run before the other module's, whose first one
+still names the old table. Add the new table, let the other module move its link
+in a release that depends on yours, and drop the old one after that. `erp db
+check` fails when the order is wrong.
 
 The platform verifies every migration's checksum before applying any of them
 and records each application in the module-migration ledger. Expand/contract
@@ -344,7 +418,10 @@ it is missing).
 
 Sample rows loaded once per tenant when installing with
 `erp tenant create --with-sample-data` (see the CRM module's
-`demo/customers.yaml` for the format).
+`demo/customers.yaml` for the format). A link names its record by title
+(`supplier: Acme Steel Supply`). The record must be loaded before: files load in
+name order (`01_suppliers.yaml`, `02_orders.yaml`), modules in dependency order.
+Child rows cannot be given.
 
 ## Backend package (`backend/`)
 

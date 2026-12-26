@@ -56,9 +56,10 @@ export, then delete — in that order.
 Every entity table carries the engine's default access-path indexes
 (`(tenant_id, id)` for keyset paging, `(tenant_id, modified_at)` for the
 default sort, one `(tenant_id, column, id)` per sortable `in_list_view` /
-search column; [ADR 0006](../adr/0006-index-management.md)). New tables get
-them from `core.create_entity_table`; module upgrades re-ensure them in the
-metadata sync.
+search column; [ADR 0006](../adr/0006-index-management.md)). The
+generated module migrations hold the first two and the index of every foreign
+key; the metadata sync adds the rest, and skips a link that already has its
+index.
 
 ### Adding an index online on a big tenant
 

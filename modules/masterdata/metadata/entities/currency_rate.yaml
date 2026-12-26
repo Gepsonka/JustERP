@@ -40,3 +40,19 @@ fields:
     type: data
     label: Source
     in_list_view: true
+
+checks:
+  - name: ck_currency_rate_positive
+    expression: rate > 0
+  - name: ck_currency_rate_pair
+    expression: from_currency <> to_currency
+
+indexes:
+  # One quote per pair and day; a removed quote can be entered again.
+  - name: uq_currency_rate_pair_day
+    columns: [from_currency, to_currency, rate_date]
+    unique: true
+    where: deleted_at IS NULL
+  # The rate lookup: the latest quote of a pair on or before a day.
+  - name: ix_currency_rate_lookup
+    columns: [from_currency, to_currency, { column: rate_date, descending: true }]

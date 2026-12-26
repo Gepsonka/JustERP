@@ -1,0 +1,49 @@
+# yaml-language-server: $schema=../../../../schemas/table.schema.json
+# Uploads and results live on the row, with a size cap, until files move to the
+# attachment store. Rows expire after `RESULT_TTL_DAYS`.
+table: import_export.transfer_job
+description: One import or export, its files and its progress; only its own API reads it
+columns:
+  - { name: kind, type: select, options: { choices: [import, export] }, required: true }
+  - { name: entity_key, type: data, required: true }
+  - name: status
+    type: select
+    options: { choices: [preview, pending, running, done, failed, expired] }
+    default: preview
+  - { name: requested_by, type: uuid, required: true }
+  - { name: params, type: json, default: {} }
+  - { name: file_name, type: data }
+  - { name: content_type, type: data }
+  - { name: file_data, type: binary }
+  - { name: result_name, type: data }
+  - { name: result_type, type: data }
+  - { name: result_data, type: binary }
+  - { name: total_rows, type: int, default: 0 }
+  - { name: done_rows, type: int, default: 0 }
+  - { name: failed_rows, type: int, default: 0 }
+  - { name: summary, type: json, default: {} }
+  - { name: expires_at, type: datetime, required: true }
+  - { name: created_at, type: datetime, required: true }
+  - { name: updated_at, type: datetime, required: true }
+checks:
+  - name: ck_transfer_job_entity_key_length
+    expression: char_length(entity_key) BETWEEN 1 AND 300
+  - name: ck_transfer_job_params_object
+    expression: jsonb_typeof(params) = 'object'
+  - name: ck_transfer_job_summary_object
+    expression: jsonb_typeof(summary) = 'object'
+  - name: ck_transfer_job_file_size
+    expression: file_data IS NULL OR octet_length(file_data) <= 10 * 1024 * 1024
+  - name: ck_transfer_job_result_size
+    expression: result_data IS NULL OR octet_length(result_data) <= 25 * 1024 * 1024
+  - name: ck_transfer_job_total_rows_nonnegative
+    expression: total_rows >= 0
+  - name: ck_transfer_job_done_rows_nonnegative
+    expression: done_rows >= 0
+  - name: ck_transfer_job_failed_rows_nonnegative
+    expression: failed_rows >= 0
+indexes:
+  - name: ix_transfer_job_recent
+    columns: [{ column: created_at, descending: true }]
+  - name: ix_transfer_job_status
+    columns: [status]

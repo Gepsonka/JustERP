@@ -51,3 +51,11 @@ def test_map_db_error_keeps_guard_words() -> None:
     )
     assert isinstance(mapped, errors.ValidationError)
     assert "account is disabled" in str(mapped)
+
+
+def test_map_db_error_says_a_link_is_gone() -> None:
+    mapped = rules.map_db_error(
+        asyncpg.ForeignKeyViolationError('insert on table "gl_entry" violates "fk_x"'),
+        voucher="GL voucher",
+    )
+    assert str(mapped) == "Invalid GL voucher: a linked account or fiscal year no longer exists"

@@ -379,7 +379,7 @@ async def match_statement_line(
     """Match one line to a submitted payment, locking both rows first."""
     payment = await connection.fetchrow(
         "SELECT * FROM payments.payment_entry"
-        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL FOR UPDATE",
+        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL FOR NO KEY UPDATE",
         payment_entry_id,
         tenant_id,
     )

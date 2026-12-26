@@ -9,6 +9,7 @@ retained earnings, and reopening is explicit.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from decimal import Decimal
 from typing import Any
@@ -305,3 +306,45 @@ async def test_the_year_close_posts_its_entry_under_a_journal_workflow(
     finally:
         await admin.execute("DELETE FROM meta.customization WHERE tenant_id = $1", tenant_id)
         await admin.close()
+
+
+async def test_year_close_and_reopen_do_not_wait_for_a_foreign_key(
+    accounting_tenants: dict[str, Any],
+) -> None:
+    """A document written for the year holds ``KEY SHARE`` on it: no reason to wait."""
+    admin_app = app_for(accounting_tenants["users"]["admin"], ("Tenant Admin",))
+    manager_app = app_for(accounting_tenants["users"]["manager"], ("Accounts Manager",))
+    retained = await create_doc(
+        admin_app,
+        ACCOUNT,
+        {"account_code": "K-3200", "account_name": "Retained", "root_type": "Equity"},
+    )
+    year = await create_doc(
+        admin_app, YEAR, {"year_name": "FY26", "start_date": "2026-01-01", "end_date": "2026-12-31"}
+    )
+    generated = await api_request(
+        manager_app, "POST", f"/api/v1/accounting/periods/generate?fiscal_year={year['id']}"
+    )
+    assert generated.status_code == 200, generated.text
+    periods = await api_request(
+        admin_app, "GET", f"/api/v1/resource/{PERIOD}?limit=100&order_by=start_date"
+    )
+    for period in periods.json()["items"]:
+        closed = await api_request(
+            manager_app, "POST", f"/api/v1/accounting/periods/{period['id']}/close"
+        )
+        assert closed.status_code == 200, closed.text
+    base = f"/api/v1/accounting/years/{year['id']}"
+    other = await asyncpg.connect(ADMIN_DSN)
+    try:
+        for step in (f"close?retained_earnings_account={retained['id']}", "reopen"):
+            async with other.transaction():
+                await other.fetch(
+                    "SELECT 1 FROM accounting.fiscal_year WHERE id = $1 FOR KEY SHARE", year["id"]
+                )
+                done = await asyncio.wait_for(
+                    api_request(manager_app, "POST", f"{base}/{step}"), timeout=5
+                )
+            assert done.status_code == 200, (step, done.text)
+    finally:
+        await other.close()

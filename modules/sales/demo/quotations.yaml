@@ -1,13 +1,12 @@
 # Demo quotation loaded by `erp tenant create --with-sample-data`.
-# The loader inserts parent rows only and cannot express link UUIDs or
-# child rows (format: see `modules/crm/demo/customers.yaml`), so this is
-# a header-only draft: open it in the app, pick one of the demo CRM
-# customers, add lines against the demo inventory items, and convert it
-# once accepted. `customer` stays empty here for the same reason; the API
-# requires it on every write.
+# The loader inserts parent rows only (format: see
+# `modules/crm/demo/customers.yaml`), so this is a draft without lines: open
+# it in the app, add lines against the demo inventory items, and convert it
+# once accepted. `customer` names a demo CRM customer by its title.
 entity: sales.Quotation
 rows:
-  - valid_until: 2027-06-30
+  - customer: Acme Manufacturing
+    valid_until: 2027-06-30
     currency_code: USD
     status: Draft
-    notes: Demo quote — pick a customer, add lines, send and accept it, then make the order.
+    notes: Demo quote — add lines, send and accept it, then make the order.

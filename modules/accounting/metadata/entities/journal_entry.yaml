@@ -46,3 +46,7 @@ fields:
     type: table
     target: accounting.JournalEntryLine
     label: Lines
+
+indexes:
+  - name: ix_journal_entry_posting_date
+    columns: [posting_date]

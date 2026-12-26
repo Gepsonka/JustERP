@@ -40,3 +40,11 @@ fields:
   - name: amount
     type: currency
     label: Amount
+
+checks:
+  - name: ck_quotation_line_qty_positive
+    expression: qty > 0
+  - name: ck_quotation_line_discount_range
+    expression: discount_percent >= 0 AND discount_percent <= 100
+  - name: ck_quotation_line_tax_range
+    expression: tax_rate >= 0 AND tax_rate <= 100

@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=../../../../schemas/entity.schema.json
-# Address: linked to a Customer or a Contact (at least one; migration
-# 0002 enforces it with `ck_address_target`). `country_code` stays a
+# Address: linked to a Customer or a Contact (at least one:
+# the check `ck_address_target` below). `country_code` stays a
 # plain ISO code text field: when the optional masterdata module ships
 # a Country entity, a `uses` of `masterdata.country` can upgrade it to
 # a link without touching this entity's columns.

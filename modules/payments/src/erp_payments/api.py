@@ -435,7 +435,7 @@ async def create_payment_from_line(
     engine = _engine(ctx, tx, registries)
     line = await tx.connection.fetchrow(
         "SELECT * FROM payments.bank_statement_line"
-        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL FOR UPDATE",
+        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL FOR NO KEY UPDATE",
         line_id,
         engine.tenant_id,
     )

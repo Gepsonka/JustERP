@@ -1417,6 +1417,24 @@ def test_links_to_undeclared_modules_fail_the_build(
         check_metadata(fetched)
 
 
+def test_links_of_a_table_without_an_entity_fail_the_build(tmp_path: Path) -> None:
+    """``metadata/tables`` follow the same rule as entities (issue #365)."""
+    shutil.copytree(repo_root() / "schemas", tmp_path / "schemas")
+    base = tmp_path / "modules"
+    write_module(base, "clients", entities={"client.yaml": "entity: Client\nmodule: clients\n"})
+    write_module(base, "notes")
+    table = base / "notes" / "metadata" / "tables" / "log.yaml"
+    table.parent.mkdir(parents=True)
+    link = "  - { name: ref, type: link, target: clients.Client }\n"
+    table.write_text("table: notes.log\ndescription: A log\ncolumns:\n" + link)
+    fetched = _fetched(base, "clients", "notes")
+    with pytest.raises(BuildError, match=r"notes\.log\.ref: links to 'clients\.Client'"):
+        check_metadata(fetched)
+    table.write_text("table: notes.log\n")
+    with pytest.raises(BuildError, match=r"notes/metadata/tables/log\.yaml.*'description'"):
+        check_metadata(fetched)
+
+
 def _fetched(modules_dir: Path, *names: str) -> dict[str, FetchedModule]:
     """Fetched-module stubs for collision checks (manifests come from disk)."""
     return {
