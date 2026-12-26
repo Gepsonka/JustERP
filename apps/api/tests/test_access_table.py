@@ -42,6 +42,8 @@ PARTY, DOC, LINE = "t415m.Party", "t415m.Doc", "t415m.Line"
 type Grant = Literal["none", "all", "own"]
 type Share = Literal["no", "read", "pass", "full"]
 type Rule = Literal["no", "read", "write", "both"]
+#: What a role with every other right lacks: a grant on the rows, or level 0 on the document.
+type Gap = Literal["nothing", "row read", "row write", "level-0 write"]
 GRANTS: tuple[Grant, ...] = ("none", "all", "own")
 SHARES: tuple[Share, ...] = ("no", "read", "full")
 ON_OFF = (False, True)
@@ -71,6 +73,8 @@ _FIELDS: dict[str, list[dict[str, Any]]] = {
     LINE: [
         {"name": "qty", "type": "int"},
         {"name": "cost", "type": "int", "permlevel": 1},
+        {"name": "memo", "type": "data", "storage": "custom"},
+        {"name": "hint", "type": "data", "storage": "custom", "permlevel": 1},
     ],
 }
 _COLUMNS = {
@@ -91,6 +95,22 @@ _CARRIED: dict[Share, tuple[str, ...]] = {
 
 def _role(read: Grant, act: Grant) -> str:
     return f"T415 {read}/{act}"
+
+
+def _lacking(gap: Gap) -> str:
+    return _role("all", "all") if gap == "nothing" else f"T415 without {gap}"
+
+
+def _missing(gap: Gap, share: Share, right: str) -> str | None:
+    """What keeps a role with this gap from giving ``right`` away, unless a share fills it.
+
+    A share opens every base field of the document and of its rows.
+    """
+    if gap == "row read" and share == "no":
+        return f"read access to {LINE}"
+    if gap in ("row write", "level-0 write") and right == "write" and share != "full":
+        return f"write access to {LINE if gap == 'row write' else DOC}"
+    return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,7 +188,7 @@ async def _build(admin: asyncpg.Connection) -> None:
                 entity,
                 item["name"],
                 item["type"],
-                "virtual" if item["type"] == "table" else "column",
+                "virtual" if item["type"] == "table" else item.get("storage", "column"),
                 item.get("permlevel", 0),
             )
     for entity in _FIELDS:
@@ -176,6 +196,11 @@ async def _build(admin: asyncpg.Connection) -> None:
         await _grant(admin, entity, ADMIN, "read", "write", level=1)
     await _grant(admin, DOC, DOCS_ONLY, "read")
     await _grant(admin, LINE, ROWS_ONLY, "read")
+    for gap in ("row read", "row write", "level-0 write"):
+        await _grant(admin, DOC, _lacking(gap), "read", "submit", "share")
+        await _grant(admin, DOC, _lacking(gap), "write", level=1 if gap == "level-0 write" else 0)
+        row_rights = [right for right in ("read", "write") if gap != f"row {right}"]
+        await _grant(admin, LINE, _lacking(gap), *row_rights)
     for read, act in itertools.product(GRANTS, GRANTS):
         role = _role(read, act)
         for entity in (DOC, LINE):
@@ -270,6 +295,21 @@ class World:
             self.user,
             *(right in carried for right in ("write", "submit", "share")),
         )
+
+    async def attach(self, entity: str, target: UUID | None, *, pending: bool = False) -> UUID:
+        """One stored file of a document or row, or an upload nothing claimed yet."""
+        file_id: UUID = await self.admin.fetchval(
+            "INSERT INTO core.attachment (tenant_id, parent_entity, parent_id, filename,"
+            " content_type, size_bytes, storage_key, status, uploaded_by, attached_at)"
+            " VALUES ($1, $2, $3, 'a', 'text/plain', 1, $4, $5, $6, now()) RETURNING id",
+            self.tenant_id,
+            entity,
+            target,
+            uuid.uuid4().hex,
+            "pending" if pending else "attached",
+            self.boss,
+        )
+        return file_id
 
     async def configure(
         self,
@@ -524,29 +564,176 @@ async def test_removing_files_asks_the_same(world: World) -> None:
     for rule_ok, share, expected in cases:
         doc = Traits(mine=False, rule_ok=rule_ok, permitted=True, share=share)
         for entity, target in zip((DOC, LINE), await world.add(doc), strict=True):
-            file_id = await world.admin.fetchval(
-                "INSERT INTO core.attachment (tenant_id, parent_entity, parent_id, filename,"
-                " content_type, size_bytes, storage_key, status, uploaded_by, attached_at)"
-                " VALUES ($1, $2, $3, 'a', 'text/plain', 1, $4, 'attached', $5, now())"
-                " RETURNING id",
-                world.tenant_id,
-                entity,
-                target,
-                uuid.uuid4().hex,
-                world.boss,
-            )
+            file_id = await world.attach(entity, target)
             answer = await api_request(
                 world.app(role), "DELETE", f"/api/v1/resource/{entity}/attachments/{file_id}"
             )
             assert answer.status_code == expected, (entity, doc, answer.text)
 
 
-@pytest.mark.parametrize("act", GRANTS)
-@pytest.mark.parametrize("read", GRANTS)
-async def test_passing_a_document_on(world: World, read: Grant, act: Grant) -> None:
+_FILE_ROUTES = (("GET", ""), ("DELETE", ""), ("POST", "/finalize"))
+
+
+async def test_ids_of_hidden_files_and_shares_answer_like_unknown_ids(world: World) -> None:
+    """Whatever the role may do with other documents, for documents and rows alike."""
+    await world.configure(rule="read", permission=False)
+    hidden, row = await world.add(Traits(mine=False, rule_ok=False, permitted=True, share="no"))
+
+    async def answer(app: FastAPI, method: str, path: str, wanted: UUID) -> tuple[int, str]:
+        body: dict[str, Any] = {"json": {}} if method == "POST" else {}
+        response = await api_request(app, method, path.format(id=wanted), **body)
+        return response.status_code, response.text.replace(str(wanted), "ID")
+
+    share_id = await world.admin.fetchval(
+        "INSERT INTO core.doc_share (tenant_id, entity_key, document_id, shared_with_user_id)"
+        " VALUES ($1, $2, $3, $4) RETURNING id",
+        world.tenant_id,
+        DOC,
+        hidden,
+        world.boss,
+    )
+    asked = [("DELETE", "/api/v1/shares/{id}", share_id)]
+    for (entity, target), (method, suffix) in itertools.product(
+        ((DOC, hidden), (LINE, row), (DOC, None)), _FILE_ROUTES
+    ):
+        if target is None and method != "POST":
+            continue  # An upload nothing claimed yet can only be finalized.
+        file_id = await world.attach(entity, target, pending=method == "POST")
+        path = f"/api/v1/resource/{entity}/attachments/{{id}}{suffix}"
+        asked.append((method, path, file_id))
+    for role in (_role("all", "all"), _role("all", "none"), _role("none", "none")):
+        app = world.app(role)
+        for method, path, existing in asked:
+            if role == _role("all", "all") and existing == asked[-1][2]:
+                continue  # They may add documents, so the unclaimed upload is theirs to use.
+            found = await answer(app, method, path, existing)
+            unknown = await answer(app, method, path, uuid.uuid4())
+            assert found == unknown, (role, method, path)
+            assert found[0] == 404
+
+
+async def _reach(world: World, app: FastAPI, document_id: UUID, row_id: UUID) -> set[str]:
+    """Every field and row the user can read or write there, found out by trying."""
+    path = f"/api/v1/resource/{DOC}/{document_id}"
+    found: set[str] = set()
+
+    async def save(what: str, **changes: Any) -> None:
+        version = await world.admin.fetchval(
+            "SELECT version FROM t415m.doc WHERE id = $1", document_id
+        )
+        saved = await api_request(app, "PATCH", path, json={"version": version, **changes})
+        assert saved.status_code in (200, 400, 403), saved.text
+        if saved.status_code == 200:
+            found.add(f"write {what}")
+
+    shown = await api_request(app, "GET", path)
+    assert shown.status_code == 200, shown.text
+    document = shown.json()
+    found |= {f"read {name}" for name in document}
+    lines = [document.get("lines", []), []]
+    alone = await api_request(app, "GET", f"/api/v1/resource/{LINE}/{row_id}")
+    if alone.status_code == 200:
+        lines[1].append(alone.json())
+    for line in itertools.chain(*lines):
+        found |= {f"read lines.{name}" for name in line}
+    for name in ("note", "secret"):
+        await save(name, **{name: "new"})
+    same = {"id": str(row_id)}
+    for name, value in (("qty", 1), ("cost", 1)):
+        await save(f"lines.{name}", lines=[{**same, name: value}])
+    await save("more lines", lines=[same, {}])
+    await save("no lines", lines=[])
+    uploaded = await api_request(
+        app,
+        "POST",
+        f"{path}/attachments/uploads",
+        json={"filename": "x.txt", "size": 1, "content_type": "text/plain"},
+    )
+    if uploaded.status_code == 201:
+        found.add("write files")
+    return found
+
+
+@pytest.mark.parametrize(
+    ("doc_read_level", "doc_write"),
+    [(0, "none"), (0, "all"), (0, "own"), (0, "level 1"), (1, "all")],
+)
+async def test_no_share_opens_more_than_the_sharer_had(
+    world: World, doc_read_level: int, doc_write: str
+) -> None:
+    """Before and after, for uneven grants on document and rows.
+
+    Each kind of share is first put into the database, to see whether it opens
+    anything to its own sharer. The API must refuse exactly the ones that do.
+    """
+    wrong: list[str] = []
+    refused = 0
+    grants = list(itertools.product((None, 0), (None, 0, 1)))
+    for number, (row_read, row_write) in enumerate(grants):
+        role = f"T415 uneven {number}"
+        await _grant(world.admin, DOC, role, "share")
+        await _grant(world.admin, DOC, role, "read", level=doc_read_level)
+        if doc_write != "none":
+            level = 1 if doc_write == "level 1" else 0
+            await _grant(world.admin, DOC, role, "write", own=doc_write == "own", level=level)
+        for right, row_level in (("read", row_read), ("write", row_write)):
+            if row_level is not None:
+                await _grant(world.admin, LINE, role, right, level=row_level)
+    await world.configure(rule="write", permission=False)
+    first_no_share: tuple[Share, ...] = ("no", "read")
+    for number, (row_read, row_write) in enumerate(grants):
+        app = world.app(f"T415 uneven {number}")
+        for (mine, rule_ok), had in itertools.product(
+            ((True, True), (True, False), (False, True)), first_no_share
+        ):
+            doc = Traits(mine, rule_ok, True, had)
+            before = await _reach(world, app, *await world.add(doc))
+            for can_write in ON_OFF:
+                document_id, row_id = await world.add(doc)
+                given = await api_request(
+                    app,
+                    "POST",
+                    "/api/v1/shares",
+                    json={
+                        "entity_key": DOC,
+                        "document_id": str(document_id),
+                        "can_write": can_write,
+                    },
+                )
+                assert given.status_code in (201, 403), given.text
+                if given.status_code == 403:
+                    refused += 1
+                    await world.admin.execute(
+                        "INSERT INTO core.doc_share (tenant_id, entity_key, document_id, can_write)"
+                        " VALUES ($1, $2, $3, $4)",
+                        world.tenant_id,
+                        DOC,
+                        document_id,
+                        can_write,
+                    )
+                opened = await _reach(world, app, document_id, row_id) - before
+                if (given.status_code == 403) != bool(opened):
+                    wrong.append(
+                        f"{doc} rows read={row_read} write={row_write} can_write={can_write}:"
+                        f" {given.text}, would open {sorted(opened)}"
+                    )
+    assert not wrong, "\n".join(wrong)
+    assert refused
+
+
+@pytest.mark.parametrize(
+    ("read", "act", "gap"),
+    [
+        *((read, act, "nothing") for read, act in itertools.product(GRANTS, GRANTS)),
+        ("all", "all", "row read"),
+        ("all", "all", "row write"),
+        ("all", "all", "level-0 write"),
+    ],
+)
+async def test_passing_a_document_on(world: World, read: Grant, act: Grant, gap: Gap) -> None:
     """Shares are listed, added and revoked with ``share`` on it; no right grows on the way."""
     wrong: list[str] = []
-    role = _role(read, act)
+    role = _role(read, act) if gap == "nothing" else _lacking(gap)
     app = world.app(role)
     all_shares: tuple[Share, ...] = ("no", "read", "pass", "full")
     for (rule, permission), mine, fits, share in itertools.product(
@@ -576,8 +763,12 @@ async def test_passing_a_document_on(world: World, read: Grant, act: Grant) -> N
                 "/api/v1/shares",
                 json={**named, "shared_with_user_id": str(world.boss), **flags},
             )
-            if (given.status_code == 201) != (held["share"] and held.get(right, True)):
+            lacks = _missing(gap, share, right)
+            may = held["share"] and held.get(right, True) and lacks is None
+            if (given.status_code == 201) != may:
                 wrong.append(f"{case}: giving {right} answered {given.status_code}")
+            if held["share"] and held.get(right, True) and lacks is not None:
+                assert given.json()["detail"] == f"You do not have {lacks}."
             await world.admin.execute(
                 "DELETE FROM core.doc_share WHERE document_id = $1 AND shared_with_user_id = $2",
                 document_id,
@@ -624,6 +815,57 @@ async def test_a_write_share_covers_the_rows(world: World) -> None:
     assert refused.status_code == 400, refused.text
     cost = await world.admin.fetchval("SELECT cost FROM t415m.line WHERE id = $1", row_id)
     assert cost == 3
+
+
+@pytest.mark.parametrize("level_1", ON_OFF)
+async def test_rows_change_only_with_write_on_their_type(world: World, level_1: bool) -> None:
+    """Without it at level 0 they can be sent back as they are; not removed, added or moved."""
+    if level_1:
+        await _grant(world.admin, LINE, _lacking("row write"), "write", level=1)
+        invalidate_all_cached()
+    document_id, row_id = await world.add(
+        Traits(mine=True, rule_ok=True, permitted=True, share="no")
+    )
+    second = await world.admin.fetchval(
+        "INSERT INTO t415m.line (tenant_id, parent_id, parent_field, idx, qty)"
+        " VALUES ($1, $2, 'lines', 1, 8) RETURNING id",
+        world.tenant_id,
+        document_id,
+    )
+    rows = [{"id": str(row_id)}, {"id": str(second)}]
+    app = world.app(_lacking("row write"))
+    path = f"/api/v1/resource/{DOC}/{document_id}"
+    for lines in ([], rows[:1], [*rows, {}], rows[::-1]):
+        refused = await api_request(app, "PATCH", path, json={"version": 1, "lines": lines})
+        assert refused.status_code == 400, (lines, refused.text)
+        assert refused.json()["errors"][0]["field"] == "lines"
+    kept = await api_request(app, "PATCH", path, json={"version": 1, "note": "new", "lines": rows})
+    assert kept.status_code == 200, kept.text
+    assert [line["id"] for line in kept.json()["lines"]] == [row["id"] for row in rows]
+
+
+@pytest.mark.parametrize("share", ["no", "full"])
+async def test_saving_a_row_keeps_the_custom_values_not_sent(world: World, share: Share) -> None:
+    """Those the user cannot see among them."""
+    document_id, row_id = await world.add(
+        Traits(mine=False, rule_ok=True, permitted=True, share=share)
+    )
+    await world.admin.execute(
+        "UPDATE t415m.line SET custom = $2::jsonb WHERE id = $1",
+        row_id,
+        json.dumps({"memo": "old", "hint": "hush"}),
+    )
+    app = world.app(_role("all", "all") if share == "no" else _role("none", "none"))
+    for version, change, memo in ((1, {"qty": 9}, "old"), (2, {"memo": "new"}, "new")):
+        saved = await api_request(
+            app,
+            "PATCH",
+            f"/api/v1/resource/{DOC}/{document_id}",
+            json={"version": version, "lines": [{"id": str(row_id), **change}]},
+        )
+        assert saved.status_code == 200, saved.text
+        stored = await world.admin.fetchval("SELECT custom FROM t415m.line WHERE id = $1", row_id)
+        assert json.loads(stored) == {"memo": memo, "hint": "hush"}
 
 
 async def test_deleting_a_cancelled_document_shows_only_readable_fields(world: World) -> None:
