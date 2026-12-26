@@ -132,7 +132,14 @@ SDK's `ensure_document_right` all call it:
 - **Sharing.** Listing, adding and revoking shares needs `share` on that
   document. Nobody passes on more than they hold on it: each of `write`,
   `submit` and `share` is checked against the document, not only against the
-  role. Only a System Manager is exempt from that last check.
+  role. A share also opens every field of permission level 0, in the document
+  and its rows. So the sharer needs `read` at level 0 on the document type and
+  on the type of the rows in each level-0 table, and for a write share the
+  same with `write` (tables that are read-only do not count). A share the
+  sharer has with that right is enough by itself. The `403` names the missing
+  right and the type. Only a System Manager is exempt from these checks.
+- **Ids of files and shares** of a document the user cannot read answer the
+  same `404` as ids that do not exist.
 - **Printing, exporting and commenting** show or add to what the user reads
   already. Printing and exporting need their own right on the type; a comment
   needs `read`, and only its author changes it.
@@ -146,7 +153,9 @@ SDK's `ensure_document_right` all call it:
 **Rows of a child table** follow their document in all of this, and need a
 visible `table` field; see `ARCHITECTURE.md` §15.3. Who may edit the document
 through a share may edit its rows as well: their fields of permission level 0.
-For a role, the grant on the child type decides that.
+For a role, the grant on the child type decides that: without `write` on it at
+level 0, the rows cannot be edited, added, removed or reordered. Sending them
+back unchanged is accepted.
 
 Rules set for the child type itself never show a row. They hide more of them
 wherever rows are read under their own type: in lists, searches, totals,
