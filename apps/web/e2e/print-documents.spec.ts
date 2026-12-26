@@ -221,7 +221,7 @@ test("lets the browser print where no PDF can be made", async ({ page }) => {
   await page.addInitScript(() => {
     window.print = () => {
       const top = window.top as Window & { printed?: string };
-      top.printed = document.body.textContent ?? "";
+      top.printed = document.body.textContent;
     };
   });
   await installBackend(page, { pdf: false });
