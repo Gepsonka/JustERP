@@ -17,7 +17,7 @@ import pytest
 from erp_sales.fixtures import DEFAULT_FORMATS, ensure_default_sales_formats
 from sales_helpers import ADMIN_DSN, api_request, app_for, enable_modules
 
-pytestmark = pytest.mark.db
+pytestmark = [pytest.mark.db, pytest.mark.usefixtures("module_services")]
 
 QUOTATION = "sales.Quotation"
 ORDER = "sales.SalesOrder"

@@ -28,10 +28,25 @@ import pytest  # noqa: E402
 import pytest_asyncio  # noqa: E402
 from erp_core.db import close_pool  # noqa: E402
 from erp_core.metadata.compiler import invalidate_all_cached  # noqa: E402
+from erp_core.storage import ensure_bucket, get_s3_client, s3_settings_from_env  # noqa: E402
 from reporting_helpers import ADMIN_DSN  # noqa: E402
 from scratch import delete_widget_rows, drop_widget, ensure_widget  # noqa: E402
 
 pytestmark = pytest.mark.db
+
+
+@pytest.fixture(scope="session")
+def _storage_bucket() -> None:
+    """The configured bucket, created when missing as the API does at startup."""
+    settings = s3_settings_from_env()
+    if settings.endpoint_url and settings.bucket:
+        ensure_bucket(get_s3_client(settings), settings.bucket)
+
+
+@pytest.fixture(autouse=True)
+def _db_tests_have_a_bucket(request: pytest.FixtureRequest) -> None:
+    if request.node.get_closest_marker("db"):
+        request.getfixturevalue("_storage_bucket")
 
 
 @pytest_asyncio.fixture
