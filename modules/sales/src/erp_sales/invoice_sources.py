@@ -28,7 +28,10 @@ from typing import TYPE_CHECKING, Any, Final, Literal
 from uuid import UUID
 
 from erp_core import errors
+from erp_core.line_amounts import LineAmounts
 from erp_core.services import get_service_registry
+
+from erp_sales.totals import stored_amounts
 
 if TYPE_CHECKING:
     import asyncpg
@@ -62,14 +65,21 @@ class SourceHeader:
 
 @dataclass(frozen=True, slots=True)
 class SourceLine:
-    """One live source line; ``order_line`` is set on document lines that deliver one."""
+    """One live source line.
+
+    ``amounts`` is what a document line was priced at, when the document has
+    totals of its own; without them, the line is worth its share of the order
+    line. ``order_line`` is set on document lines that deliver one.
+    """
 
     id: UUID
     parent_id: UUID
     item: UUID
     qty: Decimal
     rate: Decimal | None
+    discount_percent: Decimal | None
     tax_rate: Decimal | None
+    amounts: LineAmounts | None
     order_line: UUID | None
 
 
@@ -106,7 +116,9 @@ def _line(row: Any) -> SourceLine:
         item=UUID(str(row["item"])),
         qty=Decimal(str(row["qty"])),
         rate=_decimal(row["rate"]),
+        discount_percent=_decimal(row["discount_percent"]),
         tax_rate=_decimal(row["tax_rate"]),
+        amounts=stored_amounts(row),
         order_line=_uuid(row["order_line"], field="sales_order_line"),
     )
 
@@ -160,7 +172,9 @@ class InvoiceSourcesService:
             return {}
         if level == "order":
             rows = await connection.fetch(
-                "SELECT id, parent_id, item, qty, rate, tax_rate, NULL::text AS order_line"
+                "SELECT id, parent_id, item, qty, rate, discount_percent, tax_rate,"
+                " NULL::numeric AS amount, NULL::numeric AS discount_amount,"
+                " NULL::numeric AS tax_amount, NULL::text AS order_line"
                 " FROM sales.sales_order_line"
                 " WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND deleted_at IS NULL",
                 tenant_id,
@@ -168,8 +182,9 @@ class InvoiceSourcesService:
             )
         else:
             rows = await connection.fetch(
-                "SELECT id, parent_id, item, qty, rate, tax_rate,"
-                " sales_order_line::text AS order_line FROM sales.delivery_note_line"
+                "SELECT id, parent_id, item, qty, rate, discount_percent, tax_rate,"
+                " amount, discount_amount, tax_amount, sales_order_line::text AS order_line"
+                " FROM sales.delivery_note_line"
                 " WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND deleted_at IS NULL",
                 tenant_id,
                 wanted,
@@ -187,7 +202,9 @@ class InvoiceSourcesService:
         """The live lines of one document, in their stored order."""
         if level == "order":
             rows = await connection.fetch(
-                "SELECT id, parent_id, item, qty, rate, tax_rate, NULL::text AS order_line"
+                "SELECT id, parent_id, item, qty, rate, discount_percent, tax_rate,"
+                " NULL::numeric AS amount, NULL::numeric AS discount_amount,"
+                " NULL::numeric AS tax_amount, NULL::text AS order_line"
                 " FROM sales.sales_order_line"
                 " WHERE tenant_id = $1 AND parent_id = $2 AND parent_field = 'lines'"
                 " AND deleted_at IS NULL ORDER BY idx ASC, id ASC",
@@ -196,8 +213,9 @@ class InvoiceSourcesService:
             )
         else:
             rows = await connection.fetch(
-                "SELECT id, parent_id, item, qty, rate, tax_rate,"
-                " sales_order_line::text AS order_line FROM sales.delivery_note_line"
+                "SELECT id, parent_id, item, qty, rate, discount_percent, tax_rate,"
+                " amount, discount_amount, tax_amount, sales_order_line::text AS order_line"
+                " FROM sales.delivery_note_line"
                 " WHERE tenant_id = $1 AND parent_id = $2 AND parent_field = 'lines'"
                 " AND deleted_at IS NULL ORDER BY idx ASC, id ASC",
                 tenant_id,

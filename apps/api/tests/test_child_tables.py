@@ -92,7 +92,7 @@ async def order_seed() -> AsyncIterator[dict[str, Any]]:
     await admin.execute("ALTER TABLE t24.shop_order ADD COLUMN title text")
     await create_entity_table(admin, "t24", "order_line", parent="shop_order")
     await admin.execute(
-        "ALTER TABLE t24.order_line ADD COLUMN item_code text,"
+        "ALTER TABLE t24.order_line ADD COLUMN item_code text, ADD COLUMN note text,"
         " ADD COLUMN qty integer NOT NULL DEFAULT 1"
     )
     await admin.execute(
@@ -122,6 +122,7 @@ async def order_seed() -> AsyncIterator[dict[str, Any]]:
                 "fields": [
                     {"name": "item_code", "type": "data", "required": True},
                     {"name": "qty", "type": "int"},
+                    {"name": "note", "type": "data"},
                 ],
             }
         ),
@@ -133,9 +134,11 @@ async def order_seed() -> AsyncIterator[dict[str, Any]]:
         PARENT,
     )
     await admin.execute(
-        "INSERT INTO meta.field (entity_key, fieldname, module, fieldtype, label, storage)"
-        " VALUES ($1, 'item_code', 't24', 'data', 'Item', 'column'),"
-        " ($1, 'qty', 't24', 'int', 'Qty', 'column')",
+        "INSERT INTO meta.field"
+        " (entity_key, fieldname, module, fieldtype, label, storage, required)"
+        " VALUES ($1, 'item_code', 't24', 'data', 'Item', 'column', TRUE),"
+        " ($1, 'qty', 't24', 'int', 'Qty', 'column', FALSE),"
+        " ($1, 'note', 't24', 'data', 'Note', 'column', FALSE)",
         CHILD,
     )
     for entity_key in (PARENT, CHILD):
@@ -260,6 +263,40 @@ def _win_after_load(
         return result
 
     monkeypatch.setattr(lifecycle, "_load_for_action", racing)
+
+
+async def test_null_clears_a_cell_or_names_the_one_that_needs_a_value(
+    order_seed: dict[str, Any],
+) -> None:
+    """On create and update alike; ``note`` may be empty, the others not."""
+    app = _app_for(order_seed["member"])
+    document = await _create_order(
+        app,
+        lines=[
+            {"item_code": "A", "qty": 1, "note": None},
+            {"item_code": "B", "qty": 2, "note": "x"},
+        ],
+    )
+    first, second = document["lines"]
+    assert (first["note"], second["note"]) == (None, "x")
+
+    url = f"/api/v1/resource/{PARENT}/{document['id']}"
+    rows = [first, {**second, "note": None}, {"item_code": "C", "qty": 3, "note": None}]
+    saved = await _request(app, "PATCH", url, json={"version": document["version"], "lines": rows})
+    assert saved.status_code == 200, saved.text
+    assert [row["note"] for row in saved.json()["lines"]] == [None, None, None]
+
+    empty = {"item_code": None, "qty": None}
+    for method, path, body in (
+        ("POST", f"/api/v1/resource/{PARENT}", {"title": "T", "lines": [empty]}),
+        ("PATCH", url, {"version": saved.json()["version"], "lines": [{**first, **empty}]}),
+    ):
+        refused = await _request(app, method, path, json=body)
+        assert refused.status_code == 400, refused.text
+        assert [(entry["field"], entry["code"]) for entry in refused.json()["errors"]] == [
+            ("lines[0].item_code", "required"),
+            ("lines[0].qty", "required"),
+        ]
 
 
 async def test_parent_children_round_trip_with_ordering(

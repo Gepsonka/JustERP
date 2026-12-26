@@ -248,18 +248,50 @@ describe("TableWidget on a phone", () => {
     expect(screen.getByRole("button", { name: "Add row" })).toHaveFocus();
   });
 
-  it("does not offer read-only columns for editing", async () => {
+  it("shows read-only columns as text", async () => {
     const user = userEvent.setup();
     const [amount, ...others] = LINES.options?.fields ?? [];
     const def: FieldDef = {
       ...LINES,
       options: { fields: [{ ...amount, read_only: true } as FieldDef, ...others] },
     };
-    render(<TableWidget def={def} value={[BOLT]} onChange={vi.fn()} locale="en" />);
+    render(
+      <TableWidget
+        def={def}
+        value={[BOLT]}
+        onChange={vi.fn()}
+        locale="en"
+        formValues={{ currency_code: "USD" }}
+      />,
+    );
 
     await user.click(screen.getByRole("button", { name: /Edit row 1/ }));
-    expect(await screen.findByRole("textbox", { name: /Amount/ })).toBeDisabled();
-    expect(screen.getByRole("textbox", { name: /Quantity/ })).toBeEnabled();
+    expect(await screen.findByRole("textbox", { name: /Quantity/ })).toBeEnabled();
+    expect(screen.queryByRole("textbox", { name: /Amount/ })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Amount")).toHaveTextContent("$19.90");
+  });
+
+  it("writes null when a cell is emptied, whatever its type", async () => {
+    const onRows = vi.fn();
+    const user = userEvent.setup();
+    const def: FieldDef = {
+      ...LINES,
+      options: {
+        fields: [
+          { name: "note", type: "data", label: "Note" },
+          { name: "remarks", type: "text", label: "Remarks" },
+          { name: "discount", type: "percent", label: "Discount" },
+        ],
+      },
+    };
+    const row = { id: "row-a", note: "x", remarks: "y", discount: "5" };
+    render(<TableWidget def={def} value={[row]} onChange={onRows} locale="en" />);
+
+    await user.click(screen.getByRole("button", { name: /Edit row 1/ }));
+    for (const name of ["note", "remarks", "discount"] as const) {
+      await user.clear(await screen.findByRole("textbox", { name: new RegExp(name, "i") }));
+      expect(onRows).toHaveBeenLastCalledWith([{ ...row, [name]: null }]);
+    }
   });
 
   describe("with a widget that writes on blur", () => {

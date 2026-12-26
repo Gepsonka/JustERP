@@ -68,7 +68,8 @@ export interface TableWidgetExtra {
 /**
  * Editable child-table grid for `table` fields. Columns come from
  * `options.fields`; each cell renders a small editor matching the child
- * column type (checkbox, number, date, select, or text). Tab order follows the
+ * column type (checkbox, number, date, select, or text). Read-only columns,
+ * which the server computes, show their value as text. Tab order follows the
  * grid, so keyboard entry needs no extra handling. On phones the rows are
  * cards edited in a sheet, with the document's totals below them.
  */
@@ -172,7 +173,7 @@ export function TableWidget(props: WidgetProps & TableWidgetExtra): JSX.Element 
                           <CellEditor
                             column={column}
                             value={row[column.name]}
-                            locked={locked}
+                            locked={locked || column.read_only === true}
                             label={`${column.label ?? column.name} row ${rowIndex + 1}`}
                             locale={props.locale}
                             documentCurrency={documentCurrency}

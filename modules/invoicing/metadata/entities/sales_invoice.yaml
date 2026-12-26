@@ -140,8 +140,15 @@ fields:
   - name: subtotal
     type: currency
     label: Subtotal
+    description: Sum of quantity x rate, before discounts and tax
     read_only: true
     in_list_view: true
+    column: { default: 0 }
+
+  - name: discount_total
+    type: currency
+    label: Discount total
+    read_only: true
     column: { default: 0 }
 
   - name: tax_total
@@ -181,6 +188,8 @@ checks:
       exchange_rate IS NULL OR (exchange_rate > 0 AND exchange_rate < 10000000000000000)
   - name: ck_sales_invoice_subtotal
     expression: subtotal >= 0 AND subtotal < 10000000000000000
+  - name: ck_sales_invoice_discount_total
+    expression: discount_total >= 0 AND discount_total < 10000000000000000
   - name: ck_sales_invoice_tax_total
     expression: tax_total >= 0 AND tax_total < 10000000000000000
   - name: ck_sales_invoice_grand_total
