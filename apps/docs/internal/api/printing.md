@@ -77,14 +77,17 @@ write hooks on the table (`formats.register_write_hooks`), not code of a route:
 - before a write, a change to a `VERSIONED` column adds one to
   `template_version`; changing `entity_key` or deleting a shipped format is
   refused;
-- after it, every new `template_version` gets its row in
-  `print_format_version`, in the same transaction, and a format saved as the
-  default clears the entity's old default.
+- a format saved as the default clears the entity's old default. The unique
+  index `uq_print_format_one_default` has the last word: of two people who do
+  this at once, the second gets a 409;
+- after the write, every new `template_version` gets its row in
+  `print_format_version`, in the same transaction.
 
 They run for tenants without Printing too, because Purchasing seeds its formats
 there. A document hook (`check_format_document`) compiles the templates and
 checks the paper for the generic API; the printing API calls the same
-`check_format`. When you add a column that changes the print, add it to
+`check_format`. Compiling finds syntax errors only: what the sandbox refuses
+while a template runs, such as an `include`, fails when it renders. When you add a column that changes the print, add it to
 `VERSIONED` and to `metadata/tables/print_format_version.yaml`.
 
 ### Shipped formats
@@ -128,8 +131,8 @@ only). Both PDF backends resolve only `data:` image URIs.
 1. `POST .../formats/{id}/render` (needs `read` on the format and
    `read` on the document entity) loads the format and the document
    through the single read path (`read_document`: record rules, field
-   permissions, 404 for hidden or foreign rows), pins the snapshot,
-   and reuses or inserts the job row. A live job that waited longer than
+   permissions, 404 for hidden or foreign rows), puts what it shows in
+   `print_input`, and reuses or inserts the job row. A live job that waited longer than
    `prints.WAIT_MINUTES` (30) is ended first instead of being reused.
 2. The same transaction emits `printing.render_requested` to
    `events.outbox`. The outbox is the handoff by design: the event
@@ -164,14 +167,30 @@ whose print is gone.
 
 **Anonymization stops prints.** Compliance calls the `printing.end_waiting`
 feature at the end of a run. It ends all waiting prints of the tenant and
-deletes their input. A print the worker is making is locked, and the run does
-not wait for it: right before storing the file the worker deletes the input
-itself (`take_input`), and when it is gone the print ends as `expired` without a
-file. So keep `take_input` in front of every upload. What stays possible: a
-print requested in a transaction that overlaps the last moment of the run.
+deletes their input. For a print the worker is making, two things can happen.
+Right before storing the file the worker deletes the input itself
+(`take_input`): when it is gone, the print ends as `expired` without a file.
+When the worker is already storing the file, the run waits for that, at most
+`_STORE_SECONDS`. So keep `take_input` in front of every upload.
 
-The error column holds the reason only. The log names just the exception type of
-template and PDF errors, because their messages can quote the document.
+A print can also be requested while the run commits. Both lock the tenant's row
+(`hold_off_anonymization`, `end_waiting`): the print is either ended by the run,
+or it waits and reads the new values. Call `hold_off_anonymization` before
+reading what a new kind of print shows.
+
+A run skips a tenant that has Printing switched off. So the worker asks, without
+the cache, whether the module is still on before it stores a file, and ends the
+print as `expired` if it is not.
+
+**A failed print leaves no file.** An upload can finish after its attempt was
+given up, or right before the worker dies. The keys follow from the id
+(`erp_printing.files`), so the same clean-up deletes the possible files of every
+print that failed within the last hour.
+
+The error column holds the reason only; `prints.FailureReason` is the list, and
+a test compares the metadata and the texts with it. The log names just the
+exception type of template and PDF errors, because their messages can quote the
+document. WeasyPrint's own log is switched off for the same reason.
 
 ### Fetching the file
 
@@ -232,11 +251,14 @@ The PDF path sanitizes separately (`sanitize_pdf_html`, applied by
 both backends before typesetting): `meta`/`link`/`base` go entirely,
 `@font-face` and non-`data:` `url()` are stripped from style blocks,
 and `img src` keeps only `data:` URIs. WeasyPrint additionally
-resolves URLs through a deny-all fetcher (`print_url_fetcher`:
-`data:` images up to 2 MiB only, everything else raises; `base_url`
-is always `None` and `attachments` are never passed), so even
-sanitizer misses degrade to skipped resources with zero requests
-leaving the worker — pinned by the counting-server integration test.
+resolves URLs through a deny-all fetcher (`data_image`: `data:` images
+up to 2 MiB only, everything else raises; `base_url` is always `None`
+and `attachments` are never passed), also those inside an embedded SVG,
+so even sanitizer misses degrade to skipped resources with zero requests
+leaving the worker — pinned by counting-server tests. The fetcher must be
+a subclass of WeasyPrint's `URLFetcher`: with a plain function every
+print with an image failed. The tests in `test_pdf.py` that use the real
+WeasyPrint skip where Pango is missing, but never in CI.
 There is deliberately no attachment-inlining helper: it would need
 storage access inside a sandbox that must stay offline, so logos are
 pasted `data:` URIs instead.

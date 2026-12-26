@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import uuid
 from collections.abc import AsyncIterator, Iterable
@@ -234,6 +235,22 @@ async def add_person(db: asyncpg.Connection, tenant_id: UUID, role: str) -> Pers
         role_id,
     )
     return person
+
+
+async def waits_for_a_lock(task: asyncio.Task[Any]) -> bool:
+    """Whether the task comes to wait for a row somebody else holds, not just takes long."""
+    watcher = await asyncpg.connect(ADMIN_DSN)
+    try:
+        while not task.done():
+            if await watcher.fetchval(
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity"
+                " WHERE datname = current_database() AND wait_event_type = 'Lock')"
+            ):
+                return True
+            await asyncio.wait([task], timeout=0.05)
+        return False
+    finally:
+        await watcher.close()
 
 
 async def open_shop(db: asyncpg.Connection) -> Shop:

@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
+from uuid import UUID
 
+import asyncpg
 import pytest
+from erp_core.data import TenantConnection
+from erp_core.sdk import In, update, update_where
 from erp_printing.fixtures import DefaultFormat, seed_formats
 from erp_printing.formats import VERSIONED
-from printing_helpers import API, CUSTOMER, Shop, work
+from erp_printing.service import PRINT_FORMAT
+from printing_helpers import API, CUSTOMER, Shop, waits_for_a_lock, work
 
 pytestmark = pytest.mark.db
 
@@ -40,11 +46,6 @@ SHIPPED: DefaultFormat = {
     "header_html": "",
     "footer_html": "",
 }
-
-
-@pytest.fixture(autouse=True)
-def _quick_pdf(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("PRINTING_PDF_BACKEND", "test-double")
 
 
 async def _history(shop: Shop, format_id: str) -> list[dict[str, Any]]:
@@ -136,6 +137,69 @@ async def test_a_format_created_as_the_default_takes_over(shop: Shop) -> None:
     body = {"entity_key": CUSTOMER, "title": "Mine 2", "template": "<p>x</p>", "is_default": True}
     await shop.call(shop.admin, "POST", FORMAT, status=201, json=body)
     assert await _defaults(shop) == [(CUSTOMER, "Mine 2")]
+
+
+async def _create(shop: Shop, title: str, *, record: bool, status: int) -> Any:
+    entity = {"entity_key" if record else "entity": CUSTOMER}
+    body = {**entity, "title": title, "template": "<p>x</p>", "is_default": True}
+    path = FORMAT if record else f"{API}/formats"
+    return await shop.call(shop.admin, "POST", path, status=status, json=body)
+
+
+@pytest.mark.parametrize("record", [False, True])
+@pytest.mark.parametrize("with_old", [False, True])
+@pytest.mark.parametrize("create", [False, True])
+async def test_two_defaults_at_the_same_time(
+    shop: Shop, record: bool, with_old: bool, create: bool
+) -> None:
+    """The second person is told; the format of the first stays the default."""
+    if with_old:
+        await shop.format("Mine: old", is_default=True)
+    first, second = await shop.format("Mine 1"), await shop.format("Mine 2")
+
+    async def _second() -> Any:
+        if create:
+            return await _create(shop, "Mine 3", record=record, status=409)
+        path = f"{FORMAT if record else API + '/formats'}/{second['id']}"
+        body: dict[str, Any] = {"is_default": True}
+        if record:
+            stored = await shop.call(shop.admin, "GET", path, status=200)
+            body["version"] = stored["version"]
+        return await shop.call(shop.admin, "PATCH", path, status=409, json=body)
+
+    async with shop.db.transaction():
+        await update(
+            TenantConnection(shop.db, shop.tenant_id),
+            PRINT_FORMAT,
+            UUID(first["id"]),
+            {"is_default": True},
+        )
+        refused = asyncio.create_task(_second())
+        assert await waits_for_a_lock(refused)
+    problem = await refused
+    if with_old or not record:
+        assert "somebody else" in problem["detail"]
+    assert await _defaults(shop) == [(CUSTOMER, "Mine 1")]
+
+
+async def test_one_statement_cannot_make_two_defaults(shop: Shop) -> None:
+    await shop.format("Mine: old", is_default=True)
+    first, second = await shop.format("Mine 1"), await shop.format("Mine 2")
+    with pytest.raises(asyncpg.UniqueViolationError):
+        await update_where(
+            TenantConnection(shop.db, shop.tenant_id),
+            PRINT_FORMAT,
+            {"is_default": True},
+            {"id": In([UUID(first["id"]), UUID(second["id"])])},
+        )
+    assert await _defaults(shop) == [(CUSTOMER, "Mine: old")]
+
+
+async def test_a_custom_size_can_be_chosen_when_the_format_has_one(shop: Shop) -> None:
+    sized = await shop.format("Sized", custom_width_mm=100, custom_height_mm=200)
+    assert (await _edit(shop, sized["id"], paper_size="Custom"))["paper_size"] == "Custom"
+    unsized = await shop.format("Unsized")
+    await _edit(shop, unsized["id"], status=400, paper_size="Custom")
 
 
 async def test_a_format_created_as_a_record_has_its_first_version(shop: Shop) -> None:

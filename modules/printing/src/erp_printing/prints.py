@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Any, Final, Literal
+from typing import Any, Final, Literal, get_args
 from uuid import UUID
 
 from erp_core.sdk import (
@@ -30,6 +30,7 @@ from erp_core.sdk import (
 )
 
 __all__ = [
+    "FAILURE_REASONS",
     "PRINT_BATCH",
     "PRINT_INPUT",
     "PRINT_JOB",
@@ -41,7 +42,9 @@ __all__ = [
     "end_print",
     "end_waiting",
     "forget_orphaned_input",
+    "hold_off_anonymization",
     "keep_input",
+    "recently_failed",
     "take_input",
 ]
 
@@ -51,6 +54,8 @@ logger = logging.getLogger(__name__)
 #: words (``printing.jobs.error.*``); the text of an exception can quote the
 #: document, so it is never stored.
 type FailureReason = Literal["template_error", "too_heavy", "unavailable", "no_file", "expired"]
+#: The same as values. The choices in the metadata and the texts must match (tested).
+FAILURE_REASONS: Final[tuple[str, ...]] = get_args(FailureReason.__value__)
 
 #: After this a waiting print is given up. The attempts take minutes; the rest
 #: is for a queue that is behind or a worker that was down.
@@ -113,6 +118,17 @@ PRINT_INPUT: Final = Table(
 )
 
 _WAITING: Final = ("queued", "rendering")
+
+
+async def hold_off_anonymization(connection: Any, *, tenant_id: UUID) -> None:
+    """Call before reading what a new print will show.
+
+    Either the print is queued before an anonymization ends the waiting ones,
+    and is ended with them, or it waits here and reads the new values. Prints
+    do not wait for each other. The tenant's row serves as the lock because it
+    always exists; foreign keys to it are not held up.
+    """
+    await connection.execute("SELECT 1 FROM core.tenant WHERE id = $1 FOR SHARE", tenant_id)
 
 
 async def keep_input(connection: Any, *, tenant_id: UUID, print_id: UUID, content: Any) -> None:
@@ -201,21 +217,29 @@ async def end_waiting(connection: Any, *, tenant_id: UUID) -> None:
 
     For anonymization (the ``printing.end_waiting`` feature): a print of
     another document can show the person too, so all of them end. One that a
-    worker is making right now stops in :func:`take_input`.
+    worker is making right now stops in :func:`take_input`; when the worker is
+    already storing the file, this waits for it. New prints wait until the
+    caller's transaction ends (:func:`hold_off_anonymization`).
     """
+    await connection.execute("SELECT 1 FROM core.tenant WHERE id = $1 FOR NO KEY UPDATE", tenant_id)
     for table in (PRINT_JOB, PRINT_BATCH):
-        await _give_up(connection, table, tenant_id=tenant_id, minutes=0)
+        await _give_up(connection, table, tenant_id=tenant_id, minutes=None)
     await delete_where(connection, PRINT_INPUT, {}, tenant_id=tenant_id)
 
 
 async def _give_up(
-    connection: Any, table: Table, *, tenant_id: UUID, minutes: int, print_id: UUID | None = None
+    connection: Any,
+    table: Table,
+    *,
+    tenant_id: UUID,
+    minutes: int | None,
+    print_id: UUID | None = None,
 ) -> list[UUID]:
-    """End what waited for ``minutes``; what a worker is busy with is locked and left alone."""
+    """End what waited for ``minutes``, or all; what a worker is busy with is left alone."""
     rows = await connection.fetch(
         f"SELECT id FROM {table.name}"  # noqa: S608 - one of the two tables above
         " WHERE tenant_id = $1 AND status IN ('queued', 'rendering') AND deleted_at IS NULL"
-        " AND created_at <= now() - make_interval(mins => $2)"
+        " AND ($2::int IS NULL OR created_at <= now() - make_interval(mins => $2))"
         " AND ($3::uuid IS NULL OR id = $3) FOR UPDATE SKIP LOCKED",
         tenant_id,
         minutes,
@@ -231,6 +255,16 @@ async def _give_up(
             values={"status": "failed", "error": "expired"},
         )
     return ended
+
+
+async def recently_failed(connection: Any, table: Table, *, tenant_id: UUID) -> list[UUID]:
+    """The prints that failed within the last hour: longer than any upload lasts."""
+    rows = await connection.fetch(
+        f"SELECT id FROM {table.name}"  # noqa: S608 - one of the two tables above
+        " WHERE tenant_id = $1 AND status = 'failed' AND finished_at > now() - interval '1 hour'",
+        tenant_id,
+    )
+    return [UUID(str(row["id"])) for row in rows]
 
 
 async def forget_orphaned_input(connection: Any, *, tenant_id: UUID) -> int:

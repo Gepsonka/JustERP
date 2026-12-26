@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Awaitable, Callable
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 import asyncpg
 import pytest
@@ -44,11 +46,6 @@ async def _list(shop: Shop, person: Person, _document_id: str) -> Any:
     batch = await shop.render_list(person)
     await work(shop.tenant_id, batch["batch_id"], batch=True)
     return lambda status: shop.batch(person, batch["batch_id"], status=status)
-
-
-@pytest.fixture(autouse=True)
-def _quick_pdf(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("PRINTING_PDF_BACKEND", "test-double")
 
 
 @pytest.mark.parametrize("print_as", [_single, _batch, _list])
@@ -120,3 +117,39 @@ async def test_another_tenant_never_finds_the_print(shop: Shop) -> None:
     finally:
         await close_shop(other)
         await db.close()
+
+
+async def test_a_list_goes_when_one_of_its_rows_is_gone(shop: Shop) -> None:
+    kept, deleted = await shop.customer("Kept"), await shop.customer("Deleted")
+    batch = await shop.render_list(shop.seller)
+    await work(shop.tenant_id, batch["batch_id"], batch=True)
+    assert (await shop.batch(shop.seller, batch["batch_id"]))["total"] == 2
+    await shop.db.execute(
+        "UPDATE crm.customer SET deleted_at = now() WHERE tenant_id = $1 AND id = $2",
+        shop.tenant_id,
+        deleted["id"],
+    )
+    await shop.batch(shop.seller, batch["batch_id"], status=404)
+    assert kept["id"] != deleted["id"]
+
+
+async def test_a_batch_belongs_to_the_person_who_asked(shop: Shop) -> None:
+    customer = await shop.customer()
+    await shop.format()
+    batch = await shop.render_batch(shop.seller, [customer["id"]])
+    for _ in ("queued", "done"):
+        await shop.batch(shop.other_seller, batch["batch_id"], status=404)
+        await shop.batch(shop.seller, batch["batch_id"])
+        await shop.batch(shop.admin, batch["batch_id"])
+        await work(shop.tenant_id, batch["batch_id"], batch=True)
+    assert (await shop.batch(shop.seller, batch["batch_id"]))["status"] == "done"
+
+
+async def test_download_links_last_five_minutes(shop: Shop) -> None:
+    customer = await shop.customer()
+    single = await _single(shop, shop.seller, customer["id"])
+    batch = await shop.render_batch(shop.seller, [customer["id"]])
+    await work(shop.tenant_id, batch["batch_id"], batch=True)
+    for finished in (await single(200), await shop.batch(shop.seller, batch["batch_id"])):
+        query = parse_qs(urlsplit(finished["download_url"]).query)
+        assert 0 < int(query["Expires"][0]) - time.time() <= 300

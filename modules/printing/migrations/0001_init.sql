@@ -255,6 +255,8 @@ CREATE UNIQUE INDEX ix_print_format_tenant_id_id ON printing.print_format (tenan
 
 CREATE INDEX ix_print_format_tenant_id_modified ON printing.print_format (tenant_id, modified_at DESC, id);
 
+CREATE UNIQUE INDEX uq_print_format_one_default ON printing.print_format (tenant_id, entity_key) WHERE is_default AND deleted_at IS NULL;
+
 CREATE UNIQUE INDEX uq_print_format_shipped_key ON printing.print_format (tenant_id, shipped_key) WHERE shipped_key IS NOT NULL AND deleted_at IS NULL;
 
 CREATE UNIQUE INDEX uq_print_format_tenant_entity_title ON printing.print_format (tenant_id, entity_key, title) WHERE deleted_at IS NULL;
@@ -277,7 +279,7 @@ CREATE UNIQUE INDEX ix_print_job_tenant_id_id ON printing.print_job (tenant_id, 
 
 CREATE INDEX ix_print_job_tenant_id_modified ON printing.print_job (tenant_id, modified_at DESC, id);
 
-CREATE UNIQUE INDEX uq_print_job_idempotent ON printing.print_job (tenant_id, entity_key, document_id, format_id, document_version, format_version, requested_by, (md5(shown_fields::text))) WHERE status IN ('queued', 'rendering', 'done') AND deleted_at IS NULL;
+CREATE UNIQUE INDEX uq_print_job_idempotent ON printing.print_job (tenant_id, entity_key, document_id, format_id, document_version, format_version, requested_by, (md5(shown_fields::TEXT))) WHERE status IN ('queued', 'rendering', 'done') AND deleted_at IS NULL;
 
 CREATE INDEX ix_print_log_tenant_entity ON printing.print_log (tenant_id, entity_key) WHERE deleted_at IS NULL;
 

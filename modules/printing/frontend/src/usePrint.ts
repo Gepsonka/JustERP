@@ -1,19 +1,17 @@
 import { useI18n } from "@justerp/engine";
 import { useEffect, useRef, useState } from "react";
-import { PrintingApiError } from "./printingApi.js";
+import { type FailureReason, FAILURE_REASONS, PrintingApiError } from "./printingApi.js";
 
 /** What a single print and a batch have in common. */
 interface Progress {
   status: "queued" | "rendering" | "done" | "failed";
-  error: string | null;
+  error: FailureReason | null;
   download_url: string | null;
 }
 
 const POLL_MS = 1000;
 /** So many questions, then the screen stops asking and says so. */
 export const MAX_POLLS = 90;
-
-const REASONS = new Set(["template_error", "too_heavy", "unavailable", "no_file", "expired"]);
 
 function download(url: string): void {
   const anchor = document.createElement("a");
@@ -64,7 +62,8 @@ export function usePrint<T extends Progress>(refresh: (print: T) => Promise<T>):
     let print = first;
     for (let asked = 0; asked < MAX_POLLS; asked += 1) {
       if (print.status === "failed") {
-        const reason = print.error !== null && REASONS.has(print.error) ? print.error : "no_file";
+        // A newer server may know a reason that has no text here.
+        const reason = FAILURE_REASONS.find((known) => known === print.error) ?? "no_file";
         end("failed", t(`printing.jobs.error.${reason}`));
         return;
       }

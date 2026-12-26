@@ -11,7 +11,7 @@ inputs.
 from __future__ import annotations
 
 import pytest
-from erp_printing.pdf import PageOptions, print_url_fetcher
+from erp_printing.pdf import PageOptions, data_image
 from erp_printing.sandbox import (
     ALLOWED_FILTERS,
     PrintTemplateError,
@@ -118,19 +118,19 @@ def test_code_inputs_are_bounded() -> None:
 
 def test_only_data_uri_images_resolve() -> None:
     with pytest.raises(ValueError, match="disabled"):
-        print_url_fetcher("https://example.com/logo.png")
+        data_image("https://example.com/logo.png")
     with pytest.raises(ValueError, match="disabled"):
-        print_url_fetcher("file:///etc/passwd")
+        data_image("file:///etc/passwd")
     with pytest.raises(ValueError, match="disabled"):
-        print_url_fetcher("//example.com/logo.png")
+        data_image("//example.com/logo.png")
     with pytest.raises(ValueError, match="image"):
-        print_url_fetcher("data:text/plain;base64,aGk=")
+        data_image("data:text/plain;base64,aGk=")
     # A tiny PNG data URI resolves; oversized payloads fail fast.
     tiny = (
         "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42m"
         "P8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
     )
-    assert print_url_fetcher(tiny)["mime_type"] == "image/png"
+    assert data_image(tiny)[0] == "image/png"
     assert "data:" not in sanitize_pdf_html('<img src="https://example.com/x.png">')
     assert "data:image/png" in sanitize_pdf_html(f'<img src="{tiny}">')
     assert "https:" in sanitize_preview_html('<img src="https://example.com/x.png">')

@@ -96,6 +96,6 @@ indexes:
       - document_version
       - format_version
       - requested_by
-      - expression: md5(shown_fields::text)
+      - expression: md5(shown_fields::TEXT)
     unique: true
     where: status IN ('queued', 'rendering', 'done') AND deleted_at IS NULL

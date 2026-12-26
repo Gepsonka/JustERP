@@ -104,11 +104,14 @@ anonymization itself cannot touch.
 With the Print Formats module enabled, the run also ends every print of the
 tenant that has no file yet, because it would still show the old values; a
 print of another document can show the person too. Whoever asked for one reads
-that it was stopped, and prints again.
+that it was stopped, and prints again. The run can take up to half a minute
+longer when a file is just being stored.
 
 Attachments are deleted only when the scope explicitly asks. Scopes
 must not filter on personal data (the preview refuses personal filter
-fields): select the subject or the entity, never `email = ...`.
+fields): select the subject or the entity, never `email = ...`. They are the
+last step of a run, because a deleted file cannot be brought back. If a run
+fails, nothing else has changed: preview and execute it again.
 
 What anonymization does **not** touch — these are real copies of
 personal data, review them by hand when a data subject asks:

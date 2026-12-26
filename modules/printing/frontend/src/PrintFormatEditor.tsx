@@ -56,6 +56,8 @@ export function PrintFormatEditor(): JSX.Element {
   const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [storedDefault, setStoredDefault] = useState(false);
   const [savedAt, setSavedAt] = useState<string | null>(null);
 
   useEffect(() => {
@@ -71,6 +73,7 @@ export function PrintFormatEditor(): JSX.Element {
         const row = await client.getFormat(formatId);
         if (cancelled) return;
         setFormat(row);
+        setStoredDefault(row.is_default);
         setPreviewHtml("");
         try {
           const history = await client.listVersions(row.id);
@@ -102,7 +105,7 @@ export function PrintFormatEditor(): JSX.Element {
 
   const refreshPreview = useCallback(async () => {
     if (!format) return;
-    setSaveError(null);
+    setPreviewError(null);
     try {
       const result = await clientRef.current.previewFormat(format.id, {
         entity: format.entity,
@@ -110,7 +113,7 @@ export function PrintFormatEditor(): JSX.Element {
       });
       setPreviewHtml(result.html);
     } catch (caught) {
-      setSaveError(`Preview failed: ${errorMessage(caught)}`);
+      setPreviewError(`Preview failed: ${errorMessage(caught)}`);
     }
   }, [format]);
 
@@ -172,10 +175,12 @@ export function PrintFormatEditor(): JSX.Element {
         custom_height_mm: format.custom_height_mm,
         show_page_numbers: format.show_page_numbers,
         show_watermark: format.show_watermark,
-        is_default: format.is_default,
+        // Only a change made here: another format may be the default by now.
+        ...(format.is_default === storedDefault ? {} : { is_default: format.is_default }),
         disabled: format.disabled,
       });
       setFormat(saved);
+      setStoredDefault(saved.is_default);
       setSavedAt(new Date().toLocaleTimeString());
       try {
         setVersions(await clientRef.current.listVersions(saved.id));
@@ -197,6 +202,7 @@ export function PrintFormatEditor(): JSX.Element {
     try {
       const restored = await clientRef.current.restoreVersion(format.id, version);
       setFormat(restored);
+      setStoredDefault(restored.is_default);
       setVersions(await clientRef.current.listVersions(restored.id));
       setSavedAt(new Date().toLocaleTimeString());
       await refreshPreview();
@@ -238,6 +244,7 @@ export function PrintFormatEditor(): JSX.Element {
         </span>
       </div>
       {saveError !== null ? <p role="alert">{saveError}</p> : null}
+      {previewError !== null ? <p role="alert">{previewError}</p> : null}
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Card>

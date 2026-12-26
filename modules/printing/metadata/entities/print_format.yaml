@@ -173,6 +173,10 @@ indexes:
     columns: [entity_key, title]
     unique: true
     where: deleted_at IS NULL
+  - name: uq_print_format_one_default
+    columns: [entity_key]
+    unique: true
+    where: is_default AND deleted_at IS NULL
   - name: uq_print_format_shipped_key
     columns: [shipped_key]
     unique: true

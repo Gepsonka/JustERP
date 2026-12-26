@@ -682,7 +682,7 @@
     },
     "/api/v1/m/printing/formats/{format_id}/render": {
       "post": {
-        "description": "Enqueue a PDF render (idempotent per document, format and versions).\n\nRequires ``read`` and ``print`` on the document's entity: ownership\nand record rules apply, and another tenant's document reads as 404.\nThe permission-filtered snapshot is pinned on the job row, so the\nworker renders exactly what the caller saw. The caller's own live job for\nthe same document, format, versions and readable fields is returned\ninstead of rendering twice; one that waited too long is given up first.\nQueuing writes the print log (``pdf``).",
+        "description": "Enqueue a PDF render (idempotent per document, format and versions).\n\nRequires ``read`` and ``print`` on the document's entity: ownership\nand record rules apply, and another tenant's document reads as 404.\nWhat the caller may see of the document waits apart from the job until\nthe worker made the file, then it is deleted; the job keeps no values. The\ncaller's own live job for\nthe same document, format, versions and readable fields is returned\ninstead of rendering twice; one that waited too long is given up first.\nQueuing writes the print log (``pdf``).",
         "operationId": "printing_render_document",
         "parameters": [
           {

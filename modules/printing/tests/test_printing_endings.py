@@ -2,18 +2,23 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import threading
 import time
 from types import SimpleNamespace
 from typing import Any
+from uuid import UUID
 
 import asyncpg
 import pytest
 from erp_core.data import TenantConnection
-from erp_printing import jobs
+from erp_core.storage import get_s3_client, s3_settings_from_env
+from erp_printing import api, jobs
+from erp_printing.files import pdf_key, store_file
 from erp_printing.pdf import PdfUnavailableError
-from erp_printing.prints import WAIT_MINUTES
+from erp_printing.prints import WAIT_MINUTES, end_waiting
 from printing_helpers import (
     ADMIN_DSN,
     CUSTOMER,
@@ -22,6 +27,7 @@ from printing_helpers import (
     attempt,
     close_shop,
     open_shop,
+    waits_for_a_lock,
     work,
 )
 
@@ -36,11 +42,6 @@ EVERYWHERE = (
     "printing.print_log",
     "events.outbox",
 )
-
-
-@pytest.fixture(autouse=True)
-def _quick_pdf(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("PRINTING_PDF_BACKEND", "test-double")
 
 
 async def _forget_the_past(shop: Shop) -> None:
@@ -175,12 +176,17 @@ async def test_anonymization_ends_the_prints_that_wait(shop: Shop) -> None:
     listed = await shop.render_list(shop.admin)
     await _anonymize(shop, customer_id)
     assert await shop.waiting_input() == 0
-    await work(shop.tenant_id, job["job_id"])
-    ended = await shop.job(shop.admin, job["job_id"])
-    assert (ended["status"], ended["error"]) == ("failed", "expired")
-    for waiting in (batch, listed):
-        await work(shop.tenant_id, waiting["batch_id"], batch=True)
-        assert (await shop.batch(shop.admin, waiting["batch_id"]))["error"] == "expired"
+    # At once, not only when a worker comes by; and the worker changes nothing.
+    for _ in range(2):
+        for ended in (
+            await shop.job(shop.admin, job["job_id"]),
+            await shop.batch(shop.admin, batch["batch_id"]),
+            await shop.batch(shop.admin, listed["batch_id"]),
+        ):
+            assert (ended["status"], ended["error"]) == ("failed", "expired")
+        await work(shop.tenant_id, job["job_id"])
+        await work(shop.tenant_id, batch["batch_id"], batch=True)
+        await work(shop.tenant_id, listed["batch_id"], batch=True)
     # Printing goes on.
     again = await shop.print(shop.admin, format_id, customer_id)
     await work(shop.tenant_id, again["job_id"])
@@ -205,8 +211,7 @@ async def test_anonymization_stops_a_print_the_worker_is_making(
 
     stored: list[str] = []
     monkeypatch.setattr(jobs, "_to_pdf", _meanwhile)
-    monkeypatch.setattr(jobs, "upload_pdf_bytes", lambda _s, key, *_a, **_k: stored.append(key))
-    monkeypatch.setattr(jobs, "upload_result_bytes", lambda _s, key, *_a, **_k: stored.append(key))
+    monkeypatch.setattr(jobs, "store_file", lambda _s, key, *_a, **_k: stored.append(key))
     batch = mode != "single"
     assert await work(shop.tenant_id, print_id, batch=batch) == 1
     ended = await (shop.batch if batch else shop.job)(shop.admin, print_id)
@@ -228,7 +233,221 @@ async def test_a_stopped_print_ends_when_its_attempt_failed_too(
     assert (await shop.job(shop.admin, job["job_id"]))["error"] == "expired"
 
 
+async def _start_print(shop: Shop, kind: str, format_id: str, customer_id: str) -> str:
+    """Ask for a print of one of the three kinds; its id."""
+    if kind == "single":
+        return str((await shop.print(shop.admin, format_id, customer_id))["job_id"])
+    if kind == "list":
+        return str((await shop.render_list(shop.admin))["batch_id"])
+    return str((await shop.render_batch(shop.admin, [customer_id]))["batch_id"])
+
+
+@pytest.mark.parametrize("kind", ["single", "batch", "list"])
+async def test_a_print_asked_for_during_an_anonymization_shows_the_new_values(
+    shop: Shop, kind: str
+) -> None:
+    customer = await shop.customer(phone=SECRET)
+    made = await shop.format()
+    async with shop.db.transaction():
+        # What an anonymization does last, before it commits.
+        await shop.db.execute(
+            "UPDATE crm.customer SET phone = 'gone' WHERE tenant_id = $1", shop.tenant_id
+        )
+        await end_waiting(TenantConnection(shop.db, shop.tenant_id), tenant_id=shop.tenant_id)
+        asked = asyncio.create_task(_start_print(shop, kind, made["id"], customer["id"]))
+        assert await waits_for_a_lock(asked)
+    await asked
+    waiting = await shop.everything_stored(["printing.print_input"])
+    assert "gone" in waiting
+    assert SECRET not in waiting
+
+
+@pytest.mark.parametrize("kind", ["single", "batch", "list"])
+async def test_an_anonymization_ends_a_print_that_is_being_asked_for(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """The request has read the old values, but has not committed yet."""
+    customer = await shop.customer(phone=SECRET)
+    made = await shop.format()
+    read, go_on = asyncio.Event(), asyncio.Event()
+    keep = api.keep_input
+
+    async def _slow(*args: Any, **values: Any) -> None:
+        read.set()
+        await go_on.wait()
+        await keep(*args, **values)
+
+    monkeypatch.setattr(api, "keep_input", _slow)
+    asked = asyncio.create_task(_start_print(shop, kind, made["id"], customer["id"]))
+    await asyncio.wait_for(read.wait(), 10)
+    anonymized = asyncio.create_task(_anonymize(shop, customer["id"]))
+    try:
+        assert await waits_for_a_lock(anonymized)
+    finally:
+        go_on.set()
+        await asyncio.wait([asked, anonymized])
+    print_id = await asked
+    await anonymized
+    assert await shop.waiting_input() == 0
+    ended = await (shop.job if kind == "single" else shop.batch)(shop.admin, print_id)
+    assert (ended["status"], ended["error"]) == ("failed", "expired")
+
+
+@pytest.mark.parametrize("batch", [False, True])
+async def test_a_print_ends_without_a_file_when_printing_is_switched_off(
+    shop: Shop, batch: bool
+) -> None:
+    """Anonymization does not reach the prints of a tenant without the module."""
+    job, format_id, _customer = await _queued(shop)
+    # The worker has just asked whether the module is on, and remembers it.
+    await work(shop.tenant_id, job["job_id"])
+    kind = "batch" if batch else "single"
+    print_id = await _start_print(shop, kind, format_id, (await shop.customer("Other"))["id"])
+    await shop.db.execute(
+        "UPDATE meta.tenant_module SET state = 'disabled'"
+        " WHERE tenant_id = $1 AND module = 'printing'",
+        shop.tenant_id,
+    )
+    await work(shop.tenant_id, print_id, batch=batch)
+    table, key = ("print_batch", "result_key") if batch else ("print_job", "pdf_key")
+    ended = await shop.db.fetchrow(
+        f"SELECT status, error, {key} AS key FROM printing.{table} WHERE id = $1::text::uuid",  # noqa: S608
+        print_id,
+    )
+    assert tuple(ended) == ("failed", "expired", None)
+    assert await shop.waiting_input() == 0
+    assert await _files(shop, print_id) == []
+
+
+# -- a failed print leaves no file -----------------------------------------
+
+
+async def _files(shop: Shop, print_id: str) -> list[str]:
+    """What the storage holds of a print."""
+    settings = s3_settings_from_env()
+    found = get_s3_client(settings).list_objects_v2(
+        Bucket=settings.bucket, Prefix=f"t/{shop.tenant_id}/printing/{print_id}/"
+    )
+    return [str(item["Key"]) for item in found.get("Contents", [])]
+
+
+@pytest.mark.parametrize("mode", ["single", "combined", "zip", "list"])
+async def test_an_upload_that_outlives_its_print_is_deleted(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    job, _format, customer_id = await _queued(shop)
+    print_id = job["job_id"]
+    if mode == "list":
+        print_id = (await shop.render_list(shop.admin))["batch_id"]
+    elif mode != "single":
+        print_id = (await shop.render_batch(shop.admin, [customer_id], mode=mode))["batch_id"]
+    store, stored = jobs.store_file, threading.Semaphore(0)
+
+    def _late(*args: Any, **values: Any) -> None:
+        time.sleep(0.3)
+        store(*args, **values)
+        stored.release()
+
+    with monkeypatch.context() as slow:
+        slow.setattr(jobs, "_STORE_SECONDS", 0.05)
+        slow.setattr(jobs, "store_file", _late)
+        attempts = await work(shop.tenant_id, print_id, batch=mode != "single")
+    for _ in range(attempts):
+        assert await asyncio.to_thread(stored.acquire, timeout=10)
+    assert await _files(shop, print_id) != []
+    await _clean_up(shop)
+    assert await _files(shop, print_id) == []
+
+
+async def test_the_file_of_a_worker_that_died_after_storing_is_deleted(shop: Shop) -> None:
+    done, format_id, customer_id = await _queued(shop)
+    await work(shop.tenant_id, done["job_id"])
+    left = await shop.print(shop.seller, format_id, customer_id)
+    settings = s3_settings_from_env()
+    store_file(
+        settings,
+        pdf_key(shop.tenant_id, UUID(left["job_id"])),
+        b"%PDF",
+        content_type="application/pdf",
+    )
+    await _age(shop, minutes=WAIT_MINUTES + 1)
+    await _clean_up(shop)
+    assert (await shop.job(shop.admin, left["job_id"]))["error"] == "expired"
+    assert await _files(shop, left["job_id"]) == []
+    # A finished print keeps its file.
+    assert len(await _files(shop, done["job_id"])) == 1
+
+
+async def test_the_clean_up_ends_prints_also_without_a_storage(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job, _format, _customer = await _queued(shop)
+    await _age(shop, minutes=WAIT_MINUTES + 1)
+    monkeypatch.setenv("S3_ENDPOINT_URL", DEAD_STORAGE)
+    await _clean_up(shop)
+    assert (await shop.job(shop.admin, job["job_id"]))["error"] == "expired"
+
+
 # -- every print ends ------------------------------------------------------
+
+
+@pytest.mark.parametrize("batch", [False, True])
+async def test_a_document_that_cannot_be_laid_out_ends_the_print_at_once(
+    shop: Shop,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    batch: bool,
+) -> None:
+    """The format is at fault, not the installation; and the log says no more than that."""
+    job, _format, customer_id = await _queued(shop)
+    print_id = job["job_id"]
+    if batch:
+        print_id = (await shop.render_batch(shop.admin, [customer_id]))["batch_id"]
+
+    def _fails(*_: Any) -> bytes:
+        raise ValueError(f"cannot place {SECRET}")
+
+    monkeypatch.setattr(
+        jobs, "get_pdf_renderer", lambda: SimpleNamespace(name="strict", render_pdf=_fails)
+    )
+    with caplog.at_level(logging.DEBUG):
+        assert await work(shop.tenant_id, print_id, batch=batch) == 1
+    ended = await (shop.batch if batch else shop.job)(shop.admin, print_id)
+    assert ended["error"] == "template_error"
+    assert "ValueError" in caplog.text
+    assert SECRET not in caplog.text
+
+
+async def test_typesetting_does_not_hold_up_the_worker(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A heartbeat that stops makes the queue give the job to somebody else."""
+    job, _format, _customer = await _queued(shop)
+    typesetting = threading.Event()
+    beats: list[int] = []
+
+    def _slow(*_: Any) -> bytes:
+        typesetting.set()
+        time.sleep(0.5)
+        typesetting.clear()
+        return b"%PDF"
+
+    async def _heartbeat() -> None:
+        while True:
+            if typesetting.is_set():
+                beats.append(1)
+            await asyncio.sleep(0.01)
+
+    monkeypatch.setattr(
+        jobs, "get_pdf_renderer", lambda: SimpleNamespace(name="slow", render_pdf=_slow)
+    )
+    heartbeat = asyncio.create_task(_heartbeat())
+    try:
+        await work(shop.tenant_id, job["job_id"])
+    finally:
+        heartbeat.cancel()
+    assert (await shop.job(shop.admin, job["job_id"]))["status"] == "done"
+    assert len(beats) >= 3
 
 
 async def test_unreachable_storage_ends_the_print(
@@ -268,7 +487,7 @@ async def test_storage_that_never_answers_is_tried_again(
 ) -> None:
     job, _format, _customer = await _queued(shop)
     monkeypatch.setattr(jobs, "_STORE_SECONDS", 0.05)
-    monkeypatch.setattr(jobs, "upload_pdf_bytes", lambda *_a, **_k: time.sleep(0.3))
+    monkeypatch.setattr(jobs, "store_file", lambda *_a, **_k: time.sleep(0.3))
     assert await work(shop.tenant_id, job["job_id"]) == 3
     assert (await shop.job(shop.admin, job["job_id"]))["error"] == "no_file"
 

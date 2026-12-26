@@ -126,6 +126,8 @@ No stable prefix: serves under `/api/v1/m/printing`.
 - How prints end and what versions hold (issues #461, #454):
   - `error` of a job or batch is a reason (`template_error`, `too_heavy`,
     `unavailable`, `no_file`, `expired`), no longer the text of an exception.
+  - Making a format the default is a 409 when somebody else just did the same
+    for another format of the entity.
   - A job belongs to the person who asked for it. A finished job or batch is a
     404 for a person who may no longer read or print what it shows. Download
     links last five minutes.

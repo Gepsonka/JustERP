@@ -107,8 +107,7 @@ export interface PrintBatch {
   mode: string;
   total: number;
   done: number;
-  /** Why it failed: `template_error`, `too_heavy`, `unavailable`, `no_file` or `expired`. */
-  error: string | null;
+  error: FailureReason | null;
   download_url: string | null;
   result_size: number | null;
   result_mime: string | null;
@@ -125,6 +124,16 @@ export interface PreviewResult {
   content_security_policy: string;
 }
 
+/** Why a print failed; each has a text, `printing.jobs.error.<reason>`. */
+export const FAILURE_REASONS = [
+  "template_error",
+  "too_heavy",
+  "unavailable",
+  "no_file",
+  "expired",
+] as const;
+export type FailureReason = (typeof FAILURE_REASONS)[number];
+
 export interface PrintJob {
   job_id: string;
   status: "queued" | "rendering" | "done" | "failed";
@@ -133,8 +142,7 @@ export interface PrintJob {
   format_id: string;
   format_version: number;
   document_version: number;
-  /** Why it failed: `template_error`, `too_heavy`, `unavailable`, `no_file` or `expired`. */
-  error: string | null;
+  error: FailureReason | null;
   download_url: string | null;
   pdf_size: number | null;
 }

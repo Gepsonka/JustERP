@@ -713,19 +713,19 @@ async def _erase(
     entities: dict[str, Any] = {}
     affected: dict[str, dict[UUID, dict[str, Any]]] = {}
     total_rows = await _execute_resolved(engine, run_id, resolved, scope, entities, affected)
+    # Prints that wait would still show the old values.
+    await engine.features.call(
+        "printing.end_waiting", engine.tx.connection, tenant_id=engine.tenant_id
+    )
     deleted: list[str] = []
     failed: list[dict[str, str]] = []
     if scope.get("include_attachments"):
+        # Last: a file cannot be brought back when a later step fails.
         # Driven by the scope's id set, not by rewritten rows: a repeat
         # execute whose values are already NULL still owns the documents.
         deleted, failed = await _delete_scope_attachments(
             engine, resolved, s3=s3, s3_settings=s3_settings
         )
-    # Prints that wait would still show the old values. Last, so that it also
-    # ends those that were asked for in the meantime.
-    await engine.features.call(
-        "printing.end_waiting", engine.tx.connection, tenant_id=engine.tenant_id
-    )
     return {
         "entities": entities,
         "total_rows": total_rows,

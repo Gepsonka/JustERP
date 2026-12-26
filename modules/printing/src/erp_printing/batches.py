@@ -17,9 +17,7 @@ from typing import Any, Final
 from uuid import UUID
 
 from erp_core.sdk import NOW, Lt, update
-from erp_core.storage import S3Settings, attachment_key, get_s3_client, presigned_get_url
 
-from erp_printing.pdf import PdfUnavailableError
 from erp_printing.prints import PRINT_BATCH
 
 __all__ = [
@@ -27,12 +25,9 @@ __all__ = [
     "BATCH_EVENT_TYPE",
     "MAX_BATCH_DOCUMENTS",
     "MAX_LIST_ROWS",
-    "batch_result_key",
     "build_zip_bytes",
-    "download_url_for_batch",
     "emit_batch_requested",
     "update_batch_progress",
-    "upload_result_bytes",
 ]
 
 #: Outbox event that wakes the worker for a queued batch/list job.
@@ -46,34 +41,6 @@ MAX_BATCH_DOCUMENTS: Final[int] = 500
 
 #: Worker renders this many snapshots per chunk (bounded memory).
 BATCH_CHUNK_SIZE: Final[int] = 50
-
-
-def batch_result_key(tenant_id: UUID, batch_id: UUID, *, suffix: str) -> str:
-    """Tenant-namespaced object key for a finished batch result."""
-    return attachment_key(str(tenant_id), "printing", str(batch_id), f"batch.{suffix}")
-
-
-def upload_result_bytes(
-    settings: S3Settings,
-    key: str,
-    data: bytes,
-    *,
-    content_type: str,
-) -> None:
-    """PUT finished batch bytes (PDF or ZIP) to S3."""
-    if not settings.endpoint_url or not settings.bucket:
-        raise PdfUnavailableError(
-            "PDF storage is not configured (S3_ENDPOINT_URL/S3_BUCKET are empty):"
-            " the batch render cannot be stored."
-        )
-    client = get_s3_client(settings)
-    client.put_object(Bucket=settings.bucket, Key=key, Body=data, ContentType=content_type)
-
-
-def download_url_for_batch(settings: S3Settings, key: str, *, expires_in: int = 300) -> str:
-    """Presigned GET URL for a finished batch result."""
-    client = get_s3_client(settings)
-    return presigned_get_url(client, settings.bucket, key, expires_in=expires_in)
 
 
 async def emit_batch_requested(connection: Any, *, tenant_id: UUID, batch_id: UUID) -> UUID:

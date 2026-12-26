@@ -23,13 +23,13 @@ in the background, and **Check again** asks about the same print.
 
 Every print ends, one way or the other:
 
-| What you read                               | What happened, and what helps                                                                                                        |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| The print format does not fit this document | The template uses something the document does not have. Correct it in the editor.                                                    |
-| The print took too long                     | Rendering passed its time limit. Print fewer documents at once, or simplify the format.                                              |
-| PDF printing is not set up                  | The server has no PDF backend or no file storage. See [Limits](#limits).                                                             |
-| The file could not be made or stored        | Three attempts failed (two for a batch), usually because the file storage was out of reach. Try again in a few minutes.              |
-| The print waited too long or was stopped    | No worker took it for 30 minutes, or the worker died: check that the worker runs. Or a person was anonymized meanwhile. Print again. |
+| What you read                               | What happened, and what helps                                                                                                                                        |
+| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The print format does not fit this document | The template uses something the document does not have. Correct it in the editor.                                                                                    |
+| The print took too long                     | Rendering passed its time limit. Print fewer documents at once, or simplify the format.                                                                              |
+| PDF printing is not set up                  | The server has no PDF backend or no file storage. See [Limits](#limits).                                                                                             |
+| The file could not be made or stored        | Three attempts failed (two for a batch), usually because the file storage was out of reach. Try again in a few minutes.                                              |
+| The print waited too long or was stopped    | No worker took it for 30 minutes, or the worker died: check that the worker runs. Or a person was anonymized meanwhile, or the module was switched off. Print again. |
 
 A failed or stuck print never blocks the document: printing it again starts a
 new one.
@@ -56,7 +56,8 @@ flags:
 
 - **Default for entity** — the format the Print button uses. Only one
   format per entity is the default; marking a new one clears the old, also
-  through the API.
+  through the API. If somebody else does the same at that moment, you are asked
+  to reload and try again.
 - **Disabled** — hidden from printing until re-enabled. Disabling never
   deletes history: queued jobs still finish.
 
@@ -180,9 +181,10 @@ is the whole mechanism.
   may read.
 - Finished PDFs download from a link that expires after five minutes; asking
   for the job again gives a new one.
-- What a print shows is kept only until the print ends, at most about 40
-  minutes, and never in the change history. The finished PDF stays in the file
-  storage.
+- What a print shows is kept only until the print ends, and never in the change
+  history. That takes at most about 40 minutes while the worker and the
+  scheduler run; when they are down, it waits until they are back. The finished
+  PDF stays in the file storage, a failed print leaves no file there.
 - PDF rendering needs file storage configured by the operator; when it
   is missing, printing reports itself unavailable instead of queueing
   jobs that can never finish.

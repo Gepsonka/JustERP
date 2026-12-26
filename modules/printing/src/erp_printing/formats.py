@@ -21,8 +21,8 @@ from erp_core import errors
 from erp_core.metadata.compiler import get_compiled_entity
 from erp_core.sdk import (
     NOW,
+    In,
     Increment,
-    Ne,
     WriteEvent,
     insert_many,
     update_where,
@@ -33,6 +33,7 @@ from erp_printing.sandbox import PrintTemplateError, validate_templates_async
 from erp_printing.service import PRINT_FORMAT, PRINT_FORMAT_VERSION
 
 __all__ = [
+    "ONE_DEFAULT",
     "ORIENTATIONS",
     "PAPER_SIZES",
     "PRINT_FORMAT_KEY",
@@ -40,12 +41,15 @@ __all__ = [
     "VERSIONED",
     "check_format",
     "check_format_document",
+    "default_taken",
     "load_version",
     "new_format_name",
     "register_write_hooks",
 ]
 
 PRINT_FORMAT_KEY: Final = "printing.PrintFormat"
+#: The unique index that allows one default per entity.
+ONE_DEFAULT: Final = "uq_print_format_one_default"
 PAPER_SIZES: Final = ("A3", "A4", "A5", "Letter", "Legal", "Custom")
 ORIENTATIONS: Final = ("portrait", "landscape")
 
@@ -83,9 +87,10 @@ async def check_format(values: Mapping[str, Any]) -> None:
     """Refuse an impossible paper size and templates that do not compile.
 
     ``values`` may be a part of a format; only what it has is checked. The
-    templates compile in the killable child: bombs pass (nothing evaluates at
-    compile time) and fail at render, syntax errors and blocked constructs
-    fail here.
+    templates only compile (in the killable child), so just syntax errors and
+    unknown filters or tests fail here. What the sandbox blocks while a template
+    runs, such as an ``include``, a private attribute or a bomb, is accepted
+    and fails at render.
     """
     paper_size, orientation = values.get("paper_size"), values.get("orientation")
     if paper_size is not None and paper_size not in PAPER_SIZES:
@@ -200,27 +205,43 @@ async def _keep_versions(event: WriteEvent) -> None:
         ) from exc
 
 
-async def _keep_one_default(event: WriteEvent) -> None:
-    """After a write: a format saved as the default takes over from the one before.
+def default_taken() -> errors.ConflictError:
+    """The 409 when two people make a format the default at the same time."""
+    return errors.ConflictError(
+        "somebody else has just made another print format the default for this entity:"
+        " reload and try again"
+    )
 
-    The update below runs this hook again, for formats that are no default.
+
+_DEFAULTS_SQL: Final = (
+    "SELECT id FROM printing.print_format WHERE tenant_id = $1 AND entity_key = $2"
+    " AND is_default AND deleted_at IS NULL AND id IS DISTINCT FROM $3::uuid"
+)
+
+
+async def _keep_one_default(event: WriteEvent) -> None:
+    """Before a write: a format saved as the default takes over from the one before.
+
+    The update below runs this hook again, for formats that are no default. The
+    unique index :data:`ONE_DEFAULT` has the last word.
     """
     for change in event.changes:
         row = change.new
-        if row is None or not row["is_default"] or row["deleted_at"] is not None:
+        if row is None or not row.get("is_default") or row.get("deleted_at") is not None:
             continue
-        await update_where(
-            event.connection,
-            PRINT_FORMAT,
-            {"is_default": False, "modified_at": NOW, "version": Increment(1)},
-            {
-                "entity_key": row["entity_key"],
-                "id": Ne(row["id"]),
-                "is_default": True,
-                "deleted_at": None,
-            },
-            tenant_id=event.tenant_id,
-        )
+        which = (event.tenant_id, row["entity_key"], row.get("id"))
+        # Locked first: whoever is changing the default right now goes ahead.
+        before = await event.connection.fetch(f"{_DEFAULTS_SQL} FOR NO KEY UPDATE", *which)
+        if before:
+            await update_where(
+                event.connection,
+                PRINT_FORMAT,
+                {"is_default": False, "modified_at": NOW, "version": Increment(1)},
+                {"id": In([item["id"] for item in before])},
+                tenant_id=event.tenant_id,
+            )
+        if await event.connection.fetch(_DEFAULTS_SQL, *which):
+            raise default_taken()
 
 
 def register_write_hooks() -> None:
@@ -235,7 +256,7 @@ def register_write_hooks() -> None:
     ):
         write_hooks.register(PRINT_FORMAT.name, _guard_and_number, when="before")
         write_hooks.register(PRINT_FORMAT.name, _keep_versions, when="after")
-        write_hooks.register(PRINT_FORMAT.name, _keep_one_default, when="after")
+        write_hooks.register(PRINT_FORMAT.name, _keep_one_default, when="before")
 
 
 register_write_hooks()

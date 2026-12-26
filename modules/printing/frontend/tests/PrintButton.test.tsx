@@ -66,6 +66,56 @@ describe("PrintButton", () => {
     expect(click).not.toHaveBeenCalled();
   });
 
+  it("says when the finished file cannot be downloaded", async () => {
+    printingWith(() => ({ ...QUEUED, status: "done", download_url: null }));
+    await press();
+    await pass(1);
+    expect(screen.getByRole("status")).toHaveTextContent("it cannot be downloaded now");
+    expect(click).not.toHaveBeenCalled();
+  });
+
+  it("shows what the API answers when the print is refused", async () => {
+    mockApi((url) =>
+      url.startsWith("/api/v1/m/printing/formats?")
+        ? json([FORMAT])
+        : json({ title: "Forbidden", detail: "You may not print customers." }, 403),
+    );
+    await press();
+    await pass(1);
+    expect(screen.getByRole("alert")).toHaveTextContent("You may not print customers.");
+  });
+
+  it("cannot be pressed twice while it works", async () => {
+    const asked = printingWith(() => QUEUED);
+    await press();
+    await pass(1);
+    const button = screen.getByRole("button", { name: "Print crm.Customer" });
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    await pass(1);
+    expect(asked.filter((url) => url.endsWith("/render"))).toHaveLength(1);
+  });
+
+  it.each([
+    ["the default", [{ ...FORMAT, id: "a", is_default: false }, FORMAT], "fmt-1"],
+    [
+      "the first in use when the default is switched off",
+      [
+        { ...FORMAT, disabled: true },
+        { ...FORMAT, id: "b", is_default: false },
+      ],
+      "b",
+    ],
+  ])("prints with %s", async (_which, formats, expected) => {
+    const asked = mockApi((url) =>
+      url.startsWith("/api/v1/m/printing/formats?") ? json(formats) : json(QUEUED, 202),
+    );
+    await press();
+    expect(asked.filter((url) => url.endsWith("/render"))).toEqual([
+      `/api/v1/m/printing/formats/${expected}/render`,
+    ]);
+  });
+
   it("never shows a reason it does not know", async () => {
     printingWith(() => ({ ...QUEUED, status: "failed", error: "TemplateError: secret" }));
     await press();

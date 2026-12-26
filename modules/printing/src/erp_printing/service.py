@@ -1,4 +1,4 @@
-"""Print orchestration: formats, snapshots, HTML, storage, job claims.
+"""Print orchestration: formats, snapshots, HTML and the wake-up event.
 
 The API and the worker share this module so both sides pin the same
 semantics:
@@ -15,7 +15,8 @@ semantics:
   discards both, and the dispatcher redelivers at least once.
 
 How a print waits and ends is in :mod:`erp_printing.prints`, how formats keep
-their versions in :mod:`erp_printing.formats`.
+their versions in :mod:`erp_printing.formats`, where files are stored in
+:mod:`erp_printing.files`.
 """
 
 from __future__ import annotations
@@ -27,27 +28,23 @@ from typing import Any, Final
 from uuid import UUID
 
 from erp_core.sdk import Table, audit_table, register_document_rules
-from erp_core.storage import S3Settings, attachment_key, get_s3_client, presigned_get_url
 
-from erp_printing.pdf import PageOptions, PdfUnavailableError
+from erp_printing.pdf import PageOptions
 from erp_printing.sandbox import render_html_async
 
 __all__ = [
     "MAX_SNAPSHOT_BYTES",
     "RENDER_EVENT_TYPE",
     "build_template_context",
-    "download_url_for_job",
     "emit_render_requested",
     "load_format_for_render",
     "load_theme_for_print",
     "page_options_from_format",
-    "pdf_storage_key",
     "render_job_html",
     "resolve_print_language",
     "snapshot_company_id",
     "snapshot_size_ok",
     "theme_for_snapshot",
-    "upload_pdf_bytes",
     "watermark_for_snapshot",
     "wrap_document_html",
     "wrap_list_html",
@@ -525,34 +522,6 @@ async def render_job_html(
         options=page_options_from_format(format_row),
         title=str(format_row.get("title") or ""),
     )
-
-
-def pdf_storage_key(tenant_id: UUID, job_id: UUID) -> str:
-    """Tenant-namespaced object key for a finished PDF (§20 storage layer)."""
-    return attachment_key(str(tenant_id), "printing", str(job_id), "document.pdf")
-
-
-def upload_pdf_bytes(
-    settings: S3Settings,
-    key: str,
-    pdf: bytes,
-    *,
-    content_type: str = "application/pdf",
-) -> None:
-    """PUT finished PDF bytes to the configured S3 endpoint."""
-    if not settings.endpoint_url or not settings.bucket:
-        raise PdfUnavailableError(
-            "PDF storage is not configured (S3_ENDPOINT_URL/S3_BUCKET are empty):"
-            " the render cannot be stored."
-        )
-    client = get_s3_client(settings)
-    client.put_object(Bucket=settings.bucket, Key=key, Body=pdf, ContentType=content_type)
-
-
-def download_url_for_job(settings: S3Settings, key: str, *, expires_in: int = 300) -> str:
-    """Presigned GET URL for a finished PDF (the API returns it, never bytes)."""
-    client = get_s3_client(settings)
-    return presigned_get_url(client, settings.bucket, key, expires_in=expires_in)
 
 
 async def emit_render_requested(connection: Any, *, tenant_id: UUID, job_id: UUID) -> UUID:

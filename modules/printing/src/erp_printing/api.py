@@ -9,8 +9,8 @@ Format management is Tenant Admin work (``write`` on
 ``printing.PrintFormat``); members read. Rendering a document needs the
 document's own ``read`` and ``print`` grants — record rules and field
 permissions apply through the single read path (:func:`read_document`),
-so a hidden or foreign-tenant document reads as 404, and the pinned
-snapshot contains exactly what the caller was allowed to see. Module
+so a hidden or foreign-tenant document reads as 404, and what is printed
+contains exactly what the caller was allowed to see. Module
 formats (``is_system``) follow the customization layering rule: disable
 or copy, never delete.
 
@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import date, datetime
 from typing import Annotated, Any
 from uuid import UUID
@@ -55,17 +55,26 @@ from erp_printing.access import may_still_see, require_print, shown_fields
 from erp_printing.batches import (
     MAX_BATCH_DOCUMENTS,
     MAX_LIST_ROWS,
-    download_url_for_batch,
     emit_batch_requested,
 )
+from erp_printing.files import download_url
 from erp_printing.formats import (
+    ONE_DEFAULT,
     PRINT_FORMAT_KEY,
     VERSIONED,
     check_format,
+    default_taken,
     load_version,
     new_format_name,
 )
-from erp_printing.prints import PRINT_BATCH, PRINT_JOB, end_overdue, keep_input
+from erp_printing.prints import (
+    PRINT_BATCH,
+    PRINT_JOB,
+    FailureReason,
+    end_overdue,
+    hold_off_anonymization,
+    keep_input,
+)
 from erp_printing.sandbox import MAX_TEMPLATE_SIZE, PrintTemplateError, render_html_async
 from erp_printing.sanitize import PREVIEW_CSP, sanitize_preview_html
 from erp_printing.service import (
@@ -73,7 +82,6 @@ from erp_printing.service import (
     PRINT_FORMAT,
     PRINT_LOG,
     build_template_context,
-    download_url_for_job,
     emit_render_requested,
     load_format_for_render,
     load_theme_for_print,
@@ -238,9 +246,7 @@ class RenderRequest(BaseModel):
 class JobOut(BaseModel):
     """One print job: status now, presigned download when done.
 
-    ``error`` is the reason of a failure, never the text of an exception:
-    ``template_error``, ``too_heavy``, ``unavailable``, ``no_file`` or
-    ``expired``.
+    ``error`` is the reason of a failure, never the text of an exception.
     """
 
     job_id: UUID
@@ -250,7 +256,7 @@ class JobOut(BaseModel):
     format_id: UUID
     format_version: int
     document_version: int
-    error: str | None = None
+    error: FailureReason | None = None
     download_url: str | None = None
     pdf_size: int | None = None
 
@@ -340,7 +346,7 @@ class BatchOut(BaseModel):
     mode: str
     total: int
     done: int
-    error: str | None = None
+    error: FailureReason | None = None
     download_url: str | None = None
     result_size: int | None = None
     result_mime: str | None = None
@@ -422,6 +428,8 @@ async def _change_format(
             tenant_id=UUID(ctx.tenant_id),
         )
     except asyncpg.UniqueViolationError as exc:
+        if exc.constraint_name == ONE_DEFAULT:
+            raise default_taken() from exc
         raise errors.ConflictError(
             f"another print format of this entity is titled {values.get('title')!r}"
         ) from exc
@@ -592,7 +600,7 @@ async def _collect_list_rows(
     return rows[:limit], selected
 
 
-def _batch_to_out(row: Any, *, download_url: str | None = None) -> BatchOut:
+def _batch_out(row: Any) -> BatchOut:
     return BatchOut(
         batch_id=row["id"],
         status=str(row["status"]),
@@ -601,20 +609,43 @@ def _batch_to_out(row: Any, *, download_url: str | None = None) -> BatchOut:
         total=int(row["total"] or 0),
         done=int(row["done_count"] or 0),
         error=row["error"],
-        download_url=download_url,
+        download_url=_download_link(row["status"], row["result_key"]),
         result_size=row["result_size"],
         result_mime=row["result_mime"],
     )
 
 
-async def _batch_response(row: Any) -> BatchOut:
-    download_url: str | None = None
-    if row["status"] == "done" and row["result_key"]:
-        try:
-            download_url = download_url_for_batch(s3_settings_from_env(), row["result_key"])
-        except Exception:
-            download_url = None
-    return _batch_to_out(row, download_url=download_url)
+def _download_link(status: str, key: str | None) -> str | None:
+    """A link to the file of a finished print; ``None`` when the storage gives none."""
+    if status != "done" or not key:
+        return None
+    try:
+        return download_url(s3_settings_from_env(), key)
+    except Exception:
+        return None
+
+
+async def _may_have(
+    engine: EngineHandle,
+    ctx: RequestContext,
+    row: Any,
+    document_ids: Sequence[UUID],
+    *,
+    columns: Sequence[str] | None = None,
+) -> bool:
+    """Whether the caller may know of this print: their own, or any as an admin.
+
+    A finished one only while they may still see what its file shows.
+    """
+    if "Tenant Admin" not in ctx.roles and row["requested_by"] != UUID(ctx.user_id):
+        return False
+    return row["status"] != "done" or await may_still_see(
+        engine,
+        str(row["entity_key"]),
+        document_ids,
+        json.loads(row["shown_fields"]),
+        columns=columns,
+    )
 
 
 async def _sample_document(
@@ -720,7 +751,7 @@ async def _render_preview_html(
     )
 
 
-def _job_to_out(row: Any, *, download_url: str | None = None) -> JobOut:
+def _job_out(row: Any) -> JobOut:
     return JobOut(
         job_id=row["id"],
         status=row["status"],
@@ -730,7 +761,7 @@ def _job_to_out(row: Any, *, download_url: str | None = None) -> JobOut:
         format_version=row["format_version"],
         document_version=row["document_version"],
         error=row["error"],
-        download_url=download_url,
+        download_url=_download_link(row["status"], row["pdf_key"]),
         pdf_size=row["pdf_size"],
     )
 
@@ -822,6 +853,8 @@ async def create_format(
             tenant_id=UUID(ctx.tenant_id),
         )
     except asyncpg.UniqueViolationError as exc:
+        if exc.constraint_name == ONE_DEFAULT:
+            raise default_taken() from exc
         raise errors.ConflictError(
             f"a print format titled {body.title!r} already exists for {body.entity}"
         ) from exc
@@ -975,11 +1008,11 @@ async def render_document(
 
     Requires ``read`` and ``print`` on the document's entity: ownership
     and record rules apply, and another tenant's document reads as 404.
-    The permission-filtered snapshot is pinned on the job row, so the
-    worker renders exactly what the caller saw. The caller's own live job for
-    the same document, format, versions and readable fields is returned
-    instead of rendering twice; one that waited too long is given up first.
-    Queuing writes the print log (``pdf``).
+    What the caller may see of the document waits apart from the job until
+    the worker made the file, then it is deleted; the job keeps no values.
+    The caller's own live job for the same document, format, versions and
+    readable fields is returned instead of rendering twice; one that waited
+    too long is given up first. Queuing writes the print log (``pdf``).
     """
     engine = _engine(ctx, tx, registries)
     format_row = await _load_format_or_404(tx, ctx, format_id)
@@ -987,6 +1020,8 @@ async def render_document(
         raise errors.ConflictError("this print format is disabled")
     if body.entity != str(format_row["entity_key"]):
         raise errors.ValidationError(f"format is for {format_row['entity_key']}, not {body.entity}")
+    tenant_id = UUID(ctx.tenant_id)
+    await hold_off_anonymization(tx.connection, tenant_id=tenant_id)
     document = await _read_document_snapshot(engine, body.entity, body.document_id)
     await require_print(engine, body.entity, document_id=body.document_id)
     if not snapshot_size_ok(document):
@@ -994,7 +1029,6 @@ async def render_document(
             f"document snapshot exceeds {MAX_SNAPSHOT_BYTES} bytes and cannot be pinned"
         )
     await _require_render_available(tx)
-    tenant_id = UUID(ctx.tenant_id)
     document_version = int(document.get("version") or 1)
     format_version = int(format_row["template_version"] or 1)
     same = {
@@ -1012,7 +1046,7 @@ async def render_document(
     ):
         existing = None
     if existing is not None:
-        return await _job_response(existing)
+        return _job_out(existing)
     try:
         row = await insert(
             tx.connection,
@@ -1027,7 +1061,7 @@ async def render_document(
     except asyncpg.UniqueViolationError:
         existing = await _live_job(tx, tenant_id, same)
         assert existing is not None
-        return await _job_response(existing)
+        return _job_out(existing)
     await keep_input(tx.connection, tenant_id=tenant_id, print_id=row["id"], content=document)
     await emit_render_requested(tx.connection, tenant_id=tenant_id, job_id=row["id"])
     await _write_print_log(
@@ -1040,7 +1074,7 @@ async def render_document(
         output_kind="pdf",
         requested_by=UUID(ctx.user_id),
     )
-    return await _job_response(row)
+    return _job_out(row)
 
 
 async def _live_job(tx: TransactionContext, tenant_id: UUID, same: Mapping[str, Any]) -> Any:
@@ -1053,18 +1087,14 @@ async def _live_job(tx: TransactionContext, tenant_id: UUID, same: Mapping[str, 
         " AND requested_by = $7 AND shown_fields = $8::jsonb"
         " AND status IN ('queued', 'rendering', 'done') AND deleted_at IS NULL",
         tenant_id,
-        *same.values(),
+        same["entity_key"],
+        same["document_id"],
+        same["format_id"],
+        same["document_version"],
+        same["format_version"],
+        same["requested_by"],
+        same["shown_fields"],
     )
-
-
-async def _job_response(row: Any) -> JobOut:
-    download_url: str | None = None
-    if row["status"] == "done" and row["pdf_key"]:
-        try:
-            download_url = download_url_for_job(s3_settings_from_env(), row["pdf_key"])
-        except Exception:
-            download_url = None
-    return _job_to_out(row, download_url=download_url)
 
 
 @router.get(
@@ -1088,18 +1118,11 @@ async def get_job(
         job_id,
         UUID(ctx.tenant_id),
     )
-    if row is None:
-        raise errors.NotFound(f"unknown print job {job_id}")
-    if "Tenant Admin" not in ctx.roles and row["requested_by"] != UUID(ctx.user_id):
-        raise errors.NotFound(f"unknown print job {job_id}")
-    if row["status"] == "done" and not await may_still_see(
-        _engine(ctx, tx, registries),
-        str(row["entity_key"]),
-        [row["document_id"]],
-        json.loads(row["shown_fields"]),
+    if row is None or not await _may_have(
+        _engine(ctx, tx, registries), ctx, row, [row["document_id"]]
     ):
         raise errors.NotFound(f"unknown print job {job_id}")
-    return await _job_response(row)
+    return _job_out(row)
 
 
 # --------------------------------------------------------------------------
@@ -1258,6 +1281,8 @@ async def render_list(
     if body.columns is not None and len(body.columns) > 50:
         raise errors.ValidationError("at most 50 columns per list print")
     await _require_render_available(tx)
+    tenant_id = UUID(ctx.tenant_id)
+    await hold_off_anonymization(tx.connection, tenant_id=tenant_id)
     rows, columns = await _collect_list_rows(
         engine,
         body.entity,
@@ -1266,7 +1291,6 @@ async def render_list(
         columns=body.columns,
         limit=body.limit,
     )
-    tenant_id = UUID(ctx.tenant_id)
     batch = await insert(
         tx.connection,
         PRINT_BATCH,
@@ -1303,7 +1327,7 @@ async def render_list(
         output_kind="pdf",
         requested_by=UUID(ctx.user_id),
     )
-    return await _batch_response(batch)
+    return _batch_out(batch)
 
 
 @router.post(
@@ -1358,6 +1382,8 @@ async def render_batch(
     engine = _engine(ctx, tx, registries)
     await require_print(engine, body.entity)
     await _require_render_available(tx)
+    tenant_id = UUID(ctx.tenant_id)
+    await hold_off_anonymization(tx.connection, tenant_id=tenant_id)
     snapshots: list[dict[str, Any]] = []
     for document_id in body.document_ids:
         snapshot = await _read_document_snapshot(engine, body.entity, document_id)
@@ -1366,7 +1392,6 @@ async def render_batch(
                 f"document {document_id} exceeds {MAX_SNAPSHOT_BYTES} bytes and cannot print"
             )
         snapshots.append(snapshot)
-    tenant_id = UUID(ctx.tenant_id)
     format_id: UUID = default_format["id"]
     format_version = int(default_format["template_version"] or 1)
     batch = await insert(
@@ -1410,7 +1435,7 @@ async def render_batch(
             )
         )
     await insert_many(tx.connection, PRINT_LOG, log_rows, tenant_id=tenant_id)
-    return await _batch_response(batch)
+    return _batch_out(batch)
 
 
 @router.get(
@@ -1434,16 +1459,12 @@ async def get_batch(
         batch_id,
         UUID(ctx.tenant_id),
     )
-    if row is None:
-        raise errors.NotFound(f"unknown print batch {batch_id}")
-    if "Tenant Admin" not in ctx.roles and row["requested_by"] != UUID(ctx.user_id):
-        raise errors.NotFound(f"unknown print batch {batch_id}")
-    if row["status"] == "done" and not await may_still_see(
+    if row is None or not await _may_have(
         _engine(ctx, tx, registries),
-        str(row["entity_key"]),
+        ctx,
+        row,
         row["document_ids"],
-        json.loads(row["shown_fields"]),
         columns=json.loads(row["list_columns"]) if row["mode"] == "list" else None,
     ):
         raise errors.NotFound(f"unknown print batch {batch_id}")
-    return await _batch_response(row)
+    return _batch_out(row)
