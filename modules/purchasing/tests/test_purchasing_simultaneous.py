@@ -142,8 +142,8 @@ async def test_receiving_next_to_submit_cancel_and_amend(
     ]
 
 
-async def _typed(app: Any, order: dict[str, Any], warehouse: str, qty: str, link: str) -> None:
-    """A draft receipt written by hand."""
+async def _typed(app: Any, order: dict[str, Any], warehouse: str, qty: str, *links: str) -> None:
+    """A draft receipt written by hand, ``qty`` for each link."""
     typed = await api_request(
         app,
         "POST",
@@ -153,7 +153,10 @@ async def _typed(app: Any, order: dict[str, Any], warehouse: str, qty: str, link
             "purchase_order": order["id"],
             "posting_date": "2026-03-06",
             "warehouse": warehouse,
-            "lines": [{"item": order["lines"][0]["item"], "qty": qty, "purchase_order_line": link}],
+            "lines": [
+                {"item": order["lines"][0]["item"], "qty": qty, "purchase_order_line": link}
+                for link in links
+            ],
         },
     )
     assert typed.status_code == 201, typed.text
@@ -166,7 +169,8 @@ async def test_a_draft_with_a_broken_link_is_passed_over(
     app = app_for(purchasing_tenants["users"]["manager"], ROLES)
     order, warehouse = await _order(app)
     await _typed(app, order, warehouse, "3", "abc")
-    await _typed(app, order, warehouse, "2", order["lines"][0]["id"])
+    line = order["lines"][0]["id"]
+    await _typed(app, order, warehouse, "1", line, line.upper())
 
     made = await _receive(app, order, warehouse)
 
