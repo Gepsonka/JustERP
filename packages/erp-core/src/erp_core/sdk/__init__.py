@@ -53,6 +53,9 @@ Surface:
 - **documents under an approval workflow** (since 1.6.0) —
   ``skip_workflow="reason"`` on :func:`submit_document` and
   :func:`cancel_document`, for documents the system derives itself;
+- **what a hook knows of a new document** (since 1.7.0) — ``provided_fields``
+  (on an amendment, the copied ones) and ``amended_from`` on
+  :class:`HookContext`, which also declares ``features`` and ``services``;
 - **SQL building blocks** for module aggregates — :mod:`erp_core.sdk.query`;
 - **HTTP helpers** for module routes — :mod:`erp_core.sdk.http`.
 
@@ -209,7 +212,7 @@ __all__ = [
 ]
 
 #: Version of this surface (semver): bump minor to add, major to break.
-SDK_VERSION = "1.6.0"
+SDK_VERSION = "1.7.0"
 
 
 # ---------------------------------------------------------------------------
