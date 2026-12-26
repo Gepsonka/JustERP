@@ -1,14 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@justerp/engine", async (importOriginal) => {
-  const mod = await importOriginal<typeof import("@justerp/engine")>();
-  return {
-    ...mod,
-    useSessionStore: {
-      getState: () => ({ accessToken: "test-token" }),
-    },
-  };
-});
+// The real store: the engine's request helper reads the token from it.
+const { useSessionStore } = await import("@justerp/engine");
+useSessionStore.setState({ accessToken: "test-token" });
 
 const {
   downloadStatementCsv,

@@ -9,6 +9,8 @@ export interface FakeBackendOptions {
   calendarView?: CompiledView;
   records?: Record<string, unknown>[];
   etag?: string;
+  /** `enabled_modules` of the navigation answer (omitted by default). */
+  enabledModules?: string[];
   /** Sidebar entries for `GET /meta/navigation` (defaults to one per entity). */
   navigation?: {
     section: string;
@@ -255,6 +257,7 @@ export function fakeBackend(entity: string, options: FakeBackendOptions): HttpHa
         navigation: options.navigation ?? [
           { section: "Entities", label: entity, path: `/app/${entity}` },
         ],
+        enabled_modules: options.enabledModules,
       });
     }),
     http.post("/api/v1/session/switch-tenant", () => {

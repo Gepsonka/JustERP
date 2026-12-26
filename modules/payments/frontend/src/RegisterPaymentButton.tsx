@@ -1,4 +1,4 @@
-import { recordDocField, useI18n, type RecordActionSlotProps } from "@justerp/engine";
+import { recordDocField, useI18n, type RecordActionSlotProps, useMayCreate } from "@justerp/engine";
 import {
   Button,
   Dialog,
@@ -56,11 +56,15 @@ export function RegisterPaymentButton(props: RecordActionSlotProps): JSX.Element
   const [open, setOpen] = useState(false);
   const entity = props.entity;
   const documentId = props.documentId;
-  if (entity === undefined || !INVOICE_ENTITIES.has(entity)) return null;
-  if (typeof documentId !== "string") return null;
-  if (props.canWrite === false || props.docstatus !== 1) return null;
-  const outstanding = recordDocField(props.doc, "outstanding_amount");
-  if (parseAmount(outstanding) <= 0) return null;
+  const offered =
+    entity !== undefined &&
+    INVOICE_ENTITIES.has(entity) &&
+    typeof documentId === "string" &&
+    props.canWrite !== false &&
+    props.docstatus === 1 &&
+    parseAmount(recordDocField(props.doc, "outstanding_amount")) > 0;
+  const mayCreate = useMayCreate(offered ? "payments.PaymentEntry" : null);
+  if (entity === undefined || typeof documentId !== "string" || !mayCreate) return null;
   return (
     <>
       <Button type="button" variant="outline" size="sm" onClick={() => setOpen(true)}>
