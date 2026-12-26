@@ -32,6 +32,7 @@ from typing import Annotated, Any
 from uuid import UUID
 
 from erp_core import errors
+from erp_core.competing_drafts import competing_drafts
 from erp_core.deps import RequestContext, TransactionContext
 from erp_core.permissions import require_permission
 from erp_core.sdk import (
@@ -51,6 +52,9 @@ from erp_sales.documents import (
     QUOTATION,
     SALES_ORDER,
     delivered_per_order_line,
+    drafts_delivering,
+    lock_order_lines,
+    over_delivered,
     undelivered_lines,
 )
 
@@ -240,8 +244,12 @@ async def make_delivery(
     Defaults to every undelivered quantity; ``lines`` ships a partial
     selection instead. The draft submits through the generic lifecycle,
     which posts the stock. A fully delivered order is refused with a 409.
+    The order lines are locked first: a draft counts as delivered here, so
+    simultaneous requests must see each other's.
     """
     engine = _engine(ctx, tx, registries)
+    connection = engine.tx.connection
+    await lock_order_lines(connection, engine.tenant_id, order_id)
     order = await read_document(engine, ORDER_KEY, order_id)
     await ensure_document_right(engine, ORDER_KEY, "write", order)
 
@@ -256,7 +264,6 @@ async def make_delivery(
     # warehouse reads as 404, like every other lookup.
     await read_document(engine, WAREHOUSE_KEY, body.warehouse)
 
-    connection = engine.tx.connection
     order_lines = {UUID(str(line["id"])): line for line in (order.get("lines") or [])}
     if not order_lines:
         raise errors.ValidationError(
@@ -301,14 +308,13 @@ async def make_delivery(
             source = order_lines[line_id]
             left = Decimal(str(source["qty"])) - allocated.get(line_id, Decimal(0))
             if qty > left:
-                raise errors.ValidationError(
-                    f"Invalid delivery request: {qty} exceeds the undelivered {left}",
-                    field_errors=[
-                        {
-                            "field": "lines",
-                            "message": f"only {left} left to deliver on this line",
-                        }
-                    ],
+                raise await over_delivered(
+                    engine,
+                    order_id,
+                    line_id,
+                    message=f"Invalid delivery request: {qty} exceeds the undelivered {left}",
+                    field="lines",
+                    left=left,
                 )
             shipment.append(
                 {
@@ -328,8 +334,14 @@ async def make_delivery(
     else:
         remaining = await undelivered_lines(connection, engine.tenant_id, order_id)
         if not remaining:
+            drafts = await drafts_delivering(connection, engine.tenant_id, order_id)
             conflict = errors.ConflictError(
-                f"{ORDER_KEY} {order['name']} is fully delivered: nothing left to deliver"
+                f"{ORDER_KEY} {order['name']} has nothing left to deliver",
+                code="sales.error.nothing_to_deliver",
+                params={
+                    "document": order["name"],
+                    **await competing_drafts(engine, DELIVERY_KEY, drafts),
+                },
             )
             conflict.details["sales_order"] = {"id": str(order_id)}
             raise conflict

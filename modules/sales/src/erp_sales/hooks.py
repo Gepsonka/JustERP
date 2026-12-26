@@ -381,14 +381,16 @@ async def refuse_empty_delivery_before_submit(doc: Any, ctx: Any) -> None:
             )
         others = allocated.get(order_line_id, Decimal(0))
         if others + Decimal(str(line["qty"])) > Decimal(str(target["qty"])):
-            raise errors.ValidationError(
-                f"Invalid {DELIVERY_NOTE} document: {where}.qty over-delivers the order line",
-                field_errors=[
-                    {
-                        "field": f"{where}.qty",
-                        "message": f"only {Decimal(str(target['qty'])) - others} left to deliver",
-                    }
-                ],
+            raise await documents.over_delivered(
+                engine,
+                UUID(str(order["id"])),
+                order_line_id,
+                message=(
+                    f"Invalid {DELIVERY_NOTE} document: {where}.qty over-delivers the order line"
+                ),
+                field=f"{where}.qty",
+                left=Decimal(str(target["qty"])) - others,
+                exclude_note_id=document_id,
             )
 
 
