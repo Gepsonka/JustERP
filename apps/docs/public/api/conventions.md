@@ -133,6 +133,30 @@ get-one, `version` for the next write) plus the named readable fields.
 Unknown names are `400`; unreadable fields are silently absent, never an
 error. Omit the parameter for the full document.
 
+## Leaving out and emptying fields
+
+The same rule holds for documents, settings and the rows of a table field, and
+for every field type, custom fields included:
+
+- A field you **do not send** stays as it is on `PATCH`. On create it gets its
+  default.
+- **`null` empties** an optional field. The default does not come back, neither
+  now nor on a later `PATCH`. For a table field `null` means no rows, for
+  attachments no files.
+- A field that **needs a value** answers `422` with the code `must_not_be_empty`
+  and the labels of the fields: "Must not be empty: Customer." `errors` names
+  them (`customer`, or `lines[0].qty` in a row). This covers fields the module
+  or the tenant made required, and fields the database always keeps a value for.
+  Of the latter, those whose default is `0`, off or an empty text store that
+  instead.
+- Emptying is a write like any other: it needs write access to the field, and a
+  submitted document accepts it only for fields marked `allow_on_submit`.
+- A module may fill an emptied field on purpose, such as the exchange rate of a
+  purchase order. The response shows what was stored.
+
+`""` is not `null`. Text fields store it as an empty text; dates, numbers,
+selects and links refuse it with a `400`.
+
 ## Timestamps and JSON values
 
 - `datetime` fields store instants (`timestamptz`). A naive input (no
@@ -150,11 +174,8 @@ error. Omit the parameter for the full document.
   strings are the stored-text passthrough that keeps legacy scalars
   alive, while bare scalars are rejected. This asymmetry is intentional
   for storage fidelity; clients writing new values use objects/arrays.
-- In the rows of a table field, `null` empties a cell (custom fields
-  included), on create and `PATCH`, so a row can be sent back as it was read
-  (without its read-only columns). A column that cannot be empty goes back to
-  its field's default; without one the row is `400` naming the cell
-  (`lines[0].qty`).
+- A row of a table field can be sent back as it was read, `null` cells
+  included, without its read-only columns.
 - Text (including inside `json` and custom fields) rejects NUL bytes,
   lone surrogates and nesting deeper than 1000 levels with a `400`
   naming the field, never a `500`.

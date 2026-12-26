@@ -108,6 +108,7 @@ async def read_settings(
         400: {"description": "Validation failed or version missing"},
         404: {"description": "Unknown entity"},
         409: {"description": "Stale version"},
+        422: {"description": "A field that needs a value was sent as null"},
     },
 )
 async def patch_settings(
@@ -117,7 +118,10 @@ async def patch_settings(
     tx: TransactionContext,
     registries: RegistriesContext,
 ) -> JSONResponse:
-    """Patch the tenant's singleton document; the body must carry the current ``version``."""
+    """Patch the tenant's singleton document; the body must carry the current ``version``.
+
+    A field that is not sent stays; ``null`` empties an optional one.
+    """
     body = await _json_body(request)
     engine = _engine(ctx, tx, registries)
     document_id = await ensure_settings_document(engine, entity, right="write")

@@ -102,6 +102,36 @@ entered one, and read it for what is not copied: server-managed fields.
 Reset a writable field that must start over, such as a status your hooks
 maintain, on every new document.
 
+## Emptied or not sent
+
+An API client empties a field by sending `null`. In `doc` that looks the same as
+a field that was empty before, so ask `ctx.emptied_fields` (since SDK 1.11.0):
+the fields this create or update empties.
+
+| The request      | `doc["note"]`                            | in `ctx.emptied_fields` |
+| ---------------- | ---------------------------------------- | ----------------------- |
+| sends a value    | the value                                | no                      |
+| sends `null`     | `None`                                   | yes                     |
+| does not send it | the stored value; on create, the default | no                      |
+
+```python
+async def latest_rate(doc, ctx):
+    if "exchange_rate" in ctx.emptied_fields:
+        doc["exchange_rate"] = await quote(ctx, doc["currency_code"])
+```
+
+- Respect the choice: leave an emptied field alone unless filling it is what
+  your documentation promises.
+- Fill it in `before_validate`, so that `validate` hooks see the result.
+- Expect `None` in `validate` and `before_*` hooks, also for a field that needs
+  a value. The engine refuses the document only after them, because a hook may
+  still fill the field. Required fields are refused before any hook runs.
+- Fields and cells of a child row are not listed; compare the rows.
+
+Webhooks and [remote modules](../remote-modules/index.md) get the same
+distinction from the `updated` event: `values` holds an emptied field as `null`
+and leaves out a field that was not sent.
+
 ## Rules
 
 - Raise `DomainError` (usually `ValidationError`) to reject a document.

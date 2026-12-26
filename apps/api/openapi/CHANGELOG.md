@@ -15,6 +15,10 @@ the public API conventions page
 
 ## Unreleased (additive, no version bump)
 
+- `null` empties an optional field on every write of a document or of
+  settings (issue #449); most types answered `400` before. A field that needs
+  a value answers `422` (`must_not_be_empty`) with its label. In rows this was
+  a `400` or, for a column with a default, the default.
 - Realtime hints over server-sent events (issue #326): `GET
 /api/v1/realtime/stream?entity=<key>&entity=<key>...` streams live
   invalidation hints (`{entity, id, version, event}`, no field values)

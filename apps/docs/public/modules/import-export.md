@@ -54,6 +54,8 @@ Click **Import** in any list toolbar. The wizard has four steps:
    errors (skip the row or stop the whole import); an all-or-nothing mode
    for small files (up to 1,000 rows) that rolls everything back if any
    row fails.
+   An **empty cell** keeps what the record has, so a file with gaps never
+   erases anything. An import cannot empty a field; do that on the record.
 4. **Result** — rows created, updated and failed. Failures never abort
    the summary: **Download error report** gives a CSV of the failed rows
    with the original values plus `row`, `field` and `message` columns.

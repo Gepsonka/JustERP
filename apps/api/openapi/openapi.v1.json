@@ -17812,7 +17812,7 @@
         ]
       },
       "patch": {
-        "description": "Patch a document; the body must carry the current ``version`` (§11).\n\n``If-Match\"`` is accepted as an alias for the body ``version`` (issue\n#104): a lone ``If-Match: \"3\"`` guards the write, and when both are\npresent they must agree. The response carries the new ``ETag``.",
+        "description": "Patch a document; the body must carry the current ``version`` (§11).\n\nA field that is not sent stays as it is; ``null`` empties an optional\nfield, also in a table row, and its default does not come back.\n\n``If-Match\"`` is accepted as an alias for the body ``version`` (issue\n#104): a lone ``If-Match: \"3\"`` guards the write, and when both are\npresent they must agree. The response carries the new ``ETag``.",
         "operationId": "patch_resource_api_v1_resource__entity___document_id__patch",
         "parameters": [
           {
@@ -17869,14 +17869,7 @@
             "description": "Stale version or non-editable document"
           },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "description": "A field that needs a value was sent as null"
           }
         },
         "security": [
@@ -19027,7 +19020,7 @@
         ]
       },
       "patch": {
-        "description": "Patch the tenant's singleton document; the body must carry the current ``version``.",
+        "description": "Patch the tenant's singleton document; the body must carry the current ``version``.\n\nA field that is not sent stays; ``null`` empties an optional one.",
         "operationId": "patch_settings_api_v1_settings__entity__patch",
         "parameters": [
           {
@@ -19059,14 +19052,7 @@
             "description": "Stale version"
           },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "description": "A field that needs a value was sent as null"
           }
         },
         "security": [
