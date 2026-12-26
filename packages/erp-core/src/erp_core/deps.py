@@ -232,7 +232,9 @@ async def get_request_transaction(
     membership check enforced. Commits on clean exit (running ``after_commit``
     callbacks); rolls back on any exception. Every endpoint that touches
     data depends on this (directly or via ``require_permission``) instead of
-    :func:`get_request_context`.
+    :func:`get_request_context`, always as :data:`TransactionContext`, which
+    commits before the response starts. A failed commit is therefore the
+    request's error, and a streamed body cannot use the transaction.
     """
     try:
         async with engine_transaction_for(
@@ -250,4 +252,12 @@ async def get_request_transaction(
         ) from exc
 
 
-TransactionContext = Annotated[EngineTransaction, Depends(get_request_transaction)]
+#: The request transaction. ``scope="function"`` closes it (``COMMIT`` or
+#: rollback) when the endpoint returns, before the response starts: with
+#: FastAPI's default scope the client reads its ``201`` before the commit,
+#: even when the commit then fails (issue #409). Always declare the
+#: transaction through this alias: ``Depends(get_request_transaction)`` alone
+#: brings the default scope back and opens a second transaction.
+TransactionContext = Annotated[
+    EngineTransaction, Depends(get_request_transaction, scope="function")
+]

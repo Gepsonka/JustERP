@@ -31,6 +31,7 @@ import asyncpg
 import yaml
 from jsonschema.validators import validator_for
 
+from erp_core.data.checked import CheckedConnection
 from erp_core.data.publish import publishing_transaction
 from erp_core.data.writes import (
     NOW,
@@ -1255,19 +1256,14 @@ async def _sync_in_transaction(
             metadata.module,
         )
     }
-    try:
-        existing_workflows = {
-            record["entity_key"]: record
-            for record in await conn.fetch(
-                "select entity_key, module, name, definition, is_active"
-                " from meta.workflow where module = $1",
-                metadata.module,
-            )
-        }
-        has_workflow_table = True
-    except asyncpg.UndefinedTableError:
-        existing_workflows = {}
-        has_workflow_table = False
+    existing_workflows = {
+        record["entity_key"]: record
+        for record in await conn.fetch(
+            "select entity_key, module, name, definition, is_active"
+            " from meta.workflow where module = $1",
+            metadata.module,
+        )
+    }
 
     changed = False
 
@@ -1433,49 +1429,48 @@ async def _sync_in_transaction(
 
     desired_workflows = {wflow.entity_key: wflow for wflow in metadata.workflows}
     deactivated_workflows: list[str] = []
-    if has_workflow_table:
-        new_workflows: list[dict[str, Any]] = []
-        for wflow in metadata.workflows:
-            record = existing_workflows.get(wflow.entity_key)
-            workflow_values = {
-                "module": wflow.module,
-                "name": wflow.name,
-                "definition": wflow.definition,
-                "is_active": True,
-            }
-            if record is None:
-                new_workflows.append({"entity_key": wflow.entity_key, **workflow_values})
-            else:
-                same = (
-                    record["module"] == wflow.module
-                    and record["name"] == wflow.name
-                    and _db_json(record["definition"]) == wflow.definition
-                    and bool(record["is_active"])
-                )
-                if not same:
-                    await update(
-                        conn,
-                        WORKFLOW,
-                        wflow.entity_key,
-                        {**workflow_values, "updated_at": NOW},
-                    )
-                    changed = True
-        if new_workflows:
-            await insert_many(conn, WORKFLOW, new_workflows)
-            changed = True
-        deactivated_workflows = [
-            key
-            for key, record in existing_workflows.items()
-            if key not in desired_workflows and bool(record["is_active"])
-        ]
-        if deactivated_workflows:
-            await update_where(
-                conn,
-                WORKFLOW,
-                {"is_active": False, "updated_at": NOW},
-                {"entity_key": In(deactivated_workflows)},
+    new_workflows: list[dict[str, Any]] = []
+    for wflow in metadata.workflows:
+        record = existing_workflows.get(wflow.entity_key)
+        workflow_values = {
+            "module": wflow.module,
+            "name": wflow.name,
+            "definition": wflow.definition,
+            "is_active": True,
+        }
+        if record is None:
+            new_workflows.append({"entity_key": wflow.entity_key, **workflow_values})
+        else:
+            same = (
+                record["module"] == wflow.module
+                and record["name"] == wflow.name
+                and _db_json(record["definition"]) == wflow.definition
+                and bool(record["is_active"])
             )
-            changed = True
+            if not same:
+                await update(
+                    conn,
+                    WORKFLOW,
+                    wflow.entity_key,
+                    {**workflow_values, "updated_at": NOW},
+                )
+                changed = True
+    if new_workflows:
+        await insert_many(conn, WORKFLOW, new_workflows)
+        changed = True
+    deactivated_workflows = [
+        key
+        for key, record in existing_workflows.items()
+        if key not in desired_workflows and bool(record["is_active"])
+    ]
+    if deactivated_workflows:
+        await update_where(
+            conn,
+            WORKFLOW,
+            {"is_active": False, "updated_at": NOW},
+            {"entity_key": In(deactivated_workflows)},
+        )
+        changed = True
 
     permission_count, deactivated_permissions, permissions_changed = await _sync_permissions(
         conn, metadata
@@ -1556,7 +1551,7 @@ async def sync_module_metadata(
     url = database_url or os.environ.get("DATABASE_URL", "")
     if not url:
         raise MetadataError("set DATABASE_URL or pass database_url / conn")
-    owned = await asyncpg.connect(url)
+    owned = await asyncpg.connect(url, connection_class=CheckedConnection)
     try:
         async with publishing_transaction(owned):
             return await _sync_in_transaction(owned, metadata)

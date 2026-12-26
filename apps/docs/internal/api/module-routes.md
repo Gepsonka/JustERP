@@ -119,6 +119,15 @@ the `tenant_id` filter bound on the tenant-scoped connection
   router-level dependencies — authentication and tenant resolution, the
   tenant-scoped engine transaction (`tx.connection`), the rate-limit buckets, and the
   enablement guard — so a route without them cannot be shipped.
+- **The response starts after the commit.** `TransactionContext` ends when
+  the endpoint returns, so a failed commit is an error response and never
+  a success (`ARCHITECTURE.md` §11). Take the transaction only through
+  that alias, give your own `yield` dependencies
+  `Depends(..., scope="function")`, and do not stream a body or run a
+  background task on the transaction:
+  `apps/api/tests/test_dependency_scope.py` fails otherwise, also for a
+  change that only touches a module. A database error you catch needs a
+  savepoint around its statement, or the commit fails.
 - **Grants are the author's job.** Use
   `Depends(require_permission("<module>.<Entity>", "<right>"))` for the
   right the route needs; callers without it get `403`.

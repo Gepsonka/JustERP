@@ -108,9 +108,9 @@ env:
 jobs:
   # Boundary guards: besides the tenant SQL guard (#343), this job also hosts
   # the module-boundary checks (#347 and #348: tools/ci/check_module_imports.py
-  # and tools/ci/check_module_sql.py) the single-write-path guard (#356:
-  # tools/ci/check_raw_writes.py) and the row access guard (#415:
-  # tools/ci/check_row_access.py). The job id and name stay as they are so
+  # and tools/ci/check_module_sql.py), the single-write-path guard (#356:
+  # tools/ci/check_raw_writes.py), the commit guards (#409, #418) and the row
+  # access guard (#415: tools/ci/check_row_access.py). The job id and name stay as they are so
   # required-check names do not change.
   tenant-sql:
     if: inputs.python != '[]' || inputs.modules != '[]'
@@ -127,6 +127,13 @@ jobs:
       - run: uv sync --all-packages --all-groups
       # Issue #343: tenant isolation is the engine's job, so every SQL literal
       # touching a tenant table must be provably scoped (or allow-listed).
+      # Issues #409 and #418: no endpoint, in any module, may answer before its
+      # transaction committed, and every connection checks its commits. Here
+      # because module-only changes do not select the api or erp-core suites.
+      - name: commit guards (routes of the app with every module, connections)
+        run: >
+          uv run pytest -q apps/api/tests/test_dependency_scope.py
+          packages/erp-core/tests/test_connection_class.py
       - name: static tenant-scope proof of every SQL literal
         run: uv run python tools/ci/check_tenant_sql.py
       - name: guard self-tests

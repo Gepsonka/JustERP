@@ -33,7 +33,13 @@ from erp_core import naming
 from erp_core.data import Table, insert, insert_many
 from erp_core.data.connection import TenantConnection
 from erp_core.data.publish import publishing_transaction
-from erp_core.db import EngineTransaction, resolve_database_url
+from erp_core.db import (
+    CheckedConnection,
+    CommitOutcomeUnknownError,
+    EngineTransaction,
+    resolve_database_url,
+    settled_transaction,
+)
 from erp_core.identity import use_sidecar
 from erp_core.kernel.audit import audit_actor
 from erp_core.kernel.catalog_hooks import ensure_catalog_hooks
@@ -450,6 +456,12 @@ def create(
                 _create_tenant_rows(url, slug, name or slug, admin_email, user_uuid, plan),
             )
         )
+    except CommitOutcomeUnknownError as exc:
+        # The tenant may exist: deleting its admin's account would lock it out.
+        raise typer.BadParameter(
+            f"{exc}; the sign-in account {auth_user_id} was kept. Run the command again:"
+            " it says whether the tenant exists. If it does not, delete that account first."
+        ) from exc
     except Exception:
         _delete_auth_user(api_url, api_key, auth_user_id)
         raise
@@ -483,7 +495,7 @@ async def _with_sidecar[T](base_url: str, key: str, work: Coroutine[Any, Any, T]
 
 async def _create_preflight(url: str, slug: str) -> tuple[UUID | None, str, set[str]]:
     """Idempotency check plus installed-module set in one connection."""
-    conn = await asyncpg.connect(url)
+    conn = await asyncpg.connect(url, connection_class=CheckedConnection)
     try:
         tenant_id = await _fetch_tenant_id(conn, slug)
         if tenant_id is None:
@@ -502,9 +514,9 @@ async def _create_tenant_rows(
     plan: list[str],
 ) -> UUID:
     """Insert tenant, Tenant Admin role, user row, membership and modules atomically."""
-    conn = await asyncpg.connect(url)
+    conn = await asyncpg.connect(url, connection_class=CheckedConnection)
     try:
-        async with publishing_transaction(conn):
+        async with settled_transaction(conn, url):
             tenant = await insert(conn, TENANT, {"name": display_name, "slug": slug})
             tenant_id = UUID(str(tenant["id"]))
             role = await insert(
@@ -537,7 +549,7 @@ async def _load_sample(
     plan: list[str],
     root: Path,
 ) -> tuple[int, list[str]]:
-    conn = await asyncpg.connect(engine_url)
+    conn = await asyncpg.connect(engine_url, connection_class=CheckedConnection)
     try:
         return await _load_sample_data(conn, tenant_id, user_id, plan, root)
     finally:
@@ -584,7 +596,7 @@ async def _enabled_names(conn: asyncpg.Connection, tenant_id: UUID) -> set[str]:
 async def _enable_flow(
     url: str, slug: str, requested: list[str], *, preview: bool = False
 ) -> tuple[list[str], list[str]]:
-    conn = await asyncpg.connect(url)
+    conn = await asyncpg.connect(url, connection_class=CheckedConnection)
     try:
         tenant_id = await _fetch_tenant_id(conn, slug)
         if tenant_id is None:
@@ -636,7 +648,7 @@ def disable(
 
 
 async def _disable_flow(url: str, slug: str, module: str, *, preview: bool, force: bool) -> None:
-    conn = await asyncpg.connect(url)
+    conn = await asyncpg.connect(url, connection_class=CheckedConnection)
     try:
         tenant_id = await _fetch_tenant_id(conn, slug)
         if tenant_id is None:
@@ -689,7 +701,7 @@ def list_tenants(
 
 
 async def _list_flow(url: str) -> list[asyncpg.Record]:
-    conn = await asyncpg.connect(url)
+    conn = await asyncpg.connect(url, connection_class=CheckedConnection)
     try:
         rows = await conn.fetch(
             "select t.slug, t.name, t.status,"
@@ -718,7 +730,7 @@ def show(
 
 
 async def _show_flow(url: str, slug: str) -> None:
-    conn = await asyncpg.connect(url)
+    conn = await asyncpg.connect(url, connection_class=CheckedConnection)
     try:
         tenant = await conn.fetchrow(
             "select id, name, status from core.tenant where slug = $1", slug

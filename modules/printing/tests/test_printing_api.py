@@ -23,6 +23,7 @@ import asyncpg
 import httpx
 import pytest
 import pytest_asyncio
+from erp_core.data import insert
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
@@ -465,6 +466,39 @@ async def test_render_is_idempotent_per_versions(
         assert len(queued) >= 3
     finally:
         await admin.close()
+
+
+async def test_losing_the_race_for_a_print_job_answers_the_winners(
+    tenants: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The write layer's savepoint keeps the transaction usable for the read (issue #418)."""
+    monkeypatch.setenv("PRINTING_PDF_BACKEND", "test-double")
+    app = _app_for(tenants["users"]["admin"], ("Tenant Admin",))
+    customer = await _seed_customer(app, "Race Corp")
+    created = await _seed_format(app)
+    winners: list[str] = []
+
+    async def _beaten_to_it(
+        connection: Any, table: Any, values: dict[str, Any], **options: Any
+    ) -> Any:
+        if values.get("status") == "queued" and not winners:
+            other = await asyncpg.connect(ADMIN_DSN)
+            try:
+                winner = await insert(other, table, {**values, "name": "WINNER"}, **options)
+                winners.append(str(winner["id"]))
+            finally:
+                await other.close()
+        return await insert(connection, table, values, **options)
+
+    monkeypatch.setattr("erp_printing.api.insert", _beaten_to_it)
+    response = await _request(
+        app,
+        "POST",
+        f"{FORMATS}/{created['id']}/render",
+        json={"entity": CUSTOMER, "document_id": customer["id"]},
+    )
+    assert response.status_code == 202, response.text
+    assert [response.json()["job_id"]] == winners
 
 
 async def test_render_cross_tenant_is_404(

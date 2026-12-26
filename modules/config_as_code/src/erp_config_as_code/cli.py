@@ -26,7 +26,7 @@ from uuid import UUID
 import asyncpg
 import typer
 from erp_core.config_kinds import ConfigFileError
-from erp_core.db import resolve_database_url
+from erp_core.db import CheckedConnection, resolve_database_url
 from erp_core.modules.registration import Module
 
 from erp_config_as_code.engine import (
@@ -108,12 +108,12 @@ def export_config(
 
 
 async def _export_flow(owner_url: str, engine_url: str, slug: str, target: Path) -> list[str]:
-    owner = await asyncpg.connect(owner_url)
+    owner = await asyncpg.connect(owner_url, connection_class=CheckedConnection)
     try:
         tenant_id = await _tenant_id(owner, slug)
     finally:
         await owner.close()
-    engine = await asyncpg.connect(engine_url)
+    engine = await asyncpg.connect(engine_url, connection_class=CheckedConnection)
     try:
         config = await export_tenant(engine, tenant_id=tenant_id)
     finally:
@@ -168,12 +168,12 @@ async def _plan_flow(
     prune: bool,
     secrets: dict[str, str],
 ) -> ConfigPlan:
-    owner = await asyncpg.connect(owner_url)
+    owner = await asyncpg.connect(owner_url, connection_class=CheckedConnection)
     try:
         tenant_id = await _tenant_id(owner, slug)
     finally:
         await owner.close()
-    engine = await asyncpg.connect(engine_url)
+    engine = await asyncpg.connect(engine_url, connection_class=CheckedConnection)
     try:
         return await plan_for_apply(
             engine, tenant_id=tenant_id, desired=desired, force=force, prune=prune, secrets=secrets
@@ -250,7 +250,7 @@ async def _apply_flow(
 ) -> ApplyReport:
     # The tenant id was resolved from the slug during planning; the plan
     # is the authority here, so slugs cannot drift between plan and apply.
-    engine = await asyncpg.connect(engine_url)
+    engine = await asyncpg.connect(engine_url, connection_class=CheckedConnection)
     try:
         return await apply_plan(
             engine,

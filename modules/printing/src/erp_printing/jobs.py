@@ -402,21 +402,23 @@ async def _notify_batch_done(ctx: Any, claimed: Any, *, ok: bool, message: str) 
     try:
         if claimed.requested_by is None:
             return
-        await ctx.features.call(
-            "notifications.send",
-            ctx.connection,
-            tenant_id=claimed.tenant_id,
-            template="print_batch_done",
-            context={
-                "entity": claimed.entity_key,
-                "mode": claimed.mode,
-                "ok": ok,
-                "message": message,
-                "batch_id": str(claimed.id),
-            },
-            recipients=[str(claimed.requested_by)],
-            channels=["in_app"],
-            fallback="skip",
-        )
+        # A savepoint: a failing notification must not undo the finished print.
+        async with ctx.connection.transaction():
+            await ctx.features.call(
+                "notifications.send",
+                ctx.connection,
+                tenant_id=claimed.tenant_id,
+                template="print_batch_done",
+                context={
+                    "entity": claimed.entity_key,
+                    "mode": claimed.mode,
+                    "ok": ok,
+                    "message": message,
+                    "batch_id": str(claimed.id),
+                },
+                recipients=[str(claimed.requested_by)],
+                channels=["in_app"],
+                fallback="skip",
+            )
     except Exception:
         logger.debug("batch notification skipped for %s", claimed.id, exc_info=True)
