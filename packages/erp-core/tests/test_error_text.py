@@ -6,6 +6,7 @@ from collections.abc import Callable
 
 import asyncpg
 import pytest
+from erp_core import error_text as error_text_module
 from erp_core.error_text import error_message, error_text, error_traceback, has_row_values
 
 ROW = "Failing row contains (7, Jane Roe,\njane@example.com)."
@@ -141,6 +142,47 @@ def test_an_error_raised_while_handling_one_repeats_no_value(
 )
 def test_what_helps_to_find_the_error_is_kept(error: Exception, text: str) -> None:
     assert error_text(error) == text
+
+
+@pytest.mark.parametrize("quote", [str, repr, lambda error: repr(RuntimeError(str(error)))])
+def test_a_repr_is_recognised_past_its_first_escaped_character(
+    quote: Callable[[Exception], str],
+) -> None:
+    error = asyncpg.InvalidTextRepresentationError(
+        'invalid syntax for type integer: "O\'Brien \\ Jane\nBudapest, Fő u. 1"'
+    )
+    later = RuntimeError(f"import failed: {quote(error)}")
+    later.__cause__ = error
+
+    text = error_message(later)
+
+    assert "invalid syntax for type integer: [left out]" in text
+    for value in ("Brien", "Jane", "Budapest"):
+        assert value not in text
+
+
+@pytest.mark.parametrize("quote", [str, repr, lambda error: str(error)[:-9]])
+def test_a_huge_value_is_not_searched_character_by_character(
+    quote: Callable[[Exception], str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    searched = 0
+    matched = error_text_module._matched
+
+    def count(text: str, start: int, safe: list[str], values: list[str]) -> tuple[int, int]:
+        nonlocal searched
+        searched += len(values)
+        return matched(text, start, safe, values)
+
+    monkeypatch.setattr(error_text_module, "_matched", count)
+    error = asyncpg.InvalidTextRepresentationError(f'bad integer: "{"Jane Roe\n" * 300_000}"')
+    later = RuntimeError(f"import failed: {quote(error)}")
+    later.__cause__ = error
+
+    text = error_message(later)
+
+    assert "bad integer: [left out]" in text
+    assert "Jane" not in text
+    assert searched <= 4 * error_text_module._SEARCHED
 
 
 def test_the_traceback_is_kept() -> None:

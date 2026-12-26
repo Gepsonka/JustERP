@@ -516,6 +516,8 @@ async def engine_transaction_for_job(
     try:
         connection = await resolved_pool.acquire(timeout=acquire_timeout)
     except TimeoutError as exc:
+        if acquire_timeout is None:
+            raise  # connecting took too long, not waiting
         raise NoFreeConnectionError(
             f"no database connection within {acquire_timeout:g}s"
             f" ({resolved_pool.get_size()} open, at most {resolved_pool.get_max_size()})"

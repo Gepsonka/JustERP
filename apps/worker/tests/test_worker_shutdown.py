@@ -84,6 +84,21 @@ if os.environ.get("PROBE_BROKEN_DISPATCHER"):
     main.run_forever = broken_dispatcher
 
 
+# The timeout of a job that must be inside its loop first, however slow the machine.
+ON_EVENT = 599
+inside = asyncio.Event()
+time_out_by_the_clock = runner._time_out
+
+
+async def time_out(task, seconds):
+    if seconds != ON_EVENT:
+        return await time_out_by_the_clock(task, seconds)
+    waiting = asyncio.create_task(inside.wait())
+    await asyncio.wait({task, waiting}, return_when=asyncio.FIRST_COMPLETED)
+    waiting.cancel()
+    inside.clear()
+
+
 # With a retry: a false failure then shows as a requeued copy with attempts=1.
 @job(name="shutdown_probe", retries=1)
 async def probe(ctx, mode, tag):
@@ -118,7 +133,41 @@ async def abandoned(ctx):
             await asyncio.sleep(600)
 
 
+async def keep_calling(connection, mode):
+    statement = await connection.prepare("SELECT 1")
+    inside.set()
+    while True:
+        try:
+            if mode == "statement":
+                await statement.fetchval()
+            elif mode == "transaction":
+                async with connection.transaction():
+                    await connection.execute("SELECT 1")
+            else:
+                await connection.fetchval("SELECT 1")
+        except BaseException:
+            pass
+
+
+@job(name="calling_probe", retries=1, base_delay_seconds=0, timeout=ON_EVENT)
+async def calling(ctx, mode):
+    await keep_calling(ctx.connection, mode)
+
+
+@job(
+    name="calling_probe_detached",
+    retries=1,
+    base_delay_seconds=0,
+    timeout=ON_EVENT,
+    transaction=False,
+)
+async def calling_detached(ctx, mode):
+    async with ctx.transaction() as tx:
+        await keep_calling(tx.connection, mode)
+
+
 runner.CANCEL_SECONDS = 0.01
+runner._time_out = time_out
 main.main()
 """
 
@@ -429,6 +478,53 @@ async def test_an_abandoned_handler_does_not_use_up_the_grace_period(
     )
     worker = await start_worker([queue], LONG_GRACE, cleanup=SHORT_CLEANUP)
     await worker.logged("ignored the cancellation at its timeout")
+
+    worker.send(signal.SIGTERM)
+
+    assert await worker.exit_code() == 0, worker.log
+
+
+@pytest.mark.parametrize(
+    ("handler", "mode"),
+    [
+        ("calling_probe", "query"),
+        ("calling_probe", "transaction"),
+        ("calling_probe", "statement"),
+        ("calling_probe_detached", "query"),
+    ],
+)
+async def test_an_abandoned_handler_that_keeps_calling_does_not_freeze_the_worker(
+    probes: Probes, start_worker: StartWorker, handler: str, mode: str
+) -> None:
+    """It swallows every error, so refusing it at once would never yield."""
+    bad, good = await probes.queue(), await probes.queue()
+    await enqueue_job(
+        probes.admin,
+        queue=bad,
+        handler=handler,
+        tenant_id=probes.tenant_id,
+        payload={"kwargs": {"mode": mode}},
+    )
+    worker = await start_worker([bad, good], LONG_GRACE, cleanup=SHORT_CLEANUP)
+
+    async def letters() -> list[int]:
+        rows = await probes.admin.fetch(
+            "SELECT attempts FROM events.dead_letters WHERE tenant_id = $1", probes.tenant_id
+        )
+        return [row["attempts"] for row in rows]
+
+    async with asyncio.timeout(STARTUP_SECONDS):
+        while not await letters():  # noqa: ASYNC110 state of Postgres, no event to wait for
+            await asyncio.sleep(0.05)
+    assert await letters() == [2]
+    assert worker.log.count("ignored the cancellation at its timeout") == 2
+    # Both runs go on calling, and the other queue still works.
+    msg_id = await probes.send(good, "quick", "quick")
+    async with asyncio.timeout(STARTUP_SECONDS):
+        while await probes.archived(good) != [msg_id]:  # noqa: ASYNC110 state of Postgres
+            await asyncio.sleep(0.05)
+    assert await probes.committed() == ["quick"]
+    assert "has ended" not in worker.log
 
     worker.send(signal.SIGTERM)
 

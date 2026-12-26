@@ -49,6 +49,13 @@ _VALUE_START: Final = re.compile(
     "[\"'`\\u00ab\\u00bb\\u2018-\\u201f\\u2039\\u203a\\u300c-\\u300f]|[:\\uff1a]\\s*"
 )
 
+#: Stands for :data:`LEFT_OUT` while a text is searched; no value looks like it.
+_MARK: Final = "\ue000"
+
+#: So much of a text is kept when it has values to leave out. The search goes
+#: character by character on the event loop.
+_SEARCHED: Final = 50_000
+
 #: So many characters of a text identify it when its end was cut off.
 _RECOGNISED: Final = 8
 
@@ -150,12 +157,16 @@ def _chain(exc: BaseException) -> Iterator[BaseException]:
 
 def _without_values(text: str, exc: BaseException) -> str:
     # Longest first: one text may contain another.
-    for unsafe in sorted(set(_unsafe_texts(exc)), key=lambda part: len(part.text), reverse=True):
-        for units in (_as_it_is, _in_a_repr):
-            text = _leave_out(
-                text, units(unsafe.text[: unsafe.safe]), units(unsafe.text[unsafe.safe :])
-            )
-    return text
+    unsafe = sorted(set(_unsafe_texts(exc)), key=lambda part: len(part.text), reverse=True)
+    if not unsafe:
+        return text
+    # Whole copies at once: a value can be megabytes long.
+    for part in unsafe:
+        text = text.replace(part.text, part.text[: part.safe] + _MARK)
+    text = text[:_SEARCHED]
+    for part in unsafe:
+        text = _leave_out(text, part)
+    return text.replace(_MARK, LEFT_OUT)
 
 
 #: One character, or a line break (group 1) with the indent that a traceback adds
@@ -175,28 +186,39 @@ def _in_a_repr(text: str) -> list[str]:
     return [rf"\\?{char}" if char in "'\"" else re.escape(repr(char)[1:-1]) for char in text]
 
 
-def _leave_out(text: str, safe: list[str], values: list[str]) -> str:
-    """Replace ``values`` where ``text`` has them after ``safe``, also cut short."""
-    units = [*safe, *values]
-    head = re.compile("".join(units[:_RECOGNISED]))
+def _leave_out(text: str, unsafe: _Unsafe) -> str:
+    """Replace the values of ``unsafe`` in ``text``, where they may be cut short."""
+    safe, values = unsafe.text[: unsafe.safe], unsafe.text[unsafe.safe :][:_SEARCHED]
+    forms = [(units(safe), units(values)) for units in (_as_it_is, _in_a_repr)]
+    heads = ["".join([*before, *after][:_RECOGNISED]) for before, after in forms]
+    head = re.compile("|".join(heads))
     kept: list[str] = []
     position = 0
     while start := head.search(text, position):
-        end = value_start = start.start()
-        for index, unit in enumerate(units):
-            if index == len(safe):
-                value_start = end
-            if (match := re.compile(unit).match(text, end)) is None:
-                break
-            end = match.end()
-        else:
-            index = len(units)
-        if index > len(safe):
-            kept += [text[position:value_start], LEFT_OUT]
-        else:
-            kept.append(text[position:end])
-        position = end
+        # A repr looks like the text itself up to the first character it escapes.
+        value, end = max(
+            (_matched(text, start.start(), *form) for form in forms), key=lambda span: span[1]
+        )
+        kept.append(text[position:value])
+        if end > value:
+            kept.append(_MARK)
+        position = max(end, start.end())
+        if end <= value:
+            kept.append(text[value:position])
     return "".join([*kept, text[position:]])
+
+
+def _matched(text: str, start: int, safe: list[str], values: list[str]) -> tuple[int, int]:
+    """Where in ``text`` the values begin and end that follow ``safe`` at ``start``."""
+    end = start
+    value = None
+    for index, unit in enumerate([*safe, *values]):
+        if index == len(safe):
+            value = end
+        if (match := re.compile(unit).match(text, end)) is None:
+            break
+        end = match.end()
+    return (end if value is None else value), end
 
 
 def _storable(text: str) -> str:

@@ -117,6 +117,11 @@ seconds even if a handler ignores the cancellation.
   or the database was away. The job may run twice.
 - `lost a queue connection (…); opening another`: harmless once. The worker
   repeats the step on a new connection and keeps its lease.
+- `could not write the outcome of message … ; trying again`: the database is
+  away. The worker repeats this until the lease has run out; after that the
+  message is delivered again. Other loops of the worker do not wait for the
+  database: one that needs it during an outage ends the worker, and the job runs
+  again after the restart.
 - `message … is finished or claimed by another worker; its failure here is not
 counted`: the lease was lost and this run then failed. The other worker's
   outcome stands. A run that succeeds is archived even then.
@@ -127,7 +132,8 @@ counted`: the lease was lost and this run then failed. The other worker's
 - `… ignored the cancellation at its timeout and is still running`: the queue
   goes on, but the handler stays in memory until it ends by itself (the log then
   says that it `has ended`) or the worker restarts. Its database connections are
-  closed and it gets no new ones, so nothing it does there later is saved. Fix
+  closed and it gets no new ones, so nothing it does there later is saved; each
+  call it still makes on them waits a second and fails. Fix
   the handler: each attempt can leave another one behind. When the worker stops,
   the process ends 3 seconds after its other work, handler or not.
 - A thread (`asyncio.to_thread`) that outlives its job's timeout is not

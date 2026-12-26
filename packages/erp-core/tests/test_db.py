@@ -11,6 +11,7 @@ import os
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
+from typing import Any
 from uuid import UUID
 
 import asyncpg
@@ -23,6 +24,7 @@ from erp_core.db import (
     MembershipRevokedError,
     close_pool,
     engine_transaction_for,
+    engine_transaction_for_job,
     get_pool,
 )
 from erp_core.kernel.audit import current_actor
@@ -565,3 +567,13 @@ def test_resolve_database_url_refuses_when_nothing_names_a_database(
     monkeypatch.delenv("DATABASE_URL", raising=False)
     with pytest.raises(MissingDatabaseUrlError, match="set DATABASE_URL"):
         resolve_database_url("")
+
+
+async def test_a_slow_connect_without_a_limit_stays_a_timeout() -> None:
+    class SlowPool:
+        async def acquire(self, **_limit: Any) -> None:
+            raise TimeoutError("connecting took too long")
+
+    with pytest.raises(TimeoutError, match="connecting took too long"):
+        async with engine_transaction_for_job(tenant_id=uuid.uuid4(), pool=SlowPool()):
+            pass

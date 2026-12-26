@@ -463,7 +463,8 @@ from the start when:
 - the attempt failed or timed out and has retries left;
 - the worker was killed, stopped in the middle of the job, or lost the
   database for longer than the lease (`WORKER_VISIBILITY_TIMEOUT_SECONDS`), or
-  the connection broke during the commit;
+  the connection broke during the commit. A shorter outage can also end the
+  worker, when another of its loops needs the database just then;
 - a handler blocked the event loop with synchronous work for longer than the
   lease. Run such work with `asyncio.to_thread`.
 
@@ -488,11 +489,17 @@ at most 10 seconds, and let `asyncio.CancelledError` through.
 Python cannot kill code that ignores this. A handler that keeps running is
 reported in the log and left behind: its database connections are closed, the
 queue goes on, and the message is retried, possibly while the old run is still
-busy. It gets no further connection from `ctx.transaction()`; one that you opened
-in another way stays yours to close. A
-thread started with `asyncio.to_thread` always runs to its end, unnoticed, and
-holds one of the few threads the worker shares. Give the calls in it timeouts
-of their own.
+busy. Every further call on `ctx.connection` or `ctx.transaction()` waits a
+second and fails. So:
+
+- Never retry in a loop that catches everything, such as a bare `except:`. Let
+  an error of the connection end the handler; the worker retries it.
+- Do not keep a cursor or `ctx.engine_pool` past the timeout: they are out of the
+  worker's reach. A loop that calls a cursor of the closed connection again and
+  again, or that computes without an `await`, stops the whole worker.
+- A thread started with `asyncio.to_thread` always runs to its end, unnoticed,
+  and holds one of the few threads the worker shares. Give the calls in it
+  timeouts of their own.
 
 ### Error texts
 
