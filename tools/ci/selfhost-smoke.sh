@@ -34,11 +34,32 @@ env_value() { sed -n "s/^$1=//p" .env | tail -n 1; }
 web="http://127.0.0.1:${WEB_PORT:-$(env_value WEB_PORT | grep . || echo 5173)}"
 
 jar="$(mktemp)"
+answer="$(mktemp)"
 cleanup() {
-  rm -f "$jar"
+  rm -f "$jar" "$answer" "$answer.error"
   [[ -z "$down" ]] || "${compose[@]}" down --volumes --remove-orphans > /dev/null 2>&1 || true
 }
 trap cleanup EXIT
+
+fail() {
+  echo "self-hosting smoke test failed: $*" >&2
+  exit 1
+}
+# request <what it is for> <curl arguments>: the answer goes to $answer.
+# Anything but a 2xx ends the test with the status and what the server said.
+request() {
+  local what="$1" status
+  shift
+  status="$(curl -sS -o "$answer" -w '%{http_code}' "$@" 2> "$answer.error")" \
+    || fail "$what: no answer ($(head -c 300 "$answer.error"))"
+  [[ "$status" == 2?? ]] || fail "$what: HTTP $status $(head -c 500 "$answer")"
+}
+# read_answer <what it is for> <Python expression over the JSON `answer`>.
+# Never prints the answer itself: it may hold a token.
+read_answer() {
+  python3 -c "import json, sys; answer = json.load(sys.stdin); print($2)" \
+    < "$answer" 2> /dev/null || fail "$1: the answer is not the expected JSON"
+}
 
 "${compose[@]}" up -d --build --wait --wait-timeout 600
 # --no-deps: the stack is up. Without it compose may recreate `db` for each
@@ -50,16 +71,18 @@ printf '%s' "$password" | "${compose[@]}" run --rm --no-deps -T migrate erp tena
 
 # The web container's Vite dev server compiles on the first request.
 for _ in $(seq 1 60); do curl -sf -o /dev/null "$web/" && break; sleep 2; done
-curl -sf -o /dev/null -c "$jar" -X POST "$web/auth/sign-in/email" \
+request "opening the web app" "$web/"
+request "signing in" -c "$jar" -X POST "$web/auth/sign-in/email" \
   -H "Origin: $web" -H "Content-Type: application/json" \
   -d "{\"email\": \"admin@smoke.test\", \"password\": \"$password\"}"
-token="$(curl -sf -b "$jar" -H "Origin: $web" "$web/auth/token" \
-  | python3 -c 'import json, sys; print(json.load(sys.stdin)["token"])')"
-count="$(curl -sf -H "Authorization: Bearer $token" "$web/api/v1/resource/crm.Customer?limit=100" \
-  | python3 -c 'import json, sys; print(len(json.load(sys.stdin)["items"]))')"
-[[ "$count" -gt 0 ]] || { echo "signed in, but the sample customers are missing" >&2; exit 1; }
+request "getting an access token" -b "$jar" -H "Origin: $web" "$web/auth/token"
+token="$(read_answer "getting an access token" 'answer["token"]')"
+request "reading the sample customers" -H "Authorization: Bearer $token" \
+  "$web/api/v1/resource/crm.Customer?limit=100"
+count="$(read_answer "reading the sample customers" 'len(answer["items"])')"
+[[ "$count" -gt 0 ]] || fail "signed in, but the sample customers are missing"
 # An owner-connection path of the platform API (DATABASE_URL inside the
 # network): an unknown runtime bundle is a clean 404, never a 500.
 status="$(curl -s -o /dev/null -w '%{http_code}' "$web/api/v1/frontend-modules/smoke/1.0.0/index.js")"
-[[ "$status" == 404 ]] || { echo "frontend-modules answered $status, expected 404" >&2; exit 1; }
+[[ "$status" == 404 ]] || fail "frontend-modules answered $status, expected 404"
 echo "self-hosting smoke test passed: signed in through $web and read $count sample customers"
