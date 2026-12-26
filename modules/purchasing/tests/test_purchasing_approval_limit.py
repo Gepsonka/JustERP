@@ -1,0 +1,428 @@
+"""The approval limit cannot be avoided (issue #426).
+
+Every way the review found, or that resembles one: discount lines, another
+currency, a wrong or missing exchange rate, a limit that changed, and
+receiving or invoicing an order that never got its approval.
+"""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from typing import Any
+from uuid import UUID, uuid4
+
+import asyncpg
+import pytest
+import pytest_asyncio
+from erp_core.db import engine_transaction_for
+from erp_purchasing.invoice_sources import InvoiceSourcesService
+from purchasing_helpers import ADMIN_DSN, api_request, app_for
+from test_purchasing_flow import (
+    MAKE_RECEIPT,
+    ORDER,
+    RECEIPT,
+    _approve,
+    _seed_masters,
+    _seed_order,
+    _transition,
+)
+
+pytestmark = pytest.mark.db
+
+SETTINGS = "/api/v1/settings/purchasing.PurchasingSettings"
+MANAGER_ROLES = ("Purchase Manager", "Purchase User", "Stock Manager")
+
+
+@pytest_asyncio.fixture
+async def shop(purchasing_tenants: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
+    """The tenant's apps per role, one supplier and item, and an admin connection."""
+    users = purchasing_tenants["users"]
+    manager = app_for(users["manager"], MANAGER_ROLES)
+    admin = await asyncpg.connect(ADMIN_DSN)
+    tenant_id = purchasing_tenants["tenant_id"]
+    try:
+        yield {
+            "tenant_id": tenant_id,
+            "users": users,
+            "admin": admin,
+            "manager": manager,
+            "director": app_for(users["director"], ("Director",)),
+            "owner": app_for(users["admin"], ("Tenant Admin",)),
+            "masters": await _seed_masters(manager, tag="LIM"),
+        }
+    finally:
+        for statement in (
+            "DELETE FROM purchasing.purchasing_settings WHERE tenant_id = $1",
+            "DELETE FROM masterdata.currency_rate WHERE tenant_id = $1",
+            "DELETE FROM masterdata.currency WHERE tenant_id = $1",
+        ):
+            await admin.execute(statement, tenant_id)
+        await admin.close()
+
+
+def _line(shop: dict[str, Any], qty: str, rate: str, tax: str = "0") -> dict[str, Any]:
+    return {"item": shop["masters"]["item"]["id"], "qty": qty, "rate": rate, "tax_rate": tax}
+
+
+async def _order(shop: dict[str, Any], *lines: dict[str, Any], **values: Any) -> dict[str, Any]:
+    return await _seed_order(shop["manager"], shop["masters"], lines=list(lines), **values)
+
+
+async def _try_order(shop: dict[str, Any], *lines: dict[str, Any], **values: Any) -> Any:
+    return await api_request(
+        shop["manager"],
+        "POST",
+        f"/api/v1/resource/{ORDER}",
+        json={
+            "supplier": shop["masters"]["supplier"]["id"],
+            "order_date": "2026-03-01",
+            "lines": list(lines),
+            **values,
+        },
+    )
+
+
+async def _patch(shop: dict[str, Any], order: dict[str, Any], **values: Any) -> Any:
+    return await api_request(
+        shop["manager"],
+        "PATCH",
+        f"/api/v1/resource/{ORDER}/{order['id']}",
+        json={"version": order["version"], "order_date": "2026-03-01", **values},
+    )
+
+
+async def _who_approves(shop: dict[str, Any], order: dict[str, Any]) -> str:
+    """Send the order for approval, and have the manager try before the director."""
+    sent = await _transition(
+        shop["manager"], ORDER, order["id"], "Submit for Approval", order["version"]
+    )
+    assert sent.status_code == 200, sent.text
+    version = sent.json()["version"]
+    if (await _transition(shop["manager"], ORDER, order["id"], "Approve", version)).is_success:
+        return "manager"
+    approved = await _transition(
+        shop["director"], ORDER, order["id"], "Approve (Director)", version
+    )
+    assert approved.status_code == 200, approved.text
+    return "director"
+
+
+async def _set_limit(shop: dict[str, Any], limit: str) -> None:
+    stored = await api_request(shop["owner"], "GET", SETTINGS)
+    saved = await api_request(
+        shop["owner"],
+        "PATCH",
+        SETTINGS,
+        json={"version": stored.json()["version"], "approval_limit": limit},
+    )
+    assert saved.status_code == 200, saved.text
+
+
+async def _quote(shop: dict[str, Any], code: str, rate: str, day: str = "2026-01-01") -> None:
+    """Enable Master data with one ``code`` to USD quote."""
+    admin, tenant_id = shop["admin"], shop["tenant_id"]
+    await admin.execute(
+        "INSERT INTO meta.tenant_module (tenant_id, module, state)"
+        " VALUES ($1, 'masterdata', 'enabled') ON CONFLICT DO NOTHING",
+        tenant_id,
+    )
+    ids = {}
+    for currency in (code, "USD"):
+        found = await admin.fetchval(
+            "SELECT id FROM masterdata.currency WHERE tenant_id = $1 AND code = $2",
+            tenant_id,
+            currency,
+        )
+        ids[currency] = found or await admin.fetchval(
+            "INSERT INTO masterdata.currency"
+            " (tenant_id, name, code, currency_name, decimal_places, rounding, active)"
+            " VALUES ($1, $2, $2, $2, 2, 'half_up', true) RETURNING id",
+            tenant_id,
+            currency,
+        )
+    await admin.execute(
+        "INSERT INTO masterdata.currency_rate"
+        " (tenant_id, name, from_currency, to_currency, rate_date, rate)"
+        " VALUES ($1, $2, $3, $4, $5::text::date, $6::text::numeric)",
+        tenant_id,
+        f"RATE-{uuid4().hex[:8]}",
+        ids[code],
+        ids["USD"],
+        day,
+        rate,
+    )
+
+
+# ---------------------------------------------------------------------------
+# The value: positive lines only
+# ---------------------------------------------------------------------------
+async def test_a_negative_line_does_not_lower_the_approval(shop: dict[str, Any]) -> None:
+    """The reported order: 1,000,000 of goods and a line of -950,000."""
+    order = await _order(shop, _line(shop, "10", "100000"), _line(shop, "1", "-950000"))
+    assert order["grand_total"] == "50000.00"
+    assert order["approval_cents"] == 100_000_000
+    assert await _who_approves(shop, order) == "director"
+
+
+async def test_a_real_discount_stays_possible(shop: dict[str, Any]) -> None:
+    order = await _order(shop, _line(shop, "10", "1000", "10"), _line(shop, "1", "-500", "10"))
+    assert order["grand_total"] == "10450.00"
+    assert order["approval_cents"] == 1_100_000
+    assert await _who_approves(shop, order) == "manager"
+
+
+async def test_tax_counts_and_a_later_edit_counts_again(shop: dict[str, Any]) -> None:
+    order = await _order(shop, _line(shop, "1", "90000", "27"))
+    assert order["approval_cents"] == 11_430_000
+    lowered = await _patch(shop, order, lines=[_line(shop, "1", "90000")])
+    assert lowered.json()["approval_cents"] == 9_000_000, lowered.text
+    raised = await _patch(
+        shop, lowered.json(), lines=[_line(shop, "1", "900000"), _line(shop, "1", "-850000")]
+    )
+    assert raised.json()["approval_cents"] == 90_000_000, raised.text
+    assert await _who_approves(shop, raised.json()) == "director"
+
+
+@pytest.mark.parametrize("field", ["approval_cents", "approval_limit_cents"])
+async def test_nobody_enters_what_the_workflow_compares(shop: dict[str, Any], field: str) -> None:
+    """Refused or overwritten, on create and on save."""
+    line = _line(shop, "1", "200000")
+    created = await _try_order(shop, line, **{field: 1})
+    order = created.json() if created.is_success else await _order(shop, line)
+    changed = await _patch(shop, order, **{field: 10**12})
+    if changed.is_success:
+        order = changed.json()
+    assert (order["approval_cents"], order["approval_limit_cents"]) == (20_000_000, 10_000_000)
+
+
+@pytest.mark.parametrize(
+    ("total", "cents"),
+    [("21474836.48", 2_147_483_648), ("9000000000000", 900_000_000_000_000)],
+)
+async def test_large_orders_are_saved(shop: dict[str, Any], total: str, cents: int) -> None:
+    """Above 21,474,836.47 the value did not fit its column: a 500."""
+    order = await _order(shop, _line(shop, "1", total))
+    assert order["approval_cents"] == cents
+    assert await _who_approves(shop, order) == "director"
+
+
+async def test_a_value_beyond_every_integer_needs_the_director(shop: dict[str, Any]) -> None:
+    order = await _order(shop, _line(shop, "1000000000", "1000000000000"))
+    assert order["approval_cents"] == 2**53 - 1
+    assert await _who_approves(shop, order) == "director"
+
+
+# ---------------------------------------------------------------------------
+# The limit: set by the company
+# ---------------------------------------------------------------------------
+async def test_the_company_sets_the_limit(shop: dict[str, Any]) -> None:
+    await _set_limit(shop, "500")
+    assert await _who_approves(shop, await _order(shop, _line(shop, "1", "500"))) == "manager"
+    assert await _who_approves(shop, await _order(shop, _line(shop, "1", "500.01"))) == "director"
+
+
+async def test_a_lower_limit_applies_to_orders_already_waiting(shop: dict[str, Any]) -> None:
+    order = await _order(shop, _line(shop, "1", "900"))
+    sent = await _transition(
+        shop["manager"], ORDER, order["id"], "Submit for Approval", order["version"]
+    )
+    await _set_limit(shop, "500")
+    current = (await api_request(shop["director"], "GET", f"/api/v1/resource/{ORDER}")).json()
+    [waiting] = current["items"]
+    assert waiting["version"] > sent.json()["version"]
+    refused = await _transition(shop["manager"], ORDER, order["id"], "Approve", waiting["version"])
+    assert refused.status_code == 400, refused.text
+    approved = await _transition(
+        shop["director"], ORDER, order["id"], "Approve (Director)", waiting["version"]
+    )
+    assert approved.status_code == 200, approved.text
+
+
+@pytest.mark.parametrize(
+    "stale",
+    ["approval_cents = 1", "approval_limit_cents = 10000000000", "approval_cents = NULL"],
+)
+async def test_an_approval_by_outdated_numbers_is_refused(shop: dict[str, Any], stale: str) -> None:
+    """The stored numbers were written past the hooks, or raced with a new limit."""
+    order = await _order(shop, _line(shop, "1", "200000"))
+    sent = await _transition(
+        shop["manager"], ORDER, order["id"], "Submit for Approval", order["version"]
+    )
+    await shop["admin"].execute(
+        f"UPDATE purchasing.purchase_order SET {stale} WHERE id = $1",  # noqa: S608 fixed list
+        UUID(order["id"]),
+    )
+    for app, action in ((shop["manager"], "Approve"), (shop["director"], "Approve (Director)")):
+        refused = await _transition(app, ORDER, order["id"], action, sent.json()["version"])
+        assert refused.status_code == 400, refused.text
+
+
+async def test_whoever_approves_cannot_raise_the_limit(shop: dict[str, Any]) -> None:
+    for app in (shop["manager"], shop["director"]):
+        refused = await api_request(
+            app, "PATCH", SETTINGS, json={"version": 1, "approval_limit": "999999999"}
+        )
+        assert refused.status_code == 403, refused.text
+    for limit in ("-1", "1000000000001"):
+        stored = await api_request(shop["owner"], "GET", SETTINGS)
+        refused = await api_request(
+            shop["owner"],
+            "PATCH",
+            SETTINGS,
+            json={"version": stored.json()["version"], "approval_limit": limit},
+        )
+        assert refused.status_code == 400, refused.text
+
+
+# ---------------------------------------------------------------------------
+# The currency
+# ---------------------------------------------------------------------------
+async def test_the_value_is_compared_in_the_base_currency(shop: dict[str, Any]) -> None:
+    await _quote(shop, "EUR", "1.2")
+    await _quote(shop, "HUF", "0.0025")
+    euro = await _order(shop, _line(shop, "1", "90000"), currency_code="eur")
+    assert (euro["currency_code"], euro["exchange_rate"]) == ("EUR", "1.200000")
+    assert euro["approval_cents"] == 10_800_000
+    assert await _who_approves(shop, euro) == "director"
+    forint = await _order(shop, _line(shop, "1", "1000000"), currency_code="HUF")
+    assert forint["approval_cents"] == 250_000
+    assert await _who_approves(shop, forint) == "manager"
+
+
+async def test_an_order_names_the_base_currency_unless_it_says_otherwise(
+    shop: dict[str, Any],
+) -> None:
+    order = await _order(shop, _line(shop, "1", "5"))
+    assert (order["currency_code"], order["exchange_rate"]) == ("USD", None)
+    entered = await _order(shop, _line(shop, "1", "200000"), exchange_rate="0.0001")
+    assert entered["approval_cents"] == 20_000_000
+    for code in ("EURO", "12", "e1r"):
+        assert (
+            await _try_order(shop, _line(shop, "1", "5"), currency_code=code)
+        ).status_code == 400
+
+
+async def test_a_missing_rate_is_refused(shop: dict[str, Any]) -> None:
+    refused = await _try_order(shop, _line(shop, "1", "5"), currency_code="EUR")
+    assert refused.status_code == 400, refused.text
+    assert "no EUR to USD exchange rate" in refused.json()["detail"]
+    order = await _order(shop, _line(shop, "1", "5"))
+    switched = await _patch(shop, order, currency_code="EUR")
+    assert switched.status_code == 400, switched.text
+
+
+@pytest.mark.parametrize("rate", ["0", "-1.2", "0.000001", "1.07", "1.33", "1200"])
+async def test_an_implausible_rate_is_refused(shop: dict[str, Any], rate: str) -> None:
+    await _quote(shop, "EUR", "1.2")
+    line = _line(shop, "1", "90000")
+    refused = await _try_order(shop, line, currency_code="EUR", exchange_rate=rate)
+    assert refused.status_code == 400, refused.text
+    order = await _order(shop, line, currency_code="EUR", exchange_rate="1.19")
+    assert order["approval_cents"] == 10_710_000
+    changed = await _patch(shop, order, exchange_rate=rate)
+    assert changed.status_code == 400, changed.text
+
+
+async def test_the_order_date_does_not_choose_the_rate(shop: dict[str, Any]) -> None:
+    await _quote(shop, "EUR", "0.1", day="2001-01-01")
+    await _quote(shop, "EUR", "1.2", day="2026-01-01")
+    order = await _order(
+        shop, _line(shop, "1", "90000"), currency_code="EUR", order_date="2001-06-01"
+    )
+    assert order["approval_cents"] == 10_800_000
+
+
+async def test_a_rate_nobody_can_check_needs_the_director(shop: dict[str, Any]) -> None:
+    """Without Master data the buyer's rate stands alone, however small the order."""
+    order = await _order(shop, _line(shop, "1", "100"), currency_code="EUR", exchange_rate="0.0001")
+    assert order["approval_limit_cents"] == -1
+    await _set_limit(shop, "500000")  # a new limit does not make the rate checked
+    again = await api_request(shop["manager"], "GET", f"/api/v1/resource/{ORDER}/{order['id']}")
+    assert again.json()["approval_limit_cents"] == -1
+    assert await _who_approves(shop, again.json()) == "director"
+
+
+async def test_an_amendment_takes_the_latest_rate(shop: dict[str, Any]) -> None:
+    await _quote(shop, "EUR", "1.0")
+    order = await _order(shop, _line(shop, "1", "90000"), currency_code="EUR")
+    approved = await _approve(shop["manager"], order)
+    cancelled = await _transition(
+        shop["manager"], ORDER, order["id"], "Cancel", approved["version"]
+    )
+    await _quote(shop, "EUR", "1.5", day="2026-02-01")
+    amended = await _transition(
+        shop["manager"], ORDER, order["id"], "amend", cancelled.json()["version"]
+    )
+    assert amended.status_code == 200, amended.text
+    assert (amended.json()["currency_code"], amended.json()["approval_cents"]) == (
+        "EUR",
+        13_500_000,
+    )
+
+
+# ---------------------------------------------------------------------------
+# After the approval: only approved orders are received and invoiced
+# ---------------------------------------------------------------------------
+async def _never_approved(shop: dict[str, Any], state: str | None) -> dict[str, Any]:
+    order = await _order(shop, _line(shop, "10", "100000"))
+    await shop["admin"].execute(
+        "UPDATE purchasing.purchase_order SET docstatus = 1, workflow_state = $2 WHERE id = $1",
+        UUID(order["id"]),
+        state,
+    )
+    return order
+
+
+@pytest.mark.parametrize("state", ["Draft", "Pending Approval", "Rejected", None])
+async def test_an_unapproved_order_cannot_be_received(
+    shop: dict[str, Any], state: str | None
+) -> None:
+    order = await _never_approved(shop, state)
+    warehouse = shop["masters"]["warehouse"]["id"]
+    made = await api_request(
+        shop["manager"], "POST", MAKE_RECEIPT.format(id=order["id"]), json={"warehouse": warehouse}
+    )
+    assert made.status_code == 400, made.text
+    by_hand = {
+        "supplier": shop["masters"]["supplier"]["id"],
+        "purchase_order": order["id"],
+        "posting_date": "2026-03-05",
+        "warehouse": warehouse,
+        "lines": [
+            {
+                "item": shop["masters"]["item"]["id"],
+                "qty": "10",
+                "purchase_order_line": order["lines"][0]["id"],
+            }
+        ],
+    }
+    for app in (shop["manager"], shop["owner"]):
+        receipt = await api_request(app, "POST", f"/api/v1/resource/{RECEIPT}", json=by_hand)
+        if receipt.status_code != 201:
+            continue
+        submitted = await _transition(app, RECEIPT, receipt.json()["id"], "submit", 1)
+        assert submitted.status_code == 400, submitted.text
+        assert "not approved" in submitted.text
+    received = await shop["admin"].fetchval(
+        "SELECT count(*) FROM inventory.stock_entry WHERE tenant_id = $1", shop["tenant_id"]
+    )
+    assert received == 0
+
+
+async def test_an_unapproved_order_reads_as_not_submitted_to_invoicing(
+    shop: dict[str, Any],
+) -> None:
+    skipped = await _never_approved(shop, "Draft")
+    approved = await _approve(shop["manager"], await _order(shop, _line(shop, "1", "5")))
+    member = shop["users"]["admin"]
+    async with engine_transaction_for(
+        user_id=str(member["user_id"]), tenant_id=str(shop["tenant_id"]), principal_type="user"
+    ) as tx:
+        headers = await InvoiceSourcesService().headers(
+            tx.connection,
+            tenant_id=shop["tenant_id"],
+            level="order",
+            ids=[skipped["id"], approved["id"]],
+        )
+    assert headers[UUID(skipped["id"])].docstatus == 0
+    assert headers[UUID(approved["id"])].docstatus == 1

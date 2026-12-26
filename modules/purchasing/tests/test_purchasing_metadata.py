@@ -65,6 +65,7 @@ def test_purchasing_entity_shapes() -> None:
         "purchasing.PurchaseOrderLine",
         "purchasing.PurchaseReceipt",
         "purchasing.PurchaseReceiptLine",
+        "purchasing.PurchasingSettings",
         "purchasing.Supplier",
     ]
     by_key = {entity.key: entity for entity in metadata.entities}
@@ -96,7 +97,9 @@ def test_purchasing_entity_shapes() -> None:
         "subtotal",
         "tax_total",
         "grand_total",
+        "exchange_rate",
         "approval_cents",
+        "approval_limit_cents",
         "lines",
     }
     assert order["lines"].fieldtype == "table"
@@ -143,6 +146,7 @@ def test_purchasing_manifest() -> None:
     assert raw["provides"]["features"] == ["purchasing.orders", "purchasing.invoice_sources"]
     assert {use["feature"]: use["fallback"] for use in raw["uses"]} == {
         "masterdata.currency": "skip",
+        "invoicing.invoices": "skip",
         "printing.formats": "skip",
     }
     assert raw["api_prefix"] == "/api/v1/purchasing"
@@ -150,6 +154,7 @@ def test_purchasing_manifest() -> None:
         "purchasing.Supplier",
         "purchasing.PurchaseOrder",
         "purchasing.PurchaseReceipt",
+        "purchasing.PurchasingSettings",
     ]
 
 
@@ -192,6 +197,7 @@ def test_purchasing_view_ids_are_stable() -> None:
         "purchasing.PurchaseOrder.list",
         "purchasing.PurchaseReceipt.form",
         "purchasing.PurchaseReceipt.list",
+        "purchasing.PurchasingSettings.form",
         "purchasing.Supplier.form",
         "purchasing.Supplier.list",
     ]

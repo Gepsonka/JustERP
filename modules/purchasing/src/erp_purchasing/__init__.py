@@ -15,6 +15,7 @@ from erp_core.modules.registration import Module, RegistrationContext, TenantCon
 from erp_purchasing import api as purchasing_api
 from erp_purchasing import hooks as purchasing_hooks
 from erp_purchasing.api import ORDER, RECEIPT, router
+from erp_purchasing.approval import SETTINGS
 from erp_purchasing.fixtures import ensure_default_formats
 from erp_purchasing.invoice_sources import INVOICE_SOURCES_SERVICE, InvoiceSourcesService
 
@@ -36,6 +37,13 @@ class PurchasingModule(Module):
         # receipts as invoice sources through it (issue #348).
         ctx.features.provide(INVOICE_SOURCES_SERVICE)
         ctx.services.provide(INVOICE_SOURCES_SERVICE, InvoiceSourcesService())
+        ctx.hooks.register(
+            purchasing_hooks.ORDER,
+            "before_validate",
+            purchasing_hooks.normalize_order_currency,
+        )
+        ctx.hooks.register(SETTINGS, "validate", purchasing_hooks.validate_purchasing_settings)
+        ctx.hooks.register(SETTINGS, "after_update", purchasing_hooks.reroute_open_orders)
         ctx.hooks.register(
             purchasing_hooks.ORDER,
             "after_insert",

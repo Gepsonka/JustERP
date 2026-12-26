@@ -1,0 +1,19 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Purchasing Settings: the per-tenant singleton with the amount above which
+# an order needs the Director (issue #426). The approval workflow compares
+# every order's value with it (`approval.py`). Changing it re-routes the
+# orders that are not approved yet. Purchase Managers read it, but cannot
+# raise their own limit.
+entity: PurchasingSettings
+module: purchasing
+table: purchasing.purchasing_settings
+label: Purchasing Settings
+singleton: true
+fields:
+  - name: approval_limit
+    type: decimal
+    label: Approval limit
+    default: 100000
+    description: >-
+      The Purchase Manager approves orders up to this amount, tax included, in the
+      base currency. Above it the Director approves.

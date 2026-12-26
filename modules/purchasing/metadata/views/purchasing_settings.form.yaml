@@ -1,0 +1,8 @@
+# Purchasing Settings form view (ARCHITECTURE.md §7.4, issue #426).
+view: PurchasingSettings.form
+entity: purchasing.PurchasingSettings
+type: form
+layout:
+  - section: { id: sec_approval, label: Approval }
+    children:
+      - field: { id: f_approval_limit, field: approval_limit }

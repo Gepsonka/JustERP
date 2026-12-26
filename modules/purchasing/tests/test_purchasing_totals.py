@@ -1,7 +1,7 @@
 """Purchasing totals unit tests (issue #49).
 
 Pure tests: no database needed. They pin the server-side money formula
-(line amount, header totals, approval cents) and the currency rounder
+(line amount, header totals, approval value) and the currency rounder
 contract — the masterdata service when present, 2-decimal half-up
 otherwise — so order hooks and API tests share one formula.
 """
@@ -11,12 +11,12 @@ from __future__ import annotations
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
+from erp_purchasing.approval import order_approval, positive_total
 from erp_purchasing.totals import (
     OrderLineInput,
     compute_line_amount,
     compute_order_totals,
     resolve_rounder,
-    to_cents,
     to_decimal,
 )
 
@@ -78,7 +78,6 @@ def test_order_totals_sum_rounded_slices() -> None:
     assert totals.subtotal == Decimal("1059.99")
     assert totals.tax_total == Decimal("104.50")
     assert totals.grand_total == Decimal("1164.49")
-    assert totals.approval_cents == 116449
 
 
 def test_order_totals_empty_is_zero() -> None:
@@ -88,13 +87,23 @@ def test_order_totals_empty_is_zero() -> None:
         Decimal("0.00"),
         Decimal("0.00"),
     )
-    assert totals.approval_cents == 0
 
 
-def test_to_cents_threshold_boundary() -> None:
-    assert to_cents(Decimal("99999.99")) == 9999999
-    assert to_cents(Decimal("100000.00")) == 10000000
-    assert to_cents(Decimal("100000.01")) == 10000001
+def test_the_approval_value_ignores_negative_lines_and_rounds_up() -> None:
+    lines = [
+        {"qty": "10", "rate": "100000", "tax_rate": "10"},
+        {"qty": "1", "rate": "-950000", "tax_rate": "10"},
+        {"qty": "1", "rate": None, "tax_rate": None},
+    ]
+    total = positive_total(lines, resolve_rounder(None))
+    assert total == Decimal("1100000.00")
+    basis = order_approval(total, rate=Decimal("0.0000333"), limit=5000, rate_checked=True)
+    assert (basis.approval_cents, basis.approval_limit_cents) == (3663, 5000)
+    # A fraction of a cent above the limit is above the limit.
+    above = order_approval(Decimal("50.001"), rate=None, limit=5000, rate_checked=True)
+    assert above.approval_cents == 5001
+    unchecked = order_approval(Decimal(0), rate=Decimal(1), limit=5000, rate_checked=False)
+    assert unchecked.approval_cents > unchecked.approval_limit_cents
 
 
 def test_resolve_rounder_falls_back_without_masterdata() -> None:

@@ -130,7 +130,10 @@ class InvoiceSourcesService:
             return {}
         if level == "order":
             rows = await connection.fetch(
-                "SELECT id, docstatus, currency_code FROM purchasing.purchase_order"
+                # An order that never got its approval is not submitted to its readers.
+                "SELECT id, CASE WHEN docstatus = 1 AND workflow_state IS DISTINCT FROM 'Approved'"
+                " THEN 0 ELSE docstatus END AS docstatus, currency_code"
+                " FROM purchasing.purchase_order"
                 " WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND deleted_at IS NULL",
                 tenant_id,
                 wanted,
