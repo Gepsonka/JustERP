@@ -756,6 +756,8 @@ async def _column_plan(
     ``column`` block and a tenant's override make ``required`` differ from it,
     and paging would skip the rows whose NULLs it does not expect.
     """
+    # From Postgres 18 on, attnotnull is also true for a NOT VALID constraint, whose
+    # table may still hold NULLs: then ask pg_constraint.convalidated as well.
     not_null = await engine.tx.connection.fetchval(
         "SELECT attnotnull FROM pg_attribute"
         " WHERE attrelid = to_regclass(format('%I.%I', $1::text, $2::text)) AND attname = $3",
