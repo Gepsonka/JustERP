@@ -30,6 +30,8 @@ fields:
     type: data
     label: Purchase order line
     required: true
+    column: { type: uuid }
+    line_of: { document: purchase_order, entity: purchasing.PurchaseOrderLine }
 
   - name: rate
     type: currency

@@ -78,6 +78,7 @@ from erp_core.db import EngineConnection, EngineSettings, EngineTransaction
 from erp_core.i18n.catalog import LocalizedText
 from erp_core.kernel.audit import audit_table
 from erp_core.kernel.catalog_hooks import mark_catalog_hooks_stale
+from erp_core.kernel.schema.field_types import holds_record_id
 from erp_core.metadata.customizations import (
     CUSTOMIZATION_KINDS,
     OVERRIDABLE_FIELD_PROPERTIES,
@@ -255,6 +256,17 @@ type JsonValue = str | int | float | bool | list["JsonValue"] | dict[str, "JsonV
 """JSON values stored in ``meta`` JSONB columns (options, layouts, payloads)."""
 
 
+class LineOf(BaseModel):
+    """The other document's line that a field of a child row names (issue #501)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: Field of the row's own document that names the other document.
+    document: str
+    #: Child entity of the line.
+    entity: str
+
+
 class CompiledField(BaseModel):
     """One resolved field: base, module-patched, or tenant custom field."""
 
@@ -279,6 +291,9 @@ class CompiledField(BaseModel):
     server_default: bool = False
     in_list_view: bool = False
     in_filter: bool = False
+    #: A ``data`` field whose column is a uuid: it holds the id of a record.
+    holds_id: bool = False
+    line_of: LineOf | None = None
 
 
 class CompiledView(BaseModel):
@@ -427,7 +442,7 @@ def _base_field_mappings(
 
     ``meta.field`` drops the link ``target`` (there is no column for it), so
     it is merged back from the entity ``definition`` JSON, which is the raw
-    YAML (§7.3).
+    YAML (§7.3). So are ``line_of`` and whether the column is a uuid.
     """
     fields: list[dict[str, Any]] = []
     for row in field_rows:
@@ -456,6 +471,9 @@ def _base_field_mappings(
             merged["target"] = target
         if bool(raw.get("ignore_user_permissions", False)):
             merged["ignore_user_permissions"] = True
+        merged["holds_id"] = holds_record_id(raw)
+        if raw.get("line_of") is not None:
+            merged["line_of"] = raw["line_of"]
         fields.append(merged)
     return fields
 
@@ -968,6 +986,8 @@ def compile_entity_document(
             server_default=bool(item.get("server_default", False)),
             in_list_view=bool(item.get("in_list_view", False)),
             in_filter=bool(item.get("in_filter", False)),
+            holds_id=bool(item.get("holds_id", False)),
+            line_of=item.get("line_of"),
         )
         for item in working["fields"]
     ]

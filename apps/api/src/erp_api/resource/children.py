@@ -214,10 +214,7 @@ def _validate_child_rows(
             raise errors.ValidationError(
                 f"Invalid {entity_key} document: {len(exc.field_errors)} field problem(s)",
                 field_errors=[
-                    {
-                        "field": f"{where}.{error.get('field', '?')}",
-                        "message": error.get("message", ""),
-                    }
+                    {**error, "field": f"{where}.{error.get('field', '?')}"}
                     for error in exc.field_errors
                 ],
             ) from exc

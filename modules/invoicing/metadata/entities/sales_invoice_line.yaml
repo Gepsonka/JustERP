@@ -79,11 +79,15 @@ fields:
     type: data
     label: Sales order line
     description: UUID of the source sales order line this row bills
+    column: { type: uuid }
+    line_of: { document: sales_order, entity: sales.SalesOrderLine }
 
   - name: delivery_note_line
     type: data
     label: Delivery note line
     description: UUID of the source delivery note line this row bills
+    column: { type: uuid }
+    line_of: { document: delivery_note, entity: sales.DeliveryNoteLine }
 
 # The upper bounds also refuse NaN and Infinity: Postgres sorts both above
 # every finite number.

@@ -12,6 +12,7 @@
   ``erp_api``;
 - :func:`hold_rows` — holds row locks so that simultaneous requests really
   overlap (issue #456);
+- :data:`ID_SPELLINGS` — the other ways to write one id (issue #501);
 - :func:`create_identity_user` / :func:`delete_identity_user` — identity
   users in the sign-in service's own identity database (issues #327, #362);
 - :func:`logged_queries` / :func:`index_plan` — the SQL a connection really
@@ -25,6 +26,7 @@ from uuid import UUID
 
 from erp_core.sdk.backend import load_entry_point
 from erp_core.testing.identity import create_identity_user, delete_identity_user
+from erp_core.testing.ids import ID_SPELLINGS
 from erp_core.testing.locks import RowQueue, hold_rows
 from erp_core.testing.memory import (
     InMemoryDocuments,
@@ -41,6 +43,7 @@ if TYPE_CHECKING:
     from erp_core.modules.registration import RouterRegistration
 
 __all__ = [
+    "ID_SPELLINGS",
     "InMemoryDocuments",
     "InMemoryTables",
     "IntegrationHost",

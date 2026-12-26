@@ -1,0 +1,25 @@
+-- invoicing: source ids are uuids
+--
+-- Generated from modules/invoicing/metadata by `erp db revision invoicing`
+-- (ADR 0013). Review it before you commit it; once applied it is
+-- checksummed and never edited.
+
+-- A value that is not a uuid stops the migration: see #501 for how to find it.
+
+SET LOCAL lock_timeout = '5s';
+
+ALTER TABLE invoicing.purchase_invoice ALTER COLUMN purchase_order TYPE UUID USING purchase_order::uuid;
+
+ALTER TABLE invoicing.purchase_invoice ALTER COLUMN purchase_receipt TYPE UUID USING purchase_receipt::uuid;
+
+ALTER TABLE invoicing.purchase_invoice_line ALTER COLUMN purchase_order_line TYPE UUID USING purchase_order_line::uuid;
+
+ALTER TABLE invoicing.purchase_invoice_line ALTER COLUMN purchase_receipt_line TYPE UUID USING purchase_receipt_line::uuid;
+
+ALTER TABLE invoicing.sales_invoice ALTER COLUMN sales_order TYPE UUID USING sales_order::uuid;
+
+ALTER TABLE invoicing.sales_invoice ALTER COLUMN delivery_note TYPE UUID USING delivery_note::uuid;
+
+ALTER TABLE invoicing.sales_invoice_line ALTER COLUMN sales_order_line TYPE UUID USING sales_order_line::uuid;
+
+ALTER TABLE invoicing.sales_invoice_line ALTER COLUMN delivery_note_line TYPE UUID USING delivery_note_line::uuid;

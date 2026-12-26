@@ -49,7 +49,7 @@ function queryErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "Unknown error";
 }
 
-/** Quick filters (`in_filter`): selects match exactly, everything else contains. */
+/** Quick filters (`in_filter`): selects and ids match exactly, everything else contains. */
 function buildFilters(
   meta: EntityMeta,
   inputs: Record<string, string>,
@@ -60,7 +60,7 @@ function buildFilters(
     if (field.in_filter !== true) continue;
     const raw = (inputs[field.name] ?? "").trim();
     if (raw === "") continue;
-    if (field.type === "select") {
+    if (field.type === "select" || field.holds_id === true) {
       conditions.push({ field: field.name, op: "=", value: raw });
     } else {
       conditions.push({ field: field.name, op: "like", value: `%${raw}%` });

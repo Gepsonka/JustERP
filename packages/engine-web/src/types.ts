@@ -61,6 +61,8 @@ export interface FieldDef {
   server_default?: boolean;
   in_list_view?: boolean;
   in_filter?: boolean;
+  /** Type `data`: the value is the id of a record. */
+  holds_id?: boolean;
   options?: FieldOptions;
 }
 

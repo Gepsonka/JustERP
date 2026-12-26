@@ -291,7 +291,7 @@ class OverBilledError(errors.ValidationError):
 
 
 def parse_id(value: object, *, field: str) -> UUID | None:
-    """Parse an optional UUID text column (400 when malformed)."""
+    """Parse an optional id (400 when malformed)."""
     if value is None:
         return None
     try:
@@ -562,17 +562,16 @@ async def billed_lines(
         " WHERE il.tenant_id = $1 AND i.docstatus <> 2"
         " AND il.deleted_at IS NULL AND i.deleted_at IS NULL"
         " AND ($4::uuid IS NULL OR i.id <> $4)"
-        f" AND (il.{billing.order_line_field} = ANY($2::text[])"
-        f" OR il.{document.line_field} = ANY($3::text[]))",
+        f" AND (il.{billing.order_line_field} = ANY($2::uuid[])"
+        f" OR il.{document.line_field} = ANY($3::uuid[]))",
         tenant_id,
-        [str(value) for value in orders],
-        [str(value) for value in documents | set(links)],
+        list(orders),
+        list(documents | set(links)),
         exclude_invoice,
     )
     billed: list[BilledLine] = []
     for row in rows:
-        order_ref = parse_id(row["order_ref"], field=billing.order_line_field)
-        document_ref = parse_id(row["document_ref"], field=document.line_field)
+        order_ref, document_ref = row["order_ref"], row["document_ref"]
         if order_ref is None and document_ref is not None:
             order_ref = links.get(document_ref)
         billed.append(
