@@ -107,22 +107,43 @@ format is found by its `key` (`shipped_key`), so the tenant may rename it.
 gets a number, and a new format becomes the default only where the entity has
 none.
 Enabling CRM later does not retro-seed; the docs point at the template
-to paste. Other modules (Sales, Purchasing) seed their own shipped
+to paste. Other modules (Sales, Purchasing, Invoicing, Payments) seed their own shipped
 defaults through the `printing.formats` service
 (`PrintFormatsService.ensure_defaults(connection, tenant_id=..., formats=...)`)
 from their own `on_install`/`on_upgrade`; it runs the same insert, version
-row included, so no other module writes the printing tables.
+row included, so no other module writes the printing tables. They also provide
+the list as `print_formats.<module>`: when Printing is installed or upgraded, it
+seeds the lists of the tenant's enabled modules, so the order of enabling does not
+matter.
+
+These modules ship a `layout`, not a template. `erp_printing.layout` turns it into
+the stored template, and `DOCUMENT_CSS` there is the look of all of them; change
+the look there, never in a module. The generated Jinja calculates nothing: every
+amount is a stored field. The snapshot leaves hidden fields out, and every value is
+printed only when it is there, so a format needs no rights of its own. The tax rate
+of a line is looked up in the document's tax rows when the line stores none; where
+more than one row could be meant, the category is printed instead of a guess. The
+stylesheet must not use `>`, the sanitizer escapes it.
+
+The words are `printing.document.*` and `<module>.print.*` of the catalogs. A
+tenant's stored template is not changed by an update, but the texts and the
+stylesheet are not stored with it: **never remove a text or a `print-` class** a
+shipped layout has used.
 
 ## Page setup (`erp_printing.pdf`, `erp_printing.service`)
 
 `PageOptions` covers `A3/A4/A5/Letter/Legal/Custom` (custom dimensions
 50–2000 mm) with orientation, margins, and page numbers
-(`@page @bottom-right "Page X of Y"` via counters, toggle per format).
+(`@page @bottom-right "Page X of Y"` via counters, toggle per format;
+`page_number_text` has the words in the language of the document).
 `wrap_document_html` adds repeating headers (`thead`), kept-together
 rows (`break-inside: avoid`), first-page letterhead variants
 (`@page :first` with `header-first`/`footer-first` running elements),
 and `DRAFT`/`CANCELLED` watermarks from `docstatus`
-(`watermark_for_snapshot`, toggle per format). `wrap_list_html` is the
+(`watermark_for_snapshot`, toggle per format; `DRAFT` only where
+`meta.entity.is_submittable`). The footer stands before the body in the HTML:
+a running element is on the pages from its place on, so at the end it would be on
+the last page only. `wrap_list_html` is the
 built-in list format: escaped values in a repeating-header table.
 Barcode/QR arrive as allowlisted `barcode`/`qrcode` Jinja filters:
 `barcode` encodes real Code 128 via `python-barcode` (printable ASCII

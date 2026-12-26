@@ -117,6 +117,26 @@ currency has changed since, the old rate no longer applies: the rate comes
 from **Currency Rate** again, and without one the amendment is refused until
 you add it.
 
+## Printing
+
+With [Printing](./printing.md) enabled, a sales invoice prints with the format
+**Standard Sales Invoice**: customer, tax number, dates, the lines with quantity,
+price, discount and tax rate, a table of the taxes with the reason for 0 % where
+there is one, the totals, and what is still due once the invoice is submitted. An
+invoice in a foreign currency shows the exchange rate. A purchase invoice has
+**Internal Purchase Invoice**, for your own files.
+
+A draft is marked `DRAFT`. A cancelled invoice is marked `CANCELLED` and says that
+it is no longer valid; it is not a credit note, which JustERP does not have yet.
+
+:::caution Check what your country asks for
+The standard format does not claim to be a complete invoice in any country. It
+cannot show what JustERP does not store: your company's address, tax number and
+bank account, the customer's address, the date of delivery and the unit of a line.
+Add your company's own details to the template or to its header (**Administration /
+Print Formats**).
+:::
+
 ## Multi-currency
 
 Choose the invoice currency with the **Currency** field. When it is

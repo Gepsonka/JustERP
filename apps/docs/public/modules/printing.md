@@ -74,6 +74,19 @@ update adds formats that are new in the module and changes none you have,
 renamed ones included. When you already use the title of a new one, it arrives
 as "Title (2)".
 
+The formats of the modules share one look and print in the language of the
+document's company, else the workspace's (English or Hungarian; other languages
+get English texts). Amounts are the stored ones with all their digits, nothing
+is calculated while printing, and a value that is missing or that you may not
+see takes its label with it.
+
+| Module     | Formats                                                                         |
+| ---------- | ------------------------------------------------------------------------------- |
+| Invoicing  | [Sales invoice, purchase invoice (internal)](./invoicing.md#printing)           |
+| Payments   | [Payment receipt](./payments.md#print-a-receipt), or voucher for a payment made |
+| Sales      | [Quotation, sales order, delivery note](./sales.md#printing)                    |
+| Purchasing | Purchase order, purchase receipt                                                |
+
 Creating a format needs only an entity and a title; the template starts
 blank. A Tenant Admin alone can create, edit, and delete formats —
 members can read and, with read access to the record, print.
@@ -86,7 +99,8 @@ members can read and, with read access to the record, print.
 - **Batches** print many selected documents at once: one combined PDF,
   or one PDF per document packed as a ZIP. A PDF in the ZIP looks like the
   print of that document alone, in the same language and with its own header and
-  footer; a combined PDF has the header and footer of its first document. Batches
+  footer; a combined PDF has the header and footer of its first document, and each
+  document its own `DRAFT` or `CANCELLED`. Batches
   run as worker jobs
   with progress (`done` of `total`); the button polls the status and
   downloads the finished file. 500 documents queue immediately and
@@ -120,8 +134,9 @@ automatically; **Refresh** re-renders on demand.
 
 The **Variables** card lists every `{{ doc.* }}` field the entity
 offers — click one to insert it at the caret. Besides `doc`, templates
-see `format` (title, entity, template version), `tenant` (id, name),
-and `theme`: the tenant — or the document company's — brand tokens
+see `format` (title, entity, template version), `tenant` (id, name), `texts`
+(the words of the shipped formats in the language of the document, such as
+`texts.due_date`), and `theme`: the tenant — or the document company's — brand tokens
 (`theme.colors.primary`, `theme.colors.primary-foreground`,
 `theme.colors.highlight`, `theme.colors.highlight-foreground`) plus
 the logo as a `theme.logo` data URI (`null` when no logo is uploaded),
@@ -129,8 +144,11 @@ so letterheads stay consistent with the screen. Useful filters:
 
 - `{{ doc.posting_date|format_date }}` — dates in `YYYY-MM-DD` (pass a
   second argument for another shape, for example `"%d.%m.%Y"`).
-- `{{ doc.total|format_number(2) }}` — thousands separators.
-- `{{ doc.total|format_currency(doc.currency) }}` — with a currency symbol.
+- `{{ doc.total|format_number(2) }}` — thousands separators, two decimals;
+  `format_number(none)` keeps the digits of the value.
+- `{{ doc.total|format_currency(doc.currency) }}` — with a currency symbol. A
+  stored amount keeps all its digits (a price of `0.0035` stays that); a number
+  the template calculated is rounded to the currency.
 - `{{ doc.notes|default('') }}` — optional fields. Misspelled names
   fail loudly in the preview instead of printing blank, so wrap
   optional fields with `default` and guard blocks with
@@ -159,8 +177,11 @@ flows between them. Table headers repeat and rows stay together across
 page breaks. Page numbers read “Page X of Y” through CSS paged media
 (toggle per format). First-page header/footer variants act as the
 letterhead: set them once per format and every later page falls back to
-the running header/footer. Draft documents watermark `DRAFT` and
-cancelled ones `CANCELLED` from `docstatus` (toggle per format).
+the running header/footer. Drafts of documents that can be submitted
+watermark `DRAFT` and cancelled ones `CANCELLED` (toggle per format); a customer
+or an item has no draft. The page number and the watermark are in the language of
+the document. The shipped formats also say in a line of text that a document is
+cancelled.
 Letterhead colours should come from the tenant
 [theme](../administration/themes.md) tokens (and `theme.logo` for the
 mark) so print and screen stay consistent.
@@ -256,12 +277,39 @@ await service.ensure_defaults(
             "key": "sales.quotation.standard",
             "entity_key": "sales.Quotation",
             "title": "Standard Quotation",
-            "template": "<h1>{{ doc.name }}</h1>",
-            "header_html": "",
-            "footer_html": "",
+            "layout": {
+                "heading": "texts.quotation",
+                "facts": [
+                    {"label": "texts.valid_until", "field": "valid_until", "kind": "date"},
+                ],
+                "lines": {
+                    "field": "lines",
+                    "columns": [
+                        {"label": "texts.item", "field": "item"},
+                        {"label": "texts.quantity", "field": "qty", "kind": "number"},
+                    ],
+                },
+                "totals": [
+                    {"label": "texts.grand_total", "field": "grand_total", "kind": "money"},
+                ],
+            },
         }
     ],
 )
+```
+
+A `layout` says what the document shows; Printing makes the template from it, so
+your document looks like all others. Its texts are Printing's own and the
+`<module>.print.*` keys of your module's catalog (`sales.print.quotation` is
+`texts.quotation`). Give `template`, `header_html` and `footer_html` instead of
+`layout` for a page of your own, for example one that your country prescribes.
+
+Call it in `on_install` and `on_upgrade`, and provide the same list as
+`print_formats.<module>`, so that a tenant who enables Printing later gets the
+formats too:
+
+```python
+ctx.services.provide("print_formats.sales", DEFAULT_FORMATS)
 ```
 
 Render `PrintButton` with `{ entity: "crm.Customer", documentId: doc.id }`
