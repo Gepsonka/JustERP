@@ -1,0 +1,200 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
+import { PrintLabelsFormAction, PrintLabelsToolbar } from "../src/PrintLabelsButton.js";
+import {
+  PREVIEW,
+  ROLL,
+  Refusal,
+  SHEET,
+  TEMPLATE,
+  features,
+  serve,
+  show,
+  type Api,
+} from "./testkit.js";
+
+const API = "/api/v1/m/labels";
+const ROWS = [
+  { document_id: "a", row_id: null, title: "Screw", copies: 1 },
+  { document_id: "b", row_id: null, title: "Nail", copies: 3 },
+];
+const JOB = { id: "job", status: "queued", error: null };
+
+function api(changes: Api = {}): Api {
+  return {
+    [`GET ${API}/templates`]: [TEMPLATE],
+    "GET /api/v1/resource/labels.LabelStock": { items: [ROLL, SHEET] },
+    [`POST ${API}/rows`]: { rows: ROWS, max_copies: 1000, max_labels: 5000 },
+    [`POST ${API}/preview`]: PREVIEW,
+    [`POST ${API}/jobs`]: JOB,
+    [`GET ${API}/jobs/job`]: { ...JOB, status: "done" },
+    [`GET ${API}/jobs/job/file`]: { url: "https://files.test/labels.pdf", filename: "labels.pdf" },
+    ...changes,
+  };
+}
+
+let click: MockInstance<() => void>;
+
+beforeEach(() => {
+  features("labels.print");
+  localStorage.clear();
+  click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+});
+
+afterEach(() => {
+  click.mockRestore();
+  vi.unstubAllGlobals();
+});
+
+async function openList(): Promise<ReturnType<typeof userEvent.setup>> {
+  const user = userEvent.setup();
+  show(
+    <PrintLabelsToolbar
+      entity="stock.Item"
+      filters={{ field: "code", op: "like", value: "S%" }}
+      orderBy="-code"
+    />,
+  );
+  await user.click(await screen.findByRole("button", { name: "Print labels" }));
+  await screen.findByRole("img", { name: /Preview of the label/ });
+  return user;
+}
+
+async function choose(
+  user: ReturnType<typeof userEvent.setup>,
+  field: string,
+  option: string,
+): Promise<void> {
+  await user.click(screen.getByRole("combobox", { name: field }));
+  await user.click(await screen.findByRole("option", { name: option }));
+}
+
+describe("print labels", () => {
+  it("prints the filtered list with a quantity per row and downloads the file", async () => {
+    const calls = serve(api());
+    const user = await openList();
+    expect(calls.find((call) => call.path === `${API}/rows`)?.body).toEqual({
+      entity: "stock.Item",
+      template: "stock.item",
+      filters: '{"field":"code","op":"like","value":"S%"}',
+      order_by: "-code",
+    });
+    expect(screen.getByText("4 labels")).toBeInTheDocument();
+    const screw = screen.getByRole("spinbutton", { name: "Copies of Screw" });
+    await user.clear(screw);
+    await user.type(screw, "5");
+    await user.click(screen.getByRole("button", { name: "Print" }));
+    await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
+    expect(calls.find((call) => call.path === `${API}/jobs`)?.body).toEqual({
+      entity: "stock.Item",
+      template: "stock.item",
+      stock_id: "roll",
+      format: "pdf",
+      dpi: null,
+      start: 1,
+      rows: [
+        { document_id: "a", row_id: null, copies: 5 },
+        { document_id: "b", row_id: null, copies: 3 },
+      ],
+    });
+    expect(screen.getByRole("status")).toHaveTextContent("The labels are ready");
+  });
+
+  it("leaves out rows without copies", async () => {
+    const calls = serve(api());
+    const user = await openList();
+    await user.clear(screen.getByRole("spinbutton", { name: "Copies of Screw" }));
+    await user.click(screen.getByRole("button", { name: "Print" }));
+    await waitFor(() =>
+      expect(calls.find((call) => call.path === `${API}/jobs`)?.body.rows).toEqual([
+        { document_id: "b", row_id: null, copies: 3 },
+      ]),
+    );
+  });
+
+  it("starts a used sheet at the chosen label and offers no ZPL for sheets", async () => {
+    const calls = serve(api());
+    const user = await openList();
+    await choose(user, "Output", "ZPL, 203 dpi");
+    await choose(user, "Label size", "A4, 6 labels");
+    expect(screen.getByRole("combobox", { name: "Output" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Start at label 4" }));
+    await user.click(screen.getByRole("button", { name: "Print" }));
+    await waitFor(() =>
+      expect(calls.find((call) => call.path === `${API}/jobs`)?.body).toMatchObject({
+        stock_id: "sheet",
+        format: "pdf",
+        start: 4,
+      }),
+    );
+  });
+
+  it("does not print while a label has an error", async () => {
+    const issue = { level: "error", element: "ean", row: 1 };
+    serve(
+      api({
+        [`POST ${API}/preview`]: {
+          ...PREVIEW,
+          issues: [{ ...issue, code: "ean13_digits", params: { value: "12" } }],
+        },
+      }),
+    );
+    await openList();
+    const problems = screen.getByRole("list", { name: "Problems" });
+    expect(within(problems).getByText(/An EAN-13 code has 13 digits, not “12”/)).toBeVisible();
+    expect(within(problems).getByRole("button", { name: "Nail:" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Print" })).toBeDisabled();
+  });
+
+  it("does not print more labels than allowed", async () => {
+    serve(api({ [`POST ${API}/rows`]: { rows: ROWS, max_copies: 1000, max_labels: 3 } }));
+    await openList();
+    expect(screen.getByText(/4 labels are too many: at most 3/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Print" })).toBeDisabled();
+  });
+
+  it("says when the job failed and downloads nothing", async () => {
+    serve(api({ [`GET ${API}/jobs/job`]: { ...JOB, status: "failed", error: "x" } }));
+    const user = await openList();
+    await user.click(screen.getByRole("button", { name: "Print" }));
+    expect(await screen.findByText(/could not be made/)).toBeVisible();
+    expect(click).not.toHaveBeenCalled();
+  });
+
+  it("shows why the rows cannot be listed", async () => {
+    serve(api({ [`POST ${API}/rows`]: new Refusal(400, "Narrow the list") }));
+    const user = userEvent.setup();
+    show(<PrintLabelsFormAction entity="stock.Item" documentId="a" />);
+    await user.click(await screen.findByRole("button", { name: "Print labels" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Narrow the list");
+  });
+
+  it("starts with the stock and output used last", async () => {
+    localStorage.setItem("justerp.labels.print", '{"stock":"sheet","output":"zpl300"}');
+    serve(api());
+    const user = await openList();
+    expect(screen.getByRole("combobox", { name: "Label size" })).toHaveTextContent("A4");
+    await choose(user, "Label size", "50 x 30 mm");
+    expect(screen.getByRole("combobox", { name: "Output" })).toHaveTextContent("ZPL, 300 dpi");
+  });
+
+  it.each([
+    ["no template exists", []],
+    ["the only template is disabled", [{ ...TEMPLATE, disabled: true }]],
+    ["the person may not print", [{ ...TEMPLATE, can_print: false }]],
+  ])("offers nothing when %s", async (_, templates) => {
+    const calls = serve(api({ [`GET ${API}/templates`]: templates }));
+    show(<PrintLabelsFormAction entity="stock.Item" documentId="a" />);
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("asks nothing while files cannot be stored", () => {
+    features();
+    const calls = serve(api());
+    show(<PrintLabelsFormAction entity="stock.Item" documentId="a" />);
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(calls).toHaveLength(0);
+  });
+});
