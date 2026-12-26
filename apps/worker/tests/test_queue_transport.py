@@ -383,6 +383,8 @@ async def test_component_edges(
     worker: asyncpg.Connection, engine: asyncpg.Connection, seed: ProbeSeed
 ) -> None:
     """The engine only sends, to its declared queues; only the owner creates queues (#362)."""
+    await seed.send(worker)
+    (claimed,) = await _read_mine(worker, seed.marker)
     with acting_as(Component.ENGINE):
         msg_id = await job_queue.send(engine, "default", {"t": seed.marker})
         with pytest.raises(ComponentAccessError):
@@ -391,6 +393,8 @@ async def test_component_edges(
             await job_queue.read(engine, "default", vt=60, qty=10)
         with pytest.raises(ComponentAccessError):
             await job_queue.release(engine, "default", [])
+        with pytest.raises(ComponentAccessError):
+            await job_queue.extend(engine, "default", claimed, vt=60)
     with acting_as(Component.WORKER):
         assert await job_queue.delete(worker, "default", msg_id) is True
         with pytest.raises(ComponentAccessError):
@@ -424,3 +428,29 @@ async def test_release_leaves_a_message_claimed_again_alone(
     assert await job_queue.release(worker, QUEUE, [stale]) == 0
     assert await seed.queued_vt(msg_id) == current.vt
     assert await job_queue.release(worker, QUEUE, [current]) == 1
+
+
+async def test_extend_renews_a_claim_that_still_holds(
+    worker: asyncpg.Connection, seed: ProbeSeed
+) -> None:
+    msg_id = await seed.send(worker)
+    (claim,) = await _read_mine(worker, seed.marker, vt=0)  # already run out, but not taken
+
+    with acting_as(Component.WORKER):
+        assert await job_queue.extend(worker, QUEUE, claim, vt=60)
+
+    assert await seed.queued_vt(msg_id) > claim.vt
+    assert await _read_mine(worker, seed.marker) == []
+
+
+async def test_extend_reports_a_claim_that_is_lost(
+    worker: asyncpg.Connection, seed: ProbeSeed
+) -> None:
+    msg_id = await seed.send(worker)
+    (stale,) = await _read_mine(worker, seed.marker, vt=0)
+    (current,) = await _read_mine(worker, seed.marker)
+
+    assert not await job_queue.extend(worker, QUEUE, stale, vt=3600)
+    assert await seed.queued_vt(msg_id) == current.vt
+    await job_queue.archive(worker, QUEUE, msg_id)
+    assert not await job_queue.extend(worker, QUEUE, current, vt=60)

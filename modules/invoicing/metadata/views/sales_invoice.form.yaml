@@ -23,9 +23,21 @@ layout:
       - section: { id: sec_lines, label: Lines }
         children:
           - field: { id: f_lines, field: lines }
+            children:
+              - column: { id: c_line_item, field: item }
+              - column: { id: c_line_qty, field: qty }
+              - column: { id: c_line_rate, field: rate }
+              - column: { id: c_line_discount_percent, field: discount_percent }
+              - column: { id: c_line_tax_rate, field: tax_rate }
+              - column: { id: c_line_amount, field: amount }
       - section: { id: sec_tax, label: Tax breakdown }
         children:
           - field: { id: f_tax_breakdown, field: tax_breakdown }
+            children:
+              - column: { id: c_tax_tax_code, field: tax_code }
+              - column: { id: c_tax_rate, field: rate }
+              - column: { id: c_tax_taxable_base, field: taxable_base }
+              - column: { id: c_tax_tax_amount, field: tax_amount }
       - section: { id: sec_totals, label: Totals }
         children:
           - field: { id: f_subtotal, field: subtotal }

@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 import time
+from typing import Any
 
 import jwt
 import pytest
+from erp_core import auth
 from erp_core.auth import JwtSettings, JwtVerifier, TokenVerificationError
 from jwt_helpers import (
     EC_JWK,
@@ -128,6 +131,30 @@ async def test_unknown_kid_is_rejected() -> None:
 
     with pytest.raises(TokenVerificationError, match="unknown signing key"):
         await verifier.verify_token(token)
+
+
+async def test_missing_signing_keys_are_reported_once_in_a_while(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    async def unreachable() -> dict[str, Any]:
+        raise TokenVerificationError("unable to retrieve signing keys: no route")
+
+    verifier = JwtVerifier(make_verifier(StubJwks())[0].settings, loader=unreachable)
+    token = sign_token(make_claims(), RSA_PEM, "RS256", "test-rsa-1")
+
+    async def refuse() -> None:
+        with pytest.raises(TokenVerificationError):
+            await verifier.verify_token(token)
+
+    await refuse()
+    await refuse()
+    (warning,) = caplog.records
+    assert warning.levelno == logging.WARNING
+    assert "no route" in warning.getMessage()
+
+    monkeypatch.setattr(auth, "JWKS_WARNING_SECONDS", 0.0)
+    await refuse()
+    assert len(caplog.records) == 2
 
 
 async def test_signing_keys_are_cached() -> None:

@@ -10,9 +10,11 @@ import {
   DropdownMenuTrigger,
 } from "../components/ui/dropdown-menu.js";
 import { useUiText } from "../text.js";
-import { FieldText } from "./FieldText.js";
+import { FieldText, type FieldTextProps } from "./FieldText.js";
+import { usePendingLink } from "./PendingLinksScope.js";
 import { cardColumns, visibleDetails } from "./table-columns.js";
-import type { ChildRow, RowViewProps } from "./TableCards.js";
+import type { RowViewProps } from "./TableCards.js";
+import type { ChildRow } from "./useTableRows.js";
 
 export interface TableRowCardProps extends RowViewProps {
   row: ChildRow;
@@ -118,6 +120,12 @@ export function TableRowCard({
   );
 }
 
+/** A value, or the text that was typed for it and has no record yet. */
+function CardText(props: FieldTextProps): JSX.Element {
+  const { link } = usePendingLink(props.def.name);
+  return link === null ? <FieldText {...props} /> : <>{link.text}</>;
+}
+
 function RowSummary({
   columns,
   row,
@@ -130,7 +138,7 @@ function RowSummary({
   const { t } = useUiText();
   const { title, details } = cardColumns(columns);
   const show = (column: FieldDef, empty?: string): JSX.Element => (
-    <FieldText
+    <CardText
       def={column}
       value={row[column.name]}
       empty={empty}

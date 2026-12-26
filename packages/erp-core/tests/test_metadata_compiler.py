@@ -27,6 +27,7 @@ from erp_core.metadata.compiler import (
     CompiledEntity,
     CompiledView,
     MetadataCompileError,
+    _child_column_defs,
     compile_entity_document,
     compute_etag,
     customization_fingerprint,
@@ -1049,6 +1050,16 @@ def test_table_field_options_gain_child_columns() -> None:
     ]
     # A table field with no known child keeps its options untouched.
     assert document.fields[0].options is None
+
+
+def test_child_columns_follow_the_entity_file() -> None:
+    """Rows arrive by name; a person fills them in as the file lists them (#414)."""
+    file_order = ("item", "qty", "rate", "amount")
+    rows = [_field_row(name) for name in ("added_later", "amount", "item", "qty", "rate")]
+
+    columns = _child_column_defs(rows, {name: {"name": name} for name in file_order})
+
+    assert [column["name"] for column in columns] == [*file_order, "added_later"]
 
 
 def test_table_field_without_child_columns_has_no_row_schema() -> None:

@@ -555,15 +555,15 @@ test.describe("Hungarian finance application", () => {
     await expect(page.getByLabel("Előleg")).toHaveValue("1\u00a0235\u00a0¥");
     // Child-table cells use the same app locale as the top-level widgets:
     // a hu app with an en-US browser must parse the comma as decimal.
-    await page.getByRole("button", { name: "Add row" }).click();
-    await page.getByLabel("Cikk row 1").fill("Tanácsadás");
-    await page.getByLabel("Mennyiség row 1").fill("1");
-    const lineRate = page.getByLabel("Egységár row 1");
+    await page.getByRole("button", { name: "Sor hozzáadása" }).click();
+    await page.getByLabel("Cikk, 1. sor").fill("Tanácsadás");
+    await page.getByLabel("Mennyiség, 1. sor").fill("1");
+    const lineRate = page.getByLabel("Egységár, 1. sor");
     await lineRate.fill("1234,56");
     await lineRate.blur();
     await expect(lineRate).not.toHaveValue("123456");
     await page.getByLabel("Ügyfél").fill("Acme Kft");
-    await page.getByRole("button", { name: "Save" }).click();
+    await page.getByRole("button", { name: "Mentés" }).click();
     await expect.poll(() => seen.createdBody).not.toBeNull();
     expect(seen.createdBody).not.toHaveProperty("currency_code");
     expect(seen.createdBody?.lines).toEqual([
@@ -574,7 +574,7 @@ test.describe("Hungarian finance application", () => {
     // A real server validation message, not a fixture label.
     await page.goto("/app/invoicing.SalesInvoice/new?posting_date=2026-06-01");
     await page.getByLabel("Ügyfél").fill("VALIDATION");
-    await page.getByRole("button", { name: "Save" }).click();
+    await page.getByRole("button", { name: "Mentés" }).click();
     await expect(page.getByText("Ez a mező kötelező.")).toBeVisible();
 
     // Bank reconciliation: translated page, statement date and HUF amount.
@@ -664,7 +664,7 @@ test.describe("Hungarian finance application", () => {
     );
     await gotoApp(page, "/app/payments.PaymentEntry/new");
     await expect(page.getByRole("heading", { name: "Fizetési bejegyzés" })).toBeVisible();
-    await page.getByRole("button", { name: "Save" }).click();
+    await page.getByRole("button", { name: "Mentés" }).click();
     await expect.poll(() => seen.createdBody).not.toBeNull();
     expect(seen.createdBody?.payment_type).toBe("Receive");
   });

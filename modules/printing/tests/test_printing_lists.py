@@ -190,7 +190,7 @@ async def test_list_print_filters_columns_and_renders(
     assert body["mode"] == "list"
     assert body["total"] == 3
     outcome = await _run_batch(tenant["tenant_id"], body["batch_id"])
-    assert outcome["pdf_size"] > 0
+    assert outcome["result_size"] > 0
     status = (
         await _request(admin_app, "GET", f"/api/v1/m/printing/batches/{body['batch_id']}")
     ).json()
@@ -254,12 +254,12 @@ async def test_list_print_hides_restricted_fields(tenant: dict[str, Any]) -> Non
         admin_db = await asyncpg.connect(ADMIN_DSN)
         try:
             row = await admin_db.fetchrow(
-                "SELECT document_snapshots FROM printing.print_batch WHERE id = $1",
+                "SELECT content FROM printing.print_input WHERE print_id = $1",
                 UUID(queued.json()["batch_id"]),
             )
             import json as _json
 
-            snapshots = _json.loads(row["document_snapshots"])
+            snapshots = _json.loads(row["content"])["rows"]
             assert snapshots, "expected pinned rows"
             for snapshot in snapshots:
                 assert "phone" not in snapshot or not snapshot["phone"], snapshot

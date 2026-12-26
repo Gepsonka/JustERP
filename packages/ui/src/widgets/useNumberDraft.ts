@@ -1,14 +1,14 @@
 import { ambiguousDecimalInput, parseDecimalInput } from "@justerp/engine";
-import { useRef, useState } from "react";
+import { type ClipboardEvent, useRef, useState } from "react";
 import { useUiText } from "../text.js";
 
 export interface NumberDraft {
   /** Text for the input: what is being typed, the plain value, or the formatted one. */
   text: string;
-  /** What the last pasted number was taken for, if it can mean two things. */
+  /** About the last paste: what a number was taken for that can mean two things, or why nothing was pasted. */
   notice: string | null;
   onFocus: () => void;
-  onPaste: () => void;
+  onPaste: (event: ClipboardEvent) => void;
   onType: (text: string) => void;
   onBlur: () => void;
 }
@@ -25,6 +25,9 @@ export interface NumberDraftOptions<TValue> {
   onChange: (value: TValue) => void;
 }
 
+/** What separates cells and rows in text copied from a spreadsheet. */
+const SEVERAL_CELLS = /[\t\r\n]/;
+
 /**
  * Typing into a number field. Every keystroke is written to the form, so the
  * form knows about the edit at once: a live update can not slip in under it,
@@ -40,6 +43,7 @@ export function useNumberDraft<TValue extends string | number | null>({
   explain,
   onChange,
 }: NumberDraftOptions<TValue>): NumberDraft {
+  const { t } = useUiText();
   const [focused, setFocused] = useState(false);
   const [draft, setDraft] = useState<{ text: string; value: TValue } | null>(null);
   const pasted = useRef(false);
@@ -54,7 +58,14 @@ export function useNumberDraft<TValue extends string | number | null>({
     // It stays after the field is left, and goes with the value it is about.
     notice: notice !== null && notice.value === value ? notice.text : null,
     onFocus: () => setFocused(true),
-    onPaste: () => {
+    onPaste: (event) => {
+      const text = event.clipboardData.getData("text").trim();
+      if (SEVERAL_CELLS.test(text)) {
+        // "1⇥2" from a spreadsheet: without the tab it would be the number 12.
+        event.preventDefault();
+        setNotice({ text: t("ui.number.several_cells"), value });
+        return;
+      }
       pasted.current = true;
     },
     onType: (text) => {

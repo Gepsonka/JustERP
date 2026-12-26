@@ -38,13 +38,17 @@ catalogue reads with dynamic names); module code never uses it (the CI guard
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import os
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Generator, Iterable, Sequence
 from types import TracebackType
-from typing import Any, Literal, Self
+from typing import Any, Final, Literal, Self
 from uuid import UUID
+from weakref import WeakKeyDictionary
+
+import asyncpg
 
 from erp_core.data.components import Component, check_component_access, current_component
 from erp_core.data.tenant_sql import analyze, is_tenant_table
@@ -64,6 +68,9 @@ logger = logging.getLogger("erp_core.tenant_sql_guard")
 
 #: Environment variable that selects the runtime guard mode.
 GUARD_ENV = "ERP_TENANT_SQL_GUARD"
+
+#: How long a call waits before it is refused on a connection that was taken away.
+REFUSAL_SECONDS: Final = 1.0
 
 type GuardMode = Literal["off", "log", "enforce"]
 
@@ -159,6 +166,39 @@ def _shorten(sql: str, limit: int = 400) -> str:
     return flat if len(flat) <= limit else flat[: limit - 3] + "..."
 
 
+class _Refusing:
+    """What is left of a connection that was taken away: every call waits, then fails.
+
+    Refusing at once would not do. Whoever keeps calling, whatever comes back,
+    would never let the event loop run anything else (issue #403).
+    """
+
+    def __getattr__(self, name: str) -> Self:
+        return self
+
+    def __call__(self, *_args: Any, **_kwargs: Any) -> Self:
+        return self
+
+    async def _refuse(self) -> Any:
+        await asyncio.sleep(REFUSAL_SECONDS)
+        raise asyncpg.InterfaceError("the connection was taken away: the handler timed out")
+
+    def __await__(self) -> Generator[Any, None, Any]:
+        return self._refuse().__await__()
+
+    async def __aenter__(self) -> Any:
+        return await self._refuse()
+
+    async def __aexit__(self, *args: object) -> None:
+        await self._refuse()
+
+    def __aiter__(self) -> Self:
+        return self
+
+    async def __anext__(self) -> Any:
+        return await self._refuse()
+
+
 class _RollbackForgetting:
     """A transaction of a :class:`TenantConnection` that drops the enablement memo on rollback.
 
@@ -169,7 +209,7 @@ class _RollbackForgetting:
     and the next module-hooked write reads it again.
     """
 
-    __slots__ = ("_forget", "_transaction")
+    __slots__ = ("__weakref__", "_forget", "_transaction")
 
     def __init__(self, transaction: Any, forget: Callable[[], None]) -> None:
         self._transaction = transaction
@@ -225,11 +265,16 @@ class TenantConnection:
     wrapping the same connection again.
     """
 
-    __slots__ = ("_connection", "_enabled_modules", "_tenant_id")
+    __slots__ = ("__weakref__", "_connection", "_enabled_modules", "_holders", "_tenant_id")
 
     def __init__(self, connection: Any, tenant_id: UUID) -> None:
+        #: Every wrapper around the raw connection or a part of it, with the
+        #: attribute that holds it (:meth:`take_away`).
+        self._holders: WeakKeyDictionary[Any, str] = WeakKeyDictionary()
         if isinstance(connection, TenantConnection):
+            self._holders = connection._holders  # noqa: SLF001 its own class
             connection = connection.unscoped
+        self._holders[self] = "_connection"
         self._connection = connection
         self._tenant_id = tenant_id
         self._enabled_modules: frozenset[str] | None = None
@@ -266,6 +311,19 @@ class TenantConnection:
     def unscoped(self) -> Any:
         """The raw connection, outside the guard (kernel use only; see module docs)."""
         return self._connection
+
+    def take_away(self) -> Any:
+        """Refuse all further use, after a pause each time; returns the raw connection.
+
+        For a handler that will not stop (issue #403); the caller closes the
+        connection. Statements and transactions the handler got from here are
+        taken as well. Out of reach are cursors and what it got from
+        :attr:`unscoped`.
+        """
+        raw = self._connection
+        for holder, attribute in list(self._holders.items()):
+            setattr(holder, attribute, _Refusing())
+        return raw
 
     async def fetch(self, query: str, *args: Any, **kwargs: Any) -> list[Any]:
         """Run a guarded ``fetch`` on the tenant connection."""
@@ -307,7 +365,9 @@ class TenantConnection:
     async def prepare(self, query: str, **kwargs: Any) -> _GuardedStatement:
         """Prepare a statement whose every execution is checked against the tenant."""
         statement = await self._connection.prepare(query, **kwargs)
-        return _GuardedStatement(statement, query, self._tenant_id)
+        guarded = _GuardedStatement(statement, query, self._tenant_id)
+        self._holders[guarded] = "_statement"
+        return guarded
 
     async def copy_records_to_table(
         self,
@@ -349,9 +409,11 @@ class TenantConnection:
 
         A rollback drops :attr:`enabled_modules_memo`.
         """
-        return _RollbackForgetting(
+        transaction = _RollbackForgetting(
             self._connection.transaction(**kwargs), self.forget_enabled_modules
         )
+        self._holders[transaction] = "_transaction"
+        return transaction
 
     def __getattr__(self, name: str) -> Any:
         # Everything else (is_closed, add_listener, get_settings, ...) is the
@@ -372,7 +434,7 @@ _UNGUARDED_SQL = frozenset({"copy_from_query", "copy_from_table", "copy_to_table
 class _GuardedStatement:
     """A prepared statement that checks its bound parameters on every run."""
 
-    __slots__ = ("_query", "_statement", "_tenant_id")
+    __slots__ = ("__weakref__", "_query", "_statement", "_tenant_id")
 
     def __init__(self, statement: Any, query: str, tenant_id: UUID) -> None:
         self._statement = statement

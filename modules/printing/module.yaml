@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=../../schemas/module.schema.json
 name: printing
 title: Print Formats
-version: 0.1.0
+version: 0.2.0
 python_package: erp_printing
 frontend_package: "@justerp/module-printing"
 application: false
@@ -10,7 +10,7 @@ summary: "Jinja HTML document templates rendered to PDF in the worker, with an e
 icon: Printer
 provides:
   entities: [PrintFormat, PrintJob]
-  features: [printing.render, printing.formats]
+  features: [printing.render, printing.formats, printing.end_waiting]
 # PDF typesetting needs Pango at the OS level. The backend image installs
 # these apt packages for selected modules only; a bare-metal install
 # without them degrades `printing.render` instead of failing (the feature
@@ -25,6 +25,8 @@ uses:
   - feature: notifications.send
     fallback: skip
     reason: Notify the requester when a batch or list print finishes when notifications are enabled
+i18n:
+  languages: [hu]
 navigation:
   - label: Print Formats
     icon: Printer

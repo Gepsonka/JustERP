@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=../../../../schemas/table.schema.json
-# The snapshots are pinned when the batch is requested, so the worker renders
-# what the caller was allowed to see.
+# What it prints is pinned in `printing.print_input` until it ends, so the worker
+# renders what the caller was allowed to see and the row keeps no values.
 table: printing.print_batch
 description: Many documents or a list as one file, with progress; only its own API reads it
 document: true
@@ -16,14 +16,16 @@ columns:
   - { name: total, type: int, default: 0 }
   - { name: done_count, type: int, default: 0 }
   - { name: document_ids, type: uuid_list, required: true } # of `entity_key`
-  - { name: list_params, type: json, default: {} }
-  - { name: document_snapshots, type: json, default: [] }
+  - { name: shown_fields, type: json, default: [] } # names only: the file needs a right to each
   - { name: list_columns, type: json, default: [] }
   - { name: result_key, type: data }
   - { name: result_size, type: int }
   - { name: result_mime, type: data }
-  - { name: error, type: text }
+  - name: error # as on a print job
+    type: select
+    options: { choices: [template_error, too_heavy, unavailable, no_file, expired] }
   - { name: finished_at, type: datetime }
+  - { name: files_gone_at, type: datetime } # as on a print job
   - { name: requested_by, type: uuid }
 checks:
   - name: ck_print_batch_entity_key_length
@@ -34,10 +36,8 @@ checks:
     expression: total >= 0
   - name: ck_print_batch_done_count
     expression: done_count >= 0
-  - name: ck_print_batch_list_params_object
-    expression: jsonb_typeof(list_params) = 'object'
-  - name: ck_print_batch_snapshots_array
-    expression: jsonb_typeof(document_snapshots) = 'array'
+  - name: ck_print_batch_shown_fields_array
+    expression: jsonb_typeof(shown_fields) = 'array'
   - name: ck_print_batch_list_columns_array
     expression: jsonb_typeof(list_columns) = 'array'
   - name: ck_print_batch_result_key_length

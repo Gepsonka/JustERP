@@ -11,6 +11,7 @@ import os
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
+from typing import Any
 from uuid import UUID
 
 import asyncpg
@@ -23,6 +24,7 @@ from erp_core.db import (
     MembershipRevokedError,
     close_pool,
     engine_transaction_for,
+    engine_transaction_for_job,
     get_pool,
 )
 from erp_core.kernel.audit import current_actor
@@ -329,6 +331,50 @@ async def test_after_commit_skipped_on_rollback(seed: SeedState, _pool_teardown:
     assert calls == []
 
 
+async def test_a_stray_cancelled_error_after_the_commit_is_only_logged(
+    seed: SeedState, _pool_teardown: None, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Nobody asked for it, and the work is saved (issue #403)."""
+    member = await seed.make_user_tenant()
+    calls: list[str] = []
+
+    async def stray() -> None:
+        raise asyncio.CancelledError
+
+    async with engine_transaction_for(
+        user_id=str(member.user_id), tenant_id=str(member.tenant_id)
+    ) as tx:
+        tx.on_commit(stray)
+        tx.on_commit(lambda: calls.append("next"))
+
+    assert calls == ["next"]
+    assert "after_commit callback failed" in caplog.text
+
+
+async def test_a_requested_cancellation_after_the_commit_is_raised(
+    seed: SeedState, _pool_teardown: None
+) -> None:
+    member = await seed.make_user_tenant()
+    waiting = asyncio.Event()
+
+    async def wait_for_ever() -> None:
+        waiting.set()
+        await asyncio.Event().wait()
+
+    async def request() -> None:
+        async with engine_transaction_for(
+            user_id=str(member.user_id), tenant_id=str(member.tenant_id)
+        ) as tx:
+            tx.on_commit(wait_for_ever)
+
+    task = asyncio.create_task(request())
+    async with asyncio.timeout(10):
+        await waiting.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+
 async def test_after_commit_runs_once_the_connection_is_back(
     seed: SeedState, _pool_teardown: None
 ) -> None:
@@ -521,3 +567,13 @@ def test_resolve_database_url_refuses_when_nothing_names_a_database(
     monkeypatch.delenv("DATABASE_URL", raising=False)
     with pytest.raises(MissingDatabaseUrlError, match="set DATABASE_URL"):
         resolve_database_url("")
+
+
+async def test_a_slow_connect_without_a_limit_stays_a_timeout() -> None:
+    class SlowPool:
+        async def acquire(self, **_limit: Any) -> None:
+            raise TimeoutError("connecting took too long")
+
+    with pytest.raises(TimeoutError, match="connecting took too long"):
+        async with engine_transaction_for_job(tenant_id=uuid.uuid4(), pool=SlowPool()):
+            pass

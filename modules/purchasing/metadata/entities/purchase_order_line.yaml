@@ -25,15 +25,16 @@ fields:
     required: true
 
   - name: rate
-    type: decimal
+    type: currency
     label: Rate
+    options: { unit_price: true }
 
   - name: tax_rate
     type: percent
     label: Tax rate (%)
 
   - name: amount
-    type: decimal
+    type: currency
     label: Amount
 
 checks:

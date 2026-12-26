@@ -168,6 +168,8 @@ fields:
     type: currency
     label: Outstanding amount
     description: Open amount maintained by submitted payments (read-only)
+    # Set when the invoice is submitted: 0 on a draft would read as paid.
+    depends_on: doc.status and doc.status != 'Draft'
     read_only: true
     allow_on_submit: true
     in_list_view: true

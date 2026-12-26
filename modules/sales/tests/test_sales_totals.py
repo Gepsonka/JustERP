@@ -12,6 +12,7 @@ stock link reset on insert and refused on edit).
 from __future__ import annotations
 
 from typing import Any
+from uuid import uuid4
 
 import pytest
 from sales_helpers import api_request, app_for, enable_modules
@@ -186,22 +187,48 @@ async def test_quantity_and_percent_guards(sales_tenants: dict[str, Any]) -> Non
     customer = await _seed_customer(app)
     item = await _seed_item(app, "TOT-005")
 
-    async def attempt(lines: list[dict[str, Any]]) -> int:
+    async def refused(lines: list[dict[str, Any]]) -> dict[str, Any]:
         response = await api_request(
             app,
             "POST",
             f"/api/v1/resource/{QUOTATION}",
             json={"customer": customer["id"], "valid_until": "2027-01-01", "lines": lines},
         )
-        return response.status_code
+        assert response.status_code == 400, response.text
+        error: dict[str, Any] = response.json()["errors"][0]
+        return error
 
-    assert await attempt([{"item": item["id"], "qty": "0", "rate": "1"}]) == 400
-    assert await attempt([{"item": item["id"], "qty": "-1", "rate": "1"}]) == 400
-    assert (
-        await attempt([{"item": item["id"], "qty": "1", "rate": "1", "discount_percent": "101"}])
-        == 400
+    await refused([{"item": item["id"], "qty": "0", "rate": "1"}])
+    await refused([{"item": item["id"], "qty": "-1", "rate": "1"}])
+    await refused([{"item": item["id"], "qty": "1", "rate": "1", "discount_percent": "101"}])
+    # The form shows this at the cell: the reason, and nothing of the value's type.
+    error = await refused([{"item": item["id"], "qty": "1", "rate": "-0.0035"}])
+    assert error["message"] == "Invalid lines[0].rate: must not be negative."
+
+
+async def test_a_wrong_item_names_its_line(sales_tenants: dict[str, Any]) -> None:
+    """The form marks the cell, so the error says ``lines[1].item``, not ``item``."""
+    app = app_for(sales_tenants["users"]["admin"], ("Tenant Admin",))
+    customer = await _seed_customer(app)
+    line = {"item": (await _seed_item(app, "ROW-1"))["id"], "qty": "1", "rate": "10"}
+    stranger = {**line, "item": str(uuid4())}
+    values = {"customer": customer["id"], "order_date": "2026-01-10"}
+
+    refused = await api_request(
+        app, "POST", f"/api/v1/resource/{ORDER}", json={**values, "lines": [line, stranger]}
     )
-    assert await attempt([{"item": item["id"], "qty": "1", "rate": "-1"}]) == 400
+    assert refused.status_code == 400, refused.text
+    assert [error["field"] for error in refused.json()["errors"]] == ["lines[1].item"]
+
+    order = await _create(app, ORDER, {**values, "lines": [line]})
+    refused = await api_request(
+        app,
+        "PATCH",
+        f"/api/v1/resource/{ORDER}/{order['id']}",
+        json={"version": order["version"], "lines": [*order["lines"], stranger]},
+    )
+    assert refused.status_code == 400, refused.text
+    assert [error["field"] for error in refused.json()["errors"]] == ["lines[1].item"]
 
 
 async def test_totals_recompute_on_patch(sales_tenants: dict[str, Any]) -> None:

@@ -23,7 +23,6 @@ from erp_core.data.publish import publishing_transaction
 from erp_core.kernel import KERNEL_NAME
 from erp_core.metadata.sync import (
     MetadataError,
-    MetadataValidationError,
     ModuleMetadata,
     SyncResult,
     _entity_schema,
@@ -35,6 +34,7 @@ from erp_core.metadata.sync import (
     _read_yaml,
     _sync_in_transaction,
     _validate_entity,
+    _validate_views,
 )
 
 __all__ = [
@@ -101,9 +101,7 @@ def load_kernel_metadata(
         for path in sorted(views_dir.glob("*.yaml")):
             views.append(_normalize_view(KERNEL_NAME, _read_yaml(path), str(path)))
     entity_keys = {entity.key for entity in entities}
-    for view in views:
-        if view.entity_key not in entity_keys:
-            raise MetadataValidationError(f"view {view.key!r}: unknown entity {view.entity_key!r}")
+    _validate_views(views, entities)
     workflows: list = []  # type: ignore[type-arg]
     workflows_dir = kernel_dir / "workflows"
     if workflows_dir.is_dir():

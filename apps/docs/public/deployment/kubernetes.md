@@ -103,8 +103,8 @@ that needs longer is rolled back and retried by another pod. The pods'
 period plus 10 when that is more. Raise the value if your jobs routinely run
 longer and should not be restarted by a deploy.
 
-The workers log to stderr (`kubectl logs`); `workerLogLevel` (default `INFO`)
-sets the level.
+The api and the workers log to stderr (`kubectl logs`); `logLevel` (default
+`INFO`) sets the level.
 
 ## Upgrade
 

@@ -21,8 +21,16 @@ from typing import Any
 import asyncpg
 import httpx
 from erp_api.main import create_app
+from erp_api.resource.read import list_documents
 from erp_api.settings import ApiSettings
+from erp_core.controllers import ControllerRegistry
+from erp_core.db import engine_transaction_for_job
 from erp_core.deps import RequestContext, get_request_context
+from erp_core.engine import EngineHandle
+from erp_core.hooks import HookRegistry
+from erp_core.registries import EngineRegistries
+from erp_core.services import get_service_registry
+from erp_core.testing import LoggedQuery, logged_queries
 
 from erp_bench.config import BenchConfig
 from erp_bench.stats import merge, summarize
@@ -30,27 +38,6 @@ from erp_bench.stats import merge, summarize
 ENTITY = "crm.Customer"
 ENGINE_POOL_NOTE = "min 1 / max 10 (erp_core.db.get_pool)"
 NAMING_POOL_NOTE = "min 1 / max 4 (erp_core.db.get_naming_pool)"
-
-SELECT_COLUMNS = (
-    "id",
-    "tenant_id",
-    "name",
-    "docstatus",
-    "workflow_state",
-    "owner_id",
-    "created_at",
-    "created_by",
-    "modified_at",
-    "modified_by",
-    "version",
-    "custom",
-    "deleted_at",
-    "customer_name",
-    "email",
-    "phone",
-    "status",
-    "notes",
-)
 
 
 def member_ids(seed: int) -> dict[str, uuid.UUID]:
@@ -164,8 +151,8 @@ LIST_SCENARIOS: tuple[tuple[str, str, dict[str, Any]], ...] = (
 )
 
 
-async def _measure_deep_page(client: httpx.AsyncClient, config: BenchConfig) -> list[float]:
-    """Walk ``deep_page_count`` pages, then time the page at that depth."""
+async def _deep_page_params(client: httpx.AsyncClient, config: BenchConfig) -> dict[str, Any]:
+    """Walk ``deep_page_count`` pages; the parameters of the page at that depth."""
     cursor: str | None = None
     for _ in range(config.deep_page_count):
         _, body = await _timed_request(
@@ -182,8 +169,7 @@ async def _measure_deep_page(client: httpx.AsyncClient, config: BenchConfig) -> 
             break
     if cursor is None:
         raise RuntimeError("table too small to reach the deep page")
-    params: dict[str, Any] = {"limit": config.deep_page_size, "cursor": cursor}
-    return await _measure_get(client, params, max(config.list_iterations // 10, 10))
+    return {"limit": config.deep_page_size, "cursor": cursor}
 
 
 async def _measure_creates(
@@ -265,57 +251,42 @@ async def _measure_concurrency(client: httpx.AsyncClient, config: BenchConfig) -
     return outcome
 
 
-def _mirror_sql(scenario: str, params: dict[str, Any]) -> tuple[str, list[Any]]:
-    """Hand-mirrored SQL for a list scenario (the engine builds it dynamically).
-
-    Mirrors the WHERE/ORDER/LIMIT shape of ``list_documents`` (tenant scope,
-    soft-delete guard, keyset order ``<sort>, id ASC``, ``limit + 1`` rows)
-    so the plan shows the real access path. Approximations are documented
-    in the report: the column list is the readable set and the LIKE pattern
-    is inlined after escaping (the engine binds it).
-    """
-    columns = ", ".join(f'"{name}"' for name in SELECT_COLUMNS)
-    clauses = ["tenant_id = $1", "deleted_at IS NULL"]
-    values: list[Any] = []
-    order = '"modified_at" DESC'
-    filters_raw = params.get("filters")
-    if isinstance(filters_raw, dict):
-        filt: dict[str, Any] = filters_raw
-        if filt["field"] == "status":
-            values.append(filt["value"])
-            clauses.append(f'"status" = ${len(values) + 1}')
-        elif filt["field"] == "customer_name":
-            clauses.append("\"customer_name\" ILIKE '%son%'")
-        elif filt["field"] == "tier":
-            values.append(filt["value"])
-            clauses.append(f"(custom ->> 'tier') = ${len(values) + 1}")
-    order_by = params.get("order_by")
-    if isinstance(order_by, str) and order_by.lstrip("-").isidentifier():
-        direction = "DESC" if order_by.startswith("-") else "ASC"
-        order = f'"{order_by.lstrip("-")}" {direction}'
-    limit = int(params.get("limit", 20)) + 1
-    sql = (
-        f"SELECT {columns} FROM crm.customer"
-        f" WHERE {' AND '.join(clauses)}"
-        f' ORDER BY {order}, "id" ASC LIMIT {limit}'
-    )
-    return sql, values
+async def list_query(tenant_id: uuid.UUID, params: dict[str, Any]) -> LoggedQuery:
+    """The query the engine sends for one list, recorded while it runs."""
+    filters = params.get("filters")
+    async with engine_transaction_for_job(tenant_id=tenant_id) as tx:
+        engine = EngineHandle(
+            tx=tx,
+            registries=EngineRegistries(
+                controllers=ControllerRegistry(),
+                hooks=HookRegistry(),
+                services=get_service_registry(),
+            ),
+            tenant_id=tenant_id,
+            user_id=uuid.UUID(int=0),  # nothing is shared with this user
+            roles=("Tenant Admin",),
+        )
+        async with logged_queries(tx.connection) as queries:
+            await list_documents(
+                engine,
+                ENTITY,
+                filters=None if filters is None else json.dumps(filters),
+                fields=None,
+                order_by=params.get("order_by"),
+                limit=params["limit"],
+                cursor=params.get("cursor"),
+            )
+    [page] = [query for query in queries if " ORDER BY " in query.sql and " LIMIT $" in query.sql]
+    return page
 
 
-async def explain_scenario(
-    config: BenchConfig,
-    tenant_id: uuid.UUID,
-    scenario: str,
-    params: dict[str, Any],
+async def explain_list(
+    connection: asyncpg.Connection, tenant_id: uuid.UUID, params: dict[str, Any]
 ) -> str:
-    """``EXPLAIN (ANALYZE, BUFFERS)`` for a hand-mirrored list query."""
-    sql, values = _mirror_sql(scenario, params)
-    admin = await asyncpg.connect(config.admin_dsn)
-    try:
-        rows = await admin.fetch(f"EXPLAIN (ANALYZE, BUFFERS) {sql}", str(tenant_id), *values)
-        return "\n".join(str(r[0]) for r in rows)
-    finally:
-        await admin.close()
+    """``EXPLAIN (ANALYZE, BUFFERS)`` of the query the engine sends for one list."""
+    query = await list_query(tenant_id, params)
+    rows = await connection.fetch(f"EXPLAIN (ANALYZE, BUFFERS) {query.sql}", *query.args)
+    return "\n".join(str(row[0]) for row in rows)
 
 
 async def machine_info(config: BenchConfig) -> dict[str, Any]:
@@ -418,7 +389,10 @@ async def run_all(config: BenchConfig) -> dict[str, Any]:
                     samples = await _measure_get(client, params, config.list_iterations)
                     key = f"{name}__{tag}" if config.repeat > 1 else name
                     report["scenarios"][key] = summarize(samples)
-                deep = await _measure_deep_page(client, config)
+                deep_params = await _deep_page_params(client, config)
+                deep = await _measure_get(
+                    client, deep_params, max(config.list_iterations // 10, 10)
+                )
                 report["scenarios"][
                     f"list_deep_page__{tag}" if config.repeat > 1 else "list_deep_page"
                 ] = summarize(deep)
@@ -439,13 +413,14 @@ async def run_all(config: BenchConfig) -> dict[str, Any]:
             )
             slowest_base = slowest_key.split("__")[0]
             params_map = {name: params for name, _, params in LIST_SCENARIOS}
-            if slowest_base == "list_deep_page":
-                explain_params = {"limit": config.deep_page_size}
-            else:
-                explain_params = params_map[slowest_base]
-            report["explains"][slowest_key] = await explain_scenario(
-                config, ids["tenant_id"], slowest_base, explain_params
-            )
+            params_map["list_deep_page"] = deep_params
+            admin = await asyncpg.connect(config.admin_dsn)
+            try:
+                report["explains"][slowest_key] = await explain_list(
+                    admin, ids["tenant_id"], params_map[slowest_base]
+                )
+            finally:
+                await admin.close()
             report["explains"]["slowest_scenario"] = slowest_key
     finally:
         from erp_core.db import close_pool

@@ -30,26 +30,26 @@ CREATE TABLE printing.print_batch (
     total BIGINT DEFAULT 0 NOT NULL,
     done_count BIGINT DEFAULT 0 NOT NULL,
     document_ids UUID[] NOT NULL,
-    list_params JSONB DEFAULT '{}' NOT NULL,
-    document_snapshots JSONB DEFAULT '[]' NOT NULL,
+    shown_fields JSONB DEFAULT '[]' NOT NULL,
     list_columns JSONB DEFAULT '[]' NOT NULL,
     result_key TEXT,
     result_size BIGINT,
     result_mime TEXT,
     error TEXT,
     finished_at TIMESTAMP WITH TIME ZONE,
+    files_gone_at TIMESTAMP WITH TIME ZONE,
     requested_by UUID,
     CONSTRAINT print_batch_pkey PRIMARY KEY (id),
     CONSTRAINT ck_print_batch_done_count CHECK (done_count >= 0),
     CONSTRAINT ck_print_batch_entity_key_length CHECK (char_length(entity_key) BETWEEN 1 AND 300),
+    CONSTRAINT ck_print_batch_error CHECK (error IS NULL OR error IN ('template_error', 'too_heavy', 'unavailable', 'no_file', 'expired')),
     CONSTRAINT ck_print_batch_format_version CHECK (format_version >= 1),
     CONSTRAINT ck_print_batch_list_columns_array CHECK (jsonb_typeof(list_columns) = 'array'),
-    CONSTRAINT ck_print_batch_list_params_object CHECK (jsonb_typeof(list_params) = 'object'),
     CONSTRAINT ck_print_batch_mode CHECK (mode IN ('combined', 'zip', 'list')),
     CONSTRAINT ck_print_batch_result_key_length CHECK (result_key IS NULL OR char_length(result_key) BETWEEN 1 AND 500),
     CONSTRAINT ck_print_batch_result_mime_length CHECK (result_mime IS NULL OR char_length(result_mime) BETWEEN 1 AND 100),
     CONSTRAINT ck_print_batch_result_size CHECK (result_size IS NULL OR result_size >= 0),
-    CONSTRAINT ck_print_batch_snapshots_array CHECK (jsonb_typeof(document_snapshots) = 'array'),
+    CONSTRAINT ck_print_batch_shown_fields_array CHECK (jsonb_typeof(shown_fields) = 'array'),
     CONSTRAINT ck_print_batch_status CHECK (status IN ('queued', 'rendering', 'done', 'failed')),
     CONSTRAINT ck_print_batch_total CHECK (total >= 0),
     CONSTRAINT print_batch_custom_check CHECK (jsonb_typeof(custom) = 'object'),
@@ -92,6 +92,7 @@ CREATE TABLE printing.print_format (
     disabled BOOLEAN DEFAULT FALSE NOT NULL,
     is_system BOOLEAN DEFAULT FALSE NOT NULL,
     template_version BIGINT DEFAULT 1 NOT NULL,
+    shipped_key TEXT,
     CONSTRAINT print_format_pkey PRIMARY KEY (id),
     CONSTRAINT ck_print_format_custom_dims CHECK (paper_size <> 'Custom'
         OR (
@@ -144,6 +145,12 @@ CREATE TABLE printing.print_format_version (
     footer_first_page_html TEXT DEFAULT '' NOT NULL,
     paper_size TEXT DEFAULT 'A4' NOT NULL,
     orientation TEXT DEFAULT 'portrait' NOT NULL,
+    margin_top_mm BIGINT DEFAULT 15 NOT NULL,
+    margin_bottom_mm BIGINT DEFAULT 15 NOT NULL,
+    margin_left_mm BIGINT DEFAULT 15 NOT NULL,
+    margin_right_mm BIGINT DEFAULT 15 NOT NULL,
+    custom_width_mm BIGINT,
+    custom_height_mm BIGINT,
     show_page_numbers BOOLEAN DEFAULT TRUE NOT NULL,
     show_watermark BOOLEAN DEFAULT TRUE NOT NULL,
     CONSTRAINT print_format_version_pkey PRIMARY KEY (id),
@@ -154,6 +161,14 @@ CREATE TABLE printing.print_format_version (
     CONSTRAINT print_format_version_custom_check CHECK (jsonb_typeof(custom) = 'object'),
     CONSTRAINT print_format_version_docstatus_check CHECK (docstatus IN (0, 1, 2)),
     CONSTRAINT print_format_version_tenant_id_name_key UNIQUE (tenant_id, name)
+);
+
+CREATE TABLE printing.print_input (
+    tenant_id UUID NOT NULL,
+    print_id UUID NOT NULL,
+    content JSONB NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    CONSTRAINT print_input_pkey PRIMARY KEY (tenant_id, print_id)
 );
 
 CREATE TABLE printing.print_job (
@@ -177,18 +192,20 @@ CREATE TABLE printing.print_job (
     status TEXT DEFAULT 'queued' NOT NULL,
     error TEXT,
     format_id UUID NOT NULL,
-    document_snapshot JSONB DEFAULT '{}' NOT NULL,
+    shown_fields JSONB DEFAULT '[]' NOT NULL,
     requested_by UUID,
     pdf_key TEXT,
     pdf_size BIGINT,
     finished_at TIMESTAMP WITH TIME ZONE,
+    files_gone_at TIMESTAMP WITH TIME ZONE,
     CONSTRAINT print_job_pkey PRIMARY KEY (id),
     CONSTRAINT ck_print_job_document_version CHECK (document_version >= 1),
     CONSTRAINT ck_print_job_entity_key_length CHECK (char_length(entity_key) BETWEEN 1 AND 300),
+    CONSTRAINT ck_print_job_error CHECK (error IS NULL OR error IN ('template_error', 'too_heavy', 'unavailable', 'no_file', 'expired')),
     CONSTRAINT ck_print_job_format_version CHECK (format_version >= 1),
     CONSTRAINT ck_print_job_pdf_key_length CHECK (pdf_key IS NULL OR char_length(pdf_key) BETWEEN 1 AND 500),
     CONSTRAINT ck_print_job_pdf_size CHECK (pdf_size IS NULL OR pdf_size >= 0),
-    CONSTRAINT ck_print_job_snapshot_object CHECK (jsonb_typeof(document_snapshot) = 'object'),
+    CONSTRAINT ck_print_job_shown_fields_array CHECK (jsonb_typeof(shown_fields) = 'array'),
     CONSTRAINT ck_print_job_status CHECK (status IN ('queued', 'rendering', 'done', 'failed')),
     CONSTRAINT print_job_custom_check CHECK (jsonb_typeof(custom) = 'object'),
     CONSTRAINT print_job_docstatus_check CHECK (docstatus IN (0, 1, 2)),
@@ -240,6 +257,10 @@ CREATE UNIQUE INDEX ix_print_format_tenant_id_id ON printing.print_format (tenan
 
 CREATE INDEX ix_print_format_tenant_id_modified ON printing.print_format (tenant_id, modified_at DESC, id);
 
+CREATE UNIQUE INDEX uq_print_format_one_default ON printing.print_format (tenant_id, entity_key) WHERE is_default AND deleted_at IS NULL;
+
+CREATE UNIQUE INDEX uq_print_format_shipped_key ON printing.print_format (tenant_id, shipped_key) WHERE shipped_key IS NOT NULL AND deleted_at IS NULL;
+
 CREATE UNIQUE INDEX uq_print_format_tenant_entity_title ON printing.print_format (tenant_id, entity_key, title) WHERE deleted_at IS NULL;
 
 CREATE INDEX ix_print_format_version_lookup ON printing.print_format_version (tenant_id, format_id, version_number);
@@ -260,7 +281,7 @@ CREATE UNIQUE INDEX ix_print_job_tenant_id_id ON printing.print_job (tenant_id, 
 
 CREATE INDEX ix_print_job_tenant_id_modified ON printing.print_job (tenant_id, modified_at DESC, id);
 
-CREATE UNIQUE INDEX uq_print_job_idempotent ON printing.print_job (tenant_id, entity_key, document_id, format_id, document_version, format_version) WHERE status IN ('queued', 'rendering', 'done') AND deleted_at IS NULL;
+CREATE UNIQUE INDEX uq_print_job_idempotent ON printing.print_job (tenant_id, entity_key, document_id, format_id, document_version, format_version, requested_by, (md5(shown_fields::TEXT))) WHERE status IN ('queued', 'rendering', 'done') AND deleted_at IS NULL;
 
 CREATE INDEX ix_print_log_tenant_entity ON printing.print_log (tenant_id, entity_key) WHERE deleted_at IS NULL;
 

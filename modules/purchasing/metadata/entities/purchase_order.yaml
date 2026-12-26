@@ -68,16 +68,16 @@ fields:
     allow_on_submit: true
 
   - name: subtotal
-    type: decimal
+    type: currency
     label: Subtotal
     in_list_view: true
 
   - name: tax_total
-    type: decimal
+    type: currency
     label: Tax total
 
   - name: grand_total
-    type: decimal
+    type: currency
     label: Grand total
     in_list_view: true
 

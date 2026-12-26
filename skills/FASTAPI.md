@@ -207,6 +207,7 @@ async def award_loyalty_points(event: DocumentEvent, ctx: JobContext) -> None:
 
 - **Idempotent by design** (at-least-once delivery): dedupe on `event_id`, or make operations naturally idempotent (upserts keyed by source document).
 - **Job arguments are Pydantic models or primitives** (serializable), always including tenant context (the framework injects it).
+- **Error texts:** `erp_core.error_text.error_text(exc)`, never `str(exc)`, wherever an error is stored, logged as text or shown: a database error quotes row values.
 - **Timeouts and retries** declared per job; failures logged with context and sent to a dead-letter queue after max retries.
 - Long-running work reports progress and is resumable (batch by key ranges).
 

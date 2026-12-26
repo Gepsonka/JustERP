@@ -9,7 +9,9 @@ the xref table.
 from __future__ import annotations
 
 import base64 as _base64
+import logging
 import os
+from pathlib import Path
 
 import pytest
 from erp_printing.pdf import (
@@ -18,9 +20,9 @@ from erp_printing.pdf import (
     PdfUnavailableError,
     TestDoublePdfRenderer,
     WeasyPrintPdfRenderer,
+    data_image,
     get_pdf_renderer,
     pdf_backend_available,
-    print_url_fetcher,
 )
 
 HTML = "<html><body><h1>Acme Corp</h1><p>Total $1,234.50</p></body></html>"
@@ -124,25 +126,24 @@ def test_fetcher_rejects_network_and_file_urls() -> None:
         "relative/path.png",
     ):
         with pytest.raises(ValueError, match=r"[Dd]isabled|fetching"):
-            print_url_fetcher(url)
+            data_image(url)
 
 
 def test_fetcher_accepts_small_data_image() -> None:
-    result = print_url_fetcher(f"data:image/png;base64,{_PIXEL}")
-    assert result["mime_type"] == "image/png"
-    assert result["string"] == _base64.b64decode(_PIXEL)
+    result = data_image(f"data:image/png;base64,{_PIXEL}")
+    assert result == ("image/png", _base64.b64decode(_PIXEL))
 
 
 def test_fetcher_rejects_non_image_non_base64_and_oversized() -> None:
     with pytest.raises(ValueError, match="image"):
-        print_url_fetcher("data:text/plain;base64,aGk=")
+        data_image("data:text/plain;base64,aGk=")
     with pytest.raises(ValueError, match="base64"):
-        print_url_fetcher("data:image/png,AAAA")
+        data_image("data:image/png,AAAA")
     with pytest.raises(ValueError, match="malformed"):
-        print_url_fetcher("data:image/png;base64")
+        data_image("data:image/png;base64")
     big = _base64.b64encode(b"z" * (MAX_DATA_URI_BYTES + 1)).decode("ascii")
     with pytest.raises(ValueError, match="exceeds"):
-        print_url_fetcher(f"data:image/png;base64,{big}")
+        data_image(f"data:image/png;base64,{big}")
 
 
 def test_fetcher_size_cap_is_module_level(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -150,7 +151,7 @@ def test_fetcher_size_cap_is_module_level(monkeypatch: pytest.MonkeyPatch) -> No
 
     monkeypatch.setattr(pdf_module, "MAX_DATA_URI_BYTES", 10)
     with pytest.raises(ValueError, match="exceeds"):
-        print_url_fetcher(f"data:image/png;base64,{_PIXEL}")
+        data_image(f"data:image/png;base64,{_PIXEL}")
 
 
 @pytest.mark.skipif(
@@ -202,3 +203,109 @@ def test_weasyprint_sends_zero_requests_for_hostile_urls() -> None:
     finally:
         server.shutdown()
         thread.join(timeout=5)
+
+
+# ---------------------------------------------------------------------------
+# The real typesetter. CI has Pango, so there these tests must not skip.
+# ---------------------------------------------------------------------------
+
+_needs_weasyprint = pytest.mark.skipif(
+    not pdf_backend_available("weasyprint") and not os.environ.get("CI"),
+    reason="WeasyPrint/Pango is unavailable here",
+)
+#: A real 1x1 PNG; `_PIXEL` only looks like one.
+_PNG = (
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42m"
+    "P8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+)
+
+
+def _svg(body: str) -> str:
+    """An embedded SVG image with ``body``, as an ``<img>`` tag."""
+    source = (
+        '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"'
+        f' width="20" height="20">{body}</svg>'
+    )
+    return f'<img src="data:image/svg+xml;base64,{_base64.b64encode(source.encode()).decode()}">'
+
+
+def _images_in(html: str) -> int:
+    return WeasyPrintPdfRenderer().render_pdf(html, PageOptions()).count(b"/Subtype /Image")
+
+
+@_needs_weasyprint
+def test_an_embedded_image_is_printed() -> None:
+    """The way logos are printed: ``theme.logo`` and pasted ones (WeasyPrint 70)."""
+    assert _images_in("<p>no image</p>") == 0
+    assert _images_in(f'<img src="data:image/png;base64,{_PNG}">') >= 1
+
+
+@_needs_weasyprint
+def test_a_broken_image_leaves_the_rest_of_the_print() -> None:
+    assert _images_in('<img src="data:image/png;base64,AAAA"><p>text</p>') == 0
+
+
+@_needs_weasyprint
+def test_an_embedded_svg_cannot_fetch_anything(tmp_path: Path) -> None:
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    # An SVG does resolve its references, so what follows proves something.
+    embedded = f"data:image/png;base64,{_PNG}"
+    assert _images_in(_svg(f'<image href="{embedded}" width="9" height="9"/>')) >= 1
+
+    secret = tmp_path / "secret.png"
+    secret.write_bytes(_base64.b64decode(_PNG))
+    hits: list[str] = []
+
+    class Redirecting(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            hits.append(self.path)
+            self.send_response(302)
+            self.send_header("Location", embedded)
+            self.end_headers()
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Redirecting)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    web = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        for url in (f"{web}/a.png", secret.as_uri(), str(secret), "ftp://127.0.0.1/a.png"):
+            for body in (
+                f'<image href="{url}" width="9" height="9"/>',
+                f'<image xlink:href="{url}" width="9" height="9"/>',
+                f'<use href="{url}#a"/>',
+                f'<style>@import url("{url}"); rect {{ fill: url("{url}") }}</style><rect/>',
+            ):
+                assert _images_in(_svg(body)) == 0, body
+    finally:
+        server.shutdown()
+        thread.join(timeout=5)
+    assert hits == []
+
+
+@_needs_weasyprint
+def test_the_typesetter_logs_nothing_of_the_document(caplog: pytest.LogCaptureFixture) -> None:
+    """It would quote CSS and URLs it does not understand."""
+    with caplog.at_level(logging.DEBUG):
+        html = '<p style="color: Kovacs-Anna">x</p><img src="data:image/png;base64,S292YWNz">'
+        assert WeasyPrintPdfRenderer().render_pdf(html, PageOptions()).startswith(b"%PDF")
+    assert "Kovacs" not in caplog.text
+    assert "S292YWNz" not in caplog.text
+
+
+@_needs_weasyprint
+def test_a_layout_error_does_not_look_like_a_missing_backend(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import weasyprint
+
+    def _broken(*_: object, **__: object) -> None:
+        raise RuntimeError("cannot lay this out")
+
+    monkeypatch.setattr(weasyprint.HTML, "write_pdf", _broken)
+    with pytest.raises(RuntimeError, match="lay this out"):
+        WeasyPrintPdfRenderer().render_pdf("<p>x</p>", PageOptions())

@@ -11,7 +11,7 @@ inputs.
 from __future__ import annotations
 
 import pytest
-from erp_printing.pdf import PageOptions, print_url_fetcher
+from erp_printing.pdf import PageOptions, data_image
 from erp_printing.sandbox import (
     ALLOWED_FILTERS,
     PrintTemplateError,
@@ -20,6 +20,7 @@ from erp_printing.sandbox import (
 )
 from erp_printing.sanitize import sanitize_pdf_html, sanitize_preview_html
 from erp_printing.service import (
+    page_options_from_format,
     watermark_for_snapshot,
     wrap_document_html,
     wrap_list_html,
@@ -32,6 +33,13 @@ def test_paper_sizes_cover_a3_and_custom() -> None:
     assert "200mm 250mm" in custom.page_css
     landscape = PageOptions(paper_size="A4", orientation="landscape")
     assert "297mm 210mm" in landscape.page_css
+
+
+def test_a_margin_of_zero_is_printed_as_zero() -> None:
+    sides = ("top", "right", "bottom", "left")
+    borderless = page_options_from_format({f"margin_{side}_mm": 0 for side in sides})
+    assert "margin: 0mm 0mm 0mm 0mm" in borderless.page_css
+    assert "margin: 15mm 15mm 15mm 15mm" in page_options_from_format({}).page_css
 
 
 def test_page_numbers_use_paged_media_counters() -> None:
@@ -110,19 +118,19 @@ def test_code_inputs_are_bounded() -> None:
 
 def test_only_data_uri_images_resolve() -> None:
     with pytest.raises(ValueError, match="disabled"):
-        print_url_fetcher("https://example.com/logo.png")
+        data_image("https://example.com/logo.png")
     with pytest.raises(ValueError, match="disabled"):
-        print_url_fetcher("file:///etc/passwd")
+        data_image("file:///etc/passwd")
     with pytest.raises(ValueError, match="disabled"):
-        print_url_fetcher("//example.com/logo.png")
+        data_image("//example.com/logo.png")
     with pytest.raises(ValueError, match="image"):
-        print_url_fetcher("data:text/plain;base64,aGk=")
+        data_image("data:text/plain;base64,aGk=")
     # A tiny PNG data URI resolves; oversized payloads fail fast.
     tiny = (
         "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42m"
         "P8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
     )
-    assert print_url_fetcher(tiny)["mime_type"] == "image/png"
+    assert data_image(tiny)[0] == "image/png"
     assert "data:" not in sanitize_pdf_html('<img src="https://example.com/x.png">')
     assert "data:image/png" in sanitize_pdf_html(f'<img src="{tiny}">')
     assert "https:" in sanitize_preview_html('<img src="https://example.com/x.png">')

@@ -167,7 +167,7 @@ export async function listBankAccounts(): Promise<BankAccountDocument[]> {
 export async function searchAccounts(query: string, signal: AbortSignal): Promise<LinkOption[]> {
   const params = new URLSearchParams({ q: query, limit: "20" });
   const result = await callModuleRoute<{ items: Record<string, unknown>[] }>(
-    resourcePath("accounting.Account", `?${params.toString()}`),
+    resourcePath("accounting.Account/search", `?${params.toString()}`),
     { method: "GET", signal },
   );
   return result.items.map((item) => ({

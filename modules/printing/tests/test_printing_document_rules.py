@@ -18,7 +18,7 @@ import asyncpg
 import pytest
 import pytest_asyncio
 from erp_core import errors, sdk
-from erp_printing.batches import PRINT_BATCH
+from erp_printing.prints import PRINT_BATCH
 from erp_printing.service import PRINT_FORMAT_VERSION, PRINT_LOG
 
 pytestmark = pytest.mark.db
@@ -47,10 +47,10 @@ async def test_a_content_change_moves_the_batch_version(conn: sdk.TenantConnecti
     batch = await sdk.insert(
         conn, PRINT_BATCH, {"name": "B-358", "entity_key": "x.Doc", "document_ids": []}
     )
-    changed = await sdk.update(conn, PRINT_BATCH, batch["id"], {"error": "boom"})
+    changed = await sdk.update(conn, PRINT_BATCH, batch["id"], {"error": "expired"})
     assert changed is not None
     assert changed["version"] == batch["version"] + 1
-    same = await sdk.update(conn, PRINT_BATCH, batch["id"], {"error": "boom"})
+    same = await sdk.update(conn, PRINT_BATCH, batch["id"], {"error": "expired"})
     assert same is not None
     assert same["version"] == changed["version"]
 

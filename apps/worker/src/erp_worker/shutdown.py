@@ -8,10 +8,10 @@ when its lease runs out. A second signal cancels at once.
 
 Some work cannot be cancelled: a thread started with ``asyncio.to_thread``, or
 a handler that swallows the cancellation. :data:`CLEANUP_SECONDS` after the
-grace period the process ends regardless, which drops its connections (and so
-rolls back) before the orchestrator has to send SIGKILL. Only a :class:`Shutdown`
-told that it owns the process (``force_exit``) does that:
-:func:`erp_worker.main.main` creates it so.
+grace period, or after the work in hand when that ends sooner, the process ends
+regardless, which drops its connections (and so rolls back) before the
+orchestrator has to send SIGKILL. Only a :class:`Shutdown` told that it owns the
+process (``force_exit``) does that: :func:`erp_worker.main.main` creates it so.
 """
 
 from __future__ import annotations
@@ -108,6 +108,8 @@ class Shutdown:
                 )
                 for task in busy:
                     task.cancel()
+            # What is left are threads and handlers abandoned at their timeout.
+            self._exit_within(CLEANUP_SECONDS)
 
     def _on_task_done(self, task: asyncio.Task[None]) -> None:
         if task.cancelled():

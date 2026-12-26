@@ -1,10 +1,15 @@
 import {
   activityKeys,
   useIsTenantAdmin,
+  fieldLabel,
+  useI18n,
   useSessionStore,
   useUiStore,
   type CommentItem,
+  type FieldDef,
+  type I18nContextValue,
   type MentionableItem,
+  type TimelineChange,
   type TimelineItem,
 } from "@justerp/engine";
 import {
@@ -25,9 +30,11 @@ import {
   Skeleton,
   StatusBadge,
   Textarea,
+  FieldText,
 } from "@justerp/ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
+  memo,
   useMemo,
   useRef,
   useState,
@@ -48,6 +55,9 @@ import {
   type MentionSelection,
   type TimelineCache,
 } from "../engine/activity.js";
+import { useLinkExtras } from "./linkExtras.js";
+
+const NO_FIELDS: FieldDef[] = [];
 
 /** localStorage key for the panel collapse state, one per user (issue 168). */
 export function activityPanelStorageKey(userId: string | null): string {
@@ -78,14 +88,25 @@ export function writeActivityOpen(userId: string | null, open: boolean): void {
 export interface ActivityPanelProps {
   entity: string;
   documentId: string;
+  /** Fields of the document, to show changed values like the form does. */
+  fields?: FieldDef[];
+  /** Currency of the document's amounts. */
+  currency?: string;
 }
 
 /**
  * Document activity: a comment composer plus the merged timeline feed
  * (`ARCHITECTURE.md` §19, §20). Beside the form on wide screens, a
  * section below it on narrow ones — the parent controls placement.
+ * Memoised, because the form around it renders at every keystroke.
  */
-export function ActivityPanel({ entity, documentId }: ActivityPanelProps): JSX.Element {
+export const ActivityPanel = memo(function ActivityPanel({
+  entity,
+  documentId,
+  fields = NO_FIELDS,
+  currency,
+}: ActivityPanelProps): JSX.Element {
+  const { t } = useI18n();
   const timeline = useTimeline(entity, documentId);
   const mentionable = useMentionable(entity, documentId, "");
   const queryClient = useQueryClient();
@@ -134,7 +155,7 @@ export function ActivityPanel({ entity, documentId }: ActivityPanelProps): JSX.E
       await remove.mutateAsync(commentId);
     } catch (caught) {
       pushToast({
-        title: "Could not delete the comment.",
+        title: t("activity.comment.delete_failed"),
         variant: "error",
         description: caught instanceof Error ? caught.message : undefined,
       });
@@ -146,8 +167,8 @@ export function ActivityPanel({ entity, documentId }: ActivityPanelProps): JSX.E
     <div className="flex flex-col gap-4">
       <CommentComposer entity={entity} documentId={documentId} />
       {timeline.isPending ? (
-        <div role="status" aria-label="Loading activity" className="flex flex-col gap-3">
-          <span className="sr-only">Loading activity…</span>
+        <div role="status" aria-label={t("activity.loading")} className="flex flex-col gap-3">
+          <span className="sr-only">{t("activity.loading")}</span>
           <Skeleton className="h-12 w-full" />
           <Skeleton className="h-12 w-full" />
           <Skeleton className="h-12 w-11/12" />
@@ -155,15 +176,15 @@ export function ActivityPanel({ entity, documentId }: ActivityPanelProps): JSX.E
       ) : timeline.isError ? (
         <div role="alert" className="flex flex-col gap-2">
           <p className="text-sm text-muted-foreground">
-            Could not load activity. {timeline.error instanceof Error ? timeline.error.message : ""}
+            {t("activity.failed")} {timeline.error instanceof Error ? timeline.error.message : ""}
           </p>
           <Button type="button" variant="outline" size="sm" onClick={() => void timeline.refetch()}>
-            Retry
+            {t("activity.retry")}
           </Button>
         </div>
       ) : items.length === 0 ? (
         <p role="status" className="text-sm text-muted-foreground">
-          No activity yet.
+          {t("activity.empty")}
         </p>
       ) : (
         <>
@@ -173,6 +194,8 @@ export function ActivityPanel({ entity, documentId }: ActivityPanelProps): JSX.E
                 key={item.id}
                 item={item}
                 people={people}
+                fields={fields}
+                currency={currency}
                 onSaveEdit={saveEdit}
                 onDelete={removeComment}
               />
@@ -186,35 +209,39 @@ export function ActivityPanel({ entity, documentId }: ActivityPanelProps): JSX.E
               disabled={timeline.isFetchingNextPage}
               onClick={() => void timeline.fetchNextPage()}
             >
-              {timeline.isFetchingNextPage ? "Loading…" : "Load older"}
+              {t(timeline.isFetchingNextPage ? "activity.loading" : "activity.load_older")}
             </Button>
           )}
         </>
       )}
     </div>
   );
-}
+});
 
 /** Relative age ("2 min ago") with the absolute time on hover (issue 168). */
-export function formatRelativeTime(at: string, now: number = Date.now()): string {
+export function formatRelativeTime(
+  at: string,
+  { t, language }: Pick<I18nContextValue, "t" | "language">,
+  now: number = Date.now(),
+): string {
   const then = new Date(at).getTime();
   if (Number.isNaN(then)) return at;
   const seconds = Math.max(0, Math.floor((now - then) / 1000));
-  if (seconds < 60) return "just now";
+  if (seconds < 60) return t("activity.time.now");
   const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes} min ago`;
+  if (minutes < 60) return t("activity.time.minutes", { count: minutes });
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours} hr ago`;
+  if (hours < 24) return t("activity.time.hours", { count: hours });
   const days = Math.floor(hours / 24);
-  if (days < 30) return `${days} day${days === 1 ? "" : "s"} ago`;
-  return new Date(at).toLocaleDateString();
+  if (days < 30) return t("activity.time.days", { count: days });
+  return new Date(at).toLocaleDateString(language);
 }
 
 /** Absolute timestamp for the `title` tooltip. */
-export function formatAbsoluteTime(at: string): string {
+export function formatAbsoluteTime(at: string, language?: string): string {
   const date = new Date(at);
   if (Number.isNaN(date.getTime())) return at;
-  return date.toLocaleString();
+  return date.toLocaleString(language);
 }
 
 const KIND_ICON: Record<TimelineItem["kind"], string> = {
@@ -228,6 +255,11 @@ const KIND_ICON: Record<TimelineItem["kind"], string> = {
   comment: "MessageSquare",
 };
 
+interface ChangeContext {
+  fields: FieldDef[];
+  currency: string | undefined;
+}
+
 interface RowCallbacks {
   onSaveEdit: (timelineId: string, commentId: string, body: string) => Promise<CommentItem>;
   onDelete: (timelineId: string, commentId: string) => Promise<void>;
@@ -236,14 +268,17 @@ interface RowCallbacks {
 function TimelineRow({
   item,
   people,
+  fields,
+  currency,
   onSaveEdit,
   onDelete,
-}: { item: TimelineItem; people: MentionableItem[] } & RowCallbacks): JSX.Element {
+}: { item: TimelineItem; people: MentionableItem[] } & ChangeContext & RowCallbacks): JSX.Element {
+  const { t, language } = useI18n();
   const userId = useSessionStore((state) => state.userId);
   const name = actorDisplayName(item, people);
   const own = userId !== null && item.actor.id !== null && item.actor.id === userId;
-  const when = formatRelativeTime(item.at);
-  const absolute = formatAbsoluteTime(item.at);
+  const when = formatRelativeTime(item.at, { t, language });
+  const absolute = formatAbsoluteTime(item.at, language);
   return (
     <li className="relative flex gap-3 pl-4">
       <span
@@ -255,44 +290,44 @@ function TimelineRow({
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <p className="text-sm">
           <span className="font-medium" title={own ? name : undefined}>
-            {own ? "You" : name}
+            {own ? t("activity.you") : name}
           </span>{" "}
-          <span className="text-muted-foreground">{headlineFor(item)}</span>{" "}
+          <span className="text-muted-foreground">{headlineFor(item, fields, t)}</span>{" "}
           <time dateTime={item.at} title={absolute} className="text-xs text-muted-foreground">
             {when}
           </time>
         </p>
-        <ItemBody item={item} people={people} onSaveEdit={onSaveEdit} onDelete={onDelete} />
+        <ItemBody
+          item={item}
+          people={people}
+          fields={fields}
+          currency={currency}
+          onSaveEdit={onSaveEdit}
+          onDelete={onDelete}
+        />
       </div>
     </li>
   );
 }
 
 /** One-line summary per timeline kind. */
-function headlineFor(item: TimelineItem): string {
-  switch (item.kind) {
-    case "comment":
-      return item.deleted === true ? "deleted a comment" : "commented";
-    case "created":
-      return "created this record";
-    case "submitted":
-      return "submitted this record";
-    case "cancelled":
-      return "cancelled this record";
-    case "amended":
-      return "amended this record";
-    case "deleted":
-      return "deleted this record";
-    case "system":
-      return "system update";
-    case "updated":
-      return "updated this record";
+function headlineFor(item: TimelineItem, fields: FieldDef[], t: I18nContextValue["t"]): string {
+  if (item.kind === "comment") {
+    return t(item.deleted === true ? "activity.comment_deleted" : "activity.commented");
   }
+  const table = fields.find((field) => field.name === item.child?.field);
+  if (table !== undefined && (item.kind === "created" || item.kind === "deleted")) {
+    return t(`activity.row_${item.kind}`, { table: fieldLabel(table) });
+  }
+  if (table !== undefined && item.kind === "updated") {
+    return t("activity.row_updated", { table: fieldLabel(table) });
+  }
+  return t(`activity.${item.kind}`);
 }
 
 /** Plain-text value rendering; never a raw object dump. */
-export function formatChangeValue(value: unknown): string {
-  if (value === null || value === undefined || value === "") return "empty";
+export function formatChangeValue(value: unknown, empty: string): string {
+  if (value === null || value === undefined || value === "") return empty;
   if (typeof value === "string") return value;
   if (typeof value === "number" || typeof value === "boolean") return String(value);
   return JSON.stringify(value);
@@ -306,9 +341,15 @@ function isStatusField(field: string, label: string): boolean {
 function ItemBody({
   item,
   people,
+  fields,
+  currency,
   onSaveEdit,
   onDelete,
-}: { item: TimelineItem; people: MentionableItem[] } & RowCallbacks): JSX.Element | null {
+}: {
+  item: TimelineItem;
+  people: MentionableItem[];
+} & ChangeContext &
+  RowCallbacks): JSX.Element | null {
   if (item.kind === "comment") {
     if (item.deleted === true || item.body === undefined) {
       return <CommentTombstone item={item} />;
@@ -317,41 +358,94 @@ function ItemBody({
   }
   const changes = item.changes ?? [];
   if (changes.length === 0) return null;
+  const child = item.child;
+  const defs =
+    child === undefined
+      ? fields
+      : (fields.find((field) => field.name === child.field)?.options?.fields ?? []);
   return (
     <ul className="flex flex-col gap-1">
       {changes.map((change, index) => (
         // Field names are unique per change entry; the index only breaks
         // ties for child-table rows that touch the same field twice.
         // eslint-disable-next-line react/no-array-index-key
-        <li key={`${change.field}:${index}`} className="text-sm">
-          <span className="text-muted-foreground">{change.label}: </span>
-          {isStatusField(change.field, change.label) ? (
-            <span className="inline-flex flex-wrap items-center gap-1">
-              <StatusBadge tone="neutral">{formatChangeValue(change.old)}</StatusBadge>
-              <span aria-hidden="true" className="text-muted-foreground">
-                →
-              </span>
-              <StatusBadge tone="info">{formatChangeValue(change.new)}</StatusBadge>
-            </span>
-          ) : (
-            <span>
-              <span className="text-muted-foreground">{formatChangeValue(change.old)}</span>{" "}
-              <span aria-hidden="true" className="text-muted-foreground">
-                →{" "}
-              </span>
-              <span>{formatChangeValue(change.new)}</span>
-            </span>
-          )}
+        <li key={`${change.field}:${index}`} className="text-sm break-words">
+          <Change
+            change={change}
+            action={item.action}
+            def={defs.find((field) => field.name === change.field)}
+            currency={currency}
+          />
         </li>
       ))}
     </ul>
   );
 }
 
+/** "Label: before → after"; of a new or deleted record only the value it has or had. */
+function Change({
+  change,
+  action,
+  def,
+  currency,
+}: {
+  change: TimelineChange;
+  action: string;
+  def: FieldDef | undefined;
+  currency: string | undefined;
+}): JSX.Element {
+  const label = def === undefined ? change.label : fieldLabel(def);
+  const isStatus = isStatusField(change.field, change.label);
+  const show = (value: unknown, tone: "neutral" | "info"): JSX.Element => {
+    const text = <ChangeValue def={def} value={value} currency={currency} />;
+    if (isStatus) return <StatusBadge tone={tone}>{text}</StatusBadge>;
+    return <span className={tone === "neutral" ? "text-muted-foreground" : undefined}>{text}</span>;
+  };
+  return (
+    <span className={isStatus ? "inline-flex flex-wrap items-center gap-1" : undefined}>
+      <span className="text-muted-foreground">{label}: </span>
+      {action === "insert" ? null : show(change.old, "neutral")}
+      {action === "insert" || action === "delete" ? null : (
+        <span aria-hidden="true" className="text-muted-foreground">
+          {" → "}
+        </span>
+      )}
+      {action === "delete" ? null : show(change.new, "info")}
+    </span>
+  );
+}
+
+/** A changed value as the form shows it; a field the metadata does not know as plain text. */
+function ChangeValue({
+  def,
+  value,
+  currency,
+}: {
+  def: FieldDef | undefined;
+  value: unknown;
+  currency: string | undefined;
+}): JSX.Element {
+  const { t, language } = useI18n();
+  const linkExtras = useLinkExtras();
+  const empty = t("activity.empty_value");
+  if (def === undefined) return <>{formatChangeValue(value, empty)}</>;
+  return (
+    <FieldText
+      def={def}
+      value={value}
+      empty={empty}
+      locale={language}
+      currency={currency}
+      loadLabel={linkExtras(def).loadLabel}
+    />
+  );
+}
+
 function CommentTombstone(_props: { item: TimelineItem }): JSX.Element {
+  const { t } = useI18n();
   return (
     <p className="rounded-md bg-muted px-3 py-2 text-sm text-muted-foreground italic">
-      This comment was deleted.
+      {t("activity.comment.deleted")}
     </p>
   );
 }
@@ -409,6 +503,7 @@ function CommentBody({
   item: TimelineItem;
   people: MentionableItem[];
 } & RowCallbacks): JSX.Element {
+  const { t } = useI18n();
   const userId = useSessionStore((state) => state.userId);
   const isAdmin = useIsTenantAdmin();
   const pushToast = useUiStore((state) => state.pushToast);
@@ -439,7 +534,9 @@ function CommentBody({
             <span key={index}>{segment.text}</span>
           ),
         )}
-        {item.edited === true && <span className="text-xs text-muted-foreground"> (edited)</span>}
+        {item.edited === true && (
+          <span className="text-xs text-muted-foreground"> {t("activity.comment.edited")}</span>
+        )}
       </p>
       {/* eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime */}
       {(canEdit || canDelete) && commentId !== null && (
@@ -457,7 +554,7 @@ function CommentBody({
           patch={(body) => onSaveEdit(item.id, commentId, body)}
           onError={(message) =>
             pushToast({
-              title: "Could not save your edit.",
+              title: t("activity.comment.edit_failed"),
               variant: "error",
               description: message,
             })
@@ -468,9 +565,9 @@ function CommentBody({
         <ConfirmDialog
           open={confirmingDelete}
           onOpenChange={setConfirmingDelete}
-          title="Delete this comment?"
-          description="The comment is replaced with a tombstone in the timeline."
-          confirmLabel="Delete"
+          title={t("activity.comment.delete_title")}
+          description={t("activity.comment.delete_body")}
+          confirmLabel={t("activity.comment.delete")}
           onConfirm={() => {
             void onDelete(item.id, commentId);
           }}
@@ -489,6 +586,7 @@ function CommentActions({
   onEdit: () => void;
   onDelete: () => void;
 }): JSX.Element {
+  const { t } = useI18n();
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -496,15 +594,17 @@ function CommentActions({
           type="button"
           variant="ghost"
           size="icon"
-          aria-label="Comment actions"
+          aria-label={t("activity.comment.actions")}
           className="min-h-[44px] min-w-[44px] self-start"
         >
           <Icon name="Ellipsis" className="size-4" aria-hidden="true" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start">
-        {canEdit && <DropdownMenuItem onSelect={onEdit}>Edit</DropdownMenuItem>}
-        <DropdownMenuItem onSelect={onDelete}>Delete</DropdownMenuItem>
+        {canEdit && (
+          <DropdownMenuItem onSelect={onEdit}>{t("activity.comment.edit")}</DropdownMenuItem>
+        )}
+        <DropdownMenuItem onSelect={onDelete}>{t("activity.comment.delete")}</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -523,6 +623,7 @@ function CommentEditor({
   patch: (body: string) => Promise<CommentItem>;
   onError: (message: string) => void;
 }): JSX.Element {
+  const { t } = useI18n();
   const [body, setBody] = useState(initialBody);
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -542,14 +643,14 @@ function CommentEditor({
             if (inline !== null) {
               setFieldError(inline);
             } else {
-              onError(caught instanceof Error ? caught.message : "Save failed.");
+              onError(caught instanceof Error ? caught.message : t("activity.comment.edit_failed"));
             }
           })
           .finally(() => setSending(false));
       }}
     >
       <Textarea
-        aria-label="Edit comment"
+        aria-label={t("activity.comment.edit_label")}
         value={body}
         onChange={(event) => setBody(event.target.value)}
         rows={3}
@@ -561,10 +662,10 @@ function CommentEditor({
       )}
       <div className="flex gap-2">
         <Button type="submit" size="sm" disabled={empty || sending}>
-          {sending ? "Saving…" : "Save"}
+          {t(sending ? "form.actions.saving" : "form.actions.save")}
         </Button>
         <Button type="button" size="sm" variant="ghost" onClick={onCancel}>
-          Cancel
+          {t("activity.comment.cancel")}
         </Button>
       </div>
     </form>
@@ -632,6 +733,7 @@ function CommentComposer({
   entity: string;
   documentId: string;
 }): JSX.Element {
+  const { t } = useI18n();
   const pushToast = useUiStore((state) => state.pushToast);
   const [body, setBody] = useState("");
   const [mentions, setMentions] = useState<MentionSelection[]>([]);
@@ -720,7 +822,7 @@ function CommentComposer({
         setFieldError(inline);
       } else {
         pushToast({
-          title: "Could not post your comment.",
+          title: t("activity.comment.post_failed"),
           variant: "error",
           description: caught instanceof Error ? caught.message : undefined,
         });
@@ -732,7 +834,7 @@ function CommentComposer({
 
   return (
     <form
-      aria-label="Add a comment"
+      aria-label={t("activity.comment.add")}
       className="flex flex-col gap-2"
       onSubmit={(event) => {
         event.preventDefault();
@@ -749,8 +851,8 @@ function CommentComposer({
               popup refs only render while open so the ids resolve. */}
           <Textarea
             ref={areaRef}
-            aria-label="Write a comment"
-            placeholder="Write a comment… type @ to mention"
+            aria-label={t("activity.comment.write")}
+            placeholder={t("activity.comment.placeholder")}
             value={body}
             rows={3}
             aria-autocomplete="list"
@@ -794,19 +896,23 @@ function CommentComposer({
           align="start"
           onOpenAutoFocus={(event) => event.preventDefault()}
         >
-          <Command aria-label="Mention someone" shouldFilter={false}>
-            <CommandList id="mention-listbox" role="listbox" aria-label="Mention someone">
+          <Command aria-label={t("activity.mention.label")} shouldFilter={false}>
+            <CommandList
+              id="mention-listbox"
+              role="listbox"
+              aria-label={t("activity.mention.label")}
+            >
               {mentionable.isPending ? (
                 <p role="status" className="px-3 py-2 text-sm text-muted-foreground">
-                  Loading people…
+                  {t("activity.mention.loading")}
                 </p>
               ) : mentionable.isError ? (
                 <p role="alert" className="px-3 py-2 text-sm text-muted-foreground">
-                  Could not load people.
+                  {t("activity.mention.failed")}
                 </p>
               ) : candidates.length === 0 ? (
                 <p role="status" className="px-3 py-2 text-sm text-muted-foreground">
-                  No people found.
+                  {t("activity.mention.none")}
                 </p>
               ) : (
                 <CommandGroup>
@@ -842,10 +948,11 @@ function CommentComposer({
       </Popover>
       {keptMentions(mentions, body).length > 0 && (
         <p className="text-xs text-muted-foreground">
-          Mentioning{" "}
-          {keptMentions(mentions, body)
-            .map((entry) => `@${entry.label}`)
-            .join(", ")}
+          {t("activity.mention.summary", {
+            people: keptMentions(mentions, body)
+              .map((entry) => `@${entry.label}`)
+              .join(", "),
+          })}
         </p>
       )}
       {fieldError !== null && (
@@ -857,7 +964,7 @@ function CommentComposer({
         <p
           key={item.key}
           role="status"
-          aria-label="Sending comment"
+          aria-label={t("activity.comment.sending")}
           className="rounded-md bg-muted px-3 py-2 text-sm opacity-70"
         >
           {item.body}
@@ -869,7 +976,7 @@ function CommentComposer({
         disabled={empty || sending}
         className="min-h-[44px] self-start"
       >
-        {sending ? "Sending…" : "Comment"}
+        {t(sending ? "activity.comment.sending" : "activity.comment.send")}
       </Button>
     </form>
   );

@@ -104,13 +104,59 @@ handler it is a failed attempt, retried and dead-lettered like any other error
 consumed. Each handler runs in a task of its own, so one that cancels "the
 current task" only fails itself.
 
-The worker logs to stderr at `WORKER_LOG_LEVEL` (default `INFO`,
-`erp_worker.logs`); HTTP and AWS client libraries are held at `WARNING`,
-because their lower levels print request URLs and signed headers.
-
 A loop that crashes takes the whole worker down with a non-zero exit code. It
 is logged as `<task> crashed` at once, and the process is gone within 3
 seconds even if a handler ignores the cancellation.
+
+### Jobs that run twice, hang or fail to stop
+
+- `message … went to another worker; skipping`: normal after a slow batch. The
+  lease of a waiting message ran out and another worker took it.
+- `message … was claimed by another worker while its handler runs here`: the
+  lease could not be renewed in time, because a handler blocked the event loop
+  or the database was away. The job may run twice.
+- `lost a queue connection (…); opening another`: harmless once. The worker
+  repeats the step on a new connection and keeps its lease.
+- `could not write the outcome of message … ; trying again`: the database is
+  away. The worker repeats this until the lease has run out; after that the
+  message is delivered again. Other loops of the worker do not wait for the
+  database: one that needs it during an outage ends the worker, and the job runs
+  again after the restart.
+- `message … is finished or claimed by another worker; its failure here is not
+counted`: the lease was lost and this run then failed. The other worker's
+  outcome stands. A run that succeeds is archived even then.
+- `message … was not started: no database connection within 30s`: every
+  connection of the worker's pool is in use. The message goes back to the queue
+  without counting as an attempt. Look for jobs that hold transactions for long,
+  add workers, or raise `WORKER_POOL_MAX_SIZE`.
+- `… ignored the cancellation at its timeout and is still running`: the queue
+  goes on, but the handler stays in memory until it ends by itself (the log then
+  says that it `has ended`) or the worker restarts. Its database connections are
+  closed and it gets no new ones, so nothing it does there later is saved; each
+  call it still makes on them waits a second and fails. Fix
+  the handler: each attempt can leave another one behind. When the worker stops,
+  the process ends 3 seconds after its other work, handler or not.
+- A thread (`asyncio.to_thread`) that outlives its job's timeout is not
+  reported: the job ends, the thread goes on. Once all threads of the worker
+  are taken, every job that needs one waits until its own timeout.
+
+### Logs
+
+The API and the worker log to stderr at `LOG_LEVEL` (default `INFO`,
+`erp_core.logs`), as `LEVEL: logger: message`. Uvicorn's server and request
+lines keep their own format and level (`--log-level`); the request lines show
+the path without its query string. HTTP, AWS and upload libraries are held at
+`WARNING`, because their lower levels print request URLs, signed headers or
+content. A program that sets up the root logger first keeps its own setup,
+without the cleaning below.
+
+Row values that a database error quotes read `[left out]`, in logs, dead letters
+and platform jobs alike (`erp_core.error_text`, whose docstring lists what it
+cannot recognise). The SQLSTATE, the constraint or column, the type or argument
+number and the traceback are kept; Postgres's own server log has the rest.
+
+`cannot get the signing keys, sign-in tokens may be refused` is logged once a
+minute while the API cannot reach the sign-in service (`JWT_JWKS_URL`).
 
 ## Is it the database?
 

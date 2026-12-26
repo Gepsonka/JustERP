@@ -19,10 +19,16 @@ export interface FieldOptions {
   currency?: string;
   /** Document field holding the ISO currency code. */
   currency_field?: string;
+  /** Currency widgets: a price per unit, shown with every stored decimal place. */
+  unit_price?: boolean;
   /** Check widget presentation: `"checkbox"` (default) or `"switch"`. */
   variant?: string;
   /** Child-table columns for `table` fields. */
   fields?: FieldDef[];
+  /** Child entities: the parent's grid shows this column (without any marked one, all show). */
+  in_grid?: boolean;
+  /** Child entities: width of the column in the parent's grid, in pixels. */
+  width?: number;
   /** Accepted file types for `attachment` / `image` fields. */
   accept?: string;
   /** Input placeholder. */
@@ -83,7 +89,11 @@ export type LayoutNode =
       children?: LayoutNode[];
     }
   | {
-      column: { id: string; field: string; label?: string; hidden?: boolean };
+      /**
+       * A column of a list, or of the rows of the table field it stands below.
+       * Only the rows of a table field use `width`; a list sizes its own columns.
+       */
+      column: { id: string; field: string; label?: string; width?: number; hidden?: boolean };
       children?: LayoutNode[];
     }
   | { kanban: KanbanConfig; children?: LayoutNode[] }

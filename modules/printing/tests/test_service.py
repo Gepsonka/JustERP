@@ -10,12 +10,12 @@ import uuid
 from typing import Any
 
 import pytest
+from erp_printing.files import pdf_key
 from erp_printing.pdf import PageOptions
 from erp_printing.service import (
     MAX_SNAPSHOT_BYTES,
     build_template_context,
     load_theme_for_print,
-    pdf_storage_key,
     snapshot_company_id,
     snapshot_size_ok,
     theme_for_snapshot,
@@ -208,7 +208,7 @@ async def test_print_theme_carries_logo_data_uri() -> None:
 def test_storage_key_is_tenant_namespaced() -> None:
     tenant_id = uuid.uuid4()
     job_id = uuid.uuid4()
-    key = pdf_storage_key(tenant_id, job_id)
+    key = pdf_key(tenant_id, job_id)
     assert key == f"t/{tenant_id}/printing/{job_id}/document.pdf"
 
 
@@ -237,13 +237,38 @@ def test_upload_without_storage_is_actionable() -> None:
     # Upload helpers fail with an actionable error (not an import error)
     # when storage is unconfigured.
     from erp_core.storage import S3Settings
-    from erp_printing.service import upload_pdf_bytes
+    from erp_printing.files import store_file
 
     settings = S3Settings(
         endpoint_url="", access_key="", secret_key="", bucket="", region="us-east-1"
     )
     with pytest.raises(Exception, match="not configured"):
-        upload_pdf_bytes(settings, "k", b"pdf")
+        store_file(settings, "k", b"pdf", content_type="application/pdf")
+
+
+def test_a_silent_storage_is_asked_once_and_given_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    """boto3 would try for minutes, and the thread of the upload with it."""
+    import socket
+
+    from botocore.exceptions import ReadTimeoutError
+    from erp_core.storage import S3Settings
+    from erp_printing import files
+
+    monkeypatch.setattr(files, "SILENCE_SECONDS", 0.3)
+    with socket.create_server(("127.0.0.1", 0)) as silent:
+        silent.settimeout(1)
+        settings = S3Settings(
+            endpoint_url=f"http://127.0.0.1:{silent.getsockname()[1]}",
+            access_key="test",
+            secret_key="test",
+            bucket="b",
+            region="us-east-1",
+        )
+        with pytest.raises(ReadTimeoutError):
+            files.store_file(settings, "k", b"pdf", content_type="application/pdf")
+        silent.accept()[0].close()
+        with pytest.raises(TimeoutError):
+            silent.accept()
 
 
 class _CountingConnection(_FakeConnection):

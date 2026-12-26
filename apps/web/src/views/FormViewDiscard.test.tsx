@@ -650,7 +650,13 @@ describe("<FormView> Discard", () => {
         await user.type(field("Item row 2"), "Screw");
       },
     ],
-    ["removed", (user: UserEvent) => user.click(button("Remove row 1"))],
+    [
+      "removed",
+      async (user: UserEvent) => {
+        await user.click(button("Actions for row 1"));
+        await user.click(await screen.findByRole("menuitem", { name: /^Remove/ }));
+      },
+    ],
   ])("puts the saved child rows back after a row was %s", async (_, edit) => {
     const backend = useBackend();
     const { user } = await open();

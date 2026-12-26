@@ -39,6 +39,18 @@ describe("CheckWidget", () => {
 });
 
 describe("DateWidget", () => {
+  it("picks with the keyboard, in another month too", async () => {
+    const onChange = vi.fn();
+    const user = userEvent.setup();
+    render(<DateWidget def={dateDef()} value="2025-02-01" onChange={onChange} />);
+    await user.tab();
+    await user.keyboard("{Enter}");
+    await screen.findByRole("grid");
+    await user.keyboard("{ArrowLeft}{Enter}");
+    expect(onChange).toHaveBeenLastCalledWith("2025-01-31");
+    expect(screen.queryByRole("grid")).not.toBeInTheDocument();
+  });
+
   function dateDef(overrides: Partial<FieldDef> = {}): FieldDef {
     return { name: "day", type: "date", label: "Day", ...overrides };
   }

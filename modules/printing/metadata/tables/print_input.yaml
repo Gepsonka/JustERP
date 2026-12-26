@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=../../../../schemas/table.schema.json
+# Apart from the job, because the audit trail and the tenant export keep every
+# column of a job for ever. The row is deleted in the transaction that ends the print.
+table: printing.print_input
+description: What a waiting print shows, as its requester was allowed to read it; never audited
+primary_key: [print_id]
+columns:
+  - { name: print_id, type: uuid, required: true } # a print job or a batch
+  - { name: content, type: json, required: true }
+  - { name: created_at, type: datetime, required: true }

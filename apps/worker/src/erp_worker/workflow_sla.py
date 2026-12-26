@@ -23,6 +23,7 @@ from uuid import UUID
 
 import asyncpg
 from erp_core.data import insert_many, upsert_many
+from erp_core.error_text import error_text
 from erp_core.jobs import scheduled
 from erp_core.kernel.schema.writes import kernel_table
 from erp_core.outbox import publish_outbox
@@ -133,7 +134,7 @@ async def check_workflow_sla(
                         deadline,
                     )
             except asyncpg.PostgresError as exc:
-                logger.warning("workflow SLA: cannot scan %s: %s", entity_key, exc)
+                logger.warning("workflow SLA: cannot scan %s: %s", entity_key, error_text(exc))
                 continue
             checked += len(overdue)
             if not overdue:

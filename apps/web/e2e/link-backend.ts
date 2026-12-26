@@ -103,6 +103,9 @@ export async function installBackend(page: Page): Promise<void> {
           errors: [{ field: "primary_contact", message: "Primary contact does not exist." }],
         });
       }
+      // Titles of stored links are asked for by id.
+      const filters = new URL(route.request().url()).searchParams.get("filters") ?? "";
+      if (filters.includes(ACME.id)) return json(route, 200, { items: [ACME], next_cursor: null });
       // One row so the spec can click through to the record client-side.
       return json(route, 200, {
         items: [
@@ -145,12 +148,6 @@ export async function installBackend(page: Page): Promise<void> {
       }
       return json(route, 200, {});
     },
-  );
-  // A stored link resolves its title through a plain get (id "c1" is Acme;
-  // anything else is a record the caller cannot read).
-  await page.route(
-    (url) => url.pathname === "/api/v1/resource/test.Customer/c1",
-    async (route) => json(route, 200, ACME),
   );
   // Record forms mount the Activity panel; the stubbed backend has no
   // timeline, so answer the documented empty shapes instead of falling

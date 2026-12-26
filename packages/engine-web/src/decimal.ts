@@ -54,8 +54,21 @@ export function decimalStringFromValue(value: unknown): string | null {
   return null;
 }
 
-/** Group/decimal separators for a locale, via `formatToParts`. */
-export function getDecimalSeparators(locale?: string): { group: string; decimal: string } {
+interface Separators {
+  group: string;
+  decimal: string;
+}
+
+const separators = new Map<string | undefined, Separators>();
+
+/** Group/decimal separators for a locale; looked up once, every number on a page asks. */
+export function getDecimalSeparators(locale?: string): Separators {
+  const known = separators.get(locale) ?? readSeparators(locale);
+  separators.set(locale, known);
+  return known;
+}
+
+function readSeparators(locale?: string): Separators {
   try {
     // Seven digits: Spanish and others only group from five digits on.
     const parts = new Intl.NumberFormat(locale, { useGrouping: true }).formatToParts(1111111.1);
@@ -287,6 +300,15 @@ export function currencyValueFractionDigits(
   return fractional
     ? currencyStorageFractionDigits(currency, locale)
     : currencyFractionDigits(currency, locale);
+}
+
+/**
+ * Digits a price per unit should show: the currency's, and every further one
+ * that is stored. Rounded like an amount, a screw for 0.0035 would cost 0.00.
+ */
+export function unitPriceFractionDigits(value: string, currency: string, locale?: string): number {
+  const stored = parseDecimal(value).frac.replace(/0+$/, "").length;
+  return Math.max(stored, currencyValueFractionDigits(value, currency, locale));
 }
 
 function currencyAffixes(

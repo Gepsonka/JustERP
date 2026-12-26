@@ -123,3 +123,11 @@ def test_worker_run_registers_store_module(tmp_path: Path) -> None:
     proc = _run_worker_probe(store, body)
     assert proc.returncode == 0, f"stdout={proc.stdout[-2000:]}\nstderr={proc.stderr[-2000:]}"
     assert "WORKER_RUN_OK" in proc.stdout
+
+
+def test_importing_the_worker_leaves_logging_alone(tmp_path: Path) -> None:
+    result = _run_worker_probe(
+        tmp_path, "import erp_worker.main, logging\nassert not logging.getLogger().handlers"
+    )
+
+    assert result.returncode == 0, result.stderr[-2000:]

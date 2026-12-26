@@ -95,6 +95,7 @@ export {
   currencyFractionDigits,
   currencyStorageFractionDigits,
   currencyValueFractionDigits,
+  unitPriceFractionDigits,
   formatCurrencyDecimal,
   formatDecimalString,
   formatPercentScaled,

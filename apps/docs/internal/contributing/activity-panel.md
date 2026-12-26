@@ -62,6 +62,18 @@ documents, with the collapsed state persisted per user in `localStorage`
   panel becomes a section below the form; both themes come from
   design tokens.
 
+## Labels, titles and formats
+
+The server sends field names and stored values. It leaves out bookkeeping
+fields such as `idx` and `parent_id`, and record ids in fields that are no
+links (`sales_order_line`), since no client can show a title for them. The panel turns them into
+labels, record titles and formatted numbers, because the client already has
+the metadata in the user's language, the user's number format, and
+`loadLinkTitle` (`apps/web/src/views/linkTitles.ts`). That function reads
+titles through the normal list endpoint, so a record the user may not read
+stays hidden here too. Doing it on the server would need a second copy of
+all three.
+
 ## Testing
 
 - Unit: `apps/web/src/views/ActivityPanel.test.tsx` (every item kind,

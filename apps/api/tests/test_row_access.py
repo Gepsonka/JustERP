@@ -526,7 +526,7 @@ async def _print_list(case: Case) -> set[str]:
         return set()
     assert response.status_code == 202, response.text
     pinned = await case.admin.fetchval(
-        "SELECT document_snapshots::text FROM printing.print_batch WHERE id = $1",
+        "SELECT content::text FROM printing.print_input WHERE print_id = $1",
         UUID(response.json()["batch_id"]),
     )
     return {mark for mark, row_id in case.rows.items() if row_id in pinned}

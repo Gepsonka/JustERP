@@ -119,7 +119,7 @@ test.describe("payments", () => {
 
   test("registers a payment from an invoice with a blank reference", async ({ page }) => {
     await installShell(page);
-    await page.route("**/api/v1/resource/accounting.Account?**", async (route) =>
+    await page.route("**/api/v1/resource/accounting.Account/search?**", async (route) =>
       json(route, 200, {
         items: [{ id: "acc-bank", account_code: "6700", account_name: "Main Bank" }],
       }),

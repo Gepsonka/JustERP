@@ -35,6 +35,7 @@ fields:
   - name: price
     type: currency
     label: Price
+    options: { unit_price: true }
     required: true
     in_list_view: true
 

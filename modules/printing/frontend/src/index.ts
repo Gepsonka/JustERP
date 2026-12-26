@@ -1,7 +1,12 @@
-import { defineFrontendModule } from "@justerp/engine";
+import { defineFrontendModule, registerModuleCatalogs, type CatalogLoader } from "@justerp/engine";
 import { PrintFormatEditor } from "./PrintFormatEditor.js";
 import { PrintFormatList } from "./PrintFormatList.js";
 import { PrintLogList } from "./PrintLogList.js";
+
+registerModuleCatalogs(
+  "printing",
+  import.meta.glob("../../src/erp_printing/i18n/*.json") as Record<string, CatalogLoader>,
+);
 
 export { PrintBatchButton } from "./PrintBatchButton.js";
 export { PrintButton } from "./PrintButton.js";

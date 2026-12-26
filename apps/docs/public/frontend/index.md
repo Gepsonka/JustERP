@@ -88,6 +88,28 @@ export function BoardEditor(): JSX.Element {
 
 Add no `beforeunload` listener of your own.
 
+## Link fields in a dialog of your own
+
+A link field shows what was typed last, and its value follows when the search
+answers. A button that sends the value at once can therefore send another
+record than the one on the screen. Give the button to `useAfterLinks`:
+
+```tsx
+const [account, setAccount] = useState<string | null>(null);
+const { links, run, waiting } = useAfterLinks(() => void send(account));
+
+<PendingLinksScope links={links}>
+  <LinkWidget value={account} onChange={/* … */} disabled={waiting} /* … */ />
+</PendingLinksScope>
+<Button disabled={waiting} onClick={run}>Record payment</Button>
+```
+
+`run` waits for searches that are still running and then calls the function of
+the latest render, so it reads the new value. It does nothing when a name has
+no clear match, because the field says so, or when the dialog was closed. If a
+confirmation follows, open it in that function. Use `LinkWidget` outside the
+generic form only like this.
+
 ## Slot names
 
 Slots address another module's views without touching its code. The

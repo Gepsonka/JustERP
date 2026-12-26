@@ -10,8 +10,10 @@ import json
 from pathlib import Path
 from typing import Any
 
+import yaml
 from erp_core.metadata.sync import load_module_metadata
 from erp_core.modules.manifest import load_manifest
+from erp_printing.prints import FAILURE_REASONS
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 MODULE_DIR = REPO_ROOT / "modules" / "printing"
@@ -123,3 +125,28 @@ def test_view_stable_ids() -> None:
         "f_show_numbers",
     ):
         assert stable_id in form_ids
+
+
+def test_every_failure_reason_is_a_choice_and_has_a_text() -> None:
+    """One list in the code; the metadata and the texts follow it."""
+    reasons = set(FAILURE_REASONS)
+    job = yaml.safe_load((MODULE_DIR / "metadata/entities/print_job.yaml").read_text())
+    batch = yaml.safe_load((MODULE_DIR / "metadata/tables/print_batch.yaml").read_text())
+    for source in (job, batch):
+        assert _choices_of(source, "error") == reasons
+    prefix = "printing.jobs.error."
+    for catalog in sorted((MODULE_DIR / "src/erp_printing/i18n").glob("*.json")):
+        texts = json.loads(catalog.read_text())
+        assert {key.removeprefix(prefix) for key in texts if key.startswith(prefix)} == reasons
+
+
+def _choices_of(node: Any, name: str) -> set[str]:
+    """The choices of the field or column ``name``, wherever it is described."""
+    if isinstance(node, list):
+        return set().union(*(_choices_of(item, name) for item in node))
+    if not isinstance(node, dict):
+        return set()
+    if node.get("name") == name or node.get("fieldname") == name:
+        options = node.get("choices") or (node.get("options") or {}).get("choices") or []
+        return {str(item["value"] if isinstance(item, dict) else item) for item in options}
+    return set().union(*(_choices_of(item, name) for item in node.values()))

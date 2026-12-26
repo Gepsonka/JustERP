@@ -1,6 +1,6 @@
 import type { FieldDef } from "@justerp/engine";
 import { describe, expect, it } from "vitest";
-import { cardColumns, visibleDetails } from "./table-columns.js";
+import { cardColumns, copyRow, gridColumns, visibleDetails } from "./table-columns.js";
 
 function column(name: string, type: string, required = false): FieldDef {
   return { name, type, required };
@@ -44,5 +44,51 @@ describe("visibleDetails", () => {
     expect(visibleDetails(columns, { qty: "0", discount: "0" }).map(({ name }) => name)).toEqual([
       "qty",
     ]);
+  });
+});
+
+describe("gridColumns", () => {
+  const columns: FieldDef[] = [
+    { name: "item", type: "data", label: "Item" },
+    { name: "rate", type: "currency", label: "Rate", options: { in_grid: true, width: 120 } },
+    { name: "qty", type: "decimal", label: "Quantity", options: { in_grid: true } },
+  ];
+
+  it("follows the form view: its choice, its order, its label and width", () => {
+    const view = [
+      { column: { id: "c_rate", field: "rate", width: 90, label: "Price" } },
+      { column: { id: "c_gone", field: "gone" } },
+      { column: { id: "c_qty", field: "qty", hidden: true } },
+      { column: { id: "c_item", field: "item" } },
+    ];
+    expect(
+      gridColumns(columns, view).map(({ def, width }) => [def.name, def.label, width]),
+    ).toEqual([
+      ["rate", "Price", 90],
+      ["item", "Item", undefined],
+    ]);
+  });
+
+  it("falls back to the columns the entity marks, then to all of them", () => {
+    expect(gridColumns(columns)).toEqual([{ def: columns[1], width: 120 }, { def: columns[2] }]);
+    const unmarked = columns.map(({ options: _, ...column }) => column);
+    expect(gridColumns(unmarked).map(({ def }) => def.name)).toEqual(["item", "rate", "qty"]);
+  });
+
+  it("ignores a width that is no width", () => {
+    const view = [{ column: { id: "c", field: "item", width: -5 } }];
+    expect(gridColumns(columns, view)).toEqual([{ def: columns[0] }]);
+  });
+});
+
+describe("copyRow", () => {
+  it("takes what a person entered, not the id, the place or computed values", () => {
+    const columns: FieldDef[] = [
+      { name: "item", type: "data" },
+      { name: "amount", type: "currency", read_only: true },
+    ];
+    expect(copyRow(columns, { id: "l1", idx: 3, item: "Desk", amount: "20" })).toEqual({
+      item: "Desk",
+    });
   });
 });

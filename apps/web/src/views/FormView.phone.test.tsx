@@ -68,7 +68,7 @@ describe("<FormView> on a phone", () => {
 
     expect(await screen.findByRole("button", { name: "Save" })).toBeInTheDocument();
     expect(screen.queryByRole("group", { name: "Form actions" })).not.toBeInTheDocument();
-    expect(screen.getByRole("table", { name: "Lines" })).toBeInTheDocument();
+    expect(screen.getByRole("grid", { name: "Lines" })).toBeInTheDocument();
   });
 
   it("saves reordered rows with their ids, and marks the totals as pending until then", async () => {

@@ -164,7 +164,7 @@ describe("<ListView> on a phone", () => {
     expect(screen.queryByText(/selected/)).not.toBeInTheDocument();
   });
 
-  it("leaves empty fields off the card, and keeps the id of a link it may not read", async () => {
+  it("leaves empty fields off the card, and never shows the id of a link it may not read", async () => {
     const [first] = orderRecords;
     server.use(
       ...fakeBackend(ITEM, { meta: itemMeta, records: [] }),
@@ -176,9 +176,19 @@ describe("<ListView> on a phone", () => {
     renderWithProviders(<ListView entity={ORDER} />);
 
     await screen.findByRole("link", { name: /ORD-0001/ });
-    await waitFor(() => expect(card(/ORD-0001/)).toHaveTextContent("Main itemitem-secret"));
+    await waitFor(() => expect(card(/ORD-0001/)).toHaveTextContent("Main itemNot available"));
     expect(card(/ORD-0001/)).not.toHaveTextContent("Reference");
     expect(card(/ORD-0001/)).not.toHaveTextContent("Order date");
+  });
+
+  it("says when titles could not be loaded", async () => {
+    server.use(
+      http.get(`/api/v1/resource/${ITEM}`, () => HttpResponse.json({}, { status: 500 })),
+      ...fakeBackend(ITEM, { meta: itemMeta, records: [] }),
+    );
+    renderWithProviders(<ListView entity={ORDER} />);
+    await screen.findByRole("link", { name: /ORD-0001/ });
+    await waitFor(() => expect(card(/ORD-0001/)).toHaveTextContent("Main itemCould not load"));
   });
 
   it("colours the workflow state the way the workflow says", async () => {

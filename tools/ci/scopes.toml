@@ -396,6 +396,10 @@ commerce = [
   "modules/sales/tests",
   "modules/tax_hu/tests",
 ]
+printing = [
+  "modules/labels/tests",
+  "modules/printing/tests",
+]
 modules = [
   # From the api and kernel suites, to keep the jobs of similar length.
   "apps/api/tests/test_access_sharing.py",

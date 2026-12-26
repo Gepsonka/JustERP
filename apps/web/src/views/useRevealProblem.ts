@@ -42,8 +42,11 @@ export function useRevealProblem({
   useEffect(() => {
     if (busy || shown.current === failures) return;
     shown.current = failures;
-    const problem = root.current?.querySelector<HTMLElement>(PROBLEM) ?? null;
-    if (problem === null) {
+    const problem = [...(root.current?.querySelectorAll<HTMLElement>(PROBLEM) ?? [])].find(
+      // A tab that is not open may still be on the page.
+      (element) => element.closest("[hidden]") === null,
+    );
+    if (problem === undefined) {
       nothingShown.current();
       return;
     }

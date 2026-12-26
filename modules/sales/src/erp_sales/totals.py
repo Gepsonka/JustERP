@@ -51,7 +51,7 @@ def _percent(value: Any, *, field: str, where: str) -> Decimal:
     except Exception as exc:
         raise ValueError(f"Invalid {where}.{field}: {value!r} is not numeric.") from exc
     if percent < 0 or percent > 100:
-        raise ValueError(f"Invalid {where}.{field}: {value!r} must be between 0 and 100.")
+        raise ValueError(f"Invalid {where}.{field}: must be between 0 and 100.")
     return percent
 
 
@@ -62,7 +62,7 @@ def _qty(value: Any, *, where: str) -> Decimal:
     except Exception as exc:
         raise ValueError(f"Invalid {where}.qty: {value!r} is not numeric.") from exc
     if qty <= 0:
-        raise ValueError(f"Invalid {where}.qty: {value!r} must be positive.")
+        raise ValueError(f"Invalid {where}.qty: must be positive.")
     return qty
 
 
@@ -89,7 +89,7 @@ def price_line(
     except Exception as exc:
         raise ValueError(f"Invalid {where}.rate: {raw_rate!r} is not numeric.") from exc
     if rate < 0:
-        raise ValueError(f"Invalid {where}.rate: {raw_rate!r} must not be negative.")
+        raise ValueError(f"Invalid {where}.rate: must not be negative.")
     discount_percent = _percent(
         line.get("discount_percent", 0), field="discount_percent", where=where
     )

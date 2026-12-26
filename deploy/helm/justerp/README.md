@@ -160,8 +160,10 @@ the job in hand finish; it sets `WORKER_SHUTDOWN_GRACE_SECONDS`, and the
 worker pods' `terminationGracePeriodSeconds` is 30, or that value plus 10
 when that is more.
 
-`workerLogLevel` (default `INFO`) sets `WORKER_LOG_LEVEL`, the level of the
-worker pods' log on stderr.
+## Logs
+
+`logLevel` (default `INFO`) sets `LOG_LEVEL`, the level of the api and worker
+pods' log on stderr.
 
 ## Upgrade
 

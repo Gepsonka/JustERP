@@ -16,16 +16,19 @@ fields:
     target: accounting.Account
     label: Account
     required: true
+    options: { in_grid: true }
 
   - name: debit
     type: decimal
     label: Debit
     default: 0
+    options: { in_grid: true }
 
   - name: credit
     type: decimal
     label: Credit
     default: 0
+    options: { in_grid: true }
 
   - name: transaction_currency
     type: data
@@ -46,10 +49,12 @@ fields:
   - name: party
     type: data
     label: Party
+    options: { in_grid: true }
 
   - name: remarks
     type: text
     label: Remarks
+    options: { in_grid: true }
 
 checks:
   - name: ck_journal_entry_line_debit_non_negative

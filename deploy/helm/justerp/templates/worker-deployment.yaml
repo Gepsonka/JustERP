@@ -45,8 +45,6 @@ spec:
               value: worker
             - name: WORKER_SHUTDOWN_GRACE_SECONDS
               value: {{ $.Values.workerShutdownGraceSeconds | quote }}
-            - name: WORKER_LOG_LEVEL
-              value: {{ $.Values.workerLogLevel | quote }}
             # JSON: pydantic-settings rejects bare/comma-separated tuples.
             - name: WORKER_QUEUES
               value: {{ include "justerp.workerQueues" $pool }}

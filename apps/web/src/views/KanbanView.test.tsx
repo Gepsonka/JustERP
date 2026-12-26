@@ -13,6 +13,14 @@ import {
 } from "../test/fixtures.js";
 import { fakeBackend } from "../test/msw/handlers.js";
 import { server } from "../test/msw/server.js";
+import {
+  ITEM,
+  itemMeta,
+  itemRecords,
+  ORDER,
+  orderMeta,
+  orderRecords,
+} from "../test/orderFixtures.js";
 import { renderWithProviders } from "../test/render.js";
 import { KanbanView } from "./KanbanView.js";
 
@@ -113,5 +121,33 @@ describe("<KanbanView>", () => {
     renderWithProviders(<KanbanView entity={ENTITY} />);
 
     expect(await screen.findByRole("alert")).toBeInTheDocument();
+  });
+
+  it("shows what a card links to by its title, with one request per column", async () => {
+    const requests: string[] = [];
+    server.use(
+      http.get(`/api/v1/resource/${ITEM}`, ({ request }) => {
+        requests.push(new URL(request.url).searchParams.get("filters") ?? "");
+        return HttpResponse.json({ items: itemRecords.slice(0, 1), next_cursor: null });
+      }),
+      ...fakeBackend(ITEM, { meta: itemMeta, records: [] }),
+      ...fakeBackend(ORDER, {
+        meta: orderMeta,
+        records: orderRecords.map((record) => ({ ...record, status: "Draft" })),
+        kanbanView: {
+          key: `${ORDER}.kanban`,
+          view_type: "kanban",
+          layout: [{ kanban: { id: "board", group_by: "status", card_fields: ["main_item"] } }],
+        },
+      }),
+    );
+    renderWithProviders(<KanbanView entity={ORDER} />);
+
+    expect(await screen.findByText(/Bolt M8/)).toBeInTheDocument();
+    expect(screen.getByText(/Not available/)).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent("item-");
+    expect(requests).toEqual([
+      JSON.stringify({ field: "id", op: "in", value: ["item-bolt", "item-nut"] }),
+    ]);
   });
 });

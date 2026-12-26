@@ -105,7 +105,7 @@ async def shop() -> AsyncIterator[dict[str, Any]]:
         format_id,
         uuid.uuid4(),
         users["requester"]["user_id"],
-        "TemplateError: undefined variable 'customer.secret_note' at line 12",
+        "template_error",
     )
     invalidate_all_cached()
     clear_module_enabled_cache()
@@ -173,7 +173,7 @@ async def test_other_member_sees_status_but_not_job_details(shop: dict[str, Any]
     assert row["status"] == "failed", row
     for hidden in ("document_id", "document_version", "format_version", "error"):
         assert hidden not in row, (hidden, row)
-    assert "secret_note" not in listed.text
+    assert "template_error" not in listed.text
 
     got = await _request(other, "GET", f"/api/v1/resource/{JOB}/{shop['job_id']}")
     assert got.status_code == 200, got.text
@@ -188,15 +188,15 @@ async def test_admin_still_sees_job_details(shop: dict[str, Any]) -> None:
     assert got.status_code == 200, got.text
     assert got.json()["status"] == "failed", got.text
     assert got.json()["document_version"] == 3, got.text
-    assert "secret_note" in str(got.json()["error"]), got.text
+    assert got.json()["error"] == "template_error", got.text
 
 
 async def test_no_role_sees_or_filters_internal_columns(shop: dict[str, Any]) -> None:
-    """The snapshot and the file key are columns of the row, not fields of the entity."""
+    """The file key and what the print shows are columns of the row, not fields of the entity."""
     admin_app = _app_for(shop["admin"], "Tenant Admin")
     got = await _request(admin_app, "GET", f"/api/v1/resource/{JOB}/{shop['job_id']}")
     listed = await _request(admin_app, "GET", f"/api/v1/resource/{JOB}")
-    for name in ("format_id", "document_snapshot", "requested_by", "pdf_key", "pdf_size"):
+    for name in ("format_id", "shown_fields", "requested_by", "pdf_key", "pdf_size"):
         assert name not in got.json(), (name, got.text)
         assert name not in listed.json()["items"][0], (name, listed.text)
     filtered = await _request(
@@ -214,7 +214,7 @@ async def test_member_cannot_filter_or_select_hidden_job_fields(shop: dict[str, 
         other,
         "GET",
         f"/api/v1/resource/{JOB}",
-        params={"filters": '{"field": "error", "op": "like", "value": "%secret%"}'},
+        params={"filters": '{"field": "error", "op": "=", "value": "template_error"}'},
     )
     assert filtered.status_code == 400, filtered.text
 

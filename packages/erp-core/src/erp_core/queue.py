@@ -14,6 +14,8 @@ semantics:
   seconds forward, so a message reappears if its consumer dies before
   archiving it. The lease runs on the wall clock (``clock_timestamp()``),
   not the transaction time, so it expires even inside a long transaction;
+- :func:`extend` renews the lease of a claimed message and tells whether the
+  claim still holds;
 - :func:`release` gives claimed messages up before their lease runs out,
   unless somebody else has claimed them since;
 - :func:`archive` moves a message to the archive table, :func:`delete`
@@ -61,6 +63,7 @@ __all__ = [
     "archive",
     "create_queue",
     "delete",
+    "extend",
     "pop",
     "read",
     "release",
@@ -229,6 +232,31 @@ async def read(connection: Any, queue: str, *, vt: int, qty: int) -> list[QueueM
             op="update",
         )
     return sorted((QueueMessage.from_row(row) for row in rows), key=lambda m: m.msg_id)
+
+
+async def extend(connection: Any, queue: str, message: QueueMessage, *, vt: int) -> bool:
+    """Keep ``message``, as :func:`read` returned it, for ``vt`` more seconds from now.
+
+    ``False`` when the claim no longer holds: the lease ran out and somebody
+    else claimed the message (see :func:`release` for how a claim is told), or
+    it is archived or deleted. A lease that ran out unnoticed is renewed.
+    """
+    _allowed(connection, "extend")
+    table, _ = _tables(_checked(queue))
+    with _known(queue):
+        rows = await raw_write(
+            connection,
+            table,
+            f"UPDATE {table.qualified} AS q"  # noqa: S608 quoted name of a checked queue
+            " SET vt = clock_timestamp() + make_interval(secs => $3::double precision)"
+            " WHERE q.msg_id = $1 AND q.read_ct = $2"
+            " RETURNING q.msg_id",
+            message.msg_id,
+            message.read_ct,
+            float(vt),
+            op="update",
+        )
+    return bool(rows)
 
 
 async def release(connection: Any, queue: str, messages: Sequence[QueueMessage]) -> int:

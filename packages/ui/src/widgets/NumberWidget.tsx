@@ -6,6 +6,7 @@ import {
   formatDecimalString,
   formatPercentValue,
   parseDecimalInput,
+  unitPriceFractionDigits,
   type WidgetProps,
 } from "@justerp/engine";
 import type { JSX } from "react";
@@ -40,10 +41,14 @@ export function formatNumber(
   const precision = precisionOf(def);
   const raw = typeof value === "number" ? decimalStringFromValue(value) : value;
   if (raw === null || raw.trim() === "") return "";
+  // Half typed ("19.") or not a number at all: shown as it is, for the schema to flag.
+  if (decimalStringFromValue(raw) === null) return raw;
   if (kind === "currency") {
     const currency = currencyOf(def);
     if (currency !== undefined) {
-      const places = precision ?? currencyValueFractionDigits(raw, currency, locale);
+      const digits =
+        def.options?.unit_price === true ? unitPriceFractionDigits : currencyValueFractionDigits;
+      const places = precision ?? digits(raw, currency, locale);
       return formatCurrencyDecimal(raw, currency, locale, places);
     }
   }
