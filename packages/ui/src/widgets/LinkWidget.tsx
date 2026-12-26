@@ -253,7 +253,11 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
       )}
     >
       <span className="truncate">{typed?.text ?? selectedLabel ?? props.placeholder}</span>
-      <ChevronsUpDown className="size-4 shrink-0 opacity-50" aria-hidden="true" />
+      <ChevronsUpDown
+        // In a narrow grid the name needs the room more.
+        className={cn("size-4 shrink-0 opacity-50", inCell && "max-xl:hidden")}
+        aria-hidden="true"
+      />
     </Button>
   );
   // A bad search payload must blank the option list, never the form: the

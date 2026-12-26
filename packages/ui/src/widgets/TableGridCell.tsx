@@ -27,7 +27,7 @@ import { type NumberDraft, useDecimalExplanation, useNumberDraft } from "./useNu
 
 /** The grid's lines are the borders: controls fill their cell and only show the focus. */
 const CONTROL =
-  "h-9 min-w-0 rounded-none border-0 bg-transparent px-2 shadow-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-0";
+  "h-9 min-w-0 rounded-none border-0 bg-transparent px-1.5 shadow-none xl:px-2 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-0";
 const INVALID = "ring-1 ring-inset ring-destructive focus-visible:ring-destructive";
 
 /** What every cell needs to know about the table around it. */
@@ -122,7 +122,7 @@ function plainText(html: unknown): unknown {
 
 function CheckCell({ value, label, invalid, describedBy, onChange }: GridCellProps): JSX.Element {
   return (
-    <span className="flex h-9 items-center justify-center px-2">
+    <span className="flex h-9 items-center justify-center px-1.5 xl:px-2">
       <Checkbox
         aria-label={label}
         aria-invalid={invalid}
@@ -184,12 +184,12 @@ function NumberInput({
   describedBy,
 }: GridCellProps & { draft: NumberDraft; inputMode: "numeric" | "decimal" }): JSX.Element {
   return (
-    <div className="grid min-w-20">
+    <div className="grid min-w-16 xl:min-w-20">
       {/* An input has no width of its own: this copy of its text makes the
           column wide enough, so that no figure is ever cut off. */}
       <span
         aria-hidden="true"
-        className="invisible col-start-1 row-start-1 h-0 whitespace-pre px-2"
+        className="invisible col-start-1 row-start-1 h-0 whitespace-pre px-1.5 xl:px-2"
       >
         {draft.text}
       </span>

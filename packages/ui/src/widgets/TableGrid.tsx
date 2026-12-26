@@ -318,10 +318,10 @@ export function TableGrid(props: TableGridProps): JSX.Element {
                   key={column.name}
                   scope="col"
                   className={cn(
-                    "border-e border-border px-2",
+                    "border-e border-border px-1.5 text-xs xl:px-2 xl:text-sm",
                     isNumberColumn(column) && "text-end",
                     // Still grows with its content; what is left goes to names and texts.
-                    isNarrowColumn(column) && "w-24",
+                    isNarrowColumn(column) && "w-20 xl:w-24",
                   )}
                 >
                   {fieldLabel(column)}

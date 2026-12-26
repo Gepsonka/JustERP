@@ -3,7 +3,7 @@
  * (issue #414): items by name, five rows, one corrected, one removed, saved.
  */
 import type { Page } from "@playwright/test";
-import { ORDER, orderFormView } from "../src/test/orderFixtures.js";
+import { ITEM, ORDER, orderFormView } from "../src/test/orderFixtures.js";
 import { expect, test } from "./hermetic.js";
 import { expectAccessible, expectNoSideScroll, installOrders } from "./order-backend.js";
 
@@ -114,4 +114,38 @@ test("a refused row says so once, at the cell", async ({ page }) => {
   await expect(page.getByRole("alert")).toHaveText("Row 2, Quantity: must not be negative.");
   await expect(page.locator("main")).not.toContainText("lines[1]");
   await expectAccessible(page, FORM);
+});
+
+test("typing goes on while the item search still runs, and Save waits for it", async ({ page }) => {
+  const backend = await installOrders(page, "light", { signedIn: true });
+  await showItemFirst(page);
+  // No answer before the test says so: as slow as a server can be.
+  let answer = (): void => undefined;
+  const answered = new Promise<void>((resolve) => (answer = resolve));
+  await page.route(`**/api/v1/resource/${ITEM}/search**`, async (route) => {
+    await answered;
+    await route.fallback();
+  });
+  await page.goto(`/app/${ORDER}/order-2`);
+  await page.getByLabel("Item row 1", { exact: true }).focus();
+  for (const keys of ["bolt", "Tab", "4", "Enter", "nut", "Tab", "10"]) {
+    await (/^[A-Z]/.test(keys) ? page.keyboard.press(keys) : page.keyboard.type(keys));
+  }
+
+  // Every key went where it belongs, and the names wait as they were typed.
+  await expect(page.getByLabel("Quantity row 1", { exact: true })).toHaveValue("4");
+  await expect(page.getByLabel("Quantity row 2", { exact: true })).toHaveValue("10");
+  await expect(page.getByLabel("Quantity row 2", { exact: true })).toBeFocused();
+  await expect(page.getByLabel("Item row 1", { exact: true })).toHaveText("bolt");
+
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByLabel("Quantity row 1", { exact: true })).toBeDisabled();
+  expect(backend.orders[1]?.lines).toEqual([]);
+  answer();
+
+  await expect(page.getByLabel("Unsaved changes")).toHaveCount(0);
+  expect(backend.orders[1]?.lines).toMatchObject([
+    { item: "item-bolt", qty: "4" },
+    { item: "item-nut", qty: "10" },
+  ]);
 });

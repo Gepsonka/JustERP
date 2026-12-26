@@ -157,7 +157,7 @@ function TableGridRowInner({
             >
               <CellBox narrow={isNarrowColumn(def)} width={width}>
                 {readOnly ? (
-                  <span className="block truncate px-2 py-2">
+                  <span className="block truncate px-1.5 py-2 xl:px-2">
                     <GridCellText
                       column={def}
                       value={value}
@@ -274,7 +274,7 @@ function CellBox({
   const style = width === undefined ? undefined : { minWidth: `${width / 16}rem` };
   if (narrow) return <div style={style}>{children}</div>;
   return (
-    <div style={style} className={width === undefined ? "min-w-32" : undefined}>
+    <div style={style} className={width === undefined ? "min-w-24 xl:min-w-32" : undefined}>
       <div className="w-0 min-w-full">{children}</div>
     </div>
   );

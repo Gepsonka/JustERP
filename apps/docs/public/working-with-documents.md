@@ -94,6 +94,12 @@ Orders, invoices and other documents have rows. You can enter them without
 the mouse. In the item column, type a part of the name; `Tab` takes the
 match and goes on to the next cell.
 
+You never have to wait for the search: keep typing, and the item is filled in
+as soon as it is found. If nothing or more than one item matches, your text
+stays in the cell and the cell is marked. Open it to choose, or press `Esc` to
+get the old item back. **Save** waits for searches that still run, and does
+not save while a cell is marked.
+
 | Key                    | What it does                                            |
 | ---------------------- | ------------------------------------------------------- |
 | `Tab`, `Shift+Tab`     | next or previous cell                                   |

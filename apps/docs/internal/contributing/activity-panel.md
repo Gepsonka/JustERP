@@ -64,8 +64,9 @@ documents, with the collapsed state persisted per user in `localStorage`
 
 ## Labels, titles and formats
 
-The server sends field names and stored values; it only leaves out
-bookkeeping fields such as `idx` and `parent_id`. The panel turns them into
+The server sends field names and stored values. It leaves out bookkeeping
+fields such as `idx` and `parent_id`, and record ids in fields that are no
+links (`sales_order_line`), since no client can show a title for them. The panel turns them into
 labels, record titles and formatted numbers, because the client already has
 the metadata in the user's language, the user's number format, and
 `loadLinkTitle` (`apps/web/src/views/linkTitles.ts`). That function reads
