@@ -102,8 +102,14 @@ movements do not fix it: they carry quantities, not money.
 **If the ledger has entries and nobody chose a currency**, for example because
 Accounting was used first, you can still choose one. The page says so. The
 existing amounts then count as being in the chosen currency, without
-conversion, and the choice is final. The same happens when you fill in the
-currency of the company instead: the next posting fixes it.
+conversion, and the choice is final. You can also fill in the currency of the
+company instead. It then applies, the next posting fixes it, and the settings
+accept no other one: to use another currency, change the currency of the company
+first.
+
+**A company that only bills in another currency** should set the base currency
+here before its first posting. Otherwise the **Currency** of the company also
+decides the currency of the books.
 
 ### When a company really changes its currency
 
@@ -120,19 +126,27 @@ tax twice.
 3. **Enter the closing balances** as one journal entry, converted at the rate
    your accountant or the law prescribes. Leave out what customers and
    suppliers owe on the open invoices, and put the difference on **Opening
-   balances**.
+   balances**. Also leave out prepayments that no invoice has used yet, from
+   customers and to suppliers, together with their bank money: they follow in
+   step 5.
 4. **Enter each open invoice again**, dated on the day of the changeover:
    - the same customer or supplier and due date, and the old invoice number in
-     **Source reference**;
+     **Source reference**. If the invoice is already overdue, use the day of the
+     changeover as the due date and keep the original one in **Remarks**;
    - one line with the amount still open, tax included, and **Opening balances**
      as its income or expense account;
    - no tax: it belongs to the old books. With a country pack, choose a tax
      category that adds none;
    - in the new currency at the converted amount, or, if it stays payable in
      another currency, in that one with the rate that gives the converted amount.
-5. **Check that Opening balances is zero** now. Post a rounding difference to
-   Exchange Gain/Loss.
-6. **Record payments** on these invoices as usual, with **Register payment**.
+5. **Enter each unused prepayment** as a payment dated on the day of the
+   changeover, without an allocation: **Receive** from a customer, **Pay** to a
+   supplier. It goes to the advance account in Payment Settings. When the invoice
+   comes, cancel and amend the payment and allocate it to the invoice; the period
+   of the changeover must be open for that.
+6. **Check the balances** now: Opening balances is zero, and the bank matches the
+   closing balance. Post a rounding difference to Exchange Gain/Loss.
+7. **Record payments** on these invoices as usual, with **Register payment**.
 
 Do not send the re-entered invoices to anybody: the original with its number
 stays the valid one. A journal entry cannot replace step 4, because its lines
