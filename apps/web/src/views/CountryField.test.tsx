@@ -57,7 +57,8 @@ describe("CountryField", () => {
     const trigger = await screen.findByRole("combobox", { name: "Country" });
     await userEvent.click(trigger);
     const options = await screen.findAllByRole("option");
-    expect(options[0]).toHaveTextContent("Németország · országcsomag");
+    expect(options[0]).toHaveTextContent("Nincs érték");
+    expect(options[1]).toHaveTextContent("Németország · országcsomag");
     const hungary = screen.getByRole("option", { name: "Magyarország" });
     expect(hungary).not.toHaveTextContent("országcsomag");
     expect(screen.getByRole("option", { name: "Afganisztán" })).toBeVisible();

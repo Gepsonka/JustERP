@@ -596,6 +596,25 @@ async def test_update_mode_matches_by_key(seed: dict[str, Any]) -> None:
     }
     assert phones["acme@example.com"] == "+100"
 
+    # An empty cell keeps the value: it is no request to empty the field (#449).
+    blank_csv = b"Email,Phone,Name\nacme@example.com,,Renamed\n"
+    blank_id = (await _upload(app, blank_csv, "b.csv")).json()["job"]["id"]
+    run = await _request(
+        app,
+        "POST",
+        f"{IMPORT}/{blank_id}/run",
+        json={
+            "column_mapping": {"Email": "email", "Phone": "phone", "Name": "widget_name"},
+            "mode": "update",
+            "key_field": "email",
+        },
+    )
+    assert run.json()["summary"]["updated"] == 1, run.text
+    listed = await _request(app, "GET", "/api/v1/resource/t99.Widget")
+    assert {(item["widget_name"], item["phone"]) for item in listed.json()["items"]} >= {
+        ("Renamed", "+100")
+    }
+
 
 @pytest.mark.parametrize("field", ["docstatus", "workflow_state"])
 @pytest.mark.parametrize("mode", ["create", "update"])

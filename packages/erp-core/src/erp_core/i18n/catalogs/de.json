@@ -125,6 +125,7 @@
   "problem.invitations_unsafe": "Einladung nicht erlaubt",
   "problem.http_error": "Anfrage fehlgeschlagen",
   "error.code.required": "Dieses Feld ist erforderlich.",
+  "error.code.must_not_be_empty": "Darf nicht leer sein: {fields}.",
   "error.code.invalid": "Dieser Wert ist ungültig.",
   "error.code.not_found": "Nicht gefunden.",
   "error.code.forbidden": "Dir fehlt der {right}-Zugriff auf {entity}.",

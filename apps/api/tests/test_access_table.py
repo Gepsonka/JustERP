@@ -405,7 +405,7 @@ async def test_emptying_a_cell_needs_the_right_to_change_it(
 ) -> None:
     """``null`` in a column or custom field is a write like any other.
 
-    ``rate`` cannot be empty: it goes back to its default, under the same rule.
+    ``rate`` cannot be empty and is refused, but only to those who may write it.
     A grant for level 1 alone writes nothing, as for other values.
     """
     if who == _WRITES_LEVEL_1:
@@ -424,10 +424,16 @@ async def test_emptying_a_cell_needs_the_right_to_change_it(
         assert refused.status_code == 400, (name, refused.text)
         assert [item["field"] for item in refused.json()["errors"]] == [f"lines[0].{name}"]
         assert await _cells(world, row_id) == _CELLS
+    if "rate" in writable:
+        refused = await empty("rate")
+        assert refused.status_code == 422, refused.text
+        assert [item["field"] for item in refused.json()["errors"]] == ["lines[0].rate"]
+        assert await _cells(world, row_id) == _CELLS
+    writable = tuple(name for name in writable if name != "rate")
     saved = await empty(*writable, added=1 if writable else 0)
     assert saved.status_code == 200, saved.text
     # What the user cannot write stays, hidden custom fields among them.
-    emptied = {name: 5 if name == "rate" else None for name in writable}
+    emptied = dict.fromkeys(writable)
     assert await _cells(world, row_id) == {**_CELLS, **emptied}
     for line in saved.json()["lines"][1:]:
         assert {name: line[name] for name in writable} == emptied

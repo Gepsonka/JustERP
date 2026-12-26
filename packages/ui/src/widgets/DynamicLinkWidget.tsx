@@ -1,4 +1,4 @@
-import { type WidgetProps, fieldLabel } from "@justerp/engine";
+import { type WidgetProps, fieldLabel, needsValue } from "@justerp/engine";
 import type { JSX } from "react";
 import {
   Select,
@@ -130,7 +130,7 @@ function DynamicLinkField(props: WidgetProps & DynamicLinkWidgetExtra): JSX.Elem
             describedBy={describedBy}
             fieldName={def.name}
             fieldLabel={fieldLabel(def)}
-            required={def.required}
+            required={needsValue(def)}
             locked={locked || selectedTarget === ""}
             readOnly={props.readOnly}
             disabled={props.disabled}

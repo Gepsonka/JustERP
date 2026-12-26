@@ -18,7 +18,18 @@
 # one here. Passwords
 # are the local-dev defaults of the migrations and .env.example: change them
 # for anything reachable from another machine.
+# A name lookup whose packet gets lost is repeated after 1 second, not after
+# the usual 5, which is as long as the services wait for each other. Podman on
+# Ubuntu 24.04 loses lookups when a container starts or stops, `compose run`
+# included: its name server (aardvark-dns before 1.11) drops them while it
+# reloads, and its network (netavark before 1.9) can change its address when a
+# one-shot container goes, which leaves the others without names for some 8
+# seconds.
+x-resolver: &resolver
+  dns_opt: ["timeout:1", "attempts:5"]
+
 x-backend: &backend
+  <<: *resolver
   build:
     context: .
     dockerfile: apps/api/Dockerfile
@@ -125,6 +136,7 @@ services:
   # #362), created and migrated by `erp db migrate` from db/identity/;
   # it never migrates itself and connects to nothing else.
   auth:
+    <<: *resolver
     build:
       context: .
       dockerfile: apps/auth/Dockerfile
@@ -154,6 +166,7 @@ services:
         condition: service_completed_successfully
 
   web:
+    <<: *resolver
     build:
       context: .
       dockerfile: apps/web/Dockerfile

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { decimalFromNumber, decimalToString, parseDecimal } from "./expressions/decimal.js";
 import { fieldLabel } from "./labels.js";
-import type { EntityMeta } from "./types.js";
+import type { EntityMeta, FieldDef } from "./types.js";
 
 /** What the form says about a value it cannot accept. */
 export interface SchemaMessages {
@@ -134,6 +134,16 @@ function buildFieldSchema(f: EntityMeta["fields"][number], text: SchemaMessages)
       break;
   }
   return field;
+}
+
+/**
+ * Whether the form marks a field as needed and offers no way to empty it. That
+ * is more than `required`: a field with a default may be left out of a new
+ * document, and still not be emptied. The schema therefore lets such a field
+ * pass, and the server names it if it was emptied. A `check` always has a value.
+ */
+export function needsValue(def: FieldDef): boolean {
+  return def.required === true || (def.needs_value === true && def.type !== "check");
 }
 
 export function buildZodSchema(

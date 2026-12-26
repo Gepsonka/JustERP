@@ -71,6 +71,8 @@ jobs:
             --set publicUrl=https://erp.example.com)
           echo "$out" | grep -q "kind: HorizontalPodAutoscaler"
           echo "$out" | grep -q "name: justerp-auth"
+          # api, auth, migrate and the four worker pools repeat a lost name lookup quickly (#510).
+          test "$(echo "$out" | grep -c "dnsConfig:")" -eq 7
           echo "$out" | grep -q 'JWT_ISS: "https://erp.example.com/auth"'
           echo "$out" | grep -q 'JWT_JWKS_URL: "http://justerp-auth:8001/auth/jwks"'
           echo "$out" | grep -q 'AUTH_INTERNAL_URL: "http://justerp-auth-internal:8002"'

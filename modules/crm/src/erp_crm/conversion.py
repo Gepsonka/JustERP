@@ -236,7 +236,7 @@ async def convert_lead_documents(
 
 
 def _drop_none(values: dict[str, Any]) -> dict[str, Any]:
-    """Drop unset optionals: the write model rejects explicit nulls."""
+    """Drop unset optionals: ``null`` would keep a field empty instead of giving it its default."""
     return {key: value for key, value in values.items() if value is not None}
 
 

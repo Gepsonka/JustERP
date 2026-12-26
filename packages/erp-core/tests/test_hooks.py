@@ -56,6 +56,10 @@ class FakeHookContext(HookContext):
         return frozenset()
 
     @property
+    def emptied_fields(self) -> frozenset[str]:
+        return frozenset()
+
+    @property
     def amended_from(self) -> Mapping[str, Any] | None:
         return None
 

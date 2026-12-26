@@ -63,12 +63,13 @@ import logging
 import re
 import threading
 from collections import OrderedDict
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from typing import Annotated, Any, Final
 from uuid import UUID
 
 import asyncpg
 from pydantic import BaseModel, ConfigDict, Field, WithJsonSchema
+from pydantic.json_schema import SkipJsonSchema
 from pydantic.types import GetPydanticSchema
 from pydantic_core import core_schema
 
@@ -277,8 +278,16 @@ class CompiledField(BaseModel):
     allow_on_submit: bool = False
     personal_data: bool = False
     server_default: bool = False
+    #: Not ``required``, and yet not to be emptied: its column always holds a
+    #: value and nothing in its type says "empty" (:func:`_needs_value`). The
+    #: form marks it like a required field; a new document may still leave it
+    #: out, because a default or a hook fills it.
+    needs_value: bool = False
     in_list_view: bool = False
     in_filter: bool = False
+    #: The column always holds a value. For the write path only: clients get
+    #: what follows from it, ``needs_value``.
+    not_null: SkipJsonSchema[bool] = Field(default=False, exclude=True)
 
 
 class CompiledView(BaseModel):
@@ -514,9 +523,20 @@ def _validate_custom_field(payload: Mapping[str, Any], *, source: str) -> dict[s
     return definition
 
 
+def _needs_value(*, optional: bool, not_null: bool, default: Any) -> bool:
+    """Whether an ``optional`` field (writable, not required) cannot be emptied (issue #449).
+
+    A column that always holds a value has no NULL. If its default is the
+    empty value of its type (0, off, no text), emptying stores that. Any
+    other default, and no default at all, leaves nothing that means "empty".
+    """
+    return not_null and optional and (default is None or bool(default))
+
+
 def _child_column_defs(
     field_rows: Sequence[Mapping[str, Any]],
     definition_fields: Mapping[str, Mapping[str, Any]],
+    not_null: Collection[str] = (),
 ) -> list[dict[str, JsonValue]]:
     """Simplified column definitions for one child entity's rows.
 
@@ -547,6 +567,12 @@ def _child_column_defs(
             entry["target"] = target
         if bool(raw.get("server_default", False)):
             entry["server_default"] = True
+        if _needs_value(
+            optional=not (row["required"] or row["read_only"]),
+            not_null=name in not_null,
+            default=_coerce_json(row.get("default_val")),
+        ):
+            entry["needs_value"] = True
         defs.append(entry)
     return defs
 
@@ -802,6 +828,7 @@ def compile_entity_document(
     module_order: Sequence[str] | None = None,
     skip_customization_ids: Sequence[Any] | None = None,
     workflow: Mapping[str, Any] | None = None,
+    not_null: Collection[str] = (),
 ) -> CompiledEntity:
     """Compile one entity from raw ``meta`` rows (pure: no I/O).
 
@@ -934,6 +961,13 @@ def compile_entity_document(
         working["fields"] = enriched
 
     row_by_name: dict[str, Mapping[str, Any]] = {str(row["fieldname"]): row for row in fields}
+    defaults: dict[str, Any] = {
+        str(item["name"]): default_overrides.get(
+            str(item["name"]),
+            _coerce_json(row_by_name.get(str(item["name"]), {}).get("default_val")),
+        )
+        for item in working["fields"]
+    }
     compiled_fields = [
         CompiledField(
             name=str(item["name"]),
@@ -949,10 +983,7 @@ def compile_entity_document(
                     row_by_name.get(str(item["name"]), {}).get("unique_field", False),
                 )
             ),
-            default=default_overrides.get(
-                str(item["name"]),
-                _coerce_json(row_by_name.get(str(item["name"]), {}).get("default_val")),
-            ),
+            default=defaults[str(item["name"])],
             options=_coerce_json(item.get("options")) or None,
             target=item.get("target") if isinstance(item.get("target"), str) else None,
             ignore_user_permissions=bool(item.get("ignore_user_permissions", False)),
@@ -966,6 +997,12 @@ def compile_entity_document(
             allow_on_submit=bool(item.get("allow_on_submit", False)),
             personal_data=bool(item.get("personal_data", False)),
             server_default=bool(item.get("server_default", False)),
+            needs_value=_needs_value(
+                optional=not (item.get("required") or item.get("read_only")),
+                not_null=str(item["name"]) in not_null,
+                default=defaults[str(item["name"])],
+            ),
+            not_null=str(item["name"]) in not_null,
             in_list_view=bool(item.get("in_list_view", False)),
             in_filter=bool(item.get("in_filter", False)),
         )
@@ -1510,6 +1547,22 @@ def _table_targets(definition: Mapping[str, Any]) -> set[str]:
     return targets
 
 
+async def _fetch_not_null_columns(
+    connection: EngineConnection, tables: Iterable[str]
+) -> dict[str, frozenset[str]]:
+    """The columns that always hold a value, per ``schema.table``."""
+    columns: dict[str, set[str]] = {}
+    for row in await connection.fetch(
+        "select t.name as table_name, a.attname as column_name"
+        " from unnest($1::text[]) as t(name)"
+        " join pg_attribute a on a.attrelid = to_regclass(t.name)"
+        " where a.attnum > 0 and not a.attisdropped and a.attnotnull",
+        sorted(set(tables)),
+    ):
+        columns.setdefault(str(row["table_name"]), set()).add(str(row["column_name"]))
+    return {table: frozenset(names) for table, names in columns.items()}
+
+
 async def _fetch_child_columns(
     connection: EngineConnection,
     *,
@@ -1540,18 +1593,20 @@ async def _fetch_child_columns(
                 targets.add(target)
     if not targets:
         return {}
-    child_entities = {
-        str(row["key"]): _coerce_json(row.get("definition")) or {}
-        for row in await connection.fetch(
-            "select key, definition from meta.entity where key = any($1) and is_active",
-            sorted(targets),
-        )
-    }
+    child_entities: dict[str, Any] = {}
+    tables: dict[str, str] = {}
+    for row in await connection.fetch(
+        "select key, table_name, definition from meta.entity where key = any($1) and is_active",
+        sorted(targets),
+    ):
+        child_entities[str(row["key"])] = _coerce_json(row.get("definition")) or {}
+        tables[str(row["key"])] = str(row["table_name"])
     if not child_entities:
         return {}
+    not_null = await _fetch_not_null_columns(connection, tables.values())
     rows_by_entity: dict[str, list[dict[str, Any]]] = {key: [] for key in child_entities}
     for row in await connection.fetch(
-        "select entity_key, fieldname, fieldtype, label, required, read_only, options"
+        "select entity_key, fieldname, fieldtype, label, required, read_only, options, default_val"
         " from meta.field where entity_key = any($1) and is_active"
         " order by created_at, fieldname",
         sorted(child_entities),
@@ -1565,7 +1620,9 @@ async def _fetch_child_columns(
             for item in raw_fields
             if isinstance(item, Mapping) and isinstance(item.get("name"), str)
         }
-        columns[key] = _child_column_defs(rows_by_entity.get(key, []), definition_fields)
+        columns[key] = _child_column_defs(
+            rows_by_entity.get(key, []), definition_fields, not_null.get(tables[key], frozenset())
+        )
     return columns
 
 
@@ -1744,6 +1801,8 @@ async def get_compiled_entity(
         " where entity_key = $1 and is_active",
         entity_key,
     )
+    table_name = str(entity_row["table_name"])
+    not_null = await _fetch_not_null_columns(connection, [table_name])
     document = compile_entity_document(
         entity=_row_dict(entity_row),
         fields=field_rows,
@@ -1755,6 +1814,7 @@ async def get_compiled_entity(
         child_columns=child_columns,
         module_order=order,
         workflow=_row_dict(workflow_row) if workflow_row is not None else None,
+        not_null=not_null.get(table_name, frozenset()),
     )
     etag = compute_etag(version=version, fingerprint=fingerprint)
     with _cache_lock:
