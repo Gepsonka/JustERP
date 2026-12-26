@@ -2448,9 +2448,11 @@ async def test_features_are_tenant_scoped(seed: dict[str, Any]) -> None:
     nobody enabled. Neither body nor validator leaks a tenant id, and
     each tenant's ETag round-trips independently.
     """
+    from erp_core.modules.features import get_feature_manifests, get_feature_registry
     from erp_core.modules.manifest import ModuleManifest
     from erp_core.modules.registration import Module, ModuleEntry
     from erp_core.registries import build_engine_registries
+    from erp_core.services import get_service_registry
 
     class CourierModule(Module):
         name = "courier"
@@ -2458,6 +2460,8 @@ async def test_features_are_tenant_scoped(seed: dict[str, Any]) -> None:
         def register(self, ctx: Any) -> None:
             ctx.features.provide("post.send")
 
+    # Building registries publishes them process-wide: put back what was there.
+    previous = (get_feature_registry(), get_feature_manifests(), get_service_registry())
     registries = await build_engine_registries(
         {
             "courier": ModuleEntry(
@@ -2545,9 +2549,9 @@ async def test_features_are_tenant_scoped(seed: dict[str, Any]) -> None:
         )
         from erp_core.services import set_service_registry
 
-        set_feature_registry(None)
-        set_feature_manifests(None)
-        set_service_registry(None)
+        set_feature_registry(previous[0])
+        set_feature_manifests(previous[1])
+        set_service_registry(previous[2])
         invalidate_feature_cache()
 
 
