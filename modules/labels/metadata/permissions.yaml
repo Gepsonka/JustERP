@@ -3,8 +3,10 @@
 #
 # Printing needs `print` on LabelTemplate *and* `read` and `print` on the
 # document itself: the grant here opens the feature, it never widens access to
-# documents. Tenant Admin and Stock Manager manage templates and stock; `write`
-# on LabelTemplate also shows the print log of everybody.
+# documents. That is why the user roles of the other areas are listed: without
+# them only managers could print. Tenant Admin and Stock Manager manage
+# templates and stock; `write` on LabelTemplate also shows the print log of
+# everybody.
 permissions:
   - entity: labels.LabelStock
     role: Tenant Admin
@@ -24,6 +26,26 @@ permissions:
     delete: true
     export: true
     print: true
+  - entity: labels.LabelStock
+    role: Stock User
+    permlevel: 0
+    read: true
+  - entity: labels.LabelStock
+    role: Purchase Manager
+    permlevel: 0
+    read: true
+  - entity: labels.LabelStock
+    role: Purchase User
+    permlevel: 0
+    read: true
+  - entity: labels.LabelStock
+    role: Sales Manager
+    permlevel: 0
+    read: true
+  - entity: labels.LabelStock
+    role: Sales User
+    permlevel: 0
+    read: true
   - entity: labels.LabelStock
     role: All
     permlevel: 0
@@ -45,6 +67,31 @@ permissions:
     create: true
     delete: true
     export: true
+    print: true
+  - entity: labels.LabelTemplate
+    role: Stock User
+    permlevel: 0
+    read: true
+    print: true
+  - entity: labels.LabelTemplate
+    role: Purchase Manager
+    permlevel: 0
+    read: true
+    print: true
+  - entity: labels.LabelTemplate
+    role: Purchase User
+    permlevel: 0
+    read: true
+    print: true
+  - entity: labels.LabelTemplate
+    role: Sales Manager
+    permlevel: 0
+    read: true
+    print: true
+  - entity: labels.LabelTemplate
+    role: Sales User
+    permlevel: 0
+    read: true
     print: true
   - entity: labels.LabelTemplate
     role: All

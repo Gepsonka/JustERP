@@ -65,11 +65,14 @@ def test_stretch_keeps_both_margins() -> None:
     }
     for width, height in ((50, 30), (100, 150)):
         top, bottom, left, right = lay_out(element, size=stock(width, height)).groups[0]
-        assert isinstance(top, Rect) and isinstance(bottom, Rect) and isinstance(right, Rect)
+        assert isinstance(top, Rect)
+        assert isinstance(bottom, Rect)
+        assert isinstance(right, Rect)
         assert (top.x, top.y, top.width) == (2, 1, width - 5)
         assert bottom.y + bottom.height == pytest.approx(height - 4)
         assert right.x + right.width == pytest.approx(width - 3)
-        assert isinstance(left, Rect) and left.height == height - 5
+        assert isinstance(left, Rect)
+        assert left.height == height - 5
 
 
 def test_landscape_lays_out_on_the_turned_label() -> None:
@@ -80,8 +83,10 @@ def test_landscape_lays_out_on_the_turned_label() -> None:
 def test_line_follows_its_longer_side() -> None:
     [[across]] = lay_out({"type": "line", "width": 20, "thickness": 0.4}).groups
     [[down]] = lay_out({"type": "line", "height": 20, "thickness": 0.4}).groups
-    assert isinstance(across, Rect) and (across.width, across.height) == (20, 0.4)
-    assert isinstance(down, Rect) and (down.width, down.height) == (0.4, 20)
+    assert isinstance(across, Rect)
+    assert (across.width, across.height) == (20, 0.4)
+    assert isinstance(down, Rect)
+    assert (down.width, down.height) == (0.4, 20)
 
 
 FIELD = {"type": "field", "value": "doc.name", "width": 30, "height": 12, "font_size": 12}
@@ -110,7 +115,8 @@ def test_text_without_shrinking_is_cut_and_reported() -> None:
     label = lay_out(FIELD, "Hatlapfejű csavar, horganyzott")
     assert codes(label) == [("overflow", "warning")]
     [line] = lines(label)
-    assert line.endswith("…") and line.startswith("Hatlapfejű")
+    assert line.endswith("…")
+    assert line.startswith("Hatlapfejű")
     assert text_width(line, bold=False) * 12 * MM_PER_POINT <= 30.01
 
 
@@ -119,7 +125,8 @@ def test_text_wraps_at_words() -> None:
     assert lines(label) == ["Hatlapfejű", "csavar"]
     assert codes(label) == []
     first, second = (item for group in label.groups for item in group)
-    assert isinstance(first, Text) and isinstance(second, Text)
+    assert isinstance(first, Text)
+    assert isinstance(second, Text)
     assert second.baseline > first.baseline
 
 

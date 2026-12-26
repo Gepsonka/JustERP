@@ -17,6 +17,7 @@ Who may do what:
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 from datetime import datetime
 from typing import Annotated, Any, Literal
@@ -111,6 +112,9 @@ class TemplateOut(BaseModel):
     #: One label per line of the document instead of one per document.
     per_row: bool
     problem: str | None = None
+    #: Whether the caller may print labels of this entity at all. A rule for
+    #: own documents counts as yes; the document itself decides later.
+    can_print: bool
 
 
 class TemplateDetail(TemplateOut):
@@ -277,7 +281,7 @@ class FileOut(BaseModel):
 # -- Templates ------------------------------------------------------------------
 
 
-def _summary(template: Template) -> dict[str, Any]:
+async def _summary(engine: EngineHandle, template: Template) -> dict[str, Any]:
     return {
         "key": template.key,
         "title": template.title,
@@ -287,12 +291,21 @@ def _summary(template: Template) -> dict[str, Any]:
         "disabled": template.disabled,
         "per_row": bool(template.definition.rows),
         "problem": template.problem,
+        "can_print": await _can_print(engine, template.entity),
     }
 
 
-def _detail(template: Template) -> TemplateDetail:
+async def _can_print(engine: EngineHandle, entity: str) -> bool:
+    own = {"owner_id": str(engine.user_id)}
+    for key in (LABEL_TEMPLATE, entity):
+        if not may_print(engine, await permission_bundle(engine, key), key, own):
+            return False
+    return True
+
+
+async def _detail(engine: EngineHandle, template: Template) -> TemplateDetail:
     return TemplateDetail(
-        **_summary(template),
+        **await _summary(engine, template),
         definition=template.definition,
         row_id=template.row_id,
         version=template.version,
@@ -305,19 +318,22 @@ async def list_templates(
     _ctx: MayRead, engine: Engine, entity: str | None = None
 ) -> list[TemplateOut]:
     """Label templates, shipped ones included; ``entity`` narrows them."""
-    return [TemplateOut(**_summary(item)) for item in await load_templates(engine, entity=entity)]
+    return [
+        TemplateOut(**await _summary(engine, item))
+        for item in await load_templates(engine, entity=entity)
+    ]
 
 
 @router.get("/templates/{key}")
 async def get_template(_ctx: MayRead, engine: Engine, key: str) -> TemplateDetail:
     """One template with its content; the tenant's changes are applied."""
-    return _detail(await load_template(engine, key))
+    return await _detail(engine, await load_template(engine, key))
 
 
 @router.post("/templates", status_code=201)
 async def create_template(_ctx: MayEdit, engine: Engine, body: TemplateIn) -> TemplateDetail:
     """Create a template of the tenant's own."""
-    return _detail(await _save(engine, None, body))
+    return await _detail(engine, await _save(engine, None, body))
 
 
 @router.put("/templates/{key}")
@@ -325,7 +341,7 @@ async def update_template(
     _ctx: MayEdit, engine: Engine, key: str, body: TemplateIn
 ) -> TemplateDetail:
     """Save a template. Of a shipped one only the differences are kept."""
-    return _detail(await _save(engine, key, body))
+    return await _detail(engine, await _save(engine, key, body))
 
 
 async def _save(engine: EngineHandle, key: str | None, body: TemplateIn) -> Template:
@@ -427,7 +443,7 @@ async def _newest(engine: EngineHandle, reader: Reader, entity: str) -> UUID | N
         raise errors.NotFound(f"Unknown entity {entity!r}")
     try:
         documents = await list_all(
-            engine, entity, names=["id", "owner_id"], order_by="modified_at desc", limit=1
+            engine, entity, names=["id", "owner_id"], order_by="-modified_at", limit=1
         )
     except errors.PermissionDenied:
         return None
@@ -469,7 +485,7 @@ async def list_rows(_ctx: MayPrint, engine: Engine, body: RowsIn) -> RowsOut:
     if len(ids) > MAX_ROWS or len(rows) > MAX_ROWS:
         raise errors.ValidationError(
             f"more than {MAX_ROWS} different labels: narrow the list with a filter",
-            code="labels_too_many_rows",
+            code="labels.error.too_many_rows",
             params={"limit": MAX_ROWS},
         )
     return RowsOut(
@@ -545,7 +561,7 @@ async def print_labels(
         raise errors.ValidationError(
             f"{len(problems)} label(s) cannot be printed, first {prepared.rows[row].title}:"
             f" {issue.code}",
-            code="labels_not_printable",
+            code="labels.error.not_printable",
             params={"count": len(problems), "title": prepared.rows[row].title},
             field_errors=[
                 {"field": f"rows.{row}", "message": f"{issue.element}: {issue.code}"}
@@ -701,7 +717,7 @@ async def get_file(_ctx: MayPrint, engine: Engine, job_id: UUID) -> FileOut:
         engine,
         modules=await enabled_modules(engine),
         entity_key=row["entity_key"],
-        sources=row["sources"],
+        sources=json.loads(row["sources"]),
     ):
         raise errors.NotFound("Label file not found")
     settings = s3_settings_from_env()

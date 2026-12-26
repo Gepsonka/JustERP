@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=../../../../schemas/entity.schema.json
 # Label stock (issue #90): the physical labels, as measured with a ruler. A
 # roll feeds a label printer; a sheet is a page with a grid of labels. The
-# `validate` hook (erp_labels.hooks) checks that the grid fits the page.
+# `validate` hook (erp_labels.store) checks that the grid fits the page.
 entity: LabelStock
 module: labels
 table: labels.label_stock

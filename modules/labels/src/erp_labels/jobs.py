@@ -69,6 +69,7 @@ PRINT_JOB: Final = Table(
         "deleted_at",
     ),
 )
+_JSON_COLUMNS: Final = ("sources", "warnings", "pinned")
 register_document_rules(PRINT_JOB, lifecycle=True, version=True)
 audit_table(PRINT_JOB)
 
@@ -110,6 +111,7 @@ async def insert_job(
         PRINT_JOB,
         {
             **values,
+            **{name: json.dumps(values[name]) for name in _JSON_COLUMNS},
             "name": f"LABELS-{uuid4().hex}",
             "requested_by": user_id,
             "status": "queued",
@@ -135,7 +137,7 @@ async def _finish(connection: Any, job_id: UUID, tenant_id: UUID, values: dict[s
         job_id,
         {
             **values,
-            "pinned": {},
+            "pinned": "{}",
             "finished_at": NOW,
             "modified_at": NOW,
             "version": Increment(1),
@@ -173,9 +175,7 @@ async def print_labels(event: WorkerEvent, ctx: Any) -> dict[str, Any]:
     if job is None:
         logger.info("label print job %s is already taken or finished", job_id)
         return {"skipped": "already_claimed"}
-    pinned = job["pinned"]
-    if isinstance(pinned, str):
-        pinned = json.loads(pinned)
+    pinned = json.loads(job["pinned"])
     output = str(job["format"])
     try:
         # Rendering is pure computation: off the event loop, so the worker

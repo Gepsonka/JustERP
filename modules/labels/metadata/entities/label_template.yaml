@@ -6,7 +6,7 @@
 #   ("inventory.item") and `content` holds only the differences, so an update
 #   of the module still reaches the tenant. Deleting the row resets it.
 #
-# The `validate` hook (erp_labels.hooks) checks `content` on every write path.
+# The `validate` hook (erp_labels.store) checks `content` on every write path.
 entity: LabelTemplate
 module: labels
 table: labels.label_template

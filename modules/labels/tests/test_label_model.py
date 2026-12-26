@@ -34,7 +34,7 @@ def test_sheet_grid_must_fit_the_page() -> None:
         a4_grid(columns=4)
     with pytest.raises(errors.ValidationError, match="the sheet is 297 mm high"):
         a4_grid(rows=8)
-    with pytest.raises(errors.ValidationError, match="the sheet is 279.4 mm high"):
+    with pytest.raises(errors.ValidationError, match=r"the sheet is 279\.4 mm high"):
         a4_grid(page_size="Letter")
 
 

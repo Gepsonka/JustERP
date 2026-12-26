@@ -8,18 +8,27 @@ paper, not what the code meant to write.
 from __future__ import annotations
 
 import io
+import json
 import os
 import re
 import uuid
+from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
 import asyncpg
 import httpx
 import zxingcpp
+from erp_core.db import engine_transaction_for_job, get_pool
 from erp_core.deps import RequestContext, get_request_context
+from erp_core.events import WorkerEvent
+from erp_core.metadata.compiler import invalidate_all_cached
+from erp_core.permissions import RIGHTS
 from erp_core.testing import create_app, create_identity_user, delete_identity_user
+from erp_labels.jobs import PRINT_EVENT, print_labels
 from erp_labels.model import Definition, Stock, parse_definition, parse_stock
+from erp_labels.store import seed_stock
+from erp_worker.runner import HandlerContext
 from fastapi import FastAPI
 from PIL import Image, ImageDraw
 from pypdf import PdfReader
@@ -94,7 +103,7 @@ def _unpack_rows(data: str, row_digits: int) -> list[str]:
 def read_zpl(data: bytes) -> list[tuple[Image.Image, int]]:
     """Every format of a file as the printed picture and its quantity."""
     out = []
-    for body in re.findall(r"\^XA(.*?)\^XZ", data.decode("ascii"), re.S):
+    for body in re.findall(r"\^XA(.*?)\^XZ", data.decode("ascii"), re.DOTALL):
         width = int(re.search(r"\^PW(\d+)", body).group(1))  # type: ignore[union-attr]
         height = int(re.search(r"\^LL(\d+)", body).group(1))  # type: ignore[union-attr]
         image = Image.new("1", (width, height), 1)
@@ -268,7 +277,7 @@ async def drop_tenant(admin: asyncpg.Connection, tenant_id: UUID) -> None:
         "core.role",
         "audit.change_log",
     ):
-        await admin.execute(f"DELETE FROM {table} WHERE tenant_id = $1", tenant_id)
+        await admin.execute(f"DELETE FROM {table} WHERE tenant_id = $1", tenant_id)  # noqa: S608 -- fixed names above
     for user in users:
         await admin.execute('DELETE FROM core."user" WHERE id = $1', user["id"])
         await delete_identity_user(admin, user["id"])
@@ -299,3 +308,149 @@ async def call(
     if status is not None:
         assert response.status_code == status, response.text
     return response.json() if response.content else None
+
+
+@dataclass
+class Shop:
+    """A tenant with stock data; ids are strings as the API returns them."""
+
+    admin_connection: asyncpg.Connection
+    tenant_id: UUID
+    boss: dict[str, Any]
+    worker: dict[str, Any]
+    items: list[str]
+    warehouses: list[str]
+    entry: str
+    lines: list[str]
+    #: Stock id by seed key.
+    stocks: dict[str, str]
+
+    async def customize(self, target: str, kind: str, payload: dict[str, Any]) -> None:
+        """Store a customization of this tenant."""
+        await self.admin_connection.execute(
+            "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
+            " VALUES ($1, $2, $3, $4::jsonb)",
+            self.tenant_id,
+            target,
+            kind,
+            json.dumps(payload),
+        )
+        invalidate_all_cached()
+
+    async def hide_field(self, entity: str, field: str) -> None:
+        """Raise a field to a level nobody holds."""
+        await self.customize(
+            entity, "property_override", {"field": field, "property": "permlevel", "value": 5}
+        )
+
+    async def set_rights(
+        self, entity: str, role: str, *rights: str, if_owner: bool = False
+    ) -> None:
+        """Replace the rights of a role on an entity in this tenant."""
+        await self.customize(
+            entity,
+            "permission_rule",
+            {
+                "entity": entity,
+                "role": role,
+                "if_owner": if_owner,
+                **{right: right in rights for right in RIGHTS},
+            },
+        )
+
+    async def hide_rows(self, entity: str, role: str, condition: dict[str, Any]) -> None:
+        """Let a role see only the documents that match."""
+        await self.customize(
+            entity,
+            "record_rule",
+            {"entity": entity, "roles": [role], "apply_to": ["read"], "filter": condition},
+        )
+
+    def request(self, **changes: Any) -> dict[str, Any]:
+        """A print request for the first item on the 50 x 30 roll."""
+        return {
+            "entity": "inventory.Item",
+            "template": "inventory.item",
+            "stock_id": self.stocks["roll-50x30"],
+            "rows": [{"document_id": self.items[0], "copies": 1}],
+            **changes,
+        }
+
+
+async def make_shop(admin: asyncpg.Connection, tag: str) -> Shop:
+    """A tenant with an admin, a stock user, two items and one stock entry."""
+    tenant_id = await add_tenant(admin, tag)
+    boss = await add_member(admin, tenant_id, "Tenant Admin")
+    worker = await add_member(admin, tenant_id, "Stock User")
+    async with admin.transaction():
+        await seed_stock(admin, tenant_id=tenant_id)
+    resource = "/api/v1/resource/inventory"
+
+    async def create(entity: str, values: dict[str, Any]) -> dict[str, Any]:
+        created: dict[str, Any] = await call(
+            boss, "POST", f"{resource}.{entity}", status=201, json=values
+        )
+        return created
+
+    warehouses = [
+        (await create("Warehouse", {"warehouse_name": f"{name} {tag}"}))["id"]
+        for name in ("Átvevő", "Belső")
+    ]
+    items = [
+        (await create("Item", {"item_code": code, "item_name": f"{name} {tag}", "uom": "db"}))["id"]
+        for code, name in (("CSAV-1", "Tűzőkapocs"), ("ANYA-2", "Őszi űrszelvény"))
+    ]
+    entry = await create(
+        "StockEntry",
+        {
+            "entry_type": "Receipt",
+            "posting_date": "2026-12-20",
+            "lines": [
+                {"item": items[0], "qty": "3", "target_warehouse": warehouses[0]},
+                {"item": items[1], "qty": "2.5", "target_warehouse": warehouses[1]},
+            ],
+        },
+    )
+    full = await call(boss, "GET", f"{resource}.StockEntry/{entry['id']}", status=200)
+    rows = await admin.fetch(
+        "SELECT id, seed_key FROM labels.label_stock WHERE tenant_id = $1", tenant_id
+    )
+    return Shop(
+        admin_connection=admin,
+        tenant_id=tenant_id,
+        boss=boss,
+        worker=worker,
+        items=items,
+        warehouses=warehouses,
+        entry=entry["id"],
+        lines=[line["id"] for line in full["lines"]],
+        stocks={row["seed_key"]: str(row["id"]) for row in rows},
+    )
+
+
+async def run_job(tenant_id: UUID, job_id: str) -> dict[str, Any]:
+    """Let the worker handle a queued job, in a transaction like the real one."""
+    event = WorkerEvent(
+        event_id=uuid.uuid4(),
+        tenant_id=tenant_id,
+        event_type=PRINT_EVENT,
+        entity_key="labels.PrintJob",
+        document_id=UUID(job_id),
+        payload={"job_id": job_id},
+    )
+    pool = await get_pool()
+    async with engine_transaction_for_job(tenant_id=tenant_id, pool=pool) as tx:
+        ctx = HandlerContext(tenant_id=tenant_id, event_id=event.event_id, connection=tx.connection)
+        result: dict[str, Any] = await print_labels(event, ctx)  # type: ignore[assignment]
+        return result
+
+
+async def print_file(shop: Shop, member: dict[str, Any], **request: Any) -> bytes:
+    """Print as ``member``: request, worker, download."""
+    job = await call(member, "POST", f"{API}/jobs", status=202, json=shop.request(**request))
+    await run_job(shop.tenant_id, job["id"])
+    link = await call(member, "GET", f"{API}/jobs/{job['id']}/file", status=200)
+    async with httpx.AsyncClient() as client:
+        response = await client.get(link["url"])
+    assert response.status_code == 200, response.text
+    return response.content

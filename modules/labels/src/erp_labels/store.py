@@ -97,7 +97,7 @@ async def load_templates(engine: EngineHandle, *, entity: str | None = None) -> 
     entity are enabled, and so do the tenant's own.
     """
     modules = await enabled_modules(engine)
-    condition = {"field": "entity_key", "op": "eq", "value": entity} if entity else None
+    condition = {"field": "entity_key", "op": "=", "value": entity} if entity else None
     rows = await list_all(
         engine,
         LABEL_TEMPLATE,
