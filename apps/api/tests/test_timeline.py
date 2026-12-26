@@ -114,7 +114,7 @@ async def timeline_seed() -> AsyncIterator[dict[str, Any]]:
     await admin.execute("CREATE SCHEMA IF NOT EXISTS t28")
     await create_entity_table(admin, "t28", "shop_order")
     await admin.execute("ALTER TABLE t28.shop_order ADD COLUMN title text")
-    await create_entity_table(admin, "t28", "order_line", is_child=True)
+    await create_entity_table(admin, "t28", "order_line", parent="shop_order")
     await admin.execute(
         "ALTER TABLE t28.order_line ADD COLUMN item_code text,"
         " ADD COLUMN qty integer NOT NULL DEFAULT 1"

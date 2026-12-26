@@ -43,7 +43,7 @@ already applied anywhere shared; add a new numbered file instead.
 
   Review it like a module migration (below) and follow expand/contract. For seed
   rows, partitions, privileges or a data migration, `--empty` writes an empty
-  file; start it with `-- HAND-WRITTEN:` and the reason. A bad platform
+  file; complete its first line, `-- HAND-WRITTEN:`, with the reason. A bad platform
   migration can only be fixed by another migration.
 
 - Pre-release exception (epic #329): until the first `v*` tag, historical
@@ -159,3 +159,7 @@ module crm: migrations ('-') and metadata ('+') disagree:
 migrations change what belongs to others" means that the named module touched the
 kernel, another module or `public`; if the line is about a column of one of its
 patches, the migration and the patch disagree.
+
+Partitions of the change log are not compared, because they depend on the date.
+What one of them has of its own is (`partition settings` such as `UNLOGGED`, an
+index, a default), and so is a missing DEFAULT partition.

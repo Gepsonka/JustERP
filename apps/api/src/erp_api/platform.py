@@ -54,6 +54,7 @@ from erp_core.modules.registration import Module
 from erp_core.platform import PLATFORM_MODULE_LOCK_KEY, is_valid_module_name
 from erp_core.platform.modules import (
     PlatformModuleError,
+    check_before_migrating,
     ensure_modules,
     ordered_closure,
 )
@@ -1366,6 +1367,7 @@ async def _run_ensure(
     if module not in manifests:
         raise PlatformModuleError(f"unknown module: {module!r}")
     ordered = ordered_closure([module], manifests)
+    await check_before_migrating(conn, ordered, manifests, modules_dir)
     await _validate_runtime_system_dependencies(conn, job_id, ordered, manifests)
     await _install_runtime_python_requirements(conn, job_id, ordered, modules_dir, manifests)
     old_versions: dict[str, str | None] = {}

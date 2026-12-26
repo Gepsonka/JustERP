@@ -1,21 +1,18 @@
 """Scratch entity tables for integration tests.
 
 A module's tables come from its metadata (ADR 0013). A test that needs a
-table of its own, outside any module, gets the same standard columns, keys and
-indexes from the same definition here, and adds its fields with ``ALTER
-TABLE``.
+table of its own, outside any module, gets the table that the compiler makes
+of an entity without fields, and adds its fields with ``ALTER TABLE``.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-import sqlalchemy as sa
-
-from erp_core.kernel.schema.standard import add_standard_indexes, standard_columns
-from erp_core.schema.fields import column_default, column_type
-from erp_core.schema.ledgers import posting_link_columns
-from erp_core.schema.sql import raw_sql, schema_ddl
+from erp_core.modules.manifest import ModuleManifest
+from erp_core.schema.compiler import compile_table
+from erp_core.schema.specs import module_table_specs
+from erp_core.schema.sql import tables_ddl
 
 __all__ = ["create_entity_table", "entity_table_ddl"]
 
@@ -24,29 +21,31 @@ def entity_table_ddl(
     schema: str,
     table: str,
     *,
-    is_child: bool = False,
+    parent: str = "",
     singleton: bool = False,
     ledger: bool = False,
 ) -> list[str]:
     """The statements that create a standard entity table in an existing schema.
 
-    ``singleton`` allows one row per tenant; ``ledger`` adds the posting links.
+    ``parent`` is the table, in the same schema, whose child rows this one
+    holds: they go when their parent goes. ``singleton`` allows one row per
+    tenant; ``ledger`` adds the posting links, without the balance cache.
     """
-    metadata = sa.MetaData(schema=schema)
-    built = sa.Table(table, metadata, *standard_columns(table, is_child=is_child))
-    add_standard_indexes(built, is_child=is_child, singleton=singleton)
-    for column in posting_link_columns(f"{schema}.{table}") if ledger else []:
-        where = f"{schema}.{table}.{column['name']}"
-        default = column_default(column, where=where)
-        built.append_column(
-            sa.Column(
-                str(column["name"]),
-                column_type(column, where=where, declared=True),
-                nullable=default is None,
-                server_default=None if default is None else raw_sql(default),
-            )
-        )
-    return schema_ddl(metadata)[1:]  # the schema exists
+    key = f"{schema}.{table}"
+    entity: dict[str, Any] = {"entity": table, "table": key, "is_child": bool(parent)}
+    entity["singleton"] = singleton
+    if ledger:
+        entity["ledger"] = {}
+    catalog = {key: entity}
+    if parent:
+        catalog[f"{schema}.{parent}"] = {
+            "entity": parent,
+            "table": f"{schema}.{parent}",
+            "fields": [{"name": "rows", "type": "table", "target": key}],
+        }
+    spec = next(spec for spec in module_table_specs(catalog) if spec.key == key)
+    manifest = ModuleManifest(name=schema, title=schema, version="1.0.0")
+    return tables_ddl([compile_table(manifest, catalog, spec)])
 
 
 async def create_entity_table(
@@ -54,7 +53,7 @@ async def create_entity_table(
     schema: str,
     table: str,
     *,
-    is_child: bool = False,
+    parent: str = "",
     singleton: bool = False,
     ledger: bool = False,
 ) -> None:
@@ -62,6 +61,6 @@ async def create_entity_table(
     if await connection.fetchval("SELECT to_regclass($1)", f"{schema}.{table}") is not None:
         return
     for statement in entity_table_ddl(
-        schema, table, is_child=is_child, singleton=singleton, ledger=ledger
+        schema, table, parent=parent, singleton=singleton, ledger=ledger
     ):
         await connection.execute(statement)

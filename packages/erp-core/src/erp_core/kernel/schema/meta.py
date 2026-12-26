@@ -249,10 +249,10 @@ sa.Table(
     KERNEL_METADATA,
     sa.Column("module", sa.Text, nullable=False),
     sa.Column("filename", sa.Text, nullable=False),
-    sa.Column("checksum", sa.Text),
+    sa.Column("checksum", sa.Text, nullable=False),
     timestamp("applied_at"),
     sa.PrimaryKeyConstraint("module", "filename"),
-    sa.CheckConstraint("checksum IS NULL OR checksum ~ '^[0-9a-f]{64}$'", name="checksum"),
+    sa.CheckConstraint("checksum ~ '^[0-9a-f]{64}$'", name="checksum"),
     schema="meta",
 )
 

@@ -62,6 +62,7 @@ __all__ = [
     "SchemaCatalog",
     "compile_added_column",
     "compile_module_schema",
+    "compile_table",
     "compile_tables",
     "load_schema_catalog",
 ]
@@ -117,6 +118,13 @@ def compile_tables(manifest: ModuleManifest, catalog: SchemaCatalog, metadata: s
     for spec in specs:
         _TableCompiler(manifest, catalog, metadata, spec).build()
     _refuse_duplicate_indexes(metadata, manifest.name)
+
+
+def compile_table(manifest: ModuleManifest, catalog: SchemaCatalog, spec: TableSpec) -> sa.Table:
+    """One table alone; whatever its foreign keys reference is a stub in its metadata."""
+    metadata = sa.MetaData(schema=manifest.name)
+    _TableCompiler(manifest, catalog, metadata, spec, builds_module=False).build()
+    return metadata.tables[spec.table]
 
 
 def compile_added_column(

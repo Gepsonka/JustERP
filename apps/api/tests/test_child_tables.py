@@ -90,7 +90,7 @@ async def order_seed() -> AsyncIterator[dict[str, Any]]:
     await admin.execute("CREATE SCHEMA IF NOT EXISTS t24")
     await create_entity_table(admin, "t24", "shop_order")
     await admin.execute("ALTER TABLE t24.shop_order ADD COLUMN title text")
-    await create_entity_table(admin, "t24", "order_line", is_child=True)
+    await create_entity_table(admin, "t24", "order_line", parent="shop_order")
     await admin.execute(
         "ALTER TABLE t24.order_line ADD COLUMN item_code text,"
         " ADD COLUMN qty integer NOT NULL DEFAULT 1"

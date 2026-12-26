@@ -14,8 +14,9 @@ The kernel's *entities* (Company, Comment, Tax Settings, User View Settings)
 are not here: their YAML in ``erp_core.kernel.metadata`` defines them, as it
 does for a module.
 
-This package is imported by every process, so it needs SQLAlchemy only. What
-it means for the rest of the kernel is written next to each table.
+This package is imported by every process, so it needs only SQLAlchemy and
+PyYAML (for the entities, in :mod:`~erp_core.kernel.schema.writes`). What it
+means for the rest of the kernel is written next to each table.
 """
 
 from __future__ import annotations

@@ -18,11 +18,11 @@ from erp_core.kernel.schema.field_types import is_stored
 from erp_core.modules.manifest import ModuleManifest
 from erp_core.schema.compiler import SchemaCatalog, compile_added_column
 from erp_core.schema.errors import SchemaError
-from erp_core.schema.links import LinkKind, classify_link
+from erp_core.schema.links import LinkKind, check_module_links, relation_to
 from erp_core.schema.specs import module_table_specs
 from erp_core.schema.sql import added_column_ddl
 
-__all__ = ["PatchColumn", "load_patch_columns"]
+__all__ = ["PatchColumn", "check_modules", "load_patch_columns", "load_patches", "patched_columns"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,6 +55,64 @@ def load_patch_columns(
     return [columns[key] for key in sorted(columns)]
 
 
+def check_modules(
+    modules: Mapping[str, tuple[ModuleManifest, Path]],
+    catalog: SchemaCatalog,
+    *,
+    taken: Mapping[str, str] | None = None,
+) -> dict[str, list[PatchColumn]]:
+    """Hold modules, by name with their directories, to the link and the patch rules.
+
+    Returns the columns that each one's patches add. ``taken`` is as for
+    :func:`load_patches`. Raises :class:`SchemaError` for the first mistake.
+    """
+    for manifest, _ in modules.values():
+        check_module_links(manifest, catalog)
+    return load_patches(modules, catalog, taken=taken)
+
+
+def load_patches(
+    modules: Mapping[str, tuple[ModuleManifest, Path]],
+    catalog: SchemaCatalog,
+    *,
+    taken: Mapping[str, str] | None = None,
+) -> dict[str, list[PatchColumn]]:
+    """The patch columns of several modules that are to live in one database.
+
+    Two modules cannot add the same column: the migration of the second would
+    fail. ``taken`` names the module behind each patch column that is there
+    already, by :attr:`PatchColumn.key`.
+    """
+    owners = dict(taken or {})
+    columns: dict[str, list[PatchColumn]] = {}
+    for name, (manifest, module_dir) in modules.items():
+        columns[name] = load_patch_columns(manifest, module_dir, catalog)
+        for column in columns[name]:
+            other = owners.setdefault(column.key, name)
+            if other != name:
+                raise SchemaError(
+                    f"modules {other!r} and {name!r} both add the column {column.key}."
+                    " Rename the field in one of them"
+                )
+    return columns
+
+
+def patched_columns(module_dir: Path, catalog: SchemaCatalog) -> set[str]:
+    """The columns, by :attr:`PatchColumn.key`, that a module adds to entities of ``catalog``.
+
+    Read without the rules: the module is installed, and what it needs may not
+    be in the catalog.
+    """
+    found: set[str] = set()
+    for path in sorted((module_dir / "metadata" / "patches").glob("*.yaml")):
+        patch = _read_patch(path, str(path))
+        target = catalog.get(str(patch.get("target")))
+        if target is not None:
+            fields = [field for field in patch.get("add_fields") or [] if is_stored(field)]
+            found |= {f"{target['table']}.{field['name']}" for field in fields}
+    return found
+
+
 def _file_columns(
     manifest: ModuleManifest, path: Path, file: str, catalog: SchemaCatalog
 ) -> Iterator[PatchColumn]:
@@ -80,14 +138,16 @@ def _file_columns(
 
 def _check_target(manifest: ModuleManifest, target: str, file: str) -> None:
     """The patched table must exist wherever the patching module's migration runs."""
-    kind = classify_link(manifest, target, source=file)
+    owner = target.partition(".")[0]
+    kind = relation_to(manifest, owner)
     if kind is LinkKind.OWN:
         raise SchemaError(f"{file}: {target!r} is the module's own entity; add the field there")
-    if kind is LinkKind.USES:
-        owner = target.partition(".")[0]
+    if kind is None or kind is LinkKind.USES:
+        relation = "does not depend on" if kind is None else "only uses"
         raise SchemaError(
-            f"{file}: adds a column to {target!r}, but {manifest.name!r} only uses {owner!r},"
-            f" so the table may not exist. Add {owner!r} to 'depends'"
+            f"{file}: adds a column to {target!r}, but {manifest.name!r} {relation} {owner!r},"
+            f" so the table may not exist. Add {owner!r} to 'depends' in"
+            f" modules/{manifest.name}/module.yaml"
         )
 
 

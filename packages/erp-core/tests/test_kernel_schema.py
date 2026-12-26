@@ -11,21 +11,25 @@ import asyncpg
 import pytest
 import pytest_asyncio
 import sqlalchemy as sa
+import yaml
 from erp_core import tables
 from erp_core.data import Table
 from erp_core.data.tenant_sql import GLOBAL_TABLES, MEMBER_TABLES, TENANT_KEY_COLUMNS
 from erp_core.kernel.schema import KERNEL_METADATA, KERNEL_SCHEMAS
 from erp_core.kernel.schema.queue import KERNEL_QUEUES
 from erp_core.kernel.schema.writes import kernel_table
+from erp_core.modules.manifest import ModuleManifest
 from erp_core.permissions import RIGHTS
 from erp_core.queue import create_queue
 from erp_core.schema import (
     SchemaSnapshot,
     compile_kernel_schema,
+    compile_module_schema,
     diff_snapshots,
     load_schema_catalog,
     read_index_columns,
     read_schema,
+    schema_ddl,
 )
 from erp_core.testing.schema import create_entity_table
 
@@ -167,16 +171,67 @@ async def test_scratch_tables_have_the_generated_shape(connection: asyncpg.Conne
     }
     assert scratch.items == expected
 
+
+_PARENT = """\
+entity: Doc
+module: t365
+table: t365.doc
+label: Doc
+fields:
+  - { name: lines, type: table, target: t365.Line }
+"""
+_CHILD = "entity: Line\nmodule: t365\ntable: t365.line\nlabel: Line\nis_child: true\nfields: []\n"
+_LEDGER = """\
+entity: Entry
+module: t365
+table: t365.entry
+label: Entry
+ledger: { dimensions: [bin], amounts: [qty] }
+fields:
+  - { name: bin, type: data }
+  - { name: qty, type: quantity }
+"""
+
+
+@pytest.mark.db
+async def test_scratch_child_and_ledger_tables_have_the_compiled_shape(
+    connection: asyncpg.Connection,
+) -> None:
+    """Parent key, posting links, source index and all: what a module's tables have."""
+    catalog = {
+        f"t365.{data['entity']}": data for data in map(yaml.safe_load, (_PARENT, _CHILD, _LEDGER))
+    }
+    compiled = compile_module_schema(ModuleManifest(name="t365", version="1.0.0"), catalog)
+
+    async def shape() -> dict[tuple[str, str, str], str]:
+        items = (await read_schema(connection, "t365")).items
+        fields = {"bin", "qty", "ck_entry_qty_finite"}
+        return {
+            key: text
+            for key, text in items.items()
+            if key[1] in {"line", "entry"} and key[2] not in fields
+        }
+
+    await connection.execute("DROP SCHEMA t365")
+    for statement in schema_ddl(compiled):
+        await connection.execute(statement)
+    expected = await shape()
+    assert "ON DELETE CASCADE" in expected["constraint", "line", "fk_line_parent_id"]
+    await connection.execute("DROP SCHEMA t365 CASCADE; CREATE SCHEMA t365")
+    await create_entity_table(connection, "t365", "doc")
+    await create_entity_table(connection, "t365", "line", parent="doc")
     await create_entity_table(connection, "t365", "entry", ledger=True)
-    entry = (await read_schema(connection, "t365")).items
-    assert entry["column", "entry", "is_reversal"] == "boolean NOT NULL DEFAULT false"
-    assert entry["column", "entry", "reversal_of"] == "uuid"
+    assert await shape() == expected
 
 
 _TABLE = "CREATE TABLE t365.a (id int, name text);"
 _FUNCTION = "CREATE FUNCTION t365.f() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END';"
 _TRIGGER = f"{_TABLE}{_FUNCTION}CREATE TRIGGER t AFTER INSERT ON t365.a EXECUTE FUNCTION t365.f()"
 _POLICY = f"{_TABLE}CREATE POLICY p ON t365.a USING (id > 0)"
+_PARTITIONED = (
+    "CREATE TABLE t365.p (a int) PARTITION BY RANGE (a);"
+    "CREATE TABLE t365.p1 PARTITION OF t365.p FOR VALUES FROM (1) TO (2);"
+)
 
 #: The same object by name, changed in what it does.
 CHANGED = {
@@ -202,6 +257,41 @@ CHANGED = {
         "ALTER TYPE t365.e RENAME VALUE 'a' TO 'c'",
     ),
     "a domain": ("CREATE DOMAIN t365.d AS text", "ALTER DOMAIN t365.d ADD CHECK (value <> '')"),
+    "a domain's check": (
+        "CREATE DOMAIN t365.d AS text CONSTRAINT c CHECK (value <> '')",
+        (
+            "ALTER DOMAIN t365.d DROP CONSTRAINT c;"
+            "ALTER DOMAIN t365.d ADD CONSTRAINT c CHECK (value <> 'x')"
+        ),
+    ),
+    "a materialized view": (
+        "CREATE MATERIALIZED VIEW t365.v AS SELECT 1 AS a",
+        "DROP MATERIALIZED VIEW t365.v; CREATE MATERIALIZED VIEW t365.v AS SELECT 2 AS a",
+    ),
+    "a policy's command": (
+        f"{_TABLE}CREATE POLICY p ON t365.a FOR SELECT USING (id > 0)",
+        "DROP POLICY p ON t365.a; CREATE POLICY p ON t365.a FOR DELETE USING (id > 0)",
+    ),
+    "a table that is lost in a crash": (_TABLE, "ALTER TABLE t365.a SET UNLOGGED"),
+    "row level security": (_TABLE, "ALTER TABLE t365.a ENABLE ROW LEVEL SECURITY"),
+    "row level security for the owner": (_TABLE, "ALTER TABLE t365.a FORCE ROW LEVEL SECURITY"),
+    "a generated column": (
+        "CREATE TABLE t365.a (n int DEFAULT 1)",
+        ("ALTER TABLE t365.a DROP n;ALTER TABLE t365.a ADD n int GENERATED ALWAYS AS (1) STORED"),
+    ),
+    "an identity column": (
+        "CREATE TABLE t365.a (n int GENERATED ALWAYS AS IDENTITY)",
+        "ALTER TABLE t365.a ALTER n SET GENERATED BY DEFAULT",
+    ),
+    # What a failed CREATE INDEX CONCURRENTLY leaves; here, one no partition has yet.
+    "an index that is not valid": (
+        f"{_PARTITIONED}CREATE INDEX i ON t365.p (a)",
+        "DROP INDEX t365.i; CREATE INDEX i ON ONLY t365.p (a)",
+    ),
+    "a partition key": (
+        "CREATE TABLE t365.p (a int, b int) PARTITION BY RANGE (a)",
+        "DROP TABLE t365.p; CREATE TABLE t365.p (a int, b int) PARTITION BY RANGE (b)",
+    ),
     "a composite type": (
         "CREATE TYPE t365.c AS (a text)",
         "ALTER TYPE t365.c ALTER ATTRIBUTE a TYPE int",
@@ -211,10 +301,7 @@ CHANGED = {
         "CREATE OR REPLACE RULE r AS ON DELETE TO t365.a WHERE id > 1 DO INSTEAD NOTHING",
     ),
     "a partition's bound": (
-        (
-            "CREATE TABLE t365.p (a int) PARTITION BY RANGE (a);"
-            "CREATE TABLE t365.p1 PARTITION OF t365.p FOR VALUES FROM (1) TO (2)"
-        ),
+        _PARTITIONED,
         (
             "ALTER TABLE t365.p DETACH PARTITION t365.p1;"
             "ALTER TABLE t365.p ATTACH PARTITION t365.p1 FOR VALUES FROM (1) TO (3)"
@@ -236,6 +323,16 @@ async def test_a_snapshot_holds_what_an_object_does(
     lines = diff_snapshots(before, await read_schema(connection, "t365"))
     assert [line[0] for line in lines] == ["-", "+"], lines
     assert not any("\n" in line for line in lines)
+
+
+@pytest.mark.db
+async def test_a_snapshot_holds_what_a_range_type_is_of(connection: asyncpg.Connection) -> None:
+    await connection.execute("CREATE TYPE t365.r AS RANGE (subtype = int)")
+    before = await read_schema(connection, "t365")
+    # Its constructor functions change with it, so there are more lines than one.
+    await connection.execute("DROP TYPE t365.r; CREATE TYPE t365.r AS RANGE (subtype = date)")
+    lines = diff_snapshots(before, await read_schema(connection, "t365"))
+    assert {"- object r: range type integer", "+ object r: range type date"} <= set(lines)
 
 
 @pytest.mark.db
@@ -262,8 +359,15 @@ async def test_a_partition_shows_only_what_it_has_of_its_own(
         "ALTER TABLE t365.log_rest ENABLE ROW LEVEL SECURITY"
     )
     changed = await of_partition()
-    assert set(changed) == {*alone, ("column", "note"), ("constraint", "ck"), ("index", "ix")}
-    assert changed["object", "partition of t365.log"] == "DEFAULT ROW LEVEL SECURITY"
+    assert set(changed) == {
+        *alone,
+        ("column", "note"),
+        ("constraint", "ck"),
+        ("index", "ix"),
+        ("object", "partition settings"),
+    }
+    assert changed["object", "partition of t365.log"] == "DEFAULT"
+    assert changed["object", "partition settings"] == "ROW LEVEL SECURITY"
 
 
 @pytest.mark.db

@@ -170,7 +170,7 @@ async def ensure_t71(admin: asyncpg.Connection) -> None:
     )
     await create_entity_table(admin, "t71", "note")
     await admin.execute("ALTER TABLE t71.note ADD COLUMN body text, ADD COLUMN person uuid")
-    await create_entity_table(admin, "t71", "line", is_child=True)
+    await create_entity_table(admin, "t71", "line", parent="person")
     await admin.execute("ALTER TABLE t71.line ADD COLUMN label text, ADD COLUMN ssn text")
     await admin.execute(
         "INSERT INTO meta.entity"

@@ -38,7 +38,7 @@ from erp_core.schema import (
     SchemaError,
     check_module_links,
     load_module_tables,
-    load_patch_columns,
+    load_patches,
 )
 from packaging.requirements import Requirement
 from packaging.specifiers import SpecifierSet
@@ -1298,11 +1298,14 @@ def check_metadata(fetched: dict[str, FetchedModule]) -> None:
                     f"Metadata patch {patch_file} targets unknown entity '{target}'. "
                     f"Known entities in this distribution: {known}."
                 )
-    for name, manifest in _load_fetched_manifests(fetched).items():
-        try:
-            load_patch_columns(manifest, fetched[name].source_dir, definitions)
-        except SchemaError as exc:
-            raise BuildError(f"distribution build failed: {exc}") from exc
+    manifests = _load_fetched_manifests(fetched)
+    try:
+        load_patches(
+            {name: (manifests[name], fetched[name].source_dir) for name in sorted(manifests)},
+            definitions,
+        )
+    except SchemaError as exc:
+        raise BuildError(f"distribution build failed: {exc}") from exc
 
 
 def manifest_sha256(manifest_path: Path) -> str:

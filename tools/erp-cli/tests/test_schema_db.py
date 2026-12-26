@@ -401,7 +401,7 @@ def test_what_the_metadata_does_not_know_fails_the_check(repo: Repo, stray: str)
 
 def test_a_revision_does_not_pretend_to_remove_a_view(repo: Repo) -> None:
     repo.write("shop", {"migrations/0002_view.sql": "CREATE VIEW shop.v AS SELECT 1 AS a;"})
-    assert "take these out of the migrations" in repo.run("check").output
+    assert "correct these in the migrations, by hand" in repo.run("check").output
     result = repo.run("revision", "shop", "-m", "drop_view")
     assert result.exit_code == 1
     assert "wrote nothing" in result.output
@@ -455,8 +455,10 @@ def test_a_module_may_not_change_what_belongs_to_others(repo: Repo, change: str)
     repo.write("shop", {"migrations/0002_extra.sql": f"{statement};"})
     result = repo.run("check")
     assert result.exit_code == 1
-    assert "module shop: its migrations change what belongs to others" in result.output
+    heading = "change what belongs to others ('-' migrations, '+' metadata):"
+    assert f"module shop: its migrations {heading}" in result.output
     assert line in result.output
+    assert "make the migration add what the patch says" in result.output
     assert "module books" not in result.output  # the one at fault is named, not its victim
 
 
@@ -603,6 +605,8 @@ def test_an_empty_revision_holds_a_data_migration(repo: Repo) -> None:
     assert result.exit_code == 0, result.output
     path = repo.migrations("shop")[-1]
     assert path.name == "0002_fill_totals.sql"
+    assert path.read_text().startswith("-- HAND-WRITTEN: ")
+    assert "Generated" not in path.read_text()
     with path.open("a") as file:
         file.write("\nUPDATE shop.order_doc SET total = 0 WHERE total < 0;\n")
     assert repo.run("check").exit_code == 0
@@ -805,8 +809,10 @@ def test_a_patch_column_must_be_what_the_patch_says(repo: Repo, mistake: str) ->
     repo.write("shop", {"migrations/0002_patch.sql": sql.replace(right, wrong)})
     result = repo.run("check")
     assert result.exit_code == 1
-    assert "module shop: its migrations change what belongs to others" in result.output
+    heading = "change what belongs to others ('-' migrations, '+' metadata):"
+    assert f"module shop: its migrations {heading}" in result.output
     assert line in result.output
+    assert "make the migration add what the patch says" in result.output
     assert "module books" not in result.output
 
 
@@ -826,6 +832,7 @@ def test_a_patch_column_must_be_what_the_patch_says(repo: Repo, mistake: str) ->
         ("CREATE INDEX i ON books.account (tenant_id, tier) WHERE code <> ''", False),
         ("CREATE INDEX i ON books.account (tenant_id) WHERE code = 'tier'", False),
         ("CREATE INDEX tier ON books.account (tenant_id)", False),
+        ("CREATE INDEX i ON books.account ((1))", False),
     ],
 )
 def test_only_a_plain_index_on_patch_columns_may_be_added(
@@ -838,6 +845,38 @@ def test_only_a_plain_index_on_patch_columns_may_be_added(
     assert (result.exit_code == 0) is accepted, result.output
     if not accepted:
         assert "module shop: its migrations change what belongs to others" in result.output
+
+
+def test_an_index_reads_the_patch_columns_of_its_own_table(repo: Repo) -> None:
+    """``tier`` is the patch's in one table and the owner's in the other."""
+    thing = BOOKS["metadata/entities/account.yaml"].replace("Account", "Thing")
+    thing = thing.replace("books.account", "books.thing").replace("name: code", "name: tier")
+    repo.write("books", {"metadata/entities/thing.yaml": thing})
+    repo.revise("books", "add_thing")
+    points = PATCH.replace("Account", "Thing").replace("tier", "points")
+    repo.write("shop", {"metadata/patches/a.yaml": PATCH, "metadata/patches/t.yaml": points})
+    add = (
+        "ALTER TABLE books.account ADD COLUMN tier text;"
+        "ALTER TABLE books.thing ADD COLUMN points text;"
+    )
+    index = "CREATE INDEX i ON books.thing (tenant_id, points{});"
+    repo.write("shop", {"migrations/0002_patch.sql": add + index.format("")})
+    accepted = repo.run("check")
+    assert accepted.exit_code == 0, accepted.output
+    repo.write("shop", {"migrations/0002_patch.sql": add + index.format(", tier")})
+    result = repo.run("check")
+    assert result.exit_code == 1
+    assert "- index books.thing.i" in result.output
+
+
+def test_two_modules_cannot_patch_in_the_same_column(repo: Repo) -> None:
+    manifest = "name: {}\ntitle: X\nversion: 1.0.0\ndepends: [books >=1.0]\n"
+    for name in ("la", "lb"):
+        files = {"module.yaml": manifest.format(name), "metadata/patches/x.yaml": PATCH}
+        repo.write(name, files)
+    result = repo.run("check")
+    assert result.exit_code == 1
+    assert "modules 'la' and 'lb' both add the column books.account.tier" in result.output
 
 
 def test_a_patch_is_no_licence_to_change_the_owners_index(repo: Repo) -> None:
@@ -872,11 +911,25 @@ def test_a_patch_is_no_licence_to_change_the_owners_index(repo: Repo) -> None:
             PATCH.replace("type: data", "type: link, target: nowhere.Thing"),
             "books.Account.tier: links to 'nowhere.Thing', but module 'shop' neither depends on",
         ),
+        (PATCH + "  - { name: tier, type: int }\n", "books.account.tier is added twice"),
+        (PATCH.replace("Account", "log"), "unknown target entity 'books.log'"),
+        (PATCH.replace("tier", "secret"), "books.Account already has a field or column 'secret'"),
+        (
+            PATCH.replace("tier", "modified_at"),
+            "books.Account.modified_at: the column already exists (standard column or duplicate)",
+        ),
         ("target: [", "invalid YAML"),
         ("- target", "a patch is a mapping"),
     ],
 )
 def test_a_bad_patch_is_named(repo: Repo, patch: str, message: str) -> None:
+    account = BOOKS["metadata/entities/account.yaml"]
+    secret = "internal_columns:\n  - { name: secret, type: data }\n"
+    log = "table: books.log\ndescription: A log\ncolumns:\n  - { name: line, type: data }\n"
+    repo.write(
+        "books",
+        {"metadata/entities/account.yaml": account + secret, "metadata/tables/log.yaml": log},
+    )
     repo.write("shop", {"metadata/patches/x.yaml": patch})
     for command in (["check"], ["revision", "shop", "-m", "x"]):
         result = repo.run(*command)
@@ -895,6 +948,15 @@ def test_a_patch_needs_the_module_it_patches(repo: Repo) -> None:
     result = repo.run("check")
     assert result.exit_code == 1
     assert "'shop' only uses 'books', so the table may not exist" in result.output
+
+    manifest = manifest.replace("{ feature: books.x, fallback: skip }, ", "")
+    repo.write("shop", {"module.yaml": manifest})
+    result = repo.run("check")
+    assert result.exit_code == 1
+    assert "'shop' does not depend on 'books', so the table may not exist" in result.output
+    # The advice for a link does not hold for a patch.
+    assert "to 'uses'" not in result.output
+    assert "links to" not in result.output
 
 
 # ---------------------------------------------------------------------------
@@ -931,6 +993,18 @@ KERNEL_CHANGES = {
     "a rule of one partition": (
         "CREATE INDEX extra ON audit.change_log_default (actor)",
         "- index audit.change_log_default.extra",
+    ),
+    "a partition that is lost in a crash": (
+        "ALTER TABLE audit.change_log_default SET UNLOGGED",
+        "- object audit.change_log_default.partition settings: UNLOGGED",
+    ),
+    "row level security on a partition": (
+        "ALTER TABLE audit.change_log_default ENABLE ROW LEVEL SECURITY",
+        "- object audit.change_log_default.partition settings: ROW LEVEL SECURITY",
+    ),
+    "no default partition": (
+        "DROP TABLE audit.change_log_default",
+        "+ object audit.change_log.default partition: DEFAULT",
     ),
     "a default of one partition": (
         "ALTER TABLE audit.change_log_default ALTER action SET DEFAULT 'x'",
@@ -988,6 +1062,20 @@ def test_a_revision_of_the_kernel_restores_what_was_dropped(repo: Repo) -> None:
     assert "module core: the migrations already match the metadata" in again.output
 
 
+def test_regenerating_the_kernel_migration_gives_the_committed_file(repo: Repo) -> None:
+    migrations = repo.root / "db" / "migrations"
+    committed = (migrations / "0002_kernel_tables.sql").read_bytes()
+    for path in migrations.glob("*.sql"):
+        if not path.name.startswith("0001_"):
+            path.unlink()
+    result = repo.run("revision", "core", "-m", "kernel_tables")
+    assert (migrations / "0002_kernel_tables.sql").read_bytes() == committed
+    # Only the default partition is left: partitions are written by hand.
+    assert result.exit_code == 1
+    left = result.output.partition("'+' metadata):")[2]
+    assert left.strip() == "+ object audit.change_log.default partition: DEFAULT"
+
+
 def test_the_notes_example_matches_its_metadata(
     tmp_path: Path, admin_dsn: str, clean: Clean
 ) -> None:
@@ -1042,7 +1130,7 @@ def test_only_the_generators_review_comment_blocks(
 def test_table_settings_are_undone_by_hand(repo: Repo) -> None:
     statement = "ALTER TABLE shop.order_doc ENABLE ROW LEVEL SECURITY;"
     repo.write("shop", {"migrations/0002_rls.sql": statement})
-    assert "take these out of the migrations" in repo.run("check").output
+    assert "correct these in the migrations, by hand" in repo.run("check").output
     assert "never generated" in repo.run("revision", "shop", "-m", "x").output
 
 

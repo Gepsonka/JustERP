@@ -322,7 +322,7 @@ async def ensure_gauge(admin: asyncpg.Connection) -> None:
     await admin.execute("CREATE SCHEMA IF NOT EXISTS t99")
     await create_entity_table(admin, "t99", "gauge")
     await admin.execute(_GAUGE_COLUMNS)
-    await create_entity_table(admin, "t99", "gauge_line", is_child=True)
+    await create_entity_table(admin, "t99", "gauge_line", parent="gauge")
     await admin.execute(_GAUGE_LINE_COLUMNS)
     await admin.execute(
         "INSERT INTO meta.entity (key, module, table_name, label, is_submittable,"

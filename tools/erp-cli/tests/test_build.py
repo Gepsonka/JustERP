@@ -1449,6 +1449,30 @@ def test_a_patch_link_follows_the_rule_of_the_patching_module(
         assert result.exit_code == 2
 
 
+def test_two_modules_that_patch_in_the_same_column_fail_the_build(
+    runner: CliRunner, tmp_path: Path, clean: Callable[[str | None], str]
+) -> None:
+    """The migration of the second would find the column there."""
+    repo = tmp_path / "repo"
+    shutil.copytree(repo_root() / "schemas", repo / "schemas")
+    base = repo / "modules"
+    client = "entity: Client\nmodule: clients\ntable: clients.client\nlabel: Client\n"
+    patch = "target: clients.Client\nadd_fields:\n  - { name: points, type: int }\n"
+    write_module(base, "clients", entities={"client.yaml": client})
+    for name in ("la", "lb"):
+        write_module(base, name, depends=("clients",), patches={"p.yaml": patch})
+    message = "modules 'la' and 'lb' both add the column clients.client.points"
+    with pytest.raises(BuildError, match=message):
+        check_metadata(_fetched(base, "clients", "la", "lb"))
+    check = ["modules", "check", "--repo-root", str(repo)]
+    result = runner.invoke(app, check)
+    assert result.exit_code == 2
+    assert message in clean(result.output)
+    # One of them alone is fine.
+    check_metadata(_fetched(base, "clients", "la"))
+    assert runner.invoke(app, [*check, "--modules", "clients,la"]).exit_code == 0
+
+
 def test_links_of_a_table_without_an_entity_fail_the_build(tmp_path: Path) -> None:
     """``metadata/tables`` follow the same rule as entities (issue #365)."""
     shutil.copytree(repo_root() / "schemas", tmp_path / "schemas")

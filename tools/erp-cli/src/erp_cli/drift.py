@@ -33,11 +33,10 @@ from erp_core.schema import (
     SchemaCatalog,
     SchemaError,
     SchemaSnapshot,
-    check_module_links,
+    check_modules,
     compile_kernel_schema,
     compile_module_schema,
     diff_snapshots,
-    load_patch_columns,
     load_schema_catalog,
     owned_schemas,
     quote_identifier,
@@ -203,7 +202,20 @@ async def expected_schemas(
                 await connection.execute(statement)
             except (asyncpg.SyntaxOrAccessError, asyncpg.DataError) as exc:
                 raise _metadata_mistake(exc, statement, name, catalog) from exc
-        return await read_schemas(connection, owned_schemas(metadata))
+        built = await read_schemas(connection, owned_schemas(metadata))
+    return {
+        schema: SchemaSnapshot(
+            {
+                **snapshot.items,
+                **{
+                    _default_partition(table): "DEFAULT"
+                    for table in _partitioned(metadata)
+                    if table.schema == schema
+                },
+            }
+        )
+        for schema, snapshot in built.items()
+    }
 
 
 @asynccontextmanager
@@ -270,10 +282,12 @@ async def schema_drift(
     under the same rules, as the step from an empty database.
     """
     catalog = load_schema_catalog(root, sorted(manifests))
-    patches = {KERNEL_NAME: list[PatchColumn]()}
-    for name in order:
-        check_module_links(manifests[name], catalog)
-        patches[name] = load_patch_columns(manifests[name], root / "modules" / name, catalog)
+    patches = {
+        KERNEL_NAME: list[PatchColumn](),
+        **check_modules(
+            {name: (manifests[name], root / "modules" / name) for name in order}, catalog
+        ),
+    }
     drift: dict[str, ModuleDrift] = {}
     async with _scratch(database_url) as (_, connection):
         await ensure_tracking_table(connection)
@@ -325,20 +339,34 @@ def _with_schema(lines: Iterable[str], schema: str) -> Iterable[str]:
 def without_partitions(schemas: Snapshots, metadata: sa.MetaData) -> Snapshots:
     """``schemas`` without the partitions of the tables that ``metadata`` partitions.
 
-    The migrations and the worker create them, by month. What a partition
-    has of its own, such as another default or index, stays a difference.
+    The migrations and the worker create them, by month. Two things stay: what
+    a partition has of its own (settings, another default or index), and
+    whether the table has a DEFAULT partition, without which an insert fails
+    once no month matches. :func:`expected_schemas` asks for that one.
     """
-    parents = {
-        f"partition of {table.fullname}"
+    parents = {f"partition of {table.fullname}": table for table in _partitioned(metadata)}
+    kept = {schema: dict[tuple[str, str, str], str]() for schema in schemas}
+    for schema, snapshot in schemas.items():
+        for key, text in snapshot.items.items():
+            parent = parents.get(key[2])
+            if parent is None:
+                kept[schema][key] = text
+            elif text == "DEFAULT":
+                kept[str(parent.schema)][_default_partition(parent)] = text
+    return {schema: SchemaSnapshot(items) for schema, items in kept.items()}
+
+
+def _partitioned(metadata: sa.MetaData) -> list[sa.Table]:
+    return [
+        table
         for table in metadata.tables.values()
         if table.dialect_options["postgresql"]["partition_by"]
-    }
-    return {
-        schema: SchemaSnapshot(
-            {key: text for key, text in snapshot.items.items() if key[2] not in parents}
-        )
-        for schema, snapshot in schemas.items()
-    }
+    ]
+
+
+def _default_partition(table: sa.Table) -> tuple[str, str, str]:
+    """The snapshot key that stands for the DEFAULT partition of ``table``."""
+    return ("object", table.name, "default partition")
 
 
 async def _outside_changes(
@@ -428,7 +456,8 @@ async def _extra_patch_indexes(
         for kind, table, name in after[column.schema].items:
             if kind != "index" or table != column.table:
                 continue
-            columns, is_unique = reads[column.schema, name]
+            # An index on a constant reads no column at all.
+            columns, is_unique = reads.get((column.schema, name), (frozenset(), False))
             if (
                 (kind, table, name) not in expected[column.schema].items
                 and not is_unique

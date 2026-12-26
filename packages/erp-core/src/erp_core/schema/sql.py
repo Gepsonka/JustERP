@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unicodedata
+from collections.abc import Sequence
 from typing import Any, Final
 
 import sqlalchemy as sa
@@ -21,6 +22,7 @@ __all__ = [
     "raw_sql",
     "refuse_control_characters",
     "schema_ddl",
+    "tables_ddl",
 ]
 
 #: The dialect every statement is rendered with. The plain Postgres dialect
@@ -72,19 +74,23 @@ def schema_ddl(metadata: sa.MetaData) -> list[str]:
     the tests build the expected schema with it.
     """
     schemas = owned_schemas(metadata)
-    own = [table for table in metadata.sorted_tables if table.schema in schemas]
-    indexes = [index for table in own for index in table.indexes]
-    foreign_keys = [key for table in own for key in table.foreign_key_constraints]
-    elements: list[sa.schema.ExecutableDDLElement] = [
-        *(sa.schema.CreateTable(table) for table in own),
-        *(sa.schema.CreateIndex(index) for index in sorted(indexes, key=_name)),
-        *(sa.schema.AddConstraint(key) for key in sorted(foreign_keys, key=_name)),
-    ]
     return [
         *(f"CREATE SCHEMA {quote_identifier(schema)}" for schema in schemas),
         *metadata.info.get("functions", ()),
-        *map(_render, elements),
+        *tables_ddl([table for table in metadata.sorted_tables if table.schema in schemas]),
     ]
+
+
+def tables_ddl(tables: Sequence[sa.Table]) -> list[str]:
+    """The statements that create ``tables``, then their indexes, then their foreign keys."""
+    indexes = [index for table in tables for index in table.indexes]
+    foreign_keys = [key for table in tables for key in table.foreign_key_constraints]
+    elements: list[sa.schema.ExecutableDDLElement] = [
+        *(sa.schema.CreateTable(table) for table in tables),
+        *(sa.schema.CreateIndex(index) for index in sorted(indexes, key=_name)),
+        *(sa.schema.AddConstraint(key) for key in sorted(foreign_keys, key=_name)),
+    ]
+    return [_render(element) for element in elements]
 
 
 def added_column_ddl(table: sa.Table, column: str) -> list[str]:

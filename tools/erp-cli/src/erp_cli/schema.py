@@ -72,6 +72,15 @@ _HEADER: Final = """\
 -- checksummed and never edited.
 """
 
+#: Of a file that ``--empty`` makes for a step nobody generates.
+_HAND_WRITTEN_HEADER: Final = """\
+-- HAND-WRITTEN: say here why this step cannot be generated.
+--
+-- {title} (ADR 0013). Once applied it is checksummed and never edited.
+
+SET LOCAL lock_timeout = '5s';
+"""
+
 
 def _migrations_dir(root: Path, module: str) -> Path:
     if module == KERNEL_NAME:
@@ -84,12 +93,15 @@ def _next_number(files: Iterable[Path]) -> int:
     return max(numbers, default=0) + 1
 
 
+def _title(module: str, slug: str) -> str:
+    return f"{module}: {slug.replace('_', ' ')}"
+
+
 def _migration_text(
     module: str, slug: str, statements: Sequence[str], review: Sequence[str]
 ) -> str:
-    title = f"{module}: {slug.replace('_', ' ')}"
     source = "erp_core.kernel" if module == KERNEL_NAME else f"modules/{module}/metadata"
-    lines = [_HEADER.format(title=title, module=module, source=source)]
+    lines = [_HEADER.format(title=_title(module, slug), module=module, source=source)]
     if review:
         lines.append(_REVIEW)
         lines += [f"-- * {note}." for note in review]
@@ -241,8 +253,8 @@ def _report_revision(root: Path, module: str, result: _Revision) -> None:
             typer.echo("finish it by hand; still different ('-' database, '+' metadata):", err=True)
     elif _is_never_generated(result.remaining) and result.remaining:
         typer.echo(
-            f"wrote nothing: module {module} differs only in what is never generated. Take it"
-            " out of the migrations, or drop it in one written by hand (--empty):",
+            f"wrote nothing: module {module} differs only in what is never generated. Correct"
+            " the migrations, or undo the difference in one written by hand (--empty):",
             err=True,
         )
     elif result.remaining:
@@ -284,7 +296,7 @@ def revision(
     if empty:
         path = directory / f"{_next_number(files):04d}_{slug}.sql"
         directory.mkdir(parents=True, exist_ok=True)
-        path.write_text(_migration_text(module, slug, [], []), encoding="utf-8")
+        path.write_text(_HAND_WRITTEN_HEADER.format(title=_title(module, slug)), encoding="utf-8")
         typer.echo(f"wrote {path.relative_to(root)} (empty)")
         return
     result = _run(
@@ -330,16 +342,24 @@ def _report(module: str, drift: ModuleDrift) -> bool:
         typer.echo(f"module {module}: migrations ('-') and metadata ('+') disagree:", err=True)
         _echo_lines(drift.own)
         if _is_never_generated(drift.own):
-            advice = "take these out of the migrations: they are never generated"
+            advice = (
+                "correct these in the migrations, by hand: take out what is '-', put back what"
+                " is '+'. They are never generated"
+            )
         else:
             advice = f"run `erp db revision {module} -m <what_changed>`"
         typer.echo(f"  {advice}", err=True)
     if drift.outside:
         typer.echo(
             f"module {module}: its migrations change what belongs to others"
-            " ('-' added, '+' removed):",
+            " ('-' migrations, '+' metadata):",
             err=True,
         )
         _echo_lines(drift.outside)
+        typer.echo(
+            "  take this out of its migrations; for a column of its own patch, make the"
+            " migration add what the patch says",
+            err=True,
+        )
     _echo_missing_patch_columns(module, drift.missing_patch_columns)
     return bool(drift.own or drift.outside or drift.missing_patch_columns)

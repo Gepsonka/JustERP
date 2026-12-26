@@ -13,8 +13,6 @@ Behavior:
 - A file whose bytes no longer match its recorded checksum raises
   :class:`MigrationChecksumError` naming the module, the file, and both
   hashes, before any other migration is applied.
-- Rows applied before checksums existed (null checksum) adopt the current
-  file's hash on the next run instead of failing.
 - A file removed from disk after being applied is reported in
   :attr:`MigrationResult.warnings`, not treated as an error.
 - Concurrent installers serialize on a session-level advisory lock keyed by
@@ -36,7 +34,7 @@ from typing import Final
 import asyncpg
 
 from erp_core.data.publish import publishing_transaction
-from erp_core.data.writes import insert, update
+from erp_core.data.writes import insert
 from erp_core.kernel.catalog_hooks import mark_catalog_hooks_stale
 from erp_core.kernel.schema.writes import kernel_table
 from erp_core.modules.errors import ModuleError
@@ -108,16 +106,12 @@ def migration_files(migrations_dir: Path) -> list[Path]:
     return sorted(migrations_dir.glob("*.sql"), key=lambda path: path.name)
 
 
-async def read_applied(conn: asyncpg.Connection, module: str) -> dict[str, str | None]:
-    """Recorded ``{filename: checksum}`` for ``module`` (null = pre-checksum row)."""
-    applied: dict[str, str | None] = {}
+async def read_applied(conn: asyncpg.Connection, module: str) -> dict[str, str]:
+    """Recorded ``{filename: checksum}`` for ``module``."""
     rows = await conn.fetch(
         "select filename, checksum from meta.module_migrations where module = $1", module
     )
-    for row in rows:
-        raw: object = row["checksum"]
-        applied[str(row["filename"])] = None if raw is None else str(raw)
-    return applied
+    return {str(row["filename"]): str(row["checksum"]) for row in rows}
 
 
 async def verify_module_migrations(
@@ -129,8 +123,6 @@ async def verify_module_migrations(
     tampered file later in dependency order blocks earlier modules' new
     migrations too (the per-module check inside
     :func:`apply_module_migrations` stays for direct library callers).
-    Rows with a null checksum (applied before checksums existed) are
-    skipped here; they are adopted, not rejected, at apply time.
     """
     await conn.execute("select pg_advisory_lock($1)", MIGRATION_LOCK_KEY)
     try:
@@ -162,9 +154,8 @@ async def apply_module_migrations(
     """Apply pending migrations for one module, checksummed and lock-serialized.
 
     Verifies every on-disk file against its recorded checksum first, so a
-    tampered file fails before anything else is applied; then adopts null
-    checksums (pre-checksum rows) and applies new files in filename order,
-    each in the same transaction as its ledger row.
+    tampered file fails before anything else is applied; then applies new
+    files in filename order, each in the same transaction as its ledger row.
     """
     await conn.execute("select pg_advisory_lock($1)", MIGRATION_LOCK_KEY)
     try:
@@ -189,10 +180,6 @@ async def apply_module_migrations(
             for name in sorted(applied)
             if name not in digests
         )
-
-        for name in sorted(digests):
-            if name in applied and applied[name] is None:
-                await update(conn, MODULE_MIGRATIONS, (module, name), {"checksum": digests[name]})
 
         fresh = [name for name in sorted(digests) if name not in applied]
         for name in fresh:

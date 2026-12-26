@@ -24,7 +24,13 @@ from erp_core.schema.compiler import SchemaCatalog, compile_module_schema, load_
 from erp_core.schema.errors import SchemaError
 from erp_core.schema.kernel import KERNEL_MANIFEST, compile_kernel_schema
 from erp_core.schema.links import LinkKind, check_module_links, classify_link
-from erp_core.schema.patches import PatchColumn, load_patch_columns
+from erp_core.schema.patches import (
+    PatchColumn,
+    check_modules,
+    load_patch_columns,
+    load_patches,
+    patched_columns,
+)
 from erp_core.schema.snapshot import (
     SchemaSnapshot,
     diff_snapshots,
@@ -44,14 +50,17 @@ __all__ = [
     "SchemaError",
     "SchemaSnapshot",
     "check_module_links",
+    "check_modules",
     "classify_link",
     "compile_kernel_schema",
     "compile_module_schema",
     "diff_snapshots",
     "load_module_tables",
     "load_patch_columns",
+    "load_patches",
     "load_schema_catalog",
     "owned_schemas",
+    "patched_columns",
     "quote_identifier",
     "read_all_schemas",
     "read_index_columns",

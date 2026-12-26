@@ -413,7 +413,17 @@ later migration.
 ### Columns on another module's table
 
 A module's migrations may change its own schema only. The one exception is a
-column that a patch (`metadata/patches/*.yaml`) adds to another module's table.
+column that a patch (`metadata/patches/*.yaml`) adds to another module's table:
+
+```yaml
+# modules/loyalty/metadata/patches/customer.yaml
+target: crm.Customer
+add_fields:
+  - name: loyalty_points
+    type: decimal
+    label: Loyalty points
+```
+
 You write that step, but you need not work it out: while the column is missing,
 `erp db revision` and `erp db check` print the statements. Put them in a file from
 `erp db revision <module> -m <what> --empty`.
@@ -424,13 +434,15 @@ module loyalty: its patch declares crm.customer.loyalty_points, but no migration
   ALTER TABLE crm.customer ADD CONSTRAINT ck_customer_loyalty_points_finite CHECK (loyalty_points > '-Infinity' AND loyalty_points < 'Infinity');
 ```
 
-A patch column follows the rules of a field, and three more:
+A patch column follows the rules of a field, and four more. `erp modules check`,
+`erp build` and `erp modules install` refuse a module that breaks one:
 
 - The patched module must be in `depends`. If it is only used, its table may not
   exist.
 - The column must be nullable or have a default, because the other module inserts
   rows without it. For a field the form requires, say
   `column: { nullable: true }`.
+- Only one module can add a column of that name to the table.
 - `erp db check` compares the column with the patch: type, `NOT NULL`, default,
   options, foreign key and unique index. The only thing you may add yourself is an
   index that is not unique and reads your patch columns only.

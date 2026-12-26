@@ -8,8 +8,9 @@ index predicates and ON DELETE actions. It also holds the full definition of
 what the metadata never produces (functions, triggers, policies, views,
 types, ...), so any of it, and any change to it, is a difference.
 
-A partition is one object, ``partition of <table>``, plus whatever it does
-*not* take from its table. An extension is one object too, without the
+A partition is one object, ``partition of <table>``, which holds its bound,
+plus whatever it does *not* take from its table: ``partition settings`` such as
+UNLOGGED, another default, an index. An extension is one object too, without the
 functions and types it brings.
 
 Not in a snapshot: column order (a migration can only append columns),
@@ -278,8 +279,9 @@ def _fold_partition(items: Mapping[str, dict[tuple[str, str, str], str]], row: A
     for key in [key for key in own if key[:2] == ("column", name)]:
         if own[key] == parent.get(("column", parent_name, key[2])):
             del own[key]
-    label = f"partition of {row['parent_schema']}.{parent_name}"
-    own["object", name, label] = f"{row['bound']}{settings}"
+    own["object", name, f"partition of {row['parent_schema']}.{parent_name}"] = str(row["bound"])
+    if settings:
+        own["object", name, "partition settings"] = settings.strip()
 
 
 async def read_index_columns(

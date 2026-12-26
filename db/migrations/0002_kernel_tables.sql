@@ -584,10 +584,10 @@ CREATE TABLE meta.metadata_version (
 CREATE TABLE meta.module_migrations (
     module TEXT NOT NULL,
     filename TEXT NOT NULL,
-    checksum TEXT,
+    checksum TEXT NOT NULL,
     applied_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
     CONSTRAINT pk_module_migrations PRIMARY KEY (module, filename),
-    CONSTRAINT ck_module_migrations_checksum CHECK (checksum IS NULL OR checksum ~ '^[0-9a-f]{64}$')
+    CONSTRAINT ck_module_migrations_checksum CHECK (checksum ~ '^[0-9a-f]{64}$')
 );
 
 CREATE TABLE meta.patch (
