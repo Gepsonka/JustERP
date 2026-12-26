@@ -6,8 +6,8 @@ let apiLanguage: string | null = null;
 
 /** What the session does about a refused token (`session.ts` connects itself). */
 interface SessionLink {
-  /** A newer token than the refused one, or null. */
-  renewToken: (refused: string) => Promise<string | null>;
+  /** A newer token for the same user and tenant, or null; rejects when either changed. */
+  renewToken: (refused: string, isWrite: boolean) => Promise<string | null>;
   /** True when the page must stay although the API refuses its token. */
   keepsPage: () => boolean;
 }
@@ -50,7 +50,8 @@ export function getApi(): ApiClient {
     baseUrl: "",
     getToken: () => useSessionStore.getState().accessToken,
     getLanguage: () => apiLanguage,
-    renewToken: (refused) => session?.renewToken(refused) ?? Promise.resolve(null),
+    renewToken: (refused, isWrite) =>
+      session?.renewToken(refused, isWrite) ?? Promise.resolve(null),
     onUnauthorized: () => {
       if (session?.keepsPage() === true) return;
       void getAuthClient()

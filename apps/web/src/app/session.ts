@@ -7,10 +7,10 @@
  * that fails is repeated, and unsaved input outlives a session that ended by
  * itself: {@link useSessionProblem} tells the shell to say so.
  */
-import { useSessionStore } from "@justerp/engine";
+import { ApiError, loadMessages, useSessionStore, useUiStore } from "@justerp/engine";
 import { useSyncExternalStore } from "react";
 import { connectSession, getApi } from "./api.js";
-import { getAuthClient, tokenTenant, type AuthUser } from "./authClient.js";
+import { getAuthClient, tokenTenant, tokenUser, type AuthUser } from "./authClient.js";
 import { announceSession, onSessionEvent } from "./sessionChannel.js";
 import { hasUnsavedChanges, subscribeToUnsavedChanges } from "./unsavedChanges.js";
 
@@ -22,8 +22,8 @@ const MIN_REFRESH_DELAY_MS = 5_000;
 const MAX_RETRY_DELAY_MS = 60_000;
 
 /**
- * Why this tab can not save at the moment, while unsaved input keeps it from
- * simply signing out: the session is over, or it moved to another tenant.
+ * Why this tab can not save at the moment, while input keeps it from simply
+ * signing out: the session is over, or it moved to another tenant.
  */
 export type SessionProblem = "ended" | "tenant";
 
@@ -32,6 +32,14 @@ export class NoTenantError extends Error {
   constructor() {
     super("no tenant");
     this.name = "NoTenantError";
+  }
+}
+
+/** A refused request that must not be sent again: it belongs to the session before. */
+export class SessionMovedError extends ApiError {
+  constructor(message: string) {
+    super(401, message);
+    this.name = "SessionMovedError";
   }
 }
 
@@ -60,6 +68,8 @@ let refreshDueAt: number | null = null;
 let failedRefreshes = 0;
 /** The refresh under way; everybody who needs a new token waits for the same one. */
 let refreshing: Promise<void> | null = null;
+/** Refused writes waiting for a new token: what they were sending is still on the page. */
+let refusedWrites = 0;
 /** The token a refresh is just trying out: being refused, it can not be renewed. */
 let tokenOnTrial: string | null = null;
 
@@ -118,7 +128,11 @@ function keepPage(reason: SessionProblem): void {
  * empty tenant: enough for the invitation endpoints, never signed in to
  * the shell.
  */
-async function syncSession(user: AuthUser | null, leavingTenant: boolean): Promise<void> {
+async function syncSession(
+  user: AuthUser | null,
+  leavingTenant: boolean,
+  askAgain = true,
+): Promise<void> {
   if (user === null) {
     if (hasUnsavedChanges()) keepPage("ended");
     else endSession();
@@ -131,13 +145,21 @@ async function syncSession(user: AuthUser | null, leavingTenant: boolean): Promi
   const session = endedSessions;
   const { token, expiresAt } = await getAuthClient().accessToken();
   if (session !== endedSessions) return;
+  if ((tokenUser(token) ?? user.id) !== user.id) {
+    // Somebody else signed in between the two answers. Their token must not
+    // work under this user's name.
+    if (!askAgain) throw new Error("the session changed hands");
+    return syncSession(await getAuthClient().getUser(), leavingTenant, false);
+  }
 
   const current = useSessionStore.getState();
   const tenant = tokenTenant(token);
   const signedIn = current.userId === user.id && (current.tenantId ?? "") !== "";
   const sameTenant = signedIn && current.tenantId === tenant;
-  if (signedIn && !sameTenant && !leavingTenant && hasUnsavedChanges()) {
-    // Another tab switched the tenant; this input belongs to the old one.
+  const holdsInput = hasUnsavedChanges() || refusedWrites > 0 || problem === "tenant";
+  if (signedIn && !sameTenant && !leavingTenant && holdsInput) {
+    // Another tab switched the tenant, or this one was withdrawn; the input
+    // here belongs to the old one.
     keepPage("tenant");
     return;
   }
@@ -252,6 +274,7 @@ export function watchSession(): () => void {
   const stopUnsaved = subscribeToUnsavedChanges(() => {
     // Nothing left to protect: carry out what the unsaved input held back.
     if (problem !== null && !hasUnsavedChanges()) {
+      setProblem(null);
       void refreshAfterChange().catch(() => undefined);
     }
   });
@@ -270,14 +293,39 @@ export function watchSession(): () => void {
   };
 }
 
+/** Whether two tokens are for the same user in the same tenant. */
+function isSameSession(token: string, other: string): boolean {
+  return tokenUser(token) === tokenUser(other) && tokenTenant(token) === tokenTenant(other);
+}
+
+/** Says in the user's language that a refused request was not sent again. */
+async function sessionMoved(isWrite: boolean): Promise<SessionMovedError> {
+  // Only the kernel's texts are needed, and a failed download must not hide the reason.
+  const messages = await loadMessages(document.documentElement.lang, []).catch(() => ({}));
+  const text =
+    (messages as Record<string, string>)["auth.session.not_sent"] ??
+    "Not saved: another user signed in or the tenant changed.";
+  // The page that would show the error is gone, unless it was kept for its input.
+  if (isWrite && problem !== "tenant") {
+    useUiStore.getState().pushToast({ title: text, variant: "error" });
+  }
+  return new SessionMovedError(text);
+}
+
 connectSession({
-  renewToken: async (refused) => {
+  renewToken: async (refused, isWrite) => {
     if (refused === tokenOnTrial) return null;
+    // Unless another request had it renewed while this one was under way.
+    if (useSessionStore.getState().accessToken === refused) {
+      if (isWrite) refusedWrites += 1;
+      await refreshAccessToken().catch(() => undefined);
+      if (isWrite) refusedWrites -= 1;
+    }
     const { accessToken } = useSessionStore.getState();
-    // Renewed by somebody else while this request was under way.
-    if (accessToken !== null && accessToken !== refused) return accessToken;
-    await refreshAccessToken().catch(() => undefined);
-    return useSessionStore.getState().accessToken;
+    if (problem === "tenant" || (accessToken !== null && !isSameSession(accessToken, refused))) {
+      throw await sessionMoved(isWrite);
+    }
+    return accessToken;
   },
   keepsPage: () => {
     // The sidecar could not be asked: that is no reason to sign out.

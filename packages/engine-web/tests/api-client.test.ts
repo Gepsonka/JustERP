@@ -760,7 +760,7 @@ describe("a refused token", () => {
 
     await api.updateDocument("test.Order", "1", { reference: "kept", version: 1 });
 
-    expect(renewToken).toHaveBeenCalledWith("old");
+    expect(renewToken).toHaveBeenCalledWith("old", true);
     expect(sent.map(({ token }) => token)).toEqual(["Bearer old", "Bearer new"]);
     expect(sent[1]?.body).toBe(sent[0]?.body);
     expect(onUnauthorized).not.toHaveBeenCalled();
@@ -780,6 +780,19 @@ describe("a refused token", () => {
 
     expect(onUnauthorized).toHaveBeenCalledOnce();
     expect(sent).toHaveLength(renewed === "also-bad" ? 2 : 1);
+  });
+
+  it("fails the request, and signs nobody out, when the session changed hands", async () => {
+    const sent = stubApi("new");
+    const onUnauthorized = vi.fn();
+    const renewToken = vi.fn(() => Promise.reject(new Error("another tenant")));
+    const api = createApiClient({ baseUrl: "", getToken: () => "old", renewToken, onUnauthorized });
+
+    await expect(api.getMe()).rejects.toThrow("another tenant");
+
+    expect(renewToken).toHaveBeenCalledWith("old", false);
+    expect(sent).toHaveLength(1);
+    expect(onUnauthorized).not.toHaveBeenCalled();
   });
 
   it("is renewed for metadata and brand files too", async () => {

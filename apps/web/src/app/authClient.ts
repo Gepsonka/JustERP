@@ -75,6 +75,12 @@ export function tokenTenant(token: string): string | null {
   return typeof tenant === "string" && tenant !== "" ? tenant : null;
 }
 
+/** The user a token is for, or null when it does not say. */
+export function tokenUser(token: string): string | null {
+  const user = tokenPayload(token).sub;
+  return typeof user === "string" && user !== "" ? user : null;
+}
+
 function createClient(): AuthClient {
   const client = createAuthClient({
     baseURL: `${window.location.origin}${AUTH_BASE_PATH}`,

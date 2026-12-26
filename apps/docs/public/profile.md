@@ -36,6 +36,10 @@ language's rules, and a note below the field says how, so please check it.
 If your session ends while a form has unsaved changes, the page stays
 open and says so. Sign in again in a new tab, go back and save.
 
+If you switched to another tenant in another tab, a page you were still
+filling in stays open too. It is never saved into the new tenant: switch
+back to save it, or choose **Go on in the new tenant** to leave it.
+
 ## Password and email
 
 Changing the **password** happens right on the page — no ticket, no

@@ -10,9 +10,10 @@ import { FakeAuthSidecar, fakeJwt } from "../test/msw/auth.js";
 import { fakeBackend } from "../test/msw/handlers.js";
 import { server } from "../test/msw/server.js";
 import { renderWithProviders } from "../test/render.js";
+import { getApi } from "./api.js";
 import { AuthProvider } from "./auth.js";
-import { getAuthClient } from "./authClient.js";
-import { endSession, refreshAccessToken } from "./session.js";
+import { getAuthClient, tokenPayload } from "./authClient.js";
+import { endSession, refreshAccessToken, SessionMovedError } from "./session.js";
 import { announceSession, onSessionEvent } from "./sessionChannel.js";
 
 const ENTITY = "test.Customer";
@@ -208,6 +209,170 @@ describe("a session that ended by itself", () => {
   });
 });
 
+describe("a refused save after the session changed hands", () => {
+  /** Accepts only tokens for which `accepts` holds; returns the writes it carried out. */
+  function strictApi(accepts: (claims: Record<string, unknown>) => boolean): unknown[] {
+    const carriedOut: unknown[] = [];
+    const write = async ({ request }: { request: Request }): Promise<Response> => {
+      const claims = tokenPayload(request.headers.get("authorization") ?? "");
+      if (!accepts(claims)) return HttpResponse.json({ title: "refused" }, { status: 401 });
+      carriedOut.push(claims.tenant_id, claims.sub);
+      return HttpResponse.json({ ...customerRecords[0], ...((await request.json()) as object) });
+    };
+    server.use(http.post(`/api/v1/resource/${ENTITY}`, write), http.patch(RECORD, write));
+    return carriedOut;
+  }
+
+  it("is not repeated in another tenant, also for input the form does not count", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <AuthProvider>
+        <AppRoutes />
+      </AuthProvider>,
+      { route: `/app/${ENTITY}/new?customer_name=For+tenant+1`, signedIn: false },
+    );
+    await waitFor(async () =>
+      expect(await screen.findByRole("textbox", { name: /Customer name/ })).toHaveValue(
+        "For tenant 1",
+      ),
+    );
+    expect(screen.queryByLabelText("Unsaved changes")).not.toBeInTheDocument();
+    const field = name();
+    // The membership is withdrawn: the next token is for another tenant.
+    const carriedOut = strictApi((claims) => claims.tenant_id === "tenant-2");
+    sidecar.account.tenantId = "tenant-2";
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText("This page belongs to another tenant")).toBeInTheDocument();
+    expect(await screen.findByText(/^Not saved: another user/)).toBeInTheDocument();
+    expect(carriedOut).toEqual([]);
+    expect(name()).toBe(field);
+    expect(field).toHaveValue("For tenant 1");
+    expect(sidecar.callsTo("sign-out")).toEqual([]);
+
+    // A second try, or a refresh on returning to the tab, does not get through either.
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    act(() => void document.dispatchEvent(new Event("visibilitychange")));
+    await waitFor(() => expect(sidecar.callsTo("token").length).toBeGreaterThan(3));
+    expect(carriedOut).toEqual([]);
+    expect(name()).toBe(field);
+    const reload = vi.fn();
+    vi.stubGlobal("location", { reload });
+    await user.click(screen.getByRole("button", { name: "Go on in the new tenant" }));
+    vi.unstubAllGlobals();
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it("is not repeated under another user's name", async () => {
+    const user = await openEditedForm();
+    const carriedOut = strictApi((claims) => claims.sub === "user-2");
+    server.use(
+      http.get("/api/v1/me", () => HttpResponse.json({ user_id: "user-2", tenant_id: "tenant-1" })),
+    );
+    sidecar.account = { ...sidecar.account, id: "user-2", email: "bob@example.com" };
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(useSessionStore.getState().email).toBe("bob@example.com"));
+    await waitFor(() => expect(name()).toHaveValue("Acme"));
+    expect(carriedOut).toEqual([]);
+    // Alice's form is gone with everything else of hers, so a toast says it.
+    expect(await screen.findByText(/^Not saved: another user/)).toBeInTheDocument();
+    // Bob's session is not the one the API refused.
+    expect(sidecar.callsTo("sign-out")).toEqual([]);
+  });
+
+  it("does not reuse a token that another request renewed for another tenant", async () => {
+    await openEditedForm();
+    const carriedOut = strictApi((claims) => claims.tenant_id === "tenant-2");
+    const { accessToken: _, ...before } = useSessionStore.getState();
+    const save = getApi().updateDocument(ENTITY, "rec-1", { version: 1 });
+    useSessionStore.setState({
+      ...before,
+      tenantId: "tenant-2",
+      accessToken: fakeJwt({ sub: "user-1", tenant_id: "tenant-2" }),
+    });
+    await expect(save).rejects.toBeInstanceOf(SessionMovedError);
+    expect(carriedOut).toEqual([]);
+  });
+
+  it("never pairs one user's name with another one's token", async () => {
+    await openEditedForm();
+    server.use(
+      http.get("/api/v1/me", () => HttpResponse.json({ user_id: "user-2", tenant_id: "tenant-1" })),
+    );
+    const client = getAuthClient();
+    const real = client.accessToken.bind(client);
+    vi.spyOn(client, "accessToken").mockImplementationOnce(() => {
+      // Bob signs in between the answer about the user and the one with the token.
+      sidecar.account = { ...sidecar.account, id: "user-2", email: "bob@example.com" };
+      return real();
+    });
+    await act(() => refreshAccessToken());
+    expect(useSessionStore.getState()).toMatchObject({
+      userId: "user-2",
+      email: "bob@example.com",
+    });
+  });
+});
+
+describe("an API that refuses every token", () => {
+  beforeEach(() => vi.stubGlobal("location", { ...locationParts(), assign: vi.fn() }));
+  afterEach(() => vi.unstubAllGlobals());
+
+  function locationParts(): object {
+    const { origin, href, protocol, host, pathname, search } = window.location;
+    return { origin, href, protocol, host, pathname, search };
+  }
+
+  function refuse(path: string): void {
+    server.use(http.all(path, () => HttpResponse.json({ title: "refused" }, { status: 401 })));
+  }
+
+  it("does not make a refresh wait for itself", async () => {
+    await openEditedForm();
+    refuse("/api/v1/me");
+    const settled = vi.fn();
+    void refreshAccessToken().then(settled, settled);
+    await waitFor(() => expect(settled).toHaveBeenCalledOnce());
+    expect(name()).toHaveValue("Acme edited");
+  });
+
+  it("keeps the page while it holds unsaved input", async () => {
+    const user = await openEditedForm();
+    refuse(RECORD);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Your session has ended")).toBeInTheDocument();
+    expect(name()).toHaveValue("Acme edited");
+    expect(sidecar.callsTo("sign-out")).toEqual([]);
+  });
+
+  it("does not sign out while the sign-in service can not be reached", async () => {
+    const user = await openEditedForm();
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    refuse(RECORD);
+    vi.spyOn(getAuthClient(), "getUser").mockRejectedValue(new Error("offline"));
+    await expect(getApi().updateDocument(ENTITY, "rec-1", { version: 1 })).rejects.toMatchObject({
+      status: 401,
+    });
+    // Signing out would start right after the refusal.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(sidecar.callsTo("sign-out")).toEqual([]);
+    expect(useSessionStore.getState().userId).toBe("user-1");
+  });
+
+  it("signs out when nothing speaks against it", async () => {
+    const user = await openEditedForm();
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    refuse(RECORD);
+    await expect(getApi().updateDocument(ENTITY, "rec-1", { version: 1 })).rejects.toMatchObject({
+      status: 401,
+    });
+    await waitFor(() => expect(sidecar.callsTo("sign-out")).toHaveLength(1));
+  });
+});
+
 describe("switching the tenant with unsaved input", () => {
   it("asks first, and goes ahead only after a yes", async () => {
     const switches: unknown[] = [];
@@ -250,7 +415,7 @@ describe("another tab", () => {
 
     await act(() => refreshAccessToken());
 
-    expect(await screen.findByText("You switched to another tenant")).toBeInTheDocument();
+    expect(await screen.findByText("This page belongs to another tenant")).toBeInTheDocument();
     expect(useSessionStore.getState()).toMatchObject({ tenantId: "tenant-1", accessToken: token });
     expect(name()).toHaveValue("Acme edited");
     // Without input to protect, this tab follows.

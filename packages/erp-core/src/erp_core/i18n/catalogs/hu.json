@@ -1006,9 +1006,11 @@
   "auth.session.ended_title": "A munkamenete lejárt",
   "auth.session.ended_body": "A módosításai itt maradnak. Jelentkezzen be újra egy új lapon, majd térjen vissza, és mentsen.",
   "auth.session.sign_in": "Bejelentkezés új lapon",
-  "auth.session.tenant_title": "Másik bérlőre váltott",
-  "auth.session.tenant_body": "Az oldal módosításai az előző bérlőhöz tartoznak. A mentésükhöz váltson vissza rá a másik lapon.",
+  "auth.session.tenant_title": "Ez az oldal egy másik bérlőhöz tartozik",
+  "auth.session.tenant_body": "Már egy másik bérlőben dolgozik, ezért erről az oldalról semmi sem lett mentve. A mentéshez váltson vissza egy másik lapon, vagy folytassa az új bérlőben.",
   "form.lifecycle.cancel_confirm_dirty": "A nem mentett módosítások előbb mentésre kerülnek, majd a dokumentum törlésre kerül.",
   "ui.number.read_as_whole": "A(z) „{text}” értéket egész számként olvastuk be: {value}. Kérjük, ellenőrizze.",
-  "ui.number.read_as_decimal": "A(z) „{text}” értéket tizedes törtként olvastuk be, nem ezres tagolással. Kérjük, ellenőrizze."
+  "ui.number.read_as_decimal": "A(z) „{text}” értéket tizedes törtként olvastuk be, nem ezres tagolással. Kérjük, ellenőrizze.",
+  "auth.session.tenant_continue": "Folytatás az új bérlőben",
+  "auth.session.not_sent": "Nem lett mentve: más felhasználó jelentkezett be, vagy megváltozott a bérlő. Ellenőrizze, hol dolgozik most, majd próbálja újra."
 }

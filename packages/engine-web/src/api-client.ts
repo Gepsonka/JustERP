@@ -100,8 +100,12 @@ export interface ApiClientOptions {
    * Called when the API refuses the token it was sent: resolves to a newer
    * one, or null when there is none. The request is then sent once more; a
    * refused request was never carried out, so that is safe for writes too.
+   *
+   * The newer token must be for the same user and tenant, or the request
+   * would be carried out where it does not belong. When it is not, reject:
+   * the request fails with that error, and nobody is signed out.
    */
-  renewToken?: (refused: string) => Promise<string | null>;
+  renewToken?: (refused: string, isWrite: boolean) => Promise<string | null>;
   /** Called when the API still answers 401, so the shell can sign out. */
   onUnauthorized?: () => void;
 }
@@ -529,7 +533,8 @@ export function createApiClient(opts: ApiClientOptions) {
     const token = opts.getToken() ?? "";
     const res = await attempt(token);
     if (res.status !== 401 || token === "" || opts.renewToken === undefined) return res;
-    const renewed = await opts.renewToken(token);
+    const isWrite = init.method !== undefined && init.method !== "GET";
+    const renewed = await opts.renewToken(token, isWrite);
     return renewed === null || renewed === token ? res : attempt(renewed);
   }
 

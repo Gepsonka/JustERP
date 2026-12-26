@@ -1006,9 +1006,11 @@
   "auth.session.ended_title": "Your session has ended",
   "auth.session.ended_body": "Your changes stay here. Sign in again in a new tab, then come back and save.",
   "auth.session.sign_in": "Sign in in a new tab",
-  "auth.session.tenant_title": "You switched to another tenant",
-  "auth.session.tenant_body": "The changes on this page belong to the previous tenant. Switch back to it in the other tab to save them.",
+  "auth.session.tenant_title": "This page belongs to another tenant",
+  "auth.session.tenant_body": "You now work in a different tenant, so nothing on this page was saved. Switch back in another tab to save it, or go on in the new tenant.",
   "form.lifecycle.cancel_confirm_dirty": "Unsaved changes will be saved first, then the document is cancelled.",
   "ui.number.read_as_whole": "“{text}” was read as the whole number {value}. Please check.",
-  "ui.number.read_as_decimal": "“{text}” was read as a number with decimals, not in thousands. Please check."
+  "ui.number.read_as_decimal": "“{text}” was read as a number with decimals, not in thousands. Please check.",
+  "auth.session.tenant_continue": "Go on in the new tenant",
+  "auth.session.not_sent": "Not saved: another user signed in or the tenant changed. Check where you are working now, then try again."
 }

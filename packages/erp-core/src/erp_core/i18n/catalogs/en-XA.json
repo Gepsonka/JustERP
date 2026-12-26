@@ -1006,9 +1006,11 @@
   "auth.session.ended_title": "⟦Ýôũr̄ s̅ĕṡs̈ỉo̊n̋ ȟȁs̽ én̂d̃ēd̅~~~~~~~⟧",
   "auth.session.ended_body": "⟦Ýôũr̄ c̅h̆ȧn̈g̉e̊s̋ št̏a̽ý ĥẽr̄e̅. S̆i̇g̈n̉ i̊n̋ ǎg̏a̽ín̂ ĩn̄ a̅ n̆ėẅ t̉åb̋, ťh̏e̽ń ĉõm̄e̅ b̆ȧc̈k̉ ån̋ď s̏a̽v́ê.~~~~~~~~~~~~~~~~~~~~~~~~~⟧",
   "auth.session.sign_in": "⟦Śîg̃n̄ i̅n̆ i̇n̈ ả n̊e̋w̌ t̏a̽b́~~~~~~⟧",
-  "auth.session.tenant_title": "⟦Ýôũ s̄w̅ĭṫc̈h̉e̊d̋ ťȍ a̽ńôt̃h̄e̅r̆ ṫën̉ån̋ť~~~~~~~~~~⟧",
-  "auth.session.tenant_body": "⟦T́ĥẽ c̄h̅ăṅg̈ẻs̊ őň t̏h̽íŝ p̃āg̅ĕ ḃël̉o̊n̋ǧ t̏o̽ t́ĥẽ p̄r̅ĕv̇ïỏůs̋ ťȅn̽án̂t̃. S̄w̅ĭṫc̈h̉ b̊a̋čk̏ t̽ó ît̃ īn̅ t̆ḣë ỏt̊h̋ěȑ t̽áb̂ t̃ō s̅ăv̇ë t̉h̊e̋m̌.~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~⟧",
+  "auth.session.tenant_title": "⟦T́ĥĩs̄ p̅ăġë b̉e̊l̋ǒn̏g̽ś t̂õ ān̅ŏṫḧẻr̊ t̋ěn̏a̽ńt̂~~~~~~~~~~~⟧",
+  "auth.session.tenant_body": "⟦Ýôũ n̄o̅w̆ ẇör̉k̊ i̋ň ȁ d̽íf̂f̃ēr̅ĕṅẗ t̉e̊n̋ǎn̏t̽, śô ñōt̅h̆i̇n̈g̉ o̊n̋ ťh̏i̽ś p̂ãḡe̅ w̆ȧs̈ s̉åv̋ěd̏. S̽ẃît̃c̄h̅ b̆ȧc̈k̉ i̊n̋ ǎn̏o̽t́ĥẽr̄ t̅ăḃ ẗỏ s̊a̋v̌ȅ i̽t́, ôr̃ ḡo̅ ŏṅ ïn̉ t̊h̋ě n̏e̽ẃ t̂ẽn̄a̅n̆ṫ.~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~⟧",
   "form.lifecycle.cancel_confirm_dirty": "⟦Ún̂s̃āv̅ĕḋ c̈h̉ån̋ǧȅs̽ ẃîl̃l̄ b̅ĕ ṡäv̉e̊d̋ f̌ȉr̽śt̂, t̃h̄e̅n̆ ṫḧẻ d̊őčȕm̽én̂t̃ īs̅ c̆ȧn̈c̉e̊l̋ľȅd̽.~~~~~~~~~~~~~~~~~~~~~~⟧",
   "ui.number.read_as_whole": "⟦“~~{text}” ẃâs̃ r̄e̅ăḋ äs̉ t̊h̋ě w̏h̽ól̂ẽ n̄u̅m̆ḃër̉ ~~~~~~~~~~{value}. Ṕl̂ẽās̅ĕ ċḧẻc̊k̋.~~~~~⟧",
-  "ui.number.read_as_decimal": "⟦“~~{text}” ẃâs̃ r̄e̅ăḋ äs̉ å n̋ǔm̏b̽ér̂ w̃īt̅h̆ ḋëc̉i̊m̋ǎl̏s̽, ńôt̃ īn̅ t̆ḣöủs̊a̋ňd̏s̽. Ṕl̂ẽās̅ĕ ċḧẻc̊k̋.~~~~~~~~~~~~~~~~~~~~~~~⟧"
+  "ui.number.read_as_decimal": "⟦“~~{text}” ẃâs̃ r̄e̅ăḋ äs̉ å n̋ǔm̏b̽ér̂ w̃īt̅h̆ ḋëc̉i̊m̋ǎl̏s̽, ńôt̃ īn̅ t̆ḣöủs̊a̋ňd̏s̽. Ṕl̂ẽās̅ĕ ċḧẻc̊k̋.~~~~~~~~~~~~~~~~~~~~~~~⟧",
+  "auth.session.tenant_continue": "⟦Ǵô õn̄ i̅n̆ ṫḧẻ n̊e̋w̌ t̏e̽ńâñt̄~~~~~~~⟧",
+  "auth.session.not_sent": "⟦Ńôt̃ s̄a̅v̆ėd̈: ản̊őťh̏e̽ŕ ûs̃ēr̅ s̆i̇g̈n̉e̊d̋ ǐn̏ o̽ŕ t̂h̃ē t̅ĕṅän̉t̊ c̋ȟȁn̽ǵêd̃. C̄h̅ĕċk̈ w̉h̊e̋řȅ y̽óû ãr̄e̅ w̆ȯr̈k̉i̊n̋ǧ n̏o̽ẃ, t̂h̃ēn̅ t̆ṙÿ ảg̊a̋ǐn̏.~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~⟧"
 }

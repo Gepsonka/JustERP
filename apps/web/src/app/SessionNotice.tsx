@@ -1,10 +1,10 @@
 import { useI18n } from "@justerp/engine";
-import { buttonVariants } from "@justerp/ui";
+import { Button, buttonVariants } from "@justerp/ui";
 import type { JSX } from "react";
 import { useSessionProblem } from "./session.js";
 
 /**
- * Shown while unsaved input keeps a page open whose session can not save it:
+ * Shown while input keeps a page open whose session can not save it:
  * what happened, and how to get back to saving without losing the input.
  */
 export function SessionNotice(): JSX.Element | null {
@@ -23,6 +23,12 @@ export function SessionNotice(): JSX.Element | null {
         </strong>
         {ended ? t("auth.session.ended_body") : t("auth.session.tenant_body")}
       </p>
+      {!ended && (
+        // Loading the page again starts it in the session's own tenant.
+        <Button variant="outline" size="sm" onClick={() => window.location.reload()}>
+          {t("auth.session.tenant_continue")}
+        </Button>
+      )}
       {ended && (
         <a
           href="/login"
