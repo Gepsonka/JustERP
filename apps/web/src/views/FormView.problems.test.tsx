@@ -349,8 +349,58 @@ describe("problems inside a row", () => {
     await save(user);
 
     await waitFor(() => expect(screen.getByLabelText("Quantity row 2")).toHaveFocus());
-    expect(screen.getByLabelText("Quantity row 2")).toHaveAccessibleDescription("is too much");
+    expect(screen.getByLabelText("Quantity row 2")).toHaveAccessibleDescription(
+      "Row 2, Quantity: is too much",
+    );
     expect(screen.getByLabelText("Quantity row 1")).not.toHaveAccessibleDescription();
+  });
+});
+
+describe("where a server error shows", () => {
+  async function saveFailing(errors: { field: string; message: string }[]): Promise<void> {
+    failWith = { status: 400, body: { title: "Invalid test.Order document", errors } };
+    const user = userEvent.setup();
+    openOrder();
+    await user.type(await screen.findByLabelText("Quantity row 2"), "0");
+    await save(user);
+  }
+
+  it("reads the cell out of the message, and says it once, with row and label", async () => {
+    await saveFailing([
+      { field: "lines[1]", message: "Invalid lines[1].qty: must not be negative." },
+    ]);
+
+    const cell = screen.getByLabelText("Quantity row 2");
+    await waitFor(() => expect(cell).toHaveAttribute("aria-invalid", "true"));
+    expect(screen.getAllByText(/must not be negative/)).toHaveLength(1);
+    expect(screen.getByText(/must not be negative/)).toHaveTextContent(
+      "Row 2, Quantity: must not be negative.",
+    );
+    expect(document.body).not.toHaveTextContent("lines[1]");
+  });
+
+  it("names table and row when no cell is to blame", async () => {
+    await saveFailing([{ field: "lines[1]", message: "is a duplicate" }]);
+    expect(await findProblem("Lines, row 2: is a duplicate")).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent("lines[1]");
+  });
+
+  it("does not repeat an error about the whole document", async () => {
+    await saveFailing([{ field: "body", message: "This value is not valid." }]);
+    expect(await findProblem("This value is not valid.")).toBeInTheDocument();
+    expect(screen.getAllByText(/This value is not valid/)).toHaveLength(1);
+    expect(document.body).not.toHaveTextContent("body:");
+  });
+
+  it("says at the cell what is missing before anything is sent", async () => {
+    const user = userEvent.setup();
+    openOrder();
+    await user.clear(await screen.findByLabelText("Quantity row 2"));
+    await save(user);
+    const cell = screen.getByLabelText("Quantity row 2");
+    await waitFor(() => expect(cell).toHaveFocus());
+    expect(cell).toHaveAccessibleDescription(/Quantity is required/);
+    expect(saved).toEqual([]);
   });
 });
 

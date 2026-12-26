@@ -6,6 +6,7 @@ import {
   buildZodSchema,
   cancelsByTransition,
   canEditInState,
+  fieldLabel,
   lockedFieldsForState,
   newIdempotencyKey,
   resourceKeys,
@@ -16,6 +17,7 @@ import {
   type EntityMeta,
   type FieldDef,
   type FieldValidationError,
+  type I18nContextValue,
   type WorkflowTransition,
 } from "@justerp/engine";
 import { clearLinkLabelCache } from "@justerp/ui";
@@ -106,33 +108,51 @@ function storedIds(value: unknown): string[] {
   return ids;
 }
 
-/** Form path of a server field name: `qty`, or `lines.1.qty` for `lines[1].qty`. */
-function formPath(meta: EntityMeta, name: string): string | null {
-  if (meta.fields.some((field) => field.name === name)) return name;
-  const cell = /^([^[\].]+)\[(\d+)\]\.([^[\].]+)$/.exec(name);
-  if (cell === null) return null;
-  const [, table, row, column] = cell;
-  const columns = meta.fields.find((field) => field.name === table)?.options?.fields ?? [];
-  return columns.some((field) => field.name === column) ? `${table}.${row}.${column}` : null;
+type SetServerError = (field: string, error: { type: "server"; message: string }) => void;
+
+/** Where a server field name points: a field, a cell of a row, or a whole row. */
+function serverPlace(
+  meta: EntityMeta,
+  name: string,
+): { path: string } | { table: FieldDef; row: number } | null {
+  const field = meta.fields.find((item) => item.name === name);
+  if (field !== undefined) return { path: name };
+  const match = /^([^[\].]+)\[(\d+)\](?:\.([^[\].]+))?$/.exec(name);
+  const table = meta.fields.find((item) => item.name === match?.[1]);
+  if (match === null || table === undefined) return null;
+  const row = Number(match[2]);
+  const column = (table.options?.fields ?? []).find((item) => item.name === match[3]);
+  return column === undefined ? { table, row } : { path: `${table.name}.${row}.${column.name}` };
 }
 
 /**
- * Map server field errors onto the form, cells of child rows included.
- * Returns messages for fields that do not exist in the metadata so the
- * caller can surface them as a form error.
+ * Put server field errors on the form, on the cell for a child row, and
+ * return the ones that have no place there as text for the form's own error.
+ *
+ * Some modules only say which row is wrong and name the cell in the message
+ * ("Invalid lines[1].rate: must not be negative"): the cell wins there, and
+ * the path is dropped, since nobody should read it.
  */
 export function applyFieldErrors(
   meta: EntityMeta,
   fieldErrors: FieldValidationError[],
-  setError: (field: string, error: { type: "server"; message: string }) => void,
+  setError: SetServerError,
+  t: I18nContextValue["t"],
 ): string[] {
   const stray: string[] = [];
   for (const item of fieldErrors) {
-    const path = formPath(meta, item.field);
-    if (path !== null) {
-      setError(path, { type: "server", message: item.message });
+    const named = /^Invalid (\S+): (.+)$/s.exec(item.message);
+    const inner = named?.[1] === undefined ? null : serverPlace(meta, named[1]);
+    const place = inner ?? serverPlace(meta, item.field);
+    const message = inner === null ? item.message : (named?.[2] ?? item.message);
+    if (place === null) {
+      // "body" is the request, not a field.
+      stray.push(item.field === "body" ? message : `${item.field}: ${message}`);
+    } else if ("path" in place) {
+      setError(place.path, { type: "server", message });
     } else {
-      stray.push(`${item.field}: ${item.message}`);
+      const table = fieldLabel(place.table);
+      stray.push(t("form.problem.row", { table, row: place.row + 1, message }));
     }
   }
   return stray;
@@ -236,7 +256,14 @@ export function useDocumentActions({
   // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
   const roles = useSessionStore((state) => state.roles ?? []);
 
-  const schema = useMemo(() => buildZodSchema(meta), [meta]);
+  const schema = useMemo(
+    () =>
+      buildZodSchema(meta, {
+        required: (label) => t("form.problem.required", { label }),
+        number: t("form.problem.number"),
+      }),
+    [meta, t],
+  );
   const form = useForm<Record<string, unknown>>({
     resolver: zodResolver(schema),
     defaultValues: initial,
@@ -465,10 +492,9 @@ export function useDocumentActions({
           return null;
         }
         if (caught.status === 400 || (caught.status === 409 && hasFieldErrors)) {
-          const stray = applyFieldErrors(meta, caught.fieldErrors, setError);
-          if (stray.length > 0 || !hasFieldErrors) {
-            setServerError([caught.message, ...stray].join(" "));
-          }
+          const stray = applyFieldErrors(meta, caught.fieldErrors, setError, t);
+          if (stray.length > 0) setServerError(stray.join(" "));
+          else if (!hasFieldErrors) setServerError(caught.message);
           return null;
         }
         // 403 without the right (record rules, shares), 404, 422, 5xx:
@@ -598,24 +624,21 @@ export function useDocumentActions({
       return saved;
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === 400) {
-        const stray = applyFieldErrors(meta, caught.fieldErrors, setError);
-        if (stray.length > 0 || caught.fieldErrors.length === 0) {
-          setServerError([caught.message, ...stray].join(" "));
-        }
+        const stray = applyFieldErrors(meta, caught.fieldErrors, setError, t);
+        if (stray.length > 0) setServerError(stray.join(" "));
+        else if (caught.fieldErrors.length === 0) setServerError(caught.message);
         return null;
       }
       if (caught instanceof ApiError && caught.status === 409) {
         if (caught.fieldErrors.length > 0) {
-          const stray = applyFieldErrors(meta, caught.fieldErrors, setError);
-          if (stray.length > 0) {
-            setServerError([caught.message, ...stray].join(" "));
-          }
+          const stray = applyFieldErrors(meta, caught.fieldErrors, setError, t);
+          if (stray.length > 0) setServerError(stray.join(" "));
           return null;
         }
         setConflict(true);
         return null;
       }
-      setServerError(caught instanceof Error ? caught.message : "Save failed.");
+      setServerError(caught instanceof Error ? caught.message : t("form.lifecycle.save_failed"));
       return null;
     }
   }

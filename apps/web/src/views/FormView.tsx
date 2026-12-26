@@ -20,7 +20,6 @@ import {
   type AttachmentRef,
   type AttachmentWidgetExtra,
   type DynamicLinkWidgetExtra,
-  type LinkOption,
   type LinkWidgetExtra,
   Button,
   buttonVariants,
@@ -28,6 +27,7 @@ import {
   CardContent,
   CardHeader,
   CardTitle,
+  cn,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -90,7 +90,7 @@ import { ActivityPanel, readActivityOpen, writeActivityOpen } from "./ActivityPa
 import { documentTotals, headlineTotal, shownFields } from "./documentTotals.js";
 import { FormActionBar } from "./FormActionBar.js";
 import { DocStatusBadge, LifecycleButtons } from "./LifecycleActions.js";
-import { cachedTargetMeta, loadLinkLabel } from "./linkLabel.js";
+import { useLinkExtras } from "./linkExtras.js";
 import {
   docStatusOf,
   documentValues,
@@ -449,8 +449,10 @@ const WorkflowLockContext = createContext<WorkflowLock>({
 
 /** What the parts of one form share, without threading it through the layout. */
 interface FormFrame {
-  /** Amounts of the open document, shown next to its child rows on phones. */
+  /** Amounts of the open document, shown right below its child rows. */
   totals: FieldDef[];
+  /** The table they add up: the first one on the form. */
+  totalsTable: string | undefined;
   /** Counts failed saves: a tab strip opens the tab with the first problem. */
   failures: number;
   onRowOpenChange: (open: boolean) => void;
@@ -458,6 +460,7 @@ interface FormFrame {
 
 const FormFrameContext = createContext<FormFrame>({
   totals: [],
+  totalsTable: undefined,
   failures: 0,
   onRowOpenChange: () => undefined,
 });
@@ -646,9 +649,16 @@ function FormBody({
   const showActivity = documentId !== null;
   const compact = useIsCompact();
   const totals = useMemo(() => documentTotals(meta, layout), [meta, layout]);
+  const totalsTable = useMemo(
+    () =>
+      shownFields(layout).find((name) =>
+        meta.fields.some((field) => field.name === name && field.type === "table"),
+      ),
+    [meta, layout],
+  );
   const frame = useMemo<FormFrame>(
-    () => ({ totals, failures, onRowOpenChange: setRowOpen }),
-    [totals, failures],
+    () => ({ totals, totalsTable, failures, onRowOpenChange: setRowOpen }),
+    [totals, totalsTable, failures],
   );
   useUnsavedChanges(isDirty);
   const root = useRef<HTMLElement>(null);
@@ -760,7 +770,7 @@ function FormBody({
           setHydrateNonce((nonce) => nonce + 1);
         }}
       >
-        Discard
+        {t("form.actions.discard")}
       </Button>
       <Button
         type="button"
@@ -768,7 +778,7 @@ function FormBody({
         title={stateEditable ? undefined : `Read-only in ${workflowState ?? "this state"}.`}
         onClick={() => void handleSubmit(onSubmit, noteFailure)()}
       >
-        {isSubmitting ? "Saving…" : "Save"}
+        {t(isSubmitting ? "form.actions.saving" : "form.actions.save")}
       </Button>
       {/* Document lifecycle (§11): Submit / Cancel / Amend for
                 saved drafts of submittable entities, gated on the
@@ -844,11 +854,11 @@ function FormBody({
         <div className="flex flex-wrap items-center gap-2">
           {isDirty && (
             <span
-              aria-label="Unsaved changes"
+              aria-label={t("form.unsaved")}
               className="inline-flex items-center gap-1.5 text-sm text-muted-foreground"
             >
               <span aria-hidden="true" className="size-2 rounded-full bg-highlight" />
-              Unsaved changes
+              {t("form.unsaved")}
             </span>
           )}
           <div className="ms-auto flex flex-wrap items-center gap-2">
@@ -903,7 +913,7 @@ function FormBody({
               type="button"
               variant="ghost"
               size="icon"
-              aria-label={activityOpen ? "Hide activity" : "Show activity"}
+              aria-label={t(activityOpen ? "activity.hide" : "activity.show")}
               aria-expanded={activityOpen}
               disabled={!showActivity}
               onClick={() => toggleActivity()}
@@ -955,11 +965,16 @@ function FormBody({
       <p aria-live="polite" role="status" data-testid="lifecycle-announcement" className="sr-only">
         {announcement}
       </p>
-      {/* Single mount: stacks below the form on narrow screens, sits beside
-          it on wide ones. A duplicate mount would double the landmarks for
-          assistive tech, so the layout switches with flex direction. */}
-      <div className="flex flex-col items-stretch gap-4 lg:flex-row lg:items-start lg:gap-6">
-        <div className="min-w-0 flex-1">
+      {/* Single mount: the activity stands beside the form where both fit and
+          wraps below it otherwise. Rows need more width than single fields, so
+          a document with a table keeps the page to itself for longer. */}
+      <div className="flex flex-col items-stretch gap-4 lg:flex-row lg:flex-wrap lg:items-start lg:gap-6">
+        <div
+          className={cn(
+            "min-w-0 lg:shrink lg:grow-[999]",
+            totalsTable === undefined ? "lg:basis-80" : "lg:basis-[42rem]",
+          )}
+        >
           <FormProvider {...form}>
             <form
               onSubmit={(event) => void handleSubmit(onSubmit, noteFailure)(event)}
@@ -990,13 +1005,13 @@ function FormBody({
         {/* eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime */}
         {activityOpen && showActivity && documentId !== null && (
           <aside
-            aria-label="Activity"
+            aria-label={t("activity.title")}
             data-testid="activity-panel"
-            className="w-full shrink-0 lg:w-80 xl:w-[320px]"
+            className="w-full lg:w-auto lg:min-w-0 lg:grow lg:basis-80"
           >
             <Card>
               <CardHeader>
-                <CardTitle className="text-[15px]">Activity</CardTitle>
+                <CardTitle className="text-[15px]">{t("activity.title")}</CardTitle>
               </CardHeader>
               <CardContent>
                 {/* A malformed timeline response must blank the panel,
@@ -1012,7 +1027,14 @@ function FormBody({
                     })
                   }
                 >
-                  <ActivityPanel entity={entity} documentId={documentId} />
+                  <ActivityPanel
+                    entity={entity}
+                    documentId={documentId}
+                    fields={meta.fields}
+                    {...(typeof doc?.currency_code === "string"
+                      ? { currency: doc.currency_code }
+                      : {})}
+                  />
                 </ErrorBoundary>
               </CardContent>
             </Card>
@@ -1145,7 +1167,15 @@ function LayoutNodeView({
     // A tenant layout rename (`set_props { label }`, #41) wins over the
     // field definition, like the list renderer already does for columns.
     const labelled = node.field.label !== undefined ? { ...def, label: node.field.label } : def;
-    return <FieldControl entity={entity} def={labelled} saving={saving} documentId={documentId} />;
+    return (
+      <FieldControl
+        entity={entity}
+        def={labelled}
+        columns={node.children}
+        saving={saving}
+        documentId={documentId}
+      />
+    );
   }
   return null;
 }
@@ -1281,12 +1311,15 @@ function SectionView({
 interface FieldControlProps {
   entity: string;
   def: FieldDef;
+  /** The layout's `column` nodes below a table field. */
+  columns: LayoutNode[] | undefined;
   saving: boolean;
   /** Owning document, or `null` on a new form (uploads stay pending). */
   documentId: string | null;
 }
 
-function FieldControl({ entity, def, saving, documentId }: FieldControlProps): JSX.Element | null {
+function FieldControl(props: FieldControlProps): JSX.Element | null {
+  const { entity, def } = props;
   const boundary = `field:${def.name}`;
   return (
     // One failing field widget degrades to an inline alert — the other
@@ -1306,7 +1339,7 @@ function FieldControl({ entity, def, saving, documentId }: FieldControlProps): J
         </div>
       )}
     >
-      <FieldControlInner entity={entity} def={def} saving={saving} documentId={documentId} />
+      <FieldControlInner {...props} />
     </ErrorBoundary>
   );
 }
@@ -1314,17 +1347,18 @@ function FieldControl({ entity, def, saving, documentId }: FieldControlProps): J
 function FieldControlInner({
   entity,
   def,
+  columns,
   saving,
   documentId,
 }: FieldControlProps): JSX.Element | null {
   const { control, watch, setValue } = useFormContext<Record<string, unknown>>();
   const { lockedFields, lockReason } = useContext(WorkflowLockContext);
-  const { totals, onRowOpenChange } = useContext(FormFrameContext);
+  const { totals, totalsTable, onRowOpenChange } = useContext(FormFrameContext);
+  const compact = useIsCompact();
   const { language } = useI18n();
   const locked = lockedFields.has(def.name);
   const Widget = useWidget(entity, def.name, def.type);
-  const targetMetaCache = useRef(new Map<string, EntityMeta>());
-  const linkLabelCache = useRef(new Map<string, { label: string | null; at: number }>());
+  const linkExtras = useLinkExtras();
   const values = watch();
   const today = useMemo(() => new Date().toISOString().slice(0, 10), []);
   if (!shouldShowField(def.depends_on ?? null, values, { user: null, today })) return null;
@@ -1370,7 +1404,7 @@ function FieldControlInner({
                 error={fieldState.error?.message}
                 formValues={values}
                 locale={language}
-                {...linkExtras(def, targetMetaCache.current, linkLabelCache.current)}
+                {...linkExtras(def)}
               />
               {lockNote}
             </>
@@ -1397,13 +1431,15 @@ function FieldControlInner({
               error={fieldState.error?.message}
               formValues={values}
               locale={language}
-              {...linkExtras(def, targetMetaCache.current, linkLabelCache.current)}
+              {...linkExtras(def)}
               {...attachmentExtras(def, entity, documentId)}
               {...(def.type === "table"
                 ? {
-                    columnExtras: (column: FieldDef) =>
-                      linkExtras(column, targetMetaCache.current, linkLabelCache.current),
-                    totals,
+                    columnExtras: linkExtras,
+                    viewColumns: columns,
+                    // Phones repeat them below every table, where the next
+                    // section is far away; one place is enough beside a grid.
+                    totals: compact || def.name === totalsTable ? totals : [],
                     totalsStale: fieldState.isDirty,
                     rowErrors: rowErrors(fieldState.error),
                     onEditingChange: onRowOpenChange,
@@ -1427,46 +1463,6 @@ function rowErrors(error: unknown): RowErrors {
       Object.entries(row).map(([column, cell]) => [column, errorMessages(cell).join(" ")]),
     );
   });
-}
-
-function linkTarget(def: FieldDef): string | null {
-  if (def.target !== undefined && def.target !== null && def.target !== "") return def.target;
-  const raw: unknown = def.options?.target;
-  return typeof raw === "string" && raw !== "" ? raw : null;
-}
-
-function targetList(def: FieldDef): string[] {
-  const raw: unknown = def.options?.targets;
-  if (!Array.isArray(raw)) return [];
-  return raw.filter((item): item is string => typeof item === "string");
-}
-
-/** Display title for one search hit: the target title field, else `name`, else the id. */
-function toLinkOption(
-  item: Record<string, unknown>,
-  titleField: string | null | undefined,
-): LinkOption {
-  // eslint-disable-next-line @typescript-eslint/no-base-to-string -- the value is a JSON scalar at runtime; String() is the intended conversion
-  const id = String(item.id ?? "");
-  const name = typeof item.name === "string" ? item.name : null;
-  const title = titleField !== undefined && titleField !== null ? item[titleField] : undefined;
-  return {
-    id,
-    label: typeof title === "string" && title !== "" ? title : (name ?? id),
-    ...(name !== null ? { name } : {}),
-  };
-}
-
-async function searchTarget(
-  target: string,
-  metaCache: Map<string, EntityMeta>,
-  query: string,
-  signal: AbortSignal,
-): Promise<LinkOption[]> {
-  const targetMeta = await cachedTargetMeta(metaCache, target, signal);
-  const titleField = targetMeta.title_field ?? targetMeta.search_fields?.[0];
-  const result = await getApi().searchLinks(target, query, { signal });
-  return result.items.map((item) => toLinkOption(item, titleField));
 }
 
 /**
@@ -1509,36 +1505,6 @@ function writeDynamicValue(
   const id = typeof record.id === "string" ? record.id : "";
   writeUuid(id === "" ? null : id);
   setSibling(siblingField, target, { shouldDirty: true });
-}
-
-/** Search callbacks for link fields; other types get no extras. */
-function linkExtras(
-  def: FieldDef,
-  metaCache: Map<string, EntityMeta>,
-  labelCache: Map<string, { label: string | null; at: number }>,
-): Partial<LinkWidgetExtra> & Partial<DynamicLinkWidgetExtra> {
-  if (def.type === "link") {
-    const target = linkTarget(def);
-    if (target === null) return {};
-    return {
-      onSearch: (query: string, signal: AbortSignal) =>
-        searchTarget(target, metaCache, query, signal),
-      loadLabel: (id: string, signal: AbortSignal) =>
-        loadLinkLabel(target, metaCache, labelCache, id, signal),
-    };
-  }
-  if (def.type === "dynamic_link") {
-    const targets = targetList(def);
-    if (targets.length === 0) return {};
-    return {
-      targets: targets.map((key) => ({ key, label: key })),
-      onSearchTarget: (target: string, query: string, signal: AbortSignal) =>
-        searchTarget(target, metaCache, query, signal),
-      loadLabelTarget: (target: string, id: string, signal: AbortSignal) =>
-        loadLinkLabel(target, metaCache, labelCache, id, signal),
-    };
-  }
-  return {};
 }
 
 /**

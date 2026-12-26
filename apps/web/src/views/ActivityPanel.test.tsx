@@ -1,6 +1,7 @@
 import {
   useSessionStore,
   type CommentItem,
+  type FieldDef,
   type MentionableItem,
   type TimelineItem,
 } from "@justerp/engine";
@@ -9,7 +10,9 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
 import { actorDisplayName, authorDisplayName, isTimelineItem } from "../engine/activity.js";
+import { fakeBackend } from "../test/msw/handlers.js";
 import { server } from "../test/msw/server.js";
+import { ITEM, itemMeta, itemRecords } from "../test/orderFixtures.js";
 import { renderWithProviders } from "../test/render.js";
 import {
   ActivityPanel,
@@ -520,19 +523,91 @@ describe("<ActivityPanel>", () => {
   });
 });
 
+describe("changed values", () => {
+  const fields: FieldDef[] = [
+    { name: "total", type: "currency", label: "Total" },
+    {
+      name: "lines",
+      type: "table",
+      label: "Lines",
+      options: {
+        fields: [
+          { name: "item", type: "link", label: "Item", target: ITEM },
+          {
+            name: "unit",
+            type: "select",
+            label: "Unit",
+            options: { choices: [{ value: "pcs", label: "Pieces" }] },
+          },
+        ],
+      },
+    },
+  ];
+  const lineChange = (id: string, kind: string, action: string, field: string, value: unknown) =>
+    item({
+      id,
+      kind: kind as TimelineItem["kind"],
+      action,
+      child: { entity: "test.OrderLine", field: "lines", id },
+      changes: [{ field, label: field, old: null, new: value }],
+    });
+
+  it("reads like the form: labels, titles, choices and formatted amounts", async () => {
+    server.use(...fakeBackend(ITEM, { meta: itemMeta, records: itemRecords }));
+    useActivityStubs({
+      pages: [
+        [
+          item({
+            id: "t-1",
+            kind: "updated",
+            action: "update",
+            changes: [{ field: "total", label: "total", old: null, new: "1234.5" }],
+          }),
+          lineChange("l-1", "created", "insert", "item", "item-bolt"),
+          lineChange("l-2", "updated", "update", "unit", "pcs"),
+          lineChange("l-3", "updated", "update", "item", "item-secret"),
+        ],
+      ],
+    });
+    renderWithProviders(
+      <ActivityPanel entity={ENTITY} documentId={DOC} fields={fields} currency="USD" />,
+    );
+
+    expect(await screen.findByText("$1,234.50")).toBeInTheDocument();
+    expect(screen.getByText("added a row to Lines")).toBeInTheDocument();
+    expect(screen.getAllByText("changed a row in Lines")).toHaveLength(2);
+    expect(await screen.findByText("Bolt M8")).toBeInTheDocument();
+    expect(screen.getByText("Pieces")).toBeInTheDocument();
+    expect(await screen.findByText("Not available")).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent("item-");
+  });
+
+  it("shows a new record's values without an empty before", async () => {
+    server.use(...fakeBackend(ITEM, { meta: itemMeta, records: itemRecords }));
+    useActivityStubs({ pages: [[lineChange("l-1", "created", "insert", "unit", "pcs")]] });
+    renderWithProviders(<ActivityPanel entity={ENTITY} documentId={DOC} fields={fields} />);
+    const change = (await screen.findByText("Pieces")).closest("li");
+    expect(change).toHaveTextContent(/^Unit: Pieces$/);
+  });
+});
+
 describe("activity panel helpers", () => {
   it("formats relative times without raw timestamps", () => {
     const now = new Date("2026-10-31T12:00:00.000Z").getTime();
-    expect(formatRelativeTime("2026-10-31T11:59:30.000Z", now)).toBe("just now");
-    expect(formatRelativeTime("2026-10-31T11:58:00.000Z", now)).toBe("2 min ago");
-    expect(formatRelativeTime("2026-10-31T10:00:00.000Z", now)).toBe("2 hr ago");
-    expect(formatRelativeTime("not-a-date", now)).toBe("not-a-date");
+    const t = (key: string, params?: Record<string, unknown>): string =>
+      `${key}${params === undefined ? "" : ` ${String(params.count)}`}`;
+    const format = (at: string): string => formatRelativeTime(at, { t, language: "en" }, now);
+    expect(format("2026-10-31T11:59:30.000Z")).toBe("activity.time.now");
+    expect(format("2026-10-31T11:58:00.000Z")).toBe("activity.time.minutes 2");
+    expect(format("2026-10-31T10:00:00.000Z")).toBe("activity.time.hours 2");
+    expect(format("2026-10-28T10:00:00.000Z")).toBe("activity.time.days 3");
+    expect(format("not-a-date")).toBe("not-a-date");
   });
 
   it("renders primitive and missing change values as text", () => {
-    expect(formatChangeValue(null)).toBe("empty");
-    expect(formatChangeValue("Paid")).toBe("Paid");
-    expect(formatChangeValue(3)).toBe("3");
+    expect(formatChangeValue(null, "empty")).toBe("empty");
+    expect(formatChangeValue("Paid", "empty")).toBe("Paid");
+    expect(formatChangeValue(3, "empty")).toBe("3");
   });
 
   it("splits comment bodies on mention labels only", () => {
