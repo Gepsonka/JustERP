@@ -276,6 +276,12 @@ async def test_deleting_ends_the_account(world: AccountWorld) -> None:
     assert (await api_request(world.person(), "GET", path)).status_code == 404
     assert (await world.issue(account.id)).status_code == 404
     assert uuid.UUID(account.user_id) not in world.sign_in.identities
+    # No secret of a deleted account looks alive, whoever reads the table.
+    revoked = await world.admin.fetchval(
+        "SELECT revoked_at IS NOT NULL FROM core.service_account_secret WHERE id = $1",
+        uuid.UUID(account.secret_id),
+    )
+    assert revoked is True
 
 
 async def test_another_tenant_sees_nothing(world: AccountWorld) -> None:
