@@ -71,7 +71,8 @@ as JSON. The root loads through the single read path and linked rows
 page through the list endpoint, so what you may not read reads as not
 found — even for a Tenant Admin. Child rows come from tenant-scoped raw SQL
 (like the full export): field permission levels apply to the root
-document and to the linked rows, but not to children. Larger histories
+document and to the linked rows, but not to children; rows of a table
+the document hides from you are left out. Larger histories
 belong to a full export (subject files are capped at 10 MB on purpose
 — see [Tuning](#tuning) for the cap and its hard backstop).
 

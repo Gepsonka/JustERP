@@ -2956,7 +2956,7 @@ Tags: `shares`
 | `200` | Successful Response |
 | `400` | Bad entity key. |
 | `403` | Missing the share right. |
-| `404` | Unknown entity. |
+| `404` | Unknown entity or document. |
 | `422` | Validation Error |
 
 ### `POST /api/v1/shares`

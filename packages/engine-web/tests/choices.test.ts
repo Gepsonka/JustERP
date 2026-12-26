@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { choiceLabel } from "../src/choices.js";
+import { choiceLabel, choiceList } from "../src/choices.js";
 import type { FieldDef } from "../src/types.js";
 
 const field: FieldDef = {
@@ -18,5 +18,16 @@ describe("choiceLabel", () => {
     expect(choiceLabel(field, "MNB")).toBe("MNB");
     expect(choiceLabel(field, "gone")).toBe("gone");
     expect(choiceLabel(undefined, "ECB")).toBe("ECB");
+  });
+});
+
+describe("choiceList", () => {
+  it("lists every choice with the text to show, in declared order", () => {
+    expect(choiceList(field)).toEqual([
+      { value: "ECB", label: "Európai Központi Bank" },
+      { value: "X", label: "X" },
+      { value: "MNB", label: "MNB" },
+    ]);
+    expect(choiceList(undefined)).toEqual([]);
   });
 });

@@ -253,6 +253,40 @@ export function exactExternalPlugin(specifiers: readonly string[]): Plugin {
 }
 
 /**
+ * `react-router-dom` takes `RouterProvider` from `react-router/dom`, a
+ * subpath that brings a second copy of the router's contexts when it is
+ * bundled: hooks from the shared `react-router` would not see that router.
+ * This stands in for the subpath, with the same thin wrapper around the
+ * shared copy. `HydratedRouter` is for server rendering, which the shell
+ * does not do.
+ */
+export function sharedRouterProviderPlugin(): Plugin {
+  return {
+    name: "shared-router-provider",
+    setup(pluginBuild) {
+      pluginBuild.onResolve({ filter: /^react-router\/dom$/ }, (args) => ({
+        path: args.path,
+        namespace: "shared-router-provider",
+      }));
+      pluginBuild.onLoad({ filter: /.*/, namespace: "shared-router-provider" }, () => ({
+        loader: "js",
+        contents: [
+          'import { createElement } from "react";',
+          'import { flushSync } from "react-dom";',
+          'import { RouterProvider as SharedRouterProvider } from "react-router";',
+          "export function RouterProvider(props) {",
+          "  return createElement(SharedRouterProvider, { flushSync, ...props });",
+          "}",
+          "export function HydratedRouter() {",
+          '  throw new Error("HydratedRouter needs server rendering, which JustERP does not use.");',
+          "}",
+        ].join("\n"),
+      }));
+    },
+  };
+}
+
+/**
  * Rewrite top-level CJS `require("<shared>")` calls into static imports.
  *
  * esbuild keeps `require` calls inside lazily-wrapped CJS (React's

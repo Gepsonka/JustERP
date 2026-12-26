@@ -37,9 +37,9 @@ from erp_api.resource.compiled import (
     _read_spec,
     _readable_names,
     _record_clause,
+    _shared_by,
     _strip_unreadable,
     level0_field_names,
-    share_field_union,
     shared_document_ids,
 )
 from erp_api.resource.filters import _compile_list_filter, _resolve_sort
@@ -131,13 +131,10 @@ async def read_document(
     )
     if bundle.spec.is_child:
         readable |= set(CHILD_LINK_COLUMNS)
-    readable |= await share_field_union(
-        engine,
-        entity_key=entity_key,
-        compiled=bundle.entity,
-        right="read",
-        document_id=document_id,
-    )
+    if str(row[_shared_by(bundle.spec)]) in await shared_document_ids(
+        engine, entity_key=entity_key
+    ):
+        readable |= level0_field_names(bundle.entity)
     document = _strip_unreadable(_row_to_document(row), readable=readable)
     document = await _attach_child_tables(engine, bundle, document, readable=readable)
     # Virtual attachment/image values (§20): id lists and single ids.
@@ -392,6 +389,8 @@ async def list_documents(
     # caller did not ask for that column; the projection below drops it.
     if sort.column is not None and sort.column not in select_names:
         select_names.append(sort.column)
+    if _shared_by(spec) not in select_names:
+        select_names.append(_shared_by(spec))
     select_list = ", ".join(f'"{_check_identifier("column", name)}"' for name in select_names)
 
     params: list[Any] = [engine.tenant_id]
@@ -490,7 +489,9 @@ async def list_documents(
         _strip_unreadable(
             _row_to_document(row),
             readable=(
-                readable_names | shared_names if str(row["id"]) in shared_ids else readable_names
+                readable_names | shared_names
+                if str(row[_shared_by(spec)]) in shared_ids
+                else readable_names
             ),
         )
         for row in page
