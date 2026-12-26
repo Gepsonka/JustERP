@@ -9,14 +9,23 @@ then tenant A's Tenant Admin:
 
 - reads B's row by id: never 2xx, never B's data;
 - lists, searches and aggregates (count): B's row never appears;
-- patches and deletes B's row: never 2xx, B's row unchanged;
 - points each link field of its own row at B's row of the target entity:
   never 2xx, A's row unchanged (and at A's own row of the target first, the
   control: most must be accepted, or the refusals prove nothing);
-- reads B's children, ancestors, timeline and comments: never 2xx.
+- reads B's children, ancestors, timeline, comments, attachments and
+  mentionable users: never 2xx.
 
 A's own row is read back first (200), so a refusal is never vacuous: an
 entity Tenant Admin cannot read at all fails the suite instead of passing it.
+
+Writes by id have a test of their own: update (single and bulk), delete,
+comment and the lifecycle and workflow actions. Each is sent for A's row
+first (the control), then for B's row with that row's true version: 404
+whenever the metadata allows the action, and B's row unchanged. They attack
+rows nothing links to, so that a foreign key cannot refuse a delete for
+tenant isolation. Sharing is left to ``test_isolation.py`` (no shipped role
+holds the share right).
+
 Child entities are covered through their parent's ``/children`` route and
 singletons by the settings isolation tests in ``test_isolation.py``.
 """
@@ -30,7 +39,7 @@ import uuid
 from collections import Counter
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -107,6 +116,23 @@ async def _make_member(admin: asyncpg.Connection, tag: str) -> dict[str, UUID]:
     return {"tenant_id": tenant_id, "user_id": user_id}
 
 
+#: Values tried in an update by id, per field type. The first one the entity's own
+#: rules accept on A's row is the one then sent for B's row.
+_PATCH_VALUES: dict[str, tuple[Any, ...]] = {
+    "data": ("edited", "https://example.com/edited"),
+    "text": ("edited",),
+    "long_text": ("edited",),
+    "int": (2,),
+    "decimal": ("2",),
+    "currency": ("2",),
+    "percent": ("2",),
+    "quantity": ("2",),
+    "check": (True,),
+    "date": ("2026-03-04",),
+    "datetime": ("2026-03-04T10:00:00Z",),
+}
+
+
 def _entity(key: str, table: str, definition: dict[str, Any]) -> dict[str, Any]:
     """What the checks need to know about one entity, from its metadata."""
     fields = definition.get("fields", [])
@@ -119,6 +145,13 @@ def _entity(key: str, table: str, definition: dict[str, Any]) -> dict[str, Any]:
         "permlevels": {str(f["name"]): int(f.get("permlevel") or 0) for f in links},
         "tables": {str(f["name"]): str(f["target"]) for f in fields if f.get("type") == "table"},
         "tree": bool(definition.get("tree")),
+        "ledger": definition.get("ledger") is not None,
+        "submittable": bool(definition.get("submittable")),
+        "patchable": {
+            str(f["name"]): (str(f["type"]), int(f.get("permlevel") or 0))
+            for f in fields
+            if f.get("type") in _PATCH_VALUES and not f.get("read_only")
+        },
         "amounts": {str(f["name"]) for f in fields if f.get("type") in {"currency", "decimal"}},
     }
 
@@ -150,7 +183,6 @@ _TYPE_VALUES: dict[str, Callable[[], Any]] = {
     "double precision": lambda: 1.0,
     "real": lambda: 1.0,
     "boolean": lambda: False,
-    "date": lambda: datetime.now(UTC).date(),
     "ARRAY": list,
     "bytea": lambda: b"x",
 }
@@ -161,8 +193,10 @@ def _value_from_checks(checks: list[str], variant: int = 0) -> Any | None:
     for check in checks:
         shape = _SHAPE.search(check)
         if shape:
-            letters = "98765" if shape.group(1) == "0-9" else "ZYXWV"
-            return letters[variant] * int(shape.group(2))
+            # Counting down from "999" or "ZZZ": a different code per variant.
+            digits = "9876543210" if shape.group(1) == "0-9" else "ZYXWVUTSRQPONMLKJIHGFEDCBA"
+            places = reversed(range(int(shape.group(2))))
+            return "".join(digits[variant // len(digits) ** i % len(digits)] for i in places)
     for check in checks:
         literal = _FIRST_LITERAL.search(check)
         if literal and "~" not in check and ("ANY" in check or " IN " in check or "= '" in check):
@@ -175,6 +209,9 @@ def _value_for(data_type: str, checks: list[str], marker: str, variant: int = 0)
     from_checks = _value_from_checks(checks, variant)
     if from_checks is not None:
         return from_checks
+    if data_type == "date":
+        # A day per variant: fiscal years and periods must not overlap.
+        return datetime.now(UTC).date() - timedelta(days=variant)
     if data_type in _TYPE_VALUES:
         return _TYPE_VALUES[data_type]()
     if data_type.startswith("timestamp"):
@@ -431,25 +468,35 @@ async def _columns(admin: asyncpg.Connection, table: str) -> set[str]:
 async def _seed_targets(
     admin: asyncpg.Connection, world: dict[str, Any], entities: dict[str, dict[str, Any]]
 ) -> dict[str, dict[str, list[UUID]]]:
-    """The rows of each entity and tenant, with as many as the link controls need."""
+    """The rows of each entity and tenant, with as many as the link controls need.
+
+    The last rows of each are spares that only the victim rows link to.
+    """
     needed: Counter[str] = Counter()
+    spare: Counter[str] = Counter()
     for entity in entities.values():
-        for field, (_, start) in _link_rows(entity).items():
+        for field, (first, start) in _link_rows(entity).items():
             target = entity["links"][field]
             needed[target] = max(needed[target], start + 1)
+            spare[target] = max(spare[target], first + 1)
     pool = {key: {side: [world["rows"][key][side]] for side in ("a", "b")} for key in entities}
     for key, entity in entities.items():
-        # A parent in a tree has to be a group.
-        group = entity["tree"] and "is_group" in await _columns(admin, entity["table"])
+        total = needed[key] + spare[key]
+        # A parent in a tree has to be a group; other links to the tree take a leaf.
+        groups: set[int] = set()
+        if entity["tree"] and "is_group" in await _columns(admin, entity["table"]):
+            for field, (first, start) in _link_rows(entity).items():
+                if entity["links"][field] == key:
+                    groups |= {first, start, total - 1 - first}
         for side, marker in (("a", "ISOA"), ("b", "ISOB")):
-            for variant in range(1, needed[key]):
+            for variant in range(1, total):
                 row_id = await _seed_row(
                     admin,
                     entity["table"],
                     world[side]["tenant_id"],
                     marker,
                     variant=variant,
-                    values={"is_group": True} if group else None,
+                    values={"is_group": True} if variant in groups else None,
                 )
                 pool[key][side].append(row_id)
     return pool
@@ -470,6 +517,45 @@ async def _set_links(
                 target_id,
                 row_id,
             )
+
+
+async def _fill_row(
+    admin: asyncpg.Connection,
+    world: dict[str, Any],
+    entity: dict[str, Any],
+    side: str,
+    row_id: UUID,
+    *,
+    pool: dict[str, dict[str, list[UUID]]],
+    children: dict[str, dict[str, Any]],
+    victim: bool = False,
+) -> None:
+    """Give one row valid values in its link columns and one line in every child table."""
+    # A victim has targets of its own: a unique link column allows one row per target.
+    starts = {
+        field: pool[entity["links"][field]][side][-1 - first if victim else start]
+        for field, (first, start) in _link_rows(entity).items()
+        if entity["links"][field] in pool and field not in entity["read_only"]
+    }
+    await _set_links(admin, entity, row_id, starts)
+    for field, child_key in entity["tables"].items():
+        child = children[child_key]
+        line = await _seed_row(
+            admin,
+            child["table"],
+            world[side]["tenant_id"],
+            "ISOA" if side == "a" else "ISOB",
+            values={
+                "parent_id": row_id,
+                "parent_field": field,
+                "idx": 1,
+                **{name: Decimal(1) for name in child["amounts"]},
+            },
+        )
+        firsts = {
+            name: pool[target][side][0] for name, target in child["links"].items() if target in pool
+        }
+        await _set_links(admin, child, line, firsts)
 
 
 @pytest_asyncio.fixture
@@ -497,47 +583,74 @@ async def linked(world: dict[str, Any]) -> dict[str, Any]:
             [world["rows"]["masterdata.Currency"][side] for side in ("a", "b")],
         )
         for key, entity in entities.items():
-            for side, marker in (("a", "ISOA"), ("b", "ISOB")):
+            for side in ("a", "b"):
                 row_id = world["rows"][key][side]
-                starts = {
-                    field: pool[entity["links"][field]][side][start]
-                    for field, (_, start) in _link_rows(entity).items()
-                    if entity["links"][field] in pool and field not in entity["read_only"]
-                }
-                await _set_links(admin, entity, row_id, starts)
-                for field, child_key in entity["tables"].items():
-                    child = children[child_key]
-                    line = await _seed_row(
-                        admin,
-                        child["table"],
-                        world[side]["tenant_id"],
-                        marker,
-                        values={
-                            "parent_id": row_id,
-                            "parent_field": field,
-                            "idx": 1,
-                            **{name: Decimal(1) for name in child["amounts"]},
-                        },
-                    )
-                    firsts = {
-                        name: pool[target][side][0]
-                        for name, target in child["links"].items()
-                        if target in pool
-                    }
-                    await _set_links(admin, child, line, firsts)
+                await _fill_row(admin, world, entity, side, row_id, pool=pool, children=children)
     invalidate_all_cached()
-    return {**world, "pool": pool}
+    return {**world, "pool": pool, "children": children}
+
+
+async def _seed_victim(
+    admin: asyncpg.Connection, linked: dict[str, Any], entity: dict[str, Any], extra: int
+) -> dict[str, UUID]:
+    """One more row of ``entity`` per tenant, built like the others, that nothing links to."""
+    rows: dict[str, UUID] = {}
+    for side, marker in (("a", "ISOA"), ("b", "ISOB")):
+        rows[side] = await _seed_row(
+            admin,
+            entity["table"],
+            linked[side]["tenant_id"],
+            marker,
+            variant=len(linked["pool"][entity["key"]][side]) + extra,
+        )
+        await _fill_row(
+            admin,
+            linked,
+            entity,
+            side,
+            rows[side],
+            pool=linked["pool"],
+            children=linked["children"],
+            victim=True,
+        )
+    return rows
+
+
+@pytest_asyncio.fixture
+async def victims(linked: dict[str, Any]) -> dict[str, dict[str, dict[str, UUID]]]:
+    """The rows the writes by id attack, per entity and tenant.
+
+    Nothing links to them, so no foreign key can refuse a delete that tenant isolation
+    let through. Documents get a second pair for the lifecycle actions: an amended
+    document links to the one it amends, which could then not be deleted.
+    """
+    admin: asyncpg.Connection = linked["admin"]
+    rows: dict[str, dict[str, dict[str, UUID]]] = {}
+    async with admin.transaction():
+        await admin.execute("SET LOCAL session_replication_role = replica")
+        for entity in linked["entities"]:
+            rows[entity["key"]] = {"draft": await _seed_victim(admin, linked, entity, 0)}
+            if entity["submittable"]:
+                rows[entity["key"]]["document"] = await _seed_victim(admin, linked, entity, 1)
+    return rows
+
+
+async def _workflows(admin: asyncpg.Connection) -> dict[str, dict[str, Any]]:
+    """The active workflow of each entity that has one."""
+    rows = await admin.fetch(
+        "SELECT entity_key, definition::text AS d FROM meta.workflow WHERE is_active"
+    )
+    return {str(row["entity_key"]): json.loads(row["d"]) for row in rows}
 
 
 async def _editor_roles(admin: asyncpg.Connection) -> tuple[str, ...]:
-    """Tenant Admin, plus the roles a workflow lets edit a document (its metadata)."""
-    rows = await admin.fetch("SELECT definition::text AS d FROM meta.workflow WHERE is_active")
-    roles = {
-        role
-        for row in rows
-        for state in json.loads(row["d"]).get("states", [])
-        for role in state.get("edit_roles") or []
-    }
+    """Tenant Admin, plus the roles a workflow lets edit or move a document (its metadata)."""
+    roles: set[str] = set()
+    for workflow in (await _workflows(admin)).values():
+        for state in workflow.get("states", []):
+            roles.update(state.get("edit_roles") or [])
+        for transition in workflow.get("transitions", []):
+            roles.update(transition.get("roles") or [])
     return ("Tenant Admin", *sorted(roles))
 
 
@@ -642,31 +755,187 @@ async def _check_reads(
     if readable and listed.status_code == 200 and str(own) not in listed.text:
         problems.append(f"{key}: the list does not show A's own row")
 
-    for suffix in ("children", "ancestors", "timeline", "comments"):
+    for suffix in ("children", "ancestors", "timeline", "comments", "attachments", "mentionable"):
         response = await client.get(f"{base}/{foreign}/{suffix}")
         if response.is_success:
             problems.append(f"{key}: GET B's {suffix} -> {response.status_code}")
 
 
-async def _check_foreign_writes(
+@dataclass(frozen=True)
+class _Write:
+    """One request that changes something about the document its id names."""
+
+    method: str
+    path: str
+    body: Callable[[UUID, int], dict[str, Any]]
+    #: The ``docstatus`` and ``workflow_state`` both tenants' rows are put in first.
+    status: tuple[int, str | None] = (0, None)
+
+
+@dataclass(frozen=True)
+class _Attack:
+    """One action on an entity: the requests that may express it, and which rows."""
+
+    action: str
+    writes: list[_Write]
+    #: Whether the metadata allows it: only then must it succeed on A's own row.
+    possible: bool
+    rows: str = "draft"
+
+
+def _rights(rows: list[asyncpg.Record], roles: tuple[str, ...]) -> set[tuple[str, int, str]]:
+    """The (entity, permlevel, right) grants of ``roles``."""
+    return {
+        (str(row["entity_key"]), int(row["permlevel"]), column.removeprefix("can_"))
+        for row in rows
+        if row["role"] in roles
+        for column, granted in row.items()
+        if column.startswith("can_") and granted
+    }
+
+
+def _versioned(**values: Any) -> Callable[[UUID, int], dict[str, Any]]:
+    """A body carrying ``values`` and the row's true version."""
+    return lambda _row_id, version: {**values, "version": version}
+
+
+def _bulk_update(values: dict[str, Any]) -> Callable[[UUID, int], dict[str, Any]]:
+    """The bulk body updating the one row with ``values``."""
+    return lambda row_id, version: {
+        "mode": "update",
+        "items": [{**values, "id": str(row_id), "version": version}],
+    }
+
+
+def _update_attacks(entity: dict[str, Any], rights: set[tuple[str, int, str]]) -> list[_Attack]:
+    """The update (single and bulk), comment and delete of one entity."""
+    key = entity["key"]
+    base = f"/api/v1/resource/{key}"
+
+    def may(right: str) -> bool:
+        return (key, 0, "read") in rights and (key, 0, right) in rights
+
+    values = [
+        {name: value}
+        for name, (fieldtype, level) in entity["patchable"].items()
+        if level == 0 or (key, level, "write") in rights
+        for value in _PATCH_VALUES[fieldtype]
+    ]
+    writable = bool(values) and may("write") and not entity["ledger"]
+    values = values or [{"name": "HIJACKED"}]
+    patches = [_Write("PATCH", base + "/{id}", _versioned(**value)) for value in values]
+    bulks = [_Write("POST", base + "/bulk", _bulk_update(value)) for value in values]
+    comment = _Write("POST", base + "/{id}/comments", lambda _id, _version: {"body": "Hi"})
+    delete = _Write("DELETE", base + "/{id}", _versioned())
+    return [
+        _Attack("PATCH", patches, writable),
+        _Attack("bulk update", bulks, writable),
+        _Attack("comment", [comment], (key, 0, "read") in rights),
+        _Attack("DELETE", [delete], may("delete") and not entity["ledger"]),
+    ]
+
+
+def _lifecycle_attacks(
+    entity: dict[str, Any], rights: set[tuple[str, int, str]], workflow: dict[str, Any] | None
+) -> list[_Attack]:
+    """Submit, cancel, amend and every workflow transition, from the state each needs."""
+    key = entity["key"]
+    if not entity["submittable"] and workflow is None:
+        return []
+    path = f"/api/v1/resource/{key}/{{id}}/actions/"
+    rows = "document" if entity["submittable"] else "draft"
+
+    def action(
+        name: str, status: tuple[int, str | None], possible: bool, label: str = ""
+    ) -> _Attack:
+        body = _versioned(comment="Because") if workflow else _versioned()
+        return _Attack(label or name, [_Write("POST", path + name, body, status)], possible, rows)
+
+    def may(right: str) -> bool:
+        return (key, 0, "read") in rights and (key, 0, right) in rights
+
+    states = {s["name"]: int(s["docstatus"]) for s in (workflow or {}).get("states", [])}
+    transitions = (workflow or {}).get("transitions", [])
+    attacks = [
+        action(t["name"], (states[t["from"]], t["from"]), may("read"), f"transition: {t['name']}")
+        for t in transitions
+    ]
+    if entity["submittable"]:
+        # A workflow takes over submit, and cancel where it has a transition for it.
+        cancels = any(states[t["to"]] == 2 for t in transitions)
+        attacks += [
+            action("submit", (0, None), may("submit") and workflow is None),
+            action("cancel", (1, None), may("cancel") and not cancels),
+            action("amend", (2, None), may("create")),
+        ]
+    return attacks
+
+
+async def _document(
+    admin: asyncpg.Connection,
+    entity: dict[str, Any],
+    children: dict[str, dict[str, Any]],
+    row_id: UUID,
+) -> list[object]:
+    """A row and its child lines, as stored."""
+    stored: list[object] = [await _snapshot(admin, entity["table"], row_id)]
+    for child_key in entity["tables"].values():
+        lines = await admin.fetch(
+            f"SELECT * FROM {children[child_key]['table']} WHERE parent_id = $1 ORDER BY id",  # noqa: S608 catalogue identifiers
+            row_id,
+        )
+        stored.extend(str(dict(line)) for line in lines)
+    return stored
+
+
+async def _send(
+    client: httpx.AsyncClient,
+    admin: asyncpg.Connection,
+    table: str,
+    row_id: UUID,
+    write: _Write,
+) -> httpx.Response:
+    """``write`` on one row, with the row's true version."""
+    version = await admin.fetchval(f"SELECT version FROM {table} WHERE id = $1", row_id)  # noqa: S608 catalogue identifiers
+    return await client.request(
+        write.method, write.path.format(id=row_id), json=write.body(row_id, version)
+    )
+
+
+async def _attack(
     client: httpx.AsyncClient,
     admin: asyncpg.Connection,
     entity: dict[str, Any],
-    foreign: UUID,
+    attack: _Attack,
+    *,
+    rows: dict[str, UUID],
+    children: dict[str, dict[str, Any]],
     problems: list[str],
-) -> None:
-    """A's PATCH and DELETE of B's row are refused and leave it unchanged."""
-    key, table = entity["key"], entity["table"]
-    base = f"/api/v1/resource/{key}"
-    before = await _snapshot(admin, table, foreign)
-    response = await client.patch(f"{base}/{foreign}", json={"name": "HIJACKED", "version": 1})
+) -> bool:
+    """A's own row first (the control), then the same request on B's row.
+
+    Returns whether the control passed. B's row must answer 404, like a row that does
+    not exist, whenever the metadata allows the action: any other refusal means the
+    request got as far as looking at the row.
+    """
+    table = entity["table"]
+    states = f"UPDATE {table} SET docstatus = $1, workflow_state = $2 WHERE id = ANY($3::uuid[])"  # noqa: S608 catalogue identifiers
+    for write in attack.writes:
+        await admin.execute(states, *write.status, list(rows.values()))
+        control = await _send(client, admin, table, rows["a"], write)
+        if control.is_success:
+            break
+    before = await _document(admin, entity, children, rows["b"])
+    response = await _send(client, admin, table, rows["b"], write)
+    what = f"{entity['key']}: {attack.action} of B's row -> {response.status_code}"
     if response.is_success:
-        problems.append(f"{key}: PATCH B's row -> {response.status_code}")
-    response = await client.delete(f"{base}/{foreign}")
-    if response.is_success:
-        problems.append(f"{key}: DELETE B's row -> {response.status_code}")
-    if await _snapshot(admin, table, foreign) != before:
-        problems.append(f"{key}: B's row changed through tenant A")
+        problems.append(what)
+    elif attack.possible and response.status_code != 404:
+        problems.append(f"{what}, not 404")
+    if await _document(admin, entity, children, rows["b"]) != before:
+        problems.append(f"{entity['key']}: B's row changed by tenant A's {attack.action}")
+    await admin.execute(states, 0, None, list(rows.values()))
+    return control.is_success
 
 
 async def _check_link(
@@ -746,7 +1015,6 @@ async def test_every_entity_is_isolated_between_tenants(linked: dict[str, Any]) 
             if readable is None:
                 continue
             await _check_reads(client, key, rows[key], readable, problems)
-            await _check_foreign_writes(client, admin, entity, rows[key]["b"], problems)
             checked, controlled = await _check_links(
                 editor, admin, entity, linked["pool"], writable=writable, problems=problems
             )
@@ -759,6 +1027,52 @@ async def test_every_entity_is_isolated_between_tenants(linked: dict[str, Any]) 
     assert links_controlled * 2 >= links_checked, (
         f"only {links_controlled} of {links_checked} own-tenant link controls were accepted"
     )
+
+
+async def test_every_write_by_id_is_isolated_between_tenants(
+    linked: dict[str, Any], victims: dict[str, dict[str, dict[str, UUID]]]
+) -> None:
+    """A cannot change, delete, comment on or move B's row of any entity."""
+    admin: asyncpg.Connection = linked["admin"]
+    roles = await _editor_roles(admin)
+    workflows = await _workflows(admin)
+    rights = _rights(await admin.fetch("SELECT * FROM meta.permission"), roles)
+    before = await _tenant_fingerprint(admin, linked["b"]["tenant_id"])
+    problems: list[str] = []
+    possible: Counter[str] = Counter()
+    passed: Counter[str] = Counter()
+    failed: list[str] = []
+    async with _failing_client(_app_for(linked["a"], roles), problems) as client:
+        for entity in linked["entities"]:
+            key = entity["key"]
+            attacks = _lifecycle_attacks(entity, rights, workflows.get(key))
+            for attack in attacks + _update_attacks(entity, rights):
+                controlled = await _attack(
+                    client,
+                    admin,
+                    entity,
+                    attack,
+                    rows=victims[key][attack.rows],
+                    children=linked["children"],
+                    problems=problems,
+                )
+                kind = attack.action.split(":")[0]
+                possible[kind] += attack.possible
+                passed[kind] += attack.possible and controlled
+                if attack.possible and not controlled:
+                    failed.append(f"{key}: {attack.action}")
+    if await _tenant_fingerprint(admin, linked["b"]["tenant_id"]) != before:
+        problems.append("tenant B's rows changed during the writes")
+
+    assert not problems, "tenant isolation broken:\n" + "\n".join(problems)
+    # The attacks must not go vacuous. A few entities refuse a write by rules of
+    # their own; submitting and cancelling mostly need posting data not seeded here.
+    hollow = f"too few own-tenant controls passed ({dict(passed)} of {dict(possible)}): {failed}"
+    for kind in ("PATCH", "bulk update", "comment", "DELETE"):
+        assert possible[kind] >= 30, hollow
+        assert passed[kind] * 10 >= possible[kind] * 9, hollow
+    for kind in ("submit", "cancel", "amend", "transition"):
+        assert passed[kind] >= 1, hollow
 
 
 _PATH_PARAM = re.compile(r"\{([^{}:]+)(?::[^{}]*)?\}")
