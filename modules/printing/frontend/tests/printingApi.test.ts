@@ -125,6 +125,15 @@ describe("printingApi", () => {
     expect((JSON.parse(String(init.body)) as { mode: string }).mode).toBe("zip");
   });
 
+  it("tells what is wrong, not only the kind of error", async () => {
+    const problem = { title: "Conflict", detail: "another print format is titled 'Letter'" };
+    const fetchImpl = vi.fn(async () => ok(problem, 409));
+    await expect(createPrintingClient(fetchImpl).restoreVersion("fmt-1", 1)).rejects.toMatchObject({
+      status: 409,
+      message: problem.detail,
+    });
+  });
+
   it("maps HTTP errors to PrintingApiError with the status", async () => {
     const fetchImpl = vi.fn(async () => ok({ title: "forbidden" }, 403));
     const failed = createPrintingClient(fetchImpl).getFormat("fmt-1");

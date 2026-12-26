@@ -113,8 +113,20 @@ Stable prefix `/api/v1/accounting` (plus the `/api/v1/m/accounting` mount).
   balances, monthly period generation, period close/reopen, year close
   with a closing journal, year reopen, and year closing state.
 
-## printing (`0.1.0`)
+## printing (`0.2.0`)
 
 No stable prefix: serves under `/api/v1/m/printing`.
+
+- How prints end and what versions hold (issues #461, #454):
+  - `error` of a job or batch is a reason (`template_error`, `too_heavy`,
+    `unavailable`, `no_file`, `expired`), no longer the text of an exception.
+  - A job belongs to the person who asked for it. A finished job or batch is a
+    404 for a person who may no longer read or print what it shows. Download
+    links last five minutes.
+  - `GET /formats/{id}/versions` returns everything a version holds: also the
+    first-page header and footer, margins, custom size, page numbers and
+    watermark. Breaking by the classifier (newly required properties).
+  - `POST /formats/{id}/restore` brings the title back too, and is a 409 when
+    another format has it.
 
 - Baseline (#221 split): print-format CRUD, field listing and preview.

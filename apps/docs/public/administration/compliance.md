@@ -115,7 +115,10 @@ personal data, review them by hand when a data subject asks:
 - audit rows outside the executed scope (only in-scope documents are
   scrubbed),
 - comment and free-text bodies (no field flag can mark prose),
-- notification deliveries, print-job snapshots and rendered PDFs,
+- notification deliveries,
+- rendered PDFs in the file storage: a finished print shows the person as
+  they were. What a print shows is kept nowhere else, except while it waits
+  for the worker (40 minutes at most),
 - outbox event payloads and pending uploads,
 - soft-deleted rows: the scope only sees live documents, so personal
   data in soft-deleted rows is out of scope — hard-delete (or restore

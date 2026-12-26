@@ -6,7 +6,7 @@
 -- log/batch modes and statuses, cascade-on-format-delete, and composite
 -- tenant keys between tenants. Scratch objects live in `t41` only.
 begin;
-select plan(37);
+select plan(38);
 
 -- Scratch schema for this file (rolled back with the test).
 create schema if not exists t41;
@@ -46,7 +46,8 @@ select has_column('printing', 'print_batch', 'status', 'batch has status');
 select has_column('printing', 'print_batch', 'total', 'batch has total');
 select has_column('printing', 'print_batch', 'done_count', 'batch has done_count');
 select has_column('printing', 'print_batch', 'document_ids', 'batch has document_ids');
-select has_column('printing', 'print_batch', 'document_snapshots', 'batch has snapshots');
+select hasnt_column('printing', 'print_batch', 'document_snapshots', 'a batch, which is audited, does not keep the documents');
+select has_column('printing', 'print_batch', 'shown_fields', 'batch has shown_fields');
 select has_column('printing', 'print_batch', 'result_key', 'batch has result_key');
 select has_column('printing', 'print_batch', 'requested_by', 'batch has requested_by');
 

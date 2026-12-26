@@ -17,7 +17,22 @@ Entity forms that offer printing show a **Print** button. Clicking it
 renders the record through the entity's default format and downloads
 the PDF when the background job finishes — a few seconds for a normal
 document. If the job fails, the button names the cause (for example a
-broken template) instead of failing silently.
+broken template) instead of failing silently. After about a minute and a
+half without a result the page stops asking and says so; the print goes on
+in the background, and **Check again** asks about the same print.
+
+Every print ends, one way or the other:
+
+| What you read                               | What happened, and what helps                                                                                           |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| The print format does not fit this document | The template uses something the document does not have. Correct it in the editor.                                       |
+| The print took too long                     | Rendering passed its time limit. Print fewer documents at once, or simplify the format.                                 |
+| PDF printing is not set up                  | The server has no PDF backend or no file storage. See [Limits](#limits).                                                |
+| The file could not be made or stored        | Three attempts failed (two for a batch), usually because the file storage was out of reach. Try again in a few minutes. |
+| The print waited too long and was given up  | No worker took it for 30 minutes, or the worker died. Check that the worker runs, then print again.                     |
+
+A failed or stuck print never blocks the document: printing it again starts a
+new one.
 
 What the PDF contains is exactly what you are allowed to see: rows you
 cannot read never render, and fields hidden from you are left out — in
@@ -26,6 +41,11 @@ both `read` and `print` on the record. A link to another tenant's
 document reads as not found. Every queued print writes the print log
 (Administration / Print Log, Tenant Admin): who printed which document,
 with which format and version, as PDF or HTML.
+
+A finished file is for the person who printed it, and for Tenant Admins. When
+you ask for it later, your rights are checked again: after you lose access to
+the document, to one of the fields on it, or the `print` right, the file is no
+longer found.
 
 ## Managing formats (Tenant Admin)
 
@@ -39,10 +59,16 @@ flags:
 - **Disabled** — hidden from printing until re-enabled. Disabling never
   deletes history: queued jobs still finish.
 
+A title is unique among the formats of one entity. You may change it at any
+time, and it is free again once the format is deleted. A format stays with its
+entity: to print another one, create a format for it.
+
 Formats shipped with a module (badged **Module format**) follow the
-customization layering rule: you cannot delete them, only disable them
-or save an edited copy under your own title. Your copy keeps working
-when the module updates its template.
+customization layering rule: you cannot delete them, but you may rename,
+edit or disable them, or save an edited copy under your own title. A module
+update adds formats that are new in the module and changes none you have,
+renamed ones included. When you already use the title of a new one, it arrives
+as "Title (2)".
 
 Creating a format needs only an entity and a title; the template starts
 blank. A Tenant Admin alone can create, edit, and delete formats —
@@ -63,11 +89,19 @@ members can read and, with read access to the record, print.
 
 ## Versions
 
-Every save pins an immutable version. The editor lists versions
-newest-first; restoring copies an old version forward as a new version
-— history is never rewritten, and each PDF records the format id and
-the version it rendered from. Tenant copies survive module upgrades:
-upgrades only add missing module formats, never touch yours.
+Every change to what a format prints makes a new, immutable version: the
+title, the template, all four header and footer texts, the paper size, the
+margins, the page numbers and the watermark. It does not matter where the
+change was made: in the editor, in the record's form, by a module or through
+the API. **Default** and **Disabled** are not part of a version.
+
+The editor lists versions newest-first. Restoring copies everything the old
+version holds forward as a new version — history is never rewritten. If another
+format took the old title in the meantime, the restore is refused; rename that
+one first.
+
+Each PDF records the format and the version it was asked with, and uses that
+version, even when the format is changed or deleted while the print waits.
 
 ## The editor
 
@@ -139,10 +173,15 @@ is the whole mechanism.
 
 ## Limits
 
-- One render per document, format, and version: asking twice reuses the
-  running or finished job instead of rendering twice. Editing the record
-  or the template starts a fresh job.
-- Finished PDFs download from a link that expires after an hour.
+- One render per person, document, format, and version: asking twice reuses
+  your running or finished job instead of rendering twice. Editing the record
+  or the template starts a fresh job, and so does a change of the fields you
+  may read.
+- Finished PDFs download from a link that expires after five minutes; asking
+  for the job again gives a new one.
+- What a print shows is kept only until the print ends, at most about 40
+  minutes, and never in the change history. The finished PDF stays in the file
+  storage.
 - PDF rendering needs file storage configured by the operator; when it
   is missing, printing reports itself unavailable instead of queueing
   jobs that can never finish.
@@ -180,6 +219,27 @@ defineFrontendModule({
     },
   ],
 });
+```
+
+A module can ship formats of its own through the `printing.formats` service.
+Each has a `key` that never changes; it is how an update finds the format after
+the tenant renamed it:
+
+```python
+await service.ensure_defaults(
+    connection,
+    tenant_id=tenant_id,
+    formats=[
+        {
+            "key": "sales.quotation.standard",
+            "entity_key": "sales.Quotation",
+            "title": "Standard Quotation",
+            "template": "<h1>{{ doc.name }}</h1>",
+            "header_html": "",
+            "footer_html": "",
+        }
+    ],
+)
 ```
 
 Render `PrintButton` with `{ entity: "crm.Customer", documentId: doc.id }`

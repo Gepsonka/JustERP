@@ -543,7 +543,7 @@ def upload_pdf_bytes(
     client.put_object(Bucket=settings.bucket, Key=key, Body=pdf, ContentType=content_type)
 
 
-def download_url_for_job(settings: S3Settings, key: str, *, expires_in: int = 3600) -> str:
+def download_url_for_job(settings: S3Settings, key: str, *, expires_in: int = 300) -> str:
     """Presigned GET URL for a finished PDF (the API returns it, never bytes)."""
     client = get_s3_client(settings)
     return presigned_get_url(client, settings.bucket, key, expires_in=expires_in)

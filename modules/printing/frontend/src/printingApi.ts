@@ -161,11 +161,13 @@ async function request(
     body = null;
   }
   if (!response.ok) {
-    const message =
-      typeof body === "object" && body !== null && "title" in body
-        ? String(body.title)
-        : `printing API: HTTP ${response.status}`;
-    throw new PrintingApiError(response.status, message);
+    // `detail` says what is wrong here; `title` only names the kind of error.
+    const { detail, title } = (body ?? {}) as { detail?: unknown; title?: unknown };
+    const message = [detail, title].find((text) => typeof text === "string" && text !== "");
+    throw new PrintingApiError(
+      response.status,
+      typeof message === "string" ? message : `printing API: HTTP ${response.status}`,
+    );
   }
   return body;
 }

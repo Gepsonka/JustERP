@@ -10,7 +10,9 @@ metadata, the slice-1 `printing.print_format_version` /
 `printing.print_log` / `printing.print_batch` tables, the sandboxed
 Jinja renderer, the `printing.render_pdf` and `printing.render_batch`
 worker handlers, the `/api/v1/m/printing` routes, and the editor
-frontend. The kernel never imports it; both sides meet through the
+frontend. `erp_printing.prints` holds how a print waits and ends,
+`erp_printing.access` who may fetch the file, `erp_printing.formats` what holds
+for every saved format. The kernel never imports it; both sides meet through the
 `printing.render` feature and the transactional outbox. Batch
 completion notifies best-effort through `notifications.send` with
 `fallback="skip"` (declared in `uses`), so the job never depends on
@@ -20,29 +22,36 @@ that module.
 
 The two entities are generated from `metadata/entities`; the version history,
 the print log and the batches are no entities and are declared in
-`metadata/tables`. Who printed what, with which data (`format_id`, the snapshot,
-the file), are `internal_columns` of `PrintJob`: only the printing API reads
-them.
+`metadata/tables`. Who printed what (`format_id`, the field names, the file) are
+`internal_columns` of `PrintJob`: only the printing API reads them.
 
 - `printing.print_format`: `entity_key`, `title`, `template`,
   `header_html`, `footer_html`, paper geometry
   (`paper_size`, `orientation`, four margins in mm), `is_default`,
-  `disabled`, `is_system`, `template_version`. Unique per
-  `(tenant, entity, title)`; sizes and geometry are check-constrained,
-  and the template columns carry byte caps.
+  `disabled`, `is_system`, `template_version`, and `shipped_key` for a
+  module's format. Unique per `(tenant, entity, title)` among live rows; the
+  `name` is random, so a title is free again after deleting. Sizes and geometry
+  are check-constrained, and the template columns carry byte caps.
 - `printing.print_job`: `format_id`, `entity_key`, `document_id`,
-  pinned `document_version` / `format_version`, the permission-filtered
-  `document_snapshot` (256 KiB cap), `status`
+  pinned `document_version` / `format_version`, `shown_fields` (the names of
+  the fields the print shows, never a value), `status`
   (`queued → rendering → done|failed`), `requested_by`, `pdf_key`,
-  `pdf_size`, `error`, `finished_at`. A partial unique index over the
-  `(document, format, document version, template version)` triple in
-  live statuses makes renders idempotent: a retried request reuses the
-  running or finished job, and a failed row falls outside the index so
+  `pdf_size`, `error` (a reason, see below), `finished_at`. A partial unique
+  index over document, format, both versions, requester and `shown_fields` in
+  live statuses makes renders idempotent: a repeated request reuses the
+  person's running or finished job, and a failed row falls outside the index so
   the next attempt starts fresh.
-- `printing.print_format_version`: immutable per-save snapshot
-  (`format_id`, `version_number`, title/template/headers/paper): every
-  create and every template/header/footer/first-page edit pins a row;
-  restores copy an old row forward as a new version. Unique per
+- `printing.print_input`: what a waiting job or batch shows, as its requester
+  may read it (256 KiB cap for one document). Deleted in the transaction that
+  ends the print. It is a table of its own because `print_job` and
+  `print_batch` are audited, and audit rows stay for ever. **Never audit this
+  table, and never copy values into a job, a batch, the log, an event, an error
+  or a log line.** `audit_table(..., redact=)` is no way out for an entity's
+  table: the metadata sync registers it again without the redaction.
+- `printing.print_format_version`: an immutable copy of everything that decides
+  what a print looks like (`formats.VERSIONED`), one row per
+  `template_version`. Restores copy an old row forward as a new version. Unique
+  per
   `(tenant, format, version)` and named `PRINTFVER-<format id>-v<n>`; a
   save that would take an existing version number fails with `409` and
   changes nothing. Removed with the format row (`ON DELETE CASCADE`).
@@ -53,15 +62,40 @@ them.
 - `printing.print_batch`: list/batch renders (`entity_key`, nullable
   `format_id`, `format_version`, `mode` in `combined|zip|list`,
   `status`, `total`/`done_count` progress, `document_ids[]`,
-  `list_params`, pinned `document_snapshots[]`, `list_columns[]`,
+  `shown_fields`, `list_columns[]`,
   `result_key`/`result_size`/`result_mime`, `error`, `requested_by`).
-  Snapshots are permission-filtered at request time; the worker renders
+  A list keeps the ids of its rows, not its filters, which can hold values too.
+  Documents are permission-filtered at request time; the worker renders
   in `BATCH_CHUNK_SIZE` (50) chunks with bounded memory.
 
+### Saving a format
+
+Formats are written by the printing API, by the generic record API (the "New"
+form and the MCP tools) and by other modules' seeds. The rules are therefore
+write hooks on the table (`formats.register_write_hooks`), not code of a route:
+
+- before a write, a change to a `VERSIONED` column adds one to
+  `template_version`; changing `entity_key` or deleting a shipped format is
+  refused;
+- after it, every new `template_version` gets its row in
+  `print_format_version`, in the same transaction.
+
+They run for tenants without Printing too, because Purchasing seeds its formats
+there. A document hook (`check_format_document`) compiles the templates and
+checks the paper for the generic API; the printing API calls the same
+`check_format`. When you add a column that changes the print, add it to
+`VERSIONED` and to `metadata/tables/print_format_version.yaml`.
+
+### Shipped formats
+
 Module formats ship as data, not migrations: `on_install` /
-`on_upgrade` call `ensure_default_formats`, which inserts a default per
-entity the tenant actually has (checked against `meta.entity` — the
-kernel catalog any module may read) and never touches tenant rows.
+`on_upgrade` call `ensure_default_formats`, which inserts what is missing for
+the entities the tenant actually has (checked against `meta.entity` — the
+kernel catalog any module may read) and never touches tenant rows. A shipped
+format is found by its `key` (`shipped_key`), so the tenant may rename it.
+**Never change a key**: every tenant would get the format again. A taken title
+gets a number, and a new format becomes the default only where the entity has
+none.
 Enabling CRM later does not retro-seed; the docs point at the template
 to paste. Other modules (Sales, Purchasing) seed their own shipped
 defaults through the `printing.formats` service
@@ -94,7 +128,8 @@ only). Both PDF backends resolve only `data:` image URIs.
    `read` on the document entity) loads the format and the document
    through the single read path (`read_document`: record rules, field
    permissions, 404 for hidden or foreign rows), pins the snapshot,
-   and reuses or inserts the job row.
+   and reuses or inserts the job row. A live job that waited longer than
+   `prints.WAIT_MINUTES` (30) is ended first instead of being reused.
 2. The same transaction emits `printing.render_requested` to
    `events.outbox`. The outbox is the handoff by design: the event
    commits with the job row, and only the worker consumes the job queue
@@ -104,19 +139,38 @@ only). Both PDF backends resolve only `data:` image URIs.
    300 s timeout inside the job's tenant transaction.
 4. The handler claims the row (`queued → rendering`; a redelivery finds
    no `queued` row and renders nothing twice), renders HTML through
-   the sandbox, converts it with the PDF backend, PUTs the bytes to
-   `t/{tenant}/printing/{job}/document.pdf`, and marks the row `done`.
+   the sandbox with the recorded version of the format, converts it with the
+   PDF backend, PUTs the bytes to `t/{tenant}/printing/{job}/document.pdf`, and
+   ends the job (`end_print`), which also deletes its input.
 
-Failure policy: deterministic failures (hostile template, missing
-format or PDF backend) are recorded on the row and _returned_ — the
-runner would roll back a raise along with the `failed` update, then
-retry something that can never succeed. Transient failures (S3 blips)
-propagate so the claim rolls back to `queued` and the runner retries
-with backoff.
+### Every print ends
+
+| `error`          | When                                                                                          | Tried again               |
+| ---------------- | --------------------------------------------------------------------------------------------- | ------------------------- |
+| `template_error` | the template or the PDF backend cannot render this document                                   | no                        |
+| `too_heavy`      | an attempt passed `_PRINT_SECONDS` / `_BATCH_SECONDS`, which are below the runner's timeout   | no                        |
+| `unavailable`    | no PDF backend, or no storage configured                                                      | no                        |
+| `no_file`        | anything else, such as storage that refuses or stays silent for `_STORE_SECONDS`              | yes; the last one ends it |
+| `expired`        | it waited longer than `WAIT_MINUTES`: no worker, a lost event, or a worker killed mid-attempt | —                         |
+
+The runner runs an attempt in one transaction and rolls it back when it raises,
+is cut off or dies: the job is `queued` again, and the failure cannot be written
+down. So the handler raises only while another attempt follows. Its work runs in
+a savepoint, so a database error does not stop the failure from being stored.
+What is left `queued` for good is ended by `printing.end_overdue_prints`, every
+ten minutes per tenant; it skips rows a worker has locked. It also deletes input
+whose print is gone.
+
+The error column holds the reason only. The log names just the exception type of
+template and PDF errors, because their messages can quote the document.
+
+### Fetching the file
 
 `GET .../jobs/{id}` serves the status; when done it includes a
-presigned GET URL (one hour). Non-admins see only their own
-(`requested_by`) jobs.
+presigned GET URL (five minutes). Non-admins see only their own
+(`requested_by`) jobs. A finished job or batch is a 404 unless the caller may
+still read and print every document in it and read every field in
+`shown_fields` (`access.may_still_see`).
 
 Slice 1 adds: `GET .../formats/{id}/versions` and
 `POST .../formats/{id}/restore` (restore-as-new);
