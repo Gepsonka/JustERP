@@ -103,6 +103,7 @@ export function DateWidget(props: WidgetProps & { locale?: string }): JSX.Elemen
               <Calendar
                 mode="single"
                 // On the chosen day or today: arrows and Enter pick a date.
+                // eslint-disable-next-line jsx-a11y/no-autofocus -- the person just opened it
                 autoFocus
                 selected={selected ?? undefined}
                 defaultMonth={selected ?? undefined}
