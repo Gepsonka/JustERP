@@ -22,7 +22,7 @@ import logging
 import os
 import threading
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from typing import TYPE_CHECKING, Any, Final, Literal
 from uuid import UUID
 
@@ -53,7 +53,9 @@ __all__ = [
     "EngineTransaction",
     "MembershipRevokedError",
     "MissingDatabaseUrlError",
+    "NoFreeConnectionError",
     "TransactionRolledBackError",
+    "cancel_requested",
     "close_pool",
     "engine_transaction_for",
     "get_naming_pool",
@@ -118,6 +120,10 @@ class MembershipRevokedError(ValueError):
     def __init__(self, message: str, *, code: str = "membership_revoked") -> None:
         super().__init__(message)
         self.code = code
+
+
+class NoFreeConnectionError(TimeoutError):
+    """The pool had no connection to give within the caller's time limit."""
 
 
 class EngineSettings(BaseSettings):
@@ -312,8 +318,22 @@ class EngineTransaction:
                 result = callback()
                 if inspect.isawaitable(result):
                     await result
-            except Exception:
+            except (Exception, asyncio.CancelledError) as exc:
+                # The work is saved: only a cancellation somebody asked for
+                # may still end the caller (issue #403).
+                if isinstance(exc, asyncio.CancelledError) and cancel_requested():
+                    raise
                 logger.exception("after_commit callback failed; continuing")
+
+
+def cancel_requested() -> bool:
+    """Whether somebody asked the running task to cancel.
+
+    Tells a real cancellation from a stray ``CancelledError``, such as one
+    from awaiting a task that was cancelled on its own.
+    """
+    task = asyncio.current_task()
+    return task is not None and task.cancelling() > 0
 
 
 async def _enforce_membership(
@@ -479,6 +499,7 @@ async def engine_transaction_for_job(
     tenant_id: UUID | str,
     user_id: str | None = None,
     pool: asyncpg.Pool | None = None,
+    acquire_timeout: float | None = None,
 ) -> AsyncIterator[EngineTransaction]:
     """Open one tenant-scoped transaction for a worker job or handler.
 
@@ -487,10 +508,20 @@ async def engine_transaction_for_job(
     no live user session, so there is **no membership check**: the message
     was enqueued from an authorized context (request, schedule, or another
     job) that already proved access. ``user_id`` records the actor of the
-    audit rows when the message carries one; ``None`` records none.
+    audit rows when the message carries one; ``None`` records none. Waiting
+    longer than ``acquire_timeout`` seconds for a connection raises
+    :class:`NoFreeConnectionError`.
     """
     resolved_pool = pool if pool is not None else await get_pool()
-    connection = await resolved_pool.acquire()
+    try:
+        connection = await resolved_pool.acquire(timeout=acquire_timeout)
+    except TimeoutError as exc:
+        if acquire_timeout is None:
+            raise  # connecting took too long, not waiting
+        raise NoFreeConnectionError(
+            f"no database connection within {acquire_timeout:g}s"
+            f" ({resolved_pool.get_size()} open, at most {resolved_pool.get_max_size()})"
+        ) from exc
     try:
         transaction = connection.transaction()
         await transaction.start()
@@ -503,7 +534,10 @@ async def engine_transaction_for_job(
                 yield tx
         except BaseException:
             publishes.rolled_back()
-            await transaction.rollback()
+            # On a closed connection there is nothing left to roll back. The
+            # worker closes that of a handler that will not stop (issue #403).
+            with suppress(asyncpg.InterfaceError):
+                await transaction.rollback()
             raise
         await _commit(tx, transaction, publishes)
     except BaseException:
