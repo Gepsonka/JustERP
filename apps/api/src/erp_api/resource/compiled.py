@@ -223,10 +223,11 @@ async def _record_clause(
         node = await _role_rules(
             engine, bundle, entity_key, right, roles=acting_roles, user_id=user_id
         )
-        if share_node is not None:
+        if node is not None and share_node is not None:
             # A share opens its document outside the roles (and their record
-            # rules), so it ORs with the role path instead of narrowing it.
-            node = {"or": [node, share_node]} if node is not None else share_node
+            # rules), so it ORs with them; where nothing narrows the role
+            # it adds nothing and must not narrow it either.
+            node = {"or": [node, share_node]}
     if node is None:
         return None, []
     return _compile_rule_node(
