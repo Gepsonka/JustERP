@@ -93,14 +93,14 @@ class Bank:
 
     @staticmethod
     def _up_to(request: Request, answer: bytes) -> bytes:
-        """The MNB leaves out days after the period asked for."""
-        asked = re.search(r"datetill=\d{4}-12-(\d\d)", request.url)
+        """The MNB leaves out days outside the period asked for."""
+        asked = re.search(r"datefrom=(\d{4}-\d\d-\d\d)&datetill=(\d{4}-\d\d-\d\d)", request.url)
         if asked is None:
             return answer
         rows = r"<tr>\s*<td class=\"rotate\">2026\. december (\d+)\..*?</tr>"
         return re.sub(
             rows,
-            lambda row: row[0] if int(row[1]) <= int(asked[1]) else "",
+            lambda row: row[0] if asked[1] <= f"2026-12-{int(row[1]):02}" <= asked[2] else "",
             answer.decode(),
             flags=re.DOTALL,
         ).encode()
@@ -192,9 +192,9 @@ class Office:
         """Run the scheduled job as if the clock said ``now`` (UTC)."""
         return await fetch_due(self.worker, feed=self.feed(), now=utc(now))
 
-    async def fetch_now(self, company: dict[str, Any], now: str) -> dict[str, Any]:
+    async def fetch_now(self, company: dict[str, Any], now: str, **values: Any) -> dict[str, Any]:
         """Ask for a fetch and let the worker do it; returns the log entry."""
-        run = await self.create(FETCH, company=company["id"])
+        run = await self.create(FETCH, company=company["id"], **values)
         await fetch_for_person(self.worker, run["name"], feed=self.feed(), now=utc(now))
         response = await self.request("GET", f"resource/{FETCH}/{run['id']}")
         return dict(response.json())
@@ -272,6 +272,26 @@ class Office:
             self.currencies[target],
             date.fromisoformat(day),
         )
+
+    async def delete(self, entity: str, document: dict[str, Any]) -> None:
+        """Delete a document as read."""
+        response = await self.request(
+            "DELETE",
+            f"resource/{entity}/{document['id']}",
+            json={"version": document["version"]},
+        )
+        assert response.status_code == 204, response.text
+
+    async def set_module(self, state: str) -> None:
+        """Enable or disable the module for the tenant."""
+        await self.admin.execute(
+            "UPDATE meta.tenant_module SET state = $2"
+            " WHERE tenant_id = $1 AND module = 'exchange_rates'",
+            self.tenant_id,
+            state,
+        )
+        clear_module_enabled_cache()
+        invalidate_feature_cache()
 
     async def queued_jobs(self) -> list[dict[str, Any]]:
         """This tenant's messages waiting for the worker."""

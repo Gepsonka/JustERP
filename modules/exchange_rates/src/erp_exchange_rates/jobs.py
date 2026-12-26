@@ -16,7 +16,15 @@ from erp_core.jobs import JobRegistry, ScheduleRegistry, job, scheduled
 
 from erp_exchange_rates.fetching import fetch_due, fetch_for_person
 
-__all__ = ["FETCH_DUE_JOB", "FETCH_NOW_JOB", "QUEUE", "fetch_due_rates", "fetch_now", "jobs"]
+__all__ = [
+    "FETCH_DUE_JOB",
+    "FETCH_NOW_JOB",
+    "REQUEST_QUEUE",
+    "SCHEDULE_QUEUE",
+    "fetch_due_rates",
+    "fetch_now",
+    "jobs",
+]
 
 #: Module-local registries, loaded by ``ExchangeRatesModule.register``.
 jobs = JobRegistry()
@@ -24,13 +32,19 @@ schedules = ScheduleRegistry()
 
 FETCH_DUE_JOB: Final = "exchange_rates.fetch_due"
 FETCH_NOW_JOB: Final = "exchange_rates.fetch_now"
-QUEUE: Final = "default"
+#: The schedule, one job per tenant, runs on the queue for slow work: a bank
+#: that hangs must not hold up mail and ledgers.
+SCHEDULE_QUEUE: Final = "long"
+#: What a person sets off goes to the one queue requests may send to
+#: (``ENGINE_QUEUES`` in ``erp_core.data.components``). It is one job at a time,
+#: and it reaches a bank once a minute at most.
+REQUEST_QUEUE: Final = "default"
 
 
 @scheduled(
     "20 * * * *",
     name=FETCH_DUE_JOB,
-    queue=QUEUE,
+    queue=SCHEDULE_QUEUE,
     timeout=300.0,
     retries=1,
     base_delay_seconds=60.0,
@@ -46,7 +60,7 @@ async def fetch_due_rates(ctx: Any) -> None:
 
 @job(
     name=FETCH_NOW_JOB,
-    queue=QUEUE,
+    queue=REQUEST_QUEUE,
     timeout=120.0,
     retries=2,
     base_delay_seconds=5.0,

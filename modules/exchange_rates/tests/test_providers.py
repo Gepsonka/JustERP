@@ -130,3 +130,23 @@ def test_xml_with_a_document_type_is_refused(encoding: str) -> None:
 def test_an_empty_ecb_file_is_an_error() -> None:
     with pytest.raises(ProviderError, match="no rates"):
         ECB.fetch(DECEMBER, lambda _request: b"<x/>")
+
+
+def test_an_ecb_day_without_rates_is_an_error() -> None:
+    text = recorded("ecb_hist_90d.xml").decode()
+    newest = '<Cube time="2026-12-24">'
+    with pytest.raises(ProviderError, match="no rates on 2026-12-25"):
+        ECB.fetch(
+            DECEMBER,
+            lambda _request: text.replace(
+                newest, f'<Cube time="2026-12-25"></Cube>{newest}'
+            ).encode(),
+        )
+
+
+def test_swapped_mnb_columns_are_noticed_by_their_names() -> None:
+    page = recorded("mnb_table.html").decode()
+    for found, put in ((">CHF<", ">???<"), (">EUR<", ">CHF<"), (">???<", ">EUR<")):
+        page = page.replace(found, put, 1)
+    with pytest.raises(ProviderError, match="EUR is called 'svájci frank'"):
+        MNB.fetch(DECEMBER, lambda _request: page.encode())

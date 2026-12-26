@@ -408,3 +408,11 @@ path = "packages/erp-core/src/erp_core/data/writes/rowstore.py"
 scope = "SqlStore.delete_rows"
 reason = "Dynamic table from a declared Table; for a tenant table the WHERE starts with tenant_id = $1, the write's tenant."
 findings = 1
+
+# --- exchange_rates ----------------------------------------------------------
+
+[[allow]]
+path = "modules/exchange_rates/src/erp_exchange_rates/transport.py"
+scope = "_deadline"
+reason = "Not a database connection: connect() opens the HTTPS connection to the bank."
+findings = 1

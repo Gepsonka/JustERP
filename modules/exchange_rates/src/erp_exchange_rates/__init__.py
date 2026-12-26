@@ -29,15 +29,17 @@ class ExchangeRatesModule(Module):
         hooks.register_write_hooks()
         ctx.jobs.load(rate_jobs)
         settings, fetch = "exchange_rates.RateSettings", "exchange_rates.RateFetch"
-        ctx.hooks.register(settings, "after_insert", hooks.check_settings)
+        ctx.hooks.register(settings, "before_update", hooks.lock_settings)
         ctx.hooks.register(settings, "after_update", hooks.check_settings)
         ctx.hooks.register(fetch, "before_insert", hooks.check_fetch_allowed)
         ctx.hooks.register(fetch, "before_update", hooks.refuse_log_change)
         ctx.hooks.register(fetch, "after_insert", hooks.queue_fetch)
         rate = "masterdata.CurrencyRate"
         ctx.hooks.register(rate, "before_validate", hooks.label_persons_rate)
-        ctx.hooks.register(rate, "after_insert", hooks.follow_persons_rate)
-        ctx.hooks.register(rate, "after_update", hooks.follow_persons_rate)
+        ctx.hooks.register(rate, "after_update", hooks.mark_replaced)
+        currency = "masterdata.Currency"
+        ctx.hooks.register(currency, "after_insert", hooks.fetch_for_new_currency)
+        ctx.hooks.register(currency, "after_update", hooks.fetch_for_new_currency)
 
     async def on_install(self, tenant_ctx: TenantContext) -> None:
         """Give the companies the tenant already has their settings, switched off."""

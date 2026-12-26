@@ -25,6 +25,8 @@ RATE_SETTINGS: Final = Table(
         "latest_rate_date",
         "expected_rate_date",
         "stored_currency",
+        "affected_currencies",
+        "unquoted_currencies",
         "checked_at",
     ),
 )
@@ -50,7 +52,8 @@ RATE_FETCH: Final = Table(
         "rates_corrected",
         "rates_unchanged",
         "rates_kept",
-        "missing_currencies",
+        "affected_currencies",
+        "unquoted_currencies",
     ),
 )
 FETCHED_RATE: Final = Table(
@@ -71,6 +74,7 @@ FETCHED_RATE: Final = Table(
         "replaced_by_person",
         "currency_rate",
         "written_version",
+        "deleted_at",
         "rate_fetch",
     ),
 )

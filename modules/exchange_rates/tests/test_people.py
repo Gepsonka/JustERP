@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import uuid
 from datetime import date
 from decimal import Decimal
+from typing import Any
 
 import pytest
 from erp_exchange_rates.jobs import FETCH_DUE_JOB, FETCH_NOW_JOB
@@ -16,7 +16,7 @@ MNB = "www.mnb.hu"
 TUESDAY, WEDNESDAY = "2026-12-22T12:20", "2026-12-23T12:20"
 
 
-async def _fetched(office: Office) -> dict[str, object]:
+async def _fetched(office: Office) -> dict[str, Any]:
     company = await office.company(currency="HUF")
     await office.turn_on(company)
     await office.schedule(TUESDAY)
@@ -66,15 +66,10 @@ async def test_a_rate_set_back_to_the_banks_value_is_still_the_persons(office: O
 async def test_a_deleted_rate_comes_back_from_the_bank(office: Office) -> None:
     await _fetched(office)
     document = await office.rate_document("EUR", "HUF", "2026-12-22")
-    changed = (await office.patch(RATE, document, rate="371")).json()
-    response = await office.request(
-        "DELETE",
-        f"resource/{RATE}/{document['id']}",
-        json={"version": changed["version"]},
-    )
-    assert response.status_code == 204, response.text
+    await office.delete(RATE, (await office.patch(RATE, document, rate="371")).json())
 
-    await office.schedule(WEDNESDAY)
+    # The same day: the schedule notices that the newest rate is gone.
+    assert await office.schedule("2026-12-22T13:20") == 1
 
     assert (await office.rates("EUR", "HUF"))[date(2026, 12, 22)] == (
         Decimal("365.55"),
@@ -85,35 +80,62 @@ async def test_a_deleted_rate_comes_back_from_the_bank(office: Office) -> None:
     assert not origin["replaced_by_person"]
 
 
-async def test_a_rate_entered_the_other_way_round_wins_at_once(office: Office) -> None:
+@pytest.mark.parametrize("day", ["2026-12-22", "2026-12-20", "2026-12-01"])
+async def test_a_rate_entered_the_other_way_round(office: Office, day: str) -> None:
+    """It wins on its day, and nothing of it is left once it is deleted."""
     await _fetched(office)
+    before = await office.lookup("EUR", "HUF", day)
+    rates = await office.rates("EUR", "HUF")
 
-    await office.enter_rate("HUF", "EUR", "2026-12-22", "0.0025")
+    typo = await office.enter_rate("HUF", "EUR", day, "0.25")
 
+    assert await office.lookup("EUR", "HUF", day) == Decimal(4)
+    assert await office.lookup("HUF", "EUR", day) == Decimal("0.25")
+    # Also after a fetch; the rate of the next bank day counts from there.
+    await office.schedule(WEDNESDAY)
+    assert await office.lookup("EUR", "HUF", day) == Decimal(4)
+    assert await office.lookup("EUR", "HUF", "2026-12-23") == Decimal("366.98")
+
+    await office.delete(RATE, typo)
+    assert await office.lookup("EUR", "HUF", day) == before
+    after = await office.rates("EUR", "HUF")
+    assert {key: after[key] for key in rates} == rates
+
+
+async def test_a_rate_moved_to_another_day_leaves_nothing_behind(office: Office) -> None:
+    await _fetched(office)
+    before = await office.lookup("EUR", "HUF", "2026-12-21")
+    typo = await office.enter_rate("HUF", "EUR", "2026-12-21", "0.25")
+    response = await office.patch(RATE, typo, rate_date="2026-12-22", rate="0.0025")
+    assert response.status_code == 200
+    assert await office.lookup("EUR", "HUF", "2026-12-21") == before
     assert await office.lookup("EUR", "HUF", "2026-12-22") == Decimal(400)
-    assert await office.lookup("HUF", "EUR", "2026-12-22") == Decimal("0.0025")
-    origin = await office.origin("EUR", "HUF", "2026-12-22")
-    assert origin is not None
-    assert origin["method"] == "Own rate inverted"
-    # The next fetch leaves it, and so does a correction.
-    office.bank.correct(MNB, "365,55", "365,95")
-    await office.schedule(WEDNESDAY)
-    assert (await office.rates("EUR", "HUF"))[date(2026, 12, 22)] == (Decimal(400), "Manual")
-    assert (await office.rates("EUR", "HUF"))[date(2026, 12, 23)][0] == Decimal("366.98")
 
 
-async def test_the_other_way_round_also_wins_on_a_day_without_rates(office: Office) -> None:
+async def test_own_rates_count_after_the_module_is_disabled(office: Office) -> None:
     await _fetched(office)
-    entered = await office.enter_rate("HUF", "EUR", "2026-12-20", "0.0025")  # a Sunday
-    assert await office.lookup("EUR", "HUF", "2026-12-20") == Decimal(400)
+    await office.set_module("disabled")
+    await office.enter_rate("HUF", "EUR", "2027-03-01", "0.0025")
+    assert await office.lookup("EUR", "HUF", "2027-03-02") == Decimal(400)
 
-    # Taken away again, Friday's rate is back after the next fetch.
-    await office.admin.execute(
-        "UPDATE masterdata.currency_rate SET deleted_at = now() WHERE id = $1",
-        uuid.UUID(entered["id"]),
+
+async def test_own_rates_count_after_the_base_currency_changed(office: Office) -> None:
+    company = await _fetched(office)
+    response = await office.patch(
+        SETTINGS,
+        await office.settings(company),
+        base_currency=str(office.currencies["USD"]),
     )
-    await office.schedule(WEDNESDAY)
-    assert await office.lookup("EUR", "HUF", "2026-12-20") == Decimal("365.98")
+    assert response.status_code == 200
+    await office.enter_rate("HUF", "EUR", "2026-12-23", "0.0025")
+    assert await office.lookup("EUR", "HUF", "2026-12-23") == Decimal(400)
+
+
+async def test_an_extreme_own_rate_is_stored_like_any_other(office: Office) -> None:
+    await _fetched(office)
+    await office.enter_rate("HUF", "EUR", "2026-12-22", "3000000000000")
+    rate = await office.lookup("HUF", "EUR", "2026-12-22")
+    assert rate == Decimal(3_000_000_000_000)
 
 
 async def test_a_source_a_person_names_is_kept(office: Office) -> None:

@@ -31,12 +31,16 @@ set the same one here.
 Companies share the currency rates of the tenant. Two companies with the same
 base currency therefore need the same provider and rate type; the second one is
 refused otherwise. Companies with different base currencies are independent.
+When you change the currency of a company to one another company already
+supplies, that company goes on and the changed one shows "Settings of another
+company conflict" until both agree.
 
 ## What is fetched, and when
 
 The rates of every active currency that the bank publishes are stored as
 "currency → base currency". The fetch log lists the active currencies the bank
-does not publish; enter those by hand.
+does not publish; enter those by hand. A currency you activate later gets its
+rates within minutes.
 
 | Provider | Published                          | Fetched from about | Not published on                                                           |
 | -------- | ---------------------------------- | ------------------ | -------------------------------------------------------------------------- |
@@ -46,7 +50,8 @@ does not publish; enter those by hand.
 The times follow summer time. A normal day needs one request. On weekends and
 holidays nothing is requested, and the last rates stay in use.
 
-Each fetch reads the last two weeks again. A rate the bank corrected or
+Each fetch reads the last two weeks again, or everything since the last stored
+day after a longer gap (up to 90 days). A rate the bank corrected or
 published late is taken over with the next fetch; **Rate Fetches** counts it
 under **Rates corrected** and the history of the currency rate shows the old
 value. **Documents that are already posted keep the rate they were posted
@@ -78,23 +83,29 @@ even by a correction of the bank.
 
 - Enter it before or after the fetch, or change an automatic rate. Its source
   becomes `Manual` unless you name one, and Rate Origins marks the replaced rate.
-- You may enter it in either direction. When you enter HUF → EUR while EUR →
-  HUF is fetched, the module stores your rate turned around for that day.
+- You may enter it in either direction. When EUR → HUF is fetched and you enter
+  HUF → EUR for a day, yours is used for that day.
 - It counts for its own day. The next published rate applies from the next
   business day.
-- To go back to the rate of the bank, delete yours. The next fetch within two
-  weeks brings the published one.
+- To go back to the rate of the bank, delete yours. A rate you entered the other
+  way round leaves nothing behind. Where you had changed the automatic rate
+  itself, the module fetches it again: within the hour for the newest day, with
+  the next fetch for the last two weeks.
+
+[Master data](../modules/masterdata.md#currency-rates) has the exact rule for
+which rate a document uses.
 
 ## When rates are missing
 
 The last known rates stay in use, and **Automatic Rates** shows a warning:
 
-| Status                                | Meaning                                                                       |
-| ------------------------------------- | ----------------------------------------------------------------------------- |
-| Up to date                            | The newest rates the bank should have published are stored.                   |
-| Waiting for the bank                  | The rates of the day are not out yet.                                         |
-| Outdated: last known rates in use     | They are still missing after three tries. It may be a holiday the bank added. |
-| Fetch failed: last known rates in use | The bank could not be reached or sent something unexpected; see **Problem**.  |
+| Status                                                  | Meaning                                                                                      |
+| ------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| Up to date                                              | The newest rates the bank should have published are stored.                                  |
+| Waiting for the bank                                    | The rates of the day are not out yet.                                                        |
+| Outdated: last known rates in use                       | They are still missing after three tries. It may be a holiday the bank added.                |
+| Fetch failed: last known rates in use                   | The bank could not be reached or sent something unexpected; see **Problem**.                 |
+| Incomplete: last known rates in use for some currencies | Some currencies need a look; **Currencies concerned** lists them. The others are up to date. |
 
 **Latest rates** is the day of the rates in use, **Rates expected for** the day
 that is missing. The module tries again every hour, after six tries every six
@@ -106,20 +117,34 @@ attempt. After the third failed try, every **Tenant Admin** gets a message in
 the inbox when the [Notifications](notifications.md) module is enabled. Without
 it, the status and the log still tell.
 
-| Problem                                     | What to do                                                                                            |
-| ------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| The bank cannot be reached                  | Usually passes. If it does not, check that the worker may open HTTPS connections to the bank (below). |
-| The bank refused the request                | The bank answered with an error. If it lasts, its address may have changed: update JustERP.           |
-| The bank sent an unexpected answer          | The format changed. No rate was stored. Enter rates by hand and report it.                            |
-| The bank does not publish the base currency | Choose another provider or base currency.                                                             |
-| The company has no active base currency     | Set the currency of the company, or activate it in **Currencies**.                                    |
-| Settings of another company conflict        | Give both companies the same provider and rate type.                                                  |
+| Problem                                     | What to do                                                                                                                                                                                                            |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The bank cannot be reached                  | Usually passes. If it does not, check that the worker may open HTTPS connections to the bank (below).                                                                                                                 |
+| The bank refused the request                | The bank answered with an error. If it lasts, its address may have changed: update JustERP.                                                                                                                           |
+| The bank sent an unexpected answer          | The format changed. No rate was stored. Enter rates by hand and report it.                                                                                                                                            |
+| The bank does not publish the base currency | Choose another provider or base currency.                                                                                                                                                                             |
+| The company has no active base currency     | Set the currency of the company, or activate it in **Currencies**.                                                                                                                                                    |
+| Settings of another company conflict        | Give both companies the same provider and rate type.                                                                                                                                                                  |
+| The bank left out some currencies           | The bank published no rate for a currency it usually has. The module keeps asking. If the bank gave the currency up, the warning ends after two weeks and the currency moves to **Active currencies without a rate**. |
+| Rates held back: unusually large change     | See below.                                                                                                                                                                                                            |
+
+### Rates that moved too far
+
+A rate that moved more than 20 percent against the last one is not stored: it
+is more likely a mistake on the page of the bank than a market. The other
+currencies are stored as usual, and the last known rate stays in use. The fetch
+log shows both numbers under **Technical details**.
+
+Compare them with the website of the bank. When the rate is right, create a new
+entry in **Rate Fetches** and tick **Accept large changes**. When it is wrong,
+enter your own rate until the bank corrects it.
 
 ## Fetch now
 
 Create a new entry in **Rate Fetches** and choose the company. The worker
 fetches within seconds and fills in the result; reload the entry to see it. One
-fetch per company can wait at a time, and automatic rates must be turned on.
+fetch per company can wait at a time, and automatic rates must be turned on. An
+answer from the last minute is used again instead of asking the bank twice.
 
 ## Permissions
 

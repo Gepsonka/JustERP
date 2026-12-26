@@ -8,7 +8,6 @@ from decimal import Decimal
 
 import asyncpg
 import pytest
-from erp_core.modules.features import invalidate_feature_cache
 from rates_helpers import SETTINGS, Office, admin_dsn, utc
 
 pytestmark = pytest.mark.db
@@ -45,7 +44,7 @@ async def test_rates_of_every_active_currency_are_stored(office: Office) -> None
     assert settings["latest_rate_date"] == "2026-12-23"
     (run,) = await office.runs()
     assert (run["status"], run["rates_added"], run["rates_kept"]) == ("Succeeded", 20, 0)
-    assert run["missing_currencies"] == "XAF"
+    assert run["unquoted_currencies"] == "XAF"
 
 
 async def test_repeated_runs_ask_and_store_nothing_twice(office: Office) -> None:
@@ -226,20 +225,44 @@ async def test_companies_with_other_currencies_keep_their_own_bank(office: Offic
     assert await office.lookup("EUR", "HUF", "2026-12-23") == Decimal("366.98")
 
 
-async def test_a_conflict_that_appears_later_is_reported(office: Office) -> None:
-    first = await office.company("First", currency="HUF")
-    second = await office.company("Second", currency="EUR")
-    await office.turn_on(first)
-    await office.turn_on(second, provider="ECB")
-    await office.admin.execute(
-        "UPDATE core.company SET currency = 'HUF' WHERE id = $1::uuid", second["id"]
-    )
+async def test_a_changed_company_currency_does_not_switch_anothers_bank(office: Office) -> None:
+    """The company that supplies a currency keeps it, however old the settings are."""
+    euro = await office.company("Old", currency="EUR")
+    forint = await office.company("Hungarian", currency="HUF")
+    await office.turn_on(euro)
+    await office.turn_on(forint)
+    await office.schedule("2026-12-22T16:20")
+    before = await office.rates("EUR", "HUF")
 
+    company = (await office.request("GET", f"resource/core.Company/{euro['id']}")).json()
+    assert (await office.patch("core.Company", company, currency="HUF")).status_code == 200
+
+    # The newcomer sees the conflict at once, not after the next fetch.
+    settings = await office.settings(euro)
+    assert (settings["status"], settings["problem"]) == ("Failed", "Conflicting settings")
+    for now in ("2026-12-22T17:20", "2026-12-23T17:20"):
+        await office.schedule(now)
+        settings = await office.settings(euro)
+        assert (settings["status"], settings["problem"]) == ("Failed", "Conflicting settings")
+        assert (await office.settings(forint))["status"] == "Up to date"
+    after = await office.rates("EUR", "HUF")
+    assert {day: after[day] for day in before} == before
+    assert {source for _, source in after.values()} == {"MNB (Mid)"}
+
+    # Solved, it goes on within the hour although the last try just failed.
+    response = await office.patch(SETTINGS, await office.settings(forint), enabled=False)
+    assert response.status_code == 200
+    await office.schedule("2026-12-23T17:30")
+    assert (await office.settings(euro))["status"] == "Up to date"
+
+
+async def test_a_company_that_loses_its_currency_shows_it_at_once(office: Office) -> None:
+    company = await office.company(currency="HUF")
+    await office.turn_on(company)
     await office.schedule(WEDNESDAY)
-
-    assert (await office.settings(first))["status"] == "Up to date"
-    assert (await office.settings(second))["problem"] == "Conflicting settings"
-    assert {source for _, source in (await office.rates("EUR", "HUF")).values()} == {"MNB (Mid)"}
+    company = (await office.request("GET", f"resource/core.Company/{company['id']}")).json()
+    assert (await office.patch("core.Company", company, currency="GBP")).status_code == 200
+    assert (await office.settings(company))["problem"] == "No company currency"
 
 
 async def test_settings_changed_while_the_bank_answers(office: Office) -> None:
@@ -296,12 +319,7 @@ async def test_the_bank_is_asked_outside_any_transaction(office: Office) -> None
 
 async def test_a_tenant_without_the_module_is_left_alone(office: Office) -> None:
     await office.turn_on(await office.company(currency="HUF"))
-    await office.admin.execute(
-        "UPDATE meta.tenant_module SET state = 'disabled'"
-        " WHERE tenant_id = $1 AND module = 'exchange_rates'",
-        office.tenant_id,
-    )
-    invalidate_feature_cache()
+    await office.set_module("disabled")
     assert await office.schedule(WEDNESDAY) == 0
     assert office.bank.requests == []
 
@@ -358,3 +376,180 @@ async def test_a_new_choice_starts_over(office: Office) -> None:
     assert await office.schedule(WEDNESDAY) == 1
     assert (await office.rates("EUR", "HUF"))[date(2026, 12, 23)][1] == "ECB (Mid)"
     assert utc(WEDNESDAY).date() == date(2026, 12, 23)
+
+
+async def test_changing_the_bank_after_an_outage_fetches_at_once(office: Office) -> None:
+    company = await office.company(currency="HUF")
+    await office.turn_on(company)
+    office.bank.down = True
+    for hour in range(12, 18):
+        await office.schedule(f"2026-12-22T{hour}:20")
+    assert await office.schedule("2026-12-22T17:25") == 0
+    office.bank.down = False
+
+    response = await office.patch(SETTINGS, await office.settings(company), provider="ECB")
+
+    assert response.status_code == 200
+    assert await office.schedule("2026-12-22T17:30") == 1
+    assert (await office.settings(company))["status"] == "Up to date"
+
+
+async def test_a_usual_currency_that_is_missing_is_a_warning(office: Office) -> None:
+    company = await office.company(currency="EUR")
+    await office.turn_on(company)
+    text = office.bank.answers[ECB].decode()
+    newest = text.index('<Cube time="2026-12-24">')
+    dollar = text.index('<Cube currency="USD"', newest)
+    end = text.index("/>", dollar) + 2
+    office.bank.answers[ECB], whole = (text[:dollar] + text[end:]).encode(), text.encode()
+
+    await office.schedule("2026-12-24T15:20")
+
+    settings = await office.settings(company)
+    assert (settings["status"], settings["problem"]) == ("Incomplete", "Some rates missing")
+    # Next to it, but no reason to warn: what this bank never publishes.
+    assert (settings["affected_currencies"], settings["unquoted_currencies"]) == ("USD", "XAF")
+    assert max(await office.rates("CHF", "EUR")) == date(2026, 12, 24)
+    assert max(await office.rates("USD", "EUR")) == date(2026, 12, 23)
+
+    # It is asked for again until it is there.
+    assert await office.schedule("2026-12-24T15:40") == 0
+    office.bank.answers[ECB] = whole
+    assert await office.schedule("2026-12-24T16:20") == 1
+    settings = await office.settings(company)
+    assert (settings["status"], settings["affected_currencies"]) == ("Up to date", None)
+
+
+async def test_a_newly_activated_currency_gets_its_rate_the_same_day(office: Office) -> None:
+    company = await office.company(currency="HUF")
+    await office.turn_on(company)
+    await office.schedule(WEDNESDAY)
+    before = len(await office.queued_jobs())
+    pound = (
+        await office.request("GET", f"resource/masterdata.Currency/{office.currencies['GBP']}")
+    ).json()
+
+    assert (await office.patch("masterdata.Currency", pound, active=True)).status_code == 200
+
+    assert [job["handler"] for job in (await office.queued_jobs())[before:]] == [
+        "exchange_rates.fetch_due"
+    ]
+    assert await office.schedule("2026-12-23T17:20") == 1
+    assert await office.lookup("GBP", "HUF", "2026-12-23") == Decimal("438.55")
+    assert await office.schedule("2026-12-23T18:20") == 0
+
+
+async def test_an_implausible_change_waits_for_an_administrator(office: Office) -> None:
+    company = await office.company(currency="HUF")
+    await office.turn_on(company)
+    await office.schedule("2026-12-22T12:20")
+    office.bank.correct(MNB, "366,98", "466,98")  # Wednesday's euro
+
+    await office.schedule("2026-12-23T12:20")
+
+    settings = await office.settings(company)
+    assert (settings["status"], settings["problem"]) == ("Incomplete", "Implausible change")
+    assert settings["affected_currencies"] == "EUR"
+    run = (await office.runs())[-1]
+    assert run["details"] == "EUR on 2026-12-23: 466.98, last rate 365.55"
+    assert await office.lookup("EUR", "HUF", "2026-12-23") == Decimal("365.55")
+    assert await office.lookup("USD", "HUF", "2026-12-23") == Decimal("343.45")
+
+    refetched = await office.fetch_now(company, "2026-12-23T13:00")
+    assert refetched["status"] == "Incomplete"
+    accepted = await office.fetch_now(company, "2026-12-23T13:00", accept_changes=True)
+
+    assert accepted["status"] == "Succeeded"
+    assert (await office.settings(company))["status"] == "Up to date"
+    assert await office.lookup("EUR", "HUF", "2026-12-23") == Decimal("466.98")
+    # Accepted once is accepted.
+    assert (await office.fetch_now(company, "2026-12-23T14:00"))["status"] == "Succeeded"
+
+
+async def test_a_long_gap_is_filled(office: Office) -> None:
+    """The last stored day is five weeks back; the fetch reaches back to it."""
+    company = await office.company(currency="HUF")
+    await office.turn_on(company)
+    await office.schedule(WEDNESDAY)
+    assert "datefrom=2026-12-10" in office.bank.requests[-1].url  # the normal two weeks
+
+    await office.schedule("2027-01-29T12:20")
+    assert "datefrom=2026-12-23&datetill=2027-01-29" in office.bank.requests[-1].url
+    await office.schedule("2027-06-30T12:20")
+    assert "datefrom=2027-04-02" in office.bank.requests[-1].url  # 89 days at most
+
+
+async def test_a_fetch_writes_many_rates_with_few_statements(office: Office) -> None:
+    company = await office.company(currency="HUF")
+    await office.turn_on(company)
+    statements: list[str] = []
+
+    async def listen(connection: asyncpg.Connection) -> None:
+        connection.add_query_logger(lambda record: statements.append(record.query))
+
+    pool = await asyncpg.create_pool(
+        admin_dsn(), min_size=1, max_size=2, statement_cache_size=0, init=listen
+    )
+    office.pool, previous = pool, office.pool
+    try:
+        await office.schedule(WEDNESDAY)
+    finally:
+        office.pool = previous
+        await pool.close()
+    assert (await office.runs())[0]["rates_added"] == 20
+    assert sum("masterdata.currency_rate" in text for text in statements) <= 5
+    assert sum("exchange_rates.fetched_rate" in text for text in statements) <= 6
+
+
+@pytest.mark.parametrize("held_for", [0.7, 1.8])
+async def test_a_person_never_loses_against_a_fetch(office: Office, held_for: float) -> None:
+    """A person holds a rate the fetch wants to correct, and then needs another one.
+
+    Whoever waits longer than a second is a deadlock victim; the fetch gives
+    way before that and starts over.
+    """
+    company = await office.company(currency="HUF")
+    await office.turn_on(company)
+    await office.schedule("2026-12-22T12:20")
+    office.bank.correct(MNB, "365,55", "365,95")
+    office.bank.correct(MNB, "341,13", "341,53")
+    change = (
+        "UPDATE masterdata.currency_rate SET rate = 400, version = version + 1,"
+        " modified_by = $4 WHERE tenant_id = $1 AND from_currency = $2 AND to_currency = $3"
+        " AND rate_date = '2026-12-22'"
+    )
+
+    async def person() -> None:
+        async with office.admin.transaction():
+            for currency in ("EUR", "USD"):
+                await office.admin.execute(
+                    change,
+                    office.tenant_id,
+                    office.currencies[currency],
+                    office.currencies["HUF"],
+                    office.user_id,
+                )
+                await asyncio.sleep(held_for)
+
+    await asyncio.gather(person(), office.schedule(WEDNESDAY))
+
+    day = date(2026, 12, 22)
+    assert (await office.rates("EUR", "HUF"))[day][0] == 400
+    assert (await office.rates("USD", "HUF"))[day][0] == 400
+    assert (await office.runs())[-1]["status"] == "Succeeded"
+
+
+async def test_two_people_changing_settings_do_not_deadlock(office: Office) -> None:
+    companies = [await office.company(name, currency="HUF") for name in ("A", "B", "C", "D")]
+    for _ in range(3):
+        responses = await asyncio.gather(
+            *(
+                office.request(
+                    "PATCH",
+                    f"resource/{SETTINGS}/{settings['id']}",
+                    json={"version": settings["version"], "enabled": not settings["enabled"]},
+                )
+                for settings in [await office.settings(company) for company in companies]
+            )
+        )
+        assert [response.status_code for response in responses] == [200] * 4

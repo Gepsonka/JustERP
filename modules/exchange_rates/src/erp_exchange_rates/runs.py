@@ -12,10 +12,10 @@ from uuid import UUID
 from erp_core import errors
 from erp_core.i18n import module_translate
 from erp_core.naming import allocate_name
-from erp_core.sdk import insert, update
+from erp_core.sdk import In, Ne, insert, update, update_where
 
 from erp_exchange_rates.companies import CompanyRates
-from erp_exchange_rates.reconcile import Counts
+from erp_exchange_rates.storing import Counts
 from erp_exchange_rates.tables import RATE_FETCH, RATE_SETTINGS
 
 __all__ = [
@@ -23,14 +23,19 @@ __all__ = [
     "BY_SCHEDULE",
     "CONFLICTING_SETTINGS",
     "CURRENCY_NOT_OFFERED",
+    "FAILED",
+    "IMPLAUSIBLE",
     "INTERNAL_ERROR",
     "NOT_PUBLISHED",
     "NO_COMPANY_CURRENCY",
     "OFF",
     "QUEUED",
+    "SETTINGS_PROBLEMS",
+    "SOME_MISSING",
     "WAITING",
     "Outcome",
     "Run",
+    "allow_retry",
     "find_run",
     "open_run",
     "record",
@@ -46,13 +51,14 @@ BY_PERSON: Final = "Person"
 QUEUED: Final = "Queued"
 _SUCCEEDED: Final = "Succeeded"
 _NOT_PUBLISHED_STATUS: Final = "Not published"
-_FAILED: Final = "Failed"
+FAILED: Final = "Failed"
 
 # ``RateSettings.status`` choices.
 OFF: Final = "Off"
 WAITING: Final = "Waiting"
 _UP_TO_DATE: Final = "Up to date"
 _OUTDATED: Final = "Outdated"
+_INCOMPLETE: Final = "Incomplete"
 
 # ``problem`` choices this module finds itself (the others are
 # ``ProviderError.problem`` values).
@@ -61,6 +67,13 @@ CURRENCY_NOT_OFFERED: Final = "Currency not offered"
 NO_COMPANY_CURRENCY: Final = "No company currency"
 CONFLICTING_SETTINGS: Final = "Conflicting settings"
 INTERNAL_ERROR: Final = "Internal error"
+SOME_MISSING: Final = "Some rates missing"
+IMPLAUSIBLE: Final = "Implausible change"
+
+#: Problems with single currencies: the others are stored.
+_PARTIAL: Final = frozenset({SOME_MISSING, IMPLAUSIBLE})
+#: Problems of the settings: nobody has to be asked to see them solved.
+SETTINGS_PROBLEMS: Final = frozenset({NO_COMPANY_CURRENCY, CONFLICTING_SETTINGS})
 
 #: Unsuccessful tries for one day before administrators are told. The bank is
 #: often an hour late; three hours is worth a message.
@@ -87,6 +100,8 @@ class Run:
     status: str
     attempts: int
     next_attempt_at: datetime | None
+    problem: str | None
+    accept_changes: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,7 +112,10 @@ class Outcome:
     details: str | None = None
     latest_date: date | None = None
     counts: Counts = field(default_factory=Counts)
-    missing: Sequence[str] = ()
+    #: Currencies with a problem of their own; they keep their last rate.
+    affected: Sequence[str] = ()
+    #: Active currencies the provider does not publish.
+    unquoted: Sequence[str] = ()
 
 
 def _run(row: Any) -> Run:
@@ -107,6 +125,8 @@ def _run(row: Any) -> Run:
         status=str(row["status"]),
         attempts=int(row["attempts"]),
         next_attempt_at=row["next_attempt_at"],
+        problem=row["problem"],
+        accept_changes=bool(row["accept_changes"]),
     )
 
 
@@ -115,7 +135,8 @@ async def find_run(
 ) -> Run | None:
     """The schedule's row for one company and publication day."""
     row = await connection.fetchrow(
-        "SELECT id, started_by, status, attempts, next_attempt_at FROM exchange_rates.rate_fetch"
+        "SELECT id, started_by, status, attempts, next_attempt_at, problem, accept_changes"
+        " FROM exchange_rates.rate_fetch"
         " WHERE tenant_id = $1 AND company = $2 AND expected_date = $3"
         " AND started_by = 'Schedule' AND deleted_at IS NULL",
         tenant_id,
@@ -123,6 +144,17 @@ async def find_run(
         expected,
     )
     return _run(row) if row is not None else None
+
+
+async def allow_retry(connection: Any, *, tenant_id: UUID, company_ids: Sequence[UUID]) -> None:
+    """Forget the pauses of these companies: what they ask for has changed."""
+    await update_where(
+        connection,
+        RATE_FETCH,
+        {"next_attempt_at": None, "attempts": 0},
+        {"company": In(list(company_ids)), "started_by": BY_SCHEDULE, "next_attempt_at": Ne(None)},
+        tenant_id=tenant_id,
+    )
 
 
 async def open_run(
@@ -135,7 +167,7 @@ async def open_run(
     """
     if name is not None:
         row = await connection.fetchrow(
-            "SELECT id, started_by, status, attempts, next_attempt_at"
+            "SELECT id, started_by, status, attempts, next_attempt_at, problem, accept_changes"
             " FROM exchange_rates.rate_fetch"
             " WHERE tenant_id = $1 AND name = $2 AND status = 'Queued' AND deleted_at IS NULL"
             " FOR UPDATE",
@@ -176,8 +208,10 @@ async def record(
     attempts = run.attempts + 1
     if outcome.problem is None:
         status = _SUCCEEDED
+    elif outcome.problem in _PARTIAL:
+        status = _INCOMPLETE
     else:
-        status = _NOT_PUBLISHED_STATUS if outcome.problem == NOT_PUBLISHED else _FAILED
+        status = _NOT_PUBLISHED_STATUS if outcome.problem == NOT_PUBLISHED else FAILED
     retry = run.started_by == BY_SCHEDULE and outcome.problem is not None
     pause = timedelta(hours=1 if attempts < _HOURLY_ATTEMPTS else _SLOW_HOURS)
     await update(
@@ -199,14 +233,19 @@ async def record(
             "rates_corrected": outcome.counts.corrected,
             "rates_unchanged": outcome.counts.unchanged,
             "rates_kept": outcome.counts.kept,
-            "missing_currencies": ", ".join(outcome.missing) or None,
+            "affected_currencies": ", ".join(outcome.affected) or None,
+            "unquoted_currencies": ", ".join(outcome.unquoted) or None,
         },
         tenant_id=tenant_id,
     )
     await _update_settings(
         ctx.connection, company, run, outcome, tenant_id=tenant_id, expected=expected, now=now
     )
-    if retry and attempts == TELL_AFTER_ATTEMPTS:
+    if (
+        retry
+        and attempts == TELL_AFTER_ATTEMPTS
+        and not await _told_before(ctx.connection, tenant_id, company, run, outcome)
+    ):
         await _tell_administrators(ctx, company, run, outcome, expected=expected)
 
 
@@ -228,17 +267,50 @@ async def _update_settings(
         "latest_rate_date": latest,
     }
     if outcome.latest_date is not None:
-        values["stored_currency"] = company.base_currency
-    if current:
-        # A failed extra fetch does not make current rates old.
-        values |= {"status": _UP_TO_DATE, "problem": None}
+        values |= {
+            "stored_currency": company.base_currency,
+            "affected_currencies": ", ".join(outcome.affected) or None,
+            "unquoted_currencies": ", ".join(outcome.unquoted) or None,
+        }
+    if outcome.problem in _PARTIAL:
+        values |= {"status": _INCOMPLETE, "problem": outcome.problem}
+    elif current:
+        # A failed extra fetch does not make current rates old, nor whole.
+        if outcome.problem is None:
+            values |= {"status": _UP_TO_DATE, "problem": None}
     elif outcome.problem == NOT_PUBLISHED:
         late = run.started_by == BY_SCHEDULE and run.attempts + 1 >= TELL_AFTER_ATTEMPTS
         late = late or company.status == _OUTDATED
         values |= {"status": _OUTDATED if late else WAITING, "problem": NOT_PUBLISHED}
     else:
-        values |= {"status": _FAILED, "problem": outcome.problem}
+        values |= {"status": FAILED, "problem": outcome.problem}
     await update(connection, RATE_SETTINGS, company.settings_id, values, tenant_id=tenant_id)
+
+
+async def _told_before(
+    connection: Any, tenant_id: UUID, company: CompanyRates, run: Run, outcome: Outcome
+) -> bool:
+    """Whether an earlier day already warned about the same currencies.
+
+    A bank may stop quoting a currency for good; one message about it is
+    enough. Everything else is worth a message for every day it happens.
+    """
+    if outcome.problem not in _PARTIAL:
+        return False
+    return bool(
+        await connection.fetchval(
+            "SELECT EXISTS (SELECT 1 FROM exchange_rates.rate_fetch"
+            " WHERE tenant_id = $1 AND company = $2 AND id <> $3 AND problem = $4"
+            " AND affected_currencies = $5 AND attempts >= $6 AND deleted_at IS NULL"
+            " AND created_at > now() - interval '30 days')",
+            tenant_id,
+            company.company_id,
+            run.id,
+            outcome.problem,
+            ", ".join(outcome.affected),
+            TELL_AFTER_ATTEMPTS,
+        )
+    )
 
 
 async def _tell_administrators(
@@ -258,11 +330,12 @@ async def _tell_administrators(
 
     latest = outcome.latest_date or company.latest_rate_date
     problem = text(f"{_FETCH_ENTITY}.fields.problem.options.{outcome.problem}")
-    in_use = (
-        text("exchange_rates.warning.in_use", latest=latest.isoformat())
-        if latest is not None
-        else text("exchange_rates.warning.none_stored")
-    )
+    if outcome.affected:
+        in_use = text("exchange_rates.warning.incomplete", currencies=", ".join(outcome.affected))
+    elif latest is not None:
+        in_use = text("exchange_rates.warning.in_use", latest=latest.isoformat())
+    else:
+        in_use = text("exchange_rates.warning.none_stored")
     summary = text(
         "exchange_rates.warning.summary",
         company=company.company_name,

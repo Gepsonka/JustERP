@@ -25,6 +25,7 @@ __all__ = [
     "company_rates",
     "conflicting_company",
     "ensure_settings",
+    "rival_company",
 ]
 
 #: Masterdata's currency service (a hard dependency of this module).
@@ -62,6 +63,8 @@ class CompanyRates:
     status: str
     latest_rate_date: date | None
     stored_currency: str | None
+    problem: str | None
+    unquoted: frozenset[str]
 
     @property
     def choice(self) -> tuple[bool, str, str, str | None]:
@@ -92,12 +95,14 @@ async def company_rates(
 ) -> list[CompanyRates]:
     """Settings of every live company, oldest first.
 
-    ``lock`` holds the rows until the transaction ends, so two writers of
-    rates (a fetch, a person's rate) take turns.
+    ``lock`` holds the rows until the transaction ends, so fetches and changed
+    settings take turns. Always take it before writing any of the module's
+    rows; saving a currency rate never takes it.
     """
     query = (
         "SELECT s.id, s.company, s.enabled, s.provider, s.rate_type, s.base_currency, s.status,"
-        " s.latest_rate_date, s.stored_currency, c.company_name, c.currency, c.country"
+        " s.latest_rate_date, s.stored_currency, s.problem, s.unquoted_currencies,"
+        " c.company_name, c.currency, c.country"
         " FROM exchange_rates.rate_settings s"
         " JOIN core.company c ON c.id = s.company AND c.tenant_id = s.tenant_id"
         " WHERE s.tenant_id = $1 AND s.deleted_at IS NULL AND c.deleted_at IS NULL"
@@ -125,9 +130,30 @@ async def company_rates(
                 status=str(row["status"]),
                 latest_rate_date=row["latest_rate_date"],
                 stored_currency=row["stored_currency"],
+                problem=row["problem"],
+                unquoted=frozenset(str(row["unquoted_currencies"] or "").split(", ")),
             )
         )
     return result
+
+
+def rival_company(company: CompanyRates, companies: Sequence[CompanyRates]) -> CompanyRates | None:
+    """The conflicting company that goes before ``company``, if there is one.
+
+    The company that already stores rates into the shared currency keeps
+    supplying it; one that joins later, because its currency was changed,
+    waits. Between equals the older settings go first (``companies`` is in
+    that order).
+    """
+
+    def precedence(item: CompanyRates) -> tuple[bool, int]:
+        newcomer = item.stored_currency != item.base_currency
+        return newcomer, order[item.settings_id]
+
+    order = {item.settings_id: index for index, item in enumerate(companies)}
+    return conflicting_company(
+        company, [other for other in companies if precedence(other) < precedence(company)]
+    )
 
 
 def conflicting_company(
@@ -159,7 +185,7 @@ async def ensure_settings(
         " WHERE c.tenant_id = $1 AND c.deleted_at IS NULL AND NOT EXISTS ("
         "SELECT 1 FROM exchange_rates.rate_settings s"
         " WHERE s.tenant_id = c.tenant_id AND s.company = c.id AND s.deleted_at IS NULL)"
-        " ORDER BY c.created_at, c.id FOR UPDATE OF c",
+        " ORDER BY c.created_at, c.id FOR NO KEY UPDATE OF c",
         tenant_id,
     )
     for row in rows:

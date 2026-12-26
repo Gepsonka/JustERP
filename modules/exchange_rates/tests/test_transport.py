@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import http.client
 import io
+import socket
 import ssl
+import threading
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -34,14 +37,16 @@ class _Socket:
 
 
 def _bank(answer: bytes) -> tuple[_Socket, Callable[[str], http.client.HTTPConnection]]:
-    socket = _Socket(answer)
+    played = _Socket(answer)
 
     def connect(host: str) -> http.client.HTTPConnection:
-        connection = http.client.HTTPConnection(host)
-        connection.sock = socket
-        return connection
+        class Recorded(http.client.HTTPConnection):
+            def connect(self) -> None:
+                self.sock = played
 
-    return socket, connect
+        return Recorded(host)
+
+    return played, connect
 
 
 def _answer(body: bytes, *, status: str = "200 OK", extra: str = "") -> bytes:
@@ -50,9 +55,9 @@ def _answer(body: bytes, *, status: str = "200 OK", extra: str = "") -> bytes:
 
 
 def _send(answer: bytes, url: str = f"https://{HOST}/rates.xml?x=1") -> tuple[bytes, bytes]:
-    socket, connect = _bank(answer)
+    played, connect = _bank(answer)
     body = transport.sender(HOSTS, open_connection=connect)(Request(url))
-    return body, socket.sent
+    return body, played.sent
 
 
 def test_the_request_says_nothing_about_the_installation() -> None:
@@ -109,12 +114,52 @@ def test_a_cut_off_answer_is_no_answer() -> None:
     assert refused.value.problem == "Bank unreachable"
 
 
-def test_a_trickling_answer_runs_into_the_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
-    clock = iter([0.0, transport.DEADLINE_SECONDS + 1])
-    monkeypatch.setattr("time.monotonic", lambda: next(clock))
-    with pytest.raises(ProviderError, match="20 seconds") as refused:
-        _send(_answer(b"<x/>"))
+@pytest.mark.parametrize(
+    ("start", "drop"),
+    [
+        (b"HTTP/1.1 200 OK\r\nX: ", b"a"),
+        (b"", b"HTTP/1.1 100 Continue\r\n\r\n"),
+        (b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n", b"x"),
+        (b"HTTP/1.1 200 OK\r\n\r\n", b"x"),
+    ],
+    ids=["header", "continue", "body", "body of unknown length"],
+)
+def test_a_trickling_answer_runs_into_the_deadline(
+    monkeypatch: pytest.MonkeyPatch, start: bytes, drop: bytes
+) -> None:
+    """Every drop is in time for the socket, all of them together are not."""
+    monkeypatch.setattr(transport, "DEADLINE_SECONDS", 0.3)
+    done = threading.Event()
+
+    def trickle(server: socket.socket) -> None:
+        client, _ = server.accept()
+        with client:
+            client.recv(4096)
+            try:
+                client.sendall(start)
+                while not done.wait(0.02):
+                    client.sendall(drop)
+            except OSError:
+                return
+
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        thread = threading.Thread(target=trickle, args=(server,), daemon=True)
+        thread.start()
+        port = server.getsockname()[1]
+        send = transport.sender(
+            HOSTS,
+            open_connection=lambda _host: http.client.HTTPConnection("127.0.0.1", port, timeout=5),
+        )
+        started = time.monotonic()
+        try:
+            with pytest.raises(ProviderError, match=r"within 0\.3 seconds") as refused:
+                send(Request(f"https://{HOST}/"))
+        finally:
+            took = time.monotonic() - started
+            done.set()
+            thread.join(5)
     assert refused.value.problem == "Bank unreachable"
+    assert took < 3
 
 
 def test_a_bank_that_is_down_is_unreachable() -> None:

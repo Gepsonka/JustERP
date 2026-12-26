@@ -56,7 +56,7 @@ fields:
   - name: status
     type: select
     label: Status
-    options: { choices: ["Off", Waiting, Up to date, Outdated, Failed] }
+    options: { choices: ["Off", Waiting, Up to date, Incomplete, Outdated, Failed] }
     read_only: true
     in_list_view: true
     in_filter: true
@@ -68,6 +68,8 @@ fields:
     options:
       choices:
         - Not published yet
+        - Some rates missing
+        - Implausible change
         - Bank unreachable
         - Bank refused
         - Unexpected answer
@@ -77,6 +79,12 @@ fields:
         - Internal error
     read_only: true
     in_list_view: true
+
+  - name: affected_currencies
+    type: long_text
+    label: Currencies concerned
+    read_only: true
+    description: These currencies keep their last known rate; see the latest rate fetch
 
   - name: latest_rate_date
     type: date
@@ -94,6 +102,12 @@ fields:
     type: data
     label: Rates stored into
     read_only: true
+
+  - name: unquoted_currencies
+    type: long_text
+    label: Active currencies without a rate
+    read_only: true
+    description: The provider does not publish these; enter their rates by hand
 
   - name: checked_at
     type: datetime

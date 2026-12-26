@@ -49,6 +49,7 @@ fields:
     type: select
     label: Provider
     options: { choices: [ECB, MNB] }
+    required: true
     read_only: true
     in_list_view: true
     in_filter: true
@@ -57,12 +58,13 @@ fields:
     type: select
     label: Rate type
     options: { choices: [Mid, Buy, Sell] }
+    required: true
     read_only: true
 
   - name: method
     type: select
     label: How it was calculated
-    options: { choices: [Published, Inverted, Cross rate, Own rate inverted] }
+    options: { choices: [Published, Inverted, Cross rate] }
     required: true
     read_only: true
     in_list_view: true

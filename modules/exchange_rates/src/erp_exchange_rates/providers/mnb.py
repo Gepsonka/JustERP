@@ -41,6 +41,43 @@ _CODES, _NAMES, _UNITS = 0, 1, 2
 _HEADER_ROWS: Final = 3
 _NOT_QUOTED: Final = "-"
 
+#: What the bank calls the currencies it quotes. A code over the wrong column
+#: would pass every other check, so the two header rows must agree.
+_CURRENCY_NAMES: Final = {
+    "AUD": "ausztrál dollár",
+    "BRL": "brazil reál",
+    "CAD": "kanadai dollár",
+    "CHF": "svájci frank",
+    "CNY": "kínai jüan",
+    "CZK": "cseh korona",
+    "DKK": "dán korona",
+    "EUR": "euro",
+    "GBP": "angol font",
+    "HKD": "hongkongi dollár",
+    "IDR": "indonéz rúpia",
+    "ILS": "izraeli sékel",
+    "INR": "indiai rúpia",
+    "ISK": "izlandi korona",
+    "JPY": "japán jen",
+    "KRW": "dél-koreai won",
+    "MXN": "mexikói peso",
+    "MYR": "maláj ringgit",
+    "NOK": "norvég korona",
+    "NZD": "új-zélandi dollár",
+    "PHP": "fülöp-szigeteki peso",
+    "PLN": "lengyel zloty",
+    "RON": "román lej",
+    "RSD": "szerb dinár",
+    "RUB": "orosz rubel",
+    "SEK": "svéd korona",
+    "SGD": "szingapúri dollár",
+    "THB": "thai bát",
+    "TRY": "török líra",
+    "UAH": "ukrán hrivnya",
+    "USD": "USA dollár",
+    "ZAR": "dél-afrikai rand",
+}
+
 _CODE: Final = re.compile(r"[A-Z]{3}", re.ASCII)
 _UNIT: Final = re.compile(r"10{0,5}", re.ASCII)
 #: "2026. december 23., szerda"
@@ -142,6 +179,9 @@ def _read(body: bytes) -> list[DayRates]:
         raise ProviderError(UNEXPECTED_ANSWER, "the first table row does not list currencies")
     if len(set(codes)) != len(codes):
         raise ProviderError(UNEXPECTED_ANSWER, "a currency is listed twice")
+    for code, name in zip(codes, rows[_NAMES][1:], strict=True):
+        if name != _CURRENCY_NAMES.get(code, name):
+            raise ProviderError(UNEXPECTED_ANSWER, f"{code} is called {name[:40]!r}")
     if not all(_UNIT.fullmatch(unit) for unit in units):
         raise ProviderError(UNEXPECTED_ANSWER, "the third table row does not list units")
     return [_day_rates(row, codes, units) for row in rows[_HEADER_ROWS:]]

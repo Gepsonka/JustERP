@@ -8,6 +8,7 @@ layout:
       - section: { id: sec_main, columns: 2 }
         children:
           - field: { id: f_company, field: company }
+          - field: { id: f_accept_changes, field: accept_changes }
           - field: { id: f_started_by, field: started_by }
           - field: { id: f_status, field: status }
           - field: { id: f_problem, field: problem }
@@ -20,9 +21,10 @@ layout:
           - field: { id: f_attempts, field: attempts }
       - section: { id: sec_result, label: Result, columns: 2 }
         children:
+          - field: { id: f_affected_currencies, field: affected_currencies }
           - field: { id: f_rates_added, field: rates_added }
           - field: { id: f_rates_corrected, field: rates_corrected }
           - field: { id: f_rates_unchanged, field: rates_unchanged }
           - field: { id: f_rates_kept, field: rates_kept }
-          - field: { id: f_missing_currencies, field: missing_currencies }
+          - field: { id: f_unquoted_currencies, field: unquoted_currencies }
           - field: { id: f_details, field: details }

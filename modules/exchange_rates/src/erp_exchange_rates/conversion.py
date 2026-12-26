@@ -19,11 +19,9 @@ from erp_exchange_rates.providers.base import DayRates, Quote
 __all__ = [
     "CROSS",
     "INVERTED",
-    "OWN_INVERTED",
     "PUBLISHED",
     "RATE_PLACES",
     "Conversion",
-    "invert",
     "offers",
     "rates_into",
 ]
@@ -35,7 +33,6 @@ RATE_PLACES: Final = 12
 PUBLISHED: Final = "Published"
 INVERTED: Final = "Inverted"
 CROSS: Final = "Cross rate"
-OWN_INVERTED: Final = "Own rate inverted"
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,8 +89,3 @@ def rates_into(
             method = PUBLISHED if used[0].counter == base_currency else INVERTED
         result[currency] = Conversion(rate, method, "; ".join(str(item) for item in used))
     return result
-
-
-def invert(rate: Decimal) -> Decimal:
-    """The same rate seen from the other currency."""
-    return _rounded(1 / Fraction(rate))

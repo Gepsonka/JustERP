@@ -16,7 +16,9 @@ layout:
         children:
           - field: { id: f_status, field: status }
           - field: { id: f_problem, field: problem }
+          - field: { id: f_affected_currencies, field: affected_currencies }
           - field: { id: f_latest_rate_date, field: latest_rate_date }
           - field: { id: f_expected_rate_date, field: expected_rate_date }
           - field: { id: f_stored_currency, field: stored_currency }
           - field: { id: f_checked_at, field: checked_at }
+          - field: { id: f_unquoted_currencies, field: unquoted_currencies }

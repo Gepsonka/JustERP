@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Final
-from uuid import UUID
 
 from erp_core import errors
 from erp_core.data.write_hooks import WriteWhen
-from erp_core.sdk import WriteEvent, WriteHook, queue_send, write_hooks
+from erp_core.sdk import WriteEvent, WriteHook, queue_send, update, update_where, write_hooks
+from erp_core.services import get_service_registry
 
 from erp_exchange_rates.companies import (
     CURRENCY_SERVICE,
@@ -18,19 +17,29 @@ from erp_exchange_rates.companies import (
     company_rates,
     conflicting_company,
     ensure_settings,
+    rival_company,
 )
 from erp_exchange_rates.fetching import FEATURE
-from erp_exchange_rates.jobs import FETCH_DUE_JOB, FETCH_NOW_JOB, QUEUE
+from erp_exchange_rates.jobs import FETCH_DUE_JOB, FETCH_NOW_JOB, REQUEST_QUEUE
 from erp_exchange_rates.providers import PROVIDERS
-from erp_exchange_rates.reconcile import MANUAL_SOURCE, Reconciler
-from erp_exchange_rates.runs import OFF, WAITING
-from erp_exchange_rates.tables import RATE_SETTINGS
+from erp_exchange_rates.runs import (
+    CONFLICTING_SETTINGS,
+    FAILED,
+    NO_COMPANY_CURRENCY,
+    OFF,
+    WAITING,
+    allow_retry,
+)
+from erp_exchange_rates.storing import MANUAL_SOURCE
+from erp_exchange_rates.tables import FETCHED_RATE, RATE_SETTINGS
 
 __all__ = [
     "check_fetch_allowed",
     "check_settings",
-    "follow_persons_rate",
+    "fetch_for_new_currency",
     "label_persons_rate",
+    "lock_settings",
+    "mark_replaced",
     "queue_fetch",
     "refuse_log_change",
     "register_write_hooks",
@@ -71,6 +80,15 @@ async def _companies(ctx: Any, *, lock: bool = False) -> tuple[Currencies, list[
 # ---------------------------------------------------------------------------
 # Settings
 # ---------------------------------------------------------------------------
+async def lock_settings(_doc: dict[str, Any], ctx: Any) -> None:
+    """Lock every settings row before one is written, in the order a fetch does.
+
+    Whoever locks its own row first and the others for the comparison below
+    could meet another transaction doing the same from the other end.
+    """
+    await _companies(ctx, lock=True)
+
+
 async def check_settings(doc: dict[str, Any], ctx: Any) -> None:
     """The provider publishes the rate type; companies sharing a currency agree.
 
@@ -87,7 +105,7 @@ async def check_settings(doc: dict[str, Any], ctx: Any) -> None:
         )
     if not doc.get("enabled"):
         return
-    _, companies = await _companies(ctx, lock=True)
+    _, companies = await _companies(ctx)
     company = next(item for item in companies if str(item.company_id) == str(doc["company"]))
     if company.base_currency is None:
         raise _refuse(
@@ -119,32 +137,93 @@ async def reset_state(event: WriteEvent) -> None:
         event.assignments.update(
             status=WAITING if new["enabled"] else OFF,
             problem=None,
+            affected_currencies=None,
             latest_rate_date=None,
             expected_rate_date=None,
         )
-        if new["enabled"]:
-            await queue_send(
-                event.connection,
-                QUEUE,
-                {"handler": FETCH_DUE_JOB, "tenant_id": str(event.tenant_id), "payload": {}},
+        if old is not None and str(old["base_currency"]) != str(new["base_currency"]):
+            event.assignments["stored_currency"] = None
+        if event.tenant_id is not None and new["enabled"]:
+            await allow_retry(
+                event.connection, tenant_id=event.tenant_id, company_ids=[new["company"]]
             )
+            await _fetch_soon(event.connection, event.tenant_id)
 
 
-async def settings_for_new_company(event: WriteEvent) -> None:
-    """A new company gets its settings, switched off."""
-    if event.op == "insert" and event.tenant_id is not None:
-        from erp_core.services import get_service_registry
+async def _fetch_soon(connection: Any, tenant_id: Any) -> None:
+    """Let the worker look what is due, without waiting for the hour."""
+    await queue_send(
+        connection,
+        REQUEST_QUEUE,
+        {"handler": FETCH_DUE_JOB, "tenant_id": str(tenant_id), "payload": {}},
+    )
 
-        await ensure_settings(
-            event.connection, tenant_id=event.tenant_id, services=get_service_registry()
+
+async def follow_company(event: WriteEvent) -> None:
+    """A new company gets its settings; a changed currency shows in them at once."""
+    if event.tenant_id is None:
+        return
+    services = get_service_registry()
+    if event.op == "insert":
+        await ensure_settings(event.connection, tenant_id=event.tenant_id, services=services)
+        return
+    changed = {
+        change.new["id"]
+        for change in event.changes
+        if change.old is not None
+        and change.new is not None
+        and any(change.old[name] != change.new[name] for name in ("currency", "country"))
+    }
+    if not changed:
+        return
+    currencies = await Currencies.load(
+        event.connection, services.get(CURRENCY_SERVICE), tenant_id=event.tenant_id
+    )
+    companies = await company_rates(
+        event.connection,
+        tenant_id=event.tenant_id,
+        currencies=currencies,
+        services=services,
+        lock=True,
+    )
+    moved = [
+        company
+        for company in companies
+        if company.company_id in changed and company.stored_currency != company.base_currency
+    ]
+    for company in moved:
+        values: dict[str, Any] = {"stored_currency": None}
+        if company.enabled:
+            values |= _state_after_move(company, companies)
+        await update(event.connection, RATE_SETTINGS, company.settings_id, values)
+    if moved:
+        await allow_retry(
+            event.connection,
+            tenant_id=event.tenant_id,
+            company_ids=[company.company_id for company in moved],
         )
+        await _fetch_soon(event.connection, event.tenant_id)
+
+
+def _state_after_move(company: CompanyRates, companies: list[CompanyRates]) -> dict[str, Any]:
+    if company.base_currency is None:
+        problem: str | None = NO_COMPANY_CURRENCY
+    else:
+        problem = CONFLICTING_SETTINGS if rival_company(company, companies) else None
+    return {
+        "status": FAILED if problem else WAITING,
+        "problem": problem,
+        "affected_currencies": None,
+        "latest_rate_date": None,
+        "expected_rate_date": None,
+    }
 
 
 def register_write_hooks() -> None:
     """Register the module's table hooks (idempotent)."""
     wanted: tuple[tuple[str, WriteHook, WriteWhen], ...] = (
         (RATE_SETTINGS.name, reset_state, "before"),
-        ("core.company", settings_for_new_company, "after"),
+        ("core.company", follow_company, "after"),
     )
     for table, hook, when in wanted:
         known = write_hooks.registrations(table, when)
@@ -186,7 +265,7 @@ async def queue_fetch(doc: dict[str, Any], ctx: Any) -> None:
     """Hand the new ``RateFetch`` to the worker (sent when the request commits)."""
     await queue_send(
         ctx.engine.tx.connection,
-        QUEUE,
+        REQUEST_QUEUE,
         {
             "handler": FETCH_NOW_JOB,
             "tenant_id": str(ctx.tenant_id),
@@ -221,32 +300,18 @@ def _comparable(value: Any) -> Any:
         return str(value)
 
 
-async def follow_persons_rate(doc: dict[str, Any], ctx: Any) -> None:
-    """Let a person's rate win at once, also when it is entered the other way round."""
-    if not await ctx.features.available(FEATURE):
-        return
-    currencies, companies = await _companies(ctx, lock=True)
-    bases = {
-        company.base_currency
-        for company in companies
-        if company.enabled or company.stored_currency == company.base_currency
-    }
-    source, target = UUID(str(doc["from_currency"])), UUID(str(doc["to_currency"]))
-    for base, currency in ((source, target), (target, source)):
-        code = currencies.codes.get(base)
-        if code is None or code not in bases:
-            continue
-        reconciler = Reconciler(
+async def mark_replaced(_doc: dict[str, Any], ctx: Any) -> None:
+    """Show at once that a person replaced an automatic rate."""
+    if await ctx.features.available(FEATURE):
+        await update_where(
             ctx.engine.tx.connection,
-            ctx.services.get(CURRENCY_SERVICE),
-            tenant_id=ctx.tenant_id,
-            base=(code, base),
-            codes=currencies.codes,
+            FETCHED_RATE,
+            {"replaced_by_person": True},
+            {"currency_rate": ctx.document_id, "replaced_by_person": False},
         )
-        await reconciler.follow_person((currency, _day(doc["rate_date"])))
 
 
-def _day(value: Any) -> date:
-    if isinstance(value, datetime):
-        return value.date()
-    return value if isinstance(value, date) else date.fromisoformat(str(value))
+async def fetch_for_new_currency(doc: dict[str, Any], ctx: Any) -> None:
+    """An active currency gets its rate now, not on the next business day."""
+    if doc.get("active") and await ctx.features.available(FEATURE):
+        await _fetch_soon(ctx.engine.tx.connection, ctx.tenant_id)

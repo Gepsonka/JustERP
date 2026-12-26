@@ -51,6 +51,9 @@ async def test_the_module_registers_its_jobs_and_no_routes() -> None:
     # They wait for a bank, so they must not hold a database transaction.
     for name in ("exchange_rates.fetch_due", "exchange_rates.fetch_now"):
         assert result.jobs_registry.get(name)[0].transaction is False
+    # One job per tenant and hour: a slow bank must not hold up mail and ledgers.
+    ((schedule, _),) = result.schedules.ordered()
+    assert schedule.queue == "long"
 
 
 async def test_without_the_module_nothing_of_it_is_there() -> None:

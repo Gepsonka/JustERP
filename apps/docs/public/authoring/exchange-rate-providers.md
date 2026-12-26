@@ -60,6 +60,9 @@ class ExampleBank:
   `ProviderError(UNEXPECTED_ANSWER, "what was wrong")`. A missing rate is a
   warning, a wrong one is a wrong ledger. A period without rates is an empty
   list, not an error.
+- **Check that columns and labels belong together** where the format allows it.
+  Swapped columns look right cell by cell. As a last net the module holds back
+  rates that moved more than 20 percent.
 - **Keep `details` free of secrets**: administrators see them in the log.
 
 ## Steps

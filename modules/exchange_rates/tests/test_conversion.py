@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 
-from erp_exchange_rates.conversion import invert, rates_into
+from erp_exchange_rates.conversion import rates_into
 from erp_exchange_rates.providers.base import DayRates, Quote
 
 DAY = date(2026, 12, 23)
@@ -75,8 +75,3 @@ def test_large_values_keep_every_digit() -> None:
     value = Decimal("123456789012.123456789012")
     day = DayRates(DAY, "HUF", {"XBT": Quote("XBT", 1, "HUF", value)})
     assert rates_into("HUF", day, {"XBT"})["XBT"].rate == value
-
-
-def test_invert() -> None:
-    assert str(invert(Decimal(400))) == "0.0025"
-    assert str(invert(Decimal(3))) == "0.333333333333"

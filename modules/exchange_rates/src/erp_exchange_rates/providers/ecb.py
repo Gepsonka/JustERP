@@ -72,8 +72,11 @@ def _read(body: bytes) -> list[DayRates]:
                 raise ProviderError(UNEXPECTED_ANSWER, f"unexpected currency {currency[:40]!r}")
             value = positive_decimal(attributes.get("rate", ""), where=f"rate of {currency}")
             quotes[currency] = Quote("EUR", 1, currency, value)
-    if not any(quotes_by_day.values()):
+    if not quotes_by_day:
         raise ProviderError(UNEXPECTED_ANSWER, "the file contains no rates")
+    for day, published in quotes_by_day.items():
+        if not published:
+            raise ProviderError(UNEXPECTED_ANSWER, f"no rates on {day}")
     return [DayRates(day, "EUR", quotes) for day, quotes in sorted(quotes_by_day.items())]
 
 
