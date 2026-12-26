@@ -232,7 +232,7 @@ submit/cancel hooks and emit `workflow.{state}` and
 create, PATCH or import — only transitions move it — and per-state edit
 rights apply on the write path, not only in the UI.
 
-### Database schema
+## Database schema
 
 The entity YAML is the only place a module describes its tables. `erp db
 revision` turns it into migrations ([below](#migrations-migrationssql)).
@@ -303,7 +303,8 @@ indexes:
     where: reference IS NOT NULL AND deleted_at IS NULL
 ```
 
-Names start with `ck_`, `ix_` or `uq_` and have at most 63 characters.
+Names are `ck_<table>_<what>`, `ix_<table>_<what>` and `uq_<table>_<what>`, with at
+most 63 characters.
 Expressions may use the entity's own columns and Postgres's built-in
 functions. Write SQL keywords in upper case (`IS NOT NULL`, `AND`): the text is
 copied into the migration, which the SQL linter checks. Options, defaults and expressions may not contain tabs, line breaks
@@ -402,10 +403,50 @@ and records each application in the module-migration ledger. Expand/contract
 discipline: add the new shape first, migrate data, remove the old shape in a
 later migration.
 
+### Columns on another module's table
+
 A module's migrations may change its own schema only. The one exception is a
-column that a patch adds to another module's table: it is not generated, so
-write the `ALTER TABLE ... ADD COLUMN` by hand (`erp db check` reports it while
-it is missing).
+column that a patch (`metadata/patches/*.yaml`) adds to another module's table.
+You write that step, but you need not work it out: while the column is missing,
+`erp db revision` and `erp db check` print the statements. Put them in a file from
+`erp db revision <module> -m <what> --empty`.
+
+```text
+module loyalty: its patch declares crm.customer.loyalty_points, but no migration adds it. Put this in a new file from `erp db revision loyalty -m <what> --empty`:
+  ALTER TABLE crm.customer ADD COLUMN loyalty_points NUMERIC;
+  ALTER TABLE crm.customer ADD CONSTRAINT ck_customer_loyalty_points_finite CHECK (loyalty_points > '-Infinity' AND loyalty_points < 'Infinity');
+```
+
+A patch column follows the rules of a field, and three more:
+
+- The patched module must be in `depends`. If it is only used, its table may not
+  exist.
+- The column must be nullable or have a default, because the other module inserts
+  rows without it. For a field the form requires, say
+  `column: { nullable: true }`.
+- `erp db check` compares the column with the patch: type, `NOT NULL`, default,
+  options, foreign key and unique index. The only thing you may add yourself is an
+  index that is not unique and reads your patch columns only.
+
+### Reading the result of `erp db check`
+
+Each line is one difference. `-` is what the migrations made, `+` what the metadata
+asks for; a changed column shows both:
+
+```text
+module quality: migrations ('-') and metadata ('+') disagree:
+  - column inspection.score: bigint
+  + column inspection.score: numeric
+  run `erp db revision quality -m <what_changed>`
+```
+
+| You see                                        | It means                                                                                                 |
+| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `migrations ('-') and metadata ('+') disagree` | The YAML changed without a migration, or a migration did more than the YAML says                         |
+| `its migrations change what belongs to others` | A migration touched another module, the kernel or `public`, or a patch column is not what the patch says |
+| `- object ...`                                 | A function, trigger, view or type: take it out of the migration, it is never generated                   |
+| `do what its REVIEW comment says`              | A generated step needs a decision; make it, then delete the comment                                      |
+| `module core: ...`                             | The platform itself; not your module                                                                     |
 
 ## Demo data (`demo/*.yaml`, optional)
 

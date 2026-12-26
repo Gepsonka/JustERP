@@ -10,9 +10,18 @@ already applied anywhere shared; add a new numbered file instead.
 
 ## Platform migrations (`db/migrations/`)
 
-- Files `0001_*.sql` through `0018_*.sql` create schemas, standard-column
-  helpers, tenancy, metadata, queues, permissions, and the checksummed module
-  ledger. They apply database-wide, not per tenant.
+- They create the kernel's schemas (`core`, `meta`, `events`, `queue`, `audit`),
+  database-wide, not per tenant. Almost all of it is generated
+  ([ADR 0013](../adr/0013-generated-module-schemas.md)):
+
+  | File                        | Origin                                                       |
+  | --------------------------- | ------------------------------------------------------------ |
+  | `0001_prerequisites.sql`    | by hand: schemas, `pgcrypto`, the id function                |
+  | `0002_kernel_tables.sql`    | generated: every table, constraint and index                 |
+  | `0003_audit_partitions.sql` | by hand: the first months of `audit.change_log`              |
+  | `0004_seed.sql`             | by hand: the metadata version row and the queue names        |
+  | `0005_privileges.sql`       | by hand: nothing for `PUBLIC`, `CONNECT` for the application |
+
 - `erp db migrate` applies them in filename order on any Postgres 17 (only
   pgcrypto is needed), each file in its own transaction under an advisory
   lock, and records it in `migrations.platform_migrations` (version, name,
@@ -23,9 +32,20 @@ already applied anywhere shared; add a new numbered file instead.
   the `db` job in `.github/workflows/tests.yml`).
 - pgTAP coverage lives in `db/tests/*.sql` and runs with `erp db test`
   (`pg_prove` from `PATH`, or in the `db/Dockerfile` image).
-- New platform migration: add the next `NNNN_name.sql`, following
-  expand/contract below. A bad platform migration can only be fixed by
-  another migration.
+- New platform migration: change the definition, then generate the file. A table
+  is in `erp_core.kernel.schema` (one file per Postgres schema), an entity in
+  `erp_core/kernel/metadata/entities`:
+
+  ```bash
+  uv run erp db revision core -m add_role_color   # writes db/migrations/0006_add_role_color.sql
+  uv run erp db check core                        # definitions and migrations agree
+  ```
+
+  Review it like a module migration (below) and follow expand/contract. For seed
+  rows, partitions, privileges or a data migration, `--empty` writes an empty
+  file; start it with `-- HAND-WRITTEN:` and the reason. A bad platform
+  migration can only be fixed by another migration.
+
 - Pre-release exception (epic #329): until the first `v*` tag, historical
   platform migrations may be edited; development databases are then
   recreated with `erp db reset` (local hosts only).
@@ -69,8 +89,10 @@ already applied anywhere shared; add a new numbered file instead.
   left. For a data migration without a
   schema change, `erp db revision <module> -m <what> --empty` writes an empty
   file.
-- The kernel's tables (`db/migrations`) are still written by hand (issue #365,
-  part 3).
+- Columns that a patch adds to another module's table are not written for you.
+  `erp db revision` and `erp db check` print the statements for a missing one: put
+  them in a file from `--empty`. The check then compares the column with the
+  patch, rule by rule.
 
 ## Expand/contract
 
@@ -117,11 +139,23 @@ say so in your report instead of doing it.
 
 ## Table-wide backfills
 
-A platform migration that loops over every entity table (for example
-`0024_entity_indexes.sql`, which re-applies the entity standards to each)
-takes brief table-level DDL locks table by table. On a hosted database
-with live traffic, apply it in a low-traffic window: concurrent writes
-to a table wait behind its lock for milliseconds, and the migration holds
-no long transaction across tables (each `CREATE TRIGGER` commits with the
-migration's own transaction scope). Fresh installs are unaffected — new
-tables carry the trigger from `core.create_entity_table` directly.
+A migration that changes many tables takes a brief lock on each. On a hosted
+database with live traffic, apply it in a low-traffic window: concurrent writes to
+a table wait behind its lock, and the locks are held until the file's transaction
+commits. Fresh installations are unaffected.
+
+## Reading `erp db check`
+
+Every line is one difference: `-` is in the migrations only, `+` is in the
+metadata only, and a changed thing has both.
+
+```text
+module crm: migrations ('-') and metadata ('+') disagree:
+  - column customer.tax_number: text
+  + column customer.tax_number: text NOT NULL
+```
+
+`module core` is the kernel, and its lines name the Postgres schema too. "Its
+migrations change what belongs to others" means that the named module touched the
+kernel, another module or `public`; if the line is about a column of one of its
+patches, the migration and the patch disagree.

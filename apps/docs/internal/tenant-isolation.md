@@ -197,7 +197,7 @@ sidecar's internal API (`erp_core.identity`).
 - A table that others reference has a unique `(tenant_id, id)` key
   (every entity table has one), and references
   between tenant tables are composite `(tenant_id, x)` foreign keys
-  (`db/migrations/0070_tenant_integrity.sql`, module migrations).
+  (`erp_core.kernel.schema`, module metadata).
 - A metadata link to the same module, the kernel or a module in `depends`
   is such a foreign key too, generated from the metadata
   ([ADR 0013](adr/0013-generated-module-schemas.md)). A link to a module the

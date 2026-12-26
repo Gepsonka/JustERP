@@ -12,7 +12,7 @@ How approval flows move documents (normative contract: `ARCHITECTURE.md`
 
 Module workflows ship in `metadata/workflows/*.yaml` (schema:
 `schemas/workflow.schema.json`) and sync into `meta.workflow` (one row
-per entity; migrations 0043 (tables), 0044 (trigger repair), 0045 (grants). Sync
+per entity). Sync
 validates the schema plus the semantic rules: unique state names, known
 transition endpoints, no duplicate `(from, name)`, every state reachable
 from the initial draft state, initial docstatus 0, conditions that parse

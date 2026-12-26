@@ -155,6 +155,17 @@ delivery and receipt style documents use the lifecycle.
   keeps your edits and offers **Retry** with the same action, so it
   replays instead of duplicating.
 
+## Deleting a record
+
+You can delete a record that nothing refers to. If other records link to it, the
+delete is refused with **other records still link to it**: a supplier with
+purchase orders, an item with stock entries or an account with postings stays, so
+that no document ever points at something that is gone. Delete or change the
+linking records first, or disable the record if it has a setting for that.
+
+A linking record may be one you do not see in its list: one that was cancelled and
+deleted, or one of an app that is switched off, still counts.
+
 ## Approval workflows
 
 Some document types move through an approval flow instead of a single

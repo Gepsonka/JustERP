@@ -49,7 +49,7 @@ the whole main database once per-component grants were gone.
    exception to epic #364's "no roles or grants in migrations", because the
    sign-in service is a separate program holding password hashes and
    signing keys, and a database login is the boundary it runs behind.
-   The main database's migration `0071_main_database_connect.sql` revokes
+   The main database's migration `0005_privileges.sql` revokes
    `PUBLIC`'s `CONNECT` there too and grants it to the application role, so
    `erp_auth` cannot open the main database.
 4. **The engine reaches sign-in data only through the sidecar's internal

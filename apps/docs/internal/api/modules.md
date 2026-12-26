@@ -99,7 +99,5 @@ to proceed while others are affected:
 Without `force`, a cascade returns `409` with the same plan in
 `details`, so the UI can show the impact page and retry. `preview: true`
 returns the plan with `applied: false`. Disabling an already-disabled
-module is a no-op success. `core` is always enabled — the database
-refuses any `UPDATE` that would flip its row away from `enabled`
-(migrations `0025`–`0026`; row deletion stays allowed so tenant
-deletion keeps working), and the API returns `400`.
+module is a no-op success. `core` is the kernel, not a module, so it
+has no row to switch off, and the API returns `400`.
