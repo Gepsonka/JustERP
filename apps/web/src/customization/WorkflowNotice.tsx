@@ -5,7 +5,7 @@ import { useEntityMeta } from "../engine/metadata.js";
 
 /**
  * What an administrator must know about the tenant's own approval workflow
- * (issue #424): that it blocks the documents, or that the module offers steps
+ * (issue 424): that it blocks the documents, or that the module offers steps
  * it lacks. Renders nothing when there is nothing to say.
  */
 export function WorkflowNotice({ entity }: { entity: string }): JSX.Element | null {
