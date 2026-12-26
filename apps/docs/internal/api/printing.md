@@ -260,22 +260,32 @@ can use it for work that may get out of hand; `erp_core.child_side.serve` is its
 other half, inside the child. What the runner promises:
 
 - **It ends.** The process group is killed at the time limit, when the caller is
-  cancelled (a worker that stops, a person who closes the page), and also after
-  a normal answer. When the parent is killed, the child notices and kills
-  itself.
+  cancelled, and also after a normal answer. When the parent is killed, the child
+  notices and kills itself. A process that leaves the group is not killed, but
+  the call does not wait for it.
 - **It knows nothing.** The environment holds the search path, the language and
   the settings of fonts, no database address, key or token. After loading its
-  code, Python in the child can open its own code to read and nothing else, and
-  has no network and no other programs. This is an audit hook of Python: it does
-  not stop machine code, such as a flaw in the library that reads fonts.
+  code, a child opens only its own code, and only to read. It has no network, no
+  other programs and no signals to other processes. An audit hook of Python
+  refuses all that. The hook catches a gap in the rules of Jinja or WeasyPrint.
+  It is **no wall against code that runs in the child**: Python code can get
+  around it, and so can a flaw in a C library, such as the one that reads fonts.
 - **Its memory is limited** with `RLIMIT_AS`. macOS ignores that limit, so there
   a thread in the child watches its size.
-- **Two run at once** in one worker or API process. The third waits up to
-  15 seconds and then gets `ChildBusyError`. A print is tried again, a preview
-  answers 409 with `details.reason` = `busy`. So a worker needs room for two
-  children, at worst 4 GiB; a normal PDF takes about 200 MiB.
+- **Three run at once** in one worker or API process, and one for each tenant.
+  So a tenant with heavy previews waits for itself and not everybody for it. Only
+  three tenants with heavy work at the same moment keep a fourth waiting.
+- **Nobody waits long.** Who gets no place in time gets `ChildBusyError`. A person
+  waits 3 seconds, then the answer is a 409 with `details.reason` = `busy`. The
+  worker waits 5 seconds, then the print comes back later, which is no failed
+  attempt.
 - **Errors do not quote.** A child names the type of an exception, never its
-  text, because that can repeat the document.
+  text, because that can repeat the document. Before a log it is cut to 100 plain
+  characters.
+
+`CHILD_PROCESSES` and `PRINTING_PDF_MEMORY_MB` change the number of places and
+the memory of `_pdf_child.py`. The worker makes one print at a time, so it needs
+room for one PDF; the API makes none, and needs 512 MiB for each place.
 
 A child per print costs about half a second, nearly all of it for loading
 WeasyPrint; the layout of a normal page takes less than 0.1 s. That is why one
@@ -307,6 +317,13 @@ over/under-cap outputs); extend it with any new vector before
 widening anything.
 
 ## Preview (`erp_printing.sanitize`)
+
+The preview endpoint and the page for browser printing return a `LateResponse`
+(`erp_printing.late`): the endpoint reads what the page shows, the transaction
+ends, and only then the page is rendered. So a slow preview holds no database
+connection, and it is stopped when the browser hangs up. The editor hangs up when
+it asks for a newer preview. Saving a format still checks its templates inside
+the transaction, because the record API saves formats too.
 
 The preview endpoint returns HTML, never bytes. It is scrubbed in a child
 process, because some style sheets take minutes, with a

@@ -209,9 +209,14 @@ is the whole mechanism.
   | Make the PDF                | 2.5 minutes for a print, 13 minutes for a batch | 2 GiB   | 200 MB               |
   | Clean the HTML of a preview | 10 seconds                                      | 512 MiB | 20 MB                |
 
-- Two of these processes run at once in each worker and each API container;
-  further prints wait. Give a container that limits its memory room for two: a
-  normal document takes about 200 MiB, a batch of 500 invoices over 1 GiB.
+- Three of these processes run at once in each worker and each API container, and
+  one for each tenant. A preview that finds no place within 3 seconds says so;
+  a print waits for its turn.
+- A normal document takes about 200 MiB, a batch of 500 invoices over 1 GiB. The
+  worker makes one print at a time, so give its container room for one PDF. The
+  API needs up to 512 MiB for each place. On a small server, lower
+  `PRINTING_PDF_MEMORY_MB` or `CHILD_PROCESSES`
+  ([Configuration](../deployment/self-hosting.md#configuration)).
 
 ## For module authors
 

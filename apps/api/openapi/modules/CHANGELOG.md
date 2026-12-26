@@ -143,7 +143,8 @@ No stable prefix: serves under `/api/v1/m/printing`.
   - `error` of a job or batch can also be `out_of_memory` or `crashed`.
   - A preview, browser HTML or saving a format that passes a limit is a 400 with
     the code `printing.jobs.error.too_heavy`, `.out_of_memory` or `.crashed`; a
-    409 with `details.reason` = `busy` when too many run at once.
+    409 with `details.reason` = `busy` when the tenant already has one running, or
+    too many run at once.
   - The 503 without a PDF backend or storage has a text for people; the cause is
     in `details.reason`.
 
