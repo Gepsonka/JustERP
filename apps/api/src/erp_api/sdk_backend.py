@@ -61,7 +61,11 @@ from erp_api.resource.compiled import (
 )
 from erp_api.resource.emptying import emptied_fields
 from erp_api.resource.errors import validate_write_values
-from erp_api.resource.filters import _compile_list_filter, _resolve_sort
+from erp_api.resource.filters import (
+    _compile_list_filter,
+    _resolve_link_column,
+    _resolve_sort,
+)
 from erp_api.resource.links import _validate_link_values
 from erp_api.resource.row_access import sees_every_row
 
@@ -195,9 +199,14 @@ class ApiEngineBackend(EngineBackend):
     # -- metadata and permissions --------------------------------------------------
     @override
     async def read_spec(
-        self, tx: EngineTransaction, tenant_id: UUID, entity_key: str
+        self,
+        tx: EngineTransaction,
+        tenant_id: UUID,
+        entity_key: str,
+        *,
+        alias: str | None = None,
     ) -> tuple[ReadSpec, str]:
-        return await _read_spec(tx, tenant_id, entity_key)
+        return await _read_spec(tx, tenant_id, entity_key, alias=alias)
 
     @override
     async def permission_bundle(self, engine: EngineHandle, entity_key: str) -> PermissionBundle:
@@ -329,6 +338,12 @@ class ApiEngineBackend(EngineBackend):
         return await _resolve_sort(
             engine, bundle=_request(bundle), grants=grants, order_by=order_by
         )
+
+    @override
+    async def resolve_link_column(
+        self, engine: EngineHandle, *, bundle: ReadSpec, grants: PermissionBundle, name: str
+    ) -> tuple[str, list[Any]]:
+        return await _resolve_link_column(engine, bundle=_request(bundle), grants=grants, name=name)
 
     @override
     def aggregate_sql(self, measure: str, value_expr: str | None) -> tuple[str, str, str | None]:

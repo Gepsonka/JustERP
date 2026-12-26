@@ -394,6 +394,11 @@ def _compile_condition(
         return target.between(low, high)
     if op == "like":
         return _compile_like(target, value, field, path)
+    if field.fieldtype == "boolean" and op not in ("=", "!="):
+        raise FilterError(
+            f"{path}.op: {op!r} needs values with an order, field {field.name!r} is boolean",
+            path=path,
+        )
     return _compare(target, op, _coerce_scalar(value, field, f"{path}.value"))
 
 

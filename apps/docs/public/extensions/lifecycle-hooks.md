@@ -105,7 +105,7 @@ maintain, on every new document.
 ## Emptied or not sent
 
 An API client empties a field by sending `null`. In `doc` that looks the same as
-a field that was empty before, so ask `ctx.emptied_fields` (since SDK 1.12.0):
+a field that was empty before, so ask `ctx.emptied_fields` (since SDK 1.13.0):
 the fields this create or update empties.
 
 | The request      | `doc["note"]`                            | in `ctx.emptied_fields` |
