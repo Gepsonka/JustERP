@@ -35,7 +35,7 @@ describe("documentValues", () => {
     expect(submitPayload(meta, values)).toEqual({ editable: "yes" });
   });
 
-  it("sends table rows without their read-only columns", () => {
+  it("sends table rows without their read-only columns, and empty cells as null", () => {
     const invoice: EntityMeta = {
       ...meta,
       fields: [
@@ -46,16 +46,23 @@ describe("documentValues", () => {
           options: {
             fields: [
               { name: "discount_percent", label: "Discount %", type: "percent" },
+              { name: "tax_category", label: "Tax category", type: "data" },
               { name: "amount", label: "Amount", type: "currency", read_only: true },
             ],
           },
         },
       ],
     };
-    const row = { id: "row-1", idx: 0, discount_percent: "10", amount: "108.00" };
+    const row = {
+      id: "row-1",
+      idx: 0,
+      discount_percent: "10",
+      tax_category: null,
+      amount: "108.00",
+    };
 
     expect(submitPayload(invoice, { lines: [row] })).toEqual({
-      lines: [{ id: "row-1", idx: 0, discount_percent: "10" }],
+      lines: [{ id: "row-1", idx: 0, discount_percent: "10", tax_category: null }],
     });
   });
 });

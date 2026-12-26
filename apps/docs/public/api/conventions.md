@@ -150,6 +150,10 @@ error. Omit the parameter for the full document.
   strings are the stored-text passthrough that keeps legacy scalars
   alive, while bare scalars are rejected. This asymmetry is intentional
   for storage fidelity; clients writing new values use objects/arrays.
+- In the rows of a table field, `null` empties a cell, on create and
+  `PATCH`, so a row can be sent back as it was read (without its read-only
+  columns). A column that cannot be empty goes back to its field's default;
+  without one the row is `400` naming the cell (`lines[0].qty`).
 - Text (including inside `json` and custom fields) rejects NUL bytes,
   lone surrogates and nesting deeper than 1000 levels with a `400`
   naming the field, never a `500`.

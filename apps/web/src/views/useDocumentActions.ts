@@ -62,7 +62,8 @@ function isEditableField(field: FieldDef): boolean {
  * speaks id lists: `attachment` fields submit `string[]`, `image` fields
  * one id (or nothing when cleared). Table rows keep their engine keys but
  * lose their read-only columns, such as the computed amount of an invoice
- * line: the API refuses those as well.
+ * line, which the API refuses. An empty cell stays `null`: in a row, unlike
+ * in a plain field, the API reads that as "clear this cell".
  */
 export function submitPayload(
   meta: EntityMeta,

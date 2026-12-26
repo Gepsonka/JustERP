@@ -13,6 +13,7 @@ from erp_core.db import EngineConnection
 from erp_core.engine import EngineHandle
 from erp_core.metadata.compiler import get_compiled_entity
 from erp_core.permissions import writable_fields
+from pydantic_core import PydanticUndefined
 
 from erp_api.models import READABLE_STANDARD_FIELDS, WriteSpec, get_write_spec
 from erp_api.resource.common import (
@@ -81,6 +82,42 @@ async def _child_request(engine: EngineHandle, child_key: str) -> CompiledReques
     return CompiledRequest(entity=compiled, etag=etag, spec=spec, schema=schema, table=table)
 
 
+async def _not_null_columns(engine: EngineHandle, bundle: CompiledRequest) -> set[str]:
+    """The columns of a child table that cannot be empty."""
+    rows = await engine.tx.connection.fetch(
+        "SELECT a.attname FROM pg_attribute a"
+        " JOIN pg_class t ON t.oid = a.attrelid"
+        " JOIN pg_namespace n ON n.oid = t.relnamespace"
+        " WHERE n.nspname = $1 AND t.relname = $2"
+        " AND a.attnum > 0 AND NOT a.attisdropped AND a.attnotnull",
+        bundle.schema,
+        bundle.table,
+    )
+    return {str(row["attname"]) for row in rows}
+
+
+def _cleared_cells(
+    body: dict[str, Any], *, spec: WriteSpec, not_null: set[str]
+) -> tuple[dict[str, Any], list[dict[str, str]]]:
+    """What the ``null`` cells of a row store, and a problem per cell that needs a value.
+
+    ``null`` empties a cell. A column that cannot be empty goes back to the
+    default of its field instead, and is refused when it has none.
+    """
+    cleared: dict[str, Any] = {}
+    problems: list[dict[str, str]] = []
+    for name in sorted(key for key in spec.writable if key in body and body[key] is None):
+        if name not in spec.required and name not in not_null:
+            cleared[name] = None
+            continue
+        default = spec.model.model_fields[name].default if name not in spec.required else None
+        if default is None or default is PydanticUndefined:
+            problems.append({"field": name, "code": "required", "message": "must not be empty"})
+        else:
+            cleared[name] = default
+    return cleared, problems
+
+
 def _validate_child_rows(
     entity_key: str,
     field_name: str,
@@ -89,6 +126,7 @@ def _validate_child_rows(
     child_spec: WriteSpec,
     writable: set[str],
     known: set[str],
+    not_null: set[str],
     rows: Any,
     partial: bool,
 ) -> list[tuple[UUID | None, dict[str, Any]]]:
@@ -101,7 +139,9 @@ def _validate_child_rows(
     Rows may echo back what a read returned: ``id`` is the row identity
     and the link columns plus standard columns are engine-managed, so they
     are stripped before validation and ``idx`` is recomputed from the
-    incoming position. Anything else unknown or unwritable is 400.
+    incoming position. An empty cell comes back as ``null``, which also
+    clears one (:func:`_cleared_cells`). Anything else unknown or
+    unwritable is 400.
     """
     if not isinstance(rows, list):
         raise errors.ValidationError(
@@ -151,13 +191,22 @@ def _validate_child_rows(
             {"field": f"{where}.{key}", "message": f"field {key!r} is not writable"}
             for key in denied
         ]
+        if not problems:
+            cleared, empty = _cleared_cells(body, spec=child_spec, not_null=not_null)
+            problems = [{**problem, "field": f"{where}.{problem['field']}"} for problem in empty]
         if problems:
             raise errors.ValidationError(
                 f"Invalid {entity_key} document: {len(problems)} field problem(s)",
                 field_errors=problems,
             )
         try:
-            validated_row = validate_write_values(child_key, child_spec, body, partial=partial)
+            validated_row = validate_write_values(
+                child_key,
+                child_spec,
+                {key: value for key, value in body.items() if key not in cleared}
+                | {key: value for key, value in cleared.items() if value is not None},
+                partial=partial,
+            )
         except errors.ValidationError as exc:
             raise errors.ValidationError(
                 f"Invalid {entity_key} document: {len(exc.field_errors)} field problem(s)",
@@ -169,6 +218,7 @@ def _validate_child_rows(
                     for error in exc.field_errors
                 ],
             ) from exc
+        validated_row |= {key: None for key, value in cleared.items() if value is None}
         validated.append((row_id, validated_row))
     return validated
 
@@ -200,6 +250,10 @@ async def _prepare_child_rows(
                 child_grants, roles=engine.roles, entity_key=child_key, fields=child_levels
             )
         )
+        incoming = raw[field_name]
+        has_nulls = isinstance(incoming, list) and any(
+            isinstance(row, dict) and None in row.values() for row in incoming
+        )
         rows = _validate_child_rows(
             entity_key,
             field_name,
@@ -207,7 +261,8 @@ async def _prepare_child_rows(
             child_spec=child_bundle.spec,
             writable=child_writable,
             known={name for name, _ in child_levels},
-            rows=raw[field_name],
+            not_null=await _not_null_columns(engine, child_bundle) if has_nulls else set(),
+            rows=incoming,
             partial=partial,
         )
         prepared[field_name] = (child_bundle, rows)
