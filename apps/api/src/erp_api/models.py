@@ -163,6 +163,11 @@ class WriteSpec:
         #: Entity ``search_fields`` from metadata (may name standard columns
         #: like ``name`` or the title field).
         self.search_fields: list[str] = list(entity.search_fields or [])
+        #: Fields whose column always holds a value: emptying one stores the
+        #: empty value of its type or is refused (:mod:`erp_api.resource.emptying`).
+        self.not_null: frozenset[str] = frozenset(
+            item.name for item in entity.fields if item.not_null
+        )
         for item in entity.fields:
             if item.type == "computed":
                 # Virtual with no storage (derived by controllers): never

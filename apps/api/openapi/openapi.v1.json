@@ -800,6 +800,11 @@
             "title": "Name",
             "type": "string"
           },
+          "needs_value": {
+            "default": false,
+            "title": "Needs Value",
+            "type": "boolean"
+          },
           "options": {
             "anyOf": [
               {
@@ -17906,6 +17911,13 @@
             "description": "Stale version or non-editable document"
           },
           "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
             "description": "A field that needs a value was sent as null"
           }
         },
@@ -19089,6 +19101,13 @@
             "description": "Stale version"
           },
           "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
             "description": "A field that needs a value was sent as null"
           }
         },

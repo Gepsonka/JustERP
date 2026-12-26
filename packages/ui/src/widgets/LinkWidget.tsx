@@ -1,4 +1,4 @@
-import { type WidgetProps, fieldLabel } from "@justerp/engine";
+import { type WidgetProps, fieldLabel, needsValue } from "@justerp/engine";
 import { Check, ChevronsUpDown } from "lucide-react";
 import { type JSX, type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
@@ -478,7 +478,7 @@ function LinkField(props: WidgetProps & LinkWidgetExtra): JSX.Element {
           describedBy={describedBy}
           fieldName={def.name}
           fieldLabel={fieldLabel(def)}
-          required={def.required}
+          required={needsValue(def)}
           locked={isLocked(def, props)}
           readOnly={props.readOnly}
           disabled={props.disabled}

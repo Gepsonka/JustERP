@@ -1,4 +1,4 @@
-import { type WidgetProps, fieldLabel } from "@justerp/engine";
+import { type WidgetProps, fieldLabel, needsValue } from "@justerp/engine";
 import { CalendarIcon } from "lucide-react";
 import { type FocusEvent, type JSX, useRef, useState } from "react";
 import { cn } from "../cn.js";
@@ -78,7 +78,7 @@ export function DateWidget(props: WidgetProps & { locale?: string }): JSX.Elemen
   const selected = parseIsoDate(text);
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
-  const clearable = text !== "" && !locked && def.required !== true;
+  const clearable = text !== "" && !locked && !needsValue(def);
   return (
     <FieldShell def={def} error={error}>
       {(controlId, describedBy) =>
@@ -99,7 +99,7 @@ export function DateWidget(props: WidgetProps & { locale?: string }): JSX.Elemen
                   id={controlId}
                   type="button"
                   variant="outline"
-                  aria-required={def.required}
+                  aria-required={needsValue(def)}
                   aria-invalid={error !== undefined}
                   aria-describedby={describedBy}
                   disabled={locked || props.disabled}
@@ -185,8 +185,8 @@ export function DateTimeBase(
               id={controlId}
               type={props.parts.type}
               value={text}
-              required={def.required}
-              aria-required={def.required}
+              required={needsValue(def)}
+              aria-required={needsValue(def)}
               aria-invalid={error !== undefined}
               aria-describedby={describedBy}
               disabled={props.disabled}
@@ -196,7 +196,7 @@ export function DateTimeBase(
               }
               onBlur={dropHalfDate}
             />
-            {text !== "" && !locked && def.required !== true ? (
+            {text !== "" && !locked && !needsValue(def) ? (
               <ClearButton
                 label={fieldLabel(def)}
                 onClear={() => {

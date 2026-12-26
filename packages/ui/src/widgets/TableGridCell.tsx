@@ -3,6 +3,7 @@ import {
   decimalEditText,
   decimalStringFromValue,
   fieldLabel,
+  needsValue,
 } from "@justerp/engine";
 import { type ComponentType, type JSX, createElement } from "react";
 import { cn } from "../cn.js";
@@ -193,7 +194,7 @@ function NumberInput({
         size={1}
         className={cn(CONTROL, "col-start-1 row-start-1 text-end", invalid && INVALID)}
         aria-label={label}
-        aria-required={column.required}
+        aria-required={needsValue(column)}
         aria-invalid={invalid}
         aria-describedby={describedBy}
         value={draft.text}
@@ -233,7 +234,7 @@ function PlainInput({
       type={type}
       className={cn(CONTROL, invalid && INVALID)}
       aria-label={label}
-      aria-required={column.required}
+      aria-required={needsValue(column)}
       aria-invalid={invalid}
       aria-describedby={describedBy}
       value={typeof value === "string" || typeof value === "number" ? value : ""}
@@ -282,7 +283,7 @@ function LinkCell({
       ariaLabel={label}
       appearance="cell"
       advanceOnPick
-      required={column.required}
+      required={needsValue(column)}
       locked={false}
       error={invalid ? "" : undefined}
       placeholder={column.options?.placeholder ?? t("ui.link.search")}

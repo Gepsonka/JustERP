@@ -31,6 +31,7 @@ from fastapi.routing import APIRouter
 
 from erp_api.ratelimit import require_rate_limit
 from erp_api.resource.common import _json_body
+from erp_api.resource.emptying import NEEDS_VALUE_RESPONSE
 from erp_api.resource.read import read_document
 from erp_api.resource.write import ensure_settings_document, patch_document
 
@@ -108,7 +109,7 @@ async def read_settings(
         400: {"description": "Validation failed or version missing"},
         404: {"description": "Unknown entity"},
         409: {"description": "Stale version"},
-        422: {"description": "A field that needs a value was sent as null"},
+        422: NEEDS_VALUE_RESPONSE,
     },
 )
 async def patch_settings(

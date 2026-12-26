@@ -1259,7 +1259,7 @@ The client sends the `version` it loaded. The update statement includes `WHERE i
 
 ### Emptying a field
 
-A field that is not sent stays; `null` empties it, on documents, settings and rows, for every field type (`erp_api/resource/emptying.py`, issue #449). The default does not come back. A required field answers `422` with its label. A column that is `NOT NULL` because its field has a default stores the empty value of its type if that is the default (0, off, no text); otherwise it is refused too, on a document only after the hooks, since one may fill it. Hooks tell "emptied" from "not sent" by `ctx.emptied_fields`.
+A field that is not sent stays; `null` empties it, on documents, settings and rows, for every field type (`erp_api/resource/emptying.py`, issue #449). The default does not come back. A required field answers `422` with its label. A column that is `NOT NULL` because its field has a default stores the empty value of its type if that is the default (0, off, no text); otherwise it is refused too, on a document only after the hooks, since one may fill it. The compiled metadata marks such a field `needs_value`, so the form shows it like a required one. Hooks tell "emptied" from "not sent" by `ctx.emptied_fields`.
 
 ### Submit / cancel
 

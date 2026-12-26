@@ -13,23 +13,23 @@ import os
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
-from types import SimpleNamespace
-from typing import Any, Final, cast
+from typing import Any, Final
 
 import asyncpg
 import httpx
 import pytest
 import pytest_asyncio
 from erp_api.main import create_app
-from erp_api.models import get_write_spec
-from erp_api.resource.errors import validate_write_values
+from erp_api.sdk_backend import ApiEngineBackend
+from erp_core import errors
 from erp_core.controllers import ControllerRegistry
-from erp_core.db import close_pool
+from erp_core.db import close_pool, engine_transaction_for_job
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.hooks import HookRegistry
-from erp_core.metadata.compiler import get_compiled_entity, invalidate_all_cached
+from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.metadata.patches import FIELD_TYPES
 from erp_core.registries import EngineRegistries
+from erp_core.sdk import EngineHandle
 from erp_core.testing import create_identity_user, delete_identity_user
 from erp_core.testing.schema import create_entity_table
 from fastapi import FastAPI
@@ -227,6 +227,28 @@ class World:
         after: dict[str, Any] = saved.json()
         return after
 
+    async def restrict(self, *documents: dict[str, Any]) -> None:
+        """Leave the person only these documents."""
+        for allowed in documents:
+            await self.admin.execute(
+                "INSERT INTO core.user_permission"
+                " (tenant_id, user_id, entity_key, value, apply_to_all)"
+                " VALUES ($1, $2, $3, $4, TRUE)",
+                self.tenant_id,
+                self.user_id,
+                SHEET,
+                allowed["id"],
+            )
+
+    async def check(self, app: FastAPI | None = None, **values: Any) -> dict[str, Any]:
+        """The check of a new document without a write."""
+        registries = (app or self.app(hooks={})).state.engine_registries
+        async with engine_transaction_for_job(tenant_id=self.tenant_id) as tx:
+            engine = EngineHandle(tx, registries, self.tenant_id, self.user_id, ("Boss",))
+            return await ApiEngineBackend().validate_document(
+                engine, SHEET, {"must": "x", **values}
+            )
+
     async def file(self, field_name: str) -> str:
         """An uploaded file that no document has yet."""
         file_id = await self.admin.fetchval(
@@ -408,17 +430,48 @@ async def test_an_amendment_keeps_an_emptied_field_empty(world: World) -> None:
     assert (document["mood"], document["f_table"][0]["mood"]) == (None, None)
 
 
-async def test_checked_values_name_an_emptied_field_instead_of_its_default(world: World) -> None:
-    """The check without a write (``validate_document``) sees what a create would store."""
-    async with world.admin.transaction():
-        tx = SimpleNamespace(connection=world.admin)
-        entity, etag = await get_compiled_entity(
-            cast("Any", tx), tenant_id=world.tenant_id, entity_key=SHEET
-        )
-    spec = get_write_spec(str(world.tenant_id), SHEET, entity, etag)
-    checked = validate_write_values(SHEET, spec, {"must": "x", "mood": None})
-    assert checked["mood"] is None
-    assert validate_write_values(SHEET, spec, {"must": "x"})["mood"] == "calm"
+async def test_a_check_sees_an_emptied_field_as_a_create_does(world: World) -> None:
+    checked = await world.check(mood=None, zero=None)
+    made = await world.create(mood=None, zero=None)
+    assert (checked["mood"], str(checked["zero"])) == (made["mood"], made["zero"]) == (None, "0")
+    assert (await world.check())["mood"] == "calm"
+
+
+async def test_a_check_refuses_an_emptied_field_that_needs_a_value(world: World) -> None:
+    with pytest.raises(errors.UnprocessableError, match="Must not be empty: stage"):
+        await world.check(stage=None)
+
+
+async def test_a_check_lets_a_hook_fill_an_emptied_field(world: World) -> None:
+    seen: list[tuple[set[str], bool]] = []
+
+    async def fill(doc: Any, ctx: Any) -> None:
+        seen.append((set(ctx.emptied_fields), "late" in ctx.provided_fields))
+        doc["stage"] = "Closed"
+
+    app = world.app(hooks={"validate": fill})
+    await world.check(app, stage=None, late="x")
+    made = await world.request("POST", URL, app=app, json={"must": "x", "stage": None, "late": "x"})
+    assert made.status_code == 201, made.text
+    assert seen == [({"stage"}, True)] * 2
+
+
+async def test_a_check_fills_a_restricted_link_as_a_create_does(world: World) -> None:
+    """Who may see one record only gets it in an empty link, also in one sent as ``null``."""
+    first = await world.create()
+    # It links to itself: a document that links to no permitted one is hidden.
+    only = await world.patched(first, f_link=first["id"], c_link=first["id"])
+    await world.restrict(only)
+    seen: list[str] = []
+
+    async def note(doc: Any, ctx: Any) -> None:
+        seen.append(str(doc["f_link"]))
+
+    app = world.app(hooks={"validate": note})
+    await world.check(app, f_link=None)
+    # Hidden from the person as soon as it is made: it is not the one record.
+    await world.request("POST", URL, app=app, json={"must": "x", "f_link": None})
+    assert seen == [only["id"]] * 2
 
 
 async def test_a_field_that_needs_a_value_is_named(world: World) -> None:
@@ -451,6 +504,37 @@ async def test_a_field_that_needs_a_value_is_named(world: World) -> None:
             assert new.status_code == 422, (values, new.text)
     stored = await world.request("GET", f"{URL}/{document['id']}")
     assert stored.json() == document
+
+
+async def test_the_metadata_says_which_fields_need_a_value(world: World) -> None:
+    """The form learns from it what the API would refuse to empty, in rows as well."""
+    served = (await world.request("GET", f"/api/v1/meta/{SHEET}")).json()["fields"]
+    fields = {field["name"]: field for field in served}
+    columns = {column["name"]: column for column in fields["f_table"]["options"]["fields"]}
+    # Not ``must``: that one is required. Not ``zero``: its column stores 0 for empty.
+    assert [name for name, field in fields.items() if field["needs_value"]] == ["stage"]
+    assert [name for name, column in columns.items() if column.get("needs_value")] == ["stage"]
+    assert "not_null" not in fields["stage"]
+
+
+async def test_a_field_that_needs_a_value_may_be_left_out_of_a_new_document(world: World) -> None:
+    document = await world.create(f_table=[{"must": "r"}])
+    assert (document["stage"], document["f_table"][0]["stage"]) == ("Open", "Open")
+
+
+async def test_a_required_table_cannot_be_emptied(world: World) -> None:
+    await world.admin.execute(
+        "UPDATE meta.field SET required = TRUE WHERE entity_key = $1 AND fieldname = 'f_table'",
+        SHEET,
+    )
+    invalidate_all_cached()
+    document = await world.create(f_table=[{"must": "r"}])
+    refused = await world.patch(document, f_table=None)
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["detail"] == "Must not be empty: f_table."
+    assert [error["field"] for error in refused.json()["errors"]] == ["f_table"]
+    stored = await world.request("GET", f"{URL}/{document['id']}")
+    assert stored.json()["f_table"] == document["f_table"]
 
 
 async def test_the_refusal_is_in_the_language_of_the_reader(world: World) -> None:
@@ -499,15 +583,7 @@ async def test_a_restricted_link_cannot_be_emptied(world: World) -> None:
     """Without it the document would leave the records of the one who empties it."""
     other = await world.create()
     document = await world.create(f_link=other["id"], c_link=other["id"])
-    for allowed in (other, document):
-        await world.admin.execute(
-            "INSERT INTO core.user_permission (tenant_id, user_id, entity_key, value, apply_to_all)"
-            " VALUES ($1, $2, $3, $4, TRUE)",
-            world.tenant_id,
-            world.user_id,
-            SHEET,
-            allowed["id"],
-        )
+    await world.restrict(other, document)
     refused = await world.patch(document, f_link=None)
     assert refused.status_code == 403, refused.text
     assert "f_link" in refused.json()["detail"]
@@ -523,6 +599,19 @@ async def test_a_submitted_document_stays_protected(world: World) -> None:
     refused = await world.patch(document, f_data=None)
     assert refused.status_code == 400, refused.text
     assert (await world.patched(document, late=None))["late"] is None
+
+
+async def test_a_list_on_a_submitted_document_counts_as_unchanged(world: World) -> None:
+    """The write binds an unchanged list as an array; that is no change of a frozen field."""
+    draft = await world.create(f_multi_select=["Open", "Closed"], late="x")
+    submitted = await world.request(
+        "POST", f"{URL}/{draft['id']}/actions/submit", json={"version": draft["version"]}
+    )
+    saved = await world.patched(submitted.json(), late="y")
+    assert (saved["late"], saved["f_multi_select"]) == ("y", ["Open", "Closed"])
+    for changed in (["Open"], ["Closed", "Open"], None):
+        refused = await world.patch(saved, f_multi_select=changed)
+        assert refused.status_code == 400, refused.text
 
 
 async def test_audit_trail_and_event_show_the_change_to_empty(world: World) -> None:

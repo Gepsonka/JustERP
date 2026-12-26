@@ -1,4 +1,4 @@
-import { choiceList, type FieldDef } from "@justerp/engine";
+import { choiceList, type FieldDef, needsValue } from "@justerp/engine";
 import type { ComponentPropsWithoutRef, JSX } from "react";
 import {
   Select,
@@ -13,9 +13,9 @@ import { useUiText } from "../text.js";
 const NO_VALUE = "__none";
 
 /**
- * The choices of a `select` field, in a form and in a cell of a grid. An
- * optional field has "No value" as its first choice, and Backspace or Delete
- * on the closed box empties it, as in a link field.
+ * The choices of a `select` field, in a form and in a cell of a grid. A
+ * field that needs no value has "No value" as its first choice, and Backspace
+ * or Delete on the closed box empties it, as in a link field.
  */
 export function ChoiceSelect({
   def,
@@ -31,11 +31,11 @@ export function ChoiceSelect({
 } & Omit<ComponentPropsWithoutRef<typeof SelectTrigger>, "value" | "onChange">): JSX.Element {
   const { t } = useUiText();
   const text = typeof value === "string" ? value : "";
-  const optional = def.required !== true;
+  const needed = needsValue(def);
   return (
     <Select
       value={text}
-      required={def.required}
+      required={needed}
       disabled={disabled}
       onValueChange={(next) => {
         // Radix reports "" by itself when the value is not among the choices.
@@ -45,7 +45,7 @@ export function ChoiceSelect({
       <SelectTrigger
         {...trigger}
         onKeyDown={(event) => {
-          if (!optional || text === "" || !["Backspace", "Delete"].includes(event.key)) return;
+          if (needed || text === "" || !["Backspace", "Delete"].includes(event.key)) return;
           event.preventDefault();
           onChange(null);
         }}
@@ -53,11 +53,11 @@ export function ChoiceSelect({
         <SelectValue placeholder="—" />
       </SelectTrigger>
       <SelectContent>
-        {optional ? (
+        {needed ? null : (
           <SelectItem value={NO_VALUE} className="text-muted-foreground">
             {t("ui.select.no_value")}
           </SelectItem>
-        ) : null}
+        )}
         {choiceList(def).map((choice) => (
           <SelectItem key={choice.value} value={choice.value}>
             {choice.label}

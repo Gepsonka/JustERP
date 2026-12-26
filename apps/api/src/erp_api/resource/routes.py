@@ -45,6 +45,7 @@ from erp_api.resource.comments import (
     patch_comment,
 )
 from erp_api.resource.common import _LIST_LIMIT_DEFAULT, _SEARCH_LIMIT_DEFAULT, _json_body
+from erp_api.resource.emptying import NEEDS_VALUE_RESPONSE
 from erp_api.resource.lifecycle import (
     amend_document,
     cancel_document,
@@ -622,7 +623,7 @@ async def delete_resource(
         400: {"description": "Validation failed or version missing"},
         404: {"description": "Unknown entity or document"},
         409: {"description": "Stale version or non-editable document"},
-        422: {"description": "A field that needs a value was sent as null"},
+        422: NEEDS_VALUE_RESPONSE,
     },
 )
 async def patch_resource(

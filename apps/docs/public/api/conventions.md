@@ -139,7 +139,8 @@ The same rule holds for documents, settings and the rows of a table field, and
 for every field type, custom fields included:
 
 - A field you **do not send** stays as it is on `PATCH`. On create it gets its
-  default.
+  default, in the rows of the new document as well. A row that a `PATCH` adds
+  gets no defaults: send every value it should have.
 - **`null` empties** an optional field. The default does not come back, neither
   now nor on a later `PATCH`. For a table field `null` means no rows, for
   attachments no files.
@@ -148,7 +149,9 @@ for every field type, custom fields included:
   them (`customer`, or `lines[0].qty` in a row). This covers fields the module
   or the tenant made required, and fields the database always keeps a value for.
   Of the latter, those whose default is `0`, off or an empty text store that
-  instead.
+  instead. The metadata (`GET /api/v1/meta/{entity}`) marks the first kind
+  `required` and the others `needs_value`. A new document may leave a
+  `needs_value` field out if it has a default.
 - Emptying is a write like any other: it needs write access to the field, and a
   submitted document accepts it only for fields marked `allow_on_submit`.
 - A module may fill an emptied field on purpose, such as the exchange rate of a

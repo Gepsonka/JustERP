@@ -89,8 +89,10 @@ offending field.
 or a link. A list of choices has **No value** at the top. With the keyboard,
 press `Backspace` or `Delete` on a closed date, choice or link; for a date with a
 time, `Tab` to the **×**. The field stays empty after you save: its default does
-not come back. A required field has no **×** and no **No value**. If the server
-needs a value in a field you emptied, it says so beside the field. Some fields
+not come back. A field marked with an asterisk (*) needs a value: it has no **×** and no
+**No value**. You may leave it blank on a new record if it has a default. If you
+delete its text on a saved one, the server says beside the field that it needs a
+value. Some fields
 are filled again on purpose, such as the exchange rate of a purchase order.
 
 Fields marked read-only are shown but cannot be changed. Link fields — references to another record, such as a comment's

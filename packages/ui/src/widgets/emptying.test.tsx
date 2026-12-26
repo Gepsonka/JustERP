@@ -129,21 +129,29 @@ describe("emptying a field", () => {
     });
   }
 
-  it.each(["date", "datetime", "time", "select"])(
-    "a required %s offers no way to empty it",
-    async (type) => {
-      const { value, def } = WAYS[type] ?? { value: null };
-      const field = show(definition(type, { ...def, required: true }), value);
-      const user = userEvent.setup();
-      expect(screen.queryByRole("button", { name: "Clear Field" })).not.toBeInTheDocument();
-      if (type === "date" || type === "select") await backspaceOnBox(user);
-      expect(field.value()).toBe(value);
-      if (type !== "select") return;
-      await user.click(control());
-      await screen.findByRole("option", { name: "Closed" });
-      expect(screen.queryByRole("option", { name: "No value" })).not.toBeInTheDocument();
-    },
-  );
+  const NEEDED: Partial<FieldDef>[] = [{ required: true }, { needs_value: true }];
+  it.each(
+    NEEDED.flatMap((need) =>
+      ["date", "datetime", "time", "select"].map((type) => ({ type, need })),
+    ),
+  )("a $type with $need offers no way to empty it", async ({ type, need }) => {
+    const { value, def } = WAYS[type] ?? { value: null };
+    const field = show(definition(type, { ...def, ...need }), value);
+    expect(screen.getByText("Field", { selector: "label" })).toHaveTextContent("Field *");
+    const user = userEvent.setup();
+    expect(screen.queryByRole("button", { name: "Clear Field" })).not.toBeInTheDocument();
+    if (type === "date" || type === "select") await backspaceOnBox(user);
+    expect(field.value()).toBe(value);
+    if (type !== "select") return;
+    await user.click(control());
+    await screen.findByRole("option", { name: "Closed" });
+    expect(screen.queryByRole("option", { name: "No value" })).not.toBeInTheDocument();
+  });
+
+  it("a checkbox carries no mark: it always has a value", () => {
+    show(definition("check", { needs_value: true }), true);
+    expect(screen.queryByText("*")).not.toBeInTheDocument();
+  });
 
   it.each(["date", "datetime", "time"])("the focus stays with a cleared %s", async (type) => {
     show(definition(type), WAYS[type]?.value);
@@ -177,5 +185,16 @@ describe("emptying a cell of a grid", () => {
     cell.focus();
     await user.keyboard("{Delete}");
     expect(onChange).toHaveBeenLastCalledWith([{ id: "r1", state: null }]);
+  });
+
+  it("a cell that needs a value cannot be emptied, and its column says so", async () => {
+    const onChange = vi.fn();
+    const state: FieldDef = { name: "state", type: "select", label: "State", options: CHOICES };
+    const def = definition("table", { options: { fields: [{ ...state, needs_value: true }] } });
+    render(<TableWidget def={def} value={[{ id: "r1", state: "Open" }]} onChange={onChange} />);
+    expect(screen.getByRole("columnheader", { name: /State/ })).toHaveTextContent("State *");
+    screen.getByRole("combobox", { name: /State/ }).focus();
+    await userEvent.setup().keyboard("{Delete}");
+    expect(onChange).not.toHaveBeenCalled();
   });
 });

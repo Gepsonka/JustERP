@@ -1,4 +1,4 @@
-import type { WidgetProps } from "@justerp/engine";
+import { type WidgetProps, needsValue } from "@justerp/engine";
 import type { JSX } from "react";
 import { Textarea } from "../components/ui/textarea.js";
 import { FieldShell, errorClass, isLocked } from "./field.js";
@@ -15,8 +15,8 @@ export function TextWidget(props: WidgetProps): JSX.Element {
           rows={3}
           value={typeof value === "string" ? value : ""}
           placeholder={def.options?.placeholder ?? undefined}
-          required={def.required}
-          aria-required={def.required}
+          required={needsValue(def)}
+          aria-required={needsValue(def)}
           aria-invalid={error !== undefined}
           aria-describedby={describedBy}
           disabled={locked}

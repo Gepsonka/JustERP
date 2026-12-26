@@ -27,7 +27,7 @@ from erp_core.settings import (
     snapshot_from_stored,
 )
 
-from erp_api.models import get_write_spec
+from erp_api.models import WriteSpec, get_write_spec
 from erp_api.resource.attachments import (
     claim_attachment_fields,
     parse_attachment_claims,
@@ -63,7 +63,6 @@ from erp_api.resource.compiled import (
 from erp_api.resource.emptying import (
     emptied_fields,
     empty_values,
-    not_null_columns,
     refuse_empty,
     still_empty,
 )
@@ -433,6 +432,42 @@ async def load_settings_snapshot(engine: EngineHandle, entity_key: str) -> Any:
 # ---------------------------------------------------------------------------
 # Create (§11)
 # ---------------------------------------------------------------------------
+def provided_fields(values: Mapping[str, Any]) -> frozenset[str]:
+    """The fields a new document was given a value for."""
+    return frozenset(name for name, value in values.items() if value is not None and value != "")
+
+
+async def prepare_new_values(
+    engine: EngineHandle,
+    *,
+    entity_key: str,
+    compiled: CompiledEntity,
+    spec: WriteSpec,
+    values: Mapping[str, Any],
+) -> tuple[dict[str, Any], frozenset[str]]:
+    """What a new document holds before its hooks run, and which fields ``values`` empties.
+
+    Creating a document and checking one without a write share this, so the
+    check never refuses what a create accepts, or the other way round.
+    """
+    validated = validate_write_values(entity_key, spec, dict(values))
+    emptied = emptied_fields(spec, values)
+    validated |= empty_values(spec, emptied)
+    await validate_kernel_document(
+        entity_key, validated, services=engine.services, features=engine.features
+    )
+    user_rows = await engine.permissions.for_user_permissions(
+        engine.tx.connection, tenant_id=engine.tenant_id, user_id=engine.user_id
+    )
+    if user_rows:
+        # Empty link fields take the caller's default permitted value (#92).
+        user_permission_link_defaults(compiled, validated, rows=user_rows)
+    await _validate_link_values(
+        engine, entity_key=entity_key, compiled=compiled, spec=spec, values=validated
+    )
+    return validated, emptied
+
+
 async def create_document(
     engine: EngineHandle,
     entity_key: str,
@@ -474,28 +509,12 @@ async def create_document(
         key: value for key, value in values.items() if key not in spec.writable_child_targets
     }
     child_raw = {key: value for key, value in values.items() if key in spec.writable_child_targets}
-    validated = validate_write_values(entity_key, spec, parent_values)
-    emptied = emptied_fields(spec, values)
-    not_null = await not_null_columns(engine, bundle) if emptied else frozenset()
-    validated |= empty_values(spec, emptied, not_null)
-    await validate_kernel_document(
-        entity_key, validated, services=engine.services, features=engine.features
+    validated, emptied = await prepare_new_values(
+        engine, entity_key=entity_key, compiled=compiled, spec=spec, values=parent_values
     )
+    emptied |= emptied_fields(spec, child_raw)
     prepared_children = await _prepare_child_rows(
         engine, entity_key=entity_key, parent_spec=spec, raw=child_raw, partial=False
-    )
-    user_rows = await engine.permissions.for_user_permissions(
-        engine.tx.connection, tenant_id=engine.tenant_id, user_id=engine.user_id
-    )
-    if user_rows:
-        # Empty link fields take the caller's default permitted value (#92).
-        user_permission_link_defaults(compiled, validated, rows=user_rows)
-    await _validate_link_values(
-        engine,
-        entity_key=entity_key,
-        compiled=compiled,
-        spec=spec,
-        values=validated,
     )
     for field_name, (child_bundle, rows) in prepared_children.items():
         for index, (_, row_values) in enumerate(rows):
@@ -528,9 +547,7 @@ async def create_document(
     )
     # Blank/null is the UI's "untouched" form value: country-pack defaults
     # may fill it exactly as if the client had omitted the field.
-    ctx.provided_fields = frozenset(
-        name for name, value in values.items() if value is not None and value != ""
-    )
+    ctx.provided_fields = provided_fields(values)
     ctx.emptied_fields = emptied
     # Copies: the rows themselves are validated and stored as they are.
     ctx.new_rows = {
@@ -545,7 +562,7 @@ async def create_document(
     await hooks.dispatch(entity_key, "validate", doc, ctx, controller=controller)
     await hooks.dispatch(entity_key, "before_insert", doc, ctx, controller=controller)
     # Not before the hooks: one of them may fill what was left empty.
-    refuse_empty(spec, still_empty(doc, emptied, not_null))
+    refuse_empty(spec, still_empty(spec, doc, emptied))
     if "name" in doc:
         raise errors.ValidationError(
             f"A hook or controller of {entity_key} set the name of a new document;"
@@ -752,8 +769,7 @@ async def patch_document(
         shared=shared,
     )
     emptied = emptied_fields(spec, body)
-    not_null = await not_null_columns(engine, bundle) if emptied else frozenset()
-    validated |= empty_values(spec, emptied, not_null)
+    validated |= empty_values(spec, emptied)
     if not validated and not prepared_children:
         raise errors.ValidationError(
             f"PATCH {entity_key} carries no changes",
@@ -820,7 +836,7 @@ async def patch_document(
     await hooks.dispatch(entity_key, "validate", doc, ctx, controller=controller)
     await hooks.dispatch(entity_key, "before_update", doc, ctx, controller=controller)
     # Not before the hooks: one of them may fill what was emptied.
-    refuse_empty(spec, still_empty(doc, emptied, not_null))
+    refuse_empty(spec, still_empty(spec, doc, emptied))
 
     stored_columns, stored_custom = spec.split_storage(
         {k: v for k, v in doc.items() if k in spec.writable}

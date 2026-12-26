@@ -8,21 +8,30 @@ things stand against that:
 - a column that always holds a value cannot store NULL. If its default is the
   empty value of its type (0, off, no text), that is what empty means there;
   any other default says something nobody chose, so the field is refused too.
+  The compiled metadata calls such a field ``needs_value``, for the form.
 """
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Mapping
-from typing import Any
+from collections.abc import Iterable, Mapping
+from typing import Any, Final
 
 from erp_core import errors
-from erp_core.engine import EngineHandle
 from erp_core.i18n.metadata_labels import FieldLabels
 
 from erp_api.models import WriteSpec
-from erp_api.resource.compiled import CompiledRequest
 
-__all__ = ["emptied_fields", "empty_values", "not_null_columns", "refuse_empty", "still_empty"]
+__all__ = ["NEEDS_VALUE_RESPONSE", "emptied_fields", "empty_values", "refuse_empty", "still_empty"]
+
+
+#: The 422 of :func:`refuse_empty` for the OpenAPI document. The schema is the
+#: one FastAPI declares by itself on a route that says nothing about its 422.
+NEEDS_VALUE_RESPONSE: Final[dict[str, Any]] = {
+    "description": "A field that needs a value was sent as null",
+    "content": {
+        "application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}
+    },
+}
 
 
 def emptied_fields(spec: WriteSpec, body: Mapping[str, Any]) -> frozenset[str]:
@@ -32,37 +41,19 @@ def emptied_fields(spec: WriteSpec, body: Mapping[str, Any]) -> frozenset[str]:
     )
 
 
-async def not_null_columns(engine: EngineHandle, bundle: CompiledRequest) -> frozenset[str]:
-    """The columns of an entity's table that always hold a value."""
-    rows = await engine.tx.connection.fetch(
-        "SELECT a.attname FROM pg_attribute a"
-        " JOIN pg_class t ON t.oid = a.attrelid"
-        " JOIN pg_namespace n ON n.oid = t.relnamespace"
-        " WHERE n.nspname = $1 AND t.relname = $2"
-        " AND a.attnum > 0 AND NOT a.attisdropped AND a.attnotnull",
-        bundle.schema,
-        bundle.table,
-    )
-    return frozenset(str(row["attname"]) for row in rows)
-
-
-def empty_values(
-    spec: WriteSpec, emptied: Iterable[str], not_null: Collection[str]
-) -> dict[str, Any]:
+def empty_values(spec: WriteSpec, emptied: Iterable[str]) -> dict[str, Any]:
     """What each emptied field stores: ``None``, or 0, off or no text if it must hold a value."""
     values: dict[str, Any] = {}
     for name in emptied:
         default = spec.model.model_fields[name].default
         # A field without a default has a sentinel here, which is not falsy.
-        values[name] = default if name in not_null and not default else None
+        values[name] = default if name in spec.not_null and not default else None
     return values
 
 
-def still_empty(
-    values: Mapping[str, Any], emptied: Iterable[str], not_null: Collection[str]
-) -> list[str]:
+def still_empty(spec: WriteSpec, values: Mapping[str, Any], emptied: Iterable[str]) -> list[str]:
     """The emptied fields that have no value, though their column needs one."""
-    return [name for name in emptied if name in not_null and values.get(name) is None]
+    return [name for name in emptied if name in spec.not_null and values.get(name) is None]
 
 
 def refuse_empty(spec: WriteSpec, names: Iterable[str]) -> None:

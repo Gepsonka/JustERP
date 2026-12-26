@@ -698,6 +698,50 @@ describe("a field the person empties", () => {
     expect(emptied).toEqual([["order_date", null]]);
   });
 
+  it("goes out as null when it was filled just before, on the same page", async () => {
+    const user = userEvent.setup();
+    const meta = {
+      ...orderMeta,
+      fields: orderMeta.fields.map((f) => (f.name === "reference" ? { ...f, required: false } : f)),
+    };
+    stored = { ...stored, reference: null };
+    openOrder({ meta });
+    const reference = await screen.findByRole("textbox", { name: /Reference/ });
+    await user.type(reference, "Summer");
+    await save(user);
+    await waitFor(() => expect(saved).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument());
+
+    await user.clear(reference);
+    await save(user);
+    await waitFor(() => expect(saved).toHaveLength(2));
+    expect(saved.map((body) => body.reference)).toEqual(["Summer", null]);
+  });
+
+  it("may stay blank on a new document though the server needs a value", async () => {
+    const user = userEvent.setup();
+    let made: Doc | null = null;
+    const meta: EntityMeta = {
+      ...orderMeta,
+      fields: orderMeta.fields.map((f) =>
+        ["order_date", "currency_code"].includes(f.name) ? { ...f, needs_value: true } : f,
+      ),
+    };
+    server.use(
+      http.post(`/api/v1/resource/${ORDER}`, async ({ request }) => {
+        made = (await request.json()) as Doc;
+        return HttpResponse.json({ ...made, id: "order-9", version: 1 }, { status: 201 });
+      }),
+      ...fakeBackend(ORDER, { meta, formView: orderFormView, records: [] }),
+    );
+    renderWithProviders(<FormView entity={ORDER} documentId={null} />, { queryClient });
+    await user.type(await screen.findByRole("textbox", { name: /Reference/ }), "New");
+    expect(screen.getByText("Order date", { selector: "label" })).toHaveTextContent("Order date *");
+    await save(user);
+    await waitFor(() => expect(made).not.toBeNull());
+    expect(made).not.toHaveProperty("order_date");
+  });
+
   it("says at the field that it needs a value when the server answers 422", async () => {
     const user = userEvent.setup();
     stored = { ...stored, order_date: "2026-03-04" };

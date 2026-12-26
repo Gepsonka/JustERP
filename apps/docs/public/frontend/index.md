@@ -63,7 +63,9 @@ toasts. Navigation icons are Lucide component names rendered with
 
 A widget calls `onChange(null)` when the person empties the field; the form then
 sends `null`. Offer a way to do that, by mouse and by keyboard, unless
-`def.required` is set.
+`needsValue(def)` (from `@justerp/engine`) is true: the server then refuses an
+empty field. `def.required` alone is not enough, because a field with a default
+may be left out of a new document and still not be emptied.
 
 ## Unsaved input
 

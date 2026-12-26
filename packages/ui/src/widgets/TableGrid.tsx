@@ -1,4 +1,4 @@
-import { type FieldDef, fieldLabel } from "@justerp/engine";
+import { type FieldDef, fieldLabel, needsValue } from "@justerp/engine";
 import { Plus } from "lucide-react";
 import {
   type DragEvent,
@@ -323,7 +323,7 @@ export function TableGrid(props: TableGridProps): JSX.Element {
                   )}
                 >
                   {fieldLabel(column)}
-                  {column.required === true && !locked ? (
+                  {needsValue(column) && !locked ? (
                     <span aria-hidden="true">{"\u00a0*"}</span>
                   ) : null}
                 </TableHead>

@@ -38,7 +38,6 @@ from erp_api.resource.compiled import (
 from erp_api.resource.emptying import (
     emptied_fields,
     empty_values,
-    not_null_columns,
     refuse_empty,
     still_empty,
 )
@@ -99,18 +98,17 @@ def _validate_cells(
     *,
     where: str,
     partial: bool,
-    not_null: frozenset[str],
 ) -> dict[str, Any]:
     """The values of the row ``where``; rows have no hooks that could fill an emptied cell."""
     try:
         emptied = emptied_fields(child_spec, body)
-        empty = empty_values(child_spec, emptied, not_null)
+        empty = empty_values(child_spec, emptied)
         values = validate_write_values(
             child_key,
             child_spec,
             body,
             partial=partial,
-            needs_value=frozenset(still_empty(empty, emptied, not_null)),
+            needs_value=frozenset(still_empty(child_spec, empty, emptied)),
         )
         values |= empty
     except errors.UnprocessableError as exc:
@@ -139,7 +137,6 @@ def _validate_child_rows(
     child_spec: WriteSpec,
     writable: set[str],
     known: set[str],
-    not_null: frozenset[str],
     rows: Any,
     partial: bool,
 ) -> list[tuple[UUID | None, dict[str, Any]]]:
@@ -216,7 +213,6 @@ def _validate_child_rows(
             body,
             where=where,
             partial=partial,
-            not_null=not_null,
         )
         validated.append((row_id, validated_row))
     return validated
@@ -258,9 +254,6 @@ async def _prepare_child_rows(
         if incoming is None:
             refuse_empty(parent_spec, {field_name} & parent_spec.required)
             incoming = []
-        has_nulls = isinstance(incoming, list) and any(
-            isinstance(row, dict) and None in row.values() for row in incoming
-        )
         rows = _validate_child_rows(
             entity_key,
             field_name,
@@ -268,7 +261,6 @@ async def _prepare_child_rows(
             child_spec=child_bundle.spec,
             writable=child_writable,
             known={name for name, _ in child_levels},
-            not_null=(await not_null_columns(engine, child_bundle) if has_nulls else frozenset()),
             rows=incoming,
             partial=partial,
         )
