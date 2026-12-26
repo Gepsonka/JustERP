@@ -1045,7 +1045,11 @@ def compile_entity_document(
         bool(definition.get("attachments", False)) if isinstance(definition, Mapping) else False
     )
     compiled_workflow, workflow_problem = _compile_workflow(
-        workflow, customizations, entity_key=entity_key, field_names=field_names
+        workflow,
+        customizations,
+        entity_key=entity_key,
+        field_names=field_names,
+        submittable=bool(entity.get("is_submittable", False)),
     )
     # Every entity table is audited; an entity another replica installed
     # at runtime is audited here from its first compile on.
@@ -1396,6 +1400,7 @@ def _compile_workflow(
     *,
     entity_key: str,
     field_names: set[str],
+    submittable: bool,
 ) -> tuple[dict[str, Any] | None, str | None]:
     """The effective workflow, and what is wrong with it (``None``: nothing).
 
@@ -1438,6 +1443,7 @@ def _compile_workflow(
             entity_key=entity_key,
             base=base,
             field_names=field_names,
+            submittable=submittable,
             source=f"the tenant's workflow on {entity_key!r}",
         )
     except errors.ValidationError as exc:

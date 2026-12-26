@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 
 import pytest
 from erp_core import errors
+from erp_core.metadata.sync import MetadataValidationError, load_module_metadata
 from erp_core.metadata.workflows import (
+    check_tenant_workflow,
     check_workflow_ceiling,
     evaluate_transition_condition,
     find_available_transitions,
@@ -442,3 +446,55 @@ def test_rejects_a_slash_in_a_transition_name() -> None:
     payload["transitions"][0]["name"] = "Check/Post"
     with pytest.raises(errors.ValidationError, match="must not contain '/'"):
         normalize_workflow(payload, source="test")
+
+
+def _drafts_only() -> dict[str, Any]:
+    return {
+        "workflow": "Triage",
+        "states": [{"name": "New", "docstatus": 0}, {"name": "Checked", "docstatus": 0}],
+        "transitions": [{"name": "Check", "from": "New", "to": "Checked", "roles": ["Boss"]}],
+    }
+
+
+def test_a_submittable_entity_needs_a_submitted_state() -> None:
+    """Without one, no document of it could ever be submitted (#424)."""
+
+    def check(workflow: dict[str, Any], *, submittable: bool) -> dict[str, Any]:
+        return check_tenant_workflow(
+            workflow,
+            entity_key="test.PO",
+            base=None,
+            field_names=set(),
+            submittable=submittable,
+            source="test",
+        )
+
+    with pytest.raises(errors.ValidationError, match="no state is a submitted one") as refused:
+        check(_drafts_only(), submittable=True)
+    assert refused.value.field_errors[0]["field"] == "states"
+    assert check(_drafts_only(), submittable=False)["initial_state"] == "New"
+    assert check(_base(), submittable=True)["initial_state"] == "Draft"
+
+
+def test_module_metadata_with_such_a_workflow_is_refused(tmp_path: Path) -> None:
+    (tmp_path / "schemas").symlink_to(Path(__file__).parents[3] / "schemas")
+    metadata = tmp_path / "modules" / "scratch" / "metadata"
+    (metadata / "entities").mkdir(parents=True)
+    (metadata / "workflows").mkdir()
+    (metadata.parent / "module.yaml").write_text("name: scratch\nversion: 0.1.0\n")
+    entity = {
+        "entity": "Note",
+        "module": "scratch",
+        "table": "scratch.note",
+        "label": "Note",
+        "submittable": True,
+        "fields": [{"name": "title", "type": "data", "label": "Title"}],
+    }
+    (metadata / "workflows" / "note.yaml").write_text(
+        json.dumps({"entity": "scratch.Note", "state_field": "workflow_state", **_drafts_only()})
+    )
+    (metadata / "entities" / "note.yaml").write_text(json.dumps(entity))
+    with pytest.raises(MetadataValidationError, match="no state is a submitted one"):
+        load_module_metadata("scratch", repo_root=tmp_path)
+    (metadata / "entities" / "note.yaml").write_text(json.dumps({**entity, "submittable": False}))
+    assert len(load_module_metadata("scratch", repo_root=tmp_path).workflows) == 1

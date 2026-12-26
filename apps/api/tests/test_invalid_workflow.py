@@ -344,3 +344,29 @@ async def test_a_flagged_permission_rule_still_applies(approvals: dict[str, Any]
         )
     app = _app_for(approvals["users"]["admin"], ("Tenant Admin",))
     assert (await _request(app, "GET", META)).json()["caller_rights"]["write"] is False
+
+
+async def test_the_designer_refuses_a_workflow_that_never_submits(
+    approvals: dict[str, Any],
+) -> None:
+    boss = _boss(approvals)
+    drafts_only = {
+        "states": [{"name": "New", "docstatus": 0}, {"name": "Checked", "docstatus": 0}],
+        "transitions": [
+            {"name": "Check", "from": "New", "to": "Checked", "roles": ["Tenant Admin"]}
+        ],
+    }
+    preview = {"kind": "workflow", "workflow": {"workflow": "Triage", **drafts_only}}
+    for method, path, body in (
+        ("PUT", f"{META}/workflow", drafts_only),
+        ("POST", f"{META}/customizations/preview", preview),
+    ):
+        refused = await _request(boss, method, path, json=body)
+        assert refused.status_code == 400, refused.text
+        assert "no state is a submitted one" in refused.json()["detail"]
+    # Records that are never submitted may have such a workflow.
+    async with _admin() as admin:
+        await admin.execute("UPDATE meta.entity SET is_submittable = false WHERE key = $1", WIDGET)
+    invalidate_all_cached()
+    accepted = await _request(boss, "PUT", f"{META}/workflow", json=drafts_only)
+    assert accepted.status_code == 200, accepted.text

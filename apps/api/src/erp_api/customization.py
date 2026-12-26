@@ -1243,7 +1243,7 @@ async def preview_customization(
         normalized = _check_workflow_candidate(
             candidate,
             entity=entity,
-            field_names={item.name for item in preview_document.fields},
+            document=preview_document,
             base=module_base,
             source=f"workflow preview on {entity!r}",
         )
@@ -1617,7 +1617,7 @@ def _check_workflow_candidate(
     candidate: dict[str, Any],
     *,
     entity: str,
-    field_names: set[str],
+    document: CompiledEntity,
     base: dict[str, Any] | None,
     source: str,
 ) -> dict[str, Any]:
@@ -1626,7 +1626,12 @@ def _check_workflow_candidate(
 
     try:
         return check_tenant_workflow(
-            candidate, entity_key=entity, base=base, field_names=field_names, source=source
+            candidate,
+            entity_key=entity,
+            base=base,
+            field_names={item.name for item in document.fields},
+            submittable=document.is_submittable,
+            source=source,
         )
     except errors.ValidationError as exc:
         raise _field_error("workflow", str(exc)) from exc
@@ -1700,7 +1705,7 @@ async def put_workflow(
     _check_workflow_candidate(
         candidate,
         entity=entity,
-        field_names={item.name for item in document.fields},
+        document=document,
         base=base,
         source=f"tenant workflow on {entity!r}",
     )

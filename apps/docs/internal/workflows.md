@@ -102,8 +102,10 @@ from every state. A workflow without one leaves the plain cancel to the
 Purchase Manager, so orders are cancelled only that way. A workflow made in
 the designer without a cancelled stage keeps the plain Cancel.
 
-**Submit** has no such exception: a workflow whose states are all drafts
-means that the document is never submitted.
+**Submit** has no such exception, so a workflow whose states are all drafts
+could never submit a document. It is refused for an entity that can be
+submitted (`require_submitted_state`), in module metadata, the designer and
+configuration files.
 
 **Amend** needs the `create` right, as without a workflow, and the new draft
 starts in the initial state: the approval of the original does not carry

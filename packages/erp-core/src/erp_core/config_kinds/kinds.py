@@ -244,6 +244,7 @@ async def _check_workflow(
         entity_key=entity_key,
         base=module_workflow,
         field_names={item.name for item in document.fields},
+        submittable=document.is_submittable,
         source=f"config apply (workflow on {entity_key!r})",
     )
 

@@ -37,6 +37,7 @@ __all__ = [
     "invalid_workflow_refusal",
     "normalize_workflow",
     "place_in_workflow",
+    "require_submitted_state",
     "salvage_workflow",
     "transitions_from",
     "unknown_locked_field",
@@ -543,14 +544,16 @@ def check_tenant_workflow(
     entity_key: str,
     base: Mapping[str, Any] | None,
     field_names: Collection[str],
+    submittable: bool,
     source: str,
 ) -> dict[str, Any]:
     """A tenant's workflow, normalized; :class:`ValidationError` says what is wrong.
 
     The one definition of a valid tenant workflow, for the compiler, the
     designer's endpoints and configuration as code: its own rules, the
-    ceiling of the module's workflow (``base``) and the entity's fields
-    (``field_names``, the tenant's custom fields included).
+    ceiling of the module's workflow (``base``), the entity's fields
+    (``field_names``, the tenant's custom fields included), and a submitted
+    state when the entity is ``submittable``.
     """
     data = {**payload, "entity": entity_key} if isinstance(payload, Mapping) else payload
     workflow = normalize_workflow(data, source=source)
@@ -559,7 +562,23 @@ def check_tenant_workflow(
     unknown = unknown_locked_field(workflow, field_names)
     if unknown is not None:
         raise _fail(source, unknown)
+    if submittable:
+        require_submitted_state(workflow, source=source)
     return workflow
+
+
+def require_submitted_state(workflow: Mapping[str, Any], *, source: str) -> None:
+    """Refuse a workflow that could never submit a document (#424).
+
+    Its transitions are the only way to submit, so drafts would stay drafts.
+    """
+    if first_state_with(workflow, 1) is None:
+        raise _fail(
+            source,
+            "documents of this type are submitted, but no state is a submitted one"
+            " (docstatus 1): add one with a transition into it",
+            field_name="states",
+        )
 
 
 def unknown_locked_field(workflow: Mapping[str, Any], field_names: Collection[str]) -> str | None:

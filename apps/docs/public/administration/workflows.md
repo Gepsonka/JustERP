@@ -47,7 +47,8 @@ or a bulk change.
 - **Unsaved changes.** A step saves what you changed in the form first. If it
   cannot be saved, the step is not taken and your changes stay in the form.
 - **Submitting.** Give the flow at least one stage with the lifecycle state
-  _submitted_. Without one, records of this type can never be submitted.
+  _submitted_. The designer refuses a flow without one if records of this type
+  can be submitted.
 - **Cancelling.** If the flow has a stage with the lifecycle state
   _cancelled_, only the steps into it cancel a record. Without such a stage,
   everyone with the cancel right can cancel submitted records.

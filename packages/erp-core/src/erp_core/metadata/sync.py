@@ -686,23 +686,28 @@ def _normalize_workflow(
     module: str,
     data: dict[str, Any],
     source: str,
-    entity_keys: set[str],
+    submittable: Mapping[str, bool],
     repo_root: Path,
 ) -> WorkflowRow:
-    """Validate one workflow file against the schema plus the semantic rules."""
-    from erp_core.metadata.workflows import normalize_workflow
+    """Validate one workflow file against the schema plus the semantic rules.
+
+    ``submittable`` says for each of the module's entities whether it is.
+    """
+    from erp_core.metadata.workflows import normalize_workflow, require_submitted_state
 
     _validate_with_schema(data, _load_schema(repo_root, "workflow.schema.json"), source)
     entity_ref = data.get("entity")
     if not isinstance(entity_ref, str) or not entity_ref.strip():
         raise MetadataValidationError(f"{source}: 'entity' must be a non-empty string")
     entity_key = entity_ref if "." in entity_ref else f"{module}.{entity_ref}"
-    if entity_key not in entity_keys:
+    if entity_key not in submittable:
         raise MetadataValidationError(
             f"workflow {data.get('workflow', '?')!r}: unknown entity {entity_key!r}"
         )
     try:
         normalized = normalize_workflow({**data, "entity": entity_key}, source=source)
+        if submittable[entity_key]:
+            require_submitted_state(normalized, source=source)
     except ValidationError as exc:
         raise MetadataValidationError(str(exc)) from exc
     definition = _normalize_json(normalized)
@@ -876,7 +881,13 @@ def load_module_metadata(module: str, repo_root: Path | None = None) -> ModuleMe
     if workflows_dir.is_dir():
         for path in sorted(workflows_dir.glob("*.yaml")):
             workflows.append(
-                _normalize_workflow(module, _read_yaml(path), str(path), entity_keys, root)
+                _normalize_workflow(
+                    module,
+                    _read_yaml(path),
+                    str(path),
+                    {entity.key: entity.is_submittable for entity in entities},
+                    root,
+                )
             )
     permission_rows, record_rule_rows = _load_permission_rows(
         module,
