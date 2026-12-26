@@ -190,6 +190,11 @@ async def _record_clause(
     User Permission restrictions (issue #92) are ANDed in; compiled metadata
     is process-cached so the extra lookup costs no query.
 
+    Record rules and User Permissions only narrow what a role grants: a
+    caller without a role grant for ``right`` reaches the documents shared
+    with them and nothing else. The whole table of combinations is in the
+    contributor docs (``internal/api/access.md``).
+
     Rows of a child type follow their parent document instead
     (:mod:`erp_api.resource.row_access`, issue #415).
     """
@@ -206,9 +211,42 @@ async def _record_clause(
             roles=roles,
             user_id=user_id,
         )
+    share_node = await _document_share_clause(
+        engine, entity_key=entity_key, right=right, user_id=user_id
+    )
+    acting_roles = engine.roles if roles is None else roles
+    if not any(right in row.rights for row in bundle.for_roles(acting_roles)):
+        if share_node is None:
+            return "FALSE", []
+        node: dict[str, Any] | None = share_node
+    else:
+        node = await _role_rules(
+            engine, bundle, entity_key, right, roles=acting_roles, user_id=user_id
+        )
+        if share_node is not None:
+            # A share opens its document outside the roles (and their record
+            # rules), so it ORs with the role path instead of narrowing it.
+            node = {"or": [node, share_node]} if node is not None else share_node
+    if node is None:
+        return None, []
+    return _compile_rule_node(
+        node, spec, tenant_id=engine.tenant_id, offset=offset, table_alias=table_alias
+    )
+
+
+async def _role_rules(
+    engine: EngineHandle,
+    bundle: PermissionBundle,
+    entity_key: str,
+    right: str,
+    *,
+    roles: Sequence[str],
+    user_id: UUID | str | None = None,
+) -> dict[str, Any] | None:
+    """What narrows a role grant: owner-only, record rules, User Permissions (or None)."""
     node = record_filter(
         bundle,
-        roles=engine.roles if roles is None else roles,
+        roles=roles,
         user_id=str(engine.user_id) if user_id is None else str(user_id),
         tenant_id=str(engine.tenant_id),
         entity_key=entity_key,
@@ -217,20 +255,9 @@ async def _record_clause(
     user_node = await _user_permission_clause(
         engine, entity_key=entity_key, right=right, user_id=user_id
     )
-    if user_node is not None:
-        node = {"and": [node, user_node]} if node is not None else user_node
-    share_node = await _document_share_clause(
-        engine, entity_key=entity_key, right=right, user_id=user_id
-    )
-    if share_node is not None:
-        # A share opens its document outside the roles (and their record
-        # rules), so it ORs with the role path instead of narrowing it.
-        node = {"or": [node, share_node]} if node is not None else share_node
-    if node is None:
-        return None, []
-    return _compile_rule_node(
-        node, spec, tenant_id=engine.tenant_id, offset=offset, table_alias=table_alias
-    )
+    if node is None or user_node is None:
+        return user_node if node is None else node
+    return {"and": [node, user_node]}
 
 
 def _compile_rule_node(
