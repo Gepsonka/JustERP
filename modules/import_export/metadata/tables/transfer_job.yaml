@@ -18,6 +18,8 @@ columns:
   - { name: result_name, type: data }
   - { name: result_type, type: data }
   - { name: result_data, type: binary }
+  # Field names and record ids in the result file; checked again on download.
+  - { name: shown, type: json, default: {} }
   - { name: total_rows, type: int, default: 0 }
   - { name: done_rows, type: int, default: 0 }
   - { name: failed_rows, type: int, default: 0 }

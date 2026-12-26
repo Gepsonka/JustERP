@@ -13,10 +13,12 @@ through the generic resource API. This router owns execution:
 - ``POST /run/builder`` and ``POST /run/query/{key}`` run ad-hoc
   payloads inline (previews, small tables);
 - ``POST /run/report/{id}`` runs a saved report inline;
-- ``POST /runs`` enqueues a long report or export (always a job row);
+- ``POST /runs`` enqueues a long report or export (always a job row)
+  and needs the ``export`` right on every record type the report shows;
 - ``GET /runs/{id}`` polls the status, ``GET /runs/{id}/download``
   hands out the short-lived S3 link (requester or Tenant Admin, like
-  the transfer downloads — everyone else reads the id as 404);
+  the transfer downloads — everyone else, and whoever lost a right the
+  file needs, reads the id as 404);
 - ``GET /reports/query`` lists the registered query reports;
 - ``POST /reports/validate`` checks a builder definition or query
   pointer before saving;
@@ -39,11 +41,13 @@ from erp_core.sdk.http import json_body
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
+from erp_reporting import access as _access
 from erp_reporting import builder as _builder
 from erp_reporting import query_reports as _queries
 from erp_reporting import service as _service
 from erp_reporting.exports import CONTENT_TYPES, download_url_for_run
-from erp_reporting.service import DASHBOARD, REPORT
+from erp_reporting.service import DASHBOARD
+from erp_reporting.sources import REPORT
 
 __all__ = ["router"]
 
@@ -309,14 +313,23 @@ async def download_report_run(
     tx: TransactionContext,
     registries: RegistriesContext,
 ) -> JSONResponse:
-    """Hand out the short-lived S3 link for a finished run (requester only)."""
+    """Hand out the short-lived S3 link for a finished run.
+
+    Only to its requester or a Tenant Admin, and only while they may still
+    export what it shows; everything else is a 404.
+    """
     from erp_core.storage import s3_settings_from_env
 
     engine = _engine(ctx, tx, registries)
     row = await _visible_run(engine, run_id)
     # NOTE: result links stop working after the 7-day expiry (runs table
     # keeps the row; a maintenance job may delete the bytes afterwards).
-    if row["expired"] or row["status"] != "done" or not row["result_key"]:
+    if (
+        row["expired"]
+        or row["status"] != "done"
+        or not row["result_key"]
+        or not await _access.may_still_see(engine, row)
+    ):
         raise errors.NotFound(
             f"Unknown report run {run_id}", code="not_found", params={"run": str(run_id)}
         )

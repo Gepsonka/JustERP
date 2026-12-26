@@ -96,6 +96,14 @@ export async function installOrders(
     if (path.endsWith(`/${ITEM}`)) return json(route, 200, itemMeta);
     return json(route, 200, {
       ...orderMeta,
+      caller_rights: {
+        create: true,
+        write: true,
+        delete: true,
+        submit: true,
+        cancel: true,
+        export: roles.includes("Tenant Admin"),
+      },
       workflow: {
         ...WORKFLOW,
         transitions: WORKFLOW.transitions.map((step) => ({ ...step, name: transition })),

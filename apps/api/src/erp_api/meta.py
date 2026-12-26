@@ -92,7 +92,7 @@ async def _compiled_for_request(
     wanted = set(ctx.roles)
     localized["caller_rights"] = {
         right: any(row.role in wanted and right in row.rights for row in bundle.permissions)
-        for right in ("create", "write", "delete", "submit", "cancel")
+        for right in ("create", "write", "delete", "submit", "cancel", "export")
     }
     roles_suffix = hashlib.sha256(",".join(sorted(ctx.roles)).encode()).hexdigest()[:8]
     return localized, f"{etag}.{roles_suffix}.{language}", language

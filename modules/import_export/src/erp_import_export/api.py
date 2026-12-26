@@ -11,8 +11,8 @@ sample rows, dry-run validation); ``POST .../{job}/run`` executes the
 confirmed mapping through the single write path. Export is
 ``POST /export/{entity}`` (columns, the list's current filters and
 ordering, format, row cap) with a ``.../{job}/download`` finish.
-Error reports and exports download only for the requester (or a Tenant
-Admin); everyone else reads the id as 404.
+A job and its files are there for the requester (or a Tenant Admin);
+everyone else reads the id as 404 (:mod:`erp_import_export.access`).
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ from fastapi import Depends, File, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
 from fastapi.routing import APIRouter
 
-from erp_import_export import limits, service, tables
+from erp_import_export import access, limits, service
 
 #: Module router with paths relative to the mount point (``ARCHITECTURE.md``
 #: §10.6): authentication, tenant scoping, rate limits and the per-tenant
@@ -61,6 +61,7 @@ def _engine(
     status_code=201,
     responses={
         400: {"description": "Unreadable file, too large, or unknown entity"},
+        403: {"description": "The caller may not create these records"},
         404: {"description": "Unknown entity"},
     },
 )
@@ -84,6 +85,7 @@ async def preview_import_file(
     "/import/{entity}/{job_id}/run",
     responses={
         400: {"description": "Bad mapping, options, or the import already ran"},
+        403: {"description": "The caller may no longer create or change these records"},
         404: {"description": "Unknown import"},
         409: {"description": "A row conflicts (atomic import)"},
     },
@@ -105,6 +107,12 @@ async def run_import_job(
             "Import needs a 'column_mapping' object",
             field_errors=[{"field": "column_mapping", "message": "this field is required"}],
         )
+    key_field = body.get("key_field")
+    if key_field is not None and not isinstance(key_field, str):
+        raise errors.ValidationError(
+            "Import 'key_field' must be a string",
+            field_errors=[{"field": "key_field", "message": "must be a string"}],
+        )
     engine = _engine(ctx, tx, registries)
     result = await service.run_import(
         engine,
@@ -113,7 +121,7 @@ async def run_import_job(
             str(k): (str(v) if v is not None else None) for k, v in column_mapping.items()
         },
         mode=str(body.get("mode", "create")),
-        key_field=body.get("key_field"),
+        key_field=key_field,
         on_missing=str(body.get("on_missing", "error")),
         on_error=str(body.get("on_error", "collect")),
         atomic=bool(body.get("atomic", False)),
@@ -135,15 +143,12 @@ async def import_job_status(
     """Poll one import job (progress rows while running, summary when done)."""
     del entity
     engine = _engine(ctx, tx, registries)
-    job = await tables.get_job(engine.tx.connection, tenant_id=engine.tenant_id, job_id=job_id)
-    if job is None or job["kind"] != "import":
-        raise errors.NotFound(f"Unknown import {job_id}")
-    return JSONResponse(content=job)
+    return JSONResponse(content=await access.visible_job(engine, job_id, kind="import"))
 
 
 @router.get(
     "/import/{entity}/{job_id}/errors",
-    responses={404: {"description": "Unknown import or no error report"}},
+    responses={404: {"description": "Unknown import, no error report, or rights lost since"}},
 )
 async def import_error_report(
     entity: str,
@@ -171,6 +176,7 @@ async def import_error_report(
     status_code=201,
     responses={
         400: {"description": "Bad columns, filters, format or limit"},
+        403: {"description": "The caller may not export these records"},
         404: {"description": "Unknown entity"},
     },
 )
@@ -205,6 +211,15 @@ async def start_export_job(
             "Export 'order_by' must be a string",
             field_errors=[{"field": "order_by", "message": "must be a string"}],
         )
+    # A bool is an int to Python, but no number of rows.
+    limit = body.get("limit")
+    if limit is None:
+        limit = limits.EXPORT_DEFAULT_ROWS
+    if not isinstance(limit, int) or isinstance(limit, bool):
+        raise errors.ValidationError(
+            "Export 'limit' must be a whole number",
+            field_errors=[{"field": "limit", "message": "must be a whole number"}],
+        )
     engine = _engine(ctx, tx, registries)
     result = await service.start_export(
         engine,
@@ -213,7 +228,7 @@ async def start_export_job(
         filters=filters,
         order_by=order_by,
         file_format=str(body.get("format", "csv")),
-        limit=int(body.get("limit", limits.EXPORT_DEFAULT_ROWS)),
+        limit=limit,
     )
     return JSONResponse(status_code=201, content=result)
 
@@ -232,15 +247,12 @@ async def export_job_status(
     """Poll one export job (done carries the row count and truncation flag)."""
     del entity
     engine = _engine(ctx, tx, registries)
-    job = await tables.get_job(engine.tx.connection, tenant_id=engine.tenant_id, job_id=job_id)
-    if job is None or job["kind"] != "export":
-        raise errors.NotFound(f"Unknown export {job_id}")
-    return JSONResponse(content=job)
+    return JSONResponse(content=await access.visible_job(engine, job_id, kind="export"))
 
 
 @router.get(
     "/export/{entity}/{job_id}/download",
-    responses={404: {"description": "Unknown export, not finished, or expired"}},
+    responses={404: {"description": "Unknown export, not finished, expired, or rights lost since"}},
 )
 async def export_download(
     entity: str,
@@ -249,7 +261,10 @@ async def export_download(
     tx: TransactionContext,
     registries: RegistriesContext,
 ) -> Response:
-    """Download a finished export (the requester or a Tenant Admin only)."""
+    """Download a finished export (the requester or a Tenant Admin only).
+
+    Whoever may not export or read everything in it any more gets a 404.
+    """
     del entity
     engine = _engine(ctx, tx, registries)
     name, content_type, data = await service.download_result(engine, job_id, kind="export")

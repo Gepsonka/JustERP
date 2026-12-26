@@ -21,6 +21,7 @@ const REPORT = {
 };
 
 const PAYLOAD = {
+  can_export: true,
   entity: "test.Widget",
   columns: [
     { name: "status", label: "status" },

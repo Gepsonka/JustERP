@@ -75,8 +75,10 @@ grant that opens the General Ledger list. A role that may see account
 balances but not ledger entries gets no statements and no drill-down:
 the rows behind a statement line would otherwise leak ledger detail.
 All three built-in accounting roles have it; a custom role needs it
-explicitly. CSV downloads use the same permission and the same
-tenant-scoped queries as the pages.
+explicitly. The CSV downloads use the same tenant-scoped queries as the
+pages, and need the **export** right on `accounting.GLEntry` as well: Tenant
+Admin and Accounts Manager have it, Accounts User does not and sees no
+**Export CSV** button.
 
 The module declares the `accounting.statements` feature, so another
 module can gate statement reads through `ctx.features.available(...)`
