@@ -236,3 +236,9 @@ path = "modules/sales/src/erp_sales/invoice_sources.py"
 scope = "InvoiceSourcesService.document_lines_for"
 reason = "Over-billing checks count what every invoice of an order line took, also through deliveries or receipts the user cannot see."
 findings = 1
+
+[[allow]]
+path = "modules/accounting/src/erp_accounting/service.py"
+scope = "PostingService.foreign_currency_drafts"
+reason = "Counts the drafts that hold up a change of the base currency; the total must include every document, and only the number is shown."
+findings = 1

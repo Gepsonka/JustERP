@@ -746,6 +746,19 @@ async def test_a_draft_invoice_takes_a_rate_against_the_new_base(
     assert submitted.json()["exchange_rate"] == "390.5"
 
 
+async def test_a_new_rate_entered_after_the_change_is_kept(
+    invoicing_tenants: dict[str, Any],
+) -> None:
+    app = _admin_app(invoicing_tenants)
+    draft = await _draft(app, currency_code="EUR", exchange_rate="1.1")
+    await _set_base(app, "HUF")
+
+    entered = await patch_doc(app, INVOICE, draft, {"exchange_rate": "390.5"})
+
+    assert entered.status_code == 200, entered.text
+    assert (entered.json()["exchange_rate"], entered.json()["base_currency"]) == ("390.5", "HUF")
+
+
 # ---------------------------------------------------------------------------
 # A posting and a change at the same moment
 # ---------------------------------------------------------------------------
@@ -774,6 +787,8 @@ async def test_the_first_choice_waits_for_a_running_posting(
 ) -> None:
     """Else a second change could follow before the entry shows, and be accepted."""
     tenant_id = invoicing_tenants["tenant_id"]
+    # The row exists: creating it would make the change wait anyway.
+    await _set_base(_admin_app(invoicing_tenants), "")
 
     async def choose() -> None:
         async with _transaction() as connection:
