@@ -561,7 +561,7 @@
             "description": "Unknown line in this tenant"
           },
           "409": {
-            "description": "A draft payment for this line already waits for approval"
+            "description": "A payment was already created from this line"
           },
           "422": {
             "content": {
