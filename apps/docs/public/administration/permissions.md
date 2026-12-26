@@ -22,7 +22,8 @@ record is rejected with 403). Each rule can apply to all record types or
 only selected ones, and one rule per record type may be marked the
 **default**, pre-filling new documents. A link field can opt out with
 `ignore_user_permissions: true` in its metadata, for links that must stay
-global (such as a currency table).
+global (such as a currency table). A User Permission only takes away from what
+a role allows; it never gives access to anything by itself.
 
 ## Role Profiles and Module Profiles
 
@@ -45,6 +46,12 @@ outside the recipient's roles. Sharing needs the `share` right on the
 record type, and (unless you are a System Manager) you can only grant
 rights you hold yourself. Shares are audited and revocable, and shared
 documents appear in the recipient's lists automatically.
+
+A share only adds: it opens its one document and never hides another. The
+recipient sees the document's basic fields, its rows included, but none that
+need a higher permission level. They can change or submit it only if the share
+says so, or if their own role gives them that right **and** lets them see the
+document without the share. Cancelling and deleting always need the role.
 
 ## Rows of a document
 
