@@ -473,6 +473,22 @@ async def test_a_saved_report_is_checked_and_runs(world: dict[str, Any]) -> None
     assert [row["label"] for row in ran.json()["rows"]] == ["v1", "v5"]
 
 
+async def test_a_file_needs_the_export_right_on_a_type_reached_by_a_custom_link(
+    world: dict[str, Any],
+) -> None:
+    allow = (
+        "UPDATE meta.permission SET can_export = TRUE WHERE role = 'Sales User' AND entity_key = $1"
+    )
+    seller = app_for(world["seller"], ("Sales User",))
+    order = {"kind": "export", "format": "csv", "entity_key": VISIT}
+    order["definition"] = {"fields": ["label", "custom_place.title"]}
+    for entity, status in ((VISIT, 403), (PLACE, 202)):
+        await world["admin"].execute(allow, entity)
+        invalidate_all_cached()
+        answer = await _call(seller, "POST", "/api/v1/reporting/runs", json=order)
+        assert answer.status_code == status, answer.text
+
+
 async def test_a_dashboard_shows_the_widget_that_works_beside_one_that_cannot(
     world: dict[str, Any],
 ) -> None:
