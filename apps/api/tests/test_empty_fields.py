@@ -95,7 +95,13 @@ def _fields(*, child: bool) -> list[dict[str, Any]]:
         if not virtual:
             fields.append({**field, "name": f"c_{kind}", "storage": "custom"})
     fields += [
-        {"name": "must", "type": "data", "label": "Must have", "required": True},
+        {
+            "name": "must",
+            "type": "data",
+            "label": "Must have",
+            "required": True,
+            "sql": "text NOT NULL",
+        },
         # A default makes the column NOT NULL: only an empty default stands for empty.
         {"name": "zero", "type": "decimal", "default": 0, "sql": "numeric NOT NULL DEFAULT 0"},
         {
@@ -508,12 +514,16 @@ async def test_a_field_that_needs_a_value_is_named(world: World) -> None:
 
 async def test_the_metadata_says_which_fields_need_a_value(world: World) -> None:
     """The form learns from it what the API would refuse to empty, in rows as well."""
+    # A column may need a value although its field has no default.
+    for table in ("sheet", "sheet_row"):
+        await world.admin.execute(f"ALTER TABLE t449.{table} ALTER COLUMN f_time SET NOT NULL")
+    needing = ["f_time", "stage"]
     served = (await world.request("GET", f"/api/v1/meta/{SHEET}")).json()["fields"]
     fields = {field["name"]: field for field in served}
     columns = {column["name"]: column for column in fields["f_table"]["options"]["fields"]}
     # Not ``must``: that one is required. Not ``zero``: its column stores 0 for empty.
-    assert [name for name, field in fields.items() if field["needs_value"]] == ["stage"]
-    assert [name for name, column in columns.items() if column.get("needs_value")] == ["stage"]
+    assert [name for name, field in fields.items() if field["needs_value"]] == needing
+    assert [name for name, column in columns.items() if column.get("needs_value")] == needing
     assert "not_null" not in fields["stage"]
 
 
