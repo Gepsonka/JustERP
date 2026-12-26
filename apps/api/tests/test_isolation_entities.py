@@ -12,8 +12,8 @@ then tenant A's Tenant Admin:
 - points each link field of its own row at B's row of the target entity:
   never 2xx, A's row unchanged (and at A's own row of the target first, the
   control: most must be accepted, or the refusals prove nothing);
-- reads B's children, ancestors, timeline, comments, attachments and
-  mentionable users: never 2xx.
+- reads B's children, ancestors, timeline, comments and mentionable users: never
+  2xx.
 
 A's own row is read back first (200), so a refusal is never vacuous: an
 entity Tenant Admin cannot read at all fails the suite instead of passing it.
@@ -23,8 +23,9 @@ comment and the lifecycle and workflow actions. Each is sent for A's row
 first (the control), then for B's row with that row's true version: 404
 whenever the metadata allows the action, and B's row unchanged. They attack
 rows nothing links to, so that a foreign key cannot refuse a delete for
-tenant isolation. Sharing is left to ``test_isolation.py`` (no shipped role
-holds the share right).
+tenant isolation. Attachments and sharing are left to ``test_isolation.py``: no
+shipped role holds the share right, and each attachment request is slow (it
+sets up a storage client).
 
 Child entities are covered through their parent's ``/children`` route and
 singletons by the settings isolation tests in ``test_isolation.py``.
@@ -407,6 +408,17 @@ async def _cleanup(admin: asyncpg.Connection, tenant_ids: list[UUID]) -> None:
                 " WHERE tenant_id = ANY($1::uuid[])",
                 tenant_ids,
             )
+        # Writes queue background jobs, which would outlive their tenant.
+        queues = await admin.fetch(
+            "SELECT tablename FROM pg_tables"
+            " WHERE schemaname = 'queue' AND starts_with(tablename, 'q_')"
+        )
+        for row in queues:
+            await admin.execute(
+                f"DELETE FROM queue.{row['tablename']}"  # noqa: S608 catalogue identifiers
+                " WHERE message->>'tenant_id' = ANY($1::text[])",
+                [str(tenant_id) for tenant_id in tenant_ids],
+            )
         await admin.execute('DELETE FROM core."user" WHERE id = ANY($1::uuid[])', tenant_ids)
         await admin.execute("DELETE FROM core.tenant WHERE id = ANY($1::uuid[])", tenant_ids)
 
@@ -755,7 +767,7 @@ async def _check_reads(
     if readable and listed.status_code == 200 and str(own) not in listed.text:
         problems.append(f"{key}: the list does not show A's own row")
 
-    for suffix in ("children", "ancestors", "timeline", "comments", "attachments", "mentionable"):
+    for suffix in ("children", "ancestors", "timeline", "comments", "mentionable"):
         response = await client.get(f"{base}/{foreign}/{suffix}")
         if response.is_success:
             problems.append(f"{key}: GET B's {suffix} -> {response.status_code}")
