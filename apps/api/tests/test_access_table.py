@@ -260,9 +260,17 @@ async def test_the_routes_give_the_same_answers(world: World) -> None:
             ("write", "PATCH", "", {"note": "new"}, 200),
             ("submit", "POST", "/actions/submit", {}, 200),
             ("delete", "DELETE", "", {}, 204),
+            ("cancel", "POST", "/actions/cancel", {}, 200),
+            ("create", "POST", "/actions/amend", {}, 200),
             ("write", "POST", "/attachments/uploads", _FILE, 201),
         ):
             document_id, _ = await world.add(doc, user)
+            if right in _DOCSTATUS:
+                await world.admin.execute(
+                    "UPDATE t415m.doc SET docstatus = $2 WHERE id = $1",
+                    document_id,
+                    _DOCSTATUS[right],
+                )
             said = await world.inspected(who, DOC, document_id, right)
             assert said["allowed"] == holds(doc, who, right), (doc, right)
             answer = await api_request(
