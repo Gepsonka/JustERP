@@ -6,8 +6,6 @@
   "apps/web/src/views/KanbanView.tsx",
   "apps/web/src/views/ListView.tsx",
   "apps/web/src/views/pages.tsx",
-  "modules/import_export/frontend/src/ExportDialog.tsx",
-  "modules/import_export/frontend/src/ImportDialog.tsx",
   "modules/notifications/frontend/src/NotificationsBell.tsx",
   "modules/notifications/frontend/src/NotificationsPage.tsx",
   "modules/printing/frontend/src/PrintFormatEditor.tsx",

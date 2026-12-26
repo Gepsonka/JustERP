@@ -47,6 +47,7 @@ permissions:
     write: true
     create: true
     delete: true
+    export: true
   - entity: invoicing.SalesInvoiceLine
     role: Invoicing Manager
     permlevel: 0
@@ -54,6 +55,7 @@ permissions:
     write: true
     create: true
     delete: true
+    export: true
   - entity: invoicing.SalesInvoiceLine
     role: Invoicing User
     permlevel: 0
@@ -104,6 +106,7 @@ permissions:
     write: true
     create: true
     delete: true
+    export: true
   - entity: invoicing.PurchaseInvoiceLine
     role: Invoicing Manager
     permlevel: 0
@@ -111,6 +114,7 @@ permissions:
     write: true
     create: true
     delete: true
+    export: true
   - entity: invoicing.PurchaseInvoiceLine
     role: Invoicing User
     permlevel: 0
@@ -125,10 +129,12 @@ permissions:
     role: Tenant Admin
     permlevel: 0
     read: true
+    export: true
   - entity: invoicing.SalesInvoiceTax
     role: Invoicing Manager
     permlevel: 0
     read: true
+    export: true
   - entity: invoicing.SalesInvoiceTax
     role: Invoicing User
     permlevel: 0
@@ -137,10 +143,12 @@ permissions:
     role: Tenant Admin
     permlevel: 0
     read: true
+    export: true
   - entity: invoicing.PurchaseInvoiceTax
     role: Invoicing Manager
     permlevel: 0
     read: true
+    export: true
   - entity: invoicing.PurchaseInvoiceTax
     role: Invoicing User
     permlevel: 0

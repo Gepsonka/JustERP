@@ -2,10 +2,10 @@
  * Import wizard (issue #52): choose file → map columns → review options and
  * dry-run validation → run with progress → result with error report.
  * Steps render as an `aria-current` stepper; the running and result steps
- * announce through a polite live region. A 403 (no create right) surfaces
- * inline because the client carries no rights signal.
+ * announce through a polite live region. A right lost while the wizard is
+ * open surfaces inline.
  */
-import { ApiError } from "@justerp/engine";
+import { ApiError, useI18n, type I18nContextValue } from "@justerp/engine";
 import {
   Button,
   Checkbox,
@@ -50,18 +50,12 @@ export interface ImportDialogProps {
 
 type Step = "file" | "mapping" | "options" | "result";
 
-const STEPS: { id: Step; label: string }[] = [
-  { id: "file", label: "Choose file" },
-  { id: "mapping", label: "Map columns" },
-  { id: "options", label: "Review and run" },
-  { id: "result", label: "Result" },
-];
+const STEPS: Step[] = ["file", "mapping", "options", "result"];
 
-function errorMessage(error: unknown): string {
-  if (error instanceof ApiError && error.isForbidden()) {
-    return "You don't have permission to import into this list.";
-  }
-  return error instanceof Error ? error.message : "Import failed — please retry.";
+function errorMessage(error: unknown, t: I18nContextValue["t"]): string {
+  if (error instanceof ApiError && error.isForbidden()) return t("import_export.import.forbidden");
+  if (error instanceof ApiError && error.status === 404) return t("import_export.import.gone");
+  return error instanceof Error ? error.message : t("import_export.import.failed");
 }
 
 export function ImportDialog({
@@ -70,8 +64,10 @@ export function ImportDialog({
   open,
   onOpenChange,
 }: ImportDialogProps): JSX.Element {
+  const { t } = useI18n();
   const [step, setStep] = useState<Step>("file");
   const [fileName, setFileName] = useState<string>("");
+  const [noFile, setNoFile] = useState(false);
   const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [overrides, setOverrides] = useState<Record<string, string | null>>({});
   const [mode, setMode] = useState<"create" | "update">("create");
@@ -90,6 +86,7 @@ export function ImportDialog({
       // eslint-disable-next-line react-hooks/set-state-in-effect -- pre-existing state sync from loaded data; deriving it during render changes when the draft resets
       setStep("file");
       setFileName("");
+      setNoFile(false);
       setPreview(null);
       setOverrides({});
       setMode("create");
@@ -117,29 +114,38 @@ export function ImportDialog({
   );
   const canRun = preview !== null && missing.length === 0;
 
-  async function handleUpload(): Promise<void> {
+  function handleUpload(): void {
     const file = fileInput.current?.files?.[0];
     // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
-    if (file === undefined || file === null) return;
+    if (file === undefined || file === null) {
+      setNoFile(true);
+      return;
+    }
+    setNoFile(false);
     setFileName(file.name);
-    const result = await upload.mutateAsync(file);
-    setPreview(result);
-    setOverrides({});
-    setStep("mapping");
+    upload.mutate(file, {
+      onSuccess: (result) => {
+        setPreview(result);
+        setOverrides({});
+        setStep("mapping");
+      },
+    });
   }
 
-  async function handleRun(): Promise<void> {
+  function handleRun(): void {
     if (preview === null) return;
-    await run.mutateAsync({
-      jobId: preview.job.id,
-      columnMapping: mapping,
-      mode,
-      keyField: mode === "update" ? keyField : "name",
-      onMissing,
-      onError,
-      atomic,
-    });
-    setStep("result");
+    run.mutate(
+      {
+        jobId: preview.job.id,
+        columnMapping: mapping,
+        mode,
+        keyField: mode === "update" ? keyField : "name",
+        onMissing,
+        onError,
+        atomic,
+      },
+      { onSuccess: () => setStep("result") },
+    );
   }
 
   async function handleErrorReport(): Promise<void> {
@@ -151,7 +157,7 @@ export function ImportDialog({
       const url = saveDownloadedFile(file.blob, file.filename);
       window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
     } catch (error) {
-      setDownloadError(errorMessage(error));
+      setDownloadError(errorMessage(error, t));
     } finally {
       setDownloading(false);
     }
@@ -163,20 +169,21 @@ export function ImportDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[90vh] overflow-auto" aria-describedby={undefined}>
         <DialogHeader>
-          <DialogTitle>Import into {entityLabel}</DialogTitle>
-          <DialogDescription>
-            CSV or XLSX. Every row runs through the same validation and hooks as the API.
-          </DialogDescription>
+          <DialogTitle>{t("import_export.import.title", { entity: entityLabel })}</DialogTitle>
+          <DialogDescription>{t("import_export.import.description")}</DialogDescription>
         </DialogHeader>
 
-        <ol className="flex flex-wrap gap-2 text-sm" aria-label="Import progress">
+        <ol
+          className="flex flex-wrap gap-2 text-sm"
+          aria-label={t("import_export.import.progress")}
+        >
           {STEPS.map((item, index) => (
             <li
-              key={item.id}
-              aria-current={item.id === step ? "step" : undefined}
-              className={item.id === step ? "font-semibold" : "text-muted-foreground"}
+              key={item}
+              aria-current={item === step ? "step" : undefined}
+              className={item === step ? "font-semibold" : "text-muted-foreground"}
             >
-              {index + 1}. {item.label}
+              {index + 1}. {t(`import_export.import.step.${item}`)}
               {index < STEPS.length - 1 ? <span aria-hidden="true"> · </span> : null}
             </li>
           ))}
@@ -185,20 +192,28 @@ export function ImportDialog({
         {step === "file" ? (
           <div className="flex flex-col gap-3">
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor="import-file">Spreadsheet file</Label>
+              <Label htmlFor="import-file">{t("import_export.import.file")}</Label>
               <Input
                 id="import-file"
                 ref={fileInput}
                 type="file"
+                aria-invalid={noFile}
+                aria-describedby={noFile ? "import-no-file import-limits" : "import-limits"}
+                onChange={() => setNoFile(false)}
                 accept=".csv,.xlsx,.xls,.tsv,.tab,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
               />
-              <p className="text-sm text-muted-foreground">
-                CSV (UTF-8, comma/semicolon/tab) or XLSX, up to 10 MB and 10,000 rows.
+              <p id="import-limits" className="text-sm text-muted-foreground">
+                {t("import_export.import.limits")}
               </p>
             </div>
+            {noFile ? (
+              <p id="import-no-file" role="alert" className="text-sm text-destructive">
+                {t("import_export.import.no_file")}
+              </p>
+            ) : null}
             {upload.isError ? (
               <p role="alert" className="text-sm text-destructive">
-                {errorMessage(upload.error)}
+                {errorMessage(upload.error, t)}
               </p>
             ) : null}
           </div>
@@ -207,17 +222,24 @@ export function ImportDialog({
         {step === "mapping" && preview !== null ? (
           <div className="flex flex-col gap-3">
             <p className="text-sm text-muted-foreground" aria-live="polite">
-              {fileName}: {preview.columns.length} column{preview.columns.length === 1 ? "" : "s"},{" "}
-              {validationSummary(preview)}.
+              {t("import_export.import.read", {
+                file: fileName,
+                count: preview.columns.length,
+              })}{" "}
+              {validationSummary(preview, t)}
             </p>
             {missing.length > 0 ? (
               <p role="alert" className="text-sm text-destructive">
-                Required {missing.length === 1 ? "field" : "fields"} without a column:{" "}
-                {missing.map((field) => field.label).join(", ")}.
+                {t("import_export.import.missing", {
+                  count: missing.length,
+                  fields: missing.map((field) => field.label).join(", "),
+                })}
               </p>
             ) : null}
             {skipped.length > 0 ? (
-              <p className="text-sm text-muted-foreground">Skipped: {skipped.join(", ")}.</p>
+              <p className="text-sm text-muted-foreground">
+                {t("import_export.import.skipped", { columns: skipped.join(", ") })}
+              </p>
             ) : null}
             <div className="flex max-h-56 flex-col gap-2 overflow-auto">
               {preview.columns.map((column) => (
@@ -233,14 +255,15 @@ export function ImportDialog({
                     }
                   >
                     <SelectTrigger id={`import-map-${column}`}>
-                      <SelectValue placeholder="Don't import" />
+                      <SelectValue placeholder={t("import_export.import.skip")} />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="__skip">Don&apos;t import</SelectItem>
+                      <SelectItem value="__skip">{t("import_export.import.skip")}</SelectItem>
                       {preview.fields.map((field) => (
                         <SelectItem key={field.name} value={field.name}>
-                          {field.label}
-                          {field.required ? " (required)" : ""}
+                          {field.required
+                            ? t("import_export.import.required_field", { field: field.label })
+                            : field.label}
                         </SelectItem>
                       ))}
                     </SelectContent>
@@ -250,14 +273,15 @@ export function ImportDialog({
             </div>
             {preview.rows.some((row) => row.errors.length > 0) ? (
               <div className="flex flex-col gap-1">
-                <h3 className="text-sm font-medium">Sample row problems</h3>
+                <h3 className="text-sm font-medium">{t("import_export.import.problems")}</h3>
                 <ul className="max-h-32 overflow-auto text-sm">
                   {preview.rows
                     .filter((row) => row.errors.length > 0)
                     .slice(0, 5)
                     .map((row) => (
                       <li key={row.row}>
-                        Row {row.row}: {row.errors.map((problem) => problem.message).join("; ")}
+                        {t("import_export.import.row", { row: row.row })}{" "}
+                        {row.errors.map((problem) => problem.message).join("; ")}
                       </li>
                     ))}
                 </ul>
@@ -269,7 +293,7 @@ export function ImportDialog({
         {step === "options" && preview !== null ? (
           <div className="flex flex-col gap-3">
             <fieldset className="flex flex-col gap-2">
-              <legend className="text-sm font-medium">Mode</legend>
+              <legend className="text-sm font-medium">{t("import_export.import.mode")}</legend>
               <RadioGroup
                 value={mode}
                 onValueChange={(value) => setMode(value === "update" ? "update" : "create")}
@@ -277,18 +301,18 @@ export function ImportDialog({
               >
                 <div className="flex items-center gap-2">
                   <RadioGroupItem id="import-create" value="create" />
-                  <Label htmlFor="import-create">Create only</Label>
+                  <Label htmlFor="import-create">{t("import_export.import.mode.create")}</Label>
                 </div>
                 <div className="flex items-center gap-2">
                   <RadioGroupItem id="import-update" value="update" />
-                  <Label htmlFor="import-update">Update existing</Label>
+                  <Label htmlFor="import-update">{t("import_export.import.mode.update")}</Label>
                 </div>
               </RadioGroup>
             </fieldset>
 
             {mode === "update" ? (
               <div className="flex flex-col gap-1.5">
-                <Label htmlFor="import-key">Match records by</Label>
+                <Label htmlFor="import-key">{t("import_export.import.key")}</Label>
                 <Select value={keyField} onValueChange={setKeyField}>
                   <SelectTrigger id="import-key">
                     <SelectValue />
@@ -302,7 +326,7 @@ export function ImportDialog({
                   </SelectContent>
                 </Select>
                 <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="import-on-missing">When nothing matches</Label>
+                  <Label htmlFor="import-on-missing">{t("import_export.import.on_missing")}</Label>
                   <Select
                     value={onMissing}
                     onValueChange={(value) => setOnMissing(value === "create" ? "create" : "error")}
@@ -311,8 +335,12 @@ export function ImportDialog({
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="error">Fail the row</SelectItem>
-                      <SelectItem value="create">Create it</SelectItem>
+                      <SelectItem value="error">
+                        {t("import_export.import.on_missing.error")}
+                      </SelectItem>
+                      <SelectItem value="create">
+                        {t("import_export.import.on_missing.create")}
+                      </SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
@@ -320,7 +348,7 @@ export function ImportDialog({
             ) : null}
 
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor="import-on-error">When a row fails</Label>
+              <Label htmlFor="import-on-error">{t("import_export.import.on_error")}</Label>
               <Select
                 value={onError}
                 onValueChange={(value) => setOnError(value === "fail" ? "fail" : "collect")}
@@ -329,8 +357,10 @@ export function ImportDialog({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="collect">Keep going, collect an error report</SelectItem>
-                  <SelectItem value="fail">Stop the whole import</SelectItem>
+                  <SelectItem value="collect">
+                    {t("import_export.import.on_error.collect")}
+                  </SelectItem>
+                  <SelectItem value="fail">{t("import_export.import.on_error.fail")}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -341,15 +371,15 @@ export function ImportDialog({
                 checked={atomic}
                 onCheckedChange={(on) => setAtomic(on === true)}
               />
-              <Label htmlFor="import-atomic">All or nothing (up to 1,000 rows)</Label>
+              <Label htmlFor="import-atomic">{t("import_export.import.atomic")}</Label>
             </div>
 
             <p className="text-sm text-muted-foreground" aria-live="polite">
-              {validationSummary(preview)}.
+              {validationSummary(preview, t)}
             </p>
             {run.isError ? (
               <p role="alert" className="text-sm text-destructive">
-                {errorMessage(run.error)}
+                {errorMessage(run.error, t)}
               </p>
             ) : null}
           </div>
@@ -358,12 +388,21 @@ export function ImportDialog({
         {step === "result" && summary !== undefined ? (
           <div aria-live="polite" className="flex flex-col gap-2">
             <p className="text-sm">
-              {summary.created} created{mode === "update" ? `, ${summary.updated} updated` : ""},{" "}
-              {summary.failed} failed, of {summary.total} rows.
+              {t(
+                mode === "update"
+                  ? "import_export.import.result_update"
+                  : "import_export.import.result_create",
+                {
+                  created: summary.created,
+                  updated: summary.updated,
+                  failed: summary.failed,
+                  total: summary.total,
+                },
+              )}
             </p>
             {summary.truncated_report ? (
               <p role="note" className="text-sm text-muted-foreground">
-                The error report keeps the first 1,000 failures — fix those and re-import the rest.
+                {t("import_export.import.report_truncated")}
               </p>
             ) : null}
             {run.data?.has_error_report ? (
@@ -379,7 +418,7 @@ export function ImportDialog({
                   ) : (
                     <Download className="size-4" aria-hidden="true" />
                   )}
-                  Download error report
+                  {t("import_export.import.report")}
                 </Button>
                 {downloadError !== null ? (
                   <p role="alert" className="text-sm text-destructive">
@@ -393,16 +432,16 @@ export function ImportDialog({
 
         <DialogFooter>
           {step === "file" ? (
-            <Button type="button" onClick={() => void handleUpload()} disabled={upload.isPending}>
+            <Button type="button" onClick={handleUpload} disabled={upload.isPending}>
               {upload.isPending ? (
                 <>
                   <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-                  Reading…
+                  {t("import_export.import.reading")}
                 </>
               ) : (
                 <>
                   <Upload className="size-4" aria-hidden="true" />
-                  Upload and preview
+                  {t("import_export.import.upload")}
                 </>
               )}
             </Button>
@@ -410,37 +449,33 @@ export function ImportDialog({
           {step === "mapping" ? (
             <>
               <Button type="button" variant="outline" onClick={() => setStep("file")}>
-                Back
+                {t("import_export.import.back")}
               </Button>
               <Button type="button" onClick={() => setStep("options")}>
-                Continue
+                {t("import_export.import.continue")}
               </Button>
             </>
           ) : null}
           {step === "options" ? (
             <>
               <Button type="button" variant="outline" onClick={() => setStep("mapping")}>
-                Back
+                {t("import_export.import.back")}
               </Button>
-              <Button
-                type="button"
-                onClick={() => void handleRun()}
-                disabled={!canRun || run.isPending}
-              >
+              <Button type="button" onClick={handleRun} disabled={!canRun || run.isPending}>
                 {run.isPending ? (
                   <>
                     <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-                    Importing…
+                    {t("import_export.import.running")}
                   </>
                 ) : (
-                  "Run import"
+                  t("import_export.import.run")
                 )}
               </Button>
             </>
           ) : null}
           {step === "result" ? (
             <Button type="button" onClick={() => onOpenChange(false)}>
-              Done
+              {t("import_export.import.done")}
             </Button>
           ) : null}
         </DialogFooter>

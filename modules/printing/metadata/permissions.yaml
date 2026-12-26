@@ -14,6 +14,7 @@ permissions:
     write: true
     create: true
     delete: true
+    export: true
     print: true
   - entity: printing.PrintFormat
     role: Sales Manager
@@ -36,6 +37,7 @@ permissions:
     write: true
     create: true
     delete: true
+    export: true
     print: true
   # Level-1 read for the identifying and diagnostic job fields (issue #274):
   # `document_id`, the versions and `error` sit at permlevel 1 so member

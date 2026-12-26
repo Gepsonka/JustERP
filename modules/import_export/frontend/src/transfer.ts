@@ -4,8 +4,8 @@
  * Results download through `saveDownloadedFile`, which anchors a blob
  * URL click so the browser keeps its own download UX (filename, folder).
  */
-import { useSessionStore } from "@justerp/engine";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { resourceKeys, useSessionStore } from "@justerp/engine";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   downloadExport,
   downloadImportErrors,
@@ -36,9 +36,14 @@ export interface RunImportVariables extends RunImportOptions {
 
 /** Run a confirmed import; the server applies the single write path. */
 export function useRunImport(entity: string) {
+  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ jobId, ...options }: RunImportVariables): Promise<RunImportResult> =>
       runImport(entity, jobId, options),
+    // Also after a failure: a lost answer says nothing about the rows.
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: resourceKeys.entity(entity) });
+    },
   });
 }
 

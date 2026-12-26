@@ -80,15 +80,21 @@ describe("validationSummary", () => {
     };
   }
 
+  const t = (key: string, args?: Record<string, unknown>) => `${key} ${JSON.stringify(args ?? {})}`;
+
   it("celebrates an all-valid sample", () => {
-    expect(validationSummary(preview(10, 0))).toBe("10 sample rows look valid");
+    expect(validationSummary(preview(10, 0), t)).toBe(
+      'import_export.import.sample.valid {"total":10}',
+    );
   });
 
   it("counts the problem rows for the review step", () => {
-    expect(validationSummary(preview(8, 2))).toBe("2 sample rows have problems (8 of 10 valid)");
+    expect(validationSummary(preview(8, 2), t)).toBe(
+      'import_export.import.sample.invalid {"invalid":2,"valid":8,"total":10}',
+    );
   });
 
   it("handles an empty sample without dividing by zero", () => {
-    expect(validationSummary(preview(0, 0))).toBe("No sample rows to validate");
+    expect(validationSummary(preview(0, 0), t)).toBe("import_export.import.sample.none {}");
   });
 });

@@ -1,5 +1,10 @@
-import { defineFrontendModule } from "@justerp/engine";
+import { defineFrontendModule, registerModuleCatalogs, type CatalogLoader } from "@justerp/engine";
 import { ImportExportToolbar } from "./ImportExportToolbar.js";
+
+registerModuleCatalogs(
+  "import_export",
+  import.meta.glob("../../src/erp_import_export/i18n/*.json") as Record<string, CatalogLoader>,
+);
 
 export { ExportDialog, type ExportColumn, type ExportDialogProps } from "./ExportDialog.js";
 export { ImportDialog, type ImportDialogProps } from "./ImportDialog.js";

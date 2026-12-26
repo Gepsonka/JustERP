@@ -110,7 +110,8 @@ rejected outright), then checks the `sqlglot` AST (Postgres dialect):
 
 Runs carry a 10-second statement timeout, a 5000-row cap, and a
 read-only transaction. Interactive runs answer inline within those
-caps; every export (CSV, XLSX) becomes a worker job. PDF export is
+caps; every export (CSV, XLSX) becomes a worker job, and needs the
+`export` right on every record type the report `reads`. PDF export is
 rejected at enqueue in this slice — the printing feature renders
 documents, not report tables, so wiring it is a follow-up. Results
 are not cached across callers: a correct cache key must fold in

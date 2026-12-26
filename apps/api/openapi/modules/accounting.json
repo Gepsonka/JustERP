@@ -148,6 +148,12 @@
             "title": "Balanced",
             "type": "boolean"
           },
+          "can_export": {
+            "default": false,
+            "description": "Whether the caller may download it as CSV",
+            "title": "Can Export",
+            "type": "boolean"
+          },
           "columns": {
             "description": "As-of columns in order",
             "items": {
@@ -784,6 +790,12 @@
       "ProfitAndLossStatementResponse": {
         "description": "Profit and loss with income, expense and net totals per column.",
         "properties": {
+          "can_export": {
+            "default": false,
+            "description": "Whether the caller may download it as CSV",
+            "title": "Can Export",
+            "type": "boolean"
+          },
           "columns": {
             "description": "Statement columns in order",
             "items": {
@@ -1027,6 +1039,12 @@
       "TrialBalanceStatementResponse": {
         "description": "Trial balance with opening, movement and closing totals per column.",
         "properties": {
+          "can_export": {
+            "default": false,
+            "description": "Whether the caller may download it as CSV",
+            "title": "Can Export",
+            "type": "boolean"
+          },
           "columns": {
             "description": "Statement columns in order",
             "items": {
@@ -1921,7 +1939,7 @@
             "description": "Successful Response"
           },
           "403": {
-            "description": "No read grant on general-ledger entries"
+            "description": "No read and export grant on general-ledger entries"
           },
           "422": {
             "content": {
@@ -2403,7 +2421,7 @@
             "description": "Successful Response"
           },
           "403": {
-            "description": "No read grant on general-ledger entries"
+            "description": "No read and export grant on general-ledger entries"
           },
           "422": {
             "content": {
@@ -2751,7 +2769,7 @@
             "description": "Successful Response"
           },
           "403": {
-            "description": "No read grant on general-ledger entries"
+            "description": "No read and export grant on general-ledger entries"
           },
           "422": {
             "content": {

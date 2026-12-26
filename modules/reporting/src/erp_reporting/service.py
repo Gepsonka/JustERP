@@ -2,7 +2,7 @@
 
 The API creates a ``reporting.report_run`` row plus the outbox wake-up
 event in the same transaction; the worker (``jobs.py``) claims the row,
-re-runs the report with the REQUESTER's recorded identity, renders
+re-runs the report as the REQUESTER with the roles of the moment, renders
 CSV/XLSX into S3, and notifies through ``notifications.send`` with
 ``fallback="skip"``. Small table runs answer inline through
 :func:`run_now`; every export goes through a run row.
@@ -25,6 +25,7 @@ from uuid import UUID
 from erp_core import errors
 from erp_core.sdk import NOW, Table, insert, update
 
+from erp_reporting import access as _access
 from erp_reporting import builder as _builder
 from erp_reporting import query_reports as _queries
 from erp_reporting.exports import (
@@ -34,6 +35,7 @@ from erp_reporting.exports import (
     render_csv,
     render_xlsx,
 )
+from erp_reporting.sources import ReportSource, check_allowed_roles, resolve_source
 
 __all__ = [
     "RenderedRun",
@@ -44,13 +46,11 @@ __all__ = [
     "fail_run",
     "finish_run",
     "notify_run_done",
-    "resolve_saved_report",
     "run_now",
 ]
 
 logger = logging.getLogger(__name__)
 
-REPORT = "reporting.Report"
 DASHBOARD = "reporting.Dashboard"
 RUN = "reporting.ReportRun"
 
@@ -74,9 +74,9 @@ RUN_TABLE = Table(
         "entity_key",
         "status",
         "requested_by",
-        "roles",
         "params",
         "definition",
+        "row_access",
         "result_key",
         "result_size",
         "total_rows",
@@ -103,7 +103,6 @@ class RunState:
     params: dict[str, Any]
     definition: dict[str, Any]
     requested_by: UUID | None
-    roles: tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,13 +119,10 @@ def _row_to_run(row: Any) -> RunState:
 
     params = row["params"]
     definition = row["definition"]
-    roles_value = row.get("roles", [])
     if isinstance(params, str):
         params = _json.loads(params)
     if isinstance(definition, str):
         definition = _json.loads(definition)
-    if isinstance(roles_value, str):
-        roles_value = _json.loads(roles_value)
     return RunState(
         id=UUID(str(row["id"])),
         tenant_id=UUID(str(row["tenant_id"])),
@@ -138,24 +134,7 @@ def _row_to_run(row: Any) -> RunState:
         params=dict(params or {}),
         definition=dict(definition or {}),
         requested_by=UUID(str(row["requested_by"])) if row["requested_by"] else None,
-        roles=tuple(str(role) for role in (roles_value or [])),
     )
-
-
-async def resolve_saved_report(engine: Any, report_id: UUID) -> dict[str, Any]:
-    """Load one saved report row the caller may run (404 otherwise).
-
-    The generic read enforces the read grant and document shares; the
-    report's own ``allowed_roles`` narrows visibility further (empty
-    means every role with a read grant). Row visibility is NOT decided
-    here: the run funnels into the builder/query path with the caller's
-    engine, so record rules apply at execution time.
-    """
-    from erp_core.sdk import read_document
-
-    saved = await read_document(engine, REPORT, report_id)
-    _check_allowed_roles(engine, saved)
-    return saved
 
 
 def run_expired(row: dict[str, Any]) -> bool:
@@ -171,32 +150,9 @@ def run_expired(row: dict[str, Any]) -> bool:
     return now >= expires_at
 
 
-def _check_allowed_roles(engine: Any, saved: dict[str, Any]) -> None:
-    """Refuse reports whose ``allowed_roles`` exclude the caller (as 404).
-
-    Query-kind rows never run for everyone: an empty list defaults to
-    Tenant Admin only, because field permission levels do not apply to
-    query reports and the roles list is the access gate.
-    """
-    import json as _json
-
-    allowed = saved.get("allowed_roles") or []
-    if isinstance(allowed, str):
-        allowed = _json.loads(allowed)
-    allowed = [str(role) for role in allowed]
-    if not allowed and str(saved.get("kind", "")) == "query":
-        allowed = ["Tenant Admin"]
-    if allowed and set(engine.roles).isdisjoint(allowed):
-        raise errors.NotFound(
-            "Unknown report",
-            code="not_found",
-            params={"report": str(saved.get("id", ""))},
-        )
-
-
 def check_dashboard_visible(engine: Any, dashboard: dict[str, Any]) -> None:
     """Refuse dashboards whose ``allowed_roles`` exclude the caller."""
-    _check_allowed_roles(engine, dashboard)
+    check_allowed_roles(engine, dashboard)
 
 
 #: Widget kinds a dashboard may bind (bar/line/pie render via Recharts).
@@ -388,13 +344,14 @@ async def create_run(
         )
     if definition is not None:
         _builder.validate_builder_definition(definition)
-        _require_entity_key(entity_key)
-    if query_name is not None:
-        entity_key = _queries.load_query_report(query_name).entity
-    if report_id is not None:
-        saved = await resolve_saved_report(engine, report_id)
-        entity_key = str(saved.get("entity_key", ""))
-    _require_entity_key(entity_key)
+    source = await resolve_source(
+        engine,
+        report_id=report_id,
+        query_name=query_name,
+        entity_key=entity_key,
+        definition=definition,
+    )
+    await _access.require_export(engine, source)
     import json as _json
 
     from erp_core.naming import allocate_name
@@ -408,10 +365,9 @@ async def create_run(
             "format": format,
             "report_id": report_id,
             "query_name": query_name,
-            "entity_key": entity_key,
+            "entity_key": source.entity_key,
             "status": "pending",
             "requested_by": engine.user_id,
-            "roles": _json.dumps(list(engine.roles)),
             "params": _json.dumps(params or {}),
             "definition": _json.dumps(definition or {}),
             "expires_at": datetime.now(UTC) + RUN_RETENTION,
@@ -426,9 +382,7 @@ async def create_run(
         entity_key=RUN,
         document_id=UUID(str(row["id"])),
     )
-    import dataclasses as _dataclasses
-
-    return _dataclasses.replace(_row_to_run(row), roles=tuple(engine.roles))
+    return _row_to_run(row)
 
 
 async def claim_run(connection: Any, *, run_id: UUID, tenant_id: UUID) -> RunState | None:
@@ -454,8 +408,15 @@ async def finish_run(
     result_key: str,
     result_size: int,
     total_rows: int,
+    row_access: dict[str, str],
 ) -> None:
-    """Mark a run ``done`` with its S3 key (visible to the status poll)."""
+    """Mark a run ``done`` with its S3 key (visible to the status poll).
+
+    ``row_access`` is the rule its rows were chosen by, compared when the
+    file is fetched (:func:`erp_reporting.access.may_still_see`).
+    """
+    import json as _json
+
     await update(
         connection,
         RUN_TABLE,
@@ -465,6 +426,7 @@ async def finish_run(
             "result_key": result_key,
             "result_size": result_size,
             "total_rows": total_rows,
+            "row_access": _json.dumps(row_access),
             "finished_at": NOW,
             "modified_at": NOW,
         },
@@ -483,31 +445,23 @@ async def fail_run(connection: Any, *, run_id: UUID, tenant_id: UUID, error: str
     )
 
 
-async def _payload_for(engine: Any, claimed: RunState) -> dict[str, Any]:
-    """Execute the run's report with the requester's engine (rules apply)."""
-    if claimed.query_name is not None:
-        report = _queries.load_query_report(claimed.query_name)
-        return await _queries.run_query_report(engine, report, claimed.params)
-    if claimed.definition:
-        return await _builder.run_builder(
-            engine, _require_entity_key(claimed.entity_key), claimed.definition
-        )
-    if claimed.report_id is not None:
-        saved = await resolve_saved_report(engine, claimed.report_id)
-        kind = str(saved.get("kind", "builder"))
-        entity_key = str(saved.get("entity_key", ""))
-        if kind == "query":
-            report = _queries.load_query_report(str(saved.get("query_name", "")))
-            return await _queries.run_query_report(engine, report, claimed.params)
-        definition = saved.get("definition") or {}
-        if isinstance(definition, str):
-            import json as _json
+async def _payload_for(
+    engine: Any, source: ReportSource, params: dict[str, Any] | None
+) -> dict[str, Any]:
+    """Execute a report with the caller's engine (rules apply)."""
+    if source.query is not None:
+        return await _queries.run_query_report(engine, source.query, params)
+    return await _builder.run_builder(engine, source.entity_key, source.definition)
 
-            definition = _json.loads(definition)
-        return await _builder.run_builder(engine, entity_key, dict(definition))
-    raise errors.ValidationError(  # pragma: no cover - create_run guards this
-        "Report run has no target",
-        field_errors=[{"field": "report_id", "message": "report run has no target"}],
+
+async def source_of(engine: Any, claimed: RunState) -> ReportSource:
+    """What a claimed run executes, as its requester finds it now."""
+    return await resolve_source(
+        engine,
+        report_id=claimed.report_id,
+        query_name=claimed.query_name,
+        entity_key=claimed.entity_key,
+        definition=claimed.definition,
     )
 
 
@@ -515,7 +469,7 @@ async def execute_run_payload(
     engine: Any, claimed: RunState
 ) -> tuple[list[str], list[dict[str, Any]]]:
     """Run the payload and return ``(columns, rows)`` capped for export."""
-    payload = await _payload_for(engine, claimed)
+    payload = await _payload_for(engine, await source_of(engine, claimed), claimed.params)
     columns = [str(column.get("name", "")) for column in payload.get("columns", [])]
     rows = list(payload.get("rows", []))
     if len(rows) > EXPORT_MAX_ROWS:
@@ -544,16 +498,6 @@ async def execute_run(engine: Any, claimed: RunState) -> RenderedRun:
     return RenderedRun(data=rendered.data, filename=rendered.filename, total_rows=len(rows))
 
 
-def _require_entity_key(entity_key: str) -> str:
-    """Ad-hoc definitions always name their entity (400 otherwise)."""
-    if not entity_key:
-        raise errors.ValidationError(
-            "Ad-hoc runs need an 'entity_key'",
-            field_errors=[{"field": "entity_key", "message": "entity_key is required"}],
-        )
-    return entity_key
-
-
 async def run_now(
     engine: Any,
     *,
@@ -563,37 +507,26 @@ async def run_now(
     params: dict[str, Any] | None = None,
     definition: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Execute a small report inline (below the job threshold)."""
-    if query_name is not None:
-        report = _queries.load_query_report(query_name)
-        return await _queries.run_query_report(engine, report, params)
-    if definition:
-        return await _builder.run_builder(engine, _require_entity_key(entity_key), definition)
-    if report_id is not None:
-        claimed = RunState(
-            id=UUID(int=0),
-            tenant_id=engine.tenant_id,
-            kind="run",
-            format="csv",
-            report_id=report_id,
-            query_name=None,
-            entity_key="",
-            params=dict(params or {}),
-            definition={},
-            requested_by=engine.user_id,
-            roles=tuple(engine.roles),
-        )
-        return await _payload_for(engine, claimed)
-    raise errors.ValidationError(
-        "A run names exactly one of report_id, query_name or definition",
-        field_errors=[{"field": "report_id", "message": "exactly one target is required"}],
+    """Execute a small report inline (below the job threshold).
+
+    ``can_export`` tells the viewer whether the same report may be had as a file.
+    """
+    source = await resolve_source(
+        engine,
+        report_id=report_id,
+        query_name=query_name,
+        entity_key=entity_key,
+        definition=definition,
     )
+    payload = await _payload_for(engine, source, params)
+    return {**payload, "can_export": await _access.may_export(engine, source)}
 
 
-async def notify_run_done(features_holder: Any, claimed: RunState, *, link: str) -> None:
+async def notify_run_done(features_holder: Any, claimed: RunState) -> None:
     """Notify the requester through ``notifications.send`` (skip when absent).
 
-    A refused message is logged: the report is finished and stays so.
+    The message links to the run, not to the file: the download checks the
+    rights of whoever fetches it. A refused message is logged: the report is finished and stays so.
     """
     features = features_holder.features
     recipients = [str(claimed.requested_by)] if claimed.requested_by is not None else []
@@ -605,7 +538,7 @@ async def notify_run_done(features_holder: Any, claimed: RunState, *, link: str)
             features_holder.connection,
             tenant_id=claimed.tenant_id,
             template="reporting_run_done",
-            context={"run_id": str(claimed.id), "format": claimed.format, "link": link},
+            context={"run_id": str(claimed.id), "format": claimed.format},
             recipients=recipients,
             channels=["in_app"],
             link_entity=RUN,

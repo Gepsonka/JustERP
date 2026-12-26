@@ -11,7 +11,12 @@ anywhere in the build.
 ## Roles
 
 Tenant Admins read, write, create, delete and export reports,
-dashboards and runs. Members with a read grant may run what they may
+dashboards and runs. A report as a **file** (CSV or XLSX) needs the `export`
+right on every record type it shows, linked record types included; without it the
+viewer has no download buttons and the server answers `403`. For a query
+report these are the record types its `reads` list names. The right is
+checked when the file is asked for, when the worker makes it and when it is
+fetched. A file belongs to the person who asked for it. Members with a read grant may run what they may
 read — the report's own rows are always what the _caller_ may read, so
 a narrow role sees narrow rows. `Allowed roles` on a report or
 dashboard narrows who may run it; document sharing (`Share`) opens
@@ -24,7 +29,7 @@ runs for Tenant Admins only.
 Report and dashboard _rows_ stay listable through the generic API by
 anyone with the read grant (that is how sharing pickers and the
 dashboard layout find them); what `Allowed roles` gates is execution —
-running, exporting and rendering widgets. The query catalog
+running and rendering widgets. The query catalog
 (`GET /reports/query`) additionally hides unrunnable reports
 entirely.
 

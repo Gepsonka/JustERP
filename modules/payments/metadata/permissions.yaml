@@ -50,6 +50,7 @@ permissions:
     write: true
     create: true
     delete: true
+    export: true
   - entity: payments.PaymentAllocation
     role: Payments Manager
     permlevel: 0
@@ -57,6 +58,7 @@ permissions:
     write: true
     create: true
     delete: true
+    export: true
   - entity: payments.PaymentAllocation
     role: Payments User
     permlevel: 0
@@ -96,6 +98,7 @@ permissions:
     write: true
     create: true
     delete: true
+    export: true
   - entity: payments.BankAccount
     role: Payments Manager
     permlevel: 0
@@ -103,6 +106,7 @@ permissions:
     write: true
     create: true
     delete: true
+    export: true
   - entity: payments.BankAccount
     role: Payments User
     permlevel: 0
@@ -120,6 +124,7 @@ permissions:
     write: true
     create: true
     delete: true
+    export: true
   - entity: payments.BankStatement
     role: Payments Manager
     permlevel: 0
@@ -127,6 +132,7 @@ permissions:
     write: true
     create: true
     delete: true
+    export: true
   - entity: payments.BankStatement
     role: Payments User
     permlevel: 0
@@ -145,6 +151,7 @@ permissions:
     write: true
     create: true
     delete: true
+    export: true
   - entity: payments.BankStatementLine
     role: Payments Manager
     permlevel: 0
@@ -152,6 +159,7 @@ permissions:
     write: true
     create: true
     delete: true
+    export: true
   - entity: payments.BankStatementLine
     role: Payments User
     permlevel: 0

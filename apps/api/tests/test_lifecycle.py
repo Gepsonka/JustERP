@@ -565,6 +565,7 @@ async def test_meta_reports_caller_rights_per_role(members: dict[str, Any]) -> N
         "delete": True,
         "submit": True,
         "cancel": True,
+        "export": True,
     }
 
     seller_meta = await _request(seller_app, "GET", f"/api/v1/meta/{WIDGET}")
@@ -575,6 +576,7 @@ async def test_meta_reports_caller_rights_per_role(members: dict[str, Any]) -> N
         "delete": False,
         "submit": False,
         "cancel": False,
+        "export": False,
     }
 
     admin_etag = admin_meta.headers["etag"]
