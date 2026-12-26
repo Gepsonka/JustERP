@@ -21,6 +21,10 @@ broken template) instead of failing silently. After about a minute and a
 half without a result the page stops asking and says so; the print goes on
 in the background, and **Check again** asks about the same print.
 
+The file is named after the type and the name of the record, in the language of
+the document: `Sales Invoice INV-2026-00012.pdf`. Characters that a file system
+refuses become spaces.
+
 Every print ends, one way or the other:
 
 | What you read                               | What happened, and what helps                                                                                                                                        |
@@ -46,8 +50,8 @@ with which format and version, as PDF or HTML.
 
 A finished file is for the person who printed it, and for Tenant Admins. When
 you ask for it later, your rights are checked again: after you lose access to
-the document, to one of the fields on it, or the `print` right, the file is no
-longer found.
+the document, to one of the fields on it, to a linked record it names, or the
+`print` right, the file is no longer found.
 
 ## Managing formats (Tenant Admin)
 
@@ -78,7 +82,9 @@ The formats of the modules share one look and print in the language of the
 document's company, else the workspace's (English or Hungarian; other languages
 get English texts). Amounts are the stored ones with all their digits, nothing
 is calculated while printing, and a value that is missing or that you may not
-see takes its label with it.
+see takes its label with it. A linked customer, item or order is printed with its
+title, and is left out when you may not read that record. Taxes are listed from
+the lowest rate to the highest.
 
 | Module     | Formats                                                                         |
 | ---------- | ------------------------------------------------------------------------------- |
@@ -94,10 +100,12 @@ members can read and, with read access to the record, print.
 ## Lists, batches, and browser print
 
 - **Lists** print the current list view — its filters, sort, and visible
-  columns — as a table with repeating headers. Large lists are bounded
+  columns — as a table with repeating headers. A column with links shows the
+  titles of the records you may read. Large lists are bounded
   (500 rows): beyond that, narrow the filters and print again.
 - **Batches** print many selected documents at once: one combined PDF,
-  or one PDF per document packed as a ZIP. A PDF in the ZIP looks like the
+  or one PDF per document packed as a ZIP. The files in the ZIP have the names of
+  their records; a second one with the same name gets `(2)`. A PDF in the ZIP looks like the
   print of that document alone, in the same language and with its own header and
   footer; a combined PDF has the header and footer of its first document, and each
   document its own `DRAFT` or `CANCELLED`. Batches
@@ -136,7 +144,7 @@ The **Variables** card lists every `{{ doc.* }}` field the entity
 offers — click one to insert it at the caret. Besides `doc`, templates
 see `format` (title, entity, template version), `tenant` (id, name), `texts`
 (the words of the shipped formats in the language of the document, such as
-`texts.due_date`), and `theme`: the tenant — or the document company's — brand tokens
+`texts.due_date`), `titles` (the titles of the linked records), and `theme`: the tenant — or the document company's — brand tokens
 (`theme.colors.primary`, `theme.colors.primary-foreground`,
 `theme.colors.highlight`, `theme.colors.highlight-foreground`) plus
 the logo as a `theme.logo` data URI (`null` when no logo is uploaded),
@@ -149,10 +157,16 @@ so letterheads stay consistent with the screen. Useful filters:
 - `{{ doc.total|format_currency(doc.currency) }}` — with a currency symbol. A
   stored amount keeps all its digits (a price of `0.0035` stays that); a number
   the template calculated is rounded to the currency.
-- `{{ doc.notes|default('') }}` — optional fields. Misspelled names
-  fail loudly in the preview instead of printing blank, so wrap
-  optional fields with `default` and guard blocks with
-  `{% if doc.notes|default('') %}…{% endif %}`.
+- `{{ titles[doc.customer] }}` — the title of a linked record; `{{ doc.customer }}`
+  is only its internal id. `titles` has no entry for a record that you may not read,
+  so write `{% if doc.customer|default('') in titles %}…{% endif %}` around it.
+- `{{ doc.notes|default('') }}` — a field that the person who prints may not
+  see. An empty field prints nothing by itself, but a name that does not exist or
+  is hidden stops the print, so that a misspelled field is noticed. Guard a block
+  with `{% if doc.notes|default('') %}…{% endif %}`; `{{ doc.notes|default('–', true) }}`
+  prints a dash for an empty field.
+- `{% for tax in doc.tax_breakdown|by_number('rate') %}` — rows in the order of a
+  number. `sort` compares the stored numbers as text and puts 27 before 5.
 - `{{ doc.name|barcode }}` — a real Code 128 barcode (ISO/IEC 15417,
   automatic subsets, check digit) as inline SVG. Printable ASCII only.
 - `{{ doc.url|qrcode }}` — a real QR Model 2 code as inline SVG
@@ -204,7 +218,7 @@ is the whole mechanism.
 - One render per person, document, format, and version: asking twice reuses
   your running or finished job instead of rendering twice. Editing the record
   or the template starts a fresh job, and so does a change of the fields you
-  may read.
+  may read or of the title of a linked record.
 - Finished PDFs download from a link that expires after five minutes; asking
   for the job again gives a new one.
 - What a print shows is kept only until the print ends, and never in the change
@@ -279,13 +293,14 @@ await service.ensure_defaults(
             "title": "Standard Quotation",
             "layout": {
                 "heading": "texts.quotation",
+                "party": {"label": "texts.customer", "field": "customer", "kind": "link"},
                 "facts": [
                     {"label": "texts.valid_until", "field": "valid_until", "kind": "date"},
                 ],
                 "lines": {
                     "field": "lines",
                     "columns": [
-                        {"label": "texts.item", "field": "item"},
+                        {"label": "texts.item", "field": "item", "kind": "link"},
                         {"label": "texts.quantity", "field": "qty", "kind": "number"},
                     ],
                 },
@@ -299,7 +314,8 @@ await service.ensure_defaults(
 ```
 
 A `layout` says what the document shows; Printing makes the template from it, so
-your document looks like all others. Its texts are Printing's own and the
+your document looks like all others. A field with `"kind": "link"` prints the title
+of the linked record, never its id. Its texts are Printing's own and the
 `<module>.print.*` keys of your module's catalog (`sales.print.quotation` is
 `texts.quotation`). Give `template`, `header_html` and `footer_html` instead of
 `layout` for a page of your own, for example one that your country prescribes.

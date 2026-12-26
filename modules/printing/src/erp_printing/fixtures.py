@@ -63,10 +63,10 @@ DEFAULT_CUSTOMER_TEMPLATE: Final[str] = """<h1>{{ tenant.name }}</h1>
 <p>Customer record {{ doc.name }} &mdash; printed {{ now()|format_datetime }}</p>
 <table>
   <tr><th>Field</th><th>Value</th></tr>
-  <tr><td>Name</td><td>{{ doc.customer_name }}</td></tr>
+  <tr><td>Name</td><td>{{ doc.customer_name|default('') }}</td></tr>
   <tr><td>Email</td><td>{{ doc.email|default('') }}</td></tr>
   <tr><td>Phone</td><td>{{ doc.phone|default('') }}</td></tr>
-  <tr><td>Status</td><td>{{ doc.status }}</td></tr>
+  <tr><td>Status</td><td>{{ doc.status|default('') }}</td></tr>
 </table>
 {% if doc.notes|default('') %}<h2>Notes</h2><p>{{ doc.notes }}</p>{% endif %}
 """

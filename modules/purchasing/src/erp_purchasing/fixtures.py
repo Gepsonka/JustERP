@@ -23,10 +23,14 @@ __all__ = ["DEFAULT_FORMATS", "ensure_default_formats"]
 #: Printing's format seeding service (and feature).
 FORMATS_SERVICE: Final = "printing.formats"
 
+#: Links print the title of the record, for those who may read it.
+_SUPPLIER: Final = {"label": "texts.supplier", "field": "supplier", "kind": "link"}
+
 #: What the documents show; Printing makes the page, the same for all modules.
 #: ``texts`` are its texts and this module's ``purchasing.print.*``.
 ORDER_LAYOUT: Final[dict[str, Any]] = {
     "heading": "texts.purchase_order",
+    "party": _SUPPLIER,
     "facts": [
         {"label": "texts.order_date", "field": "order_date", "kind": "date"},
         {"label": "texts.required_by", "field": "required_by_date", "kind": "date"},
@@ -35,7 +39,7 @@ ORDER_LAYOUT: Final[dict[str, Any]] = {
     "lines": {
         "field": "lines",
         "columns": [
-            {"label": "texts.item", "field": "item"},
+            {"label": "texts.item", "field": "item", "kind": "link"},
             {"label": "texts.quantity", "field": "qty", "kind": "number"},
             {"label": "texts.unit_price", "field": "rate", "kind": "money"},
             {"label": "texts.tax_rate", "field": "tax_rate", "kind": "percent"},
@@ -51,15 +55,16 @@ ORDER_LAYOUT: Final[dict[str, Any]] = {
 
 RECEIPT_LAYOUT: Final[dict[str, Any]] = {
     "heading": "texts.purchase_receipt",
+    "party": _SUPPLIER,
     "facts": [
         {"label": "texts.date", "field": "posting_date", "kind": "date"},
-        {"label": "texts.purchase_order", "field": "purchase_order"},
-        {"label": "texts.warehouse", "field": "warehouse"},
+        {"label": "texts.purchase_order", "field": "purchase_order", "kind": "link"},
+        {"label": "texts.warehouse", "field": "warehouse", "kind": "link"},
     ],
     "lines": {
         "field": "lines",
         "columns": [
-            {"label": "texts.item", "field": "item"},
+            {"label": "texts.item", "field": "item", "kind": "link"},
             {"label": "texts.quantity", "field": "qty", "kind": "number"},
         ],
     },

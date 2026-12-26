@@ -178,7 +178,6 @@
   "invoicing.error.unknown_source_line": "Line {line} of the selection is not on this {source, select, sales_order {sales order} delivery_note {delivery note} purchase_order {purchase order} other {purchase receipt}}.",
   "invoicing.error.below_base_unit": "The total is less than the smallest amount in {currency}, the base currency, so the ledger cannot show what is owed. Bill these lines on one invoice together with others.",
   "invoicing.error.only_left": "Only {left} left to invoice.",
-  "invoicing.print.customer": "Customer",
   "invoicing.print.internal": "Internal record of a supplier's invoice",
   "invoicing.print.issue_date": "Issue date",
   "invoicing.print.posting_date": "Posting date",

@@ -23,6 +23,8 @@ from erp_core.sdk import (
 )
 from erp_core.sdk.query import read_spec, readable_names
 
+from erp_printing.links import titles_still_readable
+
 __all__ = ["may_still_see", "require_print", "shown_fields"]
 
 #: The most documents one list query may return.
@@ -125,6 +127,9 @@ async def may_still_see(
                 return False
         else:
             documents = [await read_document(engine, entity_key, item) for item in ids]
-        return set(shown) <= set(shown_fields(documents)) | await _readable(engine, entity_key)
+        fields = {name for name in shown if "@" not in name}
+        return fields <= set(shown_fields(documents)) | await _readable(
+            engine, entity_key
+        ) and await titles_still_readable(engine, entity_key, documents, shown)
     except errors.DomainError:  # hidden, deleted, no right, or the module is off
         return False

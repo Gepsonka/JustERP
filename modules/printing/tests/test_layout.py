@@ -26,7 +26,12 @@ RECEIPT: Final = "payments.payment_entry.receipt"
 MODULES: Final = Path(__file__).resolve().parents[2]
 
 
-def printed(key: str, document: Mapping[str, Any], language: str | None = None) -> str:
+def printed(
+    key: str,
+    document: Mapping[str, Any],
+    language: str | None = None,
+    titles: Mapping[str, str] | None = None,
+) -> str:
     """The text a shipped format prints for ``document``, a space between two values."""
     shipped = SHIPPED[key]
     context = build_template_context(
@@ -37,6 +42,7 @@ def printed(key: str, document: Mapping[str, Any], language: str | None = None) 
         tenant_id=UUID(int=1),
         tenant_name="Seller Ltd",
         language=language,
+        titles=titles,
     )
     page = render_html(document_template(shipped["layout"]), context)
     text = unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]*>", " ", page)).strip())
@@ -231,3 +237,63 @@ def test_what_a_person_wrote_is_no_markup() -> None:
     page = render_html(document_template(shipped["layout"]), context)
     assert "&lt;b&gt;A &amp; B&lt;/b&gt;" in page
     assert "{{ 7 * 7 }}&lt;script&gt;" in page
+
+
+def test_the_taxes_go_by_rate() -> None:
+    taxes = [_tax("zero", "0"), _tax("full", "27"), _tax("low", "5"), _tax("mid", "18.00")]
+    text = printed(SALES_INVOICE, {"name": "S-1", "currency_code": "HUF", "tax_breakdown": taxes})
+    assert re.findall(r"(\d+)\s?%", text) == ["0", "5", "18", "27"]
+
+
+LINKED: Final = {
+    "sales.quotation.standard": ("customer",),
+    "sales.sales_order.standard": ("customer",),
+    "sales.delivery_note.standard": ("customer", "sales_order"),
+    "purchasing.purchase_order.standard": ("supplier",),
+    "purchasing.purchase_receipt.standard": ("supplier", "purchase_order", "warehouse"),
+}
+
+
+@pytest.mark.parametrize("key", LINKED)
+def test_links_print_their_title_or_nothing(key: str) -> None:
+    """Never the id; without a title the label and the column go too."""
+    ids = {name: str(UUID(int=place)) for place, name in enumerate((*LINKED[key], "item"), 10)}
+    rows = [{"item": ids["item"], "qty": "1"}, {"item": str(UUID(int=99)), "qty": "2"}]
+    document = {"name": "D-1", **{name: ids[name] for name in LINKED[key]}, "lines": rows}
+    texts = print_texts(SHIPPED[key]["entity_key"], None)
+    titles = {value: f"Title of {name}" for name, value in ids.items()}
+    shown, hidden = printed(key, document, titles=titles), printed(key, document)
+    for name in ids:
+        assert f"{texts[name]} " in shown
+        assert f"Title of {name}" in shown
+        assert f"{texts[name]} " not in hidden.partition("D-1")[2]
+    assert "00000000-" not in shown + hidden
+
+
+def test_every_link_a_format_prints_is_printed_as_one() -> None:
+    for shipped in SHIPPED.values():
+        fields, layout = _fields(shipped["entity_key"]), shipped["layout"]
+        shown = [layout.get("party", {}), *_shown(layout)]
+        checks = [(item, fields) for item in shown if "label" in item]
+        if "lines" in layout:
+            rows = _fields(fields[layout["lines"]["field"]]["target"])
+            checks += [(item, rows) for item in layout["lines"]["columns"]]
+        for item, known in checks:
+            is_link = known[item["field"]]["type"] == "link"
+            assert is_link == (item.get("kind") == "link"), (shipped["key"], item)
+
+
+def test_the_head_has_a_place_for_the_seller() -> None:
+    """Under the name, once a tenant has an address, a tax number and a bank account."""
+    context = build_template_context(
+        {"name": "S-1"},
+        format_title="",
+        entity_key="invoicing.SalesInvoice",
+        template_version=1,
+        tenant_id=UUID(int=1),
+        tenant_name="Seller Ltd",
+    )
+    context["tenant"]["details"] = ["1 Main Street", "Tax number 1"]
+    page = render_html(document_template(SHIPPED[SALES_INVOICE]["layout"]), context)
+    text = re.sub(r"\s+", " ", re.sub(r"<[^>]*>", " ", page)).strip()
+    assert text.startswith("Seller Ltd 1 Main Street Tax number 1 Invoice")

@@ -69,6 +69,7 @@ from erp_printing.formats import (
     new_format_name,
 )
 from erp_printing.late import LateResponse
+from erp_printing.links import link_titles
 from erp_printing.prints import (
     PRINT_BATCH,
     PRINT_JOB,
@@ -679,7 +680,14 @@ async def _template_context(
     format_row: Mapping[str, Any],
     entity_key: str,
     document: Mapping[str, Any],
+    *,
+    sample: bool = False,
 ) -> dict[str, Any]:
+    if sample:
+        # Made-up links have made-up titles.
+        titles = {value: value for value in document.values() if isinstance(value, str)}
+    else:
+        titles = dict((await link_titles(engine, entity_key, [document])).by_id)
     tenant_name = await engine.tx.connection.fetchval(
         "SELECT name FROM core.tenant WHERE id = $1", engine.tenant_id
     )
@@ -700,6 +708,7 @@ async def _template_context(
             company_id=snapshot_company_id(document),
         ),
         language=language,
+        titles=titles,
     )
 
 
@@ -945,13 +954,14 @@ async def preview_format(
     format_row = await _load_format_or_404(tx, ctx, format_id)
     if body.entity != str(format_row["entity_key"]):
         raise errors.ValidationError(f"format is for {format_row['entity_key']}, not {body.entity}")
+    sample = body.document_id is None and body.sample
     if body.document_id is not None:
         document = await _read_document_snapshot(engine, body.entity, body.document_id)
-    elif body.sample:
+    elif sample:
         document = await _sample_document(tx, UUID(ctx.tenant_id), body.entity)
     else:
         raise errors.ValidationError("preview needs document_id or sample: true")
-    context = await _template_context(engine, format_row, body.entity, document)
+    context = await _template_context(engine, format_row, body.entity, document, sample=sample)
 
     async def preview() -> PreviewResponse:
         return PreviewResponse(html=await _page_on_screen(format_row, context, engine.tenant_id))
@@ -998,6 +1008,7 @@ async def render_document(
             f"document snapshot exceeds {MAX_SNAPSHOT_BYTES} bytes and cannot be pinned"
         )
     await _require_render_available(tx)
+    titles = await link_titles(engine, body.entity, [document])
     document_version = int(document.get("version") or 1)
     format_version = int(format_row["template_version"] or 1)
     same = {
@@ -1007,7 +1018,7 @@ async def render_document(
         "document_version": document_version,
         "format_version": format_version,
         "requested_by": UUID(ctx.user_id),
-        "shown_fields": json.dumps(shown_fields([document])),
+        "shown_fields": json.dumps(shown_fields([document]) + titles.shown),
     }
     existing = await _live_job(tx, tenant_id, same)
     if existing is not None and await end_overdue(
@@ -1031,7 +1042,12 @@ async def render_document(
         existing = await _live_job(tx, tenant_id, same)
         assert existing is not None
         return _job_out(existing)
-    await keep_input(tx.connection, tenant_id=tenant_id, print_id=row["id"], content=document)
+    await keep_input(
+        tx.connection,
+        tenant_id=tenant_id,
+        print_id=row["id"],
+        content={"rows": [document], "titles": titles.by_id},
+    )
     await emit_render_requested(tx.connection, tenant_id=tenant_id, job_id=row["id"])
     await _write_print_log(
         tx.connection,
@@ -1264,6 +1280,7 @@ async def render_list(
         columns=body.columns,
         limit=body.limit,
     )
+    titles = await link_titles(engine, body.entity, rows)
     batch = await insert(
         tx.connection,
         PRINT_BATCH,
@@ -1277,7 +1294,7 @@ async def render_list(
             "total": len(rows),
             "done_count": 0,
             "document_ids": [UUID(str(row["id"])) for row in rows],
-            "shown_fields": json.dumps(shown_fields(rows)),
+            "shown_fields": json.dumps(shown_fields(rows) + titles.shown),
             "list_columns": json.dumps(columns),
             "requested_by": UUID(ctx.user_id),
         },
@@ -1287,7 +1304,12 @@ async def render_list(
         tx.connection,
         tenant_id=tenant_id,
         print_id=batch["id"],
-        content={"title": body.title or body.entity, "rows": rows},
+        content={
+            "title": body.title or body.entity,
+            "rows": rows,
+            "titles": titles.by_id,
+            "links": titles.fields,
+        },
     )
     await emit_batch_requested(tx.connection, tenant_id=tenant_id, batch_id=batch["id"])
     await _write_print_log(
@@ -1365,6 +1387,7 @@ async def render_batch(
                 f"document {document_id} exceeds {MAX_SNAPSHOT_BYTES} bytes and cannot print"
             )
         snapshots.append(snapshot)
+    titles = await link_titles(engine, body.entity, snapshots)
     format_id: UUID = default_format["id"]
     format_version = int(default_format["template_version"] or 1)
     batch = await insert(
@@ -1380,14 +1403,17 @@ async def render_batch(
             "total": len(snapshots),
             "done_count": 0,
             "document_ids": list(body.document_ids),
-            "shown_fields": json.dumps(shown_fields(snapshots)),
+            "shown_fields": json.dumps(shown_fields(snapshots) + titles.shown),
             "list_columns": "[]",
             "requested_by": UUID(ctx.user_id),
         },
         tenant_id=tenant_id,
     )
     await keep_input(
-        tx.connection, tenant_id=tenant_id, print_id=batch["id"], content={"rows": snapshots}
+        tx.connection,
+        tenant_id=tenant_id,
+        print_id=batch["id"],
+        content={"rows": snapshots, "titles": titles.by_id},
     )
     await emit_batch_requested(tx.connection, tenant_id=tenant_id, batch_id=batch["id"])
     log_rows: list[dict[str, Any]] = []

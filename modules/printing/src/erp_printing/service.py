@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import base64
 import json
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import replace
 from html import escape
 from typing import Any, Final
@@ -296,23 +296,32 @@ def wrap_list_html(
     *,
     title: str = "",
     options: PageOptions | None = None,
+    titles: Mapping[str, str] | None = None,
+    links: Collection[str] = (),
 ) -> str:
     """Built-in list format: rows as a repeating-header table (slice 1).
 
     ``columns`` are visible field names (already permission-filtered by
     the list read path); values render as escaped text, never HTML, so a
-    hostile value cannot break the table. Headers repeat via ``thead``
+    hostile value cannot break the table. The columns in ``links`` show the
+    ``titles`` of the linked records. Headers repeat via ``thead``
     and rows stay together via the wrapper CSS.
     """
     import html as _html
 
     safe_title = _html.escape(title or "List", quote=True)
+    known = titles or {}
+
+    def text(row: Mapping[str, Any], column: str) -> str:
+        value = row.get(column)
+        if column in links:
+            value = known.get(str(value))
+        return "" if value is None else _html.escape(str(value), quote=True)
+
     head = "".join(f"<th>{_html.escape(col, quote=True)}</th>" for col in columns)
     body_rows: list[str] = []
     for row in rows:
-        cells = "".join(
-            f"<td>{_html.escape(str(row.get(col, '')), quote=True)}</td>" for col in columns
-        )
+        cells = "".join(f"<td>{text(row, col)}</td>" for col in columns)
         body_rows.append(f"<tr>{cells}</tr>")
     table = (
         f"<h1>{safe_title}</h1><p>{len(rows)} row(s)</p>"
@@ -333,6 +342,7 @@ def build_template_context(
     document_version: int = 1,
     theme: Mapping[str, Any] | None = None,
     language: str | None = None,
+    titles: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Build the exact variable set a template renders with.
 
@@ -344,7 +354,8 @@ def build_template_context(
     — letterhead colors should come from ``theme.colors`` so print and
     screen stay consistent (issue #109); ``{}`` when the caller renders
     without a database (unit previews). ``texts`` are the texts of
-    :func:`~erp_printing.layout.print_texts` in ``language``.
+    :func:`~erp_printing.layout.print_texts` in ``language``. ``titles`` are
+    those of the linked records by id (:mod:`erp_printing.links`).
     """
     return {
         "doc": dict(document),
@@ -356,6 +367,7 @@ def build_template_context(
         "tenant": {"id": str(tenant_id), "name": tenant_name},
         "theme": dict(theme) if theme is not None else {},
         "texts": print_texts(entity_key, language),
+        "titles": dict(titles or {}),
         "document_version": document_version,
         # The render language controls date/number/currency filters in the
         # sandbox (issue #64); ``None`` keeps the historical English/ISO
@@ -564,6 +576,7 @@ async def render_job_html(
     timeout: float = RENDER_TIMEOUT_SECONDS,
     theme: Mapping[str, Any] | None,
     language: str | None = None,
+    titles: Mapping[str, str] | None = None,
 ) -> str:
     """Render a pinned snapshot through the format into a full HTML page.
 
@@ -582,6 +595,7 @@ async def render_job_html(
         document_version=document_version,
         theme=theme,
         language=language,
+        titles=titles,
     )
     return await render_format_page(format_row, context, caller=caller, timeout=timeout)
 

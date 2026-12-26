@@ -28,7 +28,7 @@ __all__ = ["DOCUMENT_CSS", "Field", "Layout", "Lines", "Party", "document_templa
 _SHARED: Final = "printing.document."
 
 type Kind = Literal[
-    "text", "option", "date", "money", "number", "percent", "tax_rate", "exchange_rate"
+    "text", "option", "date", "money", "number", "percent", "tax_rate", "exchange_rate", "link"
 ]
 
 
@@ -47,6 +47,7 @@ class Party(TypedDict):
 
     label: str
     field: str
+    kind: NotRequired[Literal["text", "link"]]
     fields: NotRequired[Sequence[Field]]
 
 
@@ -160,6 +161,8 @@ _LETTERHEAD: Final = """\
   <div class="print-half">
     {%- if theme.logo|default(none) %}<img src="{{ theme.logo }}" alt="">{% endif %}
     <p class="print-tenant">{{ tenant.name }}</p>
+    {#- The address, tax number and bank account, once a tenant has them. -#}
+    {%- for line in tenant.details|default([]) %}<p class="print-label">{{ line }}</p>{% endfor %}
   </div>
   <div class="print-half print-right">
     <h1>{{ HEADING }}</h1>
@@ -203,6 +206,8 @@ _KINDS: Final[Mapping[str, str]] = {
     "money": "{{{{ money({}) }}}}",
     "number": "{{{{ {}|format_number(none) }}}}",
     "percent": "{{{{ percent({}) }}}}",
+    # The title of the linked record, never its id.
+    "link": "{{{{ titles[{}] }}}}",
     "exchange_rate": (
         "1 {{{{ doc.currency_code }}}} = {{{{ {}|format_number(none) }}}}"
         " {{{{ doc.base_currency }}}}"
@@ -227,9 +232,15 @@ def _written(item: Field, owner: str) -> str:
     return _KINDS[kind].format(value)
 
 
+def _has_value(item: Field, owner: str) -> str:
+    """Jinja: whether ``owner`` has the value of ``item`` and the reader may see it."""
+    value = f"{owner}.{item['field']}|default('')"
+    return f"{value} in titles" if item.get("kind") == "link" else f"{value} not in ('', none)"
+
+
 def _only_with_a_value(item: Field, text: str) -> str:
     """``text``, when the document has the value of ``item`` and shows it."""
-    condition = f"doc.{item['field']}|default('') not in ('', none)"
+    condition = _has_value(item, "doc")
     if item.get("kind") == "exchange_rate":
         condition += f" and {_FOREIGN_CURRENCY}"
     if "when" in item:
@@ -260,7 +271,11 @@ def _parties(layout: Layout) -> str:
     who = ""
     party = layout.get("party")
     if party is not None:
-        name: Field = {"label": party["label"], "field": party["field"]}
+        name: Field = {
+            "label": party["label"],
+            "field": party["field"],
+            "kind": party.get("kind", "text"),
+        }
         who = _only_with_a_value(
             name,
             f'<p class="print-label">{{{{ {party["label"]} }}}}</p>\n'
@@ -282,6 +297,9 @@ def _lines(table: Lines) -> str:
     for item in table["columns"]:
         name = f"has_{item['field']}"
         condition = f"lines|selectattr('{item['field']}', 'defined')|list|length > 0"
+        if item.get("kind") == "link":
+            values = f"lines|map(attribute='{item['field']}', default='')"
+            condition = f"{values}|select('in', titles)|list|length > 0"
         if "when" in item:
             condition = f"{item['when']} and {condition}"
         shown.append(f"{{%- set {name} = {condition} %}}\n")
@@ -289,9 +307,7 @@ def _lines(table: Lines) -> str:
         head.append(f"{{%- if {name} %}}<th{css}>{{{{ {item['label']} }}}}</th>{{% endif %}}\n")
         value = _written(item, "line")
         if item.get("kind") != "tax_rate":
-            value = (
-                f"{{% if line.{item['field']}|default('') not in ('', none) %}}{value}{{% endif %}}"
-            )
+            value = f"{{% if {_has_value(item, 'line')} %}}{value}{{% endif %}}"
         cells.append(f"{{%- if {name} %}}<td{css}>{value}</td>{{% endif %}}\n")
     title = f"<h2>{{{{ {table['title']} }}}}</h2>\n" if "title" in table else ""
     return (
@@ -309,7 +325,8 @@ def document_template(layout: Layout) -> str:
     taxes = layout.get("taxes")
     parts = [_MONEY, _PERCENT]
     if taxes is not None:
-        parts += [f"{{%- set taxes = doc.{taxes}|default([]) or [] -%}}\n", _TAX_RATE]
+        rows = f"doc.{taxes}|default([])|by_number('rate')"
+        parts += [f"{{%- set taxes = {rows} -%}}\n", _TAX_RATE]
     accent = "{{ (theme.colors|default({})).primary|default('currentcolor') }}"
     parts += [
         f'<div class="print-document" style="--print-accent: {accent}">\n',

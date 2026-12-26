@@ -74,7 +74,7 @@ from erp_core.i18n.formats import (
 from erp_core.i18n.formats import (
     format_time as _kernel_time,
 )
-from jinja2 import StrictUndefined, Undefined
+from jinja2 import StrictUndefined, Undefined, nodes
 from jinja2.exceptions import (
     SecurityError as JinjaSecurityError,
 )
@@ -90,6 +90,7 @@ from jinja2.exceptions import (
 from jinja2.exceptions import (
     UndefinedError as JinjaUndefinedError,
 )
+from jinja2.filters import make_attrgetter
 from jinja2.runtime import Context
 from jinja2.sandbox import SandboxedEnvironment
 
@@ -411,7 +412,9 @@ def barcode_svg(value: Any) -> Any:
     """
     from markupsafe import Markup  # Jinja2 dependency; child-safe.
 
-    text = "" if value is None else str(value)
+    if value is None:
+        return ""
+    text = str(value)
     encoded = text.encode("utf-8")
     if len(encoded) > _MAX_CODE_INPUT:
         raise TemplateRenderError(
@@ -468,7 +471,9 @@ def qrcode_svg(value: Any, ec: str = "M") -> Any:
     level = str(ec).upper() if isinstance(ec, str) else "M"
     if level not in _QR_ERROR_LEVELS:
         raise TemplateRenderError(f"qrcode() error correction {ec!r}: expected one of L, M, Q, H")
-    text = "" if value is None else str(value)
+    if value is None:
+        return ""
+    text = str(value)
     encoded = text.encode("utf-8")
     if len(encoded) > _MAX_CODE_INPUT:
         raise TemplateRenderError(
@@ -566,6 +571,8 @@ ALLOWED_FILTERS: Final[frozenset[str]] = frozenset(
         "format_currency",
         "barcode",
         "qrcode",
+        "blank",
+        "by_number",
     }
 )
 
@@ -632,7 +639,7 @@ def _checked_format(do_format: Any) -> Any:
     def wrapper(value: Any, *args: Any, **kwargs: Any) -> Any:
         if isinstance(value, str):
             _check_printf_widths(value, args or kwargs)
-        return do_format(value, *args, **kwargs)
+        return do_format(value, *_blank_inside(args), **_blank_inside(kwargs))
 
     return wrapper
 
@@ -743,6 +750,82 @@ def _check_repeat_operands(left: Any, right: Any) -> None:
         )
 
 
+def _blank(value: Any) -> Any:
+    """An empty value prints nothing; ``None`` is a word of Python."""
+    return "" if value is None else value
+
+
+def _blank_inside(values: Any) -> Any:
+    """The values of ``"%s" % values`` with every empty one as empty text."""
+    if isinstance(values, tuple):
+        return tuple(_blank(value) for value in values)
+    if isinstance(values, dict):
+        return {name: _blank(value) for name, value in values.items()}
+    return _blank(values)
+
+
+#: Filters that turn their value into text, where ``None`` would become a word.
+_TEXT_FILTERS: Final[tuple[str, ...]] = (
+    "capitalize",
+    "center",
+    "escape",
+    "forceescape",
+    "indent",
+    "lower",
+    "replace",
+    "string",
+    "striptags",
+    "title",
+    "trim",
+    "truncate",
+    "upper",
+    "urlencode",
+    "wordcount",
+    "wordwrap",
+)
+
+
+def _blank_as_text(text_filter: Any) -> Any:
+    """``text_filter`` with an empty value as empty text."""
+    # Some of Jinja's filters get their environment first.
+    place = 1 if hasattr(text_filter, "jinja_pass_arg") else 0
+
+    @functools.wraps(text_filter)
+    def checked(*args: Any, **more: Any) -> Any:
+        return text_filter(*args[:place], _blank(args[place]), *args[place + 1 :], **more)
+
+    return checked
+
+
+def _join_what_is_there(join: Any) -> Any:
+    """Jinja's ``join`` without the empty values and their separators."""
+
+    @functools.wraps(join)
+    def checked(eval_ctx: Any, value: Any, d: Any = "", attribute: Any = None) -> Any:
+        if attribute is not None:
+            value = map(make_attrgetter(eval_ctx.environment, attribute), value)
+        return join(eval_ctx, [item for item in value if item is not None], d)
+
+    return checked
+
+
+def _in_order(rows: Any, attribute: str) -> list[Any]:
+    """Rows by the number in ``attribute``; stored numbers are text, "27" before "5".
+
+    Rows without one come last (``{{ doc.taxes|by_number('rate') }}``).
+    """
+
+    def number(row: Any) -> tuple[bool, Decimal]:
+        value = row.get(attribute) if isinstance(row, Mapping) else None
+        try:
+            rate = Decimal(str(value))
+        except InvalidOperation:
+            return True, Decimal(0)
+        return (False, rate) if rate.is_finite() else (True, Decimal(0))
+
+    return sorted(rows or (), key=number)
+
+
 class _HardenedEnvironment(SandboxedEnvironment):
     """Jinja sandbox plus allocation guards (defence in depth).
 
@@ -755,6 +838,15 @@ class _HardenedEnvironment(SandboxedEnvironment):
 
     intercepted_binops: frozenset[str] = frozenset({"**", "*", "%"})
 
+    def _generate(self, source: nodes.Template, *args: Any, **more: Any) -> str:
+        """Let an empty value be nothing in ``a ~ b`` too; ``finalize`` sees only the result."""
+        for joined in source.find_all(nodes.Concat):
+            joined.nodes = [
+                nodes.Filter(part, "blank", [], [], None, None, lineno=part.lineno)
+                for part in joined.nodes
+            ]
+        return super()._generate(source, *args, **more)
+
     def call_binop(self, context: Context, operator: str, left: Any, right: Any) -> Any:
         """Check ``**``/``*``/``%`` before delegating to the operator table."""
         if operator == "**":
@@ -763,6 +855,7 @@ class _HardenedEnvironment(SandboxedEnvironment):
             _check_repeat_operands(left, right)
         elif operator == "%" and isinstance(left, str):
             _check_printf_widths(left, right)
+            right = _blank_inside(right)
         result = self.binop_table[operator](left, right)
         if operator == "**":
             _check_power_result(result)
@@ -819,6 +912,7 @@ def build_environment(locale: str | None = None) -> SandboxedEnvironment:
         undefined=StrictUndefined,
         enable_async=False,
         optimized=False,
+        finalize=_blank,
     )
     for name in list(env.filters.keys()):
         if name not in ALLOWED_FILTERS:
@@ -832,6 +926,11 @@ def build_environment(locale: str | None = None) -> SandboxedEnvironment:
     env.filters["qrcode"] = qrcode_svg
     env.filters["format"] = _checked_format(env.filters["format"])
     env.filters["indent"] = _checked_indent(env.filters["indent"])
+    for name in _TEXT_FILTERS:
+        env.filters[name] = _blank_as_text(env.filters[name])
+    env.filters["join"] = _join_what_is_there(env.filters["join"])
+    env.filters["blank"] = _blank
+    env.filters["by_number"] = _in_order
     for name in list(env.globals.keys()):
         if name not in ALLOWED_GLOBALS:
             del env.globals[name]

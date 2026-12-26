@@ -123,7 +123,26 @@ amount is a stored field. The snapshot leaves hidden fields out, and every value
 printed only when it is there, so a format needs no rights of its own. The tax rate
 of a line is looked up in the document's tax rows when the line stores none; where
 more than one row could be meant, the category is printed instead of a guess. The
-stylesheet must not use `>`, the sanitizer escapes it.
+stylesheet must not use `>`, the sanitizer escapes it. The letterhead prints the
+lines of `tenant.details` under the name of the tenant; nothing fills them until
+tenants have an address, a tax number and a bank account.
+
+### Linked records
+
+The snapshot holds the ids of linked records. `erp_printing.links` looks their
+titles up with `link_labels` of the SDK, for the fields of the document and of its
+table rows, as far as the person who prints may read the records. The titles are
+kept in `print_input` beside the documents (`{"rows", "titles"}`) and reach a
+template as `titles`. `shown_fields` gets an entry `field@digest@check` for every
+link field with a title: the digest is of the links **without** a title, and
+`may_still_see` refuses the file when there are others now. The check is of the
+titles, so a renamed customer does not reuse the finished PDF; it is four digits
+long so that it cannot confirm a guessed name after an anonymization.
+
+### Empty values
+
+`None` prints nothing, wherever the sandbox would turn it into text: in
+`{{ … }}`, `~`, `%`, `join` and the text filters. An undefined name still fails.
 
 The words are `printing.document.*` and `<module>.print.*` of the catalogs. A
 tenant's stored template is not changed by an update, but the texts and the
@@ -171,7 +190,9 @@ only). Both PDF backends resolve only `data:` image URIs.
 4. The handler claims the row (`queued → rendering`; a redelivery finds
    no `queued` row and renders nothing twice), renders HTML through
    the sandbox with the recorded version of the format, has a child process make
-   the PDF, PUTs the bytes to `t/{tenant}/printing/{job}/document.pdf`, and
+   the PDF, PUTs the bytes to `t/{tenant}/printing/{job}/document.pdf` with the
+   name of the download (`erp_printing.filenames`) as its `Content-Disposition`,
+   so the name is in no table and goes with the file, and
    ends the job (`end_print`), which also deletes its input.
 
 ### Every print ends
@@ -249,8 +270,8 @@ document. WeasyPrint's own log is switched off for the same reason.
 `GET .../jobs/{id}` serves the status; when done it includes a
 presigned GET URL (five minutes). Non-admins see only their own
 (`requested_by`) jobs. A finished job or batch is a 404 unless the caller may
-still read and print every document in it and read every field in
-`shown_fields` (`access.may_still_see`).
+still read and print every document in it, read every field in `shown_fields`,
+and read the linked records it names (`access.may_still_see`).
 
 Slice 1 adds: `GET .../formats/{id}/versions` and
 `POST .../formats/{id}/restore` (restore-as-new);

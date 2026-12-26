@@ -458,3 +458,66 @@ async def test_a_full_page_of_accents_fits() -> None:
         "{{ 'ű' * 1000 }}{{ '\\\\' * 1000 }}", {}, caller=CALLER, max_output=2000
     )
     assert len(html) == 2000
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "doc.phone",
+        "doc.phone|escape",
+        "doc.phone|forceescape",
+        "doc.phone|upper",
+        "doc.phone|lower",
+        "doc.phone|title",
+        "doc.phone|capitalize",
+        "doc.phone|trim",
+        "doc.phone|string",
+        "doc.phone|striptags",
+        "doc.phone|truncate(20)",
+        "doc.phone|wordwrap(20)",
+        "doc.phone|replace('a', 'b')",
+        "doc.phone|indent",
+        "doc.phone|urlencode",
+        "doc.phone|center(0)",
+        "doc.phone|barcode",
+        "doc.phone|qrcode",
+        "doc.phone|format_number",
+        "doc.phone|format_currency('EUR')",
+        "doc.phone|format_date",
+        "doc.phone|format_datetime",
+        "doc.phone|format_time",
+        "doc.phone ~ doc.phone",
+        "[doc.phone, doc.phone]|join(', ')",
+        "[doc, doc]|join(', ', attribute='phone')",
+        "'%s'|format(doc.phone)",
+        "'%s' % doc.phone",
+        "'%(phone)s' % doc",
+    ],
+)
+def test_an_empty_value_prints_nothing(expression: str) -> None:
+    """``None`` is a word of Python; it was printed for a customer without a phone."""
+    page = render_html("[{{ " + expression + " }}]", {"doc": {"phone": None}})
+    assert page == "[]"
+
+
+def test_empty_values_leave_the_others_alone() -> None:
+    context = {"doc": {"phone": None, "name": "<b>", "zero": 0, "no": False}}
+    source = (
+        "{{ 'T: ' ~ doc.phone ~ doc.name }} {{ [doc.phone, 'x', 'y']|join(', ') }}"
+        " {{ doc.zero }} {{ doc.no }} {{ doc.phone|default('-', true) }}"
+        " {{ '%s/%s'|format(doc.phone, doc.name) }}"
+        " {% if doc.phone is none %}none{% endif %}"
+    )
+    assert render_html(source, context) == "T: &lt;b&gt; x, y 0 False - /&lt;b&gt; none"
+
+
+def test_a_misspelled_field_in_a_joined_text_still_fails() -> None:
+    with pytest.raises(PrintTemplateError):
+        render_html("{{ 'a' ~ doc.phnoe }}", {"doc": {}})
+
+
+def test_rows_go_by_the_number_not_by_its_text() -> None:
+    rows = [{"rate": rate} for rate in ("0", "27", "5.00", None, "18", "x", "NaN")] + [{}]
+    source = "{% for row in rows|by_number('rate') %}{{ row.rate|default('?') }};{% endfor %}"
+    assert render_html(source, {"rows": rows}) == "0;5.00;18;27;;x;NaN;?;"
+    assert render_html(source, {"rows": None}) == ""

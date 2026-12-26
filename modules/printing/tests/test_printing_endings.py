@@ -522,7 +522,7 @@ async def test_the_file_of_a_worker_that_died_after_storing_is_deleted(shop: Sho
         settings,
         pdf_key(shop.tenant_id, UUID(left["job_id"])),
         b"%PDF",
-        content_type="application/pdf",
+        filename="print.pdf",
     )
     await _age(shop, minutes=WAIT_MINUTES + 1)
     await _clean_up(shop)
@@ -540,7 +540,7 @@ async def _failed_with_file(shop: Shop, *, batch: bool) -> tuple[str, str]:
         print_id = (await shop.render_batch(shop.admin, [customer_id], mode="zip"))["batch_id"]
         table, key = "printing.print_batch", batch_zip_key
     settings, stored_as = s3_settings_from_env(), key(shop.tenant_id, UUID(print_id))
-    store_file(settings, stored_as, b"file", content_type="application/pdf")
+    store_file(settings, stored_as, b"file", filename="print.pdf")
     await end_waiting(TenantConnection(shop.db, shop.tenant_id), tenant_id=shop.tenant_id)
     return print_id, table
 

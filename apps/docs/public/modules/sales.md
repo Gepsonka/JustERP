@@ -111,7 +111,9 @@ The module ships default print formats for quotations, sales orders and
 delivery notes where the Printing module is enabled (island rows the
 API refuses to delete — disable or copy them). Open a sales order and
 preview **Standard Sales Order** to render it to HTML; PDF rendering
-needs file storage configured, like every other format.
+needs file storage configured, like every other format. The formats name the
+customer, the items and the order for whoever may read those records: a seller
+without the role Stock User prints no items.
 
 ## Pricing
 

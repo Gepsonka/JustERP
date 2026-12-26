@@ -33,7 +33,8 @@ async def _dressed_format(shop: Shop) -> str:
 
 async def test_a_zip_holds_what_single_prints_make(shop: Shop) -> None:
     format_id = await _dressed_format(shop)
-    ids = [(await shop.customer(name))["id"] for name in ("Alma", "Barack", "Citrom")]
+    customers = [await shop.customer(name) for name in ("Alma", "Barack", "Citrom")]
+    ids, numbers = ([made[key] for made in customers] for key in ("id", "name"))
     single = []
     for document_id in ids:
         job = await shop.print(shop.admin, format_id, document_id)
@@ -45,7 +46,8 @@ async def test_a_zip_holds_what_single_prints_make(shop: Shop) -> None:
     with zipfile.ZipFile(io.BytesIO(stored)) as archive:
         names = archive.namelist()
         assert [archive.read(name) for name in names] == single
-    assert [name[:5] for name in names] == ["0001-", "0002-", "0003-"]
+    # The names of the records, without a double.
+    assert names == [f"Ügyfél {name}.pdf" for name in numbers]
     # And that is not because both lack something.
     for text in (b"Header Barack", b"Footer 0,50", b"First header Barack", b"First footer"):
         assert text in single[1]

@@ -31,7 +31,7 @@ FORMATS_SERVICE: Final = "printing.formats"
 _LINES: Final[dict[str, Any]] = {
     "field": "lines",
     "columns": [
-        {"label": "texts.item", "field": "item"},
+        {"label": "texts.item", "field": "item", "kind": "link"},
         {"label": "texts.quantity", "field": "qty", "kind": "number"},
         {"label": "texts.unit_price", "field": "rate", "kind": "money"},
         {
@@ -56,11 +56,14 @@ _TOTALS: Final[list[dict[str, Any]]] = [
     {"label": "texts.tax", "field": "tax_total", "kind": "money"},
     {"label": "texts.grand_total", "field": "grand_total", "kind": "money"},
 ]
+#: Links print the title of the record, for those who may read it.
+_CUSTOMER: Final = {"label": "texts.customer", "field": "customer", "kind": "link"}
 _NOTES: Final = {"label": "texts.notes", "field": "notes"}
 _STATUS: Final = {"label": "texts.status", "field": "status", "kind": "option"}
 
 QUOTATION_LAYOUT: Final[dict[str, Any]] = {
     "heading": "texts.quotation",
+    "party": _CUSTOMER,
     "facts": [{"label": "texts.valid_until", "field": "valid_until", "kind": "date"}, _STATUS],
     "lines": _LINES,
     "totals": _TOTALS,
@@ -69,6 +72,7 @@ QUOTATION_LAYOUT: Final[dict[str, Any]] = {
 
 ORDER_LAYOUT: Final[dict[str, Any]] = {
     "heading": "texts.sales_order",
+    "party": _CUSTOMER,
     "facts": [
         {"label": "texts.order_date", "field": "order_date", "kind": "date"},
         {"label": "texts.delivery_date", "field": "delivery_date", "kind": "date"},
@@ -81,9 +85,10 @@ ORDER_LAYOUT: Final[dict[str, Any]] = {
 
 DELIVERY_LAYOUT: Final[dict[str, Any]] = {
     "heading": "texts.delivery_note",
+    "party": _CUSTOMER,
     "facts": [
         {"label": "texts.date", "field": "posting_date", "kind": "date"},
-        {"label": "texts.sales_order", "field": "sales_order"},
+        {"label": "texts.sales_order", "field": "sales_order", "kind": "link"},
     ],
     "lines": _LINES,
     "totals": _TOTALS,

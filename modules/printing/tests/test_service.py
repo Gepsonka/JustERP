@@ -76,6 +76,7 @@ def test_template_context_shape() -> None:
         "document_version",
         "locale",
         "texts",
+        "titles",
     }
 
 
@@ -254,7 +255,7 @@ def test_upload_without_storage_is_actionable() -> None:
         endpoint_url="", access_key="", secret_key="", bucket="", region="us-east-1"
     )
     with pytest.raises(Exception, match="not configured"):
-        store_file(settings, "k", b"pdf", content_type="application/pdf")
+        store_file(settings, "k", b"pdf", filename="print.pdf")
 
 
 def test_a_silent_storage_is_asked_once_and_given_up(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -276,7 +277,7 @@ def test_a_silent_storage_is_asked_once_and_given_up(monkeypatch: pytest.MonkeyP
             region="us-east-1",
         )
         with pytest.raises(ReadTimeoutError):
-            files.store_file(settings, "k", b"pdf", content_type="application/pdf")
+            files.store_file(settings, "k", b"pdf", filename="print.pdf")
         silent.accept()[0].close()
         with pytest.raises(TimeoutError):
             silent.accept()

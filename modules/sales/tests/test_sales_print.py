@@ -96,6 +96,11 @@ async def test_sales_order_renders_to_html_preview(sales_tenants: dict[str, Any]
     assert order["name"] in html
     assert order["grand_total"] in html
     assert "50.00" in html
+    # The customer and the item by name; their ids are nothing for a customer.
+    assert "Print Co" in html
+    assert "Print widget" in html
+    assert order["customer"] not in html
+    assert order["lines"][0]["item"] not in html
 
 
 async def test_quotation_and_delivery_previews_render(sales_tenants: dict[str, Any]) -> None:
