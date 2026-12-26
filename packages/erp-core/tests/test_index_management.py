@@ -12,9 +12,10 @@ a test here that fails when the rule is removed:
   removed with the index; a drop refuses unmanaged names;
 - custom-field indexes: the field must be flagged ``in_filter`` (module
   field or the tenant's customization), the tenant must exist, the table
-  must be an active entity table, the per-tenant quota holds, over-long
-  names are refused; the statistics object goes with its last index; a
-  drop refuses unmanaged names and other tenants' indexes;
+  must be an active entity table, the per-tenant quota holds, also for
+  simultaneous requests; no other tenant's value is ever cast; a failure
+  leaves nothing behind; the statistics object goes with its last text
+  index; a drop refuses unmanaged names and other tenants' indexes;
 - the worker's orphan sweep keeps live indexes and drops orphaned ones;
   proposals are written once per pending candidate.
 
