@@ -755,8 +755,10 @@ function FormBody({
         variant="ghost"
         disabled={!isDirty}
         onClick={() => {
-          reset(initial);
-          // The values are plain attachment ids again: name the files anew.
+          // No argument: back to what the server last confirmed, which the
+          // form keeps as its defaults. `initial` lags behind a save.
+          reset();
+          // Files whose names could not be loaded get another try.
           setHydrateNonce((nonce) => nonce + 1);
         }}
       >

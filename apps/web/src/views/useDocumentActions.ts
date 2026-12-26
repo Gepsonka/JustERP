@@ -277,7 +277,7 @@ export function useDocumentActions({
   // content without moving `version`, e.g. a receipt completing its order
   // through raw SQL). A dirty form is never reset silently: foreign server
   // state raises the changed-on-server banner and keeps the user's edits,
-  // with Reload (via `onReload`/`adoptSaved`) as the way back. Echoes of
+  // with Reload (via `onReload`/`adoptSaved`) or Discard as the way back. Echoes of
   // our own saves, transitions and Reloads (content matches the baseline
   // `adoptSaved` recorded) only sync the version tracking and leave the
   // form alone. Only a clean form adopts foreign state silently, like the
@@ -291,6 +291,7 @@ export function useDocumentActions({
     // banner below; a clean one adopts the new state once the row is closed.
     if (rowOpen && !isDirty) return;
     const versionMoved = version !== syncedVersion.current;
+    const heldBack = lastServerDoc.current === undefined;
     lastServerDoc.current = doc;
     if (doc === undefined) {
       syncedVersion.current = version;
@@ -330,10 +331,10 @@ export function useDocumentActions({
     }
     if (isDirty) {
       // Someone else moved the server state under a dirty form: banner,
-      // keep the edits. The move is marked seen, but `currentVersion`
-      // stays stale so the next save 409s instead of silently overwriting
-      // their changes.
-      syncedVersion.current = version;
+      // keep the edits. `currentVersion` stays stale so the next save 409s
+      // instead of silently overwriting their changes. The document counts
+      // as not taken yet: once the form is clean (Discard), it is adopted.
+      lastServerDoc.current = undefined;
       setConflict(true);
       return;
     }
@@ -341,6 +342,8 @@ export function useDocumentActions({
     setCurrentVersion(version);
     setRetryAction(null);
     reset(documentValues(meta, doc));
+    // The banner asked to reload what is now on screen.
+    if (heldBack) setConflict(false);
     serverBaseline.current = content;
     const nextStatus = docStatusOf(doc);
     if (nextStatus !== null) setLifecycleStatus(nextStatus);
