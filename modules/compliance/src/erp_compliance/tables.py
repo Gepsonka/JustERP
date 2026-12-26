@@ -40,6 +40,7 @@ EXPORT_JOB = Table(
         "cancel_requested",
         "error",
         "expires_at",
+        "created_at",
         "updated_at",
         "finished_at",
     ),
@@ -56,6 +57,7 @@ ANONYMIZATION_RUN = Table(
         "cancel_requested",
         "result",
         "error",
+        "created_at",
         "updated_at",
         "expires_at",
         "finished_at",
@@ -71,6 +73,7 @@ ANONYMIZATION_LOG = Table(
         "document_id",
         "rows_affected",
         "fields",
+        "created_at",
     ),
 )
 
@@ -250,6 +253,8 @@ async def create_export_job(
             "params": params,
             "expires_at": expires_at,
             "max_downloads": max_downloads,
+            "created_at": NOW,
+            "updated_at": NOW,
         }
     )
     return _render(_as_export_row(row))
@@ -485,6 +490,8 @@ async def create_run(
             "requested_by": requested_by,
             "scope": scope,
             "expires_at": expires_at,
+            "created_at": NOW,
+            "updated_at": NOW,
         }
     )
     return _render(row)
@@ -638,6 +645,7 @@ async def log_execution(
             "document_id": document_id,
             "rows_affected": rows_affected,
             "fields": sorted(set(fields)),
+            "created_at": NOW,
         }
     )
 

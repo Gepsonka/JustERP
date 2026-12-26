@@ -18,6 +18,7 @@ import io
 import os
 import uuid
 from collections.abc import AsyncIterator
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -437,6 +438,11 @@ async def test_preview_suggests_mapping_and_dry_runs(seed: dict[str, Any]) -> No
 async def test_run_creates_rows_and_reports_progress(seed: dict[str, Any]) -> None:
     app = _app_for(seed["tenant_a"])
     job_id = (await _upload(app, CSV_TWO_ROWS, "widgets.csv")).json()["job"]["id"]
+    uploaded = (await _request(app, "GET", f"{IMPORT}/{job_id}")).json()
+    kept = datetime.fromisoformat(uploaded["expires_at"]) - datetime.fromisoformat(
+        uploaded["created_at"]
+    )
+    assert abs(kept - timedelta(days=limits.RESULT_TTL_DAYS)) < timedelta(minutes=1)
     run = await _request(
         app,
         "POST",

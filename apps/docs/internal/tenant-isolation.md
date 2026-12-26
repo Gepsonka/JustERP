@@ -203,8 +203,6 @@ sidecar's internal API (`erp_core.identity`).
   ([ADR 0013](adr/0013-generated-module-schemas.md)). A link to a module the
   linking one only `uses` is a plain `uuid` column, because the target may be
   absent. The engine validates every link in the tenant either way.
-  (Modules with hand-written migrations keep plain columns until part 2 of
-  issue #365.)
 - The audit actor is Python context of the engine transaction
   (`erp_core.kernel.audit`), never a session setting; it grants nothing.
 - Postgres holds one application role and no per-component grants

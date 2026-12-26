@@ -31,3 +31,7 @@ fields:
     type: link
     target: inventory.Warehouse
     label: Target warehouse
+
+checks:
+  - name: ck_stock_entry_line_qty_positive
+    expression: qty > 0

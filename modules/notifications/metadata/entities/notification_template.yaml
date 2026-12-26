@@ -37,8 +37,15 @@ fields:
     required: true
     in_list_view: true
     in_filter: true
+    column: { default: [in_app] }
 
   - name: link_entity
     type: data
     label: Default link entity
     in_list_view: true
+
+indexes:
+  # Hooks and workflows name a template by its key; a removed template keeps it.
+  - name: uq_notification_template_key
+    columns: [template_key]
+    unique: true

@@ -44,9 +44,9 @@ select ok(not has_table_privilege('public', 'accounting.fiscal_year',
   'public has no privileges on fiscal years');
 
 -- Business-key uniqueness (soft-deleted rows stay out).
-select has_index('accounting', 'account', 'uq_account_tenant_id_code',
+select has_index('accounting', 'account', 'uq_account_tenant_id_account_code',
   'account code uniqueness index exists');
-select has_index('accounting', 'fiscal_year', 'uq_fiscal_year_tenant_id_name',
+select has_index('accounting', 'fiscal_year', 'uq_fiscal_year_tenant_id_year_name',
   'fiscal year name uniqueness index exists');
 select has_index('accounting', 'fiscal_period', 'uq_fiscal_period_year_name',
   'fiscal period per-year uniqueness index exists');
@@ -70,8 +70,7 @@ select has_index('accounting', 'gl_entry_balance', 'uq_gl_entry_balance_dims',
   'balance cache dimension uniqueness index exists');
 
 -- Postgres is plain storage (epic #364): the business rules are module
--- write hooks, so the module adds no trigger of its own and no trigger
--- function (only the CHECK helper `is_finite_amount` remains).
+-- write hooks, so the module adds no trigger and no function.
 select ok(
   not exists (
     select 1 from pg_trigger t
@@ -88,9 +87,9 @@ select ok(
 select ok(
   not exists (
     select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-    where n.nspname = 'accounting' and p.prorettype = 'trigger'::regtype
+    where n.nspname = 'accounting'
   ),
-  'no accounting trigger functions');
+  'no accounting functions');
 
 -- Seed masters: a group with two leaves, an income account, one fiscal
 -- year and one open plus one closed period.

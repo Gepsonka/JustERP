@@ -25,7 +25,7 @@ import httpx
 import pytest
 import pytest_asyncio
 from erp_api.main import create_app
-from erp_api.resource import lifecycle
+from erp_api.resource import children, lifecycle
 from erp_core.data import insert
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
@@ -664,3 +664,62 @@ async def test_a_second_amend_waits_for_the_first(
         f"{document['name']}-1",
         f"{document['name']}-2",
     ]
+
+
+async def test_a_draft_whose_row_is_linked_is_409(order_seed: dict[str, Any]) -> None:
+    """A hand-written foreign key at a child row refuses the delete like any other link."""
+    app = _app_for(order_seed["member"])
+    document = await _create_order(app)
+    url = f"/api/v1/resource/{PARENT}/{document['id']}"
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        await admin.execute("CREATE TABLE t24.line_note (line uuid REFERENCES t24.order_line (id))")
+        try:
+            line_id = document["lines"][0]["id"]
+            await admin.execute("INSERT INTO t24.line_note VALUES ($1)", line_id)
+            refused = await _request(app, "DELETE", url, json={"version": document["version"]})
+        finally:
+            await admin.execute("DROP TABLE t24.line_note")
+    finally:
+        await admin.close()
+    assert refused.status_code == 409, refused.text
+    assert "other records still link to it" in refused.json()["detail"]
+    kept = await _request(app, "GET", url)
+    assert len(kept.json()["lines"]) == len(document["lines"]), kept.text
+
+
+async def test_a_delete_blocks_new_links_from_the_start(
+    order_seed: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A row about to go takes no new link: whoever adds one waits, then is refused.
+
+    With a weaker lock both could hold their part and deadlock on the rest.
+    """
+    app = _app_for(order_seed["member"])
+    document = await _create_order(app)
+    original = children._delete_child_rows
+    admin = await asyncpg.connect(ADMIN_DSN)
+    blocked: list[bool] = []
+
+    async def probing(*args: Any, **kwargs: Any) -> None:
+        try:
+            await admin.fetch(
+                "SELECT 1 FROM t24.shop_order WHERE id = $1 FOR KEY SHARE NOWAIT", document["id"]
+            )
+            blocked.append(False)
+        except asyncpg.LockNotAvailableError:
+            blocked.append(True)
+        await original(*args, **kwargs)
+
+    monkeypatch.setattr(lifecycle, "_delete_child_rows", probing)
+    try:
+        deleted = await _request(
+            app,
+            "DELETE",
+            f"/api/v1/resource/{PARENT}/{document['id']}",
+            json={"version": document["version"]},
+        )
+    finally:
+        await admin.close()
+    assert deleted.status_code == 204, deleted.text
+    assert blocked == [True]

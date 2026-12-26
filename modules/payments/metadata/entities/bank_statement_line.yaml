@@ -79,8 +79,25 @@ fields:
     type: currency
     label: Matched amount
     read_only: true
+    column: { default: 0 }
 
   - name: fingerprint
     type: data
     label: Fingerprint
     description: Stable hash of the statement row (import idempotency)
+    column: { nullable: false } # not `required`: a hook computes it for a manual line
+
+checks:
+  - name: ck_bank_statement_line_amount
+    expression: amount <> 0 AND abs(amount) < 10000000000000000
+  - name: ck_bank_statement_line_matched
+    expression: matched_amount >= 0 AND matched_amount <= abs(amount)
+
+indexes:
+  # The same row of a file is imported once.
+  - name: uq_bank_statement_line_fingerprint
+    columns: [bank_account, fingerprint]
+    unique: true
+    where: deleted_at IS NULL
+  - name: ix_bank_statement_line_status
+    columns: [statement, status]

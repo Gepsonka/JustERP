@@ -123,46 +123,22 @@ async def tenant_user_ids(admin: asyncpg.Connection, tenant_id: UUID) -> list[UU
 
 
 async def cleanup_tenant(admin: asyncpg.Connection, tenant_id: UUID, user_ids: list[UUID]) -> None:
-    """Delete everything a test seeded for one tenant.
-
-    Ledger rows (``stock_ledger_entry``) stay: the kernel's ledger rule
-    refuses DELETE, by design (§20). Submitted
-    and cancelled purchasing documents (and their lines) stay too: the
-    lifecycle guards freeze them, so only drafts delete. Everything left
-    behind is tenant-scoped and the tenant itself is deleted, so nothing
-    leaks across tests; the private stack is dropped with the ticket
-    anyway.
-    """
-    await admin.execute(
-        "DELETE FROM purchasing.purchase_receipt_line l USING purchasing.purchase_receipt e"
-        " WHERE l.tenant_id = $1 AND l.parent_id = e.id AND e.docstatus = 0",
-        tenant_id,
-    )
-    await admin.execute(
-        "DELETE FROM purchasing.purchase_receipt WHERE tenant_id = $1 AND docstatus = 0",
-        tenant_id,
-    )
-    await admin.execute(
-        "DELETE FROM purchasing.purchase_order_line l USING purchasing.purchase_order e"
-        " WHERE l.tenant_id = $1 AND l.parent_id = e.id AND e.docstatus = 0",
-        tenant_id,
-    )
-    await admin.execute(
-        "DELETE FROM purchasing.purchase_order WHERE tenant_id = $1 AND docstatus = 0",
-        tenant_id,
-    )
-    for table in ("supplier",):
-        await admin.execute(f"DELETE FROM purchasing.{table} WHERE tenant_id = $1", tenant_id)
-    await admin.execute(
-        "DELETE FROM inventory.stock_entry_line l USING inventory.stock_entry e"
-        " WHERE l.tenant_id = $1 AND l.parent_id = e.id AND e.docstatus = 0",
-        tenant_id,
-    )
-    await admin.execute(
-        "DELETE FROM inventory.stock_entry WHERE tenant_id = $1 AND docstatus = 0", tenant_id
-    )
-    for table in ("item", "warehouse"):
-        await admin.execute(f"DELETE FROM inventory.{table} WHERE tenant_id = $1", tenant_id)
+    """Delete everything a test seeded for one tenant, linking rows before what they link to."""
+    for table in (
+        "purchasing.purchase_receipt_line",
+        "purchasing.purchase_receipt",
+        "purchasing.purchase_order_line",
+        "purchasing.purchase_order",
+        "purchasing.supplier",
+        "inventory.stock_ledger_entry",
+        "inventory.stock_ledger_entry_balance",
+        "inventory.reorder_state",
+        "inventory.stock_entry_line",
+        "inventory.stock_entry",
+        "inventory.item",
+        "inventory.warehouse",
+    ):
+        await admin.execute(f"DELETE FROM {table} WHERE tenant_id = $1", tenant_id)
     await admin.execute("DELETE FROM core.naming_counter WHERE tenant_id = $1", tenant_id)
     await admin.execute("DELETE FROM events.outbox WHERE tenant_id = $1", tenant_id)
     await admin.execute("DELETE FROM meta.tenant_module WHERE tenant_id = $1", tenant_id)

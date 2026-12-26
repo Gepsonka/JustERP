@@ -43,3 +43,8 @@ fields:
     label: Seeded
     read_only: true
     description: True for the rows this pack seeds on install
+
+indexes:
+  - name: ux_tax_hu_category_code
+    columns: [{ expression: lower(code) }]
+    unique: true

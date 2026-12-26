@@ -21,6 +21,11 @@ VALID: dict[str, Any] = {
         {"name": "ref", "type": "link", "target": "shop.Doc", "on_delete": "set_null"},
         {"name": "total", "type": "currency", "column": {"default": 0, "nullable": True}},
         {"name": "code", "type": "data", "column": {"default": None}},
+        {"name": "ref_id", "type": "data", "column": {"type": "uuid"}},
+    ],
+    "internal_columns": [
+        {"name": "blob", "type": "binary"},
+        {"name": "state", "type": "select", "options": {"choices": ["a"]}, "default": "a"},
     ],
     "checks": [{"name": "ck_doc_total", "expression": "total >= 0"}],
     "indexes": [
@@ -55,6 +60,12 @@ def _field(**extra: Any) -> dict[str, Any]:
         (_field(on_delete="ignore"), "fields/0/on_delete: 'ignore' is not one of"),
         (_field(column={"nulable": True}), "'nulable' was unexpected"),
         (_field(column={"nullable": "yes"}), "fields/0/column/nullable: 'yes' is not of type"),
+        (_field(column={"type": "text"}), "fields/0/column/type: 'text' is not one of"),
+        ({"internal_columns": [{"name": "a", "type": "table"}]}, "'table' is not one of"),
+        (
+            {"internal_columns": [{"name": "a", "type": "data", "label": "A"}]},
+            "'label' was unexpected",
+        ),
         ({"checks": [{"name": "ck_x"}]}, "'expression' is a required property"),
         ({"checks": [{"name": "positive", "expression": "a"}]}, "checks/0/name: 'positive'"),
         ({"indexes": [{"name": "ix_x"}]}, "'columns' is a required property"),

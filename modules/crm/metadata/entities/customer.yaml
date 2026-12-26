@@ -1,7 +1,6 @@
 # yaml-language-server: $schema=../../../../schemas/entity.schema.json
 # Customer: promoted company/person master record (issue #47).
-# Tenant-scoped like every CRM entity; the audit trigger and tenant key come
-# from core.create_entity_table via the module migrations. Ownership is
+# Tenant-scoped like every CRM entity. Ownership is
 # the standard `owner_id` column: Sales User write grants are `if_owner`
 # (permissions.yaml), so sellers edit only their own customers.
 entity: Customer

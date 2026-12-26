@@ -2,6 +2,148 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "JustERP entity metadata",
   "type": "object",
+  "definitions": {
+    "column": {
+      "type": "object",
+      "description": "A column that is not a field: the engine never shows, filters or writes it (ADR 0013)",
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z_][a-z0-9_]*$",
+          "maxLength": 63
+        },
+        "type": {
+          "enum": [
+            "data",
+            "text",
+            "long_text",
+            "rich_text",
+            "select",
+            "multi_select",
+            "int",
+            "decimal",
+            "currency",
+            "percent",
+            "quantity",
+            "check",
+            "date",
+            "datetime",
+            "time",
+            "link",
+            "json",
+            "uuid",
+            "uuid_list",
+            "binary"
+          ],
+          "description": "A stored field type, or 'uuid' (an id without a foreign key), 'uuid_list' or 'binary'"
+        },
+        "description": {
+          "type": "string"
+        },
+        "required": {
+          "type": "boolean",
+          "default": false
+        },
+        "default": {
+          "description": "Column default; the column is then NOT NULL"
+        },
+        "options": {
+          "type": "object",
+          "properties": {
+            "choices": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1
+            }
+          },
+          "required": ["choices"],
+          "additionalProperties": false
+        },
+        "target": {
+          "type": "string",
+          "description": "For 'link': an entity (module.Entity), or a table this module declares (module.table)"
+        },
+        "on_delete": {
+          "enum": ["restrict", "cascade", "set_null"],
+          "default": "restrict",
+          "description": "What deleting the linked record does (ADR 0013): refuse it, delete this row too, or clear the field. Only for links with a database foreign key (own module, kernel, 'depends')."
+        }
+      },
+      "required": ["name", "type"],
+      "additionalProperties": false
+    },
+    "checks": {
+      "type": "array",
+      "description": "CHECK constraints over the row's own columns (ADR 0013)",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^ck_[a-z0-9_]+$",
+            "maxLength": 63
+          },
+          "expression": {
+            "type": "string",
+            "minLength": 1,
+            "description": "SQL condition over the row's own columns with built-in functions only. Write keywords in upper case: the text is copied into the migration, which sqlfluff lints"
+          }
+        },
+        "required": ["name", "expression"],
+        "additionalProperties": false
+      }
+    },
+    "indexes": {
+      "type": "array",
+      "description": "Extra indexes; every one starts with tenant_id, which is not listed (ADR 0013)",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^(ix|uq|ux)_[a-z0-9_]+$",
+            "maxLength": 63
+          },
+          "columns": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": ["string", "object"],
+              "minLength": 1,
+              "description": "A column name, or a mapping with either 'column' or 'expression'",
+              "properties": {
+                "column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "expression": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "descending": {
+                  "type": "boolean"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "unique": {
+            "type": "boolean",
+            "default": false
+          },
+          "where": {
+            "type": "string",
+            "minLength": 1,
+            "description": "SQL condition of a partial index"
+          }
+        },
+        "required": ["name", "columns"],
+        "additionalProperties": false
+      }
+    }
+  },
   "properties": {
     "entity": {
       "type": "string"
@@ -176,6 +318,10 @@
               "nullable": {
                 "type": "boolean",
                 "description": "Whether the column accepts NULL (default: only without 'required' and without a default)"
+              },
+              "type": {
+                "enum": ["uuid"],
+                "description": "Column type instead of the field type's own: a 'data' field that holds a record id"
               }
             },
             "minProperties": 1,
@@ -185,74 +331,18 @@
         "additionalProperties": false
       }
     },
-    "checks": {
+    "internal_columns": {
       "type": "array",
-      "description": "CHECK constraints over the row's own columns (ADR 0013)",
+      "description": "Columns of the table that no user sees and only the module's own code uses",
       "items": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string",
-            "pattern": "^ck_[a-z0-9_]+$",
-            "maxLength": 63
-          },
-          "expression": {
-            "type": "string",
-            "minLength": 1,
-            "description": "SQL condition over the row's own columns with built-in functions only. Write keywords in upper case: the text is copied into the migration, which sqlfluff lints"
-          }
-        },
-        "required": ["name", "expression"],
-        "additionalProperties": false
+        "$ref": "#/definitions/column"
       }
     },
+    "checks": {
+      "$ref": "#/definitions/checks"
+    },
     "indexes": {
-      "type": "array",
-      "description": "Extra indexes; every one starts with tenant_id, which is not listed (ADR 0013)",
-      "items": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string",
-            "pattern": "^(ix|uq|ux)_[a-z0-9_]+$",
-            "maxLength": 63
-          },
-          "columns": {
-            "type": "array",
-            "minItems": 1,
-            "items": {
-              "type": ["string", "object"],
-              "minLength": 1,
-              "description": "A column name, or a mapping with either 'column' or 'expression'",
-              "properties": {
-                "column": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "expression": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "descending": {
-                  "type": "boolean"
-                }
-              },
-              "additionalProperties": false
-            }
-          },
-          "unique": {
-            "type": "boolean",
-            "default": false
-          },
-          "where": {
-            "type": "string",
-            "minLength": 1,
-            "description": "SQL condition of a partial index"
-          }
-        },
-        "required": ["name", "columns"],
-        "additionalProperties": false
-      }
+      "$ref": "#/definitions/indexes"
     },
     "is_child": {
       "type": "boolean",
