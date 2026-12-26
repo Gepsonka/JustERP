@@ -252,6 +252,40 @@ describe("<ListView> tree filters (issue #263)", () => {
   });
 });
 
+describe("<ListView> filter on an id (issue #501)", () => {
+  it("finds the exact id instead of a part of it", async () => {
+    const id = "01a2b3f6-aacb-72ea-8a06-b47ec7c62c57";
+    server.use(
+      ...fakeBackend(ENTITY, {
+        meta: {
+          ...customerMeta,
+          fields: [
+            ...customerMeta.fields,
+            { name: "source_id", type: "data", label: "Source", in_filter: true, holds_id: true },
+          ],
+        },
+        listView: customerListView,
+        records: customerRecords.map((record, index) => ({
+          ...record,
+          source_id: index === 0 ? id : `${id}-longer`,
+        })),
+      }),
+    );
+    const user = userEvent.setup();
+    renderWithProviders(<ListView entity={ENTITY} />);
+    await screen.findByText("Acme");
+    const rows = screen.getAllByRole("row").length;
+
+    await user.type(screen.getByLabelText("Source"), id);
+
+    // The heading and the one record.
+    await waitFor(() => {
+      expect(screen.getAllByRole("row")).toHaveLength(2);
+    });
+    expect(rows).toBeGreaterThan(2);
+  });
+});
+
 describe("<ListView> list toolbar slot (issue #223)", () => {
   it("shows no Import or Export without a contributing module", async () => {
     useBackend();

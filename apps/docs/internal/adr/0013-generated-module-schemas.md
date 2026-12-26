@@ -29,7 +29,9 @@ create tables.
 2. **What fields cannot say is declared next to them.** An entity may list
    `checks` and `indexes` (partial, unique, descending, on an expression), and
    a field may carry a `column` block (`default`, `nullable`, `type: uuid`)
-   where the database differs from the form. A column users may see is a
+   where the database differs from the form. `type: uuid` is for the id of a
+   record that `link` cannot name; `line_of` next to it says which document's
+   line it is, and every save checks that. A column users may see is a
    field, `read_only` when only the server fills it; one they may not see is
    listed under the entity's `internal_columns`. A table that is no entity (a
    job record, a log, a secret) is declared in `metadata/tables/<name>.yaml`,

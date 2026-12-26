@@ -140,7 +140,7 @@ async def _readable_lines(
 ) -> dict[UUID, UUID]:
     """The document of each wanted line that the caller may read.
 
-    Nothing when the module that owns the lines is not there for this tenant.
+    Nothing when the module that owns the lines is not installed.
     """
     if not wanted:
         return {}

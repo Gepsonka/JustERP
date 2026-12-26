@@ -2,13 +2,24 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 from collections.abc import Callable
 from decimal import Decimal
 from typing import Any
+from uuid import UUID, uuid4
 
 import pytest
-from erp_core.testing import ID_SPELLINGS
-from invoicing_helpers import api_request, app_for, submit_doc
+from erp_core.testing import ID_SPELLINGS, hold_rows
+from invoicing_helpers import (
+    admin_dsn,
+    api_request,
+    app_for,
+    connect_admin,
+    create_doc,
+    patch_doc,
+    submit_doc,
+)
 from test_invoicing_overbilling import (
     PURCHASE_INVOICE,
     SALES_INVOICE,
@@ -27,6 +38,9 @@ pytestmark = pytest.mark.db
 PURCHASE_ROLES = ("Tenant Admin", "Purchase User", "Purchase Manager", "Director")
 
 spelled = pytest.mark.parametrize("spell", ID_SPELLINGS.values(), ids=ID_SPELLINGS)
+
+
+HOLD_ORDER_LINES = "SELECT id FROM sales.sales_order_line WHERE id = $1 FOR UPDATE"
 
 
 async def _make(app: Any, source: str, source_id: str, **body: Any) -> Any:
@@ -137,3 +151,110 @@ async def test_a_broken_link_cannot_block_its_order(sales_tenant: dict[str, Any]
         "lines[0].delivery_note_line"
     ]
     assert made.status_code == 201, made.text
+
+
+def _typed(line: str, qty: str = "6", **header: Any) -> dict[str, Any]:
+    """An invoice written by hand for an order line."""
+    return {
+        "customer": "ACME",
+        "posting_date": "2026-02-10",
+        "lines": [{"item": "OB widget", "qty": qty, "rate": "50", "sales_order_line": line}],
+        **header,
+    }
+
+
+async def _post(app: Any, values: dict[str, Any]) -> Any:
+    return await api_request(app, "POST", f"/api/v1/resource/{SALES_INVOICE}", json=values)
+
+
+async def test_two_spellings_at_once_bill_the_line_once(sales_tenant: dict[str, Any]) -> None:
+    """Whoever comes second waits for the first and sees what it billed."""
+    app = app_for(sales_tenant["users"]["admin"], ("Tenant Admin",))
+    order = await _sales_order(app, await _sales_masters(app), qty="10")
+    line = order["lines"][0]["id"]
+
+    async with hold_rows(admin_dsn(), HOLD_ORDER_LINES, UUID(line)) as queue:
+        typed = asyncio.create_task(_post(app, _typed(line.upper(), sales_order=order["id"])))
+        await queue.waiting(1)
+        made = asyncio.create_task(_make(app, "sales-orders", order["id"]))
+        await queue.waiting(2)
+    first, second = await asyncio.wait_for(asyncio.gather(typed, made), timeout=30)
+
+    assert (first.status_code, second.status_code) == (201, 201), (first.text, second.text)
+    rest = await api_request(
+        app, "GET", f"/api/v1/resource/{SALES_INVOICE}/{second.json()['invoice']['id']}"
+    )
+    assert [Decimal(row["qty"]) for row in rest.json()["lines"]] == [4]
+
+
+async def test_two_spellings_submitted_at_once(sales_tenant: dict[str, Any]) -> None:
+    app = app_for(sales_tenant["users"]["admin"], ("Tenant Admin",))
+    order = await _sales_order(app, await _sales_masters(app), qty="10")
+    line = order["lines"][0]["id"]
+    drafts = [
+        await create_doc(app, SALES_INVOICE, _typed(spell(line), sales_order=order["id"]))
+        for spell in (ID_SPELLINGS["capitals"], ID_SPELLINGS["no-dashes"])
+    ]
+
+    async with hold_rows(admin_dsn(), HOLD_ORDER_LINES, UUID(line)) as queue:
+        sent = asyncio.gather(*(submit_doc(app, SALES_INVOICE, draft) for draft in drafts))
+        await queue.waiting(2)
+    responses = await asyncio.wait_for(sent, timeout=30)
+
+    # Drafts count as well, so neither of two drafts for 6 of 10 goes through.
+    assert [response.status_code for response in responses] == [400, 400]
+    assert all("over-bills" in response.text for response in responses)
+
+
+async def test_a_hidden_order_is_not_given_away(sales_tenant: dict[str, Any]) -> None:
+    """Without a linked order as well: its line is refused like one that does not exist."""
+    app = app_for(sales_tenant["users"]["admin"], ("Tenant Admin",))
+    order = await _sales_order(app, await _sales_masters(app), qty="10")
+    line = order["lines"][0]["id"]
+    draft = await create_doc(app, SALES_INVOICE, _typed(line))
+    mine = await create_doc(app, "crm.Customer", {"customer_name": "Only this one"})
+    clerk = sales_tenant["users"]["clerk"]
+    admin = await connect_admin()
+    try:
+        await admin.execute(
+            "INSERT INTO core.user_permission (tenant_id, user_id, entity_key, value)"
+            " VALUES ($1, $2, 'crm.Customer', $3)",
+            clerk["tenant_id"],
+            clerk["user_id"],
+            mine["id"],
+        )
+    finally:
+        await admin.close()
+    restricted = app_for(clerk, ("Tenant Admin",))
+
+    hidden = await _post(restricted, _typed(line))
+    linked = await _post(restricted, _typed(line, sales_order=order["id"]))
+    missing = await _post(restricted, _typed(str(uuid4())))
+
+    assert [response.status_code for response in (hidden, linked, missing)] == [400, 400, 400]
+    assert hidden.json() == linked.json() == missing.json()
+    # What the draft already bills is no reason to refuse other changes to it.
+    row = {name: draft["lines"][0][name] for name in ("id", "item", "rate", "sales_order_line")}
+    edited = await patch_doc(restricted, SALES_INVOICE, draft, {"lines": [{**row, "qty": "5"}]})
+    assert edited.status_code == 200, edited.text
+
+
+async def test_lists_find_the_invoices_of_an_order(sales_tenant: dict[str, Any]) -> None:
+    app = app_for(sales_tenant["users"]["admin"], ("Tenant Admin",))
+    order = await _sales_order(app, await _sales_masters(app), qty="10")
+    invoice = await create_doc(
+        app, SALES_INVOICE, _typed(order["lines"][0]["id"], sales_order=order["id"].upper())
+    )
+
+    found = await api_request(
+        app,
+        "GET",
+        f"/api/v1/resource/{SALES_INVOICE}",
+        params={
+            "filters": json.dumps({"field": "sales_order", "op": "=", "value": order["id"]}),
+            "order_by": "-modified_at",
+        },
+    )
+
+    assert found.status_code == 200, found.text
+    assert [row["id"] for row in found.json()["items"]] == [invoice["id"]]

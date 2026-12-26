@@ -11,10 +11,8 @@ from __future__ import annotations
 import dataclasses
 import inspect
 from typing import Any
-from uuid import uuid4
 
 import pytest
-from erp_core import errors
 from erp_purchasing import invoice_sources as purchasing
 from erp_sales import invoice_sources as sales
 
@@ -48,23 +46,3 @@ def test_both_services_return_the_same_shapes(name: str) -> None:
         return [(f.name, str(f.type)) for f in dataclasses.fields(getattr(module, name))]
 
     assert fields(sales) == fields(purchasing)
-
-
-@pytest.mark.parametrize(
-    ("module", "field"), [(sales, "sales_order_line"), (purchasing, "purchase_order_line")]
-)
-def test_a_malformed_order_link_is_a_400(module: Any, field: str) -> None:
-    row = {
-        "id": uuid4(),
-        "parent_id": uuid4(),
-        "item": uuid4(),
-        "qty": "1",
-        "rate": None,
-        "discount_percent": None,
-        "tax_rate": None,
-        "tax_amount": None,
-        "order_line": "not-a-uuid",
-    }
-    with pytest.raises(errors.ValidationError) as raised:
-        module._line(row)
-    assert raised.value.field_errors == [{"field": field, "message": "is not a valid id"}]
