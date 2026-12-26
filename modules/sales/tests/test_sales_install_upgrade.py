@@ -197,6 +197,6 @@ async def test_upgrade_reruns_cleanly_with_data(install_tenant: dict[str, Any]) 
                 " WHERE module = 'sales' ORDER BY filename"
             )
         ]
-        assert applied == ["0001_init.sql"]
+        assert applied == ["0001_init.sql", "0002_delivery_line_amounts.sql"]
     finally:
         await admin.close()

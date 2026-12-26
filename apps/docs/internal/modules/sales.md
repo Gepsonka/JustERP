@@ -61,6 +61,14 @@ stored and persist line amounts plus header totals with the same
 connection. Raising rolls the write back, so a refused document leaves
 no trace.
 
+Lines are priced by `erp_core.line_amounts`, which invoicing uses as well,
+so an order, its delivery notes and its invoices show the same figures. A
+delivery note line that is on its order line's terms takes its share of the
+order line (`_OrderShares`): what is delivered so far less what earlier
+notes took. It stores `discount_amount` and `tax_amount` next to `amount`,
+because a share cannot be calculated again from the line alone; invoices
+made from the note use them.
+
 Server-managed fields keep their integrity through guards instead: `status` (Sales Order) and
 `stock_entry` (Delivery Note) reset on insert (so amendments start clean)
 and refuse client edits on update, while the hooks move them through raw SQL.

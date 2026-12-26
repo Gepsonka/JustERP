@@ -12,43 +12,25 @@ after every create and update, when the child rows are in the database.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from decimal import ROUND_DOWN, ROUND_HALF_EVEN, ROUND_HALF_UP, ROUND_UP, Decimal
+from decimal import Decimal
 from typing import Any, Final
+
+from erp_core.line_amounts import NOTHING, LineAmounts, price_amounts
 
 __all__ = [
     "DEFAULT_DECIMAL_PLACES",
     "DEFAULT_ROUNDING",
-    "ROUNDINGS",
-    "LineTotals",
     "Totals",
     "compute_totals",
     "price_line",
-    "round_money",
+    "sum_amounts",
 ]
 
 #: Fallback rounding when ``masterdata.currency`` is unavailable (§9.12).
 DEFAULT_DECIMAL_PLACES: Final = 2
 DEFAULT_ROUNDING: Final = "half_up"
-
-#: Rounding rule names stored on ``masterdata.Currency.rounding``.
-ROUNDINGS: Final = {
-    "half_up": ROUND_HALF_UP,
-    "half_even": ROUND_HALF_EVEN,
-    "up": ROUND_UP,
-    "down": ROUND_DOWN,
-}
-
-
-@dataclass(frozen=True, slots=True)
-class LineTotals:
-    """One priced line: the rounded base, discount, tax and amount."""
-
-    base: Decimal
-    discount: Decimal
-    tax: Decimal
-    amount: Decimal
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,38 +41,6 @@ class Totals:
     discount_total: Decimal
     tax_total: Decimal
     grand_total: Decimal
-
-
-def round_money(
-    amount: Decimal,
-    *,
-    decimal_places: int = DEFAULT_DECIMAL_PLACES,
-    rounding: str = DEFAULT_ROUNDING,
-) -> Decimal:
-    """Round ``amount`` to ``decimal_places`` with the ``rounding`` rule.
-
-    ``rounding`` is one of ``half_up`` (default), ``half_even``, ``up``
-    (away from zero) or ``down`` (toward zero) — the values stored on
-    ``masterdata.Currency.rounding``. Amounts never pass through float:
-    anything that is not already a :class:`Decimal` is rejected.
-    """
-    if not isinstance(amount, Decimal):
-        raise ValueError(f"Invalid amount {amount!r}: pass Decimal, never float.")
-    if (
-        not isinstance(decimal_places, int)
-        or isinstance(decimal_places, bool)
-        or not 0 <= decimal_places <= 6
-    ):
-        raise ValueError(
-            f"Invalid decimal_places {decimal_places!r}: expected an int between 0 and 6."
-        )
-    try:
-        mode = ROUNDINGS[rounding]
-    except KeyError as exc:
-        raise ValueError(
-            f"Invalid rounding {rounding!r}: expected one of {sorted(ROUNDINGS)}."
-        ) from exc
-    return amount.quantize(Decimal(1).scaleb(-decimal_places), rounding=mode)
 
 
 def _percent(value: Any, *, field: str, where: str) -> Decimal:
@@ -121,8 +71,8 @@ def price_line(
     where: str = "lines[?]",
     decimal_places: int = DEFAULT_DECIMAL_PLACES,
     rounding: str = DEFAULT_ROUNDING,
-) -> LineTotals:
-    """Price one line: base, discount, tax and amount, each rounded.
+) -> LineAmounts:
+    """Price one line: gross, discount and tax, each rounded.
 
     ``line`` carries ``qty`` (> 0), ``rate`` and the optional
     ``discount_percent`` / ``tax_rate`` percents (0-100). Every step
@@ -143,15 +93,25 @@ def price_line(
         line.get("discount_percent", 0), field="discount_percent", where=where
     )
     tax_rate = _percent(line.get("tax_rate", 0), field="tax_rate", where=where)
-    base = round_money(qty * rate, decimal_places=decimal_places, rounding=rounding)
-    discount = round_money(
-        base * discount_percent / Decimal(100), decimal_places=decimal_places, rounding=rounding
+    return price_amounts(
+        qty,
+        rate,
+        discount_percent=discount_percent,
+        tax_rate=tax_rate,
+        places=decimal_places,
+        rounding=rounding,
     )
-    taxable = base - discount
-    tax = round_money(
-        taxable * tax_rate / Decimal(100), decimal_places=decimal_places, rounding=rounding
+
+
+def sum_amounts(lines: Iterable[LineAmounts]) -> Totals:
+    """Sum priced lines into the header totals (exact sums)."""
+    total = sum(lines, NOTHING)
+    return Totals(
+        subtotal=total.gross,
+        discount_total=total.discount,
+        tax_total=total.tax,
+        grand_total=total.total,
     )
-    return LineTotals(base=base, discount=discount, tax=tax, amount=taxable + tax)
 
 
 def compute_totals(
@@ -160,22 +120,8 @@ def compute_totals(
     decimal_places: int = DEFAULT_DECIMAL_PLACES,
     rounding: str = DEFAULT_ROUNDING,
 ) -> Totals:
-    """Sum rounded line totals into the header totals (exact sums)."""
-    subtotal = Decimal(0)
-    discount_total = Decimal(0)
-    tax_total = Decimal(0)
-    grand_total = Decimal(0)
-    for index, line in enumerate(lines):
-        priced = price_line(
-            line, where=f"lines[{index}]", decimal_places=decimal_places, rounding=rounding
-        )
-        subtotal += priced.base
-        discount_total += priced.discount
-        tax_total += priced.tax
-        grand_total += priced.amount
-    return Totals(
-        subtotal=subtotal,
-        discount_total=discount_total,
-        tax_total=tax_total,
-        grand_total=grand_total,
+    """Price every line and sum the header totals."""
+    return sum_amounts(
+        price_line(line, where=f"lines[{index}]", decimal_places=decimal_places, rounding=rounding)
+        for index, line in enumerate(lines)
     )
