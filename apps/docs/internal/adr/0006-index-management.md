@@ -97,11 +97,16 @@ plus the worker's daily maintenance job, which only _proposes_ candidates
 created on the request path: index builds take locks and blow up tail
 latency if done inline.
 
-- Naming: `<table>_cf_<field>_<tenant8>` where `<tenant8>` is the first 8
-  hex digits of the tenant id (e.g. `customer_cf_tier_a1b2c3d4`). Names over
-  the 63-byte identifier limit are rejected with a clear error so the name
-  stays human-attributable; per-field column indexes (engine-internal) use
-  deterministic hash truncation instead.
+- Naming: `<readable>_<digest>_<tenant32>`, for example
+  `customer_cf_tier_0f3c9a1b2d_a1b2c3d4e5f67890abcdef1234567890` (the digest
+  is made up here). `<tenant32>` is the whole tenant id: ids are time-ordered,
+  so a shortened one is the same for tenants created close together (#455).
+  `<readable>` is `<table>_cf_<field>` cut to 19 characters, and `<digest>`
+  (10 hex digits of SHA-256) tells apart table and field pairs that read the
+  same after that. The engine finds an index through `core.managed_index` by
+  tenant, table and field, never by rebuilding its name; the registry also
+  tells who an index belongs to. Per-field column indexes (engine-internal)
+  use deterministic hash truncation.
 - Definition: partial btree on the exact filter expression
   (`(custom ->> 'field')` for text-family types, `CAST(... AS ...)` for
   the rest, mirroring the filter compiler) with predicate

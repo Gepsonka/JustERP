@@ -5,7 +5,7 @@ quota and the proposal tables are kernel tables (:mod:`erp_core.kernel.schema.co
 everything else is here, in Python (issue #362, which replaced the
 security-definer SQL functions):
 
-- the naming helpers (deterministic, hash-truncated past 63 bytes),
+- the naming helpers (deterministic, hash-truncated to fit 63 bytes),
 - the decision helper the metadata sync uses to pick flagged fields,
 - the index operations themselves: :func:`ensure_field_index`,
   :func:`drop_field_index`, :func:`ensure_custom_field_index`,
@@ -24,12 +24,13 @@ list is never dropped.
 
 from __future__ import annotations
 
+import hashlib
 import re
 from typing import Any, Final
 from uuid import UUID
 
 from erp_core.data.writes import NOW, delete, upsert, upsert_many
-from erp_core.kernel.schema.names import MAX_IDENTIFIER_BYTES, bounded_identifier
+from erp_core.kernel.schema.names import bounded_identifier
 from erp_core.kernel.schema.writes import kernel_table
 
 __all__ = [
@@ -50,7 +51,6 @@ __all__ = [
     "list_custom_field_indexes",
     "propose_custom_field_indexes",
     "release_field_index",
-    "tenant_suffix",
     "validate_identifier",
 ]
 
@@ -105,11 +105,10 @@ def validate_identifier(value: str, what: str) -> str:
     return value
 
 
-def tenant_suffix(tenant_id: UUID) -> str:
-    """First 8 hex digits of a tenant id (the ``<tenant8>`` name component)."""
-    if not isinstance(tenant_id, UUID):
-        raise ValueError(f"tenant_id must be a UUID, got {tenant_id!r}")
-    return tenant_id.hex[:8]
+def _digest(table: str, field: str) -> str:
+    """Tells (table, field) pairs apart after their readable names were cut or joined."""
+    # "." is in no identifier, so "a_b" + "c" and "a" + "b_c" hash differently.
+    return hashlib.sha256(f"{table}.{field}".encode()).hexdigest()[:10]
 
 
 def field_index_name(table: str, column: str) -> str:
@@ -120,27 +119,25 @@ def field_index_name(table: str, column: str) -> str:
 
 
 def custom_field_index_name(table: str, field: str, tenant_id: UUID) -> str:
-    """Per-tenant custom-field index name: ``<table>_cf_<field>_<tenant8>``.
+    """Per-tenant custom-field index name: ``<table>_cf_<field>_<digest>_<tenant32>``.
 
-    Raises ValueError past the identifier limit: the name stays
-    human-attributable on purpose (ADR 0006), so callers shorten the field
-    instead of getting a hash.
+    The tenant id is never shortened: ids are time-ordered, so two tenants
+    created close together start alike. The readable part is cut to fit.
     """
     validate_identifier(table, "table")
     validate_identifier(field, "custom field")
-    name = f"{table}_cf_{field}_{tenant_suffix(tenant_id)}"
-    if len(name.encode("utf-8")) > MAX_IDENTIFIER_BYTES:
-        raise ValueError(
-            f"custom-field index name {name} exceeds 63 bytes; use a shorter field name"
-        )
-    return name
+    if not isinstance(tenant_id, UUID):
+        raise ValueError(f"tenant_id must be a UUID, got {tenant_id!r}")
+    readable = f"{table}_cf_{field}"[:19]
+    return f"{readable}_{_digest(table, field)}_{tenant_id.hex}"
 
 
 def custom_field_stats_name(table: str, field: str) -> str:
-    """Extended-statistics object name for one (table, field) expression, hash-truncated."""
+    """Extended-statistics object name for one (table, field) expression."""
     validate_identifier(table, "table")
     validate_identifier(field, "custom field")
-    return bounded_identifier(f"{table}_{field}_cfstats")
+    readable = f"{table}_{field}"[:44]
+    return f"{readable}_{_digest(table, field)}_cfstats"
 
 
 def field_needs_index(
@@ -267,8 +264,21 @@ async def _equivalent_index(conn: Any, relation: int, column: str, own_name: str
 async def _managed(conn: Any, qualified: str) -> Any:
     """The registry row of one managed index (any tenant), or ``None``."""
     return await conn.fetchrow(
-        "SELECT kind, tenant_id, stats_name FROM core.managed_index WHERE index_name = $1",
+        "SELECT kind FROM core.managed_index WHERE index_name = $1",
         qualified,
+    )
+
+
+async def _managed_custom(conn: Any, schema: str, table: str, field: str, tenant_id: UUID) -> Any:
+    """The registry row of one tenant's index on one custom field, or ``None``."""
+    return await conn.fetchrow(
+        "SELECT index_name, short_name, stats_name FROM core.managed_index"
+        " WHERE tenant_id = $1 AND kind = 'custom' AND schema_name = $2"
+        " AND table_name = $3 AND field_name = $4",
+        tenant_id,
+        schema,
+        table,
+        field,
     )
 
 
@@ -415,9 +425,10 @@ async def ensure_custom_field_index(
         raise IndexManagementError(
             f"custom field {field} is not flagged in_filter for tenant {tenant_id}"
         )
+    row = await _managed_custom(conn, schema, table, field, tenant_id)
+    if row is not None:
+        return str(row["short_name"])
     qualified = f"{schema}.{name}"
-    if await _managed(conn, qualified) is not None:
-        return name
     if await _index_exists(conn, schema, name):
         raise IndexManagementError(f"index {qualified} already exists and is not engine-managed")
     limit = await conn.fetchval(
@@ -470,17 +481,19 @@ async def drop_custom_field_index(
 ) -> str:
     """Drop one engine-managed per-tenant custom-field index; returns its name.
 
-    Refuses a name the registry does not list as this tenant's custom-field
-    index. The shared statistics object goes with the last index using it.
+    Refuses a field the registry lists no index of this tenant for. The shared
+    statistics object goes with the last index using it.
     """
     validate_identifier(schema, "schema")
     validate_identifier(table, "table")
     validate_identifier(field, "custom field")
-    name = custom_field_index_name(table, field, tenant_id)
-    qualified = f"{schema}.{name}"
-    row = await _managed(conn, qualified)
-    if row is None or row["kind"] != "custom" or row["tenant_id"] != tenant_id:
-        raise IndexManagementError(f"index {qualified} is not engine-managed; refusing to drop")
+    row = await _managed_custom(conn, schema, table, field, tenant_id)
+    if row is None:
+        raise IndexManagementError(
+            f"the index on {schema}.{table} custom field {field} of tenant {tenant_id}"
+            " is not engine-managed; refusing to drop"
+        )
+    name, qualified = str(row["short_name"]), str(row["index_name"])
     await conn.execute(f"DROP INDEX IF EXISTS {_quoted(schema)}.{_quoted(name)}")
     await delete(conn, MANAGED_INDEX, qualified, tenant_id=tenant_id)
     stats = row["stats_name"]

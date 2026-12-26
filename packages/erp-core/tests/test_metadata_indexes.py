@@ -31,7 +31,6 @@ from erp_core.metadata.indexes import (
     list_custom_field_indexes,
     propose_custom_field_indexes,
     release_field_index,
-    tenant_suffix,
     validate_identifier,
 )
 from erp_core.testing.schema import create_entity_table
@@ -62,11 +61,6 @@ def test_validate_identifier_rejects_hostile_names(value: str) -> None:
         validate_identifier(value, "table")
 
 
-def test_tenant_suffix_is_first_eight_hex() -> None:
-    tenant = UUID("a1b2c3d4-e5f6-7890-abcd-ef1234567890")
-    assert tenant_suffix(tenant) == "a1b2c3d4"
-
-
 def test_naming_vectors() -> None:
     # Index names already in databases: changing them orphans every index.
     assert field_index_name("sales_order_item", "posting_date") == (
@@ -74,9 +68,9 @@ def test_naming_vectors() -> None:
     )
     assert (
         custom_field_index_name("customer", "tier", UUID("a1b2c3d4-e5f6-7890-abcd-ef1234567890"))
-        == "customer_cf_tier_a1b2c3d4"
+        == "customer_cf_tier_210f549772_a1b2c3d4e5f67890abcdef1234567890"
     )
-    assert custom_field_stats_name("customer", "tier") == "customer_tier_cfstats"
+    assert custom_field_stats_name("customer", "tier") == "customer_tier_210f549772_cfstats"
 
 
 def test_field_index_name_truncates_long_names_deterministically() -> None:
@@ -87,13 +81,31 @@ def test_field_index_name_truncates_long_names_deterministically() -> None:
     assert name.startswith("ix_a_very_long_table_name")
 
 
-def test_custom_field_index_name_rejects_over_long_names() -> None:
-    with pytest.raises(ValueError, match="exceeds 63 bytes"):
-        custom_field_index_name(
-            "sales_order_item",
-            "a_very_long_custom_field_name_for_testing",
-            UUID("a1b2c3d4-e5f6-7890-abcd-ef1234567890"),
-        )
+def test_custom_field_names_fit_and_differ_when_cut_to_the_same_text() -> None:
+    tenant = UUID("0193a1b2-c3d4-7890-abcd-ef1234567890")
+    # Shares all but the last four hex digits with the first tenant.
+    neighbour = UUID("0193a1b2-c3d4-7890-abcd-ef1234560000")
+    table = "a_very_long_table_name_" + "x" * 40
+    field = "a_very_long_custom_field_name_" + "y" * 40
+    pairs = [
+        (table, field + "_a"),
+        (table, field + "_b"),
+        (table + "_a", field),
+        # The same text when joined, split elsewhere.
+        ("sales", "order_cf_x"),
+        ("sales_cf_order", "x"),
+        ("sales", "order_x"),
+        ("sales_order", "x"),
+    ]
+    indexes = [
+        custom_field_index_name(table_name, field_name, tenant_id)
+        for table_name, field_name in pairs
+        for tenant_id in (tenant, neighbour)
+    ]
+    statistics = [custom_field_stats_name(*pair) for pair in pairs]
+    assert len(set(indexes)) == len(indexes)
+    assert len(set(statistics)) == len(statistics)
+    assert all(len(name.encode("utf-8")) <= 63 for name in indexes + statistics)
 
 
 def test_field_needs_index_matches_the_checklist() -> None:
@@ -299,7 +311,7 @@ async def test_custom_field_index_lifecycle() -> None:
             tenant_id,
         )
         name = await ensure_custom_field_index(conn, "tst", "pycf", "tier", "data", tenant_id)
-        assert name == f"pycf_cf_tier_{tenant_id.hex[:8]}"
+        assert name == custom_field_index_name("pycf", "tier", tenant_id)
         assert await _has_index(conn, "tst", name)
         listed = await list_custom_field_indexes(conn, tenant_id)
         assert [row["name"] for row in listed] == [name]
@@ -319,7 +331,9 @@ async def test_custom_field_index_lifecycle() -> None:
         await conn.execute(
             "delete from core.managed_index where schema_name = 'tst' and table_name = 'pycf'"
         )
-        await conn.execute(f"drop index if exists tst.pycf_cf_tier_{tenant_id.hex[:8]}")
+        await conn.execute(
+            f"drop index if exists tst.{custom_field_index_name('pycf', 'tier', tenant_id)}"
+        )
         await conn.execute("drop table if exists tst.pycf")
         await conn.execute("delete from meta.entity where key = 'tst.Pycf'")
         await conn.execute("delete from core.tenant where id = $1", tenant_id)

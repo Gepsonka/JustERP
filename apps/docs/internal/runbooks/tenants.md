@@ -73,8 +73,9 @@ it did not make (`already exists and is not engine-managed`).
 ### Custom-field indexes
 
 Filters on tenant custom fields use per-tenant partial expression indexes
-(`<table>_cf_<field>_<tenant8>`), created explicitly by a platform owner —
-never on the request path. The worker's daily maintenance job proposes
+(named `<table>_cf_<field>`, cut short, then a digest and the whole tenant id;
+`core.managed_index` says what each one belongs to), created explicitly by a
+platform owner — never on the request path. The worker's daily maintenance job proposes
 candidates and drops orphans; it never creates.
 
 ```sql
