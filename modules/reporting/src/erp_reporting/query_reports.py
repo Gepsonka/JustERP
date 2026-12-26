@@ -24,12 +24,14 @@ user SQL. SECURITY IS THE POINT:
                       WHERE <caller's record-rule predicate>)``
   so rows the caller cannot read never appear. Reports that return no
   document ids (pure aggregates over several entities) declare
-  ``scope: aggregate`` and are refused for any caller who has a record
-  rule on ANY entity the report reads, and require read permission on
-  every declared entity. ``reads:`` declares the entities the SQL
-  touches: every table reference must resolve to a declared entity's
-  real table (or a same-statement CTE), checked against the AST — an
-  undeclared table is rejected at registration.
+  ``scope: aggregate`` and are refused for any caller an access rule (a
+  record rule, an owner-only grant, a User Permission) may hide documents
+  from, on ANY entity the report reads or, for a child type, on its
+  parents. They require read permission on every declared entity.
+  ``reads:`` declares the entities the SQL touches: every table reference
+  must resolve to a declared entity's real table (or a same-statement
+  CTE), checked against the AST — an undeclared table is rejected at
+  registration.
 - Field permission levels are NOT applied to query reports (record
   rules are): the author is responsible for what ``columns`` reveals,
   so every query report carries ``allowed_roles`` (YAML-declared,
@@ -51,9 +53,14 @@ import sqlglot
 import yaml
 from erp_core import errors
 from erp_core.data.tenant_sql import analyze
-from erp_core.permissions import record_filter
 from erp_core.sdk import EngineHandle, ensure_any_grant, permission_bundle
-from erp_core.sdk.query import check_identifier, qualified, read_spec, record_clause
+from erp_core.sdk.query import (
+    check_identifier,
+    qualified,
+    read_spec,
+    record_clause,
+    sees_every_row,
+)
 from sqlglot import exp as _exp
 from sqlglot.errors import SqlglotError
 
@@ -1008,22 +1015,14 @@ async def _run_rows_scope(
 async def _run_aggregate_scope(
     engine: EngineHandle, report: QueryReport, sql: str, bound: list[Any]
 ) -> dict[str, Any]:
-    """Run a pure-aggregate report: read grants everywhere, no record rules."""
+    """Run a pure-aggregate report: read grants everywhere, no hidden documents."""
     for entity_key in report.reads:
         grants = await permission_bundle(engine, entity_key)
         await ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
-        node = record_filter(
-            grants,
-            roles=engine.roles,
-            user_id=str(engine.user_id),
-            tenant_id=str(engine.tenant_id),
-            entity_key=entity_key,
-            right="read",
-        )
-        if node is not None:
+        if not await sees_every_row(engine, entity_key):
             raise errors.PermissionDenied(
                 f"Query report {report.key!r} needs row-level access:"
-                f" {entity_key} has a record rule for your roles",
+                f" you cannot see every {entity_key} document",
                 code="forbidden",
                 params={"report": report.key, "entity": entity_key},
             )

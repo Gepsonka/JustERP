@@ -152,13 +152,12 @@ What you can limit for the agent's user alone:
   entries). The history then also shows which changes were the agent's.
 - **Whole modules.** A module profile blocks all record types of the modules
   it lists.
-- **Certain records, with gaps.** A User Permission limits the user to
-  certain records, such as one customer. It hides the other customers and
-  the documents that link to them, but **not yet the table rows of those
-  documents**: the user can still read the lines of a hidden order, with
-  item, quantity and price
-  ([#415](https://github.com/Gepsonka/JustERP/issues/415)). It also does not
-  restrict types without such a link, such as items.
+- **Certain records.** A User Permission limits the user to certain records,
+  such as one customer. It hides the other customers and the documents that
+  link to them, together with the rows of those documents: the lines of a
+  hidden order cannot be read either. It does not restrict types without such
+  a link, such as items. A document that someone shares with the user stays
+  visible to it.
 
 These are described in [Permissions](../administration/permissions.md).
 

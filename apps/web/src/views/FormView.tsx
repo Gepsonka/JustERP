@@ -49,9 +49,12 @@ import {
   TabsList,
   TabsTrigger,
   Textarea,
+  useIsCompact,
+  type RowErrors,
   type StatusTone,
+  type TableWidgetExtra,
 } from "@justerp/ui";
-import { ArrowLeft, MoreHorizontal, PanelRight } from "lucide-react";
+import { ArrowLeft, GitBranch, MoreHorizontal, PanelRight } from "lucide-react";
 import {
   createContext,
   useContext,
@@ -62,12 +65,19 @@ import {
   type ComponentType,
   type JSX,
 } from "react";
-import { Controller, FormProvider, useFormContext, type UseFormReturn } from "react-hook-form";
+import {
+  Controller,
+  FormProvider,
+  useFormContext,
+  useFormState,
+  type UseFormReturn,
+} from "react-hook-form";
 import { Link, useSearchParams } from "react-router-dom";
 import { ShareDialog } from "../access/ShareDialog.js";
 import { useShareRight } from "../access/useAccess.js";
 import { getApi } from "../app/api.js";
 import { reportError } from "../app/reportError.js";
+import { useUnsavedChanges } from "../app/unsavedChanges.js";
 import { CustomizeButton } from "../customization/CustomizeDialog.js";
 import {
   useDocument,
@@ -77,6 +87,8 @@ import {
 } from "../engine/metadata.js";
 import { useRealtimeInvalidation } from "../engine/realtime.js";
 import { ActivityPanel, readActivityOpen, writeActivityOpen } from "./ActivityPanel.js";
+import { documentTotals, headlineTotal, shownFields } from "./documentTotals.js";
+import { FormActionBar } from "./FormActionBar.js";
 import { DocStatusBadge, LifecycleButtons } from "./LifecycleActions.js";
 import { cachedTargetMeta, loadLinkLabel } from "./linkLabel.js";
 import {
@@ -85,12 +97,14 @@ import {
   useDocumentActions,
   type DocLifecycleStatus,
 } from "./useDocumentActions.js";
+import { errorMessages, useRevealProblem } from "./useRevealProblem.js";
 
 /** Registry widgets accept their search extras on top of base widget props. */
 type ExtraWidgetProps = WidgetProps &
   Partial<LinkWidgetExtra> &
   Partial<DynamicLinkWidgetExtra> &
-  Partial<AttachmentWidgetExtra>;
+  Partial<AttachmentWidgetExtra> &
+  TableWidgetExtra;
 
 /** Surface the server message (notably 403 titles) in the error path. */
 function queryErrorMessage(error: unknown): string {
@@ -179,6 +193,9 @@ function synthesizedLayout(meta: EntityMeta): LayoutNode[] {
   ];
 }
 
+/** Untranslated names of the document states, as status fields spell them. */
+const DOC_STATUS_NAMES = ["Draft", "Submitted", "Cancelled"] as const;
+
 function isEditable(field: FieldDef): boolean {
   return field.read_only !== true && field.type !== "computed";
 }
@@ -212,7 +229,12 @@ function applyPrefill(
 function blankValues(meta: EntityMeta): Record<string, unknown> {
   const values: Record<string, unknown> = {};
   for (const field of meta.fields) {
-    if (!isEditable(field)) continue;
+    if (!isEditable(field)) {
+      // Shown but never sent. Without a value here the form would count as
+      // changed as soon as the field appears, and ask before it is left.
+      values[field.name] = null;
+      continue;
+    }
     values[field.name] = field.server_default === true ? null : (field.default ?? null);
   }
   return values;
@@ -425,6 +447,21 @@ const WorkflowLockContext = createContext<WorkflowLock>({
   lockReason: null,
 });
 
+/** What the parts of one form share, without threading it through the layout. */
+interface FormFrame {
+  /** Amounts of the open document, shown next to its child rows on phones. */
+  totals: FieldDef[];
+  /** Counts failed saves: a tab strip opens the tab with the first problem. */
+  failures: number;
+  onRowOpenChange: (open: boolean) => void;
+}
+
+const FormFrameContext = createContext<FormFrame>({
+  totals: [],
+  failures: 0,
+  onRowOpenChange: () => undefined,
+});
+
 /**
  * Workflow transition bar: one button per transition the caller may take
  * now (state, roles and conditions already filtered). `require_comment`
@@ -441,6 +478,8 @@ function TransitionBar({
 }): JSX.Element | null {
   const [pending, setPending] = useState<WorkflowTransition | null>(null);
   const [comment, setComment] = useState("");
+  const { t } = useI18n();
+  const compact = useIsCompact();
   if (transitions.length === 0) return null;
   function start(transition: WorkflowTransition): void {
     if (transition.require_comment === true) {
@@ -452,20 +491,39 @@ function TransitionBar({
   }
   return (
     <>
-      <div className="flex flex-wrap items-center gap-2" aria-label="Workflow transitions">
-        {transitions.map((transition) => (
-          <Button
-            key={transition.name}
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={disabled}
-            onClick={() => start(transition)}
-          >
-            {transition.name}
-          </Button>
-        ))}
-      </div>
+      {compact && transitions.length > 1 ? (
+        // Several transitions in the pinned bar would fill a small screen.
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button type="button" variant="outline" size="sm" disabled={disabled}>
+              <GitBranch aria-hidden="true" />
+              {t("form.workflow.actions_label")}
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="max-w-[calc(100vw-2rem)]">
+            {transitions.map((transition) => (
+              <DropdownMenuItem key={transition.name} onSelect={() => start(transition)}>
+                {transition.name}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2" aria-label="Workflow transitions">
+          {transitions.map((transition) => (
+            <Button
+              key={transition.name}
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={disabled}
+              onClick={() => start(transition)}
+            >
+              {transition.name}
+            </Button>
+          ))}
+        </div>
+      )}
       <Dialog
         open={pending !== null}
         onOpenChange={(open) => {
@@ -530,6 +588,7 @@ function FormBody({
   reloadDocument,
 }: FormBodyProps): JSX.Element {
   const { t } = useI18n();
+  const [rowOpen, setRowOpen] = useState(false);
   // A workflow state is no field value: only a plain `status` has choices.
   const statusField =
     workflowState === null ? meta.fields.find((field) => field.name === "status") : undefined;
@@ -545,6 +604,7 @@ function FormBody({
     workflowState,
     docstatus,
     isSubmittable,
+    rowOpen,
     reloadDocument,
   });
   const {
@@ -555,6 +615,9 @@ function FormBody({
     isSubmitting,
     errors,
     serverError,
+    setServerError,
+    failures,
+    noteFailure,
     conflict,
     currentVersion,
     transitioning,
@@ -581,11 +644,35 @@ function FormBody({
   // owns action state, this owns panel chrome.
   const [activityOpen, setActivityOpen] = useState(() => readActivityOpen(userId));
   const showActivity = documentId !== null;
+  const compact = useIsCompact();
+  const totals = useMemo(() => documentTotals(meta, layout), [meta, layout]);
+  const frame = useMemo<FormFrame>(
+    () => ({ totals, failures, onRowOpenChange: setRowOpen }),
+    [totals, failures],
+  );
+  useUnsavedChanges(isDirty);
+  const root = useRef<HTMLElement>(null);
+  useRevealProblem({
+    root,
+    failures,
+    busy: isSubmitting || transitioning,
+    onNothingShown: () => {
+      // The field with the problem is not on the page (hidden by the layout
+      // or by a condition): name the problem, or Save would do nothing.
+      const problems = errorMessages(form.formState.errors);
+      if (problems.length === 0) return;
+      setServerError(t("form.problem.hidden", { problems: problems.join(" ") }));
+      noteFailure();
+    },
+  });
   const showLifecycle =
     isSubmittable &&
     documentId !== null &&
     lifecycleStatus !== null &&
     (lifecycleStatus === 0 ? canSubmit : lifecycleStatus === 1 ? canCancel : canAmend);
+  // On phones "Draft" next to "Draft" is one badge too many.
+  const repeatsDocStatus =
+    isSubmittable && lifecycleStatus !== null && statusValue === DOC_STATUS_NAMES[lifecycleStatus];
   function toggleActivity(): void {
     const next = !activityOpen;
     setActivityOpen(next);
@@ -638,15 +725,16 @@ function FormBody({
           const rows = byField.get(name) ?? [];
           const field = meta.fields.find((candidate) => candidate.name === name);
           const latest = rows.length > 0 ? rows[rows.length - 1] : undefined;
-          form.setValue(
-            name,
-            field?.type === "image"
-              ? latest !== undefined
-                ? attachmentRefFromItem(latest)
-                : null
-              : rows.map(attachmentRefFromItem),
-            { shouldDirty: false, shouldValidate: false },
-          );
+          // Also the value to compare with: files in place of ids are not an
+          // edit, and taking an edit back must leave a clean form.
+          form.resetField(name, {
+            defaultValue:
+              field?.type === "image"
+                ? latest !== undefined
+                  ? attachmentRefFromItem(latest)
+                  : null
+                : rows.map(attachmentRefFromItem),
+          });
         }
       } catch {
         // Raw ids stay visible as-is; the submit mapping still resolves them.
@@ -659,8 +747,57 @@ function FormBody({
     };
   }, [entity, documentId, currentVersion, hydrateNonce, refreshNonce, meta, settingsMode, form]);
 
+  // Next to the title on wide screens, pinned within thumb reach on phones.
+  const mainActions = (
+    <>
+      <Button
+        type="button"
+        variant="ghost"
+        disabled={!isDirty}
+        onClick={() => {
+          reset(initial);
+          // The values are plain attachment ids again: name the files anew.
+          setHydrateNonce((nonce) => nonce + 1);
+        }}
+      >
+        Discard
+      </Button>
+      <Button
+        type="button"
+        disabled={isSubmitting || !stateEditable || transitioning}
+        title={stateEditable ? undefined : `Read-only in ${workflowState ?? "this state"}.`}
+        onClick={() => void handleSubmit(onSubmit, noteFailure)()}
+      >
+        {isSubmitting ? "Saving…" : "Save"}
+      </Button>
+      {/* Document lifecycle (§11): Submit / Cancel / Amend for
+                saved drafts of submittable entities, gated on the
+                caller rights from entity metadata. Under a workflow its
+                transitions take the place of Submit and Cancel. */}
+      {/* eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime */}
+      {showLifecycle && lifecycleStatus !== null && documentId !== null && (
+        <LifecycleButtons
+          docName={docName}
+          documentId={documentId}
+          docstatus={lifecycleStatus}
+          isDirty={isDirty}
+          hasValidationErrors={Object.keys(errors).length > 0}
+          busy={transitioning || isSubmitting}
+          onAction={(action, options) => void onLifecycleAction(action, options)}
+        />
+      )}
+      {transitions.length > 0 && (
+        <TransitionBar
+          transitions={transitions}
+          disabled={transitioning || isSubmitting}
+          onRun={(action, comment) => void onTransition(action, comment)}
+        />
+      )}
+    </>
+  );
+
   return (
-    <section aria-label={meta.label} className="mx-auto w-full max-w-7xl">
+    <section ref={root} aria-label={meta.label} className="mx-auto w-full max-w-7xl">
       {/* No fixed height anywhere here: the title row wraps onto multiple
           lines and the actions row wraps underneath when space runs short,
           so a long title can never overlap the first card (320–1920px). */}
@@ -686,7 +823,7 @@ function FormBody({
                 ? `New ${meta.label}`
                 : (title ?? meta.label)}
           </h1>
-          {documentId !== null && (
+          {documentId !== null && !(compact && docName === title) && (
             <code className="shrink-0 rounded-sm border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
               {docName ?? documentId}
             </code>
@@ -694,7 +831,7 @@ function FormBody({
           {/* Document lifecycle (§11): the engine-managed state badge.
               The workflow state keeps its own badge next to it. */}
           {isSubmittable && lifecycleStatus !== null && <DocStatusBadge status={lifecycleStatus} />}
-          {statusValue !== null && (
+          {statusValue !== null && !(compact && repeatsDocStatus) && (
             <StatusBadge
               // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
               tone={statusTone ?? toneForStatus(statusValue ?? "")}
@@ -715,45 +852,7 @@ function FormBody({
             </span>
           )}
           <div className="ms-auto flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              variant="ghost"
-              disabled={!isDirty}
-              onClick={() => reset(initial)}
-            >
-              Discard
-            </Button>
-            <Button
-              type="button"
-              disabled={isSubmitting || !stateEditable || transitioning}
-              title={stateEditable ? undefined : `Read-only in ${workflowState ?? "this state"}.`}
-              onClick={() => void handleSubmit(onSubmit)()}
-            >
-              {isSubmitting ? "Saving…" : "Save"}
-            </Button>
-            {/* Document lifecycle (§11): Submit / Cancel / Amend for
-                saved drafts of submittable entities, gated on the
-                caller rights from entity metadata. Under a workflow its
-                transitions take the place of Submit and Cancel. */}
-            {/* eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime */}
-            {showLifecycle && lifecycleStatus !== null && documentId !== null && (
-              <LifecycleButtons
-                docName={docName}
-                documentId={documentId}
-                docstatus={lifecycleStatus}
-                isDirty={isDirty}
-                hasValidationErrors={Object.keys(errors).length > 0}
-                busy={transitioning || isSubmitting}
-                onAction={(action, options) => void onLifecycleAction(action, options)}
-              />
-            )}
-            {transitions.length > 0 && (
-              <TransitionBar
-                transitions={transitions}
-                disabled={transitioning || isSubmitting}
-                onRun={(action, comment) => void onTransition(action, comment)}
-              />
-            )}
+            {compact ? null : mainActions}
             {/* Module record actions (issue 273): buttons a module
                 contributes to `{entity}.form.actions` for its flow
                 actions. The kernel passes the document, its lifecycle
@@ -780,7 +879,9 @@ function FormBody({
                   workflowState={workflowState}
                   canWrite={meta.caller_rights?.write ?? true}
                   reload={() => {
-                    void onReload();
+                    // With edits in the form the new state arrives as a
+                    // conflict to look at, not as a replacement.
+                    void (isDirty ? reloadDocument() : onReload());
                   }}
                 />
               </ErrorBoundary>
@@ -815,8 +916,10 @@ function FormBody({
       {conflict && (
         <div
           role="alertdialog"
+          data-form-problem=""
+          tabIndex={-1}
           aria-label="This record was changed by someone else"
-          className="mb-3 rounded-lg border border-destructive bg-card p-4"
+          className="mb-3 rounded-lg border border-destructive bg-card p-4 focus:outline-none"
         >
           <p className="text-sm font-medium">This record was changed by someone else.</p>
           <p className="text-sm text-muted-foreground">
@@ -836,7 +939,9 @@ function FormBody({
       {serverError !== null && (
         <div
           role="alert"
-          className="mb-3 flex flex-wrap items-center gap-2 text-sm text-destructive"
+          data-form-problem=""
+          tabIndex={-1}
+          className="mb-3 flex flex-wrap items-center gap-2 text-sm text-destructive focus:outline-none"
         >
           <p className="min-w-0 flex-1 basis-48">{serverError}</p>
           {retryAction !== null && (
@@ -857,19 +962,21 @@ function FormBody({
         <div className="min-w-0 flex-1">
           <FormProvider {...form}>
             <form
-              onSubmit={(event) => void handleSubmit(onSubmit)(event)}
+              onSubmit={(event) => void handleSubmit(onSubmit, noteFailure)(event)}
               className="flex flex-col gap-4"
               noValidate
             >
               <WorkflowLockContext.Provider value={lock}>
-                <FormNodes
-                  entity={entity}
-                  meta={meta}
-                  nodes={layout}
-                  saving={isSubmitting}
-                  form={form}
-                  documentId={settingsMode ? null : documentId}
-                />
+                <FormFrameContext.Provider value={frame}>
+                  <FormNodes
+                    entity={entity}
+                    meta={meta}
+                    nodes={layout}
+                    saving={isSubmitting || transitioning}
+                    form={form}
+                    documentId={settingsMode ? null : documentId}
+                  />
+                </FormFrameContext.Provider>
               </WorkflowLockContext.Provider>
               {/* Plain (non-field) attachments (§20): the entity opts in
                   with `attachments: true`, and the section lists every
@@ -928,6 +1035,11 @@ function FormBody({
         >
           <Slot name={`${entity}.form.footer`} entity={entity} documentId={documentId} />
         </ErrorBoundary>
+      )}
+      {compact && (
+        <FormProvider {...form}>
+          <FormActionBar total={headlineTotal(totals)}>{mainActions}</FormActionBar>
+        </FormProvider>
       )}
     </section>
   );
@@ -1053,6 +1165,20 @@ function TabSet({ entity, meta, node, saving, form, documentId }: TabSetProps): 
     (child): child is Extract<LayoutNode, { tab: unknown }> => "tab" in child,
   );
   const [active, setActive] = useState(tabs[0]?.tab.id ?? "");
+  // A failed save opens the tab with the problem if the open one has none.
+  const { failures } = useContext(FormFrameContext);
+  const { errors } = useFormState({ control: form.control });
+  const [seenFailures, setSeenFailures] = useState(failures);
+  if (failures !== seenFailures) {
+    setSeenFailures(failures);
+    const hasProblem = (tab: LayoutNode): boolean =>
+      shownFields([tab]).some((name) => errors[name] !== undefined);
+    const open = tabs.find((tab) => tab.tab.id === active) ?? tabs[0];
+    const troubled = tabs.find(hasProblem);
+    if (troubled !== undefined && open !== undefined && !hasProblem(open)) {
+      setActive(troubled.tab.id);
+    }
+  }
   if (tabs.length === 0) {
     return (
       <FormNodes
@@ -1144,7 +1270,7 @@ function SectionView({
         </CardHeader>
       )}
       <CardContent className="pt-4">
-        <div className="grid gap-x-4 gap-y-6 sm:grid-cols-[repeat(auto-fit,minmax(240px,1fr))]">
+        <div className="grid grid-cols-1 gap-x-4 gap-y-6 sm:grid-cols-[repeat(auto-fit,minmax(240px,1fr))]">
           {hideLabel ? <HideFieldLabels>{fields}</HideFieldLabels> : fields}
         </div>
       </CardContent>
@@ -1193,6 +1319,7 @@ function FieldControlInner({
 }: FieldControlProps): JSX.Element | null {
   const { control, watch, setValue } = useFormContext<Record<string, unknown>>();
   const { lockedFields, lockReason } = useContext(WorkflowLockContext);
+  const { totals, onRowOpenChange } = useContext(FormFrameContext);
   const { language } = useI18n();
   const locked = lockedFields.has(def.name);
   const Widget = useWidget(entity, def.name, def.type);
@@ -1272,6 +1399,16 @@ function FieldControlInner({
               locale={language}
               {...linkExtras(def, targetMetaCache.current, linkLabelCache.current)}
               {...attachmentExtras(def, entity, documentId)}
+              {...(def.type === "table"
+                ? {
+                    columnExtras: (column: FieldDef) =>
+                      linkExtras(column, targetMetaCache.current, linkLabelCache.current),
+                    totals,
+                    totalsStale: fieldState.isDirty,
+                    rowErrors: rowErrors(fieldState.error),
+                    onEditingChange: onRowOpenChange,
+                  }
+                : {})}
             />
             {lockNote}
           </>
@@ -1279,6 +1416,17 @@ function FieldControlInner({
       }}
     />
   );
+}
+
+/** Messages of a child table's cells, from the form's nested error tree. */
+function rowErrors(error: unknown): RowErrors {
+  if (!Array.isArray(error)) return [];
+  return Array.from(error, (row: unknown) => {
+    if (typeof row !== "object" || row === null) return undefined;
+    return Object.fromEntries(
+      Object.entries(row).map(([column, cell]) => [column, errorMessages(cell).join(" ")]),
+    );
+  });
 }
 
 function linkTarget(def: FieldDef): string | null {

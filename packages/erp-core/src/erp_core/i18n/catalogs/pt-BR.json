@@ -128,6 +128,7 @@
   "error.code.invalid": "Este valor não é válido.",
   "error.code.not_found": "Não encontrado.",
   "error.code.forbidden": "Você não tem acesso {right} a {entity}.",
+  "error.code.forbidden_document": "Você não tem acesso {right} a este documento ({entity}).",
   "error.code.conflict": "Esta alteração conflita com os dados atuais.",
   "error.code.duplicate": "Este {field} já está em uso.",
   "error.code.stale_version": "Este registro mudou desde que você o abriu. Recarregue e tente novamente.",

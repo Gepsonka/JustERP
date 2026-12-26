@@ -380,6 +380,8 @@ kernel = [
   "apps/worker/tests",
   "tools/erp-cli/tests",
   "modules/inventory/tests",
+  # From the api suite, to keep the jobs of similar length.
+  "apps/api/tests/test_row_access.py",
 ]
 commerce = [
   "modules/accounting/tests",
@@ -391,6 +393,7 @@ commerce = [
 ]
 modules = [
   # From the api and kernel suites, to keep the jobs of similar length.
+  "apps/api/tests/test_access_sharing.py",
   "apps/api/tests/test_isolation.py",
   "apps/mcp/tests",
   "modules/*/tests",

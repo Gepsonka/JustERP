@@ -662,6 +662,27 @@ describe("<FormView> attachments", () => {
     expect(body.photo).toBe(PHOTO_ID);
   });
 
+  it("is clean again after an edit was taken back or discarded", async () => {
+    useTicketBackend({ post: [], patch: [], deleted: [] });
+    const user = userEvent.setup();
+    renderTicket();
+    expect(await screen.findAllByRole("link", { name: "Download invoice.pdf" })).toHaveLength(2);
+    const title = screen.getByLabelText(/Title/);
+
+    await user.type(title, "!");
+    expect(screen.getByLabelText("Unsaved changes")).toBeInTheDocument();
+    await user.type(title, "{Backspace}");
+    expect(screen.queryByLabelText("Unsaved changes")).not.toBeInTheDocument();
+
+    await user.type(title, "!");
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    // The files keep their names after the values were put back.
+    await waitFor(() =>
+      expect(screen.getAllByRole("link", { name: "Download invoice.pdf" })).toHaveLength(2),
+    );
+    expect(screen.queryByLabelText("Unsaved changes")).not.toBeInTheDocument();
+  });
+
   it("uploads a picked file through the presigned flow on a new form", async () => {
     const captured = { post: [], patch: [], deleted: [] } as {
       post: unknown[];

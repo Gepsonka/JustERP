@@ -736,3 +736,76 @@ describe("Accept-Language on every language-sensitive fetch site", () => {
     }
   });
 });
+
+describe("a refused token", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** An API that accepts only `good` and records what it was sent. */
+  function stubApi(good: string) {
+    const sent: { token: string | null; body: unknown }[] = [];
+    vi.stubGlobal("fetch", (_url: string, init: RequestInit) => {
+      const token = new Headers(init.headers).get("authorization");
+      sent.push({ token, body: init.body });
+      const ok = token === `Bearer ${good}`;
+      return Promise.resolve(new Response(ok ? "{}" : "{}", { status: ok ? 200 : 401 }));
+    });
+    return sent;
+  }
+
+  it("is renewed, and the request sent once more with its body", async () => {
+    const sent = stubApi("new");
+    const onUnauthorized = vi.fn();
+    const renewToken = vi.fn(() => Promise.resolve("new"));
+    const api = createApiClient({ baseUrl: "", getToken: () => "old", renewToken, onUnauthorized });
+
+    await api.updateDocument("test.Order", "1", { reference: "kept", version: 1 });
+
+    expect(renewToken).toHaveBeenCalledWith("old", true);
+    expect(sent.map(({ token }) => token)).toEqual(["Bearer old", "Bearer new"]);
+    expect(sent[1]?.body).toBe(sent[0]?.body);
+    expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+
+  it.each([null, "old", "also-bad"])("signs out once when renewing gives %s", async (renewed) => {
+    const sent = stubApi("good");
+    const onUnauthorized = vi.fn();
+    const api = createApiClient({
+      baseUrl: "",
+      getToken: () => "old",
+      renewToken: () => Promise.resolve(renewed),
+      onUnauthorized,
+    });
+
+    await expect(api.getMe()).rejects.toMatchObject({ status: 401 });
+
+    expect(onUnauthorized).toHaveBeenCalledOnce();
+    expect(sent).toHaveLength(renewed === "also-bad" ? 2 : 1);
+  });
+
+  it("fails the request, and signs nobody out, when the session changed hands", async () => {
+    const sent = stubApi("new");
+    const onUnauthorized = vi.fn();
+    const renewToken = vi.fn(() => Promise.reject(new Error("another tenant")));
+    const api = createApiClient({ baseUrl: "", getToken: () => "old", renewToken, onUnauthorized });
+
+    await expect(api.getMe()).rejects.toThrow("another tenant");
+
+    expect(renewToken).toHaveBeenCalledWith("old", false);
+    expect(sent).toHaveLength(1);
+    expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+
+  it("is renewed for metadata and brand files too", async () => {
+    const sent = stubApi("new");
+    const api = createApiClient({
+      baseUrl: "",
+      getToken: () => "old",
+      renewToken: () => Promise.resolve("new"),
+    });
+    await api.getMeta("test.Order");
+    await api.getView("test.Order", "form");
+    await api.getTheme({});
+    await api.fetchBrandAssetBytes("/api/v1/meta/branding/logo");
+    expect(sent.filter(({ token }) => token === "Bearer new")).toHaveLength(4);
+  });
+});

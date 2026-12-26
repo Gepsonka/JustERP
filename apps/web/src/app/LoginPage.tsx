@@ -3,7 +3,8 @@ import { useState, type SyntheticEvent, type JSX } from "react";
 import { Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { LanguageSwitcher } from "../i18n/LanguageSwitcher.js";
 import { DEFAULT_AFTER_LOGIN, safeNextPath } from "./api.js";
-import { NoTenantError, useAuth } from "./auth.js";
+import { useAuth } from "./auth.js";
+import { NoTenantError } from "./session.js";
 
 interface LocationState {
   from?: string;

@@ -565,17 +565,16 @@ async def claim_attachments(
             candidate,
             tenant_id,
         )
-        if row is None or row["status"] == "deleted":
+        # One answer for all: the other document may be hidden from the caller.
+        if (
+            row is None
+            or row["status"] == "deleted"
+            or (row["parent_id"] is not None and row["parent_id"] != parent_id)
+        ):
+            problem = f"{candidate} does not exist or belongs to another document"
             raise errors.ValidationError(
-                f"Unknown attachment {candidate}",
-                field_errors=[{"field": field_name, "message": f"{candidate} does not exist"}],
-            )
-        if row["parent_id"] is not None and row["parent_id"] != parent_id:
-            raise errors.ValidationError(
-                f"Attachment {candidate} belongs to another document",
-                field_errors=[
-                    {"field": field_name, "message": f"{candidate} belongs to another document"}
-                ],
+                f"Attachment {problem}",
+                field_errors=[{"field": field_name, "message": problem}],
             )
         changes: dict[str, Any] = {
             "parent_entity": parent_entity,

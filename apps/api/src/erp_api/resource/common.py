@@ -216,9 +216,9 @@ def _jsonable(value: Any) -> Any:
 # ---------------------------------------------------------------------------
 # Reads
 # ---------------------------------------------------------------------------
-def _row_to_document(row: Any) -> dict[str, Any]:
-    record = dict(row)
-    raw_custom = record.get("custom", {})
+def _stored_custom(row: Any) -> dict[str, Any]:
+    """The custom values of one stored row."""
+    raw_custom = dict(row).get("custom", {})
     custom: dict[str, Any] = {}
     if isinstance(raw_custom, dict):
         custom = raw_custom
@@ -229,7 +229,11 @@ def _row_to_document(row: Any) -> dict[str, Any]:
             raise errors.IntegrationError("Stored custom fields are not valid JSON") from exc
         if isinstance(parsed, dict):
             custom = parsed
-    return serialize_document(record, custom)
+    return custom
+
+
+def _row_to_document(row: Any) -> dict[str, Any]:
+    return serialize_document(dict(row), _stored_custom(row))
 
 
 # ---------------------------------------------------------------------------
