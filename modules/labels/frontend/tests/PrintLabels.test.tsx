@@ -158,7 +158,9 @@ describe("print labels", () => {
     serve(api({ [`GET ${API}/jobs/job`]: { ...JOB, status: "failed", error: "no_file" } }));
     const user = await openList();
     await user.click(screen.getByRole("button", { name: "Print" }));
-    expect(await screen.findByText(/could not be made or stored/)).toBeVisible();
+    expect(
+      await screen.findByText(/could not be made. Making or storing the file failed/),
+    ).toBeVisible();
     expect(click).not.toHaveBeenCalled();
   });
 

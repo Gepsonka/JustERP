@@ -148,7 +148,7 @@
   "labels.jobs.download": "Download {template}",
   "labels.jobs.empty": "Nobody has printed labels yet.",
   "labels.jobs.error.expired": "It waited too long. Print again.",
-  "labels.jobs.error.no_file": "The file could not be made or stored. Print again later.",
+  "labels.jobs.error.no_file": "Making or storing the file failed several times. Print again later.",
   "labels.jobs.error.not_printable": "A label cannot be printed with this template.",
   "labels.jobs.error.too_heavy": "Too much work for one print. Print fewer rows at once.",
   "labels.jobs.labels": "Labels",

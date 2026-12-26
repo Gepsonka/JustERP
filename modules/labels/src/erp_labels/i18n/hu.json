@@ -148,7 +148,7 @@
   "labels.jobs.download": "{template} letöltése",
   "labels.jobs.empty": "Még senki sem nyomtatott címkét.",
   "labels.jobs.error.expired": "Túl sokáig várakozott. Nyomtassa újra.",
-  "labels.jobs.error.no_file": "A fájlt nem sikerült elkészíteni vagy tárolni. Nyomtassa újra később.",
+  "labels.jobs.error.no_file": "A fájl elkészítése vagy tárolása többször is hibába ütközött. Nyomtassa újra később.",
   "labels.jobs.error.not_printable": "Egy címke nem nyomtatható ezzel a sablonnal.",
   "labels.jobs.error.too_heavy": "Túl sok munka egy nyomtatáshoz. Nyomtasson egyszerre kevesebb sort.",
   "labels.jobs.labels": "Címkék",
