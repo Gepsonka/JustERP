@@ -26,6 +26,7 @@ from erp_core.permissions import (
     forbidden,
     readable_fields,
     require_module_allowed,
+    writable_fields,
 )
 from fastapi import Depends, Request, Response
 from fastapi.responses import JSONResponse
@@ -94,6 +95,19 @@ async def _compiled_for_request(
         right: any(row.role in wanted and right in row.rights for row in bundle.permissions)
         for right in ("create", "write", "delete", "submit", "cancel", "export")
     }
+    # Importing takes a field to fill, not only the right to create.
+    localized["caller_rights"]["import"] = localized["caller_rights"]["create"] and bool(
+        writable_fields(
+            bundle,
+            roles=ctx.roles,
+            entity_key=entity,
+            fields=[
+                (item.name, item.permlevel)
+                for item in document.fields
+                if not item.read_only and item.type not in ("computed", "table")
+            ],
+        )
+    )
     roles_suffix = hashlib.sha256(",".join(sorted(ctx.roles)).encode()).hexdigest()[:8]
     return localized, f"{etag}.{roles_suffix}.{language}", language
 

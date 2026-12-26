@@ -280,7 +280,10 @@ describe("<ListView> list toolbar slot (issue #223)", () => {
     useBackend();
     server.use(
       http.get(`/api/v1/meta/${ENTITY}`, () =>
-        HttpResponse.json({ ...customerMeta, caller_rights: { create: false, export: false } }),
+        HttpResponse.json({
+          ...customerMeta,
+          caller_rights: { create: true, import: false, export: false },
+        }),
       ),
     );
     const registry = new FrontendRegistry();

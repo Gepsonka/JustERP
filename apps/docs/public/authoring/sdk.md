@@ -296,8 +296,26 @@ entry with a reason in `tools/ci/row_access_allowlist.toml`.
 
 `json_body(request)` (the body as a JSON object, a 400 otherwise),
 `problem_response(status, type, title, ...)` (an RFC 9457 problem body like
-the engine's own) and `require_rate_limit` (the per-user rate limit, as
-`APIRouter(dependencies=[Depends(require_rate_limit)])`).
+the engine's own), `require_rate_limit` (the per-user rate limit, as
+`APIRouter(dependencies=[Depends(require_rate_limit)])`) and, since SDK 1.12.0,
+`field_labels(request, engine, entity)` (the field labels by name as the
+caller's screens show them: their language, the tenant's own names).
+
+### Files of records (`erp_core.sdk.files`, since SDK 1.12.0)
+
+For a module that writes records into a file somebody downloads later:
+
+| Function                                             | What it does                                                                                                                 |
+| ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `export_scope(engine, entity)`                       | `all` or `own`: which of the records they read the caller may export; 403 for none. Child types take it from their documents |
+| `row_rule(engine, entity)`                           | The rule that limits what the caller sees, as a text to store with the file and compare when it is fetched                   |
+| `safe_cell(text)`                                    | A quote in front of what a spreadsheet would run as a formula; negative numbers stay numbers                                 |
+| `hold_off_erasure(connection, *, tenant_id, module)` | Call before reading what the file shows: an anonymization waits for the transaction, or the call answers 409 while one runs  |
+| `wait_for_files(connection, *, tenant_id, module)`   | For the feature that deletes the files: waits for the ones being written and stops new ones until the transaction ends       |
+
+Store what the file shows when you write it (types, fields, rule), check it
+again at the download, and offer a feature that deletes the files, for the
+compliance module to call. Delete them after their time with a scheduled job.
 
 ## Writing data
 

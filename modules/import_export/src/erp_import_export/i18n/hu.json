@@ -7,7 +7,9 @@
     "namespace": "import_export",
     "cldr": "47"
   },
+  "import_export.anonymizing": "A személyes adatok anonimizálása folyamatban van. Próbálja újra rövidesen.",
   "import_export.export.action": "Exportálás",
+  "import_export.export.again": "Exportálás újra",
   "import_export.export.columns": "Oszlopok",
   "import_export.export.done": "{count, plural, other {# sor}} exportálva, formátum: {format}.",
   "import_export.export.download": "Fájl letöltése",

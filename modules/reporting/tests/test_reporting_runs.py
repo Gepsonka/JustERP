@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 from datetime import timedelta
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
@@ -128,7 +129,7 @@ async def test_worker_renders_csv_to_s3_and_notifies(seed: dict[str, Any]) -> No
         assert isinstance(features, _SkippedFeatures)
         sends = [call for call in features.calls if call[0] == "notifications.send"]
         assert len(sends) == 1, features.calls
-        assert sends[0][2].get("template") == "reporting_run_done"
+        assert sends[0][2].get("template") == "file_ready"
         assert str(run_id) in str(sends[0][2].get("context", {}))
         status = await _request(app, "GET", f"{RUNS}/{run_id}")
         assert status.json()["status"] == "done"
@@ -179,6 +180,16 @@ class _SkippedFeatures:
 
     async def call(self, feature: str, *args: Any, **kwargs: Any) -> None:
         self.calls.append((feature, args, dict(kwargs)))
+
+
+class _Speaking:
+    """A connection that only knows the language of the person."""
+
+    def __init__(self, language: str | None) -> None:
+        self.language = language
+
+    async def fetchval(self, *_args: Any) -> str | None:
+        return self.language
 
 
 async def _run_handler(connection: Any, tenant_id: UUID, run_id: UUID) -> dict[str, Any]:
@@ -262,7 +273,8 @@ def test_csv_neutralizes_formulas() -> None:
         [
             {"name": "=1+1"},
             {"name": "+2"},
-            {"name": "-3"},
+            {"name": "-A3"},
+            {"name": Decimal("-1250.50")},
             {"name": "@x"},
             {"name": "\t=1+1"},
             {"name": "\r=1+1"},
@@ -271,8 +283,9 @@ def test_csv_neutralizes_formulas() -> None:
         ],
     )
     text = rendered.data.decode("utf-8-sig")
-    for formula in ("'=1+1", "'+2", "'-3", "'@x", "'\t=1+1", "'\r=1+1", "' =1+1"):
+    for formula in ("'=1+1", "'+2", "'-A3", "'@x", "'\t=1+1", "'\r=1+1", "' =1+1"):
         assert formula in text, formula
+    assert "-1250.50" in text.splitlines()
     assert "\nAcme\n" in text or text.endswith("\nAcme\r\n") or ",Acme" in text
 
 
@@ -356,16 +369,13 @@ async def test_export_applies_record_rules(seed: dict[str, Any]) -> None:
 
 
 async def test_notify_run_done_uses_notifications_send() -> None:
-    """The completion notice goes through ``notifications.send`` (skip fallback)."""
+    """The notice goes through ``notifications.send``, in the person's language."""
+    from types import SimpleNamespace
+
     from erp_reporting import service as _service
 
     features = _SkippedFeatures()
-
-    class Holder:
-        connection = None
-
-    holder = Holder()
-    holder.features = features  # type: ignore[attr-defined]
+    holder = SimpleNamespace(connection=_Speaking("hu"), features=features)
     claimed = _service.RunState(
         id=UUID(int=1),
         tenant_id=UUID(int=2),
@@ -382,7 +392,9 @@ async def test_notify_run_done_uses_notifications_send() -> None:
     assert len(features.calls) == 1
     name, _args, kwargs = features.calls[0]
     assert name == "notifications.send"
-    assert kwargs.get("template") == "reporting_run_done"
+    assert kwargs.get("template") == "file_ready"
+    assert kwargs["context"]["title"] == "Elkészült a jelentés"
+    assert "CSV" in kwargs["context"]["message"]
     assert kwargs.get("recipients") == [str(claimed.requested_by)]
     assert kwargs.get("fallback") == "skip"
 
@@ -398,7 +410,7 @@ async def test_a_refused_notification_leaves_a_finished_run_alone() -> None:
         async def call(self, *_args: Any, **_kwargs: Any) -> None:
             raise errors.ValidationError("Unknown notification template")
 
-    holder = SimpleNamespace(connection=None, features=Refusing())
+    holder = SimpleNamespace(connection=_Speaking(None), features=Refusing())
     claimed = SimpleNamespace(
         id=UUID(int=1), tenant_id=UUID(int=2), requested_by=UUID(int=3), format="csv"
     )
@@ -453,7 +465,7 @@ async def test_export_by_query_name(seed: dict[str, Any], tmp_path: Any, monkeyp
         assert isinstance(features, _SkippedFeatures)
         sends = [call for call in features.calls if call[0] == "notifications.send"]
         assert len(sends) == 1, features.calls
-        assert sends[0][2].get("template") == "reporting_run_done"
+        assert sends[0][2].get("template") == "file_ready"
         assert str(run_id) in str(sends[0][2].get("context", {}))
         status = await _request(app, "GET", f"{RUNS}/{run_id}")
         assert status.json()["status"] == "done"

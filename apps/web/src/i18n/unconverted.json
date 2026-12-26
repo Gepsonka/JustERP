@@ -15,8 +15,6 @@
   "packages/ui/src/components/charts/ChartCardShell.tsx",
   "packages/ui/src/components/ui/badge.tsx",
   "packages/ui/src/components/ui/button.tsx",
-  "packages/ui/src/components/ui/dialog.tsx",
-  "packages/ui/src/components/ui/sheet.tsx",
   "packages/ui/src/widgets/AttachmentWidget.tsx",
   "packages/ui/src/widgets/DynamicLinkWidget.tsx"
 ]

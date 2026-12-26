@@ -16,6 +16,7 @@ Who may do any of it, and who sees a job, is decided in
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from datetime import UTC, date, datetime, time
 from typing import Any, Final
 from uuid import UUID
@@ -44,10 +45,16 @@ _EXPORT_PAGE_SIZE = 200
 # Preview (upload → parse → suggest → dry-run validate)
 # ---------------------------------------------------------------------------
 async def preview_import(
-    engine: EngineHandle, entity_key: str, file_name: str, data: bytes
+    engine: EngineHandle,
+    entity_key: str,
+    file_name: str,
+    data: bytes,
+    *,
+    labels: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Store the upload and return the preview: columns, suggested mapping,
     type-converted sample rows, and dry-run validation of the first rows.
+    ``labels`` name the fields in the caller's language.
     """
     await access.require_import(engine, entity_key)
     if len(data) > limits.MAX_UPLOAD_BYTES:
@@ -56,7 +63,14 @@ async def preview_import(
             field_errors=[{"field": "file", "message": "file is too large"}],
         )
     parsed = parse.parse_file(file_name, data)
-    fields = await access.importable_fields(engine, entity_key)
+    fields = [
+        {
+            **field,
+            "source_label": field["label"],
+            "label": (labels or {}).get(field["name"], field["label"]),
+        }
+        for field in await access.importable_fields(engine, entity_key)
+    ]
     await hold_off_erasure(engine.tx.connection, tenant_id=engine.tenant_id, module=MODULE)
     suggested = suggest_mapping(parsed.columns, fields)
     fields_by_name = {field["name"]: field for field in fields}

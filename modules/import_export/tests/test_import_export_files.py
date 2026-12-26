@@ -15,7 +15,10 @@ from uuid import UUID
 import asyncpg
 import pytest
 import pytest_asyncio
+from erp_core.modules.activation import EnablePlan
+from erp_core.modules.lifecycle import apply_enable_plan
 from erp_core.sdk import TenantConnection
+from erp_import_export import module
 from erp_import_export.jobs import delete_expired_files
 from erp_import_export.service import forget_files
 from fastapi import FastAPI
@@ -111,6 +114,34 @@ async def test_an_anonymization_takes_every_file_of_the_tenant(
     assert (await _run(app, upload_id)).status_code == 400
     assert await _widget_count(seed["tenant_a"]) == 0
     assert (await _download(other, foreign)).status_code == 200
+
+
+async def _off_and_on(db: asyncpg.Connection, tenant_id: UUID) -> None:
+    """Switch the module off and on again, as the module page does."""
+    await db.execute(
+        "INSERT INTO meta.tenant_module (tenant_id, module, state)"
+        " VALUES ($1, 'import_export', 'disabled')"
+        " ON CONFLICT (tenant_id, module) DO UPDATE SET state = 'disabled'",
+        tenant_id,
+    )
+    await apply_enable_plan(
+        db,
+        tenant_id=tenant_id,
+        plan=EnablePlan(to_enable=("import_export",), already_enabled=()),
+        modules={"import_export": module},
+    )
+
+
+async def test_switching_the_module_on_again_brings_no_old_file_back(
+    seed: dict[str, Any],  # noqa: F811
+    db: asyncpg.Connection,
+) -> None:
+    """An anonymization can't take the files of a module that is off."""
+    app = _app_for(seed["tenant_a"])
+    export_id, upload_id = await _export(app), await _uploaded(app)
+    await _off_and_on(db, seed["tenant_a"]["tenant_id"])
+    assert await _content(db, export_id) == await _content(db, upload_id) == []
+    assert (await _download(app, export_id)).status_code == 404
 
 
 async def test_no_file_is_written_during_an_anonymization(

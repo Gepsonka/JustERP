@@ -86,6 +86,12 @@ Stable prefix `/api/v1/webhooks` (plus the `/api/v1/m/webhooks` mount).
 Stable prefix `/api/v1/import_export` (plus the `/api/v1/m/import_export`
 mount).
 
+- Files that end (issue #512): the job status has `available`, and an expired
+  job (`expired`) has no content left. Uploading, running an import and
+  exporting are a `409` with `details.reason` = `anonymizing` while personal
+  data of the tenant is being anonymized. The preview's fields have the label in
+  the caller's language, and the English one in `source_label`.
+
 - Rights and ownership (issue #492): an export needs `export` on the record
   type, an upload `create` (`403`). A job answers `404` to everybody but its
   requester and Tenant Admins, and so does a file whose content its reader

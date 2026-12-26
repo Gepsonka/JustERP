@@ -13,14 +13,20 @@ from fastapi import Request, Response
 from fastapi.responses import JSONResponse
 
 from erp_core.deps import CurrentContext
+from erp_core.engine import EngineHandle
 from erp_core.sdk.backend import engine_backend
 
-__all__ = ["json_body", "problem_response", "require_rate_limit"]
+__all__ = ["field_labels", "json_body", "problem_response", "require_rate_limit"]
 
 
 async def json_body(request: Request) -> dict[str, Any]:
     """The request body as a JSON object (a 400 ``ValidationError`` otherwise)."""
     return await engine_backend().json_body(request)
+
+
+async def field_labels(request: Request, engine: EngineHandle, entity_key: str) -> dict[str, str]:
+    """Field labels by name as the caller's screens show them (since SDK 1.12.0)."""
+    return await engine_backend().field_labels(request, engine, entity_key)
 
 
 def problem_response(

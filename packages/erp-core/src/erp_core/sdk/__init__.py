@@ -67,9 +67,11 @@ Surface:
   :class:`HookContext`, for a ``before_insert`` hook that locks what they
   refer to;
 - **files of records** (since 1.12.0) — :mod:`erp_core.sdk.files`: what the
-  caller may take away as a file, and how an anonymization finds the files;
+  caller may take away as a file, cells that are safe in a spreadsheet, and
+  how an anonymization finds the files;
 - **SQL building blocks** for module aggregates — :mod:`erp_core.sdk.query`;
-- **HTTP helpers** for module routes — :mod:`erp_core.sdk.http`.
+- **HTTP helpers** for module routes — :mod:`erp_core.sdk.http`
+  (``field_labels`` since 1.12.0).
 
 The API app implements the engine half (:mod:`erp_core.sdk.backend`);
 unit tests swap the documents half for the in-memory double in

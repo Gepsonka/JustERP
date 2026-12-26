@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from typing import Any, Final
 from uuid import UUID
 
+from erp_core.sdk.files import safe_cell
 from erp_core.storage import (
     S3Settings,
     get_s3_client,
@@ -85,38 +86,12 @@ def render_csv(columns: list[str], rows: list[dict[str, Any]]) -> ExportFile:
     return ExportFile(data=data, filename="report.csv", content_type="text/csv")
 
 
-#: Cell prefixes that make spreadsheet apps evaluate text as a formula.
-_FORMULA_PREFIXES: tuple[str, ...] = ("=", "+", "-", "@")
-
-#: Whitespace a formula can hide behind (tab/CR prefix bypasses a
-#: first-character check, so the stripped head is inspected too).
-_FORMULA_WHITESPACE: str = " \t\r\n"
-
-
-def _looks_like_formula(text: str) -> bool:
-    """True when spreadsheet apps would evaluate ``text`` as a formula."""
-    if text[:1] in _FORMULA_PREFIXES:
-        return True
-    return text[:1] in _FORMULA_WHITESPACE and text.lstrip(_FORMULA_WHITESPACE)[:1] in (
-        _FORMULA_PREFIXES
-    )
-
-
 def _csv_cell(value: Any) -> Any:
-    """Neutralize spreadsheet formula injection (issue #52 pattern).
-
-    Cells starting with ``=``, ``+``, ``-`` or ``@`` — including behind
-    a space/tab/CR prefix — are prefixed with a single quote so
-    Excel/Sheets never evaluate report text as formulas.
-    """
     if value is None:
         return ""
     if isinstance(value, bool):
         return "TRUE" if value else "FALSE"
-    text = str(value)
-    if _looks_like_formula(text):
-        return "'" + text
-    return text
+    return safe_cell(str(value))
 
 
 def render_xlsx(columns: list[str], rows: list[dict[str, Any]]) -> ExportFile:
@@ -137,12 +112,12 @@ def render_xlsx(columns: list[str], rows: list[dict[str, Any]]) -> ExportFile:
         for col_index, column in enumerate(columns, start=1):
             cell = sheet.cell(row=row_index, column=col_index)
             value = _xlsx_cell(row.get(column))
-            if isinstance(value, str) and _looks_like_formula(value):
+            if isinstance(value, str) and safe_cell(value) != value:
                 # NOTE: the quote marker plus ``quotePrefix`` keeps the
                 # cell a plain string: Excel shows the text and never
                 # evaluates it (openpyxl would otherwise store a live
                 # formula, ``data_type == 'f'``).
-                cell.value = "'" + value
+                cell.value = safe_cell(value)
                 cell.quotePrefix = True
             else:
                 cell.value = value

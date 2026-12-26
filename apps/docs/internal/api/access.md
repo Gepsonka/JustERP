@@ -145,11 +145,25 @@ SDK's `ensure_document_right` all call it:
   needs `read`, and only its author changes it.
 - **Bulk files** check `export` where they are made and again where they are
   fetched (#492): `erp_import_export/access.py` for lists,
-  `erp_reporting/access.py` for reports (on every type shown), the statement
+  `erp_reporting/access.py` for reports (on every type shown). Both store with
+  the file what it shows (`shown`: types, fields, the caller's rule) and compare
+  with that, not with a report or filter that may have been edited since. An
+  owner-only export right on a child type follows its documents
+  (`erp_core.sdk.files.export_scope`), and report files refuse it. Deleted
+  records do not close a file, hidden ones do. The statement
   downloads of accounting on `accounting.GLEntry`. A list request, a report on
   screen and the MCP tools need `read` only. The entity meta says in
-  `caller_rights.export` whether to offer a button. A new route that hands out
+  `caller_rights.export` whether to offer a button (`import`: may create, and has
+  a field to fill). A new route that hands out
   many records as a file asks for `export` too.
+- **Erasure takes the files.** Compliance calls `import_export.forget_files` and
+  `reporting.forget_files` before it changes a record. They wait for files being
+  written, through the module's row in `meta.tenant_module`, and new ones wait
+  for them; a person gets a 409 with `details.reason` = `anonymizing`. Printing
+  has its own version of this ([Printing](printing.md)). Expired files are
+  deleted by `import_export.delete_expired_files` and
+  `reporting.delete_expired_files`. A module that is off is not called, so both
+  delete all files when they are switched on again.
 - **Owner-only grants** are judged by uploads and removals of files, shares,
   the flow actions (`make-order`, `make-delivery`, `make-invoice`, ...) and
   hooks of some modules. The generic `PATCH`, submit, delete and the other

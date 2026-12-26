@@ -18,7 +18,7 @@ to a skip instead of failing when those modules are absent.
 
 from __future__ import annotations
 
-from erp_core.modules.registration import Module, RegistrationContext
+from erp_core.modules.registration import Module, RegistrationContext, TenantContext
 from erp_core.storage import s3_settings_from_env
 
 __all__ = ["ReportingModule", "module"]
@@ -34,6 +34,7 @@ class ReportingModule(Module):
     """First-party reporting module: routes, export job, and features."""
 
     name = "reporting"
+    reinstall_on_enable = True
 
     def register(self, ctx: RegistrationContext) -> None:
         """Mount the API router, expose the jobs, provide the features."""
@@ -49,6 +50,15 @@ class ReportingModule(Module):
         ctx.features.provide("reporting.export", check=_storage_configured)
         # Compliance calls it when it anonymizes a person.
         ctx.features.provide("reporting.forget_files", forget_files)
+
+    async def on_install(self, tenant_ctx: TenantContext) -> None:
+        """Start without the files of an earlier time.
+
+        An anonymization can't reach the files of a module that is switched off.
+        """
+        from erp_reporting.service import forget_files
+
+        await forget_files(tenant_ctx.connection, tenant_id=tenant_ctx.tenant_id)
 
 
 module = ReportingModule()

@@ -24,7 +24,7 @@ from uuid import UUID
 from erp_core import errors
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.sdk import EngineHandle, EngineRegistries, get_engine_registries
-from erp_core.sdk.http import json_body
+from erp_core.sdk.http import field_labels, json_body
 from fastapi import Depends, File, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
 from fastapi.routing import APIRouter
@@ -70,13 +70,18 @@ async def preview_import_file(
     ctx: CurrentContext,
     tx: TransactionContext,
     registries: RegistriesContext,
+    request: Request,
     file: Annotated[UploadFile, File(...)],
 ) -> JSONResponse:
     """Store one CSV/XLSX upload and return its validation preview (§20)."""
     engine = _engine(ctx, tx, registries)
     data = await file.read()
     preview = await service.preview_import(
-        engine, entity, file.filename or "upload.csv", bytes(data)
+        engine,
+        entity,
+        file.filename or "upload.csv",
+        bytes(data),
+        labels=await field_labels(request, engine, entity),
     )
     return JSONResponse(status_code=201, content=preview)
 

@@ -17,9 +17,11 @@ import asyncpg
 import pytest
 import pytest_asyncio
 from erp_core import errors
+from erp_core.modules.activation import EnablePlan
+from erp_core.modules.lifecycle import apply_enable_plan
 from erp_core.sdk import TenantConnection
 from erp_core.storage import S3Settings
-from erp_reporting import exports, jobs
+from erp_reporting import exports, jobs, module
 from erp_reporting.service import forget_files
 from reporting_helpers import ADMIN_DSN, WIDGET, app_for, make_widget
 from test_reporting_runs import RUNS, _can_download, _definition, _request, _run_handler
@@ -164,6 +166,34 @@ async def test_an_anonymization_takes_every_report_file_of_the_tenant(
         exports.export_storage_key(seed["tenant_b"]["tenant_id"], foreign, "csv")
     }
     assert await _can_download(app_for(seed["tenant_b"]), foreign)
+
+
+async def _off_and_on(db: asyncpg.Connection, tenant_id: UUID) -> None:
+    """Switch the module off and on again, as the module page does."""
+    await db.execute(
+        "INSERT INTO meta.tenant_module (tenant_id, module, state)"
+        " VALUES ($1, 'reporting', 'disabled')"
+        " ON CONFLICT (tenant_id, module) DO UPDATE SET state = 'disabled'",
+        tenant_id,
+    )
+    await apply_enable_plan(
+        db,
+        tenant_id=tenant_id,
+        plan=EnablePlan(to_enable=("reporting",), already_enabled=()),
+        modules={"reporting": module},
+    )
+
+
+async def test_switching_the_module_on_again_brings_no_old_file_back(
+    seed: dict[str, Any], db: asyncpg.Connection, storage: Storage
+) -> None:
+    """An anonymization can't take the files of a module that is off."""
+    member = seed["tenant_a"]
+    await make_widget(db, member["tenant_id"], "Acme")
+    finished = await _finished(db, member)
+    await _off_and_on(db, member["tenant_id"])
+    assert not await _can_download(app_for(member), finished)
+    assert await _content(db, finished) == []
 
 
 async def test_the_worker_writes_no_file_during_an_anonymization(

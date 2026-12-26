@@ -12,6 +12,7 @@ Part of the module SDK (:mod:`erp_core.sdk`, since 1.12.0).
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any, Final, Literal
 
@@ -27,7 +28,14 @@ if TYPE_CHECKING:
     from erp_core.engine import EngineHandle
     from erp_core.permissions import PermissionBundle
 
-__all__ = ["ExportScope", "export_scope", "hold_off_erasure", "row_rule", "wait_for_files"]
+__all__ = [
+    "ExportScope",
+    "export_scope",
+    "hold_off_erasure",
+    "row_rule",
+    "safe_cell",
+    "wait_for_files",
+]
 
 #: ``all`` the records the caller reads may leave, or only the ``own`` ones.
 type ExportScope = Literal["all", "own"]
@@ -121,6 +129,23 @@ async def _reads_shared(engine: EngineHandle, entity_key: str) -> bool:
         entity_key=entity_key,
     )
     return bool(shares)
+
+
+#: What makes a spreadsheet read a cell as a formula, also behind blanks.
+_FORMULA_STARTS: Final = ("=", "+", "-", "@")
+_BLANKS: Final = " \t\r\n"
+_NEGATIVE_NUMBER: Final = re.compile(r"-[0-9]+(\.[0-9]+)?(E[+-]?[0-9]+)?")
+
+
+def safe_cell(text: str) -> str:
+    """``text`` for a spreadsheet cell: a quote in front of what would run as a formula.
+
+    Negative numbers stay numbers, so that a column of amounts can be added up.
+    """
+    if text.lstrip(_BLANKS).startswith(_FORMULA_STARTS) and not _NEGATIVE_NUMBER.fullmatch(text):
+        return f"'{text}"
+    # A tab or line break in front moves the text into another cell in some programs.
+    return f"'{text}" if text.startswith(("\t", "\r")) else text
 
 
 #: Files and erasure lock the row that says the tenant has the module. It is

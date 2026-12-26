@@ -24,6 +24,7 @@ from typing import Any
 from uuid import UUID
 
 from erp_core import errors
+from erp_core.i18n import module_translate
 from erp_core.sdk import NOW, In, Lt, Ne, Table, insert, update, update_where
 from erp_core.sdk.files import wait_for_files
 
@@ -612,13 +613,29 @@ async def notify_run_done(features_holder: Any, claimed: RunState) -> None:
     recipients = [str(claimed.requested_by)] if claimed.requested_by is not None else []
     if not recipients:
         return
+    connection = features_holder.connection
+    language = await connection.fetchval(
+        "SELECT coalesce(m.language, t.default_language) FROM core.tenant t"
+        " LEFT JOIN core.tenant_member m ON m.tenant_id = t.id AND m.user_id = $2"
+        " WHERE t.id = $1",
+        claimed.tenant_id,
+        claimed.requested_by,
+    )
+
+    def text(key: str, **values: str) -> str:
+        return module_translate("reporting", key, language=language or "en", args=values)
+
     try:
         await features.call(
             "notifications.send",
-            features_holder.connection,
+            connection,
             tenant_id=claimed.tenant_id,
-            template="reporting_run_done",
-            context={"run_id": str(claimed.id), "format": claimed.format},
+            template="file_ready",
+            context={
+                "title": text("reporting.runs.notice.title"),
+                "message": text("reporting.runs.notice.message", format=claimed.format.upper()),
+                "run_id": str(claimed.id),
+            },
             recipients=recipients,
             channels=["in_app"],
             link_entity=RUN,

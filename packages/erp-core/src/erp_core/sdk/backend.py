@@ -426,6 +426,12 @@ class EngineBackend(DocumentBackend, Protocol):
         """The per-user request rate limit (429 problem when exceeded)."""
         ...
 
+    async def field_labels(
+        self, request: Request, engine: EngineHandle, entity_key: str
+    ) -> dict[str, str]:
+        """Field labels by name in the caller's language, the tenant's own names included."""
+        ...
+
 
 #: The only distribution allowed to provide the ``erp.sdk`` entry points.
 ENGINE_DISTRIBUTION = "erp-api"
