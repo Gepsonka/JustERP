@@ -77,10 +77,12 @@ export function TrialBalancePage(): JSX.Element {
           <Printer aria-hidden className="size-4" />
           {t("accounting.statements.print")}
         </Button>
-        <Button type="button" variant="outline" size="sm" onClick={exportCsv}>
-          <Download aria-hidden className="size-4" />
-          {t("accounting.statements.export_csv")}
-        </Button>
+        {trial.data?.can_export === true ? (
+          <Button type="button" variant="outline" size="sm" onClick={exportCsv}>
+            <Download aria-hidden className="size-4" />
+            {t("accounting.statements.export_csv")}
+          </Button>
+        ) : null}
       </StatementPeriodControls>
       {exportError !== null ? <p role="alert">{exportError}</p> : null}
     </>

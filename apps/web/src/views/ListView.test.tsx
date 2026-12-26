@@ -275,4 +275,20 @@ describe("<ListView> list toolbar slot (issue #223)", () => {
     expect(screen.getByRole("button", { name: "Import" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Export" })).toBeInTheDocument();
   });
+
+  it("passes on what the server lets the caller do with the records (issue #492)", async () => {
+    useBackend();
+    server.use(
+      http.get(`/api/v1/meta/${ENTITY}`, () =>
+        HttpResponse.json({ ...customerMeta, caller_rights: { create: false, export: false } }),
+      ),
+    );
+    const registry = new FrontendRegistry();
+    registry.registerModule(importExportModule);
+    renderWithProviders(<ListView entity={ENTITY} registry={registry} />);
+
+    expect(await screen.findByText("Acme")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Import" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Export" })).toBeNull();
+  });
 });

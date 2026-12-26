@@ -69,6 +69,8 @@ export interface ReportPayload {
   truncated?: boolean;
   total?: number;
   total_rows?: number;
+  /** Whether the caller may have it as a file (the server decides again on ordering one). */
+  can_export?: boolean;
 }
 
 export interface ReportGroup {

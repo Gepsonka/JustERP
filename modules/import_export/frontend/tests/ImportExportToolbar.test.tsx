@@ -1,7 +1,15 @@
-import { I18nProvider, resourceKeys, useSessionStore } from "@justerp/engine";
+import { I18nProvider, resourceKeys, useI18n, useSessionStore } from "@justerp/engine";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  cleanup,
+  render,
+  screen,
+  within,
+  type BoundFunctions,
+  type queries,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { JSX } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../src/index.js";
 import { ImportExportToolbar } from "../src/ImportExportToolbar.js";
@@ -48,6 +56,11 @@ function serve(answers: Answers): string[] {
   return asked;
 }
 
+/** Shows once the catalogs are there; before that there are no buttons at all. */
+function Ready(): JSX.Element | null {
+  return useI18n().ready ? <p>Import and export</p> : null;
+}
+
 function show(
   props: { canCreate?: boolean; canExport?: boolean } = { canCreate: true, canExport: true },
   language = "en",
@@ -56,6 +69,7 @@ function show(
   render(
     <QueryClientProvider client={client}>
       <I18nProvider initialLanguage={language}>
+        <Ready />
         <ImportExportToolbar entity={ENTITY} entityLabel="Customer" columns={COLUMNS} {...props} />
       </I18nProvider>
     </QueryClientProvider>,
@@ -63,7 +77,7 @@ function show(
   return client;
 }
 
-async function openDialog(button: string): Promise<ReturnType<typeof within>> {
+async function openDialog(button: string): Promise<BoundFunctions<typeof queries>> {
   await userEvent.click(await screen.findByRole("button", { name: button }));
   return within(await screen.findByRole("dialog"));
 }
@@ -87,14 +101,14 @@ describe("the toolbar", () => {
     "offers what the server allows (create %s, export %s)",
     async (canCreate, canExport, names) => {
       show({ canCreate, canExport });
-      await waitFor(() =>
-        expect(screen.queryAllByRole("button").map((button) => button.textContent)).toEqual(names),
-      );
+      await screen.findByText("Import and export");
+      expect(screen.queryAllByRole("button").map((button) => button.textContent)).toEqual(names);
     },
   );
 
-  it("offers no export when the list says nothing about it", () => {
+  it("offers no export when the list says nothing about it", async () => {
     show({});
+    expect(await screen.findByRole("button", { name: "Import" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Export" })).not.toBeInTheDocument();
   });
 });

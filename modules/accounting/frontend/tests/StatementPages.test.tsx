@@ -154,6 +154,7 @@ const FISCAL_PERIODS = [
 
 const TB = {
   kind: "trial_balance",
+  can_export: true,
   currency: "USD",
   columns: COLUMNS,
   rows: [
@@ -314,6 +315,7 @@ describe("TrialBalancePage", () => {
 describe("ProfitLossPage", () => {
   const data = {
     kind: "profit_loss",
+    can_export: true,
     currency: "USD",
     columns: COLUMNS,
     rows: [
@@ -389,6 +391,7 @@ describe("ProfitLossPage", () => {
 describe("BalanceSheetPage", () => {
   const data = {
     kind: "balance_sheet",
+    can_export: true,
     currency: "USD",
     columns: [
       { label: "As of 2026-01-31", start_date: null, end_date: "2026-01-31" },
@@ -571,6 +574,17 @@ describe("StatementTreeGrid accessibility", () => {
   });
 });
 
+describe("the CSV download", () => {
+  const EXPORT = "accounting.statements.export_csv";
+
+  it.each([true, false])("is offered when the server allows it (%s)", async (allowed) => {
+    stubFetch(() => ({ body: { ...TB, can_export: allowed } }));
+    render(shell(<TrialBalancePage />));
+    expect(await screen.findByRole("treegrid")).toBeVisible();
+    expect(screen.queryAllByRole("button", { name: EXPORT })).toHaveLength(allowed ? 1 : 0);
+  });
+});
+
 describe("statement controls", () => {
   function statementUrls(mock: ReturnType<typeof vi.fn>): string[] {
     return mock.mock.calls
@@ -641,6 +655,7 @@ describe("statement controls", () => {
   it("formats amounts without a currency symbol when the tenant has no invoicing", async () => {
     const data = {
       kind: "profit_loss",
+      can_export: true,
       currency: null,
       columns: [PERIOD],
       rows: [
@@ -678,6 +693,7 @@ describe("statement controls", () => {
   it("labels both unclosed-earnings lines through the catalog", async () => {
     const data = {
       kind: "balance_sheet",
+      can_export: true,
       currency: "USD",
       columns: [{ label: "As of 2026-06-30", start_date: null, end_date: "2026-06-30" }],
       rows: [

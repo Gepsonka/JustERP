@@ -72,12 +72,13 @@ function ImportExportToolbarInner({
   columns?: unknown;
   filters?: unknown;
   orderBy?: unknown;
-}): JSX.Element {
-  const { t } = useI18n();
+}): JSX.Element | null {
+  const { t, ready } = useI18n();
   const [importOpen, setImportOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const label = typeof entityLabel === "string" ? entityLabel : entity;
   const order = typeof orderBy === "string" ? orderBy : undefined;
+  if (!ready) return null; // No buttons before they have a name.
   return (
     <>
       {canCreate !== false && (
